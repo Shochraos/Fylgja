@@ -16,7 +16,7 @@ Use synthetic accounts and statements for development and CI. Test incomplete pa
 
 ## Environment and verification
 
-Use `nix develop` for the shell. From `backend/`, run `bun install --frozen-lockfile`, `bun run typecheck`, `bun test` and `bun run verify:fints --mode=synthetic`. Keep tests and the verifier offline. `nix flake check --no-build --no-allow-import-from-derivation` evaluates the bootstrap, not bank compatibility.
+Use `nix develop` for the shell. From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --no-env-file typecheck`, `bun test --no-env-file` and `bun run --no-env-file verify:fints --mode=synthetic`. Use a private local filesystem for test state; the state store requires Linux with glibc. Keep tests and the verifier offline. `nix flake check --no-build --no-allow-import-from-derivation` evaluates the bootstrap, not bank compatibility.
 
 Run authorized builds as `agent` via `ssh nix-workspace`, after checking the hostname, in `/projects/finance-tracker` using the project environment. Keep `flake.lock` in Git. The bootstrap package ships only `README.md` and `UNLICENSE`. The required dev-shell wrapper for `nix build` is not implemented: it must use `--no-link`, refresh an ordinary `result/` directory even on cache hits, and be silent on success while preserving errors.
 

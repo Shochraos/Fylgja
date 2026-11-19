@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { syntheticReader } from '../src/banking/fints/synthetic';
@@ -20,9 +20,11 @@ async function verify(directory: string): Promise<boolean> {
 
   const empty = await syncAccount(new LocalStateStore(join(directory, 'empty')), window, syntheticReader('empty'));
   checks.set('Confirmed empty period', empty.kind === 'complete' && empty.bookings.length === 0);
+  const checkpointPath = join(directory, 'overlap', 'state.json');
+  const checkpoint = await readFile(checkpointPath);
   for (const [scenario, expected] of [['challenge', 'actionRequired'], ['interrupted', 'incomplete'], ['parseError', 'incomplete']] as const) {
     const result = await syncAccount(state, window, syntheticReader(scenario));
-    checks.set(`${scenario}: ${expected}`, result.kind === expected);
+    checks.set(`${scenario}: ${expected}, checkpoint unchanged`, result.kind === expected && (await readFile(checkpointPath)).equals(checkpoint));
   }
   const rejected = await syncAccount(state, window, syntheticReader('authRejected'));
   let attempted = false;
@@ -30,7 +32,7 @@ async function verify(directory: string): Promise<boolean> {
     attempted = true;
     return { kind: 'failed', authRejected: false };
   });
-  checks.set('Rejected login blocks the next read', (rejected.kind === 'failed' || rejected.kind === 'authHalted') && halted.kind === 'authHalted' && !attempted);
+  checks.set('Rejected login blocks the next read', rejected.kind === 'authHalted' && halted.kind === 'authHalted' && !attempted);
 
   console.log('Synthetic FinTS verification (no bank connection)');
   if (repeat.kind === 'complete') {

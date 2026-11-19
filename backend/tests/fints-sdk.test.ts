@@ -8,7 +8,7 @@ import type { ReadResult } from '../src/banking/fints/types';
 const window = { accountKey: 'demo', from: '2026-01-01', to: '2026-01-31' };
 const failed = { kind: 'failed', authRejected: false } as const;
 const incomplete = { kind: 'incomplete' } as const;
-const bookedBalance = { kind: 'booked', amountMinor: -7532n, currency: 'EUR', observedAt: '2026-01-31T13:45:59.000Z' } as const;
+const bookedBalance = { kind: 'booked', amountMinor: 7532n, currency: 'EUR', observedAt: '2026-01-31T13:45:59.000Z' } as const;
 const purchase = { entryStatus: 'booked', amountMinor: -1234n, currency: 'EUR', bookingDate: '2026-01-06', valueDate: '2026-01-07', description: 'Demo shop' } as const;
 const refund = { entryStatus: 'booked', amountMinor: 1n, currency: 'EUR', bookingDate: '2026-01-29', valueDate: '2026-01-30', description: 'Demo refund' } as const;
 
@@ -34,13 +34,26 @@ function editFirstBinary(wire: string, change: (payload: string) => string): str
   return updateLength(`${wire.slice(0, prefix.index)}@${payload.length}@${payload}${wire.slice(end)}`);
 }
 
+type Format = Parameters<typeof syntheticBank>[1];
+
+function editStatement(format: Format, scenario: 'initial' | 'repeat' | 'empty', change: (payload: string, continuation: boolean) => string) {
+  const bank = syntheticBank(scenario, format);
+  return createOfflineReader(syntheticProfile, async (url, wire) => {
+    const response = await bank(url, wire);
+    return /HI(?:KAZ|CAZ):/.test(response) ? editFirstBinary(response, payload => change(payload, wire.includes('PAGE_2'))) : response;
+  });
+}
+
 function readMt940Date(from: string, to: string, valueDate: string, bookingMonthDay: string) {
   const bank = syntheticBank('empty');
   return createOfflineReader(syntheticProfile, async (url, wire) => {
     const response = await bank(url, wire);
     const valueDateToken = valueDate.slice(2).replaceAll('-', '');
+    if (response.includes('HISAL:') && to === '2026-01-31') {
+      return updateLength(response.replace('C:100,00:EUR:20260131', 'C:87,66:EUR:20260131'));
+    }
     return response.includes('HIKAZ:') ? editFirstBinary(response, payload =>
-      payload.replace(':62F:', `:61:${valueDateToken}${bookingMonthDay}D12,34NMSCNONREF\r\n:62F:`)) : response;
+      payload.replace(/:62F:.*EUR100,00/, close => `:61:${valueDateToken}${bookingMonthDay}D12,34NMSCNONREF\r\n${close.replace('100,00', '87,66')}`)) : response;
   })({ ...window, from, to });
 }
 
@@ -90,6 +103,7 @@ for (const format of ['MT940', 'CAMT'] as const) {
     })(window, first.session);
     complete(repeat);
     expect(repeat.bookings).toEqual([purchase, purchase, refund]);
+    expect(repeat.balance).toEqual({ ...bookedBalance, amountMinor: 7533n });
     expect(repeat.session).toBe(first.session);
     expect(initVersions).toEqual([[7, 11, false], [7, 11, false]]);
     expect(statementMessages).toEqual([2, 3]);
@@ -104,6 +118,7 @@ test('reads the requested window and accepts an explicit empty statement with a 
   const refundOnly = await syntheticReader('repeat')({ ...window, from: '2026-01-28' });
   complete(refundOnly);
   expect(refundOnly.bookings).toEqual([refund]);
+  expect(refundOnly.balance).toEqual({ ...bookedBalance, amountMinor: 7533n });
 });
 
 test('refuses unknown account, malformed dates, reverse windows and invalid session before the transport', async () => {
@@ -145,6 +160,147 @@ test('does not treat a success acknowledgement without the continuation payload 
   expect(await reader(window)).toEqual(incomplete);
 });
 
+test.each([
+  ['dropped booking', /:61:[^\r\n]+\r\n:86:[^\r\n]+\r\n/, ''],
+  ['garbled booking tag', ':61:', ':67:'],
+  ['altered booking sign', '0106D12,34', '0106C12,34'],
+  ['wrong statement account', `:25:${syntheticProfile.iban}`, ':25:DE00000000000000000041'],
+  ['wrong funds code', '0106D12,34', '0106DZ12,34'],
+  ['missing booked opening', /:60F:[^\r\n]+\r\n/, ''],
+  ['missing booked closing', /:62M:[^\r\n]+\r\n/, ''],
+  ['unrecognized net-zero booking', ':62M:', ':67:2601070106D0,00NMSCNONREF\r\n:62M:'],
+] as const)('MT940 rejects %s', async (_name, search, replacement) => {
+  expect(await editStatement('MT940', 'initial', payload => payload.replace(search, replacement))(window)).toEqual(incomplete);
+});
+
+test.each([
+  ['booking to booked balance mismatch', '>12.34</Amt>', '>12.35</Amt>'],
+  ['wrong report account', `<IBAN>${syntheticProfile.iban}</IBAN>`, '<IBAN>DE00000000000000000041</IBAN>'],
+  ['available closing instead of booked', '<Cd>CLBD</Cd>', '<Cd>CLAV</Cd>'],
+  ['duplicate booked type', '<Cd>CLBD</Cd>', '<Cd>OPBD</Cd>'],
+  ['missing booked opening', /<Bal>.*?<\/Bal>/, ''],
+  ['missing booked date', '<Dt><Dt>2025-12-31</Dt></Dt>', ''],
+  ['invalid booked date', '<Dt>2025-12-31</Dt>', '<Dt>2025-12-32</Dt>'],
+  ['invalid booked sign', '<CdtDbtInd>CRDT</CdtDbtInd>', '<CdtDbtInd>unknown</CdtDbtInd>'],
+  ['invalid booked currency', 'Ccy="EUR">100.00', 'Ccy="USD">100.00'],
+  ['report entry count mismatch despite matching sums', '<NbOfNtries>1</NbOfNtries>', '<NbOfNtries>2</NbOfNtries>'],
+] as const)('CAMT rejects %s', async (_name, search, replacement) => {
+  expect(await editStatement('CAMT', 'initial', payload => payload.replace(search, replacement))(window)).toEqual(incomplete);
+});
+
+for (const format of ['MT940', 'CAMT'] as const) {
+  test(`${format}: accepts explicitly empty and historical bookings without comparing to a newer balance`, async () => {
+    const empty = await createOfflineReader(syntheticProfile, syntheticBank('empty', format))(window);
+    complete(empty);
+    expect(empty.bookings).toEqual([]);
+    expect(empty.balance).toEqual({ ...bookedBalance, amountMinor: 10000n });
+    const historical = await editStatement(format, 'repeat', (payload, continuation) => {
+      if (continuation) {
+        expect(payload).toContain(format === 'MT940' ? ':62F:C260128EUR75,32' : '>75.32</Amt>');
+      }
+      return payload;
+    })({ ...window, to: '2026-01-28' });
+    complete(historical);
+    expect(historical.bookings).toEqual([purchase, purchase]);
+    expect(historical.balance).toEqual({ ...bookedBalance, amountMinor: 7533n });
+  });
+
+  test(`${format}: compares HISAL only at the fixture's shared booked point`, async () => {
+    const bank = syntheticBank('initial', format);
+    const read = (time: string) => createOfflineReader(syntheticProfile, async (url, wire) => {
+      const response = await bank(url, wire);
+      return updateLength(response.replace('C:75,32:EUR:20260131:134559', `C:75,33:EUR:20260131:${time}`));
+    })(window);
+    expect(await read('134559')).toEqual(failed);
+    const later = await read('134600');
+    complete(later);
+    expect(later.balance).toEqual({ ...bookedBalance, amountMinor: 7533n, observedAt: '2026-01-31T13:46:00.000Z' });
+  });
+
+  test(`${format}: rejects an individually balanced continuation with wrong carry or sequencing`, async () => {
+    const mutations = format === 'MT940' ? [
+      (page: string) => page.replace('EUR86,66', 'EUR86,67').replace('EUR75,32', 'EUR75,33'),
+      (page: string) => page.replace(':28C:1/2', ':28C:1/3'),
+      (page: string) => page.replace(':62F:', ':62M:'),
+    ] : [
+      (page: string) => page.replace('>86.66</Amt>', '>86.67</Amt>').replace('>75.32</Amt>', '>75.33</Amt>'),
+      (page: string) => page.replace('<PgNb>2</PgNb>', '<PgNb>3</PgNb>'),
+      (page: string) => page.replace('<LastPgInd>true', '<LastPgInd>false'),
+    ];
+    for (const mutate of mutations) {
+      const result = await editStatement(format, 'initial', (payload, continuation) => continuation ? mutate(payload) : payload)(
+        { ...window, to: '2026-01-30' },
+      );
+      expect(result).toEqual(incomplete);
+    }
+  });
+
+  test(`${format}: reconciles consecutive periods but not a gap with matching balances`, async () => {
+    const read = (gap: boolean) => editStatement(format, 'repeat', (payload, continuation) => {
+      if (format === 'MT940') {
+        return continuation ? payload.replace(':20:DEMO', ':20:DEMO2').replace(':28C:1/2', ':28C:2/1')
+          .replace(':60M:C260106', gap ? ':60F:C260107' : ':60F:C260106').replace('2601070106D', '2601070108D')
+          : payload.replace(':62M:', ':62F:');
+      }
+      return continuation ? payload.replace('<Id>DEMO</Id>', '<Id>DEMO2</Id>').replace('<PgNb>2</PgNb>', '<PgNb>1</PgNb>')
+        .replace('<ElctrncSeqNb>1</ElctrncSeqNb>', '<ElctrncSeqNb>2</ElctrncSeqNb>')
+        .replace('<Dt>2026-01-06</Dt>', gap ? '<Dt>2026-01-07</Dt>' : '<Dt>2026-01-06</Dt>')
+        .replace('<BookgDt><Dt>2026-01-06', '<BookgDt><Dt>2026-01-08')
+        : payload.replace('<LastPgInd>false', '<LastPgInd>true');
+    })(window);
+    const consecutive = await read(false);
+    complete(consecutive);
+    expect(consecutive.bookings).toEqual([purchase, { ...purchase, bookingDate: '2026-01-08' }, refund]);
+    expect(consecutive.balance.amountMinor).toBe(7533n);
+    expect(await read(true)).toEqual(incomplete);
+  });
+
+  test.each([
+    ['90071992547409.91', '90071992547509.91', '90071992547509.90', -9007199254740991n],
+    ['900719925474099.93', '900719925474199.93', '900719925474199.92', -90071992547409993n],
+  ] as const)(`${format}: preserves exact debit %s and rejects a one-cent contradiction`, async (debit, opening, wrongOpening, expected) => {
+    const read = (openingText: string) => editStatement(format, 'empty', payload => {
+      if (format === 'MT940') {
+        return payload.replace(':60F:C251231EUR100,00', `:60F:C251231EUR${openingText.replace('.', ',')}`)
+          .replace(':62F:', `:61:2601070106D${debit.replace('.', ',')}NMSCNONREF\r\n:62F:`);
+      }
+      return payload.replace('>100.00</Amt>', `>${openingText}</Amt>`).replace('<NbOfNtries>0', '<NbOfNtries>1')
+        .replace('</Rpt>', `<Ntry><Amt Ccy="EUR">${debit}</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>` +
+          '<BookgDt><Dt>2026-01-06</Dt></BookgDt><ValDt><Dt>2026-01-07</Dt></ValDt></Ntry></Rpt>');
+    })(window);
+    const exact = await read(opening);
+    complete(exact);
+    expect(exact.bookings.map(booking => booking.amountMinor)).toEqual([expected]);
+    expect(exact.balance.amountMinor).toBe(10000n);
+    expect(await read(wrongOpening)).toEqual(incomplete);
+  });
+}
+
+test('MT940 reconciles reversal of credit and reversal of debit with the EUR funds code', async () => {
+  const result = await editStatement('MT940', 'empty', payload => payload.replace(':62F:C260130EUR100,00',
+    ':61:2601070106RCR1,23NMSCNONREF\r\n:61:2601080107RDR3,57NMSCNONREF\r\n:62F:C260130EUR102,34'))(
+    { ...window, to: '2026-01-30' },
+  );
+  complete(result);
+  expect(result.bookings.map(booking => booking.amountMinor)).toEqual([-123n, 357n]);
+});
+
+test('a long spaced account key can restore its own session without being serialized', async () => {
+  const accountKey = '  ' + 'synthetic local label '.repeat(12) + ' ';
+  const profile = { ...syntheticProfile, accountKey };
+  const readWindow = { ...window, accountKey };
+  const first = await createOfflineReader(profile, syntheticBank('initial'))(readWindow);
+  complete(first);
+  expect(first.session).not.toContain('synthetic local label');
+  const repeat = await createOfflineReader(profile, syntheticBank('repeat'))(readWindow, first.session);
+  complete(repeat);
+  expect(repeat.bookings).toEqual([purchase, purchase, refund]);
+  const otherKey = accountKey.trim();
+  expect(await createOfflineReader({ ...profile, accountKey: otherKey }, syntheticBank('repeat'))(
+    { ...window, accountKey: otherKey }, first.session,
+  )).toEqual(failed);
+});
+
 test('stops when a later page repeats a continuation mark or rejects authentication', async () => {
   const bank = syntheticBank('initial');
   for (const [code, expected] of [
@@ -181,22 +337,11 @@ test.each([
   expect(await reader(window)).toEqual(incomplete);
 });
 
-test('CAMT retains exact signed decimal text beyond Number-safe minor units', async () => {
-  const bank = syntheticBank('initial', 'CAMT');
-  const reader = createOfflineReader(syntheticProfile, async (url, wire) => {
-    const response = await bank(url, wire);
-    return response.includes('HICAZ:') ? editFirstBinary(response, payload => payload.replace('>12.34</Amt>', '>900719925474099.93</Amt>')) : response;
-  });
-  const result = await reader(window);
-  complete(result);
-  expect(result.bookings.map(entry => entry.amountMinor)).toEqual([-90071992547409993n, -90071992547409993n]);
-});
-
 test.each([
-  ['missing booked observation time', 'D:75,32:EUR:20260131:134559', 'D:75,32:EUR:20260131'],
-  ['invalid booked observation date', 'D:75,32:EUR:20260131:134559', 'D:75,32:EUR:20260132:134559'],
-  ['mismatched booked balance currency', 'D:75,32:EUR:', 'D:75,32:CAD:'],
-  ['malformed booked amount', 'D:75,32:EUR:', 'D:75,32x:EUR:'],
+  ['missing booked observation time', 'C:100,00:EUR:20260131:134559', 'C:100,00:EUR:20260131'],
+  ['invalid booked observation date', 'C:100,00:EUR:20260131:134559', 'C:100,00:EUR:20260132:134559'],
+  ['mismatched booked balance currency', 'C:100,00:EUR:', 'C:100,00:CAD:'],
+  ['malformed booked amount', 'C:100,00:EUR:', 'C:100,00x:EUR:'],
   ['unselected sub-account balance', `${syntheticProfile.accountNumber}:02:280:`, `${syntheticProfile.accountNumber}:01:280:`],
 ] as const)('does not substitute a noted balance when the booked balance is invalid: %s', async (_name, search, replacement) => {
   const bank = syntheticBank('empty');

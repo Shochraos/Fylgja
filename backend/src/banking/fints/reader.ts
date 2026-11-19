@@ -15,7 +15,7 @@ type Identity = {
 type BalanceSegment = Segment & {
   account: Identity;
   currency: string;
-  balance: { creditDebit: string; amount: { value: number; currency: string }; date: Date; time?: Date };
+  balance: { creditDebit: string; amount: { value: number; valueText?: string; currency: string }; date: Date; time?: Date };
 };
 
 type Header = Segment & { dialogId: string; msgNr: number; hbciVersion: number; messageLength: number };
@@ -33,6 +33,7 @@ export interface SyntheticProfile {
   readonly pin: string;
   readonly productId: string;
   readonly balanceTimeZone: 'UTC';
+  readonly statementClosingSnapshotAt: string;
 }
 
 function requireValid(condition: unknown): asserts condition {
@@ -91,42 +92,90 @@ function balanceFrom(segment: BalanceSegment, profile: SyntheticProfile): Booked
   requireValid(hasIdentity(account, profile) && currency === 'EUR' && balance.amount.currency === currency);
   requireValid(balance.creditDebit === 'C' || balance.creditDebit === 'D');
   requireValid(profile.balanceTimeZone === 'UTC' && balance.time instanceof Date && Number.isFinite(balance.time.getTime()));
-  const magnitude = euroMinor(String(balance.amount.value));
+  const magnitude = euroMinor(balance.amount.valueText);
+  requireValid(magnitude >= 0n && balance.amount.value === Number(balance.amount.valueText));
   return {
     kind: 'booked',
     currency,
     amountMinor: balance.creditDebit === 'D' ? -magnitude : magnitude,
-    observedAt: `${balance.date.toISOString().slice(0, 10)}T${balance.time.toISOString().slice(11)}`,
+    observedAt: `${calendarDate(balance.date.toISOString().slice(0, 10))}T${balance.time.toISOString().slice(11)}`,
   };
 }
 
-function bookingsFrom(statements: Statement[], order: StatementOrder, profile: SyntheticProfile, window: ReadWindow): Booking[] {
+function statementBalance(balance: Statement['openingBalance'] | undefined) {
+  requireValid(balance?.currency === 'EUR');
+  return { date: calendarDate(balance.dateText), amountMinor: euroMinor(balance.amountText) };
+}
+
+function statementPage(statement: Statement, order: StatementOrder, profile: SyntheticProfile) {
+  const { account, transactionReference: reference } = statement;
+  requireValid(account === profile.iban && reference && /^[A-Za-z0-9_-]{1,35}$/.test(reference));
+  if (order === 'HKKAZ') {
+    const sequence = statement.number?.match(/^(\d{1,5})\/(\d{1,5})$/);
+    requireValid(sequence && Number(sequence[1]) > 0 && Number(sequence[2]) > 0);
+    const page = Number(sequence[2]);
+    const { openingBalance, closingBalance } = statement;
+    requireValid(openingBalance?.type === (page === 1 ? '60F' : '60M') &&
+      (closingBalance?.type === '62F' || closingBalance?.type === '62M'));
+    return { reference, period: Number(sequence[1]), page, last: closingBalance.type === '62F' };
+  }
+  requireValid(statement.accountCurrency === 'EUR' &&
+    statement.openingBalance?.type === 'OPBD' && statement.closingBalance?.type === 'CLBD');
+  requireValid(statement.pagination && typeof statement.pagination.last === 'boolean' &&
+    /^[1-9]\d{0,4}$/.test(statement.pagination.page) && /^[1-9]\d{0,4}$/.test(statement.pagination.period));
+  return { reference, period: Number(statement.pagination.period), page: Number(statement.pagination.page), last: statement.pagination.last };
+}
+
+export function previousCalendarDate(value: string): string {
+  const date = new Date(value);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function reconcileStatements(statements: Statement[], order: StatementOrder, profile: SyntheticProfile, window: ReadWindow) {
   const bookings: Booking[] = [];
+  let previous: { page: ReturnType<typeof statementPage>; closing: ReturnType<typeof statementBalance> } | undefined;
   for (const statement of statements) {
-    if (order === 'HKKAZ') {
-      requireValid(statement.account === `${profile.bankId}/${profile.accountNumber}` &&
-        statement.openingBalance?.currency === 'EUR' && statement.closingBalance?.currency === 'EUR');
+    const page = statementPage(statement, order, profile);
+    const opening = statementBalance(statement.openingBalance);
+    const closing = statementBalance(statement.closingBalance);
+    const continued = previous !== undefined && !previous.page.last;
+    requireValid(closing.date >= window.from && closing.date <= window.to &&
+      (continued ? opening.date <= closing.date : opening.date < closing.date));
+    if (previous) {
+      const prior = previous.page;
+      requireValid(opening.date === previous.closing.date && opening.amountMinor === previous.closing.amountMinor);
+      requireValid(continued
+        ? page.period === prior.period && page.page === prior.page + 1 && page.reference === prior.reference
+        : page.period === prior.period + 1 && page.page === 1 && page.reference !== prior.reference);
     } else {
-      requireValid(statement.account === profile.iban);
+      requireValid(page.page === 1 && opening.date === previousCalendarDate(window.from));
     }
+    let running = opening.amountMinor;
     for (const entry of statement.transactions) {
       const bookingDate = order === 'HKKAZ' ? mt940BookingDate(entry.bookingMonthDay, window) : calendarDate(entry.bookingDateText);
       const valueDate = calendarDate(entry.valueDateText);
-      requireValid(bookingDate >= window.from && bookingDate <= window.to);
+      requireValid(bookingDate >= window.from && bookingDate <= closing.date &&
+        (continued ? bookingDate >= opening.date : bookingDate > opening.date));
       if (order === 'HKCAZ') {
         requireValid(entry.currency === 'EUR');
       } else if (entry.fundsCode) {
         requireValid(entry.fundsCode === 'R');
       }
       const description = entry.purpose || entry.bookingText;
+      const amountMinor = euroMinor(entry.amountText);
+      running += amountMinor;
       bookings.push({
-        bookingDate, valueDate, entryStatus: 'booked', currency: 'EUR', amountMinor: euroMinor(entry.amountText),
+        bookingDate, valueDate, entryStatus: 'booked', currency: 'EUR', amountMinor,
         ...(entry.bankReference ? { bankReference: entry.bankReference } : {}),
         ...(description ? { description } : {}),
       });
     }
+    requireValid(running === closing.amountMinor);
+    previous = { page, closing };
   }
-  return bookings;
+  requireValid(previous?.page.last && previous.closing.date === window.to);
+  return { bookings, closing: previous.closing };
 }
 
 function positiveVersion(value: unknown): value is number {
@@ -134,6 +183,12 @@ function positiveVersion(value: unknown): value is number {
 }
 
 export const camtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
+
+function sessionBinding(profile: SyntheticProfile): string {
+  return new Bun.CryptoHasher('sha256').update(JSON.stringify([
+    profile.accountKey, profile.iban, profile.bankId, profile.accountNumber, profile.subAccountId, profile.userId, profile.systemId,
+  ])).digest('hex');
+}
 
 function projectSession(info: BankingInformation, profile: SyntheticProfile): string {
   const { bpd, upd, systemId } = info;
@@ -149,22 +204,22 @@ function projectSession(info: BankingInformation, profile: SyntheticProfile): st
   requireValid(supports('HKSAL', 6));
   const orders = [supports('HKKAZ', 6) ? 'HKKAZ' : '', supports('HKCAZ', 1) ? 'HKCAZ' : ''].filter(Boolean);
   requireValid(orders.length > 0);
-  return JSON.stringify([1, profile.accountKey, profile.iban, systemId, bpd.version, upd.version, orders]);
+  return JSON.stringify([2, sessionBinding(profile), bpd.version, upd.version, orders]);
 }
 
 function restoreSession(token: string, profile: SyntheticProfile): BankingInformation {
   requireValid(typeof token === 'string' && token.length <= 160);
   const data: unknown = JSON.parse(token);
-  requireValid(Array.isArray(data) && data.length === 7);
-  const [formatVersion, accountKey, iban, systemId, bpdVersion, updVersion, orderNames] = data;
-  requireValid(formatVersion === 1 && accountKey === profile.accountKey && iban === profile.iban && systemId === profile.systemId &&
+  requireValid(Array.isArray(data) && data.length === 5);
+  const [formatVersion, binding, bpdVersion, updVersion, orderNames] = data;
+  requireValid(formatVersion === 2 && binding === sessionBinding(profile) &&
     positiveVersion(bpdVersion) && positiveVersion(updVersion));
   requireValid(Array.isArray(orderNames) && orderNames.length >= 1 && orderNames.length <= 2 &&
     orderNames.every(order => order === 'HKKAZ' || order === 'HKCAZ') && new Set(orderNames).size === orderNames.length);
   const orders: string[] = ['HKSAL', ...orderNames];
   const bank = { country: 280, bankId: profile.bankId };
   return {
-    systemId,
+    systemId: profile.systemId,
     bankMessages: [],
     bpd: {
       version: bpdVersion, countryCode: bank.country, bankId: bank.bankId, bankName: 'Synthetic bank',
@@ -195,7 +250,7 @@ const maxPages = 16;
 export function createOfflineReader(profile: SyntheticProfile, exchange: FinTSTransport): ReadAccount {
   return async (window, previousSession) => {
     let statementOrder: StatementOrder | undefined;
-    let sawStatement = false;
+    let statementPages = 0;
     let awaitingContinuation: string | undefined;
     let balance: BookedBalance | undefined;
     let stopped: Exclude<ReadResult, { kind: 'complete' }> | undefined;
@@ -242,17 +297,13 @@ export function createOfflineReader(profile: SyntheticProfile, exchange: FinTSTr
       if (statementRequest) {
         const responseId = statementOrder === 'HKCAZ' ? 'HICAZ' : 'HIKAZ';
         const portions = response.findAllSegments<Segment & { account?: Identity; camtDescriptor?: string; bookedTransactions?: string | string[] }>(responseId);
-        requireValid(portions.length > 0 && portions.every(portion => {
-          if (portion.header.refSegNr !== statementRequest.header.segNr) {
-            return false;
-          }
-          if (statementOrder === 'HKKAZ') {
-            return typeof portion.bookedTransactions === 'string' && portion.bookedTransactions.length > 0;
-          }
-          return hasIdentity(portion.account, profile) && portion.camtDescriptor === camtFormat &&
-            Array.isArray(portion.bookedTransactions) && portion.bookedTransactions.length > 0;
-        }));
-        sawStatement = true;
+        const portion = portions[0];
+        requireValid(portions.length === 1 && portion?.header.refSegNr === statementRequest.header.segNr);
+        requireValid(statementOrder === 'HKKAZ'
+          ? typeof portion.bookedTransactions === 'string' && portion.bookedTransactions.length > 0
+          : hasIdentity(portion.account, profile) && portion.camtDescriptor === camtFormat &&
+            Array.isArray(portion.bookedTransactions) && portion.bookedTransactions.length === 1 && portion.bookedTransactions[0]);
+        statementPages++;
         awaitingContinuation = undefined;
         if (marks.length > 0) {
           const mark = marks[0]?.params?.[0];
@@ -291,12 +342,16 @@ export function createOfflineReader(profile: SyntheticProfile, exchange: FinTSTr
       requireValid(account && client.canGetAccountStatements(account) && client.canGetAccountBalance(account));
       statementOrder = config.isAccountTransactionSupported(account, 'HKCAZ') ? 'HKCAZ' : 'HKKAZ';
       const statementResponse = await client.getAccountStatements(account, new Date(from), new Date(to));
-      requireValid(sawStatement && !awaitingContinuation && statementResponse.success && !statementResponse.requiresTan && statementResponse.statements?.length);
-      const bookings = bookingsFrom(statementResponse.statements, statementOrder, profile, window);
+      requireValid(statementPages > 0 && !awaitingContinuation && statementResponse.success && !statementResponse.requiresTan &&
+        statementResponse.statements?.length === statementPages);
+      const { bookings, closing } = reconcileStatements(statementResponse.statements, statementOrder, profile, window);
       statementOrder = undefined;
       const balanceResponse = await client.getAccountBalance(account);
       requireValid(balanceResponse.success && !balanceResponse.requiresTan && balanceResponse.balance && balance &&
-        balanceResponse.balance.currency === balance.currency && euroMinor(String(balanceResponse.balance.balance)) === balance.amountMinor);
+        balanceResponse.balance.currency === balance.currency);
+      if (balance.observedAt === profile.statementClosingSnapshotAt && closing.date === profile.statementClosingSnapshotAt.slice(0, 10)) {
+        requireValid(closing.amountMinor === balance.amountMinor);
+      }
       return { kind: 'complete', bookings, balance, session: projectSession(config.bankingInformation, profile) };
     } catch {
       if (stopped) {
