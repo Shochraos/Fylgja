@@ -25,12 +25,12 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function confirmed(bookings: readonly Booking[], session = 'session-v1'): ReadResult {
-  return { kind: 'complete', bookings, balance, session };
+function confirmed(bookings: readonly Booking[], session = 'session-v1', observedAt = balance.observedAt): ReadResult {
+  return { kind: 'complete', bookings, balance: { ...balance, observedAt }, session };
 }
 
-function reader(bookings: readonly Booking[], session?: string): ReadAccount {
-  return async () => confirmed(bookings, session);
+function reader(bookings: readonly Booking[], session?: string, observedAt?: string): ReadAccount {
+  return async () => confirmed(bookings, session, observedAt);
 }
 
 function stateBytes() {
@@ -48,12 +48,47 @@ test('carries exact twin counts across overlapping windows and process state rel
   const more: ReadAccount = async (window, session) => {
     expect(window).toEqual(overlap);
     expect(session).toBe('session-v1');
-    return confirmed([purchase, purchase, purchase], 'session-v2');
+    return confirmed([purchase, purchase, purchase], 'session-v2', overlap.to);
   };
   expect(await syncAccount(freshStore, overlap, more)).toMatchObject({ kind: 'complete', added: 1 });
-  expect(await syncAccount(freshStore, overlap, reader([purchase, purchase, purchase]))).toMatchObject({ kind: 'complete', added: 0 });
-  expect(await syncAccount(freshStore, { ...january, to: '2026-01-05' }, reader([earlier]))).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(freshStore, overlap, reader([purchase, purchase, purchase], undefined, overlap.to)))
+    .toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(freshStore, { ...january, to: '2026-01-05' }, reader([earlier], undefined, '2026-01-05')))
+    .toMatchObject({ kind: 'complete', added: 0 });
   expect(JSON.parse(await stateBytes()).state.committed.through).toBe('2026-02-05');
+});
+
+test('advancing reads must include the committed frontier even after a historical replay', async () => {
+  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete', added: 1 });
+  expect(await syncAccount(store, { ...january, to: '2026-01-05' }, reader([], undefined, '2026-01-05')))
+    .toMatchObject({ kind: 'complete', added: 0 });
+  const before = await stateBytes();
+  const advance = { ...january, from: '2026-02-01', to: '2026-02-05' };
+  let calls = 0;
+  const observe: ReadAccount = async () => {
+    calls++;
+    return confirmed([], 'next-session', advance.to);
+  };
+  expect(await syncAccount(store, advance, observe)).toEqual({ kind: 'incomplete' });
+  expect(calls).toBe(0);
+  expect(await stateBytes()).toBe(before);
+
+  expect(await syncAccount(store, { ...advance, from: january.to }, observe)).toMatchObject({ kind: 'complete', added: 0 });
+  expect(calls).toBe(1);
+  expect(JSON.parse(await stateBytes()).state.committed.through).toBe(advance.to);
+});
+
+test('a complete read cannot cover dates after its booked balance observation', async () => {
+  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete', added: 1 });
+  const before = await stateBytes();
+  const advance = { ...january, from: january.to, to: '2026-02-05' };
+  const later = { ...purchase, bookingDate: advance.to, valueDate: advance.to };
+  expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-04T23:30:00-02:00')))
+    .toEqual({ kind: 'incomplete' });
+  expect(await stateBytes()).toBe(before);
+  expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-05T00:30:00+02:00')))
+    .toMatchObject({ kind: 'complete', added: 1 });
+  expect(JSON.parse(await stateBytes()).state.committed.through).toBe(advance.to);
 });
 
 test('leaves the checkpoint and session intact when a committed twin disappears or mutates', async () => {
@@ -72,16 +107,18 @@ test('leaves the checkpoint and session intact when a committed twin disappears 
 
 test('does not accept a new row reusing a reference outside the requested window', async () => {
   const oldRow = { ...purchase, bankReference: 'reused-reference' };
-  const newRow = { ...oldRow, bookingDate: '2026-02-05' };
+  const newRow = { ...oldRow, bookingDate: '2026-02-05', valueDate: '2026-02-06' };
   const february = { ...january, from: '2026-02-01', to: '2026-02-28' };
   expect(await syncAccount(store, january, reader([oldRow]))).toMatchObject({ kind: 'complete' });
   const before = await stateBytes();
-  expect(await syncAccount(store, february, reader([newRow]))).toEqual({ kind: 'ambiguous' });
+  expect(await syncAccount(store, { ...february, from: january.to }, reader([newRow], undefined, february.to)))
+    .toEqual({ kind: 'ambiguous' });
   expect(await stateBytes()).toBe(before);
 
   const bothDates = { ...january, to: february.to };
-  expect(await syncAccount(store, bothDates, reader([newRow, oldRow]))).toMatchObject({ kind: 'complete', added: 1 });
-  expect(await syncAccount(store, february, reader([newRow]))).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(store, bothDates, reader([newRow, oldRow], undefined, bothDates.to)))
+    .toMatchObject({ kind: 'complete', added: 1 });
+  expect(await syncAccount(store, february, reader([newRow], undefined, february.to))).toMatchObject({ kind: 'complete', added: 0 });
 });
 
 test('does not count pending rows and accepts an authoritative empty booked period', async () => {

@@ -10,6 +10,7 @@ import { syncAccount } from '../src/banking/sync';
 const window = { accountKey: 'state-test-account', from: '2026-01-01', to: '2026-01-31' } as const;
 const stateModule = fileURLToPath(new URL('../src/banking/state-store.ts', import.meta.url));
 const syncModule = fileURLToPath(new URL('../src/banking/sync.ts', import.meta.url));
+const acknowledge = { acknowledgeUnknownOutcome: true } as const;
 const read: ReadAccount = async () => ({
   kind: 'complete', session: 'fixture-session',
   bookings: [{ bookingDate: '2026-01-11', valueDate: '2026-01-12', entryStatus: 'booked', amountMinor: -155n,
@@ -75,7 +76,7 @@ test('a different process cannot start a reader or clear the breaker while the l
       const reset = await store.resetAuth(window.accountKey);
       console.log(JSON.stringify({ sync, reset }));
     `;
-    const child = Bun.spawn([process.execPath, '--eval', script], { stdout: 'pipe', stderr: 'pipe' });
+    const child = Bun.spawn([process.execPath, '--no-env-file', '--eval', script], { env: {}, stdout: 'pipe', stderr: 'pipe' });
     expect(await new Response(child.stdout).json()).toEqual({ sync: { kind: 'busy' }, reset: { kind: 'busy' } });
     expect(await child.exited).toBe(0);
   } finally {
@@ -86,22 +87,83 @@ test('a different process cannot start a reader or clear the breaker while the l
   expect(await syncAccount(new LocalStateStore(directory), window, read)).toMatchObject({ kind: 'complete', added: 0 });
 });
 
-test('a lock left by a process that died during a read is never reclaimed automatically', async () => {
+async function interruptChild(operation: string, whileHeld: () => Promise<void>) {
   const script = `
     import { LocalStateStore } from ${JSON.stringify(stateModule)};
     import { syncAccount } from ${JSON.stringify(syncModule)};
-    await syncAccount(new LocalStateStore(${JSON.stringify(directory)}), ${JSON.stringify(window)}, async () => process.exit(31));
+    const store = new LocalStateStore(${JSON.stringify(directory)});
+    const window = ${JSON.stringify(window)};
+    const hold = async () => {
+      process.stdout.write('1');
+      await new Promise(() => setInterval(() => {}, 1000));
+    };
+    ${operation}
   `;
-  const child = Bun.spawn([process.execPath, '--eval', script], { stdout: 'ignore', stderr: 'pipe' });
-  expect(await child.exited).toBe(31);
-  expect(await readdir(directory)).toEqual(['sync.lock']);
-  let called = false;
-  expect(await syncAccount(store, window, async () => {
-    called = true;
-    return read(window);
-  })).toEqual({ kind: 'busy' });
+  const child = Bun.spawn([process.execPath, '--no-env-file', '--eval', script], { env: {}, stdout: 'pipe', stderr: 'inherit' });
+  const output = child.stdout.getReader();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const ready = await Promise.race([output.read(), new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error('Child never acquired the lock')), 2000);
+    })]);
+    expect(new TextDecoder().decode(ready.value)).toBe('1');
+    await whileHeld();
+  } finally {
+    clearTimeout(timeout);
+    child.kill('SIGKILL');
+    await child.exited;
+    output.releaseLock();
+  }
+  expect(child.signalCode).toBe('SIGKILL');
+}
+
+test('a killed reader requires deliberate recovery and a separate auth reset before replay', async () => {
+  const twins: ReadAccount = async (request, session) => {
+    expect(session).toBeUndefined();
+    const result = await read(request);
+    if (result.kind !== 'complete') throw new Error('Fixture did not complete');
+    return { ...result, bookings: [...result.bookings, ...result.bookings] };
+  };
+  expect(await syncAccount(store, window, twins)).toMatchObject({ kind: 'complete', added: 2 });
+  const path = join(directory, 'state.json');
+  const before = await readFile(path, 'utf8');
+  const noRead: ReadAccount = async () => { throw new Error('Reader must not be called'); };
+  await interruptChild('await syncAccount(store, window, hold);', async () => {
+    expect(await syncAccount(store, window, noRead)).toEqual({ kind: 'busy' });
+    expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'busy' });
+  });
+  expect(await syncAccount(store, window, noRead)).toEqual({ kind: 'busy' });
   expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'busy' });
-  expect(called).toBe(false);
+  expect(await store.recoverInterruptedRun('different-account', acknowledge)).toEqual({ kind: 'failed' });
+  const noAcknowledgement = JSON.parse('{"acknowledgeUnknownOutcome":false}');
+  expect(await store.recoverInterruptedRun(window.accountKey, noAcknowledgement)).toEqual({ kind: 'failed' });
+  expect(await readFile(path, 'utf8')).toBe(before);
+
+  const recoveries = await Promise.all([store, new LocalStateStore(directory)].map((candidate) =>
+    candidate.recoverInterruptedRun(window.accountKey, acknowledge)));
+  expect(recoveries.filter(({ kind }) => kind === 'recovered')).toHaveLength(1);
+  expect(recoveries.every(({ kind }) => kind === 'recovered' || kind === 'busy' || kind === 'notNeeded')).toBe(true);
+  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+  expect(JSON.parse(await readFile(path, 'utf8')).state).toEqual({ ...JSON.parse(before).state, authHalted: true });
+  expect(await syncAccount(store, window, noRead)).toEqual({ kind: 'authHalted' });
+  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'reset' });
+  expect(await syncAccount(store, window, twins)).toMatchObject({ kind: 'complete', added: 0 });
+});
+
+test('recovery restores the previous checkpoint after a killed run replaced the state file', async () => {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  const path = join(directory, 'state.json');
+  const before = JSON.parse(await readFile(path, 'utf8')).state;
+  await interruptChild(`
+    await store.withAccount(window.accountKey, async ({ state, commit }) => {
+      await commit({ ...state, committed: { ...state.committed, through: '2026-02-01', rows: [] } });
+      await hold();
+    });
+  `, async () => {
+    expect(JSON.parse(await readFile(path, 'utf8')).state.committed.through).toBe('2026-02-01');
+  });
+  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
+  expect(JSON.parse(await readFile(path, 'utf8')).state).toEqual({ ...before, authHalted: true });
 });
 
 test('failed persistence of an auth rejection leaves the durable lock in place', async () => {
@@ -119,6 +181,34 @@ test('failed persistence of an auth rejection leaves the durable lock in place',
     return read(window);
   })).toEqual({ kind: 'busy' });
   expect(called).toBe(false);
+  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
+  expect(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
+});
+
+test('an interruption during an auth reset cannot clear the previous rejection', async () => {
+  expect(await syncAccount(store, window, async () => ({ kind: 'failed', authRejected: true })))
+    .toEqual({ kind: 'authHalted' });
+  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+  expect(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
+  expect(await store.withAccount(window.accountKey, async ({ state, commit }) => {
+    await commit({ ...state, authHalted: false });
+    throw new Error('Synthetic failure after writing replacement');
+  })).toEqual({ kind: 'failed' });
+  expect(await syncAccount(store, window, read)).toEqual({ kind: 'busy' });
+  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
+  expect(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
+});
+
+test('recovery leaves an unverifiable run marker and the committed state untouched', async () => {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete' });
+  const path = join(directory, 'state.json');
+  const before = await readFile(path, 'utf8');
+  const marker = join(directory, 'sync.lock');
+  await writeFile(marker, '', { mode: 0o600, flag: 'wx' });
+  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(store, window, read)).toEqual({ kind: 'busy' });
+  expect(await readFile(path, 'utf8')).toBe(before);
+  expect(await readFile(marker, 'utf8')).toBe('');
 });
 
 test('rejects truncated, tampered and structurally invalid committed state before calling the reader', async () => {
@@ -190,7 +280,7 @@ test('the default uses an absolute XDG state home or the private home fallback',
       if (result.kind !== 'authHalted') process.exit(31);
     }
   `;
-  const child = Bun.spawn([process.execPath, '--eval', script], { env: { HOME: scratch }, stdout: 'ignore', stderr: 'pipe' });
+  const child = Bun.spawn([process.execPath, '--no-env-file', '--eval', script], { env: { HOME: scratch }, stdout: 'ignore', stderr: 'pipe' });
   expect(await child.exited).toBe(0);
   for (const base of [xdg, join(scratch, '.local', 'state')]) {
     expect(await readdir(join(base, 'finance-tracker'))).toEqual(['state.json']);

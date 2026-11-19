@@ -1,3 +1,4 @@
+import { dlopen, read } from 'bun:ffi';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
@@ -6,10 +7,31 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 const maxStateBytes = 16 * 1024 * 1024;
-const lockName = 'sync.lock';
+const interruptedRunName = 'sync.lock';
 const stateName = 'state.json';
 const digestPattern = /^[0-9a-f]{64}$/;
 const minorUnitsPattern = /^(?:0|-?[1-9][0-9]*)$/;
+const emptyState = Object.freeze({ authHalted: false, session: null, committed: null });
+const LOCK_EX = 2;
+const LOCK_NB = 4;
+const EWOULDBLOCK = 11;
+
+function loadFlock() {
+  return dlopen('libc.so.6', {
+    flock: { args: ['i32', 'i32'], returns: 'i32' },
+    __errno_location: { args: [], returns: 'ptr' },
+  });
+}
+
+let libc: ReturnType<typeof loadFlock> | undefined;
+
+function tryLockDirectory(directory: FileHandle): boolean {
+  const { flock, __errno_location } = (libc ??= loadFlock()).symbols;
+  if (flock(directory.fd, LOCK_EX | LOCK_NB) === 0) return true;
+  const errno = __errno_location();
+  if (errno !== null && read.i32(errno) === EWOULDBLOCK) return false;
+  throw new Error('Could not lock state directory');
+}
 
 interface DateRange {
   readonly from: string;
@@ -47,6 +69,7 @@ interface StateFile extends AccountState {
 }
 
 type StoreFailure = { readonly kind: 'busy' } | { readonly kind: 'failed' };
+export type RecoveryResult = { readonly kind: 'recovered' } | { readonly kind: 'notNeeded' } | StoreFailure;
 
 export function stateDigest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -123,6 +146,16 @@ function hasCode(error: unknown, code: string): boolean {
   return !!error && typeof error === 'object' && 'code' in error && error.code === code;
 }
 
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return false;
+    throw error;
+  }
+}
+
 async function openDirectory(path: string): Promise<FileHandle> {
   return open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
 }
@@ -173,12 +206,12 @@ async function prepareDirectory(path: string): Promise<FileHandle> {
   }
 }
 
-async function readState(path: string, account: string): Promise<AccountState> {
+async function readState(path: string, account: string): Promise<AccountState | null> {
   let file: FileHandle;
   try {
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (hasCode(error, 'ENOENT')) return { authHalted: false, session: null, committed: null };
+    if (hasCode(error, 'ENOENT')) return null;
     throw error;
   }
   try {
@@ -222,6 +255,16 @@ async function writeState(path: string, directory: FileHandle, account: string, 
   }
 }
 
+async function retireInterruptedRun(path: string, directory: FileHandle, account: string, prior: AccountState): Promise<void> {
+  await unlink(path);
+  try {
+    await directory.sync();
+  } catch (error) {
+    await writeState(path, directory, account, prior);
+    throw error;
+  }
+}
+
 function defaultDirectory(): string {
   const xdgState = process.env.XDG_STATE_HOME;
   const base = xdgState && isAbsolute(xdgState) ? xdgState : join(homedir(), '.local', 'state');
@@ -235,61 +278,65 @@ export class LocalStateStore {
     this.#directory = resolve(directory);
   }
 
-  async withAccount<Result>(accountKey: string, operation: (transaction: StateTransaction) => Promise<Result>): Promise<Result | StoreFailure> {
-    if (!isAccountKey(accountKey)) return { kind: 'failed' };
+  async #withLock<Result>(operation: (directory: FileHandle) => Promise<Result>): Promise<Result | StoreFailure> {
+    if (process.platform !== 'linux') return { kind: 'failed' };
     try {
       const directory = await prepareDirectory(this.#directory);
       try {
-        const lockPath = join(this.#directory, lockName);
-        let lock: FileHandle;
-        try {
-          lock = await open(lockPath, 'wx', 0o600);
-        } catch (error) {
-          if (hasCode(error, 'EEXIST')) return { kind: 'busy' };
-          throw error;
-        }
-
-        try {
-          await lock.chmod(0o600);
-          await lock.sync();
-        } finally {
-          await lock.close();
-        }
-        await directory.sync();
-
-        let commitFailed = false;
-        let active = true;
-        let pendingCommit: Promise<void> | undefined;
-        try {
-          const account = stateDigest(['account', accountKey]);
-          const statePath = join(this.#directory, stateName);
-          const state = await readState(statePath, account);
-          const commit = (next: AccountState): Promise<void> => {
-            if (!active || pendingCommit) return Promise.reject(new Error('State transaction unavailable'));
-            pendingCommit = writeState(statePath, directory, account, next).catch(() => {
-              commitFailed = true;
-              throw new Error('State commit failed');
-            });
-            return pendingCommit;
-          };
-          return await operation({ state, commit });
-        } finally {
-          active = false;
-          try {
-            await pendingCommit;
-          } finally {
-            if (!commitFailed) {
-              await unlink(lockPath);
-              await directory.sync();
-            }
-          }
-        }
+        if (!tryLockDirectory(directory)) return { kind: 'busy' };
+        return await operation(directory);
       } finally {
         await directory.close();
       }
     } catch {
       return { kind: 'failed' };
     }
+  }
+
+  async withAccount<Result>(accountKey: string, operation: (transaction: StateTransaction) => Promise<Result>): Promise<Result | StoreFailure> {
+    if (!isAccountKey(accountKey)) return { kind: 'failed' };
+    return this.#withLock<Result | StoreFailure>(async (directory) => {
+      const interruptedRun = join(this.#directory, interruptedRunName);
+      if (await exists(interruptedRun)) return { kind: 'busy' };
+      const statePath = join(this.#directory, stateName);
+      const account = stateDigest(['account', accountKey]);
+      const state = await readState(statePath, account) ?? emptyState;
+      await writeState(interruptedRun, directory, account, state);
+
+      let active = true;
+      let pendingCommit: Promise<void> | undefined;
+      const commit = (next: AccountState): Promise<void> => {
+        if (!active || pendingCommit) return Promise.reject(new Error('State transaction unavailable'));
+        pendingCommit = writeState(statePath, directory, account, next);
+        void pendingCommit.catch(() => {});
+        return pendingCommit;
+      };
+      let result: Result;
+      try {
+        result = await operation({ state, commit });
+      } finally {
+        active = false;
+        await pendingCommit;
+      }
+      await retireInterruptedRun(interruptedRun, directory, account, state);
+      return result;
+    });
+  }
+
+  async recoverInterruptedRun(accountKey: string, acknowledgement: { readonly acknowledgeUnknownOutcome: true }): Promise<RecoveryResult> {
+    if (!isAccountKey(accountKey) || acknowledgement?.acknowledgeUnknownOutcome !== true) return { kind: 'failed' };
+    return this.#withLock<RecoveryResult>(async (directory) => {
+      const account = stateDigest(['account', accountKey]);
+      const interruptedRun = join(this.#directory, interruptedRunName);
+      const prior = await readState(interruptedRun, account);
+      if (!prior) return { kind: 'notNeeded' };
+      const statePath = join(this.#directory, stateName);
+      const current = await readState(statePath, account);
+      if (!current && (prior.committed || prior.authHalted)) return { kind: 'failed' };
+      await writeState(statePath, directory, account, { ...prior, authHalted: true });
+      await retireInterruptedRun(interruptedRun, directory, account, prior);
+      return { kind: 'recovered' };
+    });
   }
 
   async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | StoreFailure> {

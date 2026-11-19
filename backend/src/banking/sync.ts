@@ -87,6 +87,8 @@ export async function syncAccount(store: LocalStateStore, window: ReadWindow, re
 
   return store.withAccount<SyncResult>(request.accountKey, async ({ state, commit }) => {
     if (state.authHalted) return { kind: 'authHalted' };
+    const previousThrough = state.committed?.through;
+    if (previousThrough && request.to > previousThrough && request.from > previousThrough) return { kind: 'incomplete' };
     const result = await reader(request, state.session ?? undefined);
     switch (result.kind) {
       case 'actionRequired':
@@ -100,7 +102,8 @@ export async function syncAccount(store: LocalStateStore, window: ReadWindow, re
         return { kind: 'failed' };
       case 'complete': {
         if (!isSession(result.session) || result.balance?.kind !== 'booked' || !isAmount(result.balance.amountMinor) ||
-            !isCurrency(result.balance.currency) || !isObservationTime(result.balance.observedAt)) return { kind: 'incomplete' };
+            !isCurrency(result.balance.currency) || !isObservationTime(result.balance.observedAt) ||
+            request.to > result.balance.observedAt.slice(0, 10)) return { kind: 'incomplete' };
         const bookings = readBookings(result.bookings, request);
         if (!bookings) return { kind: 'incomplete' };
 
@@ -110,7 +113,6 @@ export async function syncAccount(store: LocalStateStore, window: ReadWindow, re
         const { from, to } = request;
         const { amountMinor, currency, observedAt } = result.balance;
         const balance: BookedBalance = { kind: 'booked', amountMinor, currency, observedAt };
-        const previousThrough = state.committed?.through;
         await commit({
           authHalted: false,
           session: result.session,
