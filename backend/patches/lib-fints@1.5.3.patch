@@ -1,0 +1,415 @@
+diff --git a/dist/client.js b/dist/client.js
+--- a/dist/client.js
++++ b/dist/client.js
+@@ -23,9 +23,11 @@
+     config;
+     currentDialog;
++    transport;
+     /**
+      * Creates a new FinTS client
+      * @param config - the configuration for the client, use the static factory methods FinTSConfig.forFirstTimeUse or FinTSConfig.fromBankingInformation to create a configuration
+      */
+-    constructor(config) {
++    constructor(config, transport) {
++        this.transport = transport;
+         this.config = config;
+         if (!config) {
+@@ -56,5 +58,5 @@
+      */
+     async synchronize() {
+-        this.currentDialog = new Dialog(this.config, true);
++        this.currentDialog = new Dialog(this.config, true, this.transport);
+         const responses = await this.currentDialog.start();
+         return responses.get(HKIDN.Id);
+@@ -250,5 +252,5 @@
+     }
+     async startCustomerOrderInteraction(interaction) {
+-        this.currentDialog = new Dialog(this.config, false);
++        this.currentDialog = new Dialog(this.config, false, this.transport);
+         this.currentDialog.addCustomerInteraction(interaction);
+         const responses = await this.currentDialog.start();
+diff --git a/dist/types/client.d.ts b/dist/types/client.d.ts
+--- a/dist/types/client.d.ts
++++ b/dist/types/client.d.ts
+@@ -1,3 +1,4 @@
+ import { type AccountRef } from './bankAccount.js';
++import type { FinTSTransport } from './httpClient.js';
+ import { FinTSConfig } from './config.js';
+ import { type AccountBalanceResponse } from './interactions/balanceInteraction.js';
+@@ -19,5 +20,5 @@
+      * @param config - the configuration for the client, use the static factory methods FinTSConfig.forFirstTimeUse or FinTSConfig.fromBankingInformation to create a configuration
+      */
+-    constructor(config: FinTSConfig);
++    constructor(config: FinTSConfig, transport: FinTSTransport);
+     /**
+      * Selects a TAN method by its ID
+diff --git a/dist/dialog.js b/dist/dialog.js
+--- a/dist/dialog.js
++++ b/dist/dialog.js
+@@ -10,4 +10,5 @@
+ import { HKTAN } from './segments/HKTAN.js';
+ import { HNHBK } from './segments/HNHBK.js';
++import { HNHBS } from './segments/HNHBS.js';
+ export class Dialog {
+     config;
+@@ -20,10 +21,10 @@
+     hasEnded = false;
+     httpClient;
+-    constructor(config, syncSystemId = false) {
++    constructor(config, syncSystemId = false, transport) {
+         this.config = config;
+         if (!this.config) {
+             throw new Error('configuration must be provided');
+         }
+-        this.httpClient = this.getHttpClient();
++        this.httpClient = new HttpClient(config.bankingUrl, config.debugEnabled, false, transport);
+         this.interactions.push(new InitDialogInteraction(this.config, syncSystemId));
+         this.interactions.push(new EndDialogInteraction());
+@@ -223,4 +224,5 @@
+             }
+             hnhbkSegment.msgNr = ++this.lastMessageNumber;
++            message.findSegment(HNHBS.Id).msgNr = hnhbkSegment.msgNr;
+             const nextResponseMessage = await this.httpClient.sendMessage(message);
+             rawPortions.push(...nextResponseMessage
+@@ -242,6 +244,3 @@
+         }
+     }
+-    getHttpClient() {
+-        return new HttpClient(this.config.bankingUrl, this.config.debugEnabled);
+-    }
+ }
+diff --git a/dist/types/dialog.d.ts b/dist/types/dialog.d.ts
+--- a/dist/types/dialog.d.ts
++++ b/dist/types/dialog.d.ts
+@@ -1,4 +1,4 @@
+ import type { FinTSConfig } from './config.js';
+-import { HttpClient } from './httpClient.js';
++import { HttpClient, type FinTSTransport } from './httpClient.js';
+ import { type ClientResponse, type CustomerInteraction } from './interactions/customerInteraction.js';
+ export declare class Dialog {
+@@ -12,5 +12,5 @@
+     hasEnded: boolean;
+     httpClient: HttpClient;
+-    constructor(config: FinTSConfig, syncSystemId?: boolean);
++    constructor(config: FinTSConfig, syncSystemId?: boolean, transport?: FinTSTransport);
+     get currentInteraction(): CustomerInteraction;
+     start(): Promise<Map<string, ClientResponse>>;
+@@ -36,5 +36,4 @@
+     private handlePartedMessages;
+     private checkEnded;
+-    private getHttpClient;
+ }
+ //# sourceMappingURL=dialog.d.ts.map
+\ No newline at end of file
+diff --git a/dist/httpClient.js b/dist/httpClient.js
+--- a/dist/httpClient.js
++++ b/dist/httpClient.js
+@@ -4,53 +4,22 @@
+     debug;
+     debugRaw;
+-    constructor(url, debug = false, debugRaw = false) {
++    transport;
++    constructor(url, debug = false, debugRaw = false, transport) {
+         this.url = url;
+         this.debug = debug;
+         this.debugRaw = debugRaw;
++        this.transport = transport;
+     }
+     async sendMessage(message) {
+-        const encodedMessage = message.encode();
+-        const requestBuffer = Buffer.from(encodedMessage, 'latin1');
+-        if (this.debug) {
+-            console.log('Request Message:\n');
+-            if (this.debugRaw) {
+-                console.log(encodedMessage.split("'").join('\n'));
+-            }
+-            else {
+-                console.log(message.toString());
+-            }
++        if (typeof this.transport !== 'function') {
++            throw new Error('FinTS transport must be injected');
+         }
+-        const response = await fetch(this.url, {
+-            method: 'POST',
+-            headers: { 'Content-Type': 'text/plain' },
+-            body: requestBuffer.toString('base64'),
+-        });
+-        if (response.ok) {
+-            const responseBuffer = Buffer.from(await response.text(), 'base64');
+-            const responseText = responseBuffer.toString('latin1');
+-            try {
+-                const customerOrderMessage = message;
+-                const responseMessage = Message.decode(responseText, customerOrderMessage.supportsPartedResponseSegments
+-                    ? customerOrderMessage.orderResponseSegId
+-                    : undefined);
+-                if (this.debug) {
+-                    console.log('Response Message:\n');
+-                    if (this.debugRaw) {
+-                        console.log(responseText.split("'").join('\n'));
+-                    }
+-                    else {
+-                        console.log(`Response Message:\n${responseMessage.toString(true)}\n`);
+-                    }
+-                }
+-                return responseMessage;
+-            }
+-            catch (error) {
+-                console.error('Error decoding response message:', error);
+-                console.error('Response Message Content:\n', responseText.split("'").join('\n'));
+-                throw error;
+-            }
++        try {
++            return Message.decode(await this.transport(this.url, message.encode()), message.supportsPartedResponseSegments
++                ? message.orderResponseSegId
++                : undefined);
+         }
+-        else {
+-            throw Error(`Request failed with status code ${response.status}: ${await response.text()}`);
++        catch {
++            throw new Error('FinTS exchange failed');
+         }
+     }
+diff --git a/dist/types/httpClient.d.ts b/dist/types/httpClient.d.ts
+--- a/dist/types/httpClient.d.ts
++++ b/dist/types/httpClient.d.ts
+@@ -1,8 +1,10 @@
+ import { type CustomerMessage, Message } from './message.js';
++export type FinTSTransport = (url: string, request: string) => Promise<string>;
+ export declare class HttpClient {
+     url: string;
+     debug: boolean;
+     debugRaw: boolean;
+-    constructor(url: string, debug?: boolean, debugRaw?: boolean);
++    readonly transport?: FinTSTransport;
++    constructor(url: string, debug?: boolean, debugRaw?: boolean, transport?: FinTSTransport);
+     sendMessage(message: CustomerMessage): Promise<Message>;
+ }
+diff --git a/dist/interactions/statementInteractionMT940.js b/dist/interactions/statementInteractionMT940.js
+--- a/dist/interactions/statementInteractionMT940.js
++++ b/dist/interactions/statementInteractionMT940.js
+@@ -44,7 +44,6 @@
+                 clientResponse.statements = parser.parse();
+             }
+-            catch (error) {
+-                console.warn('MT940 parsing failed:', error);
+-                clientResponse.statements = [];
++            catch {
++                throw new Error('MT940 statement parsing failed');
+             }
+         }
+diff --git a/dist/interactions/statementInteractionCAMT.js b/dist/interactions/statementInteractionCAMT.js
+--- a/dist/interactions/statementInteractionCAMT.js
++++ b/dist/interactions/statementInteractionCAMT.js
+@@ -58,5 +58,5 @@
+                         xmlString = intermediateBuffer.toString('utf8');
+                     }
+-                    const parser = new CamtParser(xmlString);
++                    const parser = new CamtParser(xmlString, !!this.dialog?.httpClient.transport);
+                     const statements = parser.parse();
+                     allStatements.push(...statements);
+@@ -64,7 +64,6 @@
+                 clientResponse.statements = allStatements;
+             }
+-            catch (error) {
+-                console.warn('CAMT parsing failed:', error);
+-                clientResponse.statements = [];
++            catch {
++                throw new Error('CAMT statement parsing failed');
+             }
+         }
+diff --git a/dist/camtParser.js b/dist/camtParser.js
+--- a/dist/camtParser.js
++++ b/dist/camtParser.js
+@@ -11,5 +11,6 @@
+     xmlData;
+     parser;
+-    constructor(xmlData) {
++    constructor(xmlData, strict = false) {
++        this.strict = strict;
+         this.xmlData = xmlData;
+         this.parser = new XMLParser({
+@@ -21,5 +22,5 @@
+             trimValues: true,
+             parseTagValue: false, // Don't auto-parse values to preserve strings like "00001"
+-            processEntities: true,
++            processEntities: !strict,
+             allowBooleanAttributes: false,
+             numberParseOptions: {
+@@ -32,4 +33,7 @@
+     parse() {
+         try {
++            if (this.strict && /<!|<\?(?!xml\s)/.test(this.xmlData)) {
++                throw new CamtParsingError('XML declarations other than the XML prolog are not accepted');
++            }
+             // Pre-validate XML
+             const validationResult = XMLValidator.validate(this.xmlData);
+@@ -44,4 +48,7 @@
+             const reports = this.getReports(docObj);
+             if (!reports || reports.length === 0) {
++                if (this.strict) {
++                    throw new CamtParsingError('CAMT contains no reports');
++                }
+                 return statements;
+             }
+@@ -275,4 +282,13 @@
+                 this.getValueFromPath(entry, 'ValDt.Dt') ||
+                 this.getValueFromPath(entry, 'ValDt');
++            const exactAmount = this.strict ? this.getValueFromPath(entry, 'Amt') : undefined;
++            const entryCurrency = entry.Amt?.['@Ccy'];
++            const entryStatus = this.getValueFromPath(entry, 'Sts.Cd') ?? this.getValueFromPath(entry, 'Sts');
++            if (this.strict && (!exactAmount || !/^\d+(?:\.\d+)?$/.test(exactAmount) ||
++                typeof entryCurrency !== 'string' || !/^[A-Z]{3}$/.test(entryCurrency) ||
++                !['CRDT', 'DBIT'].includes(creditDebitInd) || entryStatus !== 'BOOK' ||
++                !bookingDate || !valueDate)) {
++                throw new CamtParsingError('Invalid booked CAMT entry');
++            }
+             const entryDate = bookingDate ? this.parseDate(bookingDate) : new Date();
+             const parsedValueDate = valueDate ? this.parseDate(valueDate) : entryDate;
+@@ -313,4 +329,8 @@
+                 fundsCode: bkTxCd.domainCode || creditDebitInd || '',
+                 amount,
++                amountText: this.strict ? `${isDebit ? '-' : ''}${exactAmount}` : undefined,
++                currency: this.strict ? entryCurrency : undefined,
++                bookingDateText: this.strict ? bookingDate : undefined,
++                valueDateText: this.strict ? valueDate : undefined,
+                 transactionType: bkTxCd.familyCode || '',
+                 customerReference: endToEndId,
+diff --git a/dist/mt940parser.js b/dist/mt940parser.js
+--- a/dist/mt940parser.js
++++ b/dist/mt940parser.js
+@@ -29,5 +29,5 @@
+     CustomerReference: /^[^/\r\n]+/,
+     BankReference: /^\/\/([^\r\n]+)/,
+-    CreditDebit: /^C|D|RC|RD/,
++    CreditDebit: /^(?:C|D|RC|RD)/,
+     Date: /^\d{6}/,
+     ShortDate: /^\d{4}/,
+@@ -64,4 +64,5 @@
+                             transactions: [],
+                         };
++                        this.currentTransaction = undefined;
+                         this.statements.push(this.currentStatement);
+                         this.currentStatement.transactionReference = this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, true);
+@@ -76,7 +77,9 @@
+                         this.currentStatement.number = this.tokenizer.parseNextToken(TokenType.StatementNumber, true);
+                         break;
++                    case ':60M:':
+                     case ':60F:':
+                         this.currentStatement.openingBalance = this.parseBalance();
+                         break;
++                    case ':62M:':
+                     case ':62F:':
+                         this.currentStatement.closingBalance = this.parseBalance();
+@@ -92,14 +95,17 @@
+                         break;
+                     case ':61:': {
++                        if (this.statements.length === 0) {
++                            throw new SyntaxError('MT940 transaction has no statement');
++                        }
+                         const valueDate = this.parseDate(true);
+                         let entryDate = valueDate;
+                         const entryDateString = this.tokenizer.parseNextToken(TokenType.ShortDate, false);
+                         if (entryDateString) {
+-                            const valueYear = valueDate.getFullYear();
+-                            const valueMonth = valueDate.getMonth() + 1;
++                            const valueYear = valueDate.getUTCFullYear();
++                            const valueMonth = valueDate.getUTCMonth() + 1;
+                             const entryMonth = parseInt(entryDateString.substring(0, 2), 10);
+                             const entryDay = parseInt(entryDateString.substring(2, 4), 10);
+                             const entryYear = entryMonth <= valueMonth ? valueYear : valueYear - 1;
+-                            entryDate = new Date(entryYear, entryMonth - 1, entryDay);
++                            entryDate = new Date(Date.UTC(entryYear, entryMonth - 1, entryDay));
+                         }
+                         else {
+@@ -108,5 +114,6 @@
+                         const creditDebit = this.tokenizer.parseNextToken(TokenType.CreditDebit, true);
+                         const fundsCode = this.tokenizer.parseNextToken(TokenType.SingleAlpha, false);
+-                        const amount = this.parseAmount(creditDebit, true);
++                        const unsignedAmount = this.tokenizer.parseNextToken(TokenType.Decimal, true).replace(',', '.');
++                        const amountText = (creditDebit === 'D' || creditDebit === 'RC' ? '-' : '') + unsignedAmount;
+                         const transactionType = this.tokenizer.parseNextToken(TokenType.TransactionType, true);
+                         const customerReference = this.tokenizer.parseNextToken(TokenType.CustomerReference, true);
+@@ -117,5 +124,8 @@
+                             entryDate: entryDate,
+                             fundsCode: fundsCode,
+-                            amount: amount,
++                            amount: Number(amountText),
++                            amountText,
++                            bookingMonthDay: entryDateString || undefined,
++                            valueDateText: dateText(valueDate),
+                             transactionType: transactionType,
+                             customerReference: customerReference,
+@@ -274,5 +284,5 @@
+         const month = parseInt(date.substring(2, 4), 10);
+         const day = parseInt(date.substring(4, 6), 10);
+-        return new Date(year, month - 1, day);
++        return checkedDate(year, month, day);
+     }
+     parseAmount(creditDebit, isMandatory = true) {
+@@ -280,4 +290,14 @@
+         return (parseFloat(amount.replace(',', '.')) * (creditDebit === 'D' || creditDebit === 'RC' ? -1 : 1));
+     }
++}
++function checkedDate(year, month, day) {
++    const date = new Date(Date.UTC(year, month - 1, day));
++    if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) {
++        throw new SyntaxError('Invalid MT940 date');
++    }
++    return date;
++}
++function dateText(date) {
++    return date.toISOString().slice(0, 10);
+ }
+ export class Mt940Tokenizer {
+diff --git a/dist/types/statement.d.ts b/dist/types/statement.d.ts
+--- a/dist/types/statement.d.ts
++++ b/dist/types/statement.d.ts
+@@ -15,4 +15,9 @@
+     fundsCode: string;
+     amount: number;
++    amountText?: string;
++    currency?: string;
++    bookingDateText?: string;
++    bookingMonthDay?: string;
++    valueDateText?: string;
+     transactionType: string;
+     customerReference: string;
+diff --git a/dist/dataElements/Float.js b/dist/dataElements/Float.js
+--- a/dist/dataElements/Float.js
++++ b/dist/dataElements/Float.js
+@@ -17,5 +17,8 @@
+     }
+     decode(text) {
+-        return Number.parseFloat(text.replace(',', '.'));
++        if (!/^\d+,\d*$/.test(text) || this.maxLength && text.length > this.maxLength) {
++            throw new Error('Invalid FinTS decimal');
++        }
++        return Number(text.replace(',', '.'));
+     }
+ }
+diff --git a/dist/dataElements/Dat.js b/dist/dataElements/Dat.js
+--- a/dist/dataElements/Dat.js
++++ b/dist/dataElements/Dat.js
+@@ -11,5 +11,10 @@
+     }
+     decode(text) {
+-        return new Date(`${text.substring(0, 4)}-${text.substring(4, 6)}-${text.substring(6)}`);
++        const iso = `${text.substring(0, 4)}-${text.substring(4, 6)}-${text.substring(6)}`;
++        const date = new Date(iso);
++        if (!/^\d{8}$/.test(text) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso) {
++            throw new Error('Invalid FinTS date');
++        }
++        return date;
+     }
+     toString(value) {
+diff --git a/dist/dataElements/Time.js b/dist/dataElements/Time.js
+--- a/dist/dataElements/Time.js
++++ b/dist/dataElements/Time.js
+@@ -11,4 +11,7 @@
+     }
+     decode(text) {
++        if (!/^(?:[01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(text)) {
++            throw new Error('Invalid FinTS time');
++        }
+         return new Date(`1970-01-01T${text.substring(0, 2)}:${text.substring(2, 4)}:${text.substring(4)}Z`);
+     }
