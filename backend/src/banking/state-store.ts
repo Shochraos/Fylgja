@@ -1,0 +1,301 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+
+const maxStateBytes = 16 * 1024 * 1024;
+const lockName = 'sync.lock';
+const stateName = 'state.json';
+const digestPattern = /^[0-9a-f]{64}$/;
+const minorUnitsPattern = /^(?:0|-?[1-9][0-9]*)$/;
+
+interface DateRange {
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface BookingEvidence {
+  readonly date: string;
+  readonly fingerprint: string;
+  readonly reference: string | null;
+  readonly count: number;
+}
+
+export interface CommittedState {
+  readonly window: DateRange;
+  readonly through: string;
+  readonly rows: readonly BookingEvidence[];
+  readonly balance: { readonly amountMinor: string; readonly currency: string; readonly observedAt: string };
+}
+
+interface AccountState {
+  readonly authHalted: boolean;
+  readonly session: string | null;
+  readonly committed: CommittedState | null;
+}
+
+interface StateTransaction {
+  readonly state: AccountState;
+  commit(next: AccountState): Promise<void>;
+}
+
+interface StateFile extends AccountState {
+  readonly version: 1;
+  readonly account: string;
+}
+
+type StoreFailure = { readonly kind: 'busy' } | { readonly kind: 'failed' };
+
+export function stateDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function recordWithKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+export function isDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.length !== 10) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function isObservationTime(value: unknown): value is string {
+  if (isDate(value)) return true;
+  return typeof value === 'string' && isDate(value.slice(0, 10)) &&
+    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) &&
+    !/\s/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+export function isCurrency(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 3 && /^[A-Z]{3}$/.test(value);
+}
+
+export function isAccountKey(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 512 && value.trim().length > 0 && !/[\x00-\x1f\x7f]/.test(value);
+}
+
+export function isSession(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[^\x21-\x7e]/.test(value);
+}
+
+function isDigest(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 64 && digestPattern.test(value);
+}
+
+function isMinorUnits(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 128 && minorUnitsPattern.test(value) && !/\s/.test(value);
+}
+
+function isEvidence(value: unknown): value is BookingEvidence {
+  return recordWithKeys(value, ['date', 'fingerprint', 'reference', 'count']) &&
+    isDate(value.date) && isDigest(value.fingerprint) && (value.reference === null || isDigest(value.reference)) &&
+    typeof value.count === 'number' && Number.isSafeInteger(value.count) && value.count > 0;
+}
+
+function isCommitted(value: unknown): value is CommittedState {
+  if (!recordWithKeys(value, ['window', 'through', 'rows', 'balance'])) return false;
+  const { window, through, rows, balance } = value;
+  if (!recordWithKeys(window, ['from', 'to']) || !isDate(window.from) || !isDate(window.to) ||
+      !isDate(through) || window.from > window.to || window.to > through || !Array.isArray(rows) ||
+      !recordWithKeys(balance, ['amountMinor', 'currency', 'observedAt']) || !isMinorUnits(balance.amountMinor) ||
+      !isCurrency(balance.currency) || !isObservationTime(balance.observedAt)) return false;
+
+  const fingerprints = new Set<string>();
+  for (const row of rows) {
+    if (!isEvidence(row) || row.date > through || fingerprints.has(row.fingerprint)) return false;
+    fingerprints.add(row.fingerprint);
+  }
+  return true;
+}
+
+function isStateFile(value: unknown, account: string): value is StateFile {
+  return recordWithKeys(value, ['version', 'account', 'authHalted', 'session', 'committed']) &&
+    value.version === 1 && value.account === account && typeof value.authHalted === 'boolean' &&
+    (value.session === null || isSession(value.session)) &&
+    (value.committed === null ? value.session === null : isCommitted(value.committed));
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return !!error && typeof error === 'object' && 'code' in error && error.code === code;
+}
+
+async function openDirectory(path: string): Promise<FileHandle> {
+  return open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+}
+
+async function syncParent(path: string): Promise<void> {
+  const parent = await openDirectory(dirname(path));
+  try {
+    await parent.sync();
+  } finally {
+    await parent.close();
+  }
+}
+
+async function prepareDirectory(path: string): Promise<FileHandle> {
+  const owner = process.geteuid?.();
+  if (owner === undefined) throw new Error('Unsupported state directory platform');
+  const ancestors = [];
+  for (let current = path; current !== dirname(current); current = dirname(current)) ancestors.unshift(current);
+  for (const ancestor of ancestors) {
+    let info;
+    try {
+      info = await lstat(ancestor);
+    } catch (error) {
+      if (!hasCode(error, 'ENOENT')) throw error;
+      try {
+        await mkdir(ancestor, { mode: 0o700 });
+      } catch (createError) {
+        if (!hasCode(createError, 'EEXIST')) throw createError;
+      }
+      info = await lstat(ancestor);
+      await syncParent(ancestor);
+    }
+    if (!info.isDirectory() || (info.uid !== owner && info.uid !== 0) ||
+        ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0)) throw new Error('Unsafe state path');
+  }
+
+  const directory = await openDirectory(path);
+  try {
+    const info = await directory.stat();
+    if (!info.isDirectory() || info.uid !== owner || (info.mode & 0o7777) !== 0o700) {
+      throw new Error('Invalid state directory');
+    }
+    await syncParent(path);
+    return directory;
+  } catch (error) {
+    await directory.close();
+    throw error;
+  }
+}
+
+async function readState(path: string, account: string): Promise<AccountState> {
+  let file: FileHandle;
+  try {
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return { authHalted: false, session: null, committed: null };
+    throw error;
+  }
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.uid !== process.geteuid?.() || info.nlink !== 1 ||
+        (info.mode & 0o7777) !== 0o600 || info.size > maxStateBytes) throw new Error('Invalid state file');
+    const bytes = await file.readFile();
+    if (bytes.byteLength !== info.size) throw new Error('Invalid state file');
+    const envelope: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!recordWithKeys(envelope, ['checksum', 'state']) || !isStateFile(envelope.state, account) ||
+        envelope.checksum !== stateDigest(envelope.state)) throw new Error('Invalid state file');
+    const { authHalted, session, committed } = envelope.state;
+    return { authHalted, session, committed };
+  } finally {
+    await file.close();
+  }
+}
+
+async function writeState(path: string, directory: FileHandle, account: string, next: AccountState): Promise<void> {
+  const state: StateFile = { version: 1, account, authHalted: next.authHalted, session: next.session, committed: next.committed };
+  if (!isStateFile(state, account)) throw new Error('Invalid state update');
+  const bytes = JSON.stringify({ checksum: stateDigest(state), state });
+  if (Buffer.byteLength(bytes) > maxStateBytes) throw new Error('State limit exceeded');
+
+  const temporary = join(dirname(path), `.state-${randomUUID()}.tmp`);
+  const file = await open(temporary, 'wx', 0o600);
+  let renamed = false;
+  try {
+    try {
+      await file.chmod(0o600);
+      await file.writeFile(bytes, 'utf8');
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await rename(temporary, path);
+    renamed = true;
+    await directory.sync();
+  } finally {
+    if (!renamed) await unlink(temporary);
+  }
+}
+
+function defaultDirectory(): string {
+  const xdgState = process.env.XDG_STATE_HOME;
+  const base = xdgState && isAbsolute(xdgState) ? xdgState : join(homedir(), '.local', 'state');
+  return join(base, 'finance-tracker');
+}
+
+export class LocalStateStore {
+  readonly #directory: string;
+
+  constructor(directory: string = defaultDirectory()) {
+    this.#directory = resolve(directory);
+  }
+
+  async withAccount<Result>(accountKey: string, operation: (transaction: StateTransaction) => Promise<Result>): Promise<Result | StoreFailure> {
+    if (!isAccountKey(accountKey)) return { kind: 'failed' };
+    try {
+      const directory = await prepareDirectory(this.#directory);
+      try {
+        const lockPath = join(this.#directory, lockName);
+        let lock: FileHandle;
+        try {
+          lock = await open(lockPath, 'wx', 0o600);
+        } catch (error) {
+          if (hasCode(error, 'EEXIST')) return { kind: 'busy' };
+          throw error;
+        }
+
+        try {
+          await lock.chmod(0o600);
+          await lock.sync();
+        } finally {
+          await lock.close();
+        }
+        await directory.sync();
+
+        let commitFailed = false;
+        let active = true;
+        let pendingCommit: Promise<void> | undefined;
+        try {
+          const account = stateDigest(['account', accountKey]);
+          const statePath = join(this.#directory, stateName);
+          const state = await readState(statePath, account);
+          const commit = (next: AccountState): Promise<void> => {
+            if (!active || pendingCommit) return Promise.reject(new Error('State transaction unavailable'));
+            pendingCommit = writeState(statePath, directory, account, next).catch(() => {
+              commitFailed = true;
+              throw new Error('State commit failed');
+            });
+            return pendingCommit;
+          };
+          return await operation({ state, commit });
+        } finally {
+          active = false;
+          try {
+            await pendingCommit;
+          } finally {
+            if (!commitFailed) {
+              await unlink(lockPath);
+              await directory.sync();
+            }
+          }
+        }
+      } finally {
+        await directory.close();
+      }
+    } catch {
+      return { kind: 'failed' };
+    }
+  }
+
+  async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | StoreFailure> {
+    return this.withAccount(accountKey, async ({ state, commit }) => {
+      if (state.authHalted) await commit({ ...state, authHalted: false, session: null });
+      return { kind: 'reset' } as const;
+    });
+  }
+}
