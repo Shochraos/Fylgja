@@ -1,0 +1,78 @@
+import type { FinTSTransport } from 'lib-fints';
+
+export const ingFinTsUrl = 'https://fints.ing.de/fints/';
+
+type FetchResponse = (url: string, init: RequestInit) => Promise<Response>;
+const maxRequestBytes = 256 * 1024;
+const maxReplyBytes = 4 * 1024 * 1024;
+const maxEncodedReplyBytes = Math.ceil(maxReplyBytes / 3) * 4 + 64 * 1024;
+const deadlineMs = 20_000;
+
+function exchangeFailure() {
+  return new Error('ING FinTS exchange failed');
+}
+
+async function readWireResponse(response: Response, signal: AbortSignal): Promise<string> {
+  const body = response.body;
+  if (!body) throw exchangeFailure();
+
+  const reader = body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  let finished = false;
+  try {
+    signal.throwIfAborted();
+    const declaredLength = response.headers.get('content-length');
+    if (!response.ok || response.redirected || (declaredLength !== null && Number(declaredLength) > maxEncodedReplyBytes)) {
+      throw exchangeFailure();
+    }
+
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    while (true) {
+      const chunk = await reader.read();
+      signal.throwIfAborted();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > maxEncodedReplyBytes) throw exchangeFailure();
+      chunks.push(chunk.value);
+    }
+    finished = true;
+    const encoded = Buffer.concat(chunks, size).toString('latin1').replace(/[\t\r\n ]/g, '');
+    if (!encoded || encoded.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exchangeFailure();
+    const reply = Buffer.from(encoded, 'base64');
+    if (!reply.length || reply.length > maxReplyBytes || reply.toString('base64') !== encoded) throw exchangeFailure();
+    return reply.toString('latin1');
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (!finished) cancel();
+    reader.releaseLock();
+  }
+}
+
+export function createIngTransport(fetchResponse: FetchResponse = globalThis.fetch): FinTSTransport {
+  return async (url, wire) => {
+    if (url !== ingFinTsUrl || !wire || wire.length > maxRequestBytes || /[^\x00-\xff]/u.test(wire)) throw exchangeFailure();
+    const signal = AbortSignal.timeout(deadlineMs);
+    let abort: (() => void) | undefined;
+    try {
+      signal.throwIfAborted();
+      const deadline = new Promise<never>((_, reject) => {
+        abort = () => reject(exchangeFailure());
+        signal.addEventListener('abort', abort, { once: true });
+      });
+      const request = fetchResponse(ingFinTsUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: Buffer.from(wire, 'latin1').toString('base64'),
+        redirect: 'error',
+        signal,
+      }).then(response => readWireResponse(response, signal));
+      return await Promise.race([request, deadline]);
+    } catch {
+      throw exchangeFailure();
+    } finally {
+      if (abort) signal.removeEventListener('abort', abort);
+    }
+  };
+}

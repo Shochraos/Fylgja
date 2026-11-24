@@ -1,6 +1,6 @@
 # Finance Tracker contributor guide
 
-Finance Tracker is a personal financial planner for ING Deutschland. The Bun backend includes an offline FinTS verifier; it has no live-bank mode.
+Finance Tracker is a personal financial planner for ING Deutschland. The Bun backend includes a read-only ING FinTS adapter and a synthetic verifier. No CLI enables bank access.
 
 ## Component boundaries
 
