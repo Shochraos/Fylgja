@@ -1,11 +1,11 @@
 # Finance Tracker contributor guide
 
-Finance Tracker is a planned personal financial planner for ING Deutschland. The repository contains a Nix bootstrap and planning notes, not a runnable application. Stack choices below are settled; they do not authorize scaffolding or live bank access.
+Finance Tracker is a personal financial planner for ING Deutschland. The Bun backend includes an offline FinTS verifier; it has no live-bank mode.
 
 ## Component boundaries
 
 - `frontend/`: mobile-first React and TypeScript with Next.js App Router, Tailwind CSS and shadcn/ui. Verify the `Next.js > 16` requirement before pinning a release. The frontend calls the application API; keep banking credentials, database access and private financial data out of client bundles, static output and shared caches.
-- `backend/`: TypeScript owns the application API, financial logic, read-only FinTS imports through `lib-fints`, and PostgreSQL access through Drizzle ORM. The web framework, runtime, API contract and schema are not settled.
+- `backend/`: TypeScript runs on Bun. Keep bank access in the FinTS connector and overlap reconciliation outside it. The application API and PostgreSQL persistence through Drizzle ORM are planned, not implemented. The web framework, API contract and schema are not settled.
 - Python is reserved for a separate ML component called by the backend. It is not a banking bridge. No ML task, framework or transport has been selected.
 
 ## First milestone: unattended FinTS sync
@@ -16,7 +16,7 @@ Use synthetic accounts and statements for development and CI. Test incomplete pa
 
 ## Environment and verification
 
-The root `flake.nix` declares Node.js, Bun, Python and uv. Use `nix develop` for the shell and `nix flake check --no-build --no-allow-import-from-derivation` for evaluation. Neither command verifies ING sync. There are no application startup, migration or test commands yet. Add behavioral tests with the code they cover; agree on a test framework before introducing one.
+Use `nix develop` for the shell. From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --no-env-file typecheck`, `bun test --no-env-file` and `bun run --no-env-file verify:fints --mode=synthetic`. Use a private local filesystem for test state; the state store requires Linux with glibc. Keep tests and the verifier offline. `nix flake check --no-build --no-allow-import-from-derivation` evaluates the bootstrap, not bank compatibility.
 
 Run authorized builds as `agent` via `ssh nix-workspace`, after checking the hostname, in `/projects/finance-tracker` using the project environment. Keep `flake.lock` in Git. The bootstrap package ships only `README.md` and `UNLICENSE`. The required dev-shell wrapper for `nix build` is not implemented: it must use `--no-link`, refresh an ordinary `result/` directory even on cache hits, and be silent on success while preserving errors.
 

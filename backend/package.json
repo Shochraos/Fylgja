@@ -1,0 +1,21 @@
+{
+  "name": "@finance-tracker/backend",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "verify:fints": "bun run --no-env-file scripts/verify-fints.ts"
+  },
+  "dependencies": {
+    "lib-fints": "1.5.3"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "typescript": "5.9.3"
+  },
+  "patchedDependencies": {
+    "lib-fints@1.5.3": "patches/lib-fints@1.5.3.patch"
+  }
+}
