@@ -1,12 +1,12 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { LocalStateStore } from '../src/banking/state-store';
-import { syncAccount } from '../src/banking/sync';
 import type { DeliverBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
+import { syncAccount } from '../src/banking/sync';
 
 const discard: DeliverBatch = () => {};
 

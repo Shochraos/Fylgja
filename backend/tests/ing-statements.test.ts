@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { Message } from 'lib-fints';
 import type { Segment } from 'lib-fints';
+import { Message } from 'lib-fints';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import type { FailureReason, ReadResult, ReadWindow } from '../src/banking/fints/types';

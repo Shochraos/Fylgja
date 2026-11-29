@@ -1,9 +1,9 @@
+import type { IngScenario } from '../../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../../src/banking/fints/ing-reader';
 import { createIngTransport } from '../../src/banking/fints/ing-transport';
 import { LocalStateStore } from '../../src/banking/state-store';
 import { syncAccount } from '../../src/banking/sync';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../../src/banking/fints/fake-ing-bank';
-import type { IngScenario } from '../../src/banking/fints/fake-ing-bank';
 
 const directory = process.argv[2];
 const scenario = process.argv[3] as IngScenario | undefined;

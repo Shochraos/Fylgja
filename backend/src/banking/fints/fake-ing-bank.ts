@@ -1,5 +1,5 @@
-import { Message } from 'lib-fints';
 import type { FinTSTransport, Segment } from 'lib-fints';
+import { Message } from 'lib-fints';
 import { daysBefore } from './checks';
 import { ingCamtFormat } from './ing-statements';
 import type { ReadWindow } from './types';
@@ -168,17 +168,17 @@ export function fakeIngBank(
     if (scenario === 'unclear-empty') return reply(header, [received, `HIRMS:3:2:${ref}+3010::Invalid fixture reference`]);
     if (scenario === 'duplicate-report') {
       fixtureAssert(format === 'mt940');
-      const report =
-        [
-          ':20:One-day report',
-          `:25:${bankId}/0000000042`,
-          ':28C:00001/1',
-          ':60F:C260131EUR100,00',
-          ':61:2601310131D12,34NMSCNONREF',
-          ':61:2601310131C12,34NMSCNONREF',
-          ':62F:C260131EUR100,00',
-          '-',
-        ].join('\r\n') + '\r\n';
+      const report = [
+        ':20:One-day report',
+        `:25:${bankId}/0000000042`,
+        ':28C:00001/1',
+        ':60F:C260131EUR100,00',
+        ':61:2601310131D12,34NMSCNONREF',
+        ':61:2601310131C12,34NMSCNONREF',
+        ':62F:C260131EUR100,00',
+        '-',
+        '',
+      ].join('\r\n');
       return reply(header, [
         received,
         `HIRMS:3:2:${ref}+${continued ? '0020::Executed' : '3040::More:PAGE?+2'}`,
@@ -201,16 +201,16 @@ export function fakeIngBank(
     const decimal = (value: string) => value.replace('.', ',');
     const nativeAccount = scenario === 'wrong-account' ? '50010517/0000000041' : `${bankId}/0000000042`;
     const entries = empty ? [] : [purchase, ...(includeRefund ? [refund] : [])];
-    const mt940 =
-      [
-        ':20:Example archive',
-        `:25:${nativeAccount}`,
-        `:28C:00001/${page}`,
-        `:60${continued ? 'M' : 'F'}:C${shortDate(start)}EUR${decimal(opening)}`,
-        ...entries,
-        `:62${last ? 'F' : 'M'}:C${shortDate(end)}EUR${decimal(closing)}`,
-        '-',
-      ].join('\r\n') + '\r\n';
+    const mt940 = [
+      ':20:Example archive',
+      `:25:${nativeAccount}`,
+      `:28C:00001/${page}`,
+      `:60${continued ? 'M' : 'F'}:C${shortDate(start)}EUR${decimal(opening)}`,
+      ...entries,
+      `:62${last ? 'F' : 'M'}:C${shortDate(end)}EUR${decimal(closing)}`,
+      '-',
+      '',
+    ].join('\r\n');
     const camtEntry = (row: string) => {
       const isRefund = row === refund;
       return (

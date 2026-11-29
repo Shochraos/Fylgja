@@ -1,5 +1,5 @@
-import { isFailureReason } from './types';
 import type { FailureReason } from './types';
+import { isFailureReason } from './types';
 
 const challengeCodes = new Set([30, 3955, 3956, 3957]);
 const authCodes = new Set([9340, 9930, 9941, 9942]);

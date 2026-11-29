@@ -1,8 +1,8 @@
-import { LocalStateStore, isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-store';
-import type { BookingEvidence, BookingOccurrence } from './state-store';
 import { isRecord, isUnknownArray } from './fints/checks';
-import { isFailureReason } from './fints/types';
 import type { BookedBalance, Booking, FailureReason, ReadAccount, ReadResult, ReadWindow } from './fints/types';
+import { isFailureReason } from './fints/types';
+import type { BookingEvidence, BookingOccurrence } from './state-store';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, type LocalStateStore, stateDigest } from './state-store';
 
 export interface SyncedBooking extends Booking {
   readonly id: string;

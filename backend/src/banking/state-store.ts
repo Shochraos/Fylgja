@@ -1,8 +1,8 @@
 import { dlopen, read } from 'bun:ffi';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { failureReason, isCalendarDate as isDate, isRecord, isUnknownArray, requireValid, ValidationError } from './fints/checks';
@@ -205,7 +205,7 @@ async function prepareDirectory(path: string): Promise<FileHandle> {
   const ancestors = [];
   for (let current = path; current !== dirname(current); current = dirname(current)) ancestors.unshift(current);
   for (const ancestor of ancestors) {
-    let info;
+    let info: Stats;
     try {
       info = await lstat(ancestor);
     } catch (error) {

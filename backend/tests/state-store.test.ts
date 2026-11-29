@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReadAccount } from '../src/banking/fints/types';
 import { LocalStateStore, stateDigest } from '../src/banking/state-store';
-import { syncAccount } from '../src/banking/sync';
 import type { DeliverBatch } from '../src/banking/sync';
+import { syncAccount } from '../src/banking/sync';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const window = { accountKey: 'state-test-account', from: '2026-01-01', to: '2026-01-31' } as const;

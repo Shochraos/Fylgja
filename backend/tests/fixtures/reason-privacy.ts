@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
-import { failureReasons } from '../../src/banking/fints/types';
 import { fakeIng, privateCanary } from '../../src/banking/fints/fake-ing-bank';
+import { failureReasons } from '../../src/banking/fints/types';
 
 const privateValues = [
   privateCanary,

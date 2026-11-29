@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { chmod, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { LocalStateStore, stateDigest } from '../src/banking/state-store';
-import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
-import { syncAccount } from '../src/banking/sync';
 import type { DeliverBatch, SyncBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
+import { syncAccount } from '../src/banking/sync';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const january = { accountKey: 'synthetic-account', from: '2026-01-01', to: '2026-01-31' } as const;
