@@ -8,7 +8,8 @@ async function expectSanitizedFailure(attempt: Promise<string>) {
   const result = await attempt.then(() => undefined, (error: unknown) => error);
   expect(result).toBeInstanceOf(Error);
   expect(String(result)).not.toContain(canary);
-  expect((result as Error).cause).toBeUndefined();
+  expect(result).toEqual(expect.objectContaining({ reason: 'transportFailed' }));
+  expect(result).not.toHaveProperty('cause');
 }
 
 test('posts a Base64-wrapped Latin-1 request to the exact ING endpoint', async () => {

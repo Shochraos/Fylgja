@@ -27,15 +27,15 @@ test.each([['default', []], ['explicit synthetic', ['--mode=synthetic']]] as con
     '2026-01-29 | 2026-01-30 | 1 | EUR',
     'Booked balance: 8000 minor units (EUR)',
     'PASS  Both initial purchases retained',
-    'PASS  Failed delivery: checkpoint unchanged',
+    'PASS  delivery: deliveryFailed (deliveryFailed), checkpoint unchanged',
     'PASS  Overlapping read adds one booking',
     'PASS  Replaying the same period adds none',
     'PASS  Delivered bookings stored once by ID',
     'PASS  Confirmed empty period',
-    'PASS  challenge: actionRequired, checkpoint unchanged',
-    'PASS  interrupted: incomplete, checkpoint unchanged',
-    'PASS  malformed: incomplete, checkpoint unchanged',
-    'PASS  Rejected login blocks the next read',
+    'PASS  challenge: actionRequired (approvalRequired), checkpoint unchanged',
+    'PASS  interrupted: incomplete (transportFailed), checkpoint unchanged',
+    'PASS  malformed: incomplete (replyMalformed), checkpoint unchanged',
+    'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
   ]);
 });
 

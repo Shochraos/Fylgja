@@ -1,4 +1,5 @@
 import type { FinTSTransport } from 'lib-fints';
+import { ValidationError } from './checks';
 
 export const ingFinTsUrl = 'https://fints.ing.de/fints/';
 
@@ -9,7 +10,7 @@ const maxEncodedReplyBytes = Math.ceil(maxReplyBytes / 3) * 4 + 64 * 1024;
 const deadlineMs = 20_000;
 
 function exchangeFailure() {
-  return new Error('ING FinTS exchange failed');
+  return new ValidationError('transportFailed');
 }
 
 async function readWireResponse(response: Response, signal: AbortSignal): Promise<string> {

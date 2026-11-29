@@ -1,3 +1,50 @@
+export const failureReasons = Object.freeze([
+  'invalidProfile',
+  'invalidWindow',
+  'invalidSession',
+  'windowSkipsCheckpoint',
+  'accountKeyMismatch',
+  'transportFailed',
+  'replyMalformed',
+  'replyUncorrelated',
+  'unexpectedBankAnswer',
+  'tooManyExchanges',
+  'approvalRequired',
+  'loginRejected',
+  'initializationRefused',
+  'accountNotFound',
+  'accountNotCheckingEur',
+  'ordersUnavailable',
+  'lookbackExceeded',
+  'statementAccountMismatch',
+  'statementSequenceBroken',
+  'statementUnbalanced',
+  'statementEndNotCovered',
+  'bookingInvalid',
+  'bookingOutsideWindow',
+  'balanceInvalid',
+  'balanceBeforeWindowEnd',
+  'readResultInvalid',
+  'readerThrew',
+  'deliveryFailed',
+  'platformUnsupported',
+  'statePathUnsafe',
+  'stateUnreadable',
+  'stateVersionUnsupported',
+  'stateWriteFailed',
+  'unexpectedError',
+  'committedBookingMissing',
+  'referenceReused',
+  'interruptedRun',
+  'recoveryAcknowledgementRequired',
+] as const);
+
+export type FailureReason = typeof failureReasons[number];
+
+export function isFailureReason(value: unknown): value is FailureReason {
+  return failureReasons.some(reason => reason === value);
+}
+
 export interface Money {
   readonly amountMinor: bigint;
   readonly currency: string;
@@ -24,8 +71,8 @@ export interface ReadWindow {
 
 export type ReadResult =
   | { readonly kind: 'complete'; readonly bookings: readonly Booking[]; readonly balance: BookedBalance; readonly session: string }
-  | { readonly kind: 'actionRequired' }
-  | { readonly kind: 'incomplete' }
-  | { readonly kind: 'failed'; readonly authRejected: boolean };
+  | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
+  | { readonly kind: 'incomplete'; readonly reason: FailureReason }
+  | { readonly kind: 'failed'; readonly authRejected: boolean; readonly reason: FailureReason };
 
 export type ReadAccount = (window: ReadWindow, previousSession?: string) => Promise<ReadResult>;

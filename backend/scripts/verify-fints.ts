@@ -6,12 +6,16 @@ import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { LocalStateStore } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
-import type { DeliverBatch, SyncedBooking } from '../src/banking/sync';
+import type { DeliverBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
 
 const discard: DeliverBatch = () => {};
 
 function fixtureReader(scenario: IngScenario) {
   return createIngReader(fakeIng, fakeIngBank(scenario).exchange, fakeNow);
+}
+
+function describeOutcome(result: SyncResult): string {
+  return 'reason' in result && result.reason ? `${result.kind} (${result.reason})` : result.kind;
 }
 
 async function verify(directory: string): Promise<boolean> {
@@ -26,12 +30,12 @@ async function verify(directory: string): Promise<boolean> {
   const undelivered = await syncAccount(state, fakeWindow, fixtureReader('repeat'), () => {
     throw new Error('Synthetic storage failure');
   });
-  const deliveryHeld = undelivered.kind === 'deliveryFailed' && (await readFile(checkpointPath)).equals(afterInitial);
+  const deliveryHeld = undelivered.kind === 'deliveryFailed' && undelivered.reason === 'deliveryFailed' && (await readFile(checkpointPath)).equals(afterInitial);
   const repeat = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
   const replay = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
   const checks = new Map<string, boolean>([
     ['Both initial purchases retained', initial.kind === 'complete' && initial.added === 2 && initial.bookings.length === 2],
-    ['Failed delivery: checkpoint unchanged', deliveryHeld],
+    [`delivery: ${describeOutcome(undelivered)}, checkpoint unchanged`, deliveryHeld],
     ['Overlapping read adds one booking', repeat.kind === 'complete' && repeat.added === 1 && repeat.bookings.length === 3 && repeat.newBookings[0]?.amountMinor === 1n],
     ['Replaying the same period adds none', replay.kind === 'complete' && replay.added === 0 && replay.bookings.length === 3],
     ['Delivered bookings stored once by ID', stored.size === 3],
@@ -40,9 +44,14 @@ async function verify(directory: string): Promise<boolean> {
   const empty = await syncAccount(new LocalStateStore(join(directory, 'empty')), fakeWindow, fixtureReader('empty'), discard);
   checks.set('Confirmed empty period', empty.kind === 'complete' && empty.bookings.length === 0);
   const checkpoint = await readFile(checkpointPath);
-  for (const [scenario, expected] of [['challenge', 'actionRequired'], ['interrupted', 'incomplete'], ['malformed', 'incomplete']] as const) {
+  for (const [scenario, expected, reason] of [
+    ['challenge', 'actionRequired', 'approvalRequired'],
+    ['interrupted', 'incomplete', 'transportFailed'],
+    ['malformed', 'incomplete', 'replyMalformed'],
+  ] as const) {
     const result = await syncAccount(state, fakeWindow, fixtureReader(scenario), discard);
-    checks.set(`${scenario}: ${expected}, checkpoint unchanged`, result.kind === expected && (await readFile(checkpointPath)).equals(checkpoint));
+    checks.set(`${scenario}: ${describeOutcome(result)}, checkpoint unchanged`,
+      result.kind === expected && result.reason === reason && (await readFile(checkpointPath)).equals(checkpoint));
   }
   const rejected = await syncAccount(state, fakeWindow, fixtureReader('init-rejected'), discard);
   const next = fixtureReader('repeat');
@@ -51,7 +60,9 @@ async function verify(directory: string): Promise<boolean> {
     attempted = true;
     return next(window, session);
   }, discard);
-  checks.set('Rejected login blocks the next read', rejected.kind === 'authHalted' && halted.kind === 'authHalted' && !attempted);
+  checks.set(`rejected login: ${describeOutcome(rejected)}, blocks the next read`,
+    rejected.kind === 'authHalted' && rejected.reason === 'initializationRefused' &&
+    halted.kind === 'authHalted' && !('reason' in halted) && !attempted);
 
   console.log('Synthetic FinTS verification (no bank connection)');
   if (repeat.kind === 'complete') {

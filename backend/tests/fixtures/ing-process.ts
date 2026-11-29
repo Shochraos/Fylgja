@@ -25,5 +25,5 @@ console.log(JSON.stringify({
   kind: result.kind,
   calls,
   synchronized: bank.seen.includes('HKSYN'),
-  ...(result.kind === 'complete' ? { added: result.added, bookings: result.bookings.length } : {}),
+  ...(result.kind === 'complete' ? { added: result.added, bookings: result.bookings.length } : 'reason' in result ? { reason: result.reason } : {}),
 }));

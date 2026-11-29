@@ -2,7 +2,9 @@ import {
   LocalStateStore, isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest,
 } from './state-store';
 import type { BookingEvidence, BookingOccurrence } from './state-store';
-import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from './fints/types';
+import { isRecord, isUnknownArray } from './fints/checks';
+import { isFailureReason } from './fints/types';
+import type { BookedBalance, Booking, FailureReason, ReadAccount, ReadWindow } from './fints/types';
 
 export interface SyncedBooking extends Booking {
   readonly id: string;
@@ -16,14 +18,14 @@ export type SyncResult =
     readonly newBookings: readonly SyncedBooking[];
     readonly balance: BookedBalance;
   }
-  | { readonly kind: 'actionRequired' }
-  | { readonly kind: 'incomplete' }
-  | { readonly kind: 'failed' }
-  | { readonly kind: 'authHalted' }
-  | { readonly kind: 'ambiguous' }
-  | { readonly kind: 'deliveryFailed' }
+  | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
+  | { readonly kind: 'incomplete'; readonly reason: FailureReason }
+  | { readonly kind: 'failed'; readonly reason: FailureReason }
+  | { readonly kind: 'authHalted'; readonly reason?: 'loginRejected' | 'initializationRefused' }
+  | { readonly kind: 'ambiguous'; readonly reason: FailureReason }
+  | { readonly kind: 'deliveryFailed'; readonly reason: FailureReason }
   | { readonly kind: 'busy' }
-  | { readonly kind: 'recoveryRequired' };
+  | { readonly kind: 'recoveryRequired'; readonly reason: FailureReason };
 
 export interface SyncBatch {
   readonly bookings: readonly SyncedBooking[];
@@ -41,16 +43,17 @@ function isAmount(value: unknown): value is bigint {
   return typeof value === 'bigint' && value.toString().length <= 128;
 }
 
-function readBookings(input: readonly Booking[], { from, to }: ReadWindow): Booking[] | undefined {
-  if (!Array.isArray(input)) return undefined;
+function readBookings(input: unknown, { from, to }: ReadWindow): Booking[] | undefined {
+  if (!isUnknownArray(input)) return;
   const bookings: Booking[] = [];
-  for (const row of input as readonly Booking[]) {
-    if (row?.entryStatus === 'pending') continue;
-    if (row?.entryStatus !== 'booked' || !isDate(row.bookingDate) || row.bookingDate < from || row.bookingDate > to ||
-        !isDate(row.valueDate) || !isAmount(row.amountMinor) || !isCurrency(row.currency) ||
-        !isOptionalText(row.bankReference) || !isOptionalText(row.description)) return undefined;
-
+  for (const row of input) {
+    if (!isRecord(row)) return;
+    if (row.entryStatus === 'pending') continue;
+    if (row.entryStatus !== 'booked') return;
     const { bookingDate, valueDate, amountMinor, currency, bankReference, description } = row;
+    if (!isDate(bookingDate) || bookingDate < from || bookingDate > to || !isDate(valueDate)) return;
+    if (!isAmount(amountMinor) || !isCurrency(currency)) return;
+    if (!isOptionalText(bankReference) || !isOptionalText(description)) return;
     bookings.push({
       bookingDate, valueDate, amountMinor, currency, entryStatus: 'booked',
       ...(bankReference === undefined ? {} : { bankReference }),
@@ -58,6 +61,14 @@ function readBookings(input: readonly Booking[], { from, to }: ReadWindow): Book
     });
   }
   return bookings;
+}
+
+function readBalance(input: unknown, end: string): BookedBalance | undefined {
+  if (!isRecord(input) || input.kind !== 'booked') return;
+  const { amountMinor, currency, observedAt } = input;
+  if (!isAmount(amountMinor) || !isCurrency(currency)) return;
+  if (!isObservationTime(observedAt) || end > observedAt.slice(0, 10)) return;
+  return Object.freeze({ kind: 'booked', amountMinor, currency, observedAt });
 }
 
 function bookingKey(row: Booking): string {
@@ -99,7 +110,7 @@ interface Reconciliation extends Omit<SyncBatch, 'balance'> {
 }
 
 function reconcile(previous: readonly BookingEvidence[], bookings: readonly Booking[], { accountKey, from, to }: ReadWindow):
-  Reconciliation | undefined {
+  Reconciliation | Extract<SyncResult, { kind: 'ambiguous' }> {
   const groups = new Map<string, { date: string; current: CurrentOccurrence[] }>();
   const current = bookings.map((booking): CurrentOccurrence => {
     const { bookingDate, bankReference, description } = booking;
@@ -128,7 +139,7 @@ function reconcile(previous: readonly BookingEvidence[], bookings: readonly Book
       }
       continue;
     }
-    if ((groups.get(row.key)?.current.length ?? 0) < row.occurrences.length) return undefined;
+    if ((groups.get(row.key)?.current.length ?? 0) < row.occurrences.length) return { kind: 'ambiguous', reason: 'committedBookingMissing' };
     overlap.set(row.key, row.occurrences);
   }
 
@@ -137,7 +148,9 @@ function reconcile(previous: readonly BookingEvidence[], bookings: readonly Book
     assignOrdinals(committed, group.current);
     const occurrences: BookingOccurrence[] = [];
     for (const { ordinal, evidence } of group.current) {
-      if (ordinal > committed.length && evidence.reference !== null && outsideReferences.has(evidence.reference)) return undefined;
+      if (ordinal > committed.length && evidence.reference !== null && outsideReferences.has(evidence.reference)) {
+        return { kind: 'ambiguous', reason: 'referenceReused' };
+      }
       occurrences[ordinal - 1] = evidence;
     }
     rows.push({ date: group.date, key, occurrences });
@@ -157,52 +170,62 @@ export async function syncAccount(
   store: LocalStateStore, window: ReadWindow, reader: ReadAccount, deliver: DeliverBatch,
 ): Promise<SyncResult> {
   const request = Object.freeze({ accountKey: window.accountKey, from: window.from, to: window.to });
-  if (!isAccountKey(request.accountKey) || !isDate(request.from) || !isDate(request.to) || request.from > request.to) {
-    return { kind: 'failed' };
-  }
+  const validDates = isDate(request.from) && isDate(request.to) && request.from <= request.to;
+  if (!isAccountKey(request.accountKey) || !validDates) return { kind: 'failed', reason: 'invalidWindow' };
 
   return store.withAccount<SyncResult>(request.accountKey, async ({ state, commit }) => {
     if (state.authHalted) return { kind: 'authHalted' };
     const previousThrough = state.committed?.through;
-    if (previousThrough && request.to > previousThrough && request.from > previousThrough) return { kind: 'incomplete' };
-    let result: ReadResult;
+    if (previousThrough && request.from > previousThrough) return { kind: 'incomplete', reason: 'windowSkipsCheckpoint' };
+    let result: unknown;
     try {
       result = await reader(request, state.session ?? undefined);
     } catch {
-      return { kind: 'failed' };
+      return { kind: 'failed', reason: 'readerThrew' };
     }
-    switch (result.kind) {
+    const invalidRead = { kind: 'failed', reason: 'readResultInvalid' } satisfies SyncResult;
+    if (!isRecord(result)) return invalidRead;
+    const kind = result.kind;
+    switch (kind) {
       case 'actionRequired':
-      case 'incomplete':
-        return { kind: result.kind };
-      case 'failed':
-        if (result.authRejected === true) {
+      case 'incomplete': {
+        const reason = result.reason;
+        if (!isFailureReason(reason)) return invalidRead;
+        return kind === 'actionRequired' ? { kind: 'actionRequired', reason } : { kind: 'incomplete', reason };
+      }
+      case 'failed': {
+        const { authRejected, reason } = result;
+        if (typeof authRejected !== 'boolean' || !isFailureReason(reason)) return invalidRead;
+        if (authRejected) {
+          if (reason !== 'loginRejected' && reason !== 'initializationRefused') return invalidRead;
           await commit({ ...state, authHalted: true });
-          return { kind: 'authHalted' };
+          return { kind: 'authHalted', reason };
         }
-        return { kind: 'failed' };
+        return { kind: 'failed', reason };
+      }
       case 'complete': {
-        if (!isSession(result.session) || result.balance?.kind !== 'booked' || !isAmount(result.balance.amountMinor) ||
-            !isCurrency(result.balance.currency) || !isObservationTime(result.balance.observedAt) ||
-            request.to > result.balance.observedAt.slice(0, 10)) return { kind: 'incomplete' };
+        const invalidComplete = { kind: 'incomplete', reason: 'readResultInvalid' } satisfies SyncResult;
+        const { session } = result;
+        if (!isSession(session)) return invalidComplete;
+        const balance = readBalance(result.balance, request.to);
+        if (!balance) return invalidComplete;
         const bookings = readBookings(result.bookings, request);
-        if (!bookings) return { kind: 'incomplete' };
+        if (!bookings) return invalidComplete;
 
         const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
-        if (!reconciliation) return { kind: 'ambiguous' };
+        if ('kind' in reconciliation) return reconciliation;
         const { bookings: identified, newBookings, rows } = reconciliation;
         const { from, to } = request;
-        const { amountMinor, currency, observedAt } = result.balance;
-        const balance: BookedBalance = Object.freeze({ kind: 'booked', amountMinor, currency, observedAt });
+        const { amountMinor, currency, observedAt } = balance;
         const batch: SyncBatch = Object.freeze({ bookings: identified, newBookings, balance });
         try {
           await deliver(batch);
         } catch {
-          return { kind: 'deliveryFailed' };
+          return { kind: 'deliveryFailed', reason: 'deliveryFailed' };
         }
         await commit({
           authHalted: false,
-          session: result.session,
+          session,
           committed: {
             window: { from, to }, through: previousThrough && previousThrough > to ? previousThrough : to, rows,
             balance: { amountMinor: amountMinor.toString(), currency, observedAt },
@@ -211,7 +234,7 @@ export async function syncAccount(
         return { kind: 'complete', added: batch.newBookings.length, ...batch };
       }
       default:
-        return { kind: 'failed' };
+        return invalidRead;
     }
   });
 }

@@ -29,16 +29,16 @@ test('ING adapter preserves overlap and stops unsafe reads across fresh processe
     expect(run('initial')).toMatchObject({ kind: 'complete', added: 2, bookings: 2, synchronized: true });
     const baseline = await readFile(statePath, 'utf8');
     for (const value of [fakeIng.pin, fakeIng.userId, fakeIng.iban, privateCanary]) expect(baseline).not.toContain(value);
-    expect(run('missing')).toMatchObject({ kind: 'incomplete', synchronized: false });
+    expect(run('missing')).toMatchObject({ kind: 'incomplete', reason: 'statementSequenceBroken', synchronized: false });
     expect(await readFile(statePath, 'utf8')).toBe(baseline);
-    expect(run('early-close')).toMatchObject({ kind: 'incomplete', synchronized: false });
+    expect(run('early-close')).toMatchObject({ kind: 'incomplete', reason: 'statementEndNotCovered', synchronized: false });
     expect(await readFile(statePath, 'utf8')).toBe(baseline);
-    expect(run('challenge')).toMatchObject({ kind: 'actionRequired', synchronized: false });
+    expect(run('challenge')).toMatchObject({ kind: 'actionRequired', reason: 'approvalRequired', synchronized: false });
     expect(await readFile(statePath, 'utf8')).toBe(baseline);
     expect(run('repeat')).toMatchObject({ kind: 'complete', added: 1, bookings: 3, synchronized: false });
     expect(run('repeat')).toMatchObject({ kind: 'complete', added: 0, bookings: 3, synchronized: false });
     const rejected = run('rejected');
-    expect(rejected).toMatchObject({ kind: 'authHalted', synchronized: false });
+    expect(rejected).toMatchObject({ kind: 'authHalted', reason: 'loginRejected', synchronized: false });
     expect(rejected.calls).toBeGreaterThan(0);
     expect(run('repeat')).toEqual({ kind: 'authHalted', calls: 0, synchronized: false });
   } finally {

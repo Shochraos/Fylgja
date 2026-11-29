@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { LocalStateStore, stateDigest } from '../src/banking/state-store';
+import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { syncAccount } from '../src/banking/sync';
-import type { DeliverBatch, SyncBatch, SyncedBooking } from '../src/banking/sync';
+import type { DeliverBatch, SyncBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
+import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const january = { accountKey: 'synthetic-account', from: '2026-01-01', to: '2026-01-31' } as const;
 const balance: BookedBalance = { kind: 'booked', amountMinor: 9_007_199_254_740_993n, currency: 'EUR', observedAt: '2026-01-31T10:00:00Z' };
@@ -147,13 +149,13 @@ test.each(['rejects', 'throws'] as const)('a delivery that %s commits nothing an
   const failing: DeliverBatch = mode === 'rejects'
     ? async batch => {
       failedIds = batch.newBookings.map(booking => booking.id);
-      throw new Error('sink offline');
+      throw new Error(`${privateCanary} ${fakeIng.pin} ${fakeIng.userId} ${fakeIng.iban} ${purchase.amountMinor}`);
     }
     : batch => {
       failedIds = batch.newBookings.map(booking => booking.id);
-      throw new Error('sink offline');
+      throw new Error(`${privateCanary} ${fakeIng.pin} ${fakeIng.userId} ${fakeIng.iban} ${purchase.amountMinor}`);
     };
-  expect(await syncAccount(store, january, reader([purchase, later]), failing)).toEqual({ kind: 'deliveryFailed' });
+  expectSafeDiagnostic(await syncAccount(store, january, reader([purchase, later]), failing)).toEqual({ kind: 'deliveryFailed', reason: 'deliveryFailed' });
   expect(await stateBytes()).toBe(before);
   expect(await readdir(directory)).toEqual(['state.json']);
 
@@ -173,7 +175,7 @@ test('a checkpoint failure after delivery is recovered and redelivers the same I
     await chmod(directory, 0o500);
   });
   await chmod(directory, 0o700);
-  expect(blocked).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(blocked).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
   expect(await readdir(directory)).toContain('interrupted-run.json');
 
   expect(await store.recoverInterruptedRun(january.accountKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
@@ -190,16 +192,16 @@ test('outcomes other than complete never deliver', async () => {
   expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
   let deliveries = 0;
   const count: DeliverBatch = () => { deliveries++; };
-  const outcomes: [ReadAccount, string][] = [
-    [async () => ({ kind: 'actionRequired' }), 'actionRequired'],
-    [async () => ({ kind: 'incomplete' }), 'incomplete'],
-    [async () => ({ kind: 'failed', authRejected: false }), 'failed'],
-    [reader([]), 'ambiguous'],
-    [async () => ({ kind: 'failed', authRejected: true }), 'authHalted'],
-    [reader([purchase]), 'authHalted'],
+  const outcomes: [ReadAccount, SyncResult][] = [
+    [async () => ({ kind: 'actionRequired', reason: 'approvalRequired' }), { kind: 'actionRequired', reason: 'approvalRequired' }],
+    [async () => ({ kind: 'incomplete', reason: 'statementSequenceBroken' }), { kind: 'incomplete', reason: 'statementSequenceBroken' }],
+    [async () => ({ kind: 'failed', authRejected: false, reason: 'transportFailed' }), { kind: 'failed', reason: 'transportFailed' }],
+    [reader([]), { kind: 'ambiguous', reason: 'committedBookingMissing' }],
+    [async () => ({ kind: 'failed', authRejected: true, reason: 'initializationRefused' }), { kind: 'authHalted', reason: 'initializationRefused' }],
+    [reader([purchase]), { kind: 'authHalted' }],
   ];
-  for (const [read, kind] of outcomes) {
-    expect(await syncAccount(store, january, read, count)).toEqual({ kind } as never);
+  for (const [read, expected] of outcomes) {
+    expectSafeDiagnostic(await syncAccount(store, january, read, count)).toEqual(expected);
   }
   expect(deliveries).toBe(0);
 });
@@ -236,7 +238,7 @@ test('advancing reads must include the committed frontier even after a historica
     calls++;
     return confirmed([], 'next-session', advance.to);
   };
-  expect(await syncAccount(store, advance, observe, discard)).toEqual({ kind: 'incomplete' });
+  expectSafeDiagnostic(await syncAccount(store, advance, observe, discard)).toEqual({ kind: 'incomplete', reason: 'windowSkipsCheckpoint' });
   expect(calls).toBe(0);
   expect(await stateBytes()).toBe(before);
 
@@ -250,8 +252,8 @@ test('a complete read cannot cover dates after its booked balance observation', 
   const before = await stateBytes();
   const advance = { ...january, from: january.to, to: '2026-02-05' };
   const later = { ...purchase, bookingDate: advance.to, valueDate: advance.to };
-  expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-04T23:30:00-02:00'), discard))
-    .toEqual({ kind: 'incomplete' });
+  expectSafeDiagnostic(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-04T23:30:00-02:00'), discard))
+    .toEqual({ kind: 'incomplete', reason: 'readResultInvalid' });
   expect(await stateBytes()).toBe(before);
   expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-05T00:30:00+02:00'), discard))
     .toMatchObject({ kind: 'complete', added: 1 });
@@ -337,7 +339,7 @@ test('leaves the checkpoint and session intact when a committed twin disappears 
     [first, { ...second, currency: 'USD' }],
   ];
   for (const bookings of failures) {
-    expect(await syncAccount(store, january, reader(bookings, 'new-session'), discard)).toEqual({ kind: 'ambiguous' });
+    expectSafeDiagnostic(await syncAccount(store, january, reader(bookings, 'new-session'), discard)).toEqual({ kind: 'ambiguous', reason: 'committedBookingMissing' });
     expect(await stateBytes()).toBe(before);
   }
   expect(await syncAccount(store, january, reader([second, first]), discard)).toMatchObject({ kind: 'complete', added: 0 });
@@ -349,8 +351,8 @@ test('does not accept a new row reusing a reference outside the requested window
   const february = { ...january, from: '2026-02-01', to: '2026-02-28' };
   expect(await syncAccount(store, january, reader([oldRow]), discard)).toMatchObject({ kind: 'complete' });
   const before = await stateBytes();
-  expect(await syncAccount(store, { ...february, from: january.to }, reader([newRow], undefined, february.to), discard))
-    .toEqual({ kind: 'ambiguous' });
+  expectSafeDiagnostic(await syncAccount(store, { ...february, from: january.to }, reader([newRow], undefined, february.to), discard))
+    .toEqual({ kind: 'ambiguous', reason: 'referenceReused' });
   expect(await stateBytes()).toBe(before);
 
   const bothDates = { ...january, to: february.to };
@@ -369,7 +371,7 @@ test('an edited committed occurrence may reuse a reference outside the window bu
   const edited = { ...purchase, bankReference: referenced.bankReference };
   const appended = { ...purchase, description: 'new occurrence' };
 
-  expect(await syncAccount(store, overlap, reader([edited, purchase]), discard)).toEqual({ kind: 'ambiguous' });
+  expectSafeDiagnostic(await syncAccount(store, overlap, reader([edited, purchase]), discard)).toEqual({ kind: 'ambiguous', reason: 'referenceReused' });
   expect(await stateBytes()).toBe(before);
   const result = await syncAccount(store, overlap, reader([edited, appended]), discard);
   expect(result.kind).toBe('complete');
@@ -380,20 +382,29 @@ test('does not count pending rows and accepts an authoritative empty booked peri
   const pending = { ...purchase, entryStatus: 'pending' } as const;
   expect(await syncAccount(store, january, reader([pending]), discard)).toMatchObject({ kind: 'complete', added: 0, bookings: [], balance });
   expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete', added: 1, bookings: [purchase], balance });
-  expect(await syncAccount(store, january, reader([pending]), discard)).toEqual({ kind: 'ambiguous' });
+  expectSafeDiagnostic(await syncAccount(store, january, reader([pending]), discard)).toEqual({ kind: 'ambiguous', reason: 'committedBookingMissing' });
 });
 
 test('unconfirmed and malformed reads cannot commit a new snapshot', async () => {
   expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
   const before = await stateBytes();
   const cases: ReadResult[] = [
-    { kind: 'actionRequired' }, { kind: 'incomplete' }, { kind: 'failed', authRejected: false },
+    { kind: 'actionRequired', reason: 'approvalRequired' },
+    { kind: 'incomplete', reason: 'statementUnbalanced' },
+    { kind: 'failed', authRejected: false, reason: 'transportFailed' },
     confirmed([purchase], 'session\nwire-message'),
     confirmed([{ ...purchase, bookingDate: '2026-02-01' }]),
     { kind: 'complete', bookings: [purchase], balance: { ...balance, observedAt: '2026-02-30' }, session: 'session-v2' },
   ];
   for (const result of cases) {
-    expect(await syncAccount(store, january, async () => result, discard)).toEqual({ kind: result.kind === 'complete' ? 'incomplete' : result.kind });
+    const synced = await syncAccount(store, january, async () => result, discard);
+    expectSafeDiagnostic(synced);
+    if (result.kind === 'complete') {
+      expectSafeDiagnostic(synced).toEqual({ kind: 'incomplete', reason: 'readResultInvalid' });
+    } else {
+      expect(synced.kind).toBe(result.kind);
+      expect(synced).toHaveProperty('reason', result.reason);
+    }
     expect(await stateBytes()).toBe(before);
   }
 });
@@ -402,9 +413,9 @@ test('a throwing reader fails without leaving the interrupted-run marker', async
   expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
   const before = await stateBytes();
   let deliveries = 0;
-  expect(await syncAccount(store, january, async () => {
-    throw new Error('Synthetic reader failure');
-  }, () => { deliveries++; })).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(store, january, async () => {
+    throw new Error(`${privateCanary} ${fakeIng.pin} ${fakeIng.userId} ${fakeIng.iban} ${purchase.amountMinor}`);
+  }, () => { deliveries++; })).toEqual({ kind: 'failed', reason: 'readerThrew' });
   expect(deliveries).toBe(0);
   expect(await stateBytes()).toBe(before);
   expect(await readdir(directory)).toEqual(['state.json']);
@@ -418,18 +429,20 @@ test('invalid windows do not call the reader', async () => {
     { ...january, from: '2026-02-30' }, { ...january, to: '2025-12-31' }, { ...january, accountKey: ' ' },
   ];
   for (const window of windows) {
-    expect(await syncAccount(store, window, async () => {
+    expectSafeDiagnostic(await syncAccount(store, window, async () => {
       calls++;
       return confirmed([]);
-    }, discard)).toEqual({ kind: 'failed' });
+    }, discard)).toEqual({ kind: 'failed', reason: 'invalidWindow' });
   }
   expect(calls).toBe(0);
 });
 
 test('explicit auth rejection halts fresh stores until the owner resets that account', async () => {
   expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
-  expect(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: false }), discard)).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: true }), discard)).toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: false, reason: 'transportFailed' }), discard))
+    .toEqual({ kind: 'failed', reason: 'transportFailed' });
+  expectSafeDiagnostic(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: true, reason: 'loginRejected' }), discard))
+    .toEqual({ kind: 'authHalted', reason: 'loginRejected' });
 
   const freshStore = new LocalStateStore(directory);
   let calls = 0;
@@ -438,11 +451,33 @@ test('explicit auth rejection halts fresh stores until the owner resets that acc
     expect(session).toBeUndefined();
     return confirmed([purchase]);
   };
-  expect(await syncAccount(freshStore, january, observeReset, discard)).toEqual({ kind: 'authHalted' });
-  expect(await freshStore.resetAuth('different-account')).toEqual({ kind: 'failed' });
-  expect(await syncAccount(freshStore, january, observeReset, discard)).toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await syncAccount(freshStore, january, observeReset, discard)).toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await freshStore.resetAuth('different-account')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+  expectSafeDiagnostic(await syncAccount(freshStore, january, observeReset, discard)).toEqual({ kind: 'authHalted' });
   expect(calls).toBe(0);
   expect(await freshStore.resetAuth(january.accountKey)).toEqual({ kind: 'reset' });
   expect(await syncAccount(freshStore, january, observeReset, discard)).toMatchObject({ kind: 'complete', added: 0 });
   expect(calls).toBe(1);
+});
+
+test('does not propagate a malformed reader result or a forged reason', async () => {
+  const secret = `${privateCanary} ${fakeIng.pin} ${fakeIng.userId} ${fakeIng.iban} ${purchase.amountMinor}`;
+  for (const payload of [null, { kind: 'failed', authRejected: true, reason: secret }, { kind: 'actionRequired', reason: secret }]) {
+    const result = await syncAccount(store, january, async () => JSON.parse(JSON.stringify(payload)), discard);
+    expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'readResultInvalid' });
+    expect(JSON.stringify(result)).not.toContain(secret);
+    expect(await readdir(directory)).toEqual([]);
+  }
+});
+test('validates and returns the same reason even if a reader exposes a getter', async () => {
+  let reads = 0;
+  const result = await syncAccount(store, january, async () => ({
+    kind: 'actionRequired',
+    get reason() {
+      return reads++ === 0 ? 'approvalRequired' : JSON.parse(JSON.stringify(privateCanary));
+    },
+  }), discard);
+  expect(reads).toBe(1);
+  expectSafeDiagnostic(result).toEqual({ kind: 'actionRequired', reason: 'approvalRequired' });
+  expect(JSON.stringify(result).includes(privateCanary)).toBe(false);
 });

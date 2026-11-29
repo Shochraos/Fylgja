@@ -1,86 +1,116 @@
-import type { Statement } from 'lib-fints';
-import { euroMinor, isIngDate, requireValid } from './checks';
+import { euroMinor, isIngDate, isRecord, isUnknownArray, requireValid } from './checks';
 import type { Booking, ReadWindow } from './types';
 
 export type StatementOrder = 'HKKAZ' | 'HKCAZ';
 export const ingCamtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
 
-function bookingDay(monthDay: string | undefined, { from, to }: ReadWindow): string {
-  requireValid(monthDay && /^\d{4}$/.test(monthDay));
+export function isStatementParseError(error: unknown): boolean {
+  return error instanceof Error && (error.message === 'MT940 statement parsing failed' || error.message === 'CAMT statement parsing failed');
+}
+
+function bookingDay(monthDay: unknown, { from, to }: ReadWindow): string {
+  requireValid(typeof monthDay === 'string' && /^\d{4}$/.test(monthDay), 'bookingInvalid');
   const suffix = `-${monthDay.slice(0, 2)}-${monthDay.slice(2)}`;
   const years = new Set([from.slice(0, 4), to.slice(0, 4)]);
-  const days = [...years].map(year => year + suffix).filter(day => isIngDate(day) && day >= from && day <= to);
+  const calendarDays = [...years].map(year => year + suffix).filter(isIngDate);
+  requireValid(calendarDays.length > 0, 'bookingInvalid');
+  const days = calendarDays.filter(day => day >= from && day <= to);
   const day = days[0];
-  requireValid(days.length === 1 && day);
+  requireValid(days.length === 1 && day, 'bookingOutsideWindow');
   return day;
 }
 
-function statementBalance(balance: Statement['openingBalance'] | undefined) {
-  requireValid(balance?.currency === 'EUR' && isIngDate(balance.dateText));
-  return { date: balance.dateText, amountMinor: euroMinor(balance.amountText) };
+function statementBalance(balance: unknown) {
+  requireValid(isRecord(balance), 'statementUnbalanced');
+  const { currency, dateText, amountText } = balance;
+  requireValid(currency === 'EUR', 'statementUnbalanced');
+  requireValid(isIngDate(dateText), 'statementUnbalanced');
+  return { date: dateText, amountMinor: euroMinor(amountText, 'statementUnbalanced'), type: balance.type };
 }
 
-function pageOf(statement: Statement, order: StatementOrder) {
+function pageOf(statement: Record<string, unknown>, order: StatementOrder, openingType: unknown, closingType: unknown) {
   const reference = statement.transactionReference;
-  requireValid(reference);
+  requireValid(typeof reference === 'string' && reference.length > 0, 'statementSequenceBroken');
   if (order === 'HKKAZ') {
-    const fields = statement.number?.match(/^(\d{1,5})(?:\/(\d{1,5}))?$/);
-    requireValid(fields);
+    requireValid(typeof statement.number === 'string', 'statementSequenceBroken');
+    const fields = statement.number.match(/^(\d{1,5})(?:\/(\d{1,5}))?$/);
+    requireValid(fields, 'statementSequenceBroken');
     const page = Number(fields[2] ?? '1');
-    const last = statement.closingBalance?.type === '62F';
-    requireValid(page > 0 && statement.openingBalance?.type === (page === 1 ? '60F' : '60M') &&
-      (last || statement.closingBalance?.type === '62M'));
+    const last = closingType === '62F';
+    requireValid(page > 0, 'statementSequenceBroken');
+    requireValid(openingType === (page === 1 ? '60F' : '60M'), 'statementSequenceBroken');
+    requireValid(last || closingType === '62M', 'statementSequenceBroken');
     return { reference, period: Number(fields[1]), page, last };
   }
+  requireValid(statement.accountCurrency === 'EUR', 'statementUnbalanced');
+  requireValid(openingType === 'OPBD' && closingType === 'CLBD', 'statementUnbalanced');
   const paging = statement.pagination;
-  requireValid(statement.accountCurrency === 'EUR' && statement.openingBalance?.type === 'OPBD' &&
-    statement.closingBalance?.type === 'CLBD' && paging &&
-    /^[1-9]\d{0,9}$/.test(paging.page) && /^\d{1,18}$/.test(paging.period));
-  return { reference, period: BigInt(paging.period), page: Number(paging.page), last: paging.last };
+  requireValid(isRecord(paging), 'statementSequenceBroken');
+  const { page, period, last } = paging;
+  requireValid(typeof page === 'string' && /^[1-9]\d{0,9}$/.test(page), 'statementSequenceBroken');
+  requireValid(typeof period === 'string' && /^\d{1,18}$/.test(period), 'statementSequenceBroken');
+  requireValid(typeof last === 'boolean', 'statementSequenceBroken');
+  return { reference, period: BigInt(period), page: Number(page), last };
+}
+
+function readBooking(entry: unknown, order: StatementOrder, window: ReadWindow, opening: string, closing: string): Booking {
+  requireValid(isRecord(entry), 'bookingInvalid');
+  const bookingDate = order === 'HKCAZ' ? entry.bookingDateText : bookingDay(entry.bookingMonthDay, window);
+  const valueDate = entry.valueDateText;
+  requireValid(isIngDate(bookingDate) && isIngDate(valueDate), 'bookingInvalid');
+  const inWindow = bookingDate >= window.from && bookingDate <= window.to;
+  const inStatement = bookingDate >= opening && bookingDate <= closing;
+  requireValid(inWindow && inStatement, 'bookingOutsideWindow');
+  const isEuro = order === 'HKCAZ' ? entry.currency === 'EUR' : !entry.fundsCode || entry.fundsCode === 'R';
+  requireValid(isEuro, 'bookingInvalid');
+  const amountMinor = euroMinor(entry.amountText, 'bookingInvalid');
+  const { purpose, bookingText, bankReference } = entry;
+  const description = purpose || bookingText;
+  requireValid(description === undefined || typeof description === 'string', 'bookingInvalid');
+  requireValid(bankReference === undefined || typeof bankReference === 'string', 'bookingInvalid');
+  return { amountMinor, currency: 'EUR', bookingDate, valueDate, entryStatus: 'booked',
+    ...(bankReference ? { bankReference } : {}),
+    ...(description ? { description } : {}),
+  };
 }
 
 export function reconcileIngStatements(
-  statements: readonly Statement[], order: StatementOrder, window: ReadWindow, matchesAccount: (account: string) => boolean,
+  statements: readonly unknown[], order: StatementOrder, window: ReadWindow, matchesAccount: (account: string) => boolean,
 ): Booking[] {
   const bookings: Booking[] = [];
   const seenPages = new Set<string>();
   let previous: { page: ReturnType<typeof pageOf>; closing: ReturnType<typeof statementBalance> } | undefined;
   for (const statement of statements) {
-    requireValid(statement.account && matchesAccount(statement.account));
-    const page = pageOf(statement, order);
-    const pageKey = JSON.stringify([page.period.toString(), page.reference, page.page]);
-    requireValid(!seenPages.has(pageKey));
-    seenPages.add(pageKey);
+    requireValid(isRecord(statement), 'replyMalformed');
+    const identity = statement.account;
+    requireValid(typeof identity === 'string' && identity.length > 0 && matchesAccount(identity), 'statementAccountMismatch');
     const opening = statementBalance(statement.openingBalance);
     const closing = statementBalance(statement.closingBalance);
-    requireValid(opening.date <= closing.date && closing.date <= window.to);
+    const page = pageOf(statement, order, opening.type, closing.type);
+    const pageKey = JSON.stringify([page.period.toString(), page.reference, page.page]);
+    requireValid(!seenPages.has(pageKey), 'statementSequenceBroken');
+    seenPages.add(pageKey);
+    requireValid(opening.date <= closing.date && closing.date <= window.to, 'statementSequenceBroken');
     if (previous) {
       const prior = previous.page;
-      requireValid(opening.date === previous.closing.date && opening.amountMinor === previous.closing.amountMinor);
-      requireValid(prior.last
-        ? page.page === 1
-        : page.period === prior.period && page.page === prior.page + 1 && page.reference === prior.reference);
+      requireValid(opening.date === previous.closing.date, 'statementSequenceBroken');
+      requireValid(opening.amountMinor === previous.closing.amountMinor, 'statementUnbalanced');
+      const isNextPage = page.period === prior.period && page.page === prior.page + 1 && page.reference === prior.reference;
+      requireValid(prior.last ? page.page === 1 : isNextPage, 'statementSequenceBroken');
     } else {
-      requireValid(page.page === 1 && opening.date <= window.from);
+      requireValid(page.page === 1 && opening.date <= window.from, 'statementSequenceBroken');
     }
+    requireValid(isUnknownArray(statement.transactions), 'replyMalformed');
     let running = opening.amountMinor;
     for (const entry of statement.transactions) {
-      const bookingDate = order === 'HKCAZ' ? entry.bookingDateText : bookingDay(entry.bookingMonthDay, window);
-      const valueDate = entry.valueDateText;
-      requireValid(isIngDate(bookingDate) && isIngDate(valueDate) && bookingDate >= window.from && bookingDate <= window.to &&
-        bookingDate >= opening.date && bookingDate <= closing.date);
-      requireValid(order === 'HKCAZ' ? entry.currency === 'EUR' : !entry.fundsCode || entry.fundsCode === 'R');
-      const amountMinor = euroMinor(entry.amountText);
-      running += amountMinor;
-      const description = entry.purpose || entry.bookingText;
-      bookings.push({ amountMinor, currency: 'EUR', bookingDate, valueDate, entryStatus: 'booked',
-        ...(entry.bankReference ? { bankReference: entry.bankReference } : {}),
-        ...(description ? { description } : {}),
-      });
+      const booking = readBooking(entry, order, window, opening.date, closing.date);
+      running += booking.amountMinor;
+      bookings.push(booking);
     }
-    requireValid(running === closing.amountMinor);
+    requireValid(running === closing.amountMinor, 'statementUnbalanced');
     previous = { page, closing };
   }
-  requireValid(previous?.page.last && previous.closing.date === window.to);
+  requireValid(previous?.page.last, 'statementSequenceBroken');
+  requireValid(previous.closing.date === window.to, 'statementEndNotCovered');
   return bookings;
 }

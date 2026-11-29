@@ -7,6 +7,7 @@ import type { ReadAccount } from '../src/banking/fints/types';
 import { LocalStateStore, stateDigest } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
 import type { DeliverBatch } from '../src/banking/sync';
+import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const window = { accountKey: 'state-test-account', from: '2026-01-01', to: '2026-01-31' } as const;
 const stateModule = fileURLToPath(new URL('../src/banking/state-store.ts', import.meta.url));
@@ -57,10 +58,10 @@ test('stores private account-bound evidence without raw references, descriptions
     }],
   }]);
   let called = false;
-  expect(await syncAccount(new LocalStateStore(directory), { ...window, accountKey: 'another-account' }, async () => {
+  expectSafeDiagnostic(await syncAccount(new LocalStateStore(directory), { ...window, accountKey: 'another-account' }, async () => {
     called = true;
     return read(window);
-  }, discard)).toEqual({ kind: 'failed' });
+  }, discard)).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
   expect(called).toBe(false);
   expect(await readFile(path, 'utf8')).toBe(serialized);
 });
@@ -135,7 +136,9 @@ test('a leftover marker reports recoveryRequired, not busy', async () => {
     return read(window);
   }, discard);
   const reset = await store.resetAuth(window.accountKey);
-  expect({ sync, reset }).toEqual({ sync: { kind: 'recoveryRequired' }, reset: { kind: 'recoveryRequired' } });
+  expectSafeDiagnostic(sync);
+  expectSafeDiagnostic(reset);
+  expect({ sync, reset }).toEqual({ sync: { kind: 'recoveryRequired', reason: 'interruptedRun' }, reset: { kind: 'recoveryRequired', reason: 'interruptedRun' } });
   expect(called).toBe(false);
 });
 
@@ -151,14 +154,14 @@ test('a killed reader requires deliberate recovery and a separate auth reset bef
   const before = await readFile(path, 'utf8');
   const noRead: ReadAccount = async () => { throw new Error('Reader must not be called'); };
   await interruptChild('await syncAccount(store, window, hold, () => {});', async () => {
-    expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'busy' });
-    expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'busy' });
+    expectSafeDiagnostic(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'busy' });
+    expectSafeDiagnostic(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'busy' });
   });
-  expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'recoveryRequired' });
-  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'recoveryRequired' });
-  expect(await store.recoverInterruptedRun('different-account', acknowledge)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expectSafeDiagnostic(await store.resetAuth(window.accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expectSafeDiagnostic(await store.recoverInterruptedRun('different-account', acknowledge)).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
   const noAcknowledgement = JSON.parse('{"acknowledgeUnknownOutcome":false}');
-  expect(await store.recoverInterruptedRun(window.accountKey, noAcknowledgement)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await store.recoverInterruptedRun(window.accountKey, noAcknowledgement)).toEqual({ kind: 'failed', reason: 'recoveryAcknowledgementRequired' });
   expect(await readFile(path, 'utf8')).toBe(before);
 
   const recoveries = await Promise.all([store, new LocalStateStore(directory)].map((candidate) =>
@@ -167,7 +170,7 @@ test('a killed reader requires deliberate recovery and a separate auth reset bef
   expect(recoveries.every(({ kind }) => kind === 'recovered' || kind === 'busy' || kind === 'notNeeded')).toBe(true);
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
   expect(JSON.parse(await readFile(path, 'utf8')).state).toEqual({ ...JSON.parse(before).state, authHalted: true });
-  expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'authHalted' });
   expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'reset' });
   expect(await syncAccount(store, window, twins, discard)).toMatchObject({ kind: 'complete', added: 0 });
 });
@@ -192,8 +195,8 @@ test('failed persistence of an auth rejection leaves the interrupted-run marker 
   const path = join(directory, 'state.json');
   expect(await syncAccount(store, window, async () => {
     await mkdir(path, { mode: 0o700 });
-    return { kind: 'failed', authRejected: true };
-  }, discard)).toEqual({ kind: 'failed' });
+    return { kind: 'failed', authRejected: true, reason: 'loginRejected' };
+  }, discard)).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
 
   expect((await readdir(directory)).sort()).toEqual(['interrupted-run.json', 'state.json']);
   await rm(path, { recursive: true });
@@ -201,24 +204,24 @@ test('failed persistence of an auth rejection leaves the interrupted-run marker 
   expect(await syncAccount(new LocalStateStore(directory), window, async () => {
     called = true;
     return read(window);
-  }, discard)).toEqual({ kind: 'recoveryRequired' });
+  }, discard)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
   expect(called).toBe(false);
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
-  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
 });
 
 test('an interruption during an auth reset cannot clear the previous rejection', async () => {
-  expect(await syncAccount(store, window, async () => ({ kind: 'failed', authRejected: true }), discard))
-    .toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await syncAccount(store, window, async () => ({ kind: 'failed', authRejected: true, reason: 'loginRejected' }), discard))
+    .toEqual({ kind: 'authHalted', reason: 'loginRejected' });
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
-  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
   expect(await store.withAccount(window.accountKey, async ({ state, commit }) => {
     await commit({ ...state, authHalted: false });
     throw new Error('Synthetic failure after writing replacement');
-  })).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'recoveryRequired' });
+  })).toEqual({ kind: 'failed', reason: 'unexpectedError' });
+  expectSafeDiagnostic(await syncAccount(store, window, read, discard)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
-  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
+  expectSafeDiagnostic(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
 });
 
 test('recovery leaves an unverifiable run marker and the committed state untouched', async () => {
@@ -227,8 +230,8 @@ test('recovery leaves an unverifiable run marker and the committed state untouch
   const before = await readFile(path, 'utf8');
   const marker = join(directory, 'interrupted-run.json');
   await writeFile(marker, '', { mode: 0o600, flag: 'wx' });
-  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'recoveryRequired' });
+  expectSafeDiagnostic(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+  expectSafeDiagnostic(await syncAccount(store, window, read, discard)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
   expect(await readFile(path, 'utf8')).toBe(before);
   expect(await readFile(marker, 'utf8')).toBe('');
 });
@@ -253,9 +256,9 @@ test('a version 1 state file is refused', async () => {
   let called = false;
   const result = await syncAccount(store, window, async () => {
     called = true;
-    return { kind: 'actionRequired' };
+    return { kind: 'actionRequired', reason: 'approvalRequired' };
   }, discard);
-  expect(result).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'stateVersionUnsupported' });
   expect(called).toBe(false);
   expect(await readdir(directory)).toEqual(['state.json']);
   expect(await readFile(path, 'utf8')).toBe(legacy);
@@ -289,10 +292,10 @@ test('rejects truncated, tampered and structurally invalid committed state befor
   let called = false;
   for (const badState of [original.slice(0, -2), badChecksum, ...invalidStates]) {
     await writeFile(path, badState);
-    expect(await syncAccount(store, window, async () => {
+    expectSafeDiagnostic(await syncAccount(store, window, async () => {
       called = true;
       return read(window);
-    }, discard)).toEqual({ kind: 'failed' });
+    }, discard)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
     expect(await readFile(path, 'utf8')).toBe(badState);
   }
   expect(called).toBe(false);
@@ -310,24 +313,24 @@ test('refuses loose permissions, symbolic links and an unsafe directory', async 
     return read(window);
   };
   await chmod(path, 0o644);
-  expect(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed', reason: 'statePathUnsafe' });
   await rm(path);
   await symlink(sentinel, path);
-  expect(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed', reason: 'statePathUnsafe' });
   await chmod(directory, 0o755);
-  expect(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed', reason: 'statePathUnsafe' });
   const linkedDirectory = join(scratch, 'linked-state');
   await chmod(directory, 0o700);
   await symlink(directory, linkedDirectory);
-  expect(await syncAccount(new LocalStateStore(linkedDirectory), window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(new LocalStateStore(linkedDirectory), window, shouldNotRead, discard)).toEqual({ kind: 'failed', reason: 'statePathUnsafe' });
   const linkedAncestor = join(scratch, 'linked-parent');
   await symlink(directory, linkedAncestor);
-  expect(await syncAccount(new LocalStateStore(join(linkedAncestor, 'nested')), window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(new LocalStateStore(join(linkedAncestor, 'nested')), window, shouldNotRead, discard)).toEqual({ kind: 'failed', reason: 'statePathUnsafe' });
   expect(await readdir(directory)).toEqual(['state.json']);
   const writableAncestor = join(scratch, 'writable-parent');
   await mkdir(writableAncestor);
   await chmod(writableAncestor, 0o777);
-  expect(await syncAccount(new LocalStateStore(join(writableAncestor, 'nested')), window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
+  expectSafeDiagnostic(await syncAccount(new LocalStateStore(join(writableAncestor, 'nested')), window, shouldNotRead, discard)).toEqual({ kind: 'failed', reason: 'statePathUnsafe' });
   expect(await readdir(writableAncestor)).toEqual([]);
   expect(await readFile(sentinel, 'utf8')).toBe(privateBytes);
   expect(called).toBe(false);
@@ -338,7 +341,7 @@ test('the default uses an absolute XDG state home or the private home fallback',
   const script = `
     import { LocalStateStore } from ${JSON.stringify(stateModule)};
     import { syncAccount } from ${JSON.stringify(syncModule)};
-    const read = async () => ({ kind: 'failed', authRejected: true });
+    const read = async () => ({ kind: 'failed', authRejected: true, reason: 'loginRejected' });
     for (const xdg of [${JSON.stringify(xdg)}, 'relative/ignored']) {
       process.env.XDG_STATE_HOME = xdg;
       const result = await syncAccount(new LocalStateStore(), ${JSON.stringify(window)}, read, () => {});
@@ -350,4 +353,23 @@ test('the default uses an absolute XDG state home or the private home fallback',
   for (const base of [xdg, join(scratch, '.local', 'state')]) {
     expect(await readdir(join(base, 'finance-tracker'))).toEqual(['state.json']);
   }
+});
+
+test('rejects an invalid account key before creating a state directory', async () => {
+  expectSafeDiagnostic(await store.resetAuth(' ')).toEqual({ kind: 'failed', reason: 'invalidWindow' });
+  expect(await readdir(scratch)).toEqual([]);
+});
+
+test('reports an unsupported platform before preparing state', async () => {
+  const script = `
+    import { LocalStateStore } from ${JSON.stringify(stateModule)};
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const result = await new LocalStateStore(${JSON.stringify(directory)}).resetAuth(${JSON.stringify(window.accountKey)});
+    console.log(JSON.stringify(result));
+  `;
+  const child = Bun.spawnSync([process.execPath, '--no-env-file', '--eval', script], { stdout: 'pipe', stderr: 'pipe' });
+  expect(child.exitCode).toBe(0);
+  expect(child.stderr.toString()).toBe('');
+  expect(child.stdout.toString().trim()).toBe('{"kind":"failed","reason":"platformUnsupported"}');
+  expect(await readdir(scratch)).toEqual([]);
 });

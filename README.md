@@ -39,6 +39,21 @@ For callers that keep state between runs, `LocalStateStore` uses one owner-only 
 
 Version 1 state files are refused and must be recreated in a fresh state directory. IDs from version 1 are not compatible; reconcile any previously delivered bookings before importing into the same storage.
 
+### Sync diagnostics
+
+The `reason` field is a fixed diagnostic code and is safe to log alongside `kind`. Do not log complete results, which contain banking data. `busy` has no reason; `authHalted` has a reason only when this run caused the halt, not when it was already set in saved state.
+
+| Area | Reasons |
+| --- | --- |
+| Inputs and checkpoint | `invalidProfile`, `invalidWindow`, `invalidSession`, `windowSkipsCheckpoint`, `accountKeyMismatch` |
+| Transport and FinTS dialogue | `transportFailed`, `replyMalformed`, `replyUncorrelated`, `unexpectedBankAnswer`, `tooManyExchanges` |
+| Authentication | `approvalRequired`, `loginRejected`, `initializationRefused` |
+| Account and orders | `accountNotFound`, `accountNotCheckingEur`, `ordersUnavailable`, `lookbackExceeded` |
+| Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
+| Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
+| Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
+| State and recovery | `platformUnsupported`, `statePathUnsafe`, `stateUnreadable`, `stateVersionUnsupported`, `stateWriteFailed`, `interruptedRun`, `recoveryAcknowledgementRequired` |
+
 ## Architecture
 
 The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. A mobile-first Next.js frontend, PostgreSQL storage through Drizzle ORM, and a separate Python ML component are planned.

@@ -5,7 +5,8 @@ import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { isCalendarDate as isDate } from './fints/checks';
+import { failureReason, isCalendarDate as isDate, isRecord, isUnknownArray, requireValid, ValidationError } from './fints/checks';
+import type { FailureReason } from './fints/types';
 
 const maxStateBytes = 16 * 1024 * 1024;
 const interruptedRunName = 'interrupted-run.json';
@@ -27,11 +28,16 @@ function loadFlock() {
 let libc: ReturnType<typeof loadFlock> | undefined;
 
 function tryLockDirectory(directory: FileHandle): boolean {
-  const { flock, __errno_location } = (libc ??= loadFlock()).symbols;
+  try {
+    libc ??= loadFlock();
+  } catch {
+    throw new ValidationError('platformUnsupported');
+  }
+  const { flock, __errno_location } = libc.symbols;
   if (flock(directory.fd, LOCK_EX | LOCK_NB) === 0) return true;
   const errno = __errno_location();
   if (errno !== null && read.i32(errno) === EWOULDBLOCK) return false;
-  throw new Error('Could not lock state directory');
+  throw new ValidationError('stateUnreadable');
 }
 
 interface DateRange {
@@ -75,8 +81,8 @@ interface StateFile extends AccountState {
   readonly account: string;
 }
 
-type StoreFailure = { readonly kind: 'busy' } | { readonly kind: 'failed' };
-type AccountFailure = StoreFailure | { readonly kind: 'recoveryRequired' };
+type StoreFailure = { readonly kind: 'busy' } | { readonly kind: 'failed'; readonly reason: FailureReason };
+type AccountFailure = StoreFailure | { readonly kind: 'recoveryRequired'; readonly reason: FailureReason };
 export type RecoveryResult = { readonly kind: 'recovered' } | { readonly kind: 'notNeeded' } | StoreFailure;
 
 export function stateDigest(value: unknown): string {
@@ -84,7 +90,7 @@ export function stateDigest(value: unknown): string {
 }
 
 function recordWithKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) &&
+  return isRecord(value) &&
     Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
@@ -124,7 +130,7 @@ function isOccurrence(value: unknown): value is BookingOccurrence {
 
 function isEvidence(value: unknown): value is BookingEvidence {
   if (!recordWithKeys(value, ['date', 'key', 'occurrences']) || !isDate(value.date) || !isDigest(value.key) ||
-      !Array.isArray(value.occurrences) || value.occurrences.length === 0) return false;
+      !isUnknownArray(value.occurrences) || value.occurrences.length === 0) return false;
   for (const occurrence of value.occurrences) {
     if (!isOccurrence(occurrence)) return false;
   }
@@ -134,10 +140,10 @@ function isEvidence(value: unknown): value is BookingEvidence {
 function isCommitted(value: unknown): value is CommittedState {
   if (!recordWithKeys(value, ['window', 'through', 'rows', 'balance'])) return false;
   const { window, through, rows, balance } = value;
-  if (!recordWithKeys(window, ['from', 'to']) || !isDate(window.from) || !isDate(window.to) ||
-      !isDate(through) || window.from > window.to || window.to > through || !Array.isArray(rows) ||
-      !recordWithKeys(balance, ['amountMinor', 'currency', 'observedAt']) || !isMinorUnits(balance.amountMinor) ||
-      !isCurrency(balance.currency) || !isObservationTime(balance.observedAt)) return false;
+  if (!recordWithKeys(window, ['from', 'to']) || !isDate(window.from) || !isDate(window.to) || !isDate(through)) return false;
+  if (window.from > window.to || window.to > through || !isUnknownArray(rows)) return false;
+  if (!recordWithKeys(balance, ['amountMinor', 'currency', 'observedAt'])) return false;
+  if (!isMinorUnits(balance.amountMinor) || !isCurrency(balance.currency) || !isObservationTime(balance.observedAt)) return false;
 
   const keys = new Set<string>();
   for (const row of rows) {
@@ -164,7 +170,7 @@ async function exists(path: string): Promise<boolean> {
     return true;
   } catch (error) {
     if (hasCode(error, 'ENOENT')) return false;
-    throw error;
+    throw new ValidationError('stateUnreadable');
   }
 }
 
@@ -183,7 +189,7 @@ async function syncParent(path: string): Promise<void> {
 
 async function prepareDirectory(path: string): Promise<FileHandle> {
   const owner = process.geteuid?.();
-  if (owner === undefined) throw new Error('Unsupported state directory platform');
+  requireValid(owner !== undefined, 'platformUnsupported');
   const ancestors = [];
   for (let current = path; current !== dirname(current); current = dirname(current)) ancestors.unshift(current);
   for (const ancestor of ancestors) {
@@ -195,22 +201,22 @@ async function prepareDirectory(path: string): Promise<FileHandle> {
       try {
         await mkdir(ancestor, { mode: 0o700 });
       } catch (createError) {
-        if (!hasCode(createError, 'EEXIST')) throw createError;
+        if (!hasCode(createError, 'EEXIST')) throw new ValidationError('stateWriteFailed');
       }
       info = await lstat(ancestor);
-      await syncParent(ancestor);
+      await stateWrite(() => syncParent(ancestor));
     }
-    if (!info.isDirectory() || (info.uid !== owner && info.uid !== 0) ||
-        ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0)) throw new Error('Unsafe state path');
+    const trustedOwner = info.uid === owner || info.uid === 0;
+    const safePermissions = (info.mode & 0o022) === 0 || (info.mode & 0o1000) !== 0;
+    requireValid(info.isDirectory() && trustedOwner && safePermissions, 'statePathUnsafe');
   }
 
   const directory = await openDirectory(path);
   try {
     const info = await directory.stat();
-    if (!info.isDirectory() || info.uid !== owner || (info.mode & 0o7777) !== 0o700) {
-      throw new Error('Invalid state directory');
-    }
-    await syncParent(path);
+    const privateDirectory = info.isDirectory() && info.uid === owner && (info.mode & 0o7777) === 0o700;
+    requireValid(privateDirectory, 'statePathUnsafe');
+    await stateWrite(() => syncParent(path));
     return directory;
   } catch (error) {
     await directory.close();
@@ -224,57 +230,81 @@ async function readState(path: string, account: string): Promise<AccountState | 
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (hasCode(error, 'ENOENT')) return null;
-    throw error;
+    throw new ValidationError(hasCode(error, 'ELOOP') ? 'statePathUnsafe' : 'stateUnreadable');
   }
   try {
-    const info = await file.stat();
-    if (!info.isFile() || info.uid !== process.geteuid?.() || info.nlink !== 1 ||
-        (info.mode & 0o7777) !== 0o600 || info.size > maxStateBytes) throw new Error('Invalid state file');
-    const bytes = await file.readFile();
-    if (bytes.byteLength !== info.size) throw new Error('Invalid state file');
-    const envelope: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (!recordWithKeys(envelope, ['checksum', 'state']) || !isStateFile(envelope.state, account) ||
-        envelope.checksum !== stateDigest(envelope.state)) throw new Error('Invalid state file');
-    const { authHalted, session, committed } = envelope.state;
-    return { authHalted, session, committed };
-  } finally {
-    await file.close();
+    try {
+      const info = await file.stat();
+      const privateFile = info.isFile() && info.uid === process.geteuid?.() && info.nlink === 1 && (info.mode & 0o7777) === 0o600;
+      requireValid(privateFile, 'statePathUnsafe');
+      requireValid(info.size <= maxStateBytes, 'stateUnreadable');
+      const bytes = await file.readFile();
+      requireValid(bytes.byteLength === info.size, 'stateUnreadable');
+      const envelope: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      requireValid(recordWithKeys(envelope, ['checksum', 'state']) && isRecord(envelope.state), 'stateUnreadable');
+      requireValid(envelope.checksum === stateDigest(envelope.state), 'stateUnreadable');
+      const state = envelope.state;
+      requireValid(typeof state.version === 'number' && Number.isSafeInteger(state.version), 'stateUnreadable');
+      requireValid(state.version === stateVersion, 'stateVersionUnsupported');
+      requireValid(isDigest(state.account), 'stateUnreadable');
+      requireValid(state.account === account, 'accountKeyMismatch');
+      requireValid(isStateFile(state, account), 'stateUnreadable');
+      const { authHalted, session, committed } = state;
+      return { authHalted, session, committed };
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    if (error instanceof ValidationError) throw error;
+    throw new ValidationError('stateUnreadable');
+  }
+}
+
+async function stateWrite(operation: () => Promise<void>): Promise<void> {
+  try {
+    await operation();
+  } catch {
+    throw new ValidationError('stateWriteFailed');
   }
 }
 
 async function writeState(path: string, directory: FileHandle, account: string, next: AccountState): Promise<void> {
-  const state: StateFile = { version: stateVersion, account, authHalted: next.authHalted, session: next.session, committed: next.committed };
-  if (!isStateFile(state, account)) throw new Error('Invalid state update');
-  const bytes = JSON.stringify({ checksum: stateDigest(state), state });
-  if (Buffer.byteLength(bytes) > maxStateBytes) throw new Error('State limit exceeded');
+  await stateWrite(async () => {
+    const state: StateFile = { version: stateVersion, account, authHalted: next.authHalted, session: next.session, committed: next.committed };
+    requireValid(isStateFile(state, account), 'stateWriteFailed');
+    const bytes = JSON.stringify({ checksum: stateDigest(state), state });
+    requireValid(Buffer.byteLength(bytes) <= maxStateBytes, 'stateWriteFailed');
 
-  const temporary = join(dirname(path), `.state-${randomUUID()}.tmp`);
-  const file = await open(temporary, 'wx', 0o600);
-  let renamed = false;
-  try {
+    const temporary = join(dirname(path), `.state-${randomUUID()}.tmp`);
+    const file = await open(temporary, 'wx', 0o600);
+    let renamed = false;
     try {
-      await file.chmod(0o600);
-      await file.writeFile(bytes, 'utf8');
-      await file.sync();
+      try {
+        await file.chmod(0o600);
+        await file.writeFile(bytes, 'utf8');
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(temporary, path);
+      renamed = true;
+      await directory.sync();
     } finally {
-      await file.close();
+      if (!renamed) await unlink(temporary);
     }
-    await rename(temporary, path);
-    renamed = true;
-    await directory.sync();
-  } finally {
-    if (!renamed) await unlink(temporary);
-  }
+  });
 }
 
 async function retireInterruptedRun(path: string, directory: FileHandle, account: string, prior: AccountState): Promise<void> {
-  await unlink(path);
-  try {
-    await directory.sync();
-  } catch (error) {
-    await writeState(path, directory, account, prior);
-    throw error;
-  }
+  await stateWrite(async () => {
+    await unlink(path);
+    try {
+      await directory.sync();
+    } catch (error) {
+      await writeState(path, directory, account, prior);
+      throw error;
+    }
+  });
 }
 
 function defaultDirectory(): string {
@@ -291,25 +321,29 @@ export class LocalStateStore {
   }
 
   async #withLock<Result>(operation: (directory: FileHandle) => Promise<Result>): Promise<Result | StoreFailure> {
-    if (process.platform !== 'linux') return { kind: 'failed' };
+    if (process.platform !== 'linux') return { kind: 'failed', reason: 'platformUnsupported' };
     try {
-      const directory = await prepareDirectory(this.#directory);
+      const directory = await prepareDirectory(this.#directory).catch((error: unknown) => {
+        if (error instanceof ValidationError) throw error;
+        const unsafe = ['EACCES', 'EPERM', 'ELOOP', 'ENOTDIR'].some(code => hasCode(error, code));
+        throw new ValidationError(unsafe ? 'statePathUnsafe' : 'stateUnreadable');
+      });
       try {
         if (!tryLockDirectory(directory)) return { kind: 'busy' };
         return await operation(directory);
       } finally {
         await directory.close();
       }
-    } catch {
-      return { kind: 'failed' };
+    } catch (error) {
+      return { kind: 'failed', reason: failureReason(error) };
     }
   }
 
   async withAccount<Result>(accountKey: string, operation: (transaction: StateTransaction) => Promise<Result>): Promise<Result | AccountFailure> {
-    if (!isAccountKey(accountKey)) return { kind: 'failed' };
+    if (!isAccountKey(accountKey)) return { kind: 'failed', reason: 'invalidWindow' };
     return this.#withLock<Result | AccountFailure>(async (directory) => {
       const interruptedRun = join(this.#directory, interruptedRunName);
-      if (await exists(interruptedRun)) return { kind: 'recoveryRequired' };
+      if (await exists(interruptedRun)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
       const statePath = join(this.#directory, stateName);
       const account = stateDigest(['account', accountKey]);
       const state = await readState(statePath, account) ?? emptyState;
@@ -318,7 +352,7 @@ export class LocalStateStore {
       let active = true;
       let pendingCommit: Promise<void> | undefined;
       const commit = (next: AccountState): Promise<void> => {
-        if (!active || pendingCommit) return Promise.reject(new Error('State transaction unavailable'));
+        if (!active || pendingCommit) return Promise.reject(new ValidationError('stateWriteFailed'));
         pendingCommit = writeState(statePath, directory, account, next);
         void pendingCommit.catch(() => {});
         return pendingCommit;
@@ -336,7 +370,8 @@ export class LocalStateStore {
   }
 
   async recoverInterruptedRun(accountKey: string, acknowledgement: { readonly acknowledgeUnknownOutcome: true }): Promise<RecoveryResult> {
-    if (!isAccountKey(accountKey) || acknowledgement?.acknowledgeUnknownOutcome !== true) return { kind: 'failed' };
+    if (!isAccountKey(accountKey)) return { kind: 'failed', reason: 'invalidWindow' };
+    if (acknowledgement?.acknowledgeUnknownOutcome !== true) return { kind: 'failed', reason: 'recoveryAcknowledgementRequired' };
     return this.#withLock<RecoveryResult>(async (directory) => {
       const account = stateDigest(['account', accountKey]);
       const interruptedRun = join(this.#directory, interruptedRunName);
@@ -344,7 +379,7 @@ export class LocalStateStore {
       if (!prior) return { kind: 'notNeeded' };
       const statePath = join(this.#directory, stateName);
       const current = await readState(statePath, account);
-      if (!current && (prior.committed || prior.authHalted)) return { kind: 'failed' };
+      if (!current && (prior.committed || prior.authHalted)) return { kind: 'failed', reason: 'stateUnreadable' };
       await writeState(statePath, directory, account, { ...prior, authHalted: true });
       await retireInterruptedRun(interruptedRun, directory, account, prior);
       return { kind: 'recovered' };
@@ -352,9 +387,9 @@ export class LocalStateStore {
   }
 
   async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | AccountFailure> {
-    return this.withAccount(accountKey, async ({ state, commit }) => {
+    return this.withAccount<{ readonly kind: 'reset' }>(accountKey, async ({ state, commit }) => {
       if (state.authHalted) await commit({ ...state, authHalted: false, session: null });
-      return { kind: 'reset' } as const;
+      return { kind: 'reset' };
     });
   }
 }
