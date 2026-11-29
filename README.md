@@ -21,7 +21,7 @@ bun install --no-env-file --frozen-lockfile
 
 ## Usage
 
-Run `bun run --no-env-file verify:fints --mode=synthetic` from `backend/` on Linux with glibc. The verifier starts with two identical purchases, then reads the same period after a one-cent refund. It should add two bookings, then one, then none on replay, and its in-memory store should end up with three bookings. All displayed rows and balances are invented. It also checks that an interrupted or incomplete read, or a failed hand-off to storage, leaves the saved checkpoint unchanged. A passing run does not establish that ING will return the same data or allow unattended access.
+Run `bun run --no-env-file verify:fints --mode=synthetic` from `backend/` on Linux with glibc. The verifier exercises the ING reader against a simulated ING bank. It starts with two identical purchases, then reads the same period after a one-cent refund. It should add two bookings, then one, then none on replay, and its in-memory store should end up with three bookings. All displayed rows and balances are invented. It also checks that an interrupted or incomplete read, or a failed hand-off to storage, leaves the saved checkpoint unchanged. A passing run does not establish that ING will return the same data or allow unattended access.
 
 The verifier creates and removes its own state in the local temporary directory. If `TMPDIR` points into a shared checkout, select a private local temporary directory instead. The default Nix package contains only this README and the license.
 

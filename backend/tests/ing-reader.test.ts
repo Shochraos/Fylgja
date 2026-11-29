@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createIngReader } from '../src/banking/fints/ing-reader';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from './fixtures/ing-wire';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 
 test.each(['mt940', 'camt'] as const)('%s: reads all booked pages and the independently returned balance', async format => {
   const bank = fakeIngBank('initial', format);
@@ -56,6 +56,7 @@ test('rejects another profile, altered session and invalid windows before transp
     [{ ...fakeWindow, to: '2026-02-01' }, undefined],
     [{ ...fakeWindow, from: '2025-10-01' }, undefined],
     [{ ...fakeWindow, from: '2026-01-32' }, undefined],
+    [{ ...fakeWindow, from: '2026-01-01\n' }, undefined],
     [{ ...fakeWindow, from: '2026-02-01' }, undefined],
     [fakeWindow, badSession],
     [fakeWindow, '[]'],

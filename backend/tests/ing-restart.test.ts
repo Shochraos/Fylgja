@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fakeIng, privateCanary } from './fixtures/ing-wire';
-import type { IngScenario } from './fixtures/ing-wire';
+import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 
 const childScript = fileURLToPath(new URL('./fixtures/ing-process.ts', import.meta.url));
 

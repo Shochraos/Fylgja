@@ -1,6 +1,7 @@
 import { AccountType, FinTSClient, FinTSConfig, Message } from 'lib-fints';
 import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
-import { accountDay, daysBefore, euroMinor, ingCamtFormat, isDate, reconcileIngStatements, requireValid } from './ing-statements';
+import { accountDay, authCodes, challengeCodes, daysBefore, euroMinor, isIngDate, requireValid } from './checks';
+import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
 import type { StatementOrder } from './ing-statements';
 import { ingFinTsUrl } from './ing-transport';
 import type { BookedBalance, ReadAccount, ReadResult } from './types';
@@ -36,8 +37,6 @@ const maxPages = 16;
 const maxWireSize = 4 * 1024 * 1024;
 const maxExchanges = 32;
 const allowedSegments = new Set(['HNHBK', 'HNHBS', 'HNSHK', 'HNSHA', 'HKIDN', 'HKVVB', 'HKSYN', 'HKEND', 'HKSPA', 'HKKAZ', 'HKCAZ', 'HKSAL']);
-const challengeCodes = new Set([30, 3955, 3956, 3957]);
-const authCodes = new Set([9340, 9930, 9941, 9942]);
 const infoCodes = new Set([10, 20, 100, 3050, 3060, 3920]);
 
 function validateProfile(profile: IngProfile) {
@@ -109,7 +108,7 @@ function bookedBalance(reply: BalanceReply, account: SelectedAccount, end: strin
   requireValid(matchesIdentity(reply.account, account) && reply.currency === 'EUR' && balance?.amount.currency === 'EUR' &&
     (balance.creditDebit === 'C' || balance.creditDebit === 'D'));
   const bankDay = balance.date.toISOString().slice(0, 10);
-  requireValid(isDate(bankDay) && bankDay >= end && bankDay <= accountDay(receivedAt));
+  requireValid(isIngDate(bankDay) && bankDay >= end && bankDay <= accountDay(receivedAt));
   const minor = euroMinor(balance.amount.valueText);
   requireValid(minor >= 0n);
   return { kind: 'booked', amountMinor: balance.creditDebit === 'D' ? -minor : minor, currency: 'EUR', observedAt: receivedAt.toISOString() };
@@ -276,7 +275,7 @@ export function createIngReader(profile: IngProfile, exchange: FinTSTransport, c
       validateProfile(profile);
       const today = accountDay(clock());
       const { accountKey, from, to } = window;
-      requireValid(accountKey === profile.accountKey && isDate(from) && isDate(to) && from <= to && to < today && from >= daysBefore(today, 90));
+      requireValid(accountKey === profile.accountKey && isIngDate(from) && isIngDate(to) && from <= to && to < today && from >= daysBefore(today, 90));
       window = { accountKey, from, to };
       const restored = savedSystemId(profile, previousSession);
       config = FinTSConfig.forFirstTimeUse(profile.productId, '1', ingFinTsUrl, bankId, profile.userId, profile.pin);

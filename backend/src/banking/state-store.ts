@@ -5,6 +5,7 @@ import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isCalendarDate as isDate } from './fints/checks';
 
 const maxStateBytes = 16 * 1024 * 1024;
 const interruptedRunName = 'interrupted-run.json';
@@ -87,11 +88,7 @@ function recordWithKeys(value: unknown, keys: readonly string[]): value is Recor
     Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
-export function isDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.length !== 10) return false;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
+export { isDate };
 
 export function isObservationTime(value: unknown): value is string {
   if (isDate(value)) return true;

@@ -1,13 +1,18 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { syntheticReader } from '../src/banking/fints/synthetic';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
+import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
+import { createIngReader } from '../src/banking/fints/ing-reader';
 import { LocalStateStore } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
 import type { DeliverBatch, SyncedBooking } from '../src/banking/sync';
 
-const window = { accountKey: 'demo', from: '2026-01-01', to: '2026-01-31' } as const;
 const discard: DeliverBatch = () => {};
+
+function fixtureReader(scenario: IngScenario) {
+  return createIngReader(fakeIng, fakeIngBank(scenario).exchange, fakeNow);
+}
 
 async function verify(directory: string): Promise<boolean> {
   const state = new LocalStateStore(join(directory, 'overlap'));
@@ -15,35 +20,36 @@ async function verify(directory: string): Promise<boolean> {
   const upsert: DeliverBatch = ({ bookings }) => {
     for (const booking of bookings) stored.set(booking.id, booking);
   };
-  const initial = await syncAccount(state, window, syntheticReader('initial'), upsert);
+  const initial = await syncAccount(state, fakeWindow, fixtureReader('initial'), upsert);
   const checkpointPath = join(directory, 'overlap', 'state.json');
   const afterInitial = await readFile(checkpointPath);
-  const undelivered = await syncAccount(state, window, syntheticReader('repeat'), () => {
+  const undelivered = await syncAccount(state, fakeWindow, fixtureReader('repeat'), () => {
     throw new Error('Synthetic storage failure');
   });
   const deliveryHeld = undelivered.kind === 'deliveryFailed' && (await readFile(checkpointPath)).equals(afterInitial);
-  const repeat = await syncAccount(state, window, syntheticReader('repeat'), upsert);
-  const replay = await syncAccount(state, window, syntheticReader('repeat'), upsert);
+  const repeat = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
+  const replay = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
   const checks = new Map<string, boolean>([
     ['Both initial purchases retained', initial.kind === 'complete' && initial.added === 2 && initial.bookings.length === 2],
     ['Failed delivery: checkpoint unchanged', deliveryHeld],
-    ['Overlapping read adds one booking', repeat.kind === 'complete' && repeat.added === 1 && repeat.bookings.length === 3],
+    ['Overlapping read adds one booking', repeat.kind === 'complete' && repeat.added === 1 && repeat.bookings.length === 3 && repeat.newBookings[0]?.amountMinor === 1n],
     ['Replaying the same period adds none', replay.kind === 'complete' && replay.added === 0 && replay.bookings.length === 3],
     ['Delivered bookings stored once by ID', stored.size === 3],
   ]);
 
-  const empty = await syncAccount(new LocalStateStore(join(directory, 'empty')), window, syntheticReader('empty'), discard);
+  const empty = await syncAccount(new LocalStateStore(join(directory, 'empty')), fakeWindow, fixtureReader('empty'), discard);
   checks.set('Confirmed empty period', empty.kind === 'complete' && empty.bookings.length === 0);
   const checkpoint = await readFile(checkpointPath);
-  for (const [scenario, expected] of [['challenge', 'actionRequired'], ['interrupted', 'incomplete'], ['parseError', 'incomplete']] as const) {
-    const result = await syncAccount(state, window, syntheticReader(scenario), discard);
+  for (const [scenario, expected] of [['challenge', 'actionRequired'], ['interrupted', 'incomplete'], ['malformed', 'incomplete']] as const) {
+    const result = await syncAccount(state, fakeWindow, fixtureReader(scenario), discard);
     checks.set(`${scenario}: ${expected}, checkpoint unchanged`, result.kind === expected && (await readFile(checkpointPath)).equals(checkpoint));
   }
-  const rejected = await syncAccount(state, window, syntheticReader('authRejected'), discard);
+  const rejected = await syncAccount(state, fakeWindow, fixtureReader('rejected'), discard);
+  const next = fixtureReader('repeat');
   let attempted = false;
-  const halted = await syncAccount(state, window, async () => {
+  const halted = await syncAccount(state, fakeWindow, (window, session) => {
     attempted = true;
-    return { kind: 'failed', authRejected: false };
+    return next(window, session);
   }, discard);
   checks.set('Rejected login blocks the next read', rejected.kind === 'authHalted' && halted.kind === 'authHalted' && !attempted);
 

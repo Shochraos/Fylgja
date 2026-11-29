@@ -1,5 +1,8 @@
 import { Message } from 'lib-fints';
 import type { FinTSTransport, Segment } from 'lib-fints';
+import { daysBefore } from './checks';
+import { ingCamtFormat } from './ing-statements';
+import type { ReadWindow } from './types';
 
 export const fakeIng = {
   accountKey: 'ing-giro-fixture',
@@ -16,11 +19,10 @@ const endpoint = 'https://fints.ing.de/fints/';
 const bankId = '50010517';
 const national = `0000000042::280:${bankId}`;
 const systemId = 'FAKE-ING-SYSTEM';
-const camtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
 const escapeField = (text: string) => text.replace(/[?:+@']/g, '?$&');
 const binary = (value: string) => `@${value.length}@${value}`;
 
-export type IngScenario = 'initial' | 'repeat' | 'empty' | 'challenge' | 'rejected' | 'init-rejected' |
+export type IngScenario = 'initial' | 'repeat' | 'empty' | 'challenge' | 'interrupted' | 'malformed' | 'rejected' | 'init-rejected' |
   'missing' | 'repeated-mark' | 'uncorrelated' | 'unclosed' | 'unclear-empty' | 'bad-amount' |
   'bad-booking-date' | 'wrong-account' | 'wrong-balance' | 'stale-balance' | 'redirect-bpd' |
   'early-close' | 'duplicate-report' | 'uncorrelated-auth' | 'wrong-message-ref' |
@@ -40,13 +42,16 @@ function fixtureAssert(condition: unknown): asserts condition {
   if (!condition) throw new Error('Unexpected ING fixture request');
 }
 
-export function fakeIngBank(scenario: IngScenario, format: 'mt940' | 'camt' = 'mt940') {
+export function fakeIngBank(
+  scenario: IngScenario, format: 'mt940' | 'camt' = 'mt940',
+  expectedWindow: ReadWindow = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow,
+) {
   const seen: string[] = [];
   const synchronizedIds: string[] = [];
   const statementId = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
   const sepaRefresh = scenario === 'sepa-refresh' || scenario === 'sepa-conflict';
   const statement = format === 'mt940' ? 'HIKAZS:7:6+1+1+0+90:N:N'
-    : `HICAZS:7:1+1+1+0+90:N:N:${escapeField(camtFormat)}`;
+    : `HICAZS:7:1+1+1+0+90:N:N:${escapeField(ingCamtFormat)}`;
   const parameters = (version: number, sepa: boolean) => [
     `HIBPA:4:3+${version}+280:${bankId}+Fixture ING+1+1+300`,
     `HIPINS:5:1+1+1+0+4:30:8:::${statementId}:N:HKSAL:N${sepa ? ':HKSPA:N' : ''}`, 'HISALS:6:6+1+1+0', statement,
@@ -107,7 +112,6 @@ export function fakeIngBank(scenario: IngScenario, format: 'mt940' | 'camt' = 'm
         `HISAL:4:6:${balance.header.segNr}+${id}+Fixture+EUR+C:80,00:EUR:${date}+C:999,99:EUR:${date}`]);
     }
     const order = request.findSegment<Order>(statementId);
-    const expectedWindow = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow;
     fixtureAssert(order && order.allAccounts === false && order.from.toISOString().slice(0, 10) === expectedWindow.from &&
       order.to.toISOString().slice(0, 10) === expectedWindow.to);
     const continued = order.continuationMark !== undefined;
@@ -117,6 +121,7 @@ export function fakeIngBank(scenario: IngScenario, format: 'mt940' | 'camt' = 'm
     if (continued && scenario === 'challenge') return reply(header, [received, `HIRMS:3:2:${ref}+3955::${privateCanary}`]);
     if (continued && scenario === 'rejected') return reply(header, [received, `HIRMS:3:2:${ref}+9942::${privateCanary}`]);
     if (continued && scenario === 'uncorrelated-auth') return reply(header, [received, `HIRMS:3:2:777+9942::${privateCanary}`]);
+    if (continued && scenario === 'interrupted') throw new Error(privateCanary);
     if (continued && scenario === 'missing') return reply(header, [received, `HIRMS:3:2:${ref}+0020::Executed`]);
     if (scenario === 'unclear-empty') return reply(header, [received, `HIRMS:3:2:${ref}+3010::Invalid fixture reference`]);
     if (scenario === 'duplicate-report') {
@@ -129,11 +134,12 @@ export function fakeIngBank(scenario: IngScenario, format: 'mt940' | 'camt' = 'm
     const empty = scenario === 'empty';
     const last = empty || continued;
     const page = continued ? 2 : 1;
+    const includeRefund = continued && scenario === 'repeat' && expectedWindow.to >= '2026-01-29';
     const closing = empty ? '100.00' : scenario === 'bad-amount' ? '100.01' :
-      continued ? (scenario === 'repeat' ? '75.33' : '75.32') : '87.66';
+      continued ? (includeRefund ? '75.33' : '75.32') : '87.66';
     const opening = continued ? '87.66' : '100.00';
-    const end = last ? (scenario === 'early-close' ? '2026-01-30' : '2026-01-31') : '2026-01-06';
-    const start = continued ? '2026-01-06' : '2025-12-31';
+    const end = last ? (scenario === 'early-close' ? daysBefore(expectedWindow.to, 1) : expectedWindow.to) : '2026-01-06';
+    const start = continued ? '2026-01-06' : daysBefore(expectedWindow.from, 1);
     const account = scenario === 'wrong-account' ? 'DE43500105170000000041' : fakeIng.iban;
     const bookingDay = scenario === 'bad-booking-date' ? '0230' : '0106';
     const purchase = `:61:260107${bookingDay}D12,34NMSCNONREF\r\n:86:999?20Fixture shop`;
@@ -141,7 +147,7 @@ export function fakeIngBank(scenario: IngScenario, format: 'mt940' | 'camt' = 'm
     const shortDate = (date: string) => date.replaceAll('-', '').slice(2);
     const decimal = (value: string) => value.replace('.', ',');
     const nativeAccount = scenario === 'wrong-account' ? '50010517/0000000041' : `${bankId}/0000000042`;
-    const entries = empty ? [] : [purchase, ...(continued && scenario === 'repeat' ? [refund] : [])];
+    const entries = empty ? [] : [purchase, ...(includeRefund ? [refund] : [])];
     const mt940 = [':20:Example archive', `:25:${nativeAccount}`, `:28C:00001/${page}`,
       `:60${continued ? 'M' : 'F'}:C${shortDate(start)}EUR${decimal(opening)}`, ...entries,
       `:62${last ? 'F' : 'M'}:C${shortDate(end)}EUR${decimal(closing)}`, '-'].join('\r\n') + '\r\n';
@@ -153,14 +159,16 @@ export function fakeIngBank(scenario: IngScenario, format: 'mt940' | 'camt' = 'm
     };
     const booked = (type: string, amount: string, date: string) =>
       `<Bal><Tp><CdOrPrtry><Cd>${type}</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${date}</Dt></Dt></Bal>`;
-    const camt = `<Document xmlns="${camtFormat}"><BkToCstmrAcctRpt><GrpHdr><MsgId>ING-PAGE-${page}</MsgId>` +
+    const camt = `<Document xmlns="${ingCamtFormat}"><BkToCstmrAcctRpt><GrpHdr><MsgId>ING-PAGE-${page}</MsgId>` +
       `<CreDtTm>2026-02-01T10:00:00+01:00</CreDtTm></GrpHdr><Rpt><Id>Archive/fixture</Id>` +
       `<RptPgntn><PgNb>${page}</PgNb><LastPgInd>${last}</LastPgInd></RptPgntn><ElctrncSeqNb>1</ElctrncSeqNb>` +
       `<Acct><Id><IBAN>${account}</IBAN></Id><Ccy>EUR</Ccy></Acct>${booked('OPBD', opening, start)}${booked('CLBD', closing, end)}` +
       `<TxsSummry><TtlNtries><NbOfNtries>${entries.length}</NbOfNtries></TtlNtries></TxsSummry>${entries.map(camtEntry).join('')}</Rpt></BkToCstmrAcctRpt></Document>`;
     const payloadRef = scenario === 'uncorrelated' ? ref + 1 : ref;
-    const payload = format === 'mt940' ? `HIKAZ:4:6:${payloadRef}+${binary(mt940)}+${binary(privateCanary)}` :
-      `HICAZ:4:1:${payloadRef}+${account}+${escapeField(camtFormat)}+${binary(camt)}+${binary(privateCanary)}`;
+    const malformed = continued && scenario === 'malformed';
+    const payload = format === 'mt940'
+      ? `HIKAZ:4:6:${payloadRef}+${binary(malformed ? mt940.replace(':60M:', ':67:') : mt940)}+${binary(privateCanary)}`
+      : `HICAZ:4:1:${payloadRef}+${account}+${escapeField(ingCamtFormat)}+${binary(malformed ? camt.replace('<Cd>OPBD</Cd>', '<Cd>CLAV</Cd>') : camt)}+${binary(privateCanary)}`;
     return reply(header, [received,
       `HIRMS:3:2:${ref}+${!last || scenario === 'repeated-mark' ? '3040::More:PAGE?+2' : '0020::Executed'}`, payload], undefined,
     continued && scenario === 'wrong-message-ref' ? `${header.dialogId}:${header.msgNr + 1}` : undefined);

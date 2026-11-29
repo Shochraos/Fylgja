@@ -1,51 +1,22 @@
 import type { Statement } from 'lib-fints';
+import { euroMinor, isIngDate, requireValid } from './checks';
 import type { Booking, ReadWindow } from './types';
 
 export type StatementOrder = 'HKKAZ' | 'HKCAZ';
 export const ingCamtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
-const berlinDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' });
-
-export function requireValid(condition: unknown): asserts condition {
-  if (!condition) throw new Error('Invalid ING FinTS data');
-}
-
-export function isDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^20\d{2}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-
-export function accountDay(date: Date): string {
-  const day = berlinDate.format(date);
-  requireValid(isDate(day));
-  return day;
-}
-
-export function daysBefore(day: string, days: number): string {
-  const date = new Date(day);
-  date.setUTCDate(date.getUTCDate() - days);
-  return date.toISOString().slice(0, 10);
-}
-
-export function euroMinor(value: string | undefined): bigint {
-  const match = value?.match(/^(-?)(\d{1,18})(?:\.(\d{0,2}))?$/);
-  requireValid(match?.[2]);
-  const minor = BigInt(match[2] + (match[3] ?? '').padEnd(2, '0'));
-  return match[1] === '-' ? -minor : minor;
-}
 
 function bookingDay(monthDay: string | undefined, { from, to }: ReadWindow): string {
   requireValid(monthDay && /^\d{4}$/.test(monthDay));
   const suffix = `-${monthDay.slice(0, 2)}-${monthDay.slice(2)}`;
   const years = new Set([from.slice(0, 4), to.slice(0, 4)]);
-  const days = [...years].map(year => year + suffix).filter(day => isDate(day) && day >= from && day <= to);
+  const days = [...years].map(year => year + suffix).filter(day => isIngDate(day) && day >= from && day <= to);
   const day = days[0];
   requireValid(days.length === 1 && day);
   return day;
 }
 
 function statementBalance(balance: Statement['openingBalance'] | undefined) {
-  requireValid(balance?.currency === 'EUR' && isDate(balance.dateText));
+  requireValid(balance?.currency === 'EUR' && isIngDate(balance.dateText));
   return { date: balance.dateText, amountMinor: euroMinor(balance.amountText) };
 }
 
@@ -96,7 +67,7 @@ export function reconcileIngStatements(
     for (const entry of statement.transactions) {
       const bookingDate = order === 'HKCAZ' ? entry.bookingDateText : bookingDay(entry.bookingMonthDay, window);
       const valueDate = entry.valueDateText;
-      requireValid(isDate(bookingDate) && isDate(valueDate) && bookingDate >= window.from && bookingDate <= window.to &&
+      requireValid(isIngDate(bookingDate) && isIngDate(valueDate) && bookingDate >= window.from && bookingDate <= window.to &&
         bookingDate >= opening.date && bookingDate <= closing.date);
       requireValid(order === 'HKCAZ' ? entry.currency === 'EUR' : !entry.fundsCode || entry.fundsCode === 'R');
       const amountMinor = euroMinor(entry.amountText);
