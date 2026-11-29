@@ -224,7 +224,12 @@ export async function syncAccount(
   reader: ReadAccount,
   deliver: DeliverBatch,
 ): Promise<SyncResult> {
-  const request = Object.freeze({ accountKey: window.accountKey, from: window.from, to: window.to });
+  let request: ReadWindow;
+  try {
+    request = Object.freeze({ accountKey: window.accountKey, from: window.from, to: window.to });
+  } catch {
+    return { kind: 'failed', reason: 'invalidWindow' };
+  }
   const validDates = isDate(request.from) && isDate(request.to) && request.from <= request.to;
   if (!isAccountKey(request.accountKey) || !validDates) return { kind: 'failed', reason: 'invalidWindow' };
 

@@ -2,12 +2,15 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { chmod, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { LocalStateStore, stateDigest } from '../src/banking/state-store';
 import type { DeliverBatch, SyncBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
+import type { RetryMode, RetryReceipt } from './fixtures/sync-retry-process';
+import { retryText, retryWindow } from './fixtures/sync-retry-process';
 
 const january = { accountKey: 'synthetic-account', from: '2026-01-01', to: '2026-01-31' } as const;
 const balance: BookedBalance = { kind: 'booked', amountMinor: 9_007_199_254_740_993n, currency: 'EUR', observedAt: '2026-01-31T10:00:00Z' };
@@ -629,4 +632,112 @@ test.each(['reason', 'booking'] as const)('a throwing %s getter in a returned re
   expect(deliveries).toBe(0);
   expect(after).toBe(before);
   expect(retry).toMatchObject({ kind: 'complete', added: 1 });
+});
+
+test('a throwing window getter fails before opening sync state', async () => {
+  const window = {
+    ...january,
+    get to(): string {
+      throw new Error(privateCanary);
+    },
+  };
+  let reads = 0;
+  let deliveries = 0;
+  const result = await syncAccount(
+    store,
+    window,
+    async () => {
+      reads++;
+      return confirmed([]);
+    },
+    () => {
+      deliveries++;
+    },
+  ).catch(() => undefined);
+  expect(result).toBeDefined();
+  if (result) expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'invalidWindow' });
+  expect({ reads, deliveries, files: await readdir(directory) }).toEqual({ reads: 0, deliveries: 0, files: [] });
+});
+
+const retryScript = fileURLToPath(new URL('./fixtures/sync-retry-process.ts', import.meta.url));
+
+function runRetry(directory: string, mode: RetryMode): RetryReceipt {
+  const child = Bun.spawnSync([process.execPath, '--no-env-file', retryScript, directory, mode], {
+    env: { TMPDIR: tmpdir() },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(child.exitCode).toBe(0);
+  expect(child.stderr.toString()).toBe('');
+  return JSON.parse(child.stdout.toString());
+}
+
+test.each([
+  ['delivery-failure', 'deliveryFailed', 'deliveryFailed'],
+  ['checkpoint-failure', 'failed', 'stateWriteFailed'],
+] as const)('fresh-process retry after %s preserves the edited twin and the new occurrence', async (failure, kind, reason) => {
+  const initial = runRetry(directory, 'initial');
+  expect({ kind: initial.kind, added: initial.added, batches: initial.batches.length }).toEqual({
+    kind: 'complete',
+    added: 2,
+    batches: 1,
+  });
+  const original = initial.batches[0];
+  const [first, second] = original?.bookings ?? [];
+  if (!first || !second) throw new Error('Missing initial deliveries');
+  expect(first.id === second.id).toBe(false);
+  expect(Bun.deepEquals(first, { id: first.id, ...retryText.first })).toBe(true);
+  expect(Bun.deepEquals(second, { id: second.id, ...retryText.second })).toBe(true);
+  const before = await stateBytes();
+
+  let failed: RetryReceipt;
+  try {
+    failed = runRetry(directory, failure);
+  } finally {
+    if (failure === 'checkpoint-failure') await chmod(directory, 0o700);
+  }
+  expect({ kind: failed.kind, reason: failed.reason, batches: failed.batches.length }).toEqual({ kind, reason, batches: 1 });
+  expect(await stateBytes()).toBe(before);
+  if (failure === 'checkpoint-failure') {
+    expect(runRetry(directory, 'retry')).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun', batches: [] });
+    expect(await store.recoverInterruptedRun(retryWindow.accountKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
+    expect(runRetry(directory, 'retry')).toEqual({ kind: 'authHalted', batches: [] });
+    expect(await store.resetAuth(retryWindow.accountKey)).toEqual({ kind: 'reset' });
+  } else {
+    expect(await readdir(directory)).toEqual(['state.json']);
+  }
+
+  const retried = runRetry(directory, 'retry');
+  expect({ kind: retried.kind, added: retried.added, batches: retried.batches.length }).toEqual({
+    kind: 'complete',
+    added: 1,
+    batches: 1,
+  });
+  const attempted = failed.batches[0];
+  const delivered = retried.batches[0];
+  const third = attempted?.newBookings[0];
+  if (!attempted || !delivered || !third) throw new Error('Missing retry deliveries');
+  expect([first.id, second.id].includes(third.id)).toBe(false);
+  const mapping = ({ bookings }: typeof delivered) => new Map(bookings.map(({ id, ...text }) => [id, text]));
+  const expected = new Map([
+    [first.id, retryText.edit],
+    [second.id, retryText.second],
+    [third.id, retryText.third],
+  ]);
+  expect({
+    attemptedCount: attempted.bookings.length,
+    deliveredCount: delivered.bookings.length,
+    editedMapping: Bun.deepEquals(mapping(attempted), expected),
+    retriedMapping: Bun.deepEquals(mapping(delivered), mapping(attempted)),
+    newOccurrence: Bun.deepEquals(attempted.newBookings, [{ id: third.id, ...retryText.third }]),
+    sameNewBookings: Bun.deepEquals(delivered.newBookings, attempted.newBookings),
+  }).toEqual({
+    attemptedCount: 3,
+    deliveredCount: 3,
+    editedMapping: true,
+    retriedMapping: true,
+    newOccurrence: true,
+    sameNewBookings: true,
+  });
 });
