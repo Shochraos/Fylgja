@@ -1,6 +1,4 @@
-import {
-  LocalStateStore, isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest,
-} from './state-store';
+import { LocalStateStore, isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-store';
 import type { BookingEvidence, BookingOccurrence } from './state-store';
 import { isRecord, isUnknownArray } from './fints/checks';
 import { isFailureReason } from './fints/types';
@@ -12,12 +10,12 @@ export interface SyncedBooking extends Booking {
 
 export type SyncResult =
   | {
-    readonly kind: 'complete';
-    readonly added: number;
-    readonly bookings: readonly SyncedBooking[];
-    readonly newBookings: readonly SyncedBooking[];
-    readonly balance: BookedBalance;
-  }
+      readonly kind: 'complete';
+      readonly added: number;
+      readonly bookings: readonly SyncedBooking[];
+      readonly newBookings: readonly SyncedBooking[];
+      readonly balance: BookedBalance;
+    }
   | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
   | { readonly kind: 'incomplete'; readonly reason: FailureReason }
   | { readonly kind: 'failed'; readonly reason: FailureReason }
@@ -55,7 +53,11 @@ function readBookings(input: unknown, { from, to }: ReadWindow): Booking[] | und
     if (!isAmount(amountMinor) || !isCurrency(currency)) return;
     if (!isOptionalText(bankReference) || !isOptionalText(description)) return;
     bookings.push({
-      bookingDate, valueDate, amountMinor, currency, entryStatus: 'booked',
+      bookingDate,
+      valueDate,
+      amountMinor,
+      currency,
+      entryStatus: 'booked',
       ...(bankReference === undefined ? {} : { bankReference }),
       ...(description === undefined ? {} : { description }),
     });
@@ -109,14 +111,19 @@ interface Reconciliation extends Omit<SyncBatch, 'balance'> {
   readonly rows: readonly BookingEvidence[];
 }
 
-function reconcile(previous: readonly BookingEvidence[], bookings: readonly Booking[], { accountKey, from, to }: ReadWindow):
-  Reconciliation | Extract<SyncResult, { kind: 'ambiguous' }> {
+function reconcile(
+  previous: readonly BookingEvidence[],
+  bookings: readonly Booking[],
+  { accountKey, from, to }: ReadWindow,
+): Reconciliation | Extract<SyncResult, { kind: 'ambiguous' }> {
   const groups = new Map<string, { date: string; current: CurrentOccurrence[] }>();
   const current = bookings.map((booking): CurrentOccurrence => {
     const { bookingDate, bankReference, description } = booking;
     const key = bookingKey(booking);
     const row = {
-      booking, key, ordinal: 0,
+      booking,
+      key,
+      ordinal: 0,
       evidence: {
         text: stateDigest(['text', bankReference ?? null, description ?? null]),
         reference: bankReference ? stateDigest(['reference', bankReference]) : null,
@@ -139,7 +146,8 @@ function reconcile(previous: readonly BookingEvidence[], bookings: readonly Book
       }
       continue;
     }
-    if ((groups.get(row.key)?.current.length ?? 0) < row.occurrences.length) return { kind: 'ambiguous', reason: 'committedBookingMissing' };
+    if ((groups.get(row.key)?.current.length ?? 0) < row.occurrences.length)
+      return { kind: 'ambiguous', reason: 'committedBookingMissing' };
     overlap.set(row.key, row.occurrences);
   }
 
@@ -166,8 +174,9 @@ function reconcile(previous: readonly BookingEvidence[], bookings: readonly Book
   return { rows, bookings: Object.freeze(identified), newBookings: Object.freeze(newBookings) };
 }
 
-type DecodedReadResult = Extract<ReadResult, { kind: 'complete' }> |
-  Extract<SyncResult, { kind: 'actionRequired' | 'incomplete' | 'failed' | 'authHalted' }>;
+type DecodedReadResult =
+  | Extract<ReadResult, { kind: 'complete' }>
+  | Extract<SyncResult, { kind: 'actionRequired' | 'incomplete' | 'failed' | 'authHalted' }>;
 
 function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResult {
   const invalidRead = { kind: 'failed', reason: 'readResultInvalid' } satisfies SyncResult;
@@ -210,7 +219,10 @@ function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResu
 }
 
 export async function syncAccount(
-  store: LocalStateStore, window: ReadWindow, reader: ReadAccount, deliver: DeliverBatch,
+  store: LocalStateStore,
+  window: ReadWindow,
+  reader: ReadAccount,
+  deliver: DeliverBatch,
 ): Promise<SyncResult> {
   const request = Object.freeze({ accountKey: window.accountKey, from: window.from, to: window.to });
   const validDates = isDate(request.from) && isDate(request.to) && request.from <= request.to;
@@ -249,7 +261,9 @@ export async function syncAccount(
       authHalted: false,
       session,
       committed: {
-        window: { from, to }, through: previousThrough && previousThrough > to ? previousThrough : to, rows,
+        window: { from, to },
+        through: previousThrough && previousThrough > to ? previousThrough : to,
+        rows,
         balance: { amountMinor: amountMinor.toString(), currency, observedAt },
       },
     });

@@ -8,9 +8,9 @@ function bookingDay(monthDay: unknown, { from, to }: ReadWindow): string {
   requireValid(typeof monthDay === 'string' && /^\d{4}$/.test(monthDay), 'bookingInvalid');
   const suffix = `-${monthDay.slice(0, 2)}-${monthDay.slice(2)}`;
   const years = new Set([from.slice(0, 4), to.slice(0, 4)]);
-  const calendarDays = [...years].map(year => year + suffix).filter(isIngDate);
+  const calendarDays = [...years].map((year) => year + suffix).filter(isIngDate);
   requireValid(calendarDays.length > 0, 'bookingInvalid');
-  const days = calendarDays.filter(day => day >= from && day <= to);
+  const days = calendarDays.filter((day) => day >= from && day <= to);
   const day = days[0];
   requireValid(days.length === 1 && day, 'bookingOutsideWindow');
   return day;
@@ -64,14 +64,22 @@ function readBooking(entry: unknown, order: StatementOrder, window: ReadWindow, 
   const description = purpose || bookingText;
   requireValid(description === undefined || typeof description === 'string', 'bookingInvalid');
   requireValid(bankReference === undefined || typeof bankReference === 'string', 'bookingInvalid');
-  return { amountMinor, currency: 'EUR', bookingDate, valueDate, entryStatus: 'booked',
+  return {
+    amountMinor,
+    currency: 'EUR',
+    bookingDate,
+    valueDate,
+    entryStatus: 'booked',
     ...(bankReference ? { bankReference } : {}),
     ...(description ? { description } : {}),
   };
 }
 
 export function reconcileIngStatements(
-  statements: readonly unknown[], order: StatementOrder, window: ReadWindow, matchesAccount: (account: string) => boolean,
+  statements: readonly unknown[],
+  order: StatementOrder,
+  window: ReadWindow,
+  matchesAccount: (account: string) => boolean,
 ): Booking[] {
   const bookings: Booking[] = [];
   const seenPages = new Set<string>();

@@ -18,7 +18,9 @@ async function readWireResponse(response: Response, signal: AbortSignal): Promis
   if (!body) throw exchangeFailure();
 
   const reader = body.getReader();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
   signal.addEventListener('abort', cancel, { once: true });
   let finished = false;
   try {
@@ -39,7 +41,9 @@ async function readWireResponse(response: Response, signal: AbortSignal): Promis
       chunks.push(chunk.value);
     }
     finished = true;
-    const encoded = Buffer.concat(chunks, size).toString('latin1').replace(/[\t\r\n ]/g, '');
+    const encoded = Buffer.concat(chunks, size)
+      .toString('latin1')
+      .replace(/[\t\r\n ]/g, '');
     if (!encoded || encoded.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exchangeFailure();
     const reply = Buffer.from(encoded, 'base64');
     if (!reply.length || reply.length > maxReplyBytes || reply.toString('base64') !== encoded) throw exchangeFailure();
@@ -68,7 +72,7 @@ export function createIngTransport(fetchResponse: FetchResponse = globalThis.fet
         body: Buffer.from(wire, 'latin1').toString('base64'),
         redirect: 'error',
         signal,
-      }).then(response => readWireResponse(response, signal));
+      }).then((response) => readWireResponse(response, signal));
       return await Promise.race([request, deadline]);
     } catch {
       throw exchangeFailure();

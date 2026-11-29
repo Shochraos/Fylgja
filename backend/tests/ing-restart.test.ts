@@ -13,7 +13,10 @@ test('ING adapter preserves overlap and stops unsafe reads across fresh processe
   const statePath = join(directory, 'state.json');
   function run(scenario: IngScenario) {
     const child = Bun.spawnSync([process.execPath, '--no-env-file', childScript, directory, scenario], {
-      env: { TMPDIR: tmpdir() }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+      env: { TMPDIR: tmpdir() },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
     });
     const output = child.stdout.toString();
     const errors = child.stderr.toString();

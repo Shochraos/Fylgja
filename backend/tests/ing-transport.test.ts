@@ -5,7 +5,10 @@ const endpoint = 'https://fints.ing.de/fints/';
 const canary = 'SYNTHETIC_PRIVATE_HTTPS_CANARY';
 
 async function expectSanitizedFailure(attempt: Promise<string>) {
-  const result = await attempt.then(() => undefined, (error: unknown) => error);
+  const result = await attempt.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
   expect(result).toBeInstanceOf(Error);
   expect(String(result)).not.toContain(canary);
   expect(result).toEqual(expect.objectContaining({ reason: 'transportFailed' }));
@@ -100,7 +103,13 @@ test('one exchange deadline covers a response that stops sending chunks', async 
     let canceled = false;
     const transport = createIngTransport(async () => {
       calls++;
-      return new Response(new ReadableStream({ cancel: () => { canceled = true; } }));
+      return new Response(
+        new ReadableStream({
+          cancel: () => {
+            canceled = true;
+          },
+        }),
+      );
     });
     await expectSanitizedFailure(transport(endpoint, canary));
     expect(calls).toBe(1);

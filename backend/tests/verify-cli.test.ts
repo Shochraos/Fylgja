@@ -9,11 +9,17 @@ const command = fileURLToPath(new URL('../scripts/verify-fints.ts', import.meta.
 
 function verify(args: string[]) {
   return Bun.spawnSync([process.execPath, '--no-env-file', command, ...args], {
-    env: { TMPDIR: tmpdir() }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+    env: { TMPDIR: tmpdir() },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
   });
 }
 
-test.each([['default', []], ['explicit synthetic', ['--mode=synthetic']]] as const)('%s mode displays exactly the ING fixture run', (_mode, args) => {
+test.each([
+  ['default', []],
+  ['explicit synthetic', ['--mode=synthetic']],
+] as const)('%s mode displays exactly the ING fixture run', (_mode, args) => {
   const { exitCode, stdout, stderr } = verify([...args]);
   expect(exitCode).toBe(0);
   expect(stderr.toString()).toBe('');
@@ -40,8 +46,11 @@ test.each([['default', []], ['explicit synthetic', ['--mode=synthetic']]] as con
 });
 
 test.each([
-  ['live-init', ['--mode=live-init']], ['live-repeat', ['--mode=live-repeat']],
-  ['positional', ['synthetic-private-argument']], ['empty', ['']], ['space-separated mode', ['--mode', 'synthetic']],
+  ['live-init', ['--mode=live-init']],
+  ['live-repeat', ['--mode=live-repeat']],
+  ['positional', ['synthetic-private-argument']],
+  ['empty', ['']],
+  ['space-separated mode', ['--mode', 'synthetic']],
   ['extra argument', ['--mode=synthetic', 'synthetic-private-argument']],
   ['duplicate mode', ['--mode=synthetic', '--mode=synthetic']],
 ] as const)('refuses unsupported arguments before reading state: %s', (_name, args) => {
@@ -54,7 +63,11 @@ test.each([
 test('fresh processes resume the fixture session with stdin closed', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'finance-repeat-'));
   try {
-    for (const [scenario, expectedAdded] of [['initial', 2], ['repeat', 1], ['repeat', 0]] as const) {
+    for (const [scenario, expectedAdded] of [
+      ['initial', 2],
+      ['repeat', 1],
+      ['repeat', 0],
+    ] as const) {
       const script = `
         import { LocalStateStore } from './src/banking/state-store';
         import { syncAccount } from './src/banking/sync';
@@ -66,7 +79,11 @@ test('fresh processes resume the fixture session with stdin closed', async () =>
         console.log(result.added);
       `;
       const child = Bun.spawnSync([process.execPath, '--no-env-file', '--eval', script], {
-        cwd: fileURLToPath(new URL('../', import.meta.url)), env: {}, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+        cwd: fileURLToPath(new URL('../', import.meta.url)),
+        env: {},
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
       });
       expect(child.exitCode).toBe(0);
       expect(child.stderr.toString()).toBe('');

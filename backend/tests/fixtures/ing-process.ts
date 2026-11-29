@@ -10,7 +10,9 @@ const scenario = process.argv[3] as IngScenario | undefined;
 if (!directory || !scenario) throw new Error('Missing test fixture options');
 
 globalThis.fetch = new Proxy(globalThis.fetch, {
-  apply() { throw new Error('Network access is disabled for this fixture'); },
+  apply() {
+    throw new Error('Network access is disabled for this fixture');
+  },
 });
 const bank = fakeIngBank(scenario);
 let calls = 0;
@@ -21,9 +23,15 @@ const transport = createIngTransport(async (url, request) => {
   return new Response(Buffer.from(reply, 'latin1').toString('base64'));
 });
 const result = await syncAccount(new LocalStateStore(directory), fakeWindow, createIngReader(fakeIng, transport, fakeNow), () => {});
-console.log(JSON.stringify({
-  kind: result.kind,
-  calls,
-  synchronized: bank.seen.includes('HKSYN'),
-  ...(result.kind === 'complete' ? { added: result.added, bookings: result.bookings.length } : 'reason' in result ? { reason: result.reason } : {}),
-}));
+console.log(
+  JSON.stringify({
+    kind: result.kind,
+    calls,
+    synchronized: bank.seen.includes('HKSYN'),
+    ...(result.kind === 'complete'
+      ? { added: result.added, bookings: result.bookings.length }
+      : 'reason' in result
+        ? { reason: result.reason }
+        : {}),
+  }),
+);

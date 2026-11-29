@@ -90,17 +90,20 @@ export function stateDigest(value: unknown): string {
 }
 
 function recordWithKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return isRecord(value) &&
-    Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+  return isRecord(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
 export { isDate };
 
 export function isObservationTime(value: unknown): value is string {
   if (isDate(value)) return true;
-  return typeof value === 'string' && isDate(value.slice(0, 10)) &&
+  return (
+    typeof value === 'string' &&
+    isDate(value.slice(0, 10)) &&
     /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) &&
-    !/\s/.test(value) && Number.isFinite(Date.parse(value));
+    !/\s/.test(value) &&
+    Number.isFinite(Date.parse(value))
+  );
 }
 
 export function isCurrency(value: unknown): value is string {
@@ -124,13 +127,18 @@ function isMinorUnits(value: unknown): value is string {
 }
 
 function isOccurrence(value: unknown): value is BookingOccurrence {
-  return recordWithKeys(value, ['text', 'reference']) &&
-    isDigest(value.text) && (value.reference === null || isDigest(value.reference));
+  return recordWithKeys(value, ['text', 'reference']) && isDigest(value.text) && (value.reference === null || isDigest(value.reference));
 }
 
 function isEvidence(value: unknown): value is BookingEvidence {
-  if (!recordWithKeys(value, ['date', 'key', 'occurrences']) || !isDate(value.date) || !isDigest(value.key) ||
-      !isUnknownArray(value.occurrences) || value.occurrences.length === 0) return false;
+  if (
+    !recordWithKeys(value, ['date', 'key', 'occurrences']) ||
+    !isDate(value.date) ||
+    !isDigest(value.key) ||
+    !isUnknownArray(value.occurrences) ||
+    value.occurrences.length === 0
+  )
+    return false;
   for (const occurrence of value.occurrences) {
     if (!isOccurrence(occurrence)) return false;
   }
@@ -154,10 +162,14 @@ function isCommitted(value: unknown): value is CommittedState {
 }
 
 function isStateFile(value: unknown, account: string): value is StateFile {
-  return recordWithKeys(value, ['version', 'account', 'authHalted', 'session', 'committed']) &&
-    value.version === stateVersion && value.account === account && typeof value.authHalted === 'boolean' &&
+  return (
+    recordWithKeys(value, ['version', 'account', 'authHalted', 'session', 'committed']) &&
+    value.version === stateVersion &&
+    value.account === account &&
+    typeof value.authHalted === 'boolean' &&
     (value.session === null || isSession(value.session)) &&
-    (value.committed === null ? value.session === null : isCommitted(value.committed));
+    (value.committed === null ? value.session === null : isCommitted(value.committed))
+  );
 }
 
 function hasCode(error: unknown, code: string): boolean {
@@ -270,7 +282,13 @@ async function stateWrite(operation: () => Promise<void>): Promise<void> {
 
 async function writeState(path: string, directory: FileHandle, account: string, next: AccountState): Promise<void> {
   await stateWrite(async () => {
-    const state: StateFile = { version: stateVersion, account, authHalted: next.authHalted, session: next.session, committed: next.committed };
+    const state: StateFile = {
+      version: stateVersion,
+      account,
+      authHalted: next.authHalted,
+      session: next.session,
+      committed: next.committed,
+    };
     requireValid(isStateFile(state, account), 'stateWriteFailed');
     const bytes = JSON.stringify({ checksum: stateDigest(state), state });
     requireValid(Buffer.byteLength(bytes) <= maxStateBytes, 'stateWriteFailed');
@@ -325,7 +343,7 @@ export class LocalStateStore {
     try {
       const directory = await prepareDirectory(this.#directory).catch((error: unknown) => {
         if (error instanceof ValidationError) throw error;
-        const unsafe = ['EACCES', 'EPERM', 'ELOOP', 'ENOTDIR'].some(code => hasCode(error, code));
+        const unsafe = ['EACCES', 'EPERM', 'ELOOP', 'ENOTDIR'].some((code) => hasCode(error, code));
         throw new ValidationError(unsafe ? 'statePathUnsafe' : 'stateUnreadable');
       });
       try {
@@ -339,14 +357,17 @@ export class LocalStateStore {
     }
   }
 
-  async withAccount<Result>(accountKey: string, operation: (transaction: StateTransaction) => Promise<Result>): Promise<Result | AccountFailure> {
+  async withAccount<Result>(
+    accountKey: string,
+    operation: (transaction: StateTransaction) => Promise<Result>,
+  ): Promise<Result | AccountFailure> {
     if (!isAccountKey(accountKey)) return { kind: 'failed', reason: 'invalidWindow' };
     return this.#withLock<Result | AccountFailure>(async (directory) => {
       const interruptedRun = join(this.#directory, interruptedRunName);
       if (await exists(interruptedRun)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
       const statePath = join(this.#directory, stateName);
       const account = stateDigest(['account', accountKey]);
-      const state = await readState(statePath, account) ?? emptyState;
+      const state = (await readState(statePath, account)) ?? emptyState;
       await writeState(interruptedRun, directory, account, state);
 
       let active = true;

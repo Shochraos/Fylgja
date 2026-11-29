@@ -1,8 +1,17 @@
 import { AccountType, FinTSClient, FinTSConfig, Message } from 'lib-fints';
 import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
 import {
-  accountDay, daysBefore, euroMinor, failureReason, isAuthCode, isChallengeCode, isIngDate, isRecord, isUnknownArray,
-  requireValid, ValidationError,
+  accountDay,
+  daysBefore,
+  euroMinor,
+  failureReason,
+  isAuthCode,
+  isChallengeCode,
+  isIngDate,
+  isRecord,
+  isUnknownArray,
+  requireValid,
+  ValidationError,
 } from './checks';
 import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
 import type { StatementOrder } from './ing-statements';
@@ -49,9 +58,9 @@ function validSystemId(value: unknown): value is string {
 }
 
 function sessionBinding(profile: IngProfile, systemId: string): string {
-  return new Bun.CryptoHasher('sha256').update(JSON.stringify([
-    ingFinTsUrl, profile.accountKey, profile.iban, profile.userId, profile.productId, systemId,
-  ])).digest('hex');
+  return new Bun.CryptoHasher('sha256')
+    .update(JSON.stringify([ingFinTsUrl, profile.accountKey, profile.iban, profile.userId, profile.productId, systemId]))
+    .digest('hex');
 }
 
 function savedSystemId(profile: IngProfile, session: unknown): string {
@@ -75,8 +84,11 @@ function sameAccountNumber(a: unknown, b: string): a is string {
 }
 
 function matchesNational(identity: unknown, account: SelectedAccount): boolean {
-  return isRecord(identity) && sameAccountNumber(identity.accountNumber, account.accountNumber) &&
-    (identity.subAccountId ?? '') === (account.subAccountId ?? '');
+  return (
+    isRecord(identity) &&
+    sameAccountNumber(identity.accountNumber, account.accountNumber) &&
+    (identity.subAccountId ?? '') === (account.subAccountId ?? '')
+  );
 }
 
 function matchesIdentity(identity: unknown, account: SelectedAccount): boolean {
@@ -141,7 +153,7 @@ function getReadOrders(config: FinTSConfig, account: BankAccount, today: string,
   const transactions = bpd?.allowedTransactions;
   requireValid(isUnknownArray(transactions), 'ordersUnavailable');
   const permission = (id: string) => {
-    const matches = transactions.filter(transaction => isRecord(transaction) && transaction.transId === id);
+    const matches = transactions.filter((transaction) => isRecord(transaction) && transaction.transId === id);
     const transaction = matches[0];
     if (matches.length !== 1 || !transaction || typeof transaction.tanRequired !== 'boolean') return;
     if (!config.isAccountTransactionSupported(account, id) || !config.getMaxSupportedTransactionVersion(id)) return;
@@ -165,8 +177,13 @@ function getReadOrders(config: FinTSConfig, account: BankAccount, today: string,
 }
 
 function matchesCheckingAccount(candidate: unknown, account: SelectedAccount): boolean {
-  return isRecord(candidate) && candidate.iban === account.iban && candidate.accountType === AccountType.CheckingAccount &&
-    candidate.currency === 'EUR' && matchesIdentity(candidate, account);
+  return (
+    isRecord(candidate) &&
+    candidate.iban === account.iban &&
+    candidate.accountType === AccountType.CheckingAccount &&
+    candidate.currency === 'EUR' &&
+    matchesIdentity(candidate, account)
+  );
 }
 
 function segmentFields(segment: unknown, reason: FailureReason): Record<string, unknown> {
@@ -179,7 +196,12 @@ function checkOrderReply(reply: Segment, order: Segment | undefined, expectedOrd
   requireValid(reply.header.refSegNr === order.header.segNr && reply.header.version === order.header.version, 'replyUncorrelated');
 }
 
-function verifyDiscovery(response: Message, order: Segment | undefined, config: FinTSConfig | undefined, account: SelectedAccount | undefined) {
+function verifyDiscovery(
+  response: Message,
+  order: Segment | undefined,
+  config: FinTSConfig | undefined,
+  account: SelectedAccount | undefined,
+) {
   for (const reply of response.findAllSegments('HISPA')) {
     checkOrderReply(reply, order, 'HKSPA');
     if (!account || !config) continue;
@@ -244,9 +266,12 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         requireValid(++exchanges <= maxExchanges, 'tooManyExchanges');
         const sent = checkedMessage(wire, 'unexpectedError');
         const request = sent.message;
-        requireValid(request.segments.every(segment => allowedSegments.has(segment.header.segId)), 'unexpectedError');
+        requireValid(
+          request.segments.every((segment) => allowedSegments.has(segment.header.segId)),
+          'unexpectedError',
+        );
         requireValid(request.findAllSegments('HNSHK').length === 1 && request.findAllSegments('HNSHA').length === 1, 'unexpectedError');
-        const orders = request.segments.filter(segment => readOrderIds.includes(segment.header.segId));
+        const orders = request.segments.filter((segment) => readOrderIds.includes(segment.header.segId));
         requireValid(orders.length <= 1, 'unexpectedError');
         const order = orders[0];
         const initializes = !!request.findSegment('HKIDN');
@@ -260,7 +285,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
           requireValid(selected && config, 'unexpectedError');
           const fields = segmentFields(order, 'unexpectedError');
           requireValid(matchesIdentity(fields.account, selected) && fields.allAccounts === false, 'unexpectedError');
-          const current = config.bankingInformation.upd?.bankAccounts.filter(candidate => matchesNational(candidate, selected));
+          const current = config.bankingInformation.upd?.bankAccounts.filter((candidate) => matchesNational(candidate, selected));
           requireValid(current?.length === 1, 'accountNotFound');
           requireValid(matchesCheckingAccount(current[0], selected), 'accountNotCheckingEur');
           if (statement) {
@@ -287,10 +312,13 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         const general = response.findAllSegments('HIRMG');
         const segmentFeedback = response.findAllSegments('HIRMS');
         const challenges = response.findAllSegments('HITAN');
-        const refersToRequest = (segment: Segment) => request.segments.some(sent => sent.header.segNr === segment.header.refSegNr);
+        const refersToRequest = (segment: Segment) => request.segments.some((sent) => sent.header.segNr === segment.header.refSegNr);
         requireValid(general.length <= 1 && challenges.length <= 1, 'replyMalformed');
         requireValid(segmentFeedback.every(refersToRequest), 'replyUncorrelated');
-        requireValid(challenges.every(challenge => challenge.header.refSegNr === undefined || refersToRequest(challenge)), 'replyUncorrelated');
+        requireValid(
+          challenges.every((challenge) => challenge.header.refSegNr === undefined || refersToRequest(challenge)),
+          'replyUncorrelated',
+        );
         const synchronizations = response.findAllSegments('HISYN');
         const synchronizationRequest = request.findSegment('HKSYN');
         const synchronization = synchronizations[0];
@@ -302,22 +330,31 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
           requireValid(validSystemId(segmentFields(synchronization, 'replyMalformed').systemId), 'invalidSession');
         }
         verifyDiscovery(response, order, config, account);
-        const feedback = [...general, ...segmentFeedback].map(segment => ({ segment, ...feedbackAnswers(segment) }));
-        const answers = feedback.flatMap(group => group.answers);
-        requireValid(!answers.some(answer => isAuthCode(answer.code)), 'loginRejected');
-        requireValid(!initializes || !answers.some(answer => answer.code >= 9000 && answer.code < 10000), 'initializationRefused');
-        requireValid(feedback.every(group => !group.malformed), 'replyMalformed');
-        requireValid(!answers.some(answer => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
+        const feedback = [...general, ...segmentFeedback].map((segment) => ({ segment, ...feedbackAnswers(segment) }));
+        const answers = feedback.flatMap((group) => group.answers);
+        requireValid(!answers.some((answer) => isAuthCode(answer.code)), 'loginRejected');
+        requireValid(!initializes || !answers.some((answer) => answer.code >= 9000 && answer.code < 10000), 'initializationRefused');
+        requireValid(
+          feedback.every((group) => !group.malformed),
+          'replyMalformed',
+        );
+        requireValid(!answers.some((answer) => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
         requireValid(received.dialogId !== '0', 'replyUncorrelated');
         requireValid(!synchronizationRequest || synchronization, 'invalidSession');
-        const orderFeedback = order ? feedback.filter(({ segment }) => segment.header.segId === 'HIRMS' &&
-          segment.header.refSegNr === order.header.segNr).flatMap(group => group.answers) : [];
-        const marks = orderFeedback.filter(answer => answer.code === 3040);
-        const acceptedAnswers = answers.length > 0 && answers.every(answer => infoCodes.has(answer.code) || (statement && answer.code === 3040));
+        const orderFeedback = order
+          ? feedback
+              .filter(({ segment }) => segment.header.segId === 'HIRMS' && segment.header.refSegNr === order.header.segNr)
+              .flatMap((group) => group.answers)
+          : [];
+        const marks = orderFeedback.filter((answer) => answer.code === 3040);
+        const acceptedAnswers =
+          answers.length > 0 && answers.every((answer) => infoCodes.has(answer.code) || (statement && answer.code === 3040));
         requireValid(acceptedAnswers, 'unexpectedBankAnswer');
-        requireValid(answers.filter(answer => answer.code === 3040).length === marks.length, 'replyUncorrelated');
-        const messageSuccess = feedback.some(({ segment, answers }) => segment.header.segId === 'HIRMG' && answers.some(answer => answer.code === 20));
-        const orderSuccess = orderFeedback.some(answer => answer.code === 20) || (segmentFeedback.length === 0 && messageSuccess);
+        requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated');
+        const messageSuccess = feedback.some(
+          ({ segment, answers }) => segment.header.segId === 'HIRMG' && answers.some((answer) => answer.code === 20),
+        );
+        const orderSuccess = orderFeedback.some((answer) => answer.code === 20) || (segmentFeedback.length === 0 && messageSuccess);
         if (statement) {
           requireValid(order && account, 'unexpectedError');
           requireValid(marks.length === 1 || (marks.length === 0 && orderSuccess), 'unexpectedBankAnswer');
@@ -331,7 +368,8 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
             if (statementOrder === 'HKCAZ') {
               requireValid(matchesIdentity(fields.account, account), 'statementAccountMismatch');
               requireValid(fields.camtDescriptor === ingCamtFormat, 'replyMalformed');
-              const validPayload = isUnknownArray(payload) && payload.length > 0 && payload.every(part => typeof part === 'string' && part.length > 0);
+              const validPayload =
+                isUnknownArray(payload) && payload.length > 0 && payload.every((part) => typeof part === 'string' && part.length > 0);
               requireValid(validPayload, 'replyMalformed');
               statementParts += payload.length;
             } else {
@@ -360,9 +398,15 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
           checkOrderReply(selected, order, 'HKSAL');
           balance = bookedBalance(selected, account, to, clock());
         } else if (ends) {
-          requireValid(answers.some(answer => answer.code === 100), 'unexpectedBankAnswer');
+          requireValid(
+            answers.some((answer) => answer.code === 100),
+            'unexpectedBankAnswer',
+          );
         } else {
-          requireValid(answers.some(answer => answer.code === 20), 'unexpectedBankAnswer');
+          requireValid(
+            answers.some((answer) => answer.code === 20),
+            'unexpectedBankAnswer',
+          );
         }
         return reply;
       };
@@ -388,19 +432,22 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
       bpd.url = ingFinTsUrl;
       const accounts = upd?.bankAccounts;
       requireValid(isUnknownArray(accounts), 'accountNotFound');
-      const matches = accounts.filter(candidate => isRecord(candidate) && candidate.iban === profile.iban);
+      const matches = accounts.filter((candidate) => isRecord(candidate) && candidate.iban === profile.iban);
       const sdkAccount = matches[0];
-      requireValid(matches.length === 1 && sdkAccount && sameAccountNumber(sdkAccount.accountNumber, profile.iban.slice(-10)), 'accountNotFound');
+      requireValid(
+        matches.length === 1 && sdkAccount && sameAccountNumber(sdkAccount.accountNumber, profile.iban.slice(-10)),
+        'accountNotFound',
+      );
       const subAccountId: unknown = sdkAccount.subAccountId;
       requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
       const selected: SelectedAccount = { iban: profile.iban, accountNumber: sdkAccount.accountNumber, subAccountId };
-      requireValid(accounts.filter(candidate => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
+      requireValid(accounts.filter((candidate) => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
       requireValid(matchesCheckingAccount(sdkAccount, selected), 'accountNotCheckingEur');
       account = selected;
       const orders = getReadOrders(config, sdkAccount, today, from);
       requireValid(!orders.tanRequired, 'approvalRequired');
       if (orders.statementOrder === 'HKCAZ') {
-        const capabilities = bpd.allowedTransactions.find(transaction => transaction.transId === 'HKCAZ');
+        const capabilities = bpd.allowedTransactions.find((transaction) => transaction.transId === 'HKCAZ');
         requireValid(capabilities && isRecord(capabilities.params), 'ordersUnavailable');
         capabilities.params = { ...capabilities.params, supportedCamtFormats: [ingCamtFormat] };
       }
@@ -411,7 +458,9 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
       checkSdkSuccess(statement, 'unexpectedBankAnswer');
       requireValid(statementFinished && !continuationMark && statementParts > 0, 'statementSequenceBroken');
       requireValid(isUnknownArray(statement.statements) && statement.statements.length >= statementParts, 'statementSequenceBroken');
-      const bookings = reconcileIngStatements(statement.statements, format, window, identity => matchesStatementIdentity(identity, selected, format));
+      const bookings = reconcileIngStatements(statement.statements, format, window, (identity) =>
+        matchesStatementIdentity(identity, selected, format),
+      );
       phase = 'balance';
       const result: unknown = await client.getAccountBalance(sdkAccount);
       checkSdkSuccess(result, 'unexpectedBankAnswer');

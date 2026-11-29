@@ -3,15 +3,22 @@ import { failureReasons } from '../../src/banking/fints/types';
 import { fakeIng, privateCanary } from '../../src/banking/fints/fake-ing-bank';
 
 const privateValues = [
-  privateCanary, fakeIng.pin, fakeIng.userId, fakeIng.iban, fakeIng.accountKey,
-  'Fixture shop', 'Fixture refund', 'unique fixture transaction text', 'unique fixture bank reference',
+  privateCanary,
+  fakeIng.pin,
+  fakeIng.userId,
+  fakeIng.iban,
+  fakeIng.accountKey,
+  'Fixture shop',
+  'Fixture refund',
+  'unique fixture transaction text',
+  'unique fixture bank reference',
 ];
 
 export function expectSafeDiagnostic(result: { readonly kind: string }) {
   expect(result.kind).not.toBe('complete');
   if ('reason' in result) {
     const reason = result.reason;
-    expect(failureReasons.some(code => code === reason)).toBe(true);
+    expect(failureReasons.some((code) => code === reason)).toBe(true);
   } else {
     expect(['busy', 'authHalted']).toContain(result.kind);
   }

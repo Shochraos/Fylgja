@@ -39,10 +39,10 @@ export const failureReasons = Object.freeze([
   'recoveryAcknowledgementRequired',
 ] as const);
 
-export type FailureReason = typeof failureReasons[number];
+export type FailureReason = (typeof failureReasons)[number];
 
 export function isFailureReason(value: unknown): value is FailureReason {
-  return failureReasons.some(reason => reason === value);
+  return failureReasons.some((reason) => reason === value);
 }
 
 export interface Money {
