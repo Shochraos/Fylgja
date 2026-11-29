@@ -5,7 +5,7 @@ import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { LocalStateStore } from '../src/banking/state-store';
-import type { DeliverBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
+import type { DeliverBatch, SyncBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
 
 const discard: DeliverBatch = () => {};
@@ -18,15 +18,42 @@ function describeOutcome(result: SyncResult): string {
   return 'reason' in result && result.reason ? `${result.kind} (${result.reason})` : result.kind;
 }
 
+function completeCheck(label: string, result: SyncResult, passed: boolean): [string, boolean] {
+  return result.kind === 'complete' ? [label, passed] : [`${label}: ${describeOutcome(result)}`, false];
+}
+
+function bookingMap(batch: SyncBatch | undefined): Map<string, SyncedBooking> {
+  return new Map(batch?.bookings.map((booking) => [booking.id, booking]));
+}
+
 async function verify(directory: string): Promise<boolean> {
   const state = new LocalStateStore(join(directory, 'overlap'));
   const stored = new Map<string, SyncedBooking>();
-  const upsert: DeliverBatch = ({ bookings }) => {
-    for (const booking of bookings) stored.set(booking.id, booking);
+  const batches: SyncBatch[] = [];
+  const upsert: DeliverBatch = (batch) => {
+    batches.push(batch);
+    for (const booking of batch.bookings) stored.set(booking.id, booking);
   };
   const initial = await syncAccount(state, fakeWindow, fixtureReader('initial'), upsert);
+  if (initial.kind !== 'complete') {
+    console.error(`Initial read: ${describeOutcome(initial)}`);
+    return false;
+  }
+  const initialBatch = batches[0];
+  const initialBookings = bookingMap(initialBatch);
+  const initialRetained =
+    batches.length === 1 &&
+    initial.added === 2 &&
+    initialBatch?.bookings.length === 2 &&
+    initialBatch.bookings.every((booking) => booking.amountMinor === -1234n) &&
+    initialBookings.size === 2 &&
+    Bun.deepEquals(initialBatch.newBookings, initialBatch.bookings);
   const checkpointPath = join(directory, 'overlap', 'state.json');
-  const afterInitial = await readFile(checkpointPath);
+  const afterInitial = await readFile(checkpointPath).catch(() => undefined);
+  if (!afterInitial) {
+    console.error(`Initial checkpoint unavailable after ${describeOutcome(initial)} read`);
+    return false;
+  }
   const undelivered = await syncAccount(state, fakeWindow, fixtureReader('repeat'), () => {
     throw new Error('Synthetic storage failure');
   });
@@ -36,19 +63,34 @@ async function verify(directory: string): Promise<boolean> {
     (await readFile(checkpointPath)).equals(afterInitial);
   const repeat = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
   const replay = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
-  const checks = new Map<string, boolean>([
-    ['Both initial purchases retained', initial.kind === 'complete' && initial.added === 2 && initial.bookings.length === 2],
-    [`delivery: ${describeOutcome(undelivered)}, checkpoint unchanged`, deliveryHeld],
-    [
-      'Overlapping read adds one booking',
-      repeat.kind === 'complete' && repeat.added === 1 && repeat.bookings.length === 3 && repeat.newBookings[0]?.amountMinor === 1n,
-    ],
-    ['Replaying the same period adds none', replay.kind === 'complete' && replay.added === 0 && replay.bookings.length === 3],
-    ['Delivered bookings stored once by ID', stored.size === 3],
-  ]);
-
+  const [, repeatBatch, replayBatch] = batches;
+  const overlapBookings = bookingMap(repeatBatch);
+  const refund = repeatBatch?.newBookings[0];
+  const overlapHeld =
+    repeat.kind === 'complete' &&
+    repeat.added === 1 &&
+    repeatBatch?.bookings.length === 3 &&
+    repeatBatch.newBookings.length === 1 &&
+    refund?.amountMinor === 1n &&
+    !initialBookings.has(refund.id) &&
+    overlapBookings.size === 3 &&
+    Bun.deepEquals(overlapBookings.get(refund.id), refund) &&
+    [...initialBookings].every(([id, purchase]) => Bun.deepEquals(overlapBookings.get(id), purchase));
+  const replayHeld =
+    replay.kind === 'complete' &&
+    replay.added === 0 &&
+    replayBatch?.bookings.length === 3 &&
+    replayBatch.newBookings.length === 0 &&
+    Bun.deepEquals(bookingMap(replayBatch), overlapBookings);
   const empty = await syncAccount(new LocalStateStore(join(directory, 'empty')), fakeWindow, fixtureReader('empty'), discard);
-  checks.set('Confirmed empty period', empty.kind === 'complete' && empty.bookings.length === 0);
+  const checks = new Map<string, boolean>([
+    ['Both initial purchases retained', initialRetained],
+    [`delivery: ${describeOutcome(undelivered)}, checkpoint unchanged`, deliveryHeld],
+    completeCheck('Overlapping read adds one booking', repeat, overlapHeld),
+    completeCheck('Replaying the same period adds none', replay, replayHeld),
+    ['Delivered bookings stored once by ID', batches.length === 3 && stored.size === 3 && Bun.deepEquals(stored, overlapBookings)],
+    completeCheck('Confirmed empty period', empty, empty.kind === 'complete' && empty.bookings.length === 0),
+  ]);
   const checkpoint = await readFile(checkpointPath);
   for (const [scenario, expected, reason] of [
     ['challenge', 'actionRequired', 'approvalRequired'],
@@ -83,12 +125,12 @@ async function verify(directory: string): Promise<boolean> {
   );
 
   console.log('Synthetic FinTS verification (no bank connection)');
-  if (repeat.kind === 'complete') {
+  if (repeat.kind === 'complete' && repeatBatch) {
     console.log('Booking date | Value date | Signed minor units | Currency');
-    for (const row of repeat.bookings) {
+    for (const row of repeatBatch.bookings) {
       console.log(`${row.bookingDate} | ${row.valueDate} | ${row.amountMinor} | ${row.currency}`);
     }
-    console.log(`Booked balance: ${repeat.balance.amountMinor} minor units (${repeat.balance.currency})`);
+    console.log(`Booked balance: ${repeatBatch.balance.amountMinor} minor units (${repeatBatch.balance.currency})`);
   }
   for (const [label, passed] of checks) console.log(`${passed ? 'PASS' : 'FAIL'}  ${label}`);
   return [...checks.values()].every(Boolean);
