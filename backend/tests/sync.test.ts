@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
-import { LocalStateStore } from '../src/banking/state-store';
+import { LocalStateStore, stateDigest } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
 import type { DeliverBatch, SyncBatch, SyncedBooking } from '../src/banking/sync';
 
@@ -258,13 +258,84 @@ test('a complete read cannot cover dates after its booked balance observation', 
   expect(JSON.parse(await stateBytes()).state.committed.through).toBe(advance.to);
 });
 
-test('leaves the checkpoint and session intact when a committed twin disappears or mutates', async () => {
+test('an edited description keeps the booking ID and delivers the new text', async () => {
+  const first = { ...purchase, bankReference: 'reference-A' };
+  const second = { ...purchase, bankReference: 'reference-B' };
+  const initial = await syncAccount(store, january, reader([first, second]), discard);
+  if (initial.kind !== 'complete') throw new Error('expected a complete sync');
+  const [originalFirst, originalSecond] = initial.bookings;
+  if (!originalFirst || !originalSecond) throw new Error('expected both committed bookings');
+
+  const edited = { ...second, description: 'amended' };
+  const batches: SyncBatch[] = [];
+  const result = await syncAccount(store, january, reader([edited, first]), batch => { batches.push(batch); });
+  expect(result.kind).toBe('complete');
+  const expected = [{ ...edited, id: originalSecond.id }, { ...first, id: originalFirst.id }];
+  expect(result).toEqual({ kind: 'complete', added: 0, bookings: expected, newBookings: [], balance });
+  expect(batches).toEqual([{ bookings: expected, newBookings: [], balance }]);
+});
+
+test('an edited bank reference keeps the booking ID', async () => {
+  const first = await syncAccount(store, january, reader([{ ...purchase, bankReference: 'original reference' }]), discard);
+  if (first.kind !== 'complete') throw new Error('expected a complete sync');
+
+  const edited = { ...purchase, bankReference: 'corrected reference' };
+  const result = await syncAccount(store, january, reader([edited]), discard);
+  expect(result.kind).toBe('complete');
+  expect(result).toMatchObject({ added: 0, bookings: [{ ...edited, id: first.bookings[0]?.id }], newBookings: [] });
+});
+
+test('two same-key bookings both edited keep their ID set', async () => {
+  const first = await syncAccount(store, january, reader([purchase, { ...purchase, description: 'original neighbour' }]), discard);
+  if (first.kind !== 'complete') throw new Error('expected a complete sync');
+  const ids = first.bookings.map(booking => booking.id);
+  const edits = [{ ...purchase, description: 'edited neighbour' }, { ...purchase, description: 'edited purchase' }];
+
+  const result = await syncAccount(store, january, reader(edits), discard);
+  expect(result.kind).toBe('complete');
+  expect(result).toMatchObject({ added: 0, bookings: edits.map((booking, index) => ({ ...booking, id: ids[index] })), newBookings: [] });
+});
+
+test('a new same-key booking with unchanged neighbours gets the next ordinal and is the only new booking', async () => {
+  const neighbour = { ...purchase, description: 'same-key neighbour' };
+  const appended = { ...purchase, description: 'new occurrence' };
+  const first = await syncAccount(store, january, reader([purchase, neighbour]), discard);
+  if (first.kind !== 'complete') throw new Error('expected a complete sync');
+
+  const next = await syncAccount(store, january, reader([appended, neighbour, purchase]), discard);
+  expect(next.kind).toBe('complete');
+  const key = stateDigest(['booking', purchase.bookingDate, purchase.valueDate, purchase.amountMinor.toString(), purchase.currency]);
+  const third = { ...appended, id: stateDigest(['booking-id', january.accountKey, key, 3]) };
+  expect(next).toMatchObject({ added: 1, bookings: [third, first.bookings[1], first.bookings[0]], newBookings: [third] });
+
+  const replay = await syncAccount(new LocalStateStore(directory), january, reader([neighbour, purchase, appended]), discard);
+  expect(replay).toMatchObject({ kind: 'complete', added: 0, bookings: [first.bookings[1], first.bookings[0], third], newBookings: [] });
+});
+
+test('a replaced same-key booking is treated as an edit', async () => {
+  const original = { ...purchase, bankReference: 'original booking', description: 'original text' };
+  const replacement = { ...purchase, bankReference: 'different booking', description: 'different text' };
+  const first = await syncAccount(store, january, reader([original]), discard);
+  if (first.kind !== 'complete') throw new Error('expected a complete sync');
+
+  const result = await syncAccount(store, january, reader([replacement]), discard);
+  expect(result.kind).toBe('complete');
+  expect(result).toMatchObject({ added: 0, bookings: [{ ...replacement, id: first.bookings[0]?.id }], newBookings: [] });
+});
+
+test('leaves the checkpoint and session intact when a committed twin disappears or changes key', async () => {
   const first = { ...purchase, bankReference: 'reference-A' };
   const second = { ...purchase, bankReference: 'reference-B' };
   expect(await syncAccount(store, january, reader([first, second]), discard)).toMatchObject({ kind: 'complete', added: 2 });
   const before = await stateBytes();
 
-  const failures = [[first], [first, { ...second, amountMinor: 700n }], [first, { ...second, description: 'amended' }], [first, first]];
+  const failures = [
+    [first],
+    [first, { ...second, amountMinor: 700n }],
+    [first, { ...second, bookingDate: '2026-01-17' }],
+    [first, { ...second, valueDate: '2026-01-20' }],
+    [first, { ...second, currency: 'USD' }],
+  ];
   for (const bookings of failures) {
     expect(await syncAccount(store, january, reader(bookings, 'new-session'), discard)).toEqual({ kind: 'ambiguous' });
     expect(await stateBytes()).toBe(before);
@@ -286,6 +357,23 @@ test('does not accept a new row reusing a reference outside the requested window
   expect(await syncAccount(store, bothDates, reader([newRow, oldRow], undefined, bothDates.to), discard))
     .toMatchObject({ kind: 'complete', added: 1 });
   expect(await syncAccount(store, february, reader([newRow], undefined, february.to), discard)).toMatchObject({ kind: 'complete', added: 0 });
+});
+
+test('an edited committed occurrence may reuse a reference outside the window but a new one may not', async () => {
+  const earlier = { ...purchase, bookingDate: '2026-01-05', valueDate: '2026-01-05' };
+  const referenced = { ...earlier, bankReference: 'outside reference' };
+  const first = await syncAccount(store, january, reader([earlier, referenced, purchase]), discard);
+  if (first.kind !== 'complete') throw new Error('expected a complete sync');
+  const before = await stateBytes();
+  const overlap = { ...january, from: '2026-01-10' };
+  const edited = { ...purchase, bankReference: referenced.bankReference };
+  const appended = { ...purchase, description: 'new occurrence' };
+
+  expect(await syncAccount(store, overlap, reader([edited, purchase]), discard)).toEqual({ kind: 'ambiguous' });
+  expect(await stateBytes()).toBe(before);
+  const result = await syncAccount(store, overlap, reader([edited, appended]), discard);
+  expect(result.kind).toBe('complete');
+  expect(result).toMatchObject({ added: 1, bookings: [{ ...edited, id: first.bookings[2]?.id }, appended], newBookings: [appended] });
 });
 
 test('does not count pending rows and accepts an authoritative empty booked period', async () => {

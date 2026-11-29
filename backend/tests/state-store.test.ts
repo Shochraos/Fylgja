@@ -46,10 +46,16 @@ test('stores private account-bound evidence without raw references, descriptions
     expect(serialized).not.toContain(text);
   }
   const persisted = JSON.parse(serialized).state;
+  expect(persisted.version).toBe(2);
   expect(persisted.committed.balance.amountMinor).toBe('9007199254740993');
-  expect(persisted.committed.rows).toEqual([
-    { date: '2026-01-11', fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/), reference: expect.stringMatching(/^[0-9a-f]{64}$/), count: 1 },
-  ]);
+  expect(persisted.committed.rows).toEqual([{
+    date: '2026-01-11',
+    key: stateDigest(['booking', '2026-01-11', '2026-01-12', '-155', 'EUR']),
+    occurrences: [{
+      text: stateDigest(['text', 'unique fixture bank reference', 'unique fixture transaction text']),
+      reference: stateDigest(['reference', 'unique fixture bank reference']),
+    }],
+  }]);
   let called = false;
   expect(await syncAccount(new LocalStateStore(directory), { ...window, accountKey: 'another-account' }, async () => {
     called = true;
@@ -227,18 +233,61 @@ test('recovery leaves an unverifiable run marker and the committed state untouch
   expect(await readFile(marker, 'utf8')).toBe('');
 });
 
+test('a version 1 state file is refused', async () => {
+  const state = {
+    version: 1,
+    account: stateDigest(['account', window.accountKey]),
+    authHalted: false,
+    session: 'legacy-session',
+    committed: {
+      window: { from: window.from, to: window.to }, through: window.to,
+      rows: [{ date: '2026-01-11', fingerprint: stateDigest(['legacy-fingerprint']), reference: null, count: 1 }],
+      balance: { amountMinor: '0', currency: 'EUR', observedAt: window.to },
+    },
+  };
+  await mkdir(directory, { mode: 0o700 });
+  const path = join(directory, 'state.json');
+  const legacy = JSON.stringify({ checksum: stateDigest(state), state });
+  await writeFile(path, legacy, { mode: 0o600 });
+
+  let called = false;
+  const result = await syncAccount(store, window, async () => {
+    called = true;
+    return { kind: 'actionRequired' };
+  }, discard);
+  expect(result).toEqual({ kind: 'failed' });
+  expect(called).toBe(false);
+  expect(await readdir(directory)).toEqual(['state.json']);
+  expect(await readFile(path, 'utf8')).toBe(legacy);
+});
+
 test('rejects truncated, tampered and structurally invalid committed state before calling the reader', async () => {
   expect(await syncAccount(store, window, read, discard)).toMatchObject({ kind: 'complete' });
   const path = join(directory, 'state.json');
   const original = await readFile(path, 'utf8');
-  const modified = JSON.parse(original);
-  modified.state.committed.rows[0].count = 2;
-  const badChecksum = JSON.stringify(modified);
-  modified.state.committed.rows[0].count = 0;
-  const invalidSchema = JSON.stringify({ checksum: stateDigest(modified.state), state: modified.state });
+  const { state, checksum } = JSON.parse(original);
+  expect(state.version).toBe(2);
+  const [row] = state.committed.rows;
+  const [occurrence] = row.occurrences;
+  const withRows = (rows: unknown[]) => ({ ...state, committed: { ...state.committed, rows } });
+  const badChecksum = JSON.stringify({ checksum, state: withRows([{ ...row, occurrences: [{ ...occurrence, text: stateDigest('tampered') }] }]) });
+  const invalidRows = [
+    [row, row],
+    [{ ...row, date: '2026-02-01' }],
+    [{ ...row, key: 'invalid' }],
+    [{ ...row, extra: true }],
+    [{ ...row, occurrences: [] }],
+    [{ ...row, occurrences: [{ ...occurrence, text: null }] }],
+    [{ ...row, occurrences: [{ ...occurrence, reference: 'invalid' }] }],
+    [{ ...row, occurrences: [{ ...occurrence, extra: true }] }],
+  ];
+  const invalidStates = invalidRows.map(rows => {
+    const invalid = withRows(rows);
+    return JSON.stringify({ checksum: stateDigest(invalid), state: invalid });
+  });
 
   let called = false;
-  for (const badState of [original.slice(0, -2), badChecksum, invalidSchema]) {
+  for (const badState of [original.slice(0, -2), badChecksum, ...invalidStates]) {
     await writeFile(path, badState);
     expect(await syncAccount(store, window, async () => {
       called = true;

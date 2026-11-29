@@ -38,11 +38,15 @@ interface DateRange {
   readonly to: string;
 }
 
+export interface BookingOccurrence {
+  readonly text: string;
+  readonly reference: string | null;
+}
+
 export interface BookingEvidence {
   readonly date: string;
-  readonly fingerprint: string;
-  readonly reference: string | null;
-  readonly count: number;
+  readonly key: string;
+  readonly occurrences: readonly BookingOccurrence[];
 }
 
 export interface CommittedState {
@@ -63,8 +67,10 @@ interface StateTransaction {
   commit(next: AccountState): Promise<void>;
 }
 
+const stateVersion = 2;
+
 interface StateFile extends AccountState {
-  readonly version: 1;
+  readonly version: typeof stateVersion;
   readonly account: string;
 }
 
@@ -114,10 +120,18 @@ function isMinorUnits(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 128 && minorUnitsPattern.test(value) && !/\s/.test(value);
 }
 
+function isOccurrence(value: unknown): value is BookingOccurrence {
+  return recordWithKeys(value, ['text', 'reference']) &&
+    isDigest(value.text) && (value.reference === null || isDigest(value.reference));
+}
+
 function isEvidence(value: unknown): value is BookingEvidence {
-  return recordWithKeys(value, ['date', 'fingerprint', 'reference', 'count']) &&
-    isDate(value.date) && isDigest(value.fingerprint) && (value.reference === null || isDigest(value.reference)) &&
-    typeof value.count === 'number' && Number.isSafeInteger(value.count) && value.count > 0;
+  if (!recordWithKeys(value, ['date', 'key', 'occurrences']) || !isDate(value.date) || !isDigest(value.key) ||
+      !Array.isArray(value.occurrences) || value.occurrences.length === 0) return false;
+  for (const occurrence of value.occurrences) {
+    if (!isOccurrence(occurrence)) return false;
+  }
+  return true;
 }
 
 function isCommitted(value: unknown): value is CommittedState {
@@ -128,17 +142,17 @@ function isCommitted(value: unknown): value is CommittedState {
       !recordWithKeys(balance, ['amountMinor', 'currency', 'observedAt']) || !isMinorUnits(balance.amountMinor) ||
       !isCurrency(balance.currency) || !isObservationTime(balance.observedAt)) return false;
 
-  const fingerprints = new Set<string>();
+  const keys = new Set<string>();
   for (const row of rows) {
-    if (!isEvidence(row) || row.date > through || fingerprints.has(row.fingerprint)) return false;
-    fingerprints.add(row.fingerprint);
+    if (!isEvidence(row) || row.date > through || keys.has(row.key)) return false;
+    keys.add(row.key);
   }
   return true;
 }
 
 function isStateFile(value: unknown, account: string): value is StateFile {
   return recordWithKeys(value, ['version', 'account', 'authHalted', 'session', 'committed']) &&
-    value.version === 1 && value.account === account && typeof value.authHalted === 'boolean' &&
+    value.version === stateVersion && value.account === account && typeof value.authHalted === 'boolean' &&
     (value.session === null || isSession(value.session)) &&
     (value.committed === null ? value.session === null : isCommitted(value.committed));
 }
@@ -232,7 +246,7 @@ async function readState(path: string, account: string): Promise<AccountState | 
 }
 
 async function writeState(path: string, directory: FileHandle, account: string, next: AccountState): Promise<void> {
-  const state: StateFile = { version: 1, account, authHalted: next.authHalted, session: next.session, committed: next.committed };
+  const state: StateFile = { version: stateVersion, account, authHalted: next.authHalted, session: next.session, committed: next.committed };
   if (!isStateFile(state, account)) throw new Error('Invalid state update');
   const bytes = JSON.stringify({ checksum: stateDigest(state), state });
   if (Buffer.byteLength(bytes) > maxStateBytes) throw new Error('State limit exceeded');

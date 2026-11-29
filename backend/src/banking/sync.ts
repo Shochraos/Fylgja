@@ -1,7 +1,7 @@
 import {
   LocalStateStore, isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest,
 } from './state-store';
-import type { BookingEvidence } from './state-store';
+import type { BookingEvidence, BookingOccurrence } from './state-store';
 import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 
 export interface SyncedBooking extends Booking {
@@ -60,61 +60,97 @@ function readBookings(input: readonly Booking[], { from, to }: ReadWindow): Book
   return bookings;
 }
 
-function fingerprintOf(row: Booking): string {
-  return stateDigest([
-    'booking', row.bookingDate, row.valueDate, row.amountMinor.toString(), row.currency, row.bankReference ?? null, row.description ?? null,
-  ]);
+function bookingKey(row: Booking): string {
+  return stateDigest(['booking', row.bookingDate, row.valueDate, row.amountMinor.toString(), row.currency]);
 }
 
-function collectEvidence(bookings: readonly Booking[]): Map<string, BookingEvidence> {
-  const evidence = new Map<string, BookingEvidence>();
-  for (const row of bookings) {
-    const date = row.bookingDate;
-    const reference = row.bankReference ? stateDigest(['reference', row.bankReference]) : null;
-    const fingerprint = fingerprintOf(row);
-    const count = (evidence.get(fingerprint)?.count ?? 0) + 1;
-    evidence.set(fingerprint, { date, fingerprint, reference, count });
+interface CurrentOccurrence {
+  readonly booking: Booking;
+  readonly key: string;
+  readonly evidence: BookingOccurrence;
+  ordinal: number;
+}
+
+function assignOrdinals(committed: readonly BookingOccurrence[], current: readonly CurrentOccurrence[]): void {
+  const byText = new Map<string, CurrentOccurrence[]>();
+  for (const row of current) {
+    const matches = byText.get(row.evidence.text);
+    if (matches) matches.push(row);
+    else byText.set(row.evidence.text, [row]);
   }
-  return evidence;
+  for (const matches of byText.values()) matches.reverse();
+
+  const vacant: number[] = [];
+  committed.forEach(({ text }, index) => {
+    const match = byText.get(text)?.pop();
+    if (match) match.ordinal = index + 1;
+    else vacant.push(index + 1);
+  });
+  vacant.reverse();
+
+  let next = committed.length + 1;
+  for (const row of current) {
+    if (row.ordinal === 0) row.ordinal = vacant.pop() ?? next++;
+  }
 }
 
-function reconcile(previous: readonly BookingEvidence[], bookings: readonly Booking[], { from, to }: ReadWindow):
-  { readonly committedCounts: ReadonlyMap<string, number>; readonly rows: readonly BookingEvidence[] } | undefined {
-  const current = collectEvidence(bookings);
-  const outsideWindow: BookingEvidence[] = [];
+interface Reconciliation extends Omit<SyncBatch, 'balance'> {
+  readonly rows: readonly BookingEvidence[];
+}
+
+function reconcile(previous: readonly BookingEvidence[], bookings: readonly Booking[], { accountKey, from, to }: ReadWindow):
+  Reconciliation | undefined {
+  const groups = new Map<string, { date: string; current: CurrentOccurrence[] }>();
+  const current = bookings.map((booking): CurrentOccurrence => {
+    const { bookingDate, bankReference, description } = booking;
+    const key = bookingKey(booking);
+    const row = {
+      booking, key, ordinal: 0,
+      evidence: {
+        text: stateDigest(['text', bankReference ?? null, description ?? null]),
+        reference: bankReference ? stateDigest(['reference', bankReference]) : null,
+      },
+    };
+    const group = groups.get(key);
+    if (group) group.current.push(row);
+    else groups.set(key, { date: bookingDate, current: [row] });
+    return row;
+  });
+
+  const rows: BookingEvidence[] = [];
   const outsideReferences = new Set<string>();
-  const overlapCounts = new Map<string, number>();
+  const overlap = new Map<string, readonly BookingOccurrence[]>();
   for (const row of previous) {
     if (row.date < from || row.date > to) {
-      outsideWindow.push(row);
-      if (row.reference !== null) outsideReferences.add(row.reference);
+      rows.push(row);
+      for (const { reference } of row.occurrences) {
+        if (reference !== null) outsideReferences.add(reference);
+      }
       continue;
     }
-    if ((current.get(row.fingerprint)?.count ?? 0) < row.count) return undefined;
-    overlapCounts.set(row.fingerprint, row.count);
+    if ((groups.get(row.key)?.current.length ?? 0) < row.occurrences.length) return undefined;
+    overlap.set(row.key, row.occurrences);
   }
 
-  for (const row of current.values()) {
-    if (row.count > (overlapCounts.get(row.fingerprint) ?? 0) &&
-        row.reference !== null && outsideReferences.has(row.reference)) return undefined;
+  for (const [key, group] of groups) {
+    const committed = overlap.get(key) ?? [];
+    assignOrdinals(committed, group.current);
+    const occurrences: BookingOccurrence[] = [];
+    for (const { ordinal, evidence } of group.current) {
+      if (ordinal > committed.length && evidence.reference !== null && outsideReferences.has(evidence.reference)) return undefined;
+      occurrences[ordinal - 1] = evidence;
+    }
+    rows.push({ date: group.date, key, occurrences });
   }
-  return { committedCounts: overlapCounts, rows: [...outsideWindow, ...current.values()] };
-}
 
-function identify(accountKey: string, bookings: readonly Booking[], committedCounts: ReadonlyMap<string, number>):
-  { readonly bookings: readonly SyncedBooking[]; readonly newBookings: readonly SyncedBooking[] } {
-  const ordinals = new Map<string, number>();
   const identified: SyncedBooking[] = [];
   const newBookings: SyncedBooking[] = [];
-  for (const row of bookings) {
-    const fingerprint = fingerprintOf(row);
-    const ordinal = (ordinals.get(fingerprint) ?? 0) + 1;
-    ordinals.set(fingerprint, ordinal);
-    const booking: SyncedBooking = Object.freeze({ ...row, id: stateDigest(['booking-id', accountKey, fingerprint, ordinal]) });
-    identified.push(booking);
-    if (ordinal > (committedCounts.get(fingerprint) ?? 0)) newBookings.push(booking);
+  for (const { booking, key, ordinal } of current) {
+    const identifiedBooking = Object.freeze({ ...booking, id: stateDigest(['booking-id', accountKey, key, ordinal]) });
+    identified.push(identifiedBooking);
+    if (ordinal > (overlap.get(key)?.length ?? 0)) newBookings.push(identifiedBooking);
   }
-  return { bookings: Object.freeze(identified), newBookings: Object.freeze(newBookings) };
+  return { rows, bookings: Object.freeze(identified), newBookings: Object.freeze(newBookings) };
 }
 
 export async function syncAccount(
@@ -154,11 +190,11 @@ export async function syncAccount(
 
         const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
         if (!reconciliation) return { kind: 'ambiguous' };
-        const { committedCounts, rows } = reconciliation;
+        const { bookings: identified, newBookings, rows } = reconciliation;
         const { from, to } = request;
         const { amountMinor, currency, observedAt } = result.balance;
         const balance: BookedBalance = Object.freeze({ kind: 'booked', amountMinor, currency, observedAt });
-        const batch: SyncBatch = Object.freeze({ ...identify(request.accountKey, bookings, committedCounts), balance });
+        const batch: SyncBatch = Object.freeze({ bookings: identified, newBookings, balance });
         try {
           await deliver(batch);
         } catch {
