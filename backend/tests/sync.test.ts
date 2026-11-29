@@ -174,7 +174,7 @@ test('a checkpoint failure after delivery is recovered and redelivers the same I
   });
   await chmod(directory, 0o700);
   expect(blocked).toEqual({ kind: 'failed' });
-  expect(await readdir(directory)).toContain('sync.lock');
+  expect(await readdir(directory)).toContain('interrupted-run.json');
 
   expect(await store.recoverInterruptedRun(january.accountKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
   expect(await store.resetAuth(january.accountKey)).toEqual({ kind: 'reset' });
@@ -295,7 +295,7 @@ test('does not count pending rows and accepts an authoritative empty booked peri
   expect(await syncAccount(store, january, reader([pending]), discard)).toEqual({ kind: 'ambiguous' });
 });
 
-test('unconfirmed, malformed and thrown reads cannot commit a new snapshot', async () => {
+test('unconfirmed and malformed reads cannot commit a new snapshot', async () => {
   expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
   const before = await stateBytes();
   const cases: ReadResult[] = [
@@ -308,8 +308,20 @@ test('unconfirmed, malformed and thrown reads cannot commit a new snapshot', asy
     expect(await syncAccount(store, january, async () => result, discard)).toEqual({ kind: result.kind === 'complete' ? 'incomplete' : result.kind });
     expect(await stateBytes()).toBe(before);
   }
-  expect(await syncAccount(store, january, async () => { throw new Error('synthetic wire text'); }, discard)).toEqual({ kind: 'failed' });
+});
+
+test('a throwing reader fails without leaving the interrupted-run marker', async () => {
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
+  const before = await stateBytes();
+  let deliveries = 0;
+  expect(await syncAccount(store, january, async () => {
+    throw new Error('Synthetic reader failure');
+  }, () => { deliveries++; })).toEqual({ kind: 'failed' });
+  expect(deliveries).toBe(0);
   expect(await stateBytes()).toBe(before);
+  expect(await readdir(directory)).toEqual(['state.json']);
+  expect(await syncAccount(new LocalStateStore(directory), january, reader([purchase, later]), discard))
+    .toMatchObject({ kind: 'complete', added: 1 });
 });
 
 test('invalid windows do not call the reader', async () => {

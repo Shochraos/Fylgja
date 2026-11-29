@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 const maxStateBytes = 16 * 1024 * 1024;
-const interruptedRunName = 'sync.lock';
+const interruptedRunName = 'interrupted-run.json';
 const stateName = 'state.json';
 const digestPattern = /^[0-9a-f]{64}$/;
 const minorUnitsPattern = /^(?:0|-?[1-9][0-9]*)$/;
@@ -69,6 +69,7 @@ interface StateFile extends AccountState {
 }
 
 type StoreFailure = { readonly kind: 'busy' } | { readonly kind: 'failed' };
+type AccountFailure = StoreFailure | { readonly kind: 'recoveryRequired' };
 export type RecoveryResult = { readonly kind: 'recovered' } | { readonly kind: 'notNeeded' } | StoreFailure;
 
 export function stateDigest(value: unknown): string {
@@ -293,11 +294,11 @@ export class LocalStateStore {
     }
   }
 
-  async withAccount<Result>(accountKey: string, operation: (transaction: StateTransaction) => Promise<Result>): Promise<Result | StoreFailure> {
+  async withAccount<Result>(accountKey: string, operation: (transaction: StateTransaction) => Promise<Result>): Promise<Result | AccountFailure> {
     if (!isAccountKey(accountKey)) return { kind: 'failed' };
-    return this.#withLock<Result | StoreFailure>(async (directory) => {
+    return this.#withLock<Result | AccountFailure>(async (directory) => {
       const interruptedRun = join(this.#directory, interruptedRunName);
-      if (await exists(interruptedRun)) return { kind: 'busy' };
+      if (await exists(interruptedRun)) return { kind: 'recoveryRequired' };
       const statePath = join(this.#directory, stateName);
       const account = stateDigest(['account', accountKey]);
       const state = await readState(statePath, account) ?? emptyState;
@@ -339,7 +340,7 @@ export class LocalStateStore {
     });
   }
 
-  async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | StoreFailure> {
+  async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | AccountFailure> {
     return this.withAccount(accountKey, async ({ state, commit }) => {
       if (state.authHalted) await commit({ ...state, authHalted: false, session: null });
       return { kind: 'reset' } as const;

@@ -2,7 +2,7 @@ import {
   LocalStateStore, isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest,
 } from './state-store';
 import type { BookingEvidence } from './state-store';
-import type { BookedBalance, Booking, ReadAccount, ReadWindow } from './fints/types';
+import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 
 export interface SyncedBooking extends Booking {
   readonly id: string;
@@ -22,7 +22,8 @@ export type SyncResult =
   | { readonly kind: 'authHalted' }
   | { readonly kind: 'ambiguous' }
   | { readonly kind: 'deliveryFailed' }
-  | { readonly kind: 'busy' };
+  | { readonly kind: 'busy' }
+  | { readonly kind: 'recoveryRequired' };
 
 export interface SyncBatch {
   readonly bookings: readonly SyncedBooking[];
@@ -128,7 +129,12 @@ export async function syncAccount(
     if (state.authHalted) return { kind: 'authHalted' };
     const previousThrough = state.committed?.through;
     if (previousThrough && request.to > previousThrough && request.from > previousThrough) return { kind: 'incomplete' };
-    const result = await reader(request, state.session ?? undefined);
+    let result: ReadResult;
+    try {
+      result = await reader(request, state.session ?? undefined);
+    } catch {
+      return { kind: 'failed' };
+    }
     switch (result.kind) {
       case 'actionRequired':
       case 'incomplete':

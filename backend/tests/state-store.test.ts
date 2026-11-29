@@ -69,7 +69,7 @@ test('a different process cannot start a reader or clear the breaker while the l
   }, discard);
   try {
     await Promise.race([entered.promise, first.then(() => { throw new Error('Reader never acquired the lock'); })]);
-    expect((await stat(join(directory, 'sync.lock'))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(directory, 'interrupted-run.json'))).mode & 0o777).toBe(0o600);
     const script = `
       import { LocalStateStore } from ${JSON.stringify(stateModule)};
       import { syncAccount } from ${JSON.stringify(syncModule)};
@@ -120,6 +120,19 @@ async function interruptChild(operation: string, whileHeld: () => Promise<void>)
   expect(child.signalCode).toBe('SIGKILL');
 }
 
+test('a leftover marker reports recoveryRequired, not busy', async () => {
+  await interruptChild('await syncAccount(store, window, hold, () => {});', async () => {});
+
+  let called = false;
+  const sync = await syncAccount(store, window, async () => {
+    called = true;
+    return read(window);
+  }, discard);
+  const reset = await store.resetAuth(window.accountKey);
+  expect({ sync, reset }).toEqual({ sync: { kind: 'recoveryRequired' }, reset: { kind: 'recoveryRequired' } });
+  expect(called).toBe(false);
+});
+
 test('a killed reader requires deliberate recovery and a separate auth reset before replay', async () => {
   const twins: ReadAccount = async (request, session) => {
     expect(session).toBeUndefined();
@@ -135,8 +148,8 @@ test('a killed reader requires deliberate recovery and a separate auth reset bef
     expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'busy' });
     expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'busy' });
   });
-  expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'busy' });
-  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'busy' });
+  expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'recoveryRequired' });
+  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'recoveryRequired' });
   expect(await store.recoverInterruptedRun('different-account', acknowledge)).toEqual({ kind: 'failed' });
   const noAcknowledgement = JSON.parse('{"acknowledgeUnknownOutcome":false}');
   expect(await store.recoverInterruptedRun(window.accountKey, noAcknowledgement)).toEqual({ kind: 'failed' });
@@ -169,20 +182,20 @@ test('recovery restores the previous checkpoint after a killed run replaced the 
   expect(JSON.parse(await readFile(path, 'utf8')).state).toEqual({ ...before, authHalted: true });
 });
 
-test('failed persistence of an auth rejection leaves the durable lock in place', async () => {
+test('failed persistence of an auth rejection leaves the interrupted-run marker in place', async () => {
   const path = join(directory, 'state.json');
   expect(await syncAccount(store, window, async () => {
     await mkdir(path, { mode: 0o700 });
     return { kind: 'failed', authRejected: true };
   }, discard)).toEqual({ kind: 'failed' });
 
-  expect((await readdir(directory)).sort()).toEqual(['state.json', 'sync.lock']);
+  expect((await readdir(directory)).sort()).toEqual(['interrupted-run.json', 'state.json']);
   await rm(path, { recursive: true });
   let called = false;
   expect(await syncAccount(new LocalStateStore(directory), window, async () => {
     called = true;
     return read(window);
-  }, discard)).toEqual({ kind: 'busy' });
+  }, discard)).toEqual({ kind: 'recoveryRequired' });
   expect(called).toBe(false);
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
   expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
@@ -197,7 +210,7 @@ test('an interruption during an auth reset cannot clear the previous rejection',
     await commit({ ...state, authHalted: false });
     throw new Error('Synthetic failure after writing replacement');
   })).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'busy' });
+  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'recoveryRequired' });
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
   expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
 });
@@ -206,10 +219,10 @@ test('recovery leaves an unverifiable run marker and the committed state untouch
   expect(await syncAccount(store, window, read, discard)).toMatchObject({ kind: 'complete' });
   const path = join(directory, 'state.json');
   const before = await readFile(path, 'utf8');
-  const marker = join(directory, 'sync.lock');
+  const marker = join(directory, 'interrupted-run.json');
   await writeFile(marker, '', { mode: 0o600, flag: 'wx' });
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'busy' });
+  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'recoveryRequired' });
   expect(await readFile(path, 'utf8')).toBe(before);
   expect(await readFile(marker, 'utf8')).toBe('');
 });
