@@ -32,6 +32,8 @@ jobs:
         run: bun install --no-env-file --frozen-lockfile --ignore-scripts
       - name: Typecheck
         run: bun run --no-env-file typecheck
+      - name: Lint
+        run: bun run --no-env-file lint
       - name: Run backend tests
         run: bun test --no-env-file
       - name: Verify synthetic FinTS
