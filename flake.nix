@@ -25,22 +25,27 @@
       devShells = forAllSystems (pkgs:
         let
           coreutils = "${pkgs.coreutils}/bin";
-          projectRoot = ''
-            finance_tracker_project_root() {
-              local physical git_top
-              physical=$(pwd -P 2>/dev/null) || return 1
-              [[ -n $physical ]] || return 1
-              git_top=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR && git rev-parse --show-toplevel 2>/dev/null) || return 1
-              [[ -n $git_top ]] || return 1
-              git_top=$(${coreutils}/realpath -e -- "$git_top" 2>/dev/null) || return 1
-              [[ $physical == "$git_top" && -f flake.nix ]] || return 1
+          checkoutIdentity = ''
+            finance_tracker_checkout_identity() {
+              local cwd_id git_top git_id
+              pwd -P >/dev/null 2>&1 || return 1
+              cwd_id=$(${coreutils}/stat -Lc '%d:%i' -- . 2>/dev/null) || return 1
+              git_top=$(
+                unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR &&
+                git rev-parse --show-toplevel 2>/dev/null && printf '.'
+              ) || return 1
+              [[ $git_top == *$'\n.' ]] || return 1
+              git_top=''${git_top%$'\n.'}
+              [[ $git_top == /* ]] || return 1
+              git_id=$(${coreutils}/stat -Lc '%d:%i' -- "$git_top" 2>/dev/null) || return 1
+              [[ -n $cwd_id && $cwd_id == "$git_id" && -f flake.nix ]] || return 1
               ${coreutils}/sha256sum --check --status 2>/dev/null <<< '${builtins.hashFile "sha256" ./flake.nix}  flake.nix' || return 1
-              printf '%s\n' "$physical"
+              printf '%s\n' "$cwd_id"
             }
           '';
           nixWrapper = pkgs.writeShellScriptBin "nix" ''
             set -eu
-            ${projectRoot}
+            ${checkoutIdentity}
 
             self=$(${coreutils}/realpath -e -- "$0")
             host_nix=
@@ -56,8 +61,8 @@
               exit 127
             fi
 
-            if [[ $# != 1 || $1 != build || -z ''${FINANCE_TRACKER_PROJECT_ROOT:-} ]] ||
-               ! root=$(finance_tracker_project_root) || [[ $root != "$FINANCE_TRACKER_PROJECT_ROOT" ]]; then
+            if [[ $# != 1 || $1 != build || -z ''${FINANCE_TRACKER_CHECKOUT_ID:-} ]] ||
+               ! checkout_id=$(finance_tracker_checkout_identity) || [[ $checkout_id != "$FINANCE_TRACKER_CHECKOUT_ID" ]]; then
               exec "$host_nix" "$@"
             fi
 
@@ -93,14 +98,14 @@
               pkgs.uv
             ];
             shellHook = ''
-              unset FINANCE_TRACKER_PROJECT_ROOT
-              if FINANCE_TRACKER_PROJECT_ROOT=$(
-                ${projectRoot}
-                finance_tracker_project_root
+              unset FINANCE_TRACKER_CHECKOUT_ID
+              if FINANCE_TRACKER_CHECKOUT_ID=$(
+                ${checkoutIdentity}
+                finance_tracker_checkout_identity
               ); then
-                export FINANCE_TRACKER_PROJECT_ROOT
+                export FINANCE_TRACKER_CHECKOUT_ID
               else
-                unset FINANCE_TRACKER_PROJECT_ROOT
+                unset FINANCE_TRACKER_CHECKOUT_ID
               fi
             '';
           };
