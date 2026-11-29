@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
-import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { createIngReader } from '../src/banking/fints/ing-reader';
+import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { LocalStateStore } from '../src/banking/state-store';
+import { syncAccount } from '../src/banking/sync';
 
 const childScript = fileURLToPath(new URL('./fixtures/ing-process.ts', import.meta.url));
 
@@ -109,6 +112,36 @@ test('an invalid Base64 login body halts the next process', async () => {
       unreadable: { kind: 'authHalted', reason: 'loginReplyUnreadable', calls: 1, synchronized: true },
       next: { kind: 'authHalted', calls: 0, synchronized: false },
     });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('a custom transport error with the same prototype and properties does not halt the next process', async () => {
+  const template = await createIngTransport(async () => new Response('Q!Q='))(ingFinTsUrl, 'synthetic probe').catch(
+    (error: unknown) => error,
+  );
+  expect(template).toBeInstanceOf(Error);
+  if (!(template instanceof Error)) return;
+  const directory = await mkdtemp(join(tmpdir(), 'finance-ing-auth-'));
+  try {
+    let calls = 0;
+    const reader = createIngReader(
+      fakeIng,
+      async () => {
+        calls++;
+        throw Object.create(Object.getPrototypeOf(template), Object.getOwnPropertyDescriptors(template));
+      },
+      fakeNow,
+    );
+    const result = await syncAccount(new LocalStateStore(directory), fakeWindow, reader, () => {});
+    const next = runIng(directory, 'initial');
+    expect({ result, calls, nextKind: next.kind }).toEqual({
+      result: { kind: 'failed', reason: 'transportFailed' },
+      calls: 1,
+      nextKind: 'complete',
+    });
+    expect(next.calls).toBeGreaterThan(0);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

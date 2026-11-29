@@ -8,15 +8,14 @@ const maxRequestBytes = 256 * 1024;
 const maxReplyBytes = 4 * 1024 * 1024;
 const maxEncodedReplyBytes = Math.ceil(maxReplyBytes / 3) * 4 + 64 * 1024;
 const deadlineMs = 20_000;
+const unreadableBodyErrors = new WeakSet<object>();
 
 function exchangeFailure() {
   return new ValidationError('transportFailed');
 }
 
-export class UnreadableIngBodyError extends ValidationError {
-  constructor() {
-    super('transportFailed');
-  }
+export function isUnreadableIngBody(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && unreadableBodyErrors.has(error);
 }
 
 function rejectedBody(status: number): null {
@@ -91,7 +90,11 @@ export function createIngTransport(fetchResponse: FetchResponse = globalThis.fet
     } finally {
       if (abort) signal.removeEventListener('abort', abort);
     }
-    if (reply === null) throw new UnreadableIngBodyError();
+    if (reply === null) {
+      const error = exchangeFailure();
+      unreadableBodyErrors.add(error);
+      throw error;
+    }
     return reply;
   };
 }

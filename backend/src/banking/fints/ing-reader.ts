@@ -15,7 +15,7 @@ import {
 } from './checks';
 import type { StatementOrder } from './ing-statements';
 import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
-import { ingFinTsUrl, UnreadableIngBodyError } from './ing-transport';
+import { ingFinTsUrl, isUnreadableIngBody } from './ing-transport';
 import type { BookedBalance, FailureReason, ReadAccount, ReadWindow } from './types';
 
 export interface IngProfile {
@@ -313,7 +313,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         try {
           reply = await exchange(ingFinTsUrl, wire);
         } catch (error) {
-          throw new ValidationError(initializes && error instanceof UnreadableIngBodyError ? 'loginReplyUnreadable' : 'transportFailed');
+          throw new ValidationError(initializes && isUnreadableIngBody(error) ? 'loginReplyUnreadable' : 'transportFailed');
         }
         const received = checkedMessage(reply, initializes ? 'loginReplyUnreadable' : 'replyMalformed');
         const response = received.message;
