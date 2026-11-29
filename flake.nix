@@ -42,7 +42,8 @@
               exit 127
             fi
 
-            if [[ $# != 1 || $1 != build || ! -f flake.nix ]]; then
+            if [[ $# != 1 || $1 != build || ! -f flake.nix ||
+                  $(pwd -P) != "''${FINANCE_TRACKER_PROJECT_ROOT:-}" ]]; then
               exec "$host_nix" "$@"
             fi
 
@@ -77,6 +78,12 @@
               pkgs.python3
               pkgs.uv
             ];
+            shellHook = ''
+              unset FINANCE_TRACKER_PROJECT_ROOT
+              if [[ -f flake.nix ]] && ${coreutils}/sha256sum --check --status <<< '${builtins.hashFile "sha256" ./flake.nix}  flake.nix'; then
+                export FINANCE_TRACKER_PROJECT_ROOT="$(pwd -P)"
+              fi
+            '';
           };
         });
     };
