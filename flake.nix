@@ -1,5 +1,5 @@
 {
-  description = "Finance Tracker rough-idea bootstrap and development tools";
+  description = "Finance Tracker development environment and documentation package";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -22,15 +22,62 @@
         '';
       });
 
-      devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShellNoCC {
-          packages = [
-            pkgs.nodejs
-            pkgs.bun
-            pkgs.python3
-            pkgs.uv
-          ];
-        };
-      });
+      devShells = forAllSystems (pkgs:
+        let
+          coreutils = "${pkgs.coreutils}/bin";
+          nixWrapper = pkgs.writeShellScriptBin "nix" ''
+            set -eu
+
+            self=$(${coreutils}/realpath -e -- "$0")
+            host_nix=
+            while IFS= read -r candidate; do
+              if resolved=$(${coreutils}/realpath -e -- "$candidate") && [[ $resolved != "$self" ]]; then
+                host_nix=$candidate
+                break
+              fi
+            done < <(type -aP nix)
+
+            if [[ -z $host_nix ]]; then
+              printf 'nix wrapper: no other nix executable found on PATH\n' >&2
+              exit 127
+            fi
+
+            if [[ $# != 1 || $1 != build || ! -f flake.nix ]]; then
+              exec "$host_nix" "$@"
+            fi
+
+            errors=$(${coreutils}/mktemp)
+            trap '${coreutils}/rm -f -- "$errors"' EXIT
+            out=$("$host_nix" build --no-link --print-out-paths 2>"$errors") || {
+              status=$?
+              ${coreutils}/cat -- "$errors" >&2 || :
+              exit "$status"
+            }
+            if [[ $out != /* || $out == *$'\n'* || ! -d $out ]]; then
+              printf 'nix wrapper: expected exactly one directory output from nix build\n' >&2
+              exit 1
+            fi
+
+            if [[ -L ./result || -d ./result ]]; then
+              ${coreutils}/rm -rf -- ./result
+            elif [[ -e ./result ]]; then
+              printf 'nix wrapper: ./result is not a symlink or directory\n' >&2
+              exit 1
+            fi
+            ${coreutils}/cp -rL --no-preserve=mode,ownership -- "$out" ./result
+            ${coreutils}/chmod -R u+rwX -- ./result
+          '';
+        in
+        {
+          default = pkgs.mkShellNoCC {
+            packages = [
+              nixWrapper
+              pkgs.nodejs
+              pkgs.bun
+              pkgs.python3
+              pkgs.uv
+            ];
+          };
+        });
     };
 }
