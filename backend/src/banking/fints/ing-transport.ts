@@ -13,7 +13,18 @@ function exchangeFailure() {
   return new ValidationError('transportFailed');
 }
 
-async function readWireResponse(response: Response, signal: AbortSignal): Promise<string> {
+export class UnreadableIngBodyError extends ValidationError {
+  constructor() {
+    super('transportFailed');
+  }
+}
+
+function rejectedBody(status: number): null {
+  if (status !== 200) throw exchangeFailure();
+  return null;
+}
+
+async function readWireResponse(response: Response, signal: AbortSignal): Promise<string | null> {
   const body = response.body;
   if (!body) throw exchangeFailure();
 
@@ -26,9 +37,8 @@ async function readWireResponse(response: Response, signal: AbortSignal): Promis
   try {
     signal.throwIfAborted();
     const declaredLength = response.headers.get('content-length');
-    if (!response.ok || response.redirected || (declaredLength !== null && Number(declaredLength) > maxEncodedReplyBytes)) {
-      throw exchangeFailure();
-    }
+    if (!response.ok || response.redirected) throw exchangeFailure();
+    if (declaredLength !== null && Number(declaredLength) > maxEncodedReplyBytes) return rejectedBody(response.status);
 
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -37,16 +47,17 @@ async function readWireResponse(response: Response, signal: AbortSignal): Promis
       signal.throwIfAborted();
       if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > maxEncodedReplyBytes) throw exchangeFailure();
+      if (size > maxEncodedReplyBytes) return rejectedBody(response.status);
       chunks.push(chunk.value);
     }
     finished = true;
+    if (size === 0) throw exchangeFailure();
     const encoded = Buffer.concat(chunks, size)
       .toString('latin1')
       .replace(/[\t\r\n ]/g, '');
-    if (!encoded || encoded.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exchangeFailure();
+    if (!encoded || encoded.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(encoded)) return rejectedBody(response.status);
     const reply = Buffer.from(encoded, 'base64');
-    if (!reply.length || reply.length > maxReplyBytes || reply.toString('base64') !== encoded) throw exchangeFailure();
+    if (!reply.length || reply.length > maxReplyBytes || reply.toString('base64') !== encoded) return rejectedBody(response.status);
     return reply.toString('latin1');
   } finally {
     signal.removeEventListener('abort', cancel);
@@ -60,6 +71,7 @@ export function createIngTransport(fetchResponse: FetchResponse = globalThis.fet
     if (url !== ingFinTsUrl || !wire || wire.length > maxRequestBytes || /[^\x00-\xff]/u.test(wire)) throw exchangeFailure();
     const signal = AbortSignal.timeout(deadlineMs);
     let abort: (() => void) | undefined;
+    let reply: string | null;
     try {
       signal.throwIfAborted();
       const deadline = new Promise<never>((_, reject) => {
@@ -73,11 +85,13 @@ export function createIngTransport(fetchResponse: FetchResponse = globalThis.fet
         redirect: 'error',
         signal,
       }).then((response) => readWireResponse(response, signal));
-      return await Promise.race([request, deadline]);
+      reply = await Promise.race([request, deadline]);
     } catch {
       throw exchangeFailure();
     } finally {
       if (abort) signal.removeEventListener('abort', abort);
     }
+    if (reply === null) throw new UnreadableIngBodyError();
+    return reply;
   };
 }

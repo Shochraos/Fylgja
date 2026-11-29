@@ -9,8 +9,9 @@ import { LocalStateStore } from '../src/banking/state-store';
 
 const childScript = fileURLToPath(new URL('./fixtures/ing-process.ts', import.meta.url));
 
-function runIng(directory: string, scenario: IngScenario) {
-  const child = Bun.spawnSync([process.execPath, '--no-env-file', childScript, directory, scenario], {
+function runIng(directory: string, scenario: IngScenario, invalidBodyFor?: 'HKSYN' | 'HKKAZ') {
+  const args = invalidBodyFor ? [scenario, invalidBodyFor] : [scenario];
+  const child = Bun.spawnSync([process.execPath, '--no-env-file', childScript, directory, ...args], {
     env: { TMPDIR: tmpdir() },
     stdin: 'ignore',
     stdout: 'pipe',
@@ -92,6 +93,33 @@ test('an undecodable statement reply does not halt the next process', async () =
     const unreadable = runIng(directory, 'statement-undecodable');
     const next = runIng(directory, 'initial');
     expect(unreadable).toEqual({ kind: 'incomplete', reason: 'replyMalformed', calls: 4, synchronized: true });
+    expect(next).toMatchObject({ kind: 'complete', added: 2, synchronized: true });
+    expect(next.calls).toBeGreaterThan(0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('an invalid Base64 login body halts the next process', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-ing-auth-'));
+  try {
+    const unreadable = runIng(directory, 'initial', 'HKSYN');
+    const next = runIng(directory, 'initial');
+    expect({ unreadable, next }).toEqual({
+      unreadable: { kind: 'authHalted', reason: 'loginReplyUnreadable', calls: 1, synchronized: true },
+      next: { kind: 'authHalted', calls: 0, synchronized: false },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('an invalid Base64 statement body does not halt the next process', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-ing-auth-'));
+  try {
+    const unreadable = runIng(directory, 'initial', 'HKKAZ');
+    const next = runIng(directory, 'initial');
+    expect(unreadable).toEqual({ kind: 'incomplete', reason: 'transportFailed', calls: 4, synchronized: true });
     expect(next).toMatchObject({ kind: 'complete', added: 2, synchronized: true });
     expect(next.calls).toBeGreaterThan(0);
   } finally {

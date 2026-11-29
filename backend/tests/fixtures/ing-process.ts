@@ -7,6 +7,7 @@ import { syncAccount } from '../../src/banking/sync';
 
 const directory = process.argv[2];
 const scenario = process.argv[3] as IngScenario | undefined;
+const invalidBodyFor = process.argv[4];
 if (!directory || !scenario) throw new Error('Missing test fixture options');
 
 globalThis.fetch = new Proxy(globalThis.fetch, {
@@ -20,6 +21,7 @@ const transport = createIngTransport(async (url, request) => {
   calls++;
   if (request.method !== 'POST' || typeof request.body !== 'string') throw new Error('Invalid fixture request');
   const reply = await bank.exchange(url, Buffer.from(request.body, 'base64').toString('latin1'));
+  if (invalidBodyFor && bank.seen.at(-1) === invalidBodyFor) return new Response('Q!Q=');
   return new Response(Buffer.from(reply, 'latin1').toString('base64'));
 });
 const result = await syncAccount(new LocalStateStore(directory), fakeWindow, createIngReader(fakeIng, transport, fakeNow), () => {});
