@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { Message } from 'lib-fints';
+import type { Segment } from 'lib-fints';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import type { ReadResult, ReadWindow } from '../src/banking/fints/types';
@@ -98,24 +100,34 @@ test.each([
   expect(await readMt940Date(from, to, valueDate, monthDay, today)).toEqual(incomplete);
 });
 
-for (const format of formats) {
-  const shop = format === 'mt940' ? { ...purchase, description: 'Fixture shop' } : purchase;
-  const credit = format === 'mt940' ? { ...refund, description: 'Fixture refund' } : refund;
+const shop = { ...purchase, description: 'Fixture shop' };
+const credit = { ...refund, description: 'Fixture refund' };
 
+for (const format of formats) {
   test(`${format}: follows 3040 and retains both twins and the one-cent refund on repeat`, async () => {
-    const initial = fakeIngBank('initial', format);
-    const first = await createIngReader(fakeIng, initial.exchange, fakeNow)(fakeWindow);
-    complete(first);
+    const order = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+    async function read(scenario: 'initial' | 'repeat', session?: string) {
+      const bank = fakeIngBank(scenario, format);
+      const statementHeaders: Array<{ dialogId: string; msgNr: number }> = [];
+      const result = await createIngReader(fakeIng, async (url, wire) => {
+        const request = Message.decode(wire);
+        const header = request.findSegment<Segment & { dialogId: string; msgNr: number }>('HNHBK');
+        if (header && request.findSegment(order)) statementHeaders.push({ dialogId: header.dialogId, msgNr: header.msgNr });
+        return bank.exchange(url, wire);
+      }, fakeNow)(fakeWindow, session);
+      complete(result);
+      const dialogId = statementHeaders[0]?.dialogId;
+      if (!dialogId || dialogId === '0') throw new Error('Statement requests did not use an open ING dialog');
+      expect(statementHeaders).toEqual([{ dialogId, msgNr: 2 }, { dialogId, msgNr: 3 }]);
+      return result;
+    }
+    const first = await read('initial');
     expect(first.bookings).toEqual([shop, shop]);
     expect(first.balance).toEqual(bookedBalance);
     expect(first.session).not.toContain(privateCanary);
-    const bank = fakeIngBank('repeat', format);
-    const repeat = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow, first.session);
-    complete(repeat);
+    const repeat = await read('repeat', first.session);
     expect(repeat.bookings).toEqual([shop, shop, credit]);
     expect(repeat.balance).toEqual(bookedBalance);
-    const order = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
-    expect(bank.seen.filter(request => request.startsWith(order))).toEqual([order, `${order}:next`]);
   });
 
   test(`${format}: accepts an empty or historical statement with a newer booked balance`, async () => {

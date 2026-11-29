@@ -155,7 +155,8 @@ export function fakeIngBank(
       const isRefund = row === refund;
       return `<Ntry><Amt Ccy="EUR">${isRefund ? '0.01' : '12.34'}</Amt><CdtDbtInd>${isRefund ? 'CRDT' : 'DBIT'}</CdtDbtInd>` +
         `<Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>${isRefund ? '2026-01-29' : '2026-01-06'}</Dt></BookgDt>` +
-        `<ValDt><Dt>${isRefund ? '2026-01-30' : '2026-01-07'}</Dt></ValDt></Ntry>`;
+        `<ValDt><Dt>${isRefund ? '2026-01-30' : '2026-01-07'}</Dt></ValDt>` +
+        `<NtryDtls><TxDtls><RmtInf><Ustrd>${isRefund ? 'Fixture refund' : 'Fixture shop'}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>`;
     };
     const booked = (type: string, amount: string, date: string) =>
       `<Bal><Tp><CdOrPrtry><Cd>${type}</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${date}</Dt></Dt></Bal>`;

@@ -44,7 +44,7 @@ async function verify(directory: string): Promise<boolean> {
     const result = await syncAccount(state, fakeWindow, fixtureReader(scenario), discard);
     checks.set(`${scenario}: ${expected}, checkpoint unchanged`, result.kind === expected && (await readFile(checkpointPath)).equals(checkpoint));
   }
-  const rejected = await syncAccount(state, fakeWindow, fixtureReader('rejected'), discard);
+  const rejected = await syncAccount(state, fakeWindow, fixtureReader('init-rejected'), discard);
   const next = fixtureReader('repeat');
   let attempted = false;
   const halted = await syncAccount(state, fakeWindow, (window, session) => {
