@@ -31,6 +31,9 @@ export type IngScenario =
   | 'malformed'
   | 'rejected'
   | 'init-rejected'
+  | 'login-rejected-with-zero-system-id'
+  | 'init-rejected-with-zero-system-id'
+  | 'uncorrelated-message-refusal'
   | 'missing'
   | 'repeated-mark'
   | 'uncorrelated'
@@ -98,9 +101,23 @@ export function fakeIngBank(
     fixtureAssert(!request.findSegment('HKTAN'));
     const received = 'HIRMG:2:2+0010::Received';
     if (identity) {
-      seen.push(request.findSegment('HKSYN') ? 'HKSYN' : 'HKIDN');
+      const synchronization = request.findSegment('HKSYN');
+      seen.push(synchronization ? 'HKSYN' : 'HKIDN');
       fixtureAssert(version?.productId === fakeIng.productId && identity.customerId === fakeIng.userId);
       if (scenario === 'init-rejected') return reply(header, [`HIRMG:2:2+9800::Stopped+9010::${privateCanary}`], '0');
+      if (scenario === 'login-rejected-with-zero-system-id' || scenario === 'init-rejected-with-zero-system-id') {
+        fixtureAssert(synchronization);
+        const ref = synchronization.header.segNr;
+        return reply(
+          header,
+          [
+            `HIRMG:2:2:${ref}+${scenario === 'login-rejected-with-zero-system-id' ? '9942' : '9010'}::${privateCanary}`,
+            `HISYN:3:4:${ref}+0`,
+          ],
+          '0',
+        );
+      }
+      if (scenario === 'uncorrelated-message-refusal') return reply(header, [`HIRMG:2:2:777+9942::${privateCanary}`], '0');
       if (version.bpdVersion > 0 && version.updVersion > 0) {
         fixtureAssert(identity.systemId === systemId && !request.findSegment('HKSYN'));
         return reply(header, [

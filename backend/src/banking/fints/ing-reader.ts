@@ -238,16 +238,28 @@ function checkSdkSuccess(value: unknown, reason: FailureReason): asserts value i
 }
 
 export function createIngReader(inputProfile: IngProfile, exchange: FinTSTransport, clock: () => Date = () => new Date()): ReadAccount {
-  const profile = { ...inputProfile };
+  let profile: IngProfile;
+  try {
+    const { accountKey, iban, productId, userId, pin } = inputProfile;
+    profile = { accountKey, iban, productId, userId, pin };
+  } catch {
+    return async () => ({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
+  }
   return async (inputWindow, previousSession) => {
     let phase: 'setup' | 'statement' | 'balance' = 'setup';
     let exchangeReason: FailureReason | undefined;
     try {
       validateProfile(profile);
+      let window: ReadWindow;
+      try {
+        requireValid(isRecord(inputWindow), 'invalidWindow');
+        const { accountKey, from, to } = inputWindow;
+        window = { accountKey, from, to };
+      } catch {
+        throw new ValidationError('invalidWindow');
+      }
+      const { from, to } = window;
       const today = accountDay(clock());
-      requireValid(isRecord(inputWindow), 'invalidWindow');
-      const { accountKey, from, to } = inputWindow;
-      const window = { accountKey, from, to };
       validateWindow(window, profile, today);
       const restored = savedSystemId(profile, previousSession);
 
@@ -313,8 +325,19 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         const segmentFeedback = response.findAllSegments('HIRMS');
         const challenges = response.findAllSegments('HITAN');
         const refersToRequest = (segment: Segment) => request.segments.some((sent) => sent.header.segNr === segment.header.refSegNr);
-        requireValid(general.length <= 1 && challenges.length <= 1, 'replyMalformed');
-        requireValid(segmentFeedback.every(refersToRequest), 'replyUncorrelated');
+        const feedback = [...general, ...segmentFeedback].map((segment) => ({
+          segment,
+          correlated: segment.header.refSegNr === undefined ? segment.header.segId === 'HIRMG' : refersToRequest(segment),
+          ...feedbackAnswers(segment),
+        }));
+        const answers = feedback.flatMap((group) => (group.correlated ? group.answers : []));
+        requireValid(!answers.some((answer) => isAuthCode(answer.code)), 'loginRejected');
+        requireValid(!initializes || !answers.some((answer) => answer.code >= 9000 && answer.code < 10000), 'initializationRefused');
+        requireValid(
+          feedback.every((group) => group.correlated),
+          'replyUncorrelated',
+        );
+        requireValid(general.length <= 1 && challenges.length <= 1 && feedback.every((group) => !group.malformed), 'replyMalformed');
         requireValid(
           challenges.every((challenge) => challenge.header.refSegNr === undefined || refersToRequest(challenge)),
           'replyUncorrelated',
@@ -330,14 +353,6 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
           requireValid(validSystemId(segmentFields(synchronization, 'replyMalformed').systemId), 'invalidSession');
         }
         verifyDiscovery(response, order, config, account);
-        const feedback = [...general, ...segmentFeedback].map((segment) => ({ segment, ...feedbackAnswers(segment) }));
-        const answers = feedback.flatMap((group) => group.answers);
-        requireValid(!answers.some((answer) => isAuthCode(answer.code)), 'loginRejected');
-        requireValid(!initializes || !answers.some((answer) => answer.code >= 9000 && answer.code < 10000), 'initializationRefused');
-        requireValid(
-          feedback.every((group) => !group.malformed),
-          'replyMalformed',
-        );
         requireValid(!answers.some((answer) => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
         requireValid(received.dialogId !== '0', 'replyUncorrelated');
         requireValid(!synchronizationRequest || synchronization, 'invalidSession');

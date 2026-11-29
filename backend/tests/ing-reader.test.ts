@@ -209,6 +209,9 @@ test('reasons never carry private data', async () => {
     malformed: 'mt940',
     rejected: 'mt940',
     'init-rejected': 'mt940',
+    'login-rejected-with-zero-system-id': 'mt940',
+    'init-rejected-with-zero-system-id': 'mt940',
+    'uncorrelated-message-refusal': 'mt940',
     missing: 'mt940',
     'repeated-mark': 'mt940',
     uncorrelated: 'mt940',
@@ -262,7 +265,7 @@ test('reasons never carry private data', async () => {
   };
   const invalidWindow = await createIngReader(fakeIng, transport, fakeNow)(badWindow).catch(() => undefined);
   expect(invalidWindow).toBeDefined();
-  if (invalidWindow) expectSafeDiagnostic(invalidWindow).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  if (invalidWindow) expectSafeDiagnostic(invalidWindow).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidWindow' });
 });
 
 test.each([
@@ -354,4 +357,20 @@ test('malformed feedback without a correlated refusal still fails closed', async
   );
   expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason: 'replyMalformed' });
   expect(bank.seen).toEqual(['HKSYN']);
+});
+
+test('a throwing profile getter is rejected without constructing an active reader', async () => {
+  const profile = {
+    ...fakeIng,
+    get pin(): string {
+      throw new Error(privateCanary);
+    },
+  };
+  const bank = fakeIngBank('initial');
+  const read = await Promise.resolve()
+    .then(() => createIngReader(profile, bank.exchange, fakeNow))
+    .catch(() => undefined);
+  expect(read).toBeDefined();
+  if (read) expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
+  expect(bank.seen).toEqual([]);
 });
