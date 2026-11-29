@@ -4,7 +4,7 @@ import {
 import type { BookingEvidence, BookingOccurrence } from './state-store';
 import { isRecord, isUnknownArray } from './fints/checks';
 import { isFailureReason } from './fints/types';
-import type { BookedBalance, Booking, FailureReason, ReadAccount, ReadWindow } from './fints/types';
+import type { BookedBalance, Booking, FailureReason, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 
 export interface SyncedBooking extends Booking {
   readonly id: string;
@@ -166,6 +166,49 @@ function reconcile(previous: readonly BookingEvidence[], bookings: readonly Book
   return { rows, bookings: Object.freeze(identified), newBookings: Object.freeze(newBookings) };
 }
 
+type DecodedReadResult = Extract<ReadResult, { kind: 'complete' }> |
+  Extract<SyncResult, { kind: 'actionRequired' | 'incomplete' | 'failed' | 'authHalted' }>;
+
+function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResult {
+  const invalidRead = { kind: 'failed', reason: 'readResultInvalid' } satisfies SyncResult;
+  try {
+    if (!isRecord(result)) return invalidRead;
+    const kind = result.kind;
+    switch (kind) {
+      case 'actionRequired':
+      case 'incomplete': {
+        const reason = result.reason;
+        if (!isFailureReason(reason)) return invalidRead;
+        return kind === 'actionRequired' ? { kind: 'actionRequired', reason } : { kind: 'incomplete', reason };
+      }
+      case 'failed': {
+        const { authRejected, reason } = result;
+        if (typeof authRejected !== 'boolean' || !isFailureReason(reason)) return invalidRead;
+        if (authRejected) {
+          if (reason !== 'loginRejected' && reason !== 'initializationRefused') return invalidRead;
+          return { kind: 'authHalted', reason };
+        }
+        return { kind: 'failed', reason };
+      }
+      case 'complete': {
+        const invalidComplete = { kind: 'incomplete', reason: 'readResultInvalid' } satisfies SyncResult;
+        const { session } = result;
+        if (!isSession(session)) return invalidComplete;
+        const balance = readBalance(result.balance, request.to);
+        if (!balance) return invalidComplete;
+        const bookings = readBookings(result.bookings, request);
+        if (!bookings) return invalidComplete;
+
+        return { kind: 'complete', session, balance, bookings };
+      }
+      default:
+        return invalidRead;
+    }
+  } catch {
+    return invalidRead;
+  }
+}
+
 export async function syncAccount(
   store: LocalStateStore, window: ReadWindow, reader: ReadAccount, deliver: DeliverBatch,
 ): Promise<SyncResult> {
@@ -183,58 +226,33 @@ export async function syncAccount(
     } catch {
       return { kind: 'failed', reason: 'readerThrew' };
     }
-    const invalidRead = { kind: 'failed', reason: 'readResultInvalid' } satisfies SyncResult;
-    if (!isRecord(result)) return invalidRead;
-    const kind = result.kind;
-    switch (kind) {
-      case 'actionRequired':
-      case 'incomplete': {
-        const reason = result.reason;
-        if (!isFailureReason(reason)) return invalidRead;
-        return kind === 'actionRequired' ? { kind: 'actionRequired', reason } : { kind: 'incomplete', reason };
-      }
-      case 'failed': {
-        const { authRejected, reason } = result;
-        if (typeof authRejected !== 'boolean' || !isFailureReason(reason)) return invalidRead;
-        if (authRejected) {
-          if (reason !== 'loginRejected' && reason !== 'initializationRefused') return invalidRead;
-          await commit({ ...state, authHalted: true });
-          return { kind: 'authHalted', reason };
-        }
-        return { kind: 'failed', reason };
-      }
-      case 'complete': {
-        const invalidComplete = { kind: 'incomplete', reason: 'readResultInvalid' } satisfies SyncResult;
-        const { session } = result;
-        if (!isSession(session)) return invalidComplete;
-        const balance = readBalance(result.balance, request.to);
-        if (!balance) return invalidComplete;
-        const bookings = readBookings(result.bookings, request);
-        if (!bookings) return invalidComplete;
-
-        const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
-        if ('kind' in reconciliation) return reconciliation;
-        const { bookings: identified, newBookings, rows } = reconciliation;
-        const { from, to } = request;
-        const { amountMinor, currency, observedAt } = balance;
-        const batch: SyncBatch = Object.freeze({ bookings: identified, newBookings, balance });
-        try {
-          await deliver(batch);
-        } catch {
-          return { kind: 'deliveryFailed', reason: 'deliveryFailed' };
-        }
-        await commit({
-          authHalted: false,
-          session,
-          committed: {
-            window: { from, to }, through: previousThrough && previousThrough > to ? previousThrough : to, rows,
-            balance: { amountMinor: amountMinor.toString(), currency, observedAt },
-          },
-        });
-        return { kind: 'complete', added: batch.newBookings.length, ...batch };
-      }
-      default:
-        return invalidRead;
+    const decoded = decodeReadResult(result, request);
+    if (decoded.kind === 'authHalted') {
+      await commit({ ...state, authHalted: true });
+      return decoded;
     }
+    if (decoded.kind !== 'complete') return decoded;
+    const { session, balance, bookings } = decoded;
+
+    const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
+    if ('kind' in reconciliation) return reconciliation;
+    const { bookings: identified, newBookings, rows } = reconciliation;
+    const { from, to } = request;
+    const { amountMinor, currency, observedAt } = balance;
+    const batch: SyncBatch = Object.freeze({ bookings: identified, newBookings, balance });
+    try {
+      await deliver(batch);
+    } catch {
+      return { kind: 'deliveryFailed', reason: 'deliveryFailed' };
+    }
+    await commit({
+      authHalted: false,
+      session,
+      committed: {
+        window: { from, to }, through: previousThrough && previousThrough > to ? previousThrough : to, rows,
+        balance: { amountMinor: amountMinor.toString(), currency, observedAt },
+      },
+    });
+    return { kind: 'complete', added: batch.newBookings.length, ...batch };
   });
 }

@@ -4,10 +4,6 @@ import type { Booking, ReadWindow } from './types';
 export type StatementOrder = 'HKKAZ' | 'HKCAZ';
 export const ingCamtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
 
-export function isStatementParseError(error: unknown): boolean {
-  return error instanceof Error && (error.message === 'MT940 statement parsing failed' || error.message === 'CAMT statement parsing failed');
-}
-
 function bookingDay(monthDay: unknown, { from, to }: ReadWindow): string {
   requireValid(typeof monthDay === 'string' && /^\d{4}$/.test(monthDay), 'bookingInvalid');
   const suffix = `-${monthDay.slice(0, 2)}-${monthDay.slice(2)}`;

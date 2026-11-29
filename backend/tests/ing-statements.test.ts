@@ -218,13 +218,13 @@ test.each([
 
 test.each([
   ['dropped booking', 'statementUnbalanced', /:61:[^\r\n]+\r\n:86:[^\r\n]+\r\n/, ''],
-  ['garbled booking tag', 'replyMalformed', ':61:', ':67:'],
+  ['garbled booking tag', 'unexpectedError', ':61:', ':67:'],
   ['altered booking sign', 'statementUnbalanced', '0106D12,34', '0106C12,34'],
   ['wrong statement account', 'statementAccountMismatch', ':25:50010517/0000000042', ':25:50010517/0000000041'],
   ['wrong funds code', 'bookingInvalid', '0106D12,34', '0106DZ12,34'],
-  ['missing booked opening', 'replyMalformed', /:60F:[^\r\n]+\r\n/, ''],
-  ['missing booked closing', 'replyMalformed', /:62M:[^\r\n]+\r\n/, ''],
-  ['unrecognized net-zero booking', 'replyMalformed', ':62M:', ':67:2601070106D0,00NMSCNONREF\r\n:62M:'],
+  ['missing booked opening', 'unexpectedError', /:60F:[^\r\n]+\r\n/, ''],
+  ['missing booked closing', 'unexpectedError', /:62M:[^\r\n]+\r\n/, ''],
+  ['unrecognized net-zero booking', 'unexpectedError', ':62M:', ':67:2601070106D0,00NMSCNONREF\r\n:62M:'],
 ] as const)('MT940 rejects %s', async (_name, reason, search, replacement) => {
   const result = await editStatement('mt940', 'initial', (payload, continued) => continued ? payload : replace(payload, search, replacement));
   expectSafeDiagnostic(result).toEqual(incomplete(reason));
@@ -233,14 +233,14 @@ test.each([
 test.each([
   ['booking to booked balance mismatch', 'statementUnbalanced', '>12.34</Amt>', '>12.35</Amt>'],
   ['wrong report account', 'statementAccountMismatch', `<IBAN>${fakeIng.iban}</IBAN>`, '<IBAN>DE43500105170000000041</IBAN>'],
-  ['available closing instead of booked', 'replyMalformed', '<Cd>CLBD</Cd>', '<Cd>CLAV</Cd>'],
-  ['duplicate booked type', 'replyMalformed', '<Cd>CLBD</Cd>', '<Cd>OPBD</Cd>'],
-  ['missing booked opening', 'replyMalformed', /<Bal>.*?<\/Bal>/, ''],
-  ['missing booked date', 'replyMalformed', '<Dt><Dt>2025-12-31</Dt></Dt>', ''],
+  ['available closing instead of booked', 'unexpectedError', '<Cd>CLBD</Cd>', '<Cd>CLAV</Cd>'],
+  ['duplicate booked type', 'unexpectedError', '<Cd>CLBD</Cd>', '<Cd>OPBD</Cd>'],
+  ['missing booked opening', 'unexpectedError', /<Bal>.*?<\/Bal>/, ''],
+  ['missing booked date', 'unexpectedError', '<Dt><Dt>2025-12-31</Dt></Dt>', ''],
   ['invalid booked date', 'statementUnbalanced', '<Dt>2025-12-31</Dt>', '<Dt>2025-12-32</Dt>'],
-  ['invalid booked sign', 'replyMalformed', '<CdtDbtInd>CRDT</CdtDbtInd>', '<CdtDbtInd>unknown</CdtDbtInd>'],
-  ['invalid booked currency', 'replyMalformed', 'Ccy="EUR">100.00', 'Ccy="USD">100.00'],
-  ['report entry count mismatch despite matching sums', 'replyMalformed', '<NbOfNtries>1</NbOfNtries>', '<NbOfNtries>2</NbOfNtries>'],
+  ['invalid booked sign', 'unexpectedError', '<CdtDbtInd>CRDT</CdtDbtInd>', '<CdtDbtInd>unknown</CdtDbtInd>'],
+  ['invalid booked currency', 'unexpectedError', 'Ccy="EUR">100.00', 'Ccy="USD">100.00'],
+  ['report entry count mismatch despite matching sums', 'unexpectedError', '<NbOfNtries>1</NbOfNtries>', '<NbOfNtries>2</NbOfNtries>'],
 ] as const)('CAMT rejects %s', async (_name, reason, search, replacement) => {
   const result = await editStatement('camt', 'initial', (payload, continued) => continued ? payload : replace(payload, search, replacement));
   expectSafeDiagnostic(result).toEqual(incomplete(reason));
@@ -256,11 +256,11 @@ test('MT940 reconciles reversal of credit and reversal of debit with the EUR fun
 
 test.each([
   ['MT940 missing booking date', 'bookingInvalid', 'mt940', ':61:2601070106D', ':61:260107D'],
-  ['MT940 malformed value date', 'replyMalformed', 'mt940', ':61:2601070106D', ':61:2602310106D'],
+  ['MT940 malformed value date', 'unexpectedError', 'mt940', ':61:2601070106D', ':61:2602310106D'],
   ['MT940 unsupported currency', 'statementUnbalanced', 'mt940', 'EUR100,00', 'CAD100,00'],
-  ['CAMT pending entry', 'replyMalformed', 'camt', '<Cd>BOOK</Cd>', '<Cd>PDNG</Cd>'],
-  ['CAMT missing value date', 'replyMalformed', 'camt', '<ValDt><Dt>2026-01-07</Dt></ValDt>', ''],
-  ['CAMT missing currency', 'replyMalformed', 'camt', '<Amt Ccy="EUR">12.34', '<Amt>12.34'],
+  ['CAMT pending entry', 'unexpectedError', 'camt', '<Cd>BOOK</Cd>', '<Cd>PDNG</Cd>'],
+  ['CAMT missing value date', 'unexpectedError', 'camt', '<ValDt><Dt>2026-01-07</Dt></ValDt>', ''],
+  ['CAMT missing currency', 'unexpectedError', 'camt', '<Amt Ccy="EUR">12.34', '<Amt>12.34'],
   ['CAMT fraction beyond EUR scale', 'bookingInvalid', 'camt', '>12.34</Amt>', '>12.345</Amt>'],
 ] as const)('rejects rather than normalizes invalid data: %s', async (_name, reason, format, search, replacement) => {
   const result = await editStatement(format, 'initial', (payload, continued) => continued ? payload : replace(payload, search, replacement));
@@ -300,7 +300,7 @@ test.each(formats)('%s: a malformed continuation returns a payload but no comple
     if (request.includes('PAGE?+2')) payloadReturned = /'HI(?:KAZ|CAZ):/.test(response);
     return response;
   }, fakeNow)(fakeWindow);
-  expectSafeDiagnostic(result).toEqual(incomplete('replyMalformed'));
+  expectSafeDiagnostic(result).toEqual(incomplete('unexpectedError'));
   expect(payloadReturned).toBe(true);
   expect(bank.seen.at(-1)).toBe(format === 'mt940' ? 'HKKAZ:next' : 'HKCAZ:next');
 });
@@ -334,7 +334,7 @@ test('classifies approval, stopped pages, parser errors and auth rejection with 
   for (const sensitive of [fakeIng.pin, fakeIng.iban, fakeIng.userId, privateCanary]) expect(output.includes(sensitive)).toBe(false);
   expect(output.trim().split('\n')).toEqual([
     '{"kind":"actionRequired","reason":"approvalRequired"}', '{"kind":"incomplete","reason":"transportFailed"}',
-    '{"kind":"incomplete","reason":"replyMalformed"}', '{"kind":"failed","authRejected":true,"reason":"loginRejected"}',
-    '{"kind":"incomplete","reason":"replyMalformed"}', 'FinTS exchange failed', 'FinTS transport must be injected',
+    '{"kind":"incomplete","reason":"unexpectedError"}', '{"kind":"failed","authRejected":true,"reason":"loginRejected"}',
+    '{"kind":"incomplete","reason":"unexpectedError"}', 'FinTS exchange failed', 'FinTS transport must be injected',
   ]);
 });

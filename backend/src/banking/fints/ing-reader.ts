@@ -4,7 +4,7 @@ import {
   accountDay, daysBefore, euroMinor, failureReason, isAuthCode, isChallengeCode, isIngDate, isRecord, isUnknownArray,
   requireValid, ValidationError,
 } from './checks';
-import { ingCamtFormat, isStatementParseError, reconcileIngStatements } from './ing-statements';
+import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
 import type { StatementOrder } from './ing-statements';
 import { ingFinTsUrl } from './ing-transport';
 import type { BookedBalance, FailureReason, ReadAccount, ReadWindow } from './types';
@@ -199,12 +199,14 @@ function verifyDiscovery(response: Message, order: Segment | undefined, config: 
   }
 }
 
+function isFeedbackAnswer(answer: unknown): answer is { code: number; params?: unknown } {
+  return isRecord(answer) && typeof answer.code === 'number' && Number.isInteger(answer.code);
+}
+
 function feedbackAnswers(segment: unknown) {
-  requireValid(isRecord(segment) && isUnknownArray(segment.answers), 'replyMalformed');
-  return segment.answers.map(answer => {
-    requireValid(isRecord(answer) && typeof answer.code === 'number' && Number.isInteger(answer.code), 'replyMalformed');
-    return { code: answer.code, params: answer.params };
-  });
+  if (!isRecord(segment) || !isUnknownArray(segment.answers)) return { answers: [], malformed: true };
+  const answers = segment.answers.filter(isFeedbackAnswer);
+  return { answers, malformed: answers.length !== segment.answers.length };
 }
 
 function checkSdkSuccess(value: unknown, reason: FailureReason): asserts value is Record<string, unknown> {
@@ -300,19 +302,21 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
           requireValid(validSystemId(segmentFields(synchronization, 'replyMalformed').systemId), 'invalidSession');
         }
         verifyDiscovery(response, order, config, account);
-        const generalAnswers = general.flatMap(feedbackAnswers);
-        const answers = [...generalAnswers, ...segmentFeedback.flatMap(feedbackAnswers)];
+        const feedback = [...general, ...segmentFeedback].map(segment => ({ segment, ...feedbackAnswers(segment) }));
+        const answers = feedback.flatMap(group => group.answers);
         requireValid(!answers.some(answer => isAuthCode(answer.code)), 'loginRejected');
         requireValid(!initializes || !answers.some(answer => answer.code >= 9000 && answer.code < 10000), 'initializationRefused');
+        requireValid(feedback.every(group => !group.malformed), 'replyMalformed');
         requireValid(!answers.some(answer => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
         requireValid(received.dialogId !== '0', 'replyUncorrelated');
         requireValid(!synchronizationRequest || synchronization, 'invalidSession');
-        const orderFeedback = order ? segmentFeedback.filter(segment => segment.header.refSegNr === order.header.segNr).flatMap(feedbackAnswers) : [];
+        const orderFeedback = order ? feedback.filter(({ segment }) => segment.header.segId === 'HIRMS' &&
+          segment.header.refSegNr === order.header.segNr).flatMap(group => group.answers) : [];
         const marks = orderFeedback.filter(answer => answer.code === 3040);
         const acceptedAnswers = answers.length > 0 && answers.every(answer => infoCodes.has(answer.code) || (statement && answer.code === 3040));
         requireValid(acceptedAnswers, 'unexpectedBankAnswer');
         requireValid(answers.filter(answer => answer.code === 3040).length === marks.length, 'replyUncorrelated');
-        const messageSuccess = generalAnswers.some(answer => answer.code === 20);
+        const messageSuccess = feedback.some(({ segment, answers }) => segment.header.segId === 'HIRMG' && answers.some(answer => answer.code === 20));
         const orderSuccess = orderFeedback.some(answer => answer.code === 20) || (segmentFeedback.length === 0 && messageSuccess);
         if (statement) {
           requireValid(order && account, 'unexpectedError');
@@ -403,13 +407,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
       phase = 'statement';
       const format = orders.statementOrder;
       statementOrder = format;
-      let statement: unknown;
-      try {
-        statement = await client.getAccountStatements(sdkAccount, new Date(from), new Date(to), format === 'HKCAZ');
-      } catch (error) {
-        if (isStatementParseError(error)) throw new ValidationError('replyMalformed');
-        throw error;
-      }
+      const statement: unknown = await client.getAccountStatements(sdkAccount, new Date(from), new Date(to), format === 'HKCAZ');
       checkSdkSuccess(statement, 'unexpectedBankAnswer');
       requireValid(statementFinished && !continuationMark && statementParts > 0, 'statementSequenceBroken');
       requireValid(isUnknownArray(statement.statements) && statement.statements.length >= statementParts, 'statementSequenceBroken');

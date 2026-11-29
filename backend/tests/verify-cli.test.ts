@@ -34,7 +34,7 @@ test.each([['default', []], ['explicit synthetic', ['--mode=synthetic']]] as con
     'PASS  Confirmed empty period',
     'PASS  challenge: actionRequired (approvalRequired), checkpoint unchanged',
     'PASS  interrupted: incomplete (transportFailed), checkpoint unchanged',
-    'PASS  malformed: incomplete (replyMalformed), checkpoint unchanged',
+    'PASS  malformed: incomplete (unexpectedError), checkpoint unchanged',
     'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
   ]);
 });

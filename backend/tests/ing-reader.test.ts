@@ -1,8 +1,13 @@
 import { expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { createIngTransport } from '../src/banking/fints/ing-transport';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { LocalStateStore } from '../src/banking/state-store';
+import { syncAccount } from '../src/banking/sync';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 test.each(['mt940', 'camt'] as const)('%s: reads all booked pages and the independently returned balance', async format => {
@@ -219,4 +224,42 @@ test('a correlated HITAN stops the reader even without an approval answer code',
   }, fakeNow);
   expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'actionRequired', reason: 'approvalRequired' });
   expect(bank.seen.at(-1)).toBe('HKKAZ:next');
+});
+
+test.each([
+  ['9010', 'initializationRefused'],
+  ['9942', 'loginRejected'],
+] as const)('persists auth halt for correlated %s alongside malformed feedback', async (code, reason) => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-mixed-feedback-'));
+  try {
+    const bank = fakeIngBank('init-rejected');
+    const read = createIngReader(fakeIng, async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      const changed = reply.replace('9800::Stopped+9010::', `BADX::Stopped+${code}::`);
+      return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+    }, fakeNow);
+    const discard = () => {};
+    const refused = await syncAccount(new LocalStateStore(directory), fakeWindow, read, discard);
+    const nextBank = fakeIngBank('initial');
+    const next = await syncAccount(new LocalStateStore(directory), fakeWindow,
+      createIngReader(fakeIng, nextBank.exchange, fakeNow), discard);
+    expectSafeDiagnostic(refused);
+    expect({ refused, nextKind: next.kind, nextExchanges: nextBank.seen.length }).toEqual({
+      refused: { kind: 'authHalted', reason }, nextKind: 'authHalted', nextExchanges: 0,
+    });
+    expectSafeDiagnostic(next).toEqual({ kind: 'authHalted' });
+    expect(bank.seen).toEqual(['HKSYN']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('malformed feedback without a correlated refusal still fails closed', async () => {
+  const bank = fakeIngBank('init-rejected');
+  const read = createIngReader(fakeIng, async (url, wire) => {
+    const reply = await bank.exchange(url, wire);
+    return reply.replace('9800::Stopped+9010::', 'BADX::Stopped+BADY::');
+  }, fakeNow);
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason: 'replyMalformed' });
+  expect(bank.seen).toEqual(['HKSYN']);
 });

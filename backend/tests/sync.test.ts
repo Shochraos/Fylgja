@@ -481,3 +481,24 @@ test('validates and returns the same reason even if a reader exposes a getter', 
   expectSafeDiagnostic(result).toEqual({ kind: 'actionRequired', reason: 'approvalRequired' });
   expect(JSON.stringify(result).includes(privateCanary)).toBe(false);
 });
+
+test.each(['reason', 'booking'] as const)('a throwing %s getter in a returned read does not require recovery', async (field) => {
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete', added: 1 });
+  const before = await stateBytes();
+  const fault = (): never => { throw new Error(privateCanary); };
+  const throwing: ReadAccount = async () => field === 'reason'
+    ? { kind: 'failed', authRejected: true, get reason() { return fault(); } }
+    : confirmed([{ ...purchase, get amountMinor() { return fault(); } }]);
+  let deliveries = 0;
+  const result = await syncAccount(store, january, throwing, () => { deliveries++; });
+  const after = await stateBytes();
+  const files = await readdir(directory);
+  const retry = await syncAccount(new LocalStateStore(directory), january, reader([purchase, later]), discard);
+  expectSafeDiagnostic(result);
+  expect({ result, files, retryKind: retry.kind }).toEqual({
+    result: { kind: 'failed', reason: 'readResultInvalid' }, files: ['state.json'], retryKind: 'complete',
+  });
+  expect(deliveries).toBe(0);
+  expect(after).toBe(before);
+  expect(retry).toMatchObject({ kind: 'complete', added: 1 });
+});

@@ -47,7 +47,7 @@ async function verify(directory: string): Promise<boolean> {
   for (const [scenario, expected, reason] of [
     ['challenge', 'actionRequired', 'approvalRequired'],
     ['interrupted', 'incomplete', 'transportFailed'],
-    ['malformed', 'incomplete', 'replyMalformed'],
+    ['malformed', 'incomplete', 'unexpectedError'],
   ] as const) {
     const result = await syncAccount(state, fakeWindow, fixtureReader(scenario), discard);
     checks.set(`${scenario}: ${describeOutcome(result)}, checkpoint unchanged`,
