@@ -25,8 +25,22 @@
       devShells = forAllSystems (pkgs:
         let
           coreutils = "${pkgs.coreutils}/bin";
+          projectRoot = ''
+            finance_tracker_project_root() {
+              local physical git_top
+              physical=$(pwd -P 2>/dev/null) || return 1
+              [[ -n $physical ]] || return 1
+              git_top=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR && git rev-parse --show-toplevel 2>/dev/null) || return 1
+              [[ -n $git_top ]] || return 1
+              git_top=$(${coreutils}/realpath -e -- "$git_top" 2>/dev/null) || return 1
+              [[ $physical == "$git_top" && -f flake.nix ]] || return 1
+              ${coreutils}/sha256sum --check --status 2>/dev/null <<< '${builtins.hashFile "sha256" ./flake.nix}  flake.nix' || return 1
+              printf '%s\n' "$physical"
+            }
+          '';
           nixWrapper = pkgs.writeShellScriptBin "nix" ''
             set -eu
+            ${projectRoot}
 
             self=$(${coreutils}/realpath -e -- "$0")
             host_nix=
@@ -42,8 +56,8 @@
               exit 127
             fi
 
-            if [[ $# != 1 || $1 != build || ! -f flake.nix ||
-                  $(pwd -P) != "''${FINANCE_TRACKER_PROJECT_ROOT:-}" ]]; then
+            if [[ $# != 1 || $1 != build || -z ''${FINANCE_TRACKER_PROJECT_ROOT:-} ]] ||
+               ! root=$(finance_tracker_project_root) || [[ $root != "$FINANCE_TRACKER_PROJECT_ROOT" ]]; then
               exec "$host_nix" "$@"
             fi
 
@@ -80,8 +94,13 @@
             ];
             shellHook = ''
               unset FINANCE_TRACKER_PROJECT_ROOT
-              if [[ -f flake.nix ]] && ${coreutils}/sha256sum --check --status <<< '${builtins.hashFile "sha256" ./flake.nix}  flake.nix'; then
-                export FINANCE_TRACKER_PROJECT_ROOT="$(pwd -P)"
+              if FINANCE_TRACKER_PROJECT_ROOT=$(
+                ${projectRoot}
+                finance_tracker_project_root
+              ); then
+                export FINANCE_TRACKER_PROJECT_ROOT
+              else
+                unset FINANCE_TRACKER_PROJECT_ROOT
               fi
             '';
           };
