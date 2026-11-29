@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { ReadAccount } from '../src/banking/fints/types';
 import { LocalStateStore, stateDigest } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
+import type { DeliverBatch } from '../src/banking/sync';
 
 const window = { accountKey: 'state-test-account', from: '2026-01-01', to: '2026-01-31' } as const;
 const stateModule = fileURLToPath(new URL('../src/banking/state-store.ts', import.meta.url));
@@ -17,6 +18,8 @@ const read: ReadAccount = async () => ({
     currency: 'EUR', description: 'unique fixture transaction text', bankReference: 'unique fixture bank reference' }],
   balance: { kind: 'booked', amountMinor: 9_007_199_254_740_993n, currency: 'EUR', observedAt: '2026-01-31' },
 });
+
+const discard: DeliverBatch = () => {};
 
 let scratch: string;
 let directory: string;
@@ -33,7 +36,7 @@ afterEach(async () => {
 });
 
 test('stores private account-bound evidence without raw references, descriptions or row amounts', async () => {
-  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(store, window, read, discard)).toMatchObject({ kind: 'complete' });
   expect((await stat(directory)).mode & 0o777).toBe(0o700);
   const path = join(directory, 'state.json');
   expect((await stat(path)).mode & 0o777).toBe(0o600);
@@ -51,7 +54,7 @@ test('stores private account-bound evidence without raw references, descriptions
   expect(await syncAccount(new LocalStateStore(directory), { ...window, accountKey: 'another-account' }, async () => {
     called = true;
     return read(window);
-  })).toEqual({ kind: 'failed' });
+  }, discard)).toEqual({ kind: 'failed' });
   expect(called).toBe(false);
   expect(await readFile(path, 'utf8')).toBe(serialized);
 });
@@ -63,7 +66,7 @@ test('a different process cannot start a reader or clear the breaker while the l
     entered.resolve();
     await release.promise;
     return read(window);
-  });
+  }, discard);
   try {
     await Promise.race([entered.promise, first.then(() => { throw new Error('Reader never acquired the lock'); })]);
     expect((await stat(join(directory, 'sync.lock'))).mode & 0o777).toBe(0o600);
@@ -72,7 +75,7 @@ test('a different process cannot start a reader or clear the breaker while the l
       import { syncAccount } from ${JSON.stringify(syncModule)};
       const store = new LocalStateStore(${JSON.stringify(directory)});
       const window = ${JSON.stringify(window)};
-      const sync = await syncAccount(store, window, async () => process.exit(31));
+      const sync = await syncAccount(store, window, async () => process.exit(31), () => {});
       const reset = await store.resetAuth(window.accountKey);
       console.log(JSON.stringify({ sync, reset }));
     `;
@@ -84,7 +87,7 @@ test('a different process cannot start a reader or clear the breaker while the l
     await first;
   }
   expect(await first).toMatchObject({ kind: 'complete' });
-  expect(await syncAccount(new LocalStateStore(directory), window, read)).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(new LocalStateStore(directory), window, read, discard)).toMatchObject({ kind: 'complete', added: 0 });
 });
 
 async function interruptChild(operation: string, whileHeld: () => Promise<void>) {
@@ -124,15 +127,15 @@ test('a killed reader requires deliberate recovery and a separate auth reset bef
     if (result.kind !== 'complete') throw new Error('Fixture did not complete');
     return { ...result, bookings: [...result.bookings, ...result.bookings] };
   };
-  expect(await syncAccount(store, window, twins)).toMatchObject({ kind: 'complete', added: 2 });
+  expect(await syncAccount(store, window, twins, discard)).toMatchObject({ kind: 'complete', added: 2 });
   const path = join(directory, 'state.json');
   const before = await readFile(path, 'utf8');
   const noRead: ReadAccount = async () => { throw new Error('Reader must not be called'); };
-  await interruptChild('await syncAccount(store, window, hold);', async () => {
-    expect(await syncAccount(store, window, noRead)).toEqual({ kind: 'busy' });
+  await interruptChild('await syncAccount(store, window, hold, () => {});', async () => {
+    expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'busy' });
     expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'busy' });
   });
-  expect(await syncAccount(store, window, noRead)).toEqual({ kind: 'busy' });
+  expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'busy' });
   expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'busy' });
   expect(await store.recoverInterruptedRun('different-account', acknowledge)).toEqual({ kind: 'failed' });
   const noAcknowledgement = JSON.parse('{"acknowledgeUnknownOutcome":false}');
@@ -145,13 +148,13 @@ test('a killed reader requires deliberate recovery and a separate auth reset bef
   expect(recoveries.every(({ kind }) => kind === 'recovered' || kind === 'busy' || kind === 'notNeeded')).toBe(true);
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
   expect(JSON.parse(await readFile(path, 'utf8')).state).toEqual({ ...JSON.parse(before).state, authHalted: true });
-  expect(await syncAccount(store, window, noRead)).toEqual({ kind: 'authHalted' });
+  expect(await syncAccount(store, window, noRead, discard)).toEqual({ kind: 'authHalted' });
   expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'reset' });
-  expect(await syncAccount(store, window, twins)).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(store, window, twins, discard)).toMatchObject({ kind: 'complete', added: 0 });
 });
 
 test('recovery restores the previous checkpoint after a killed run replaced the state file', async () => {
-  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  expect(await syncAccount(store, window, read, discard)).toMatchObject({ kind: 'complete', added: 1 });
   const path = join(directory, 'state.json');
   const before = JSON.parse(await readFile(path, 'utf8')).state;
   await interruptChild(`
@@ -171,7 +174,7 @@ test('failed persistence of an auth rejection leaves the durable lock in place',
   expect(await syncAccount(store, window, async () => {
     await mkdir(path, { mode: 0o700 });
     return { kind: 'failed', authRejected: true };
-  })).toEqual({ kind: 'failed' });
+  }, discard)).toEqual({ kind: 'failed' });
 
   expect((await readdir(directory)).sort()).toEqual(['state.json', 'sync.lock']);
   await rm(path, { recursive: true });
@@ -179,40 +182,40 @@ test('failed persistence of an auth rejection leaves the durable lock in place',
   expect(await syncAccount(new LocalStateStore(directory), window, async () => {
     called = true;
     return read(window);
-  })).toEqual({ kind: 'busy' });
+  }, discard)).toEqual({ kind: 'busy' });
   expect(called).toBe(false);
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
-  expect(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
+  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
 });
 
 test('an interruption during an auth reset cannot clear the previous rejection', async () => {
-  expect(await syncAccount(store, window, async () => ({ kind: 'failed', authRejected: true })))
+  expect(await syncAccount(store, window, async () => ({ kind: 'failed', authRejected: true }), discard))
     .toEqual({ kind: 'authHalted' });
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
-  expect(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
+  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
   expect(await store.withAccount(window.accountKey, async ({ state, commit }) => {
     await commit({ ...state, authHalted: false });
     throw new Error('Synthetic failure after writing replacement');
   })).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, window, read)).toEqual({ kind: 'busy' });
+  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'busy' });
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
-  expect(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
+  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'authHalted' });
 });
 
 test('recovery leaves an unverifiable run marker and the committed state untouched', async () => {
-  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(store, window, read, discard)).toMatchObject({ kind: 'complete' });
   const path = join(directory, 'state.json');
   const before = await readFile(path, 'utf8');
   const marker = join(directory, 'sync.lock');
   await writeFile(marker, '', { mode: 0o600, flag: 'wx' });
   expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, window, read)).toEqual({ kind: 'busy' });
+  expect(await syncAccount(store, window, read, discard)).toEqual({ kind: 'busy' });
   expect(await readFile(path, 'utf8')).toBe(before);
   expect(await readFile(marker, 'utf8')).toBe('');
 });
 
 test('rejects truncated, tampered and structurally invalid committed state before calling the reader', async () => {
-  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(store, window, read, discard)).toMatchObject({ kind: 'complete' });
   const path = join(directory, 'state.json');
   const original = await readFile(path, 'utf8');
   const modified = JSON.parse(original);
@@ -227,14 +230,14 @@ test('rejects truncated, tampered and structurally invalid committed state befor
     expect(await syncAccount(store, window, async () => {
       called = true;
       return read(window);
-    })).toEqual({ kind: 'failed' });
+    }, discard)).toEqual({ kind: 'failed' });
     expect(await readFile(path, 'utf8')).toBe(badState);
   }
   expect(called).toBe(false);
 });
 
 test('refuses loose permissions, symbolic links and an unsafe directory', async () => {
-  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(store, window, read, discard)).toMatchObject({ kind: 'complete' });
   const path = join(directory, 'state.json');
   const privateBytes = await readFile(path, 'utf8');
   const sentinel = join(scratch, 'sentinel');
@@ -245,24 +248,24 @@ test('refuses loose permissions, symbolic links and an unsafe directory', async 
     return read(window);
   };
   await chmod(path, 0o644);
-  expect(await syncAccount(store, window, shouldNotRead)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
   await rm(path);
   await symlink(sentinel, path);
-  expect(await syncAccount(store, window, shouldNotRead)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
   await chmod(directory, 0o755);
-  expect(await syncAccount(store, window, shouldNotRead)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(store, window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
   const linkedDirectory = join(scratch, 'linked-state');
   await chmod(directory, 0o700);
   await symlink(directory, linkedDirectory);
-  expect(await syncAccount(new LocalStateStore(linkedDirectory), window, shouldNotRead)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(new LocalStateStore(linkedDirectory), window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
   const linkedAncestor = join(scratch, 'linked-parent');
   await symlink(directory, linkedAncestor);
-  expect(await syncAccount(new LocalStateStore(join(linkedAncestor, 'nested')), window, shouldNotRead)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(new LocalStateStore(join(linkedAncestor, 'nested')), window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
   expect(await readdir(directory)).toEqual(['state.json']);
   const writableAncestor = join(scratch, 'writable-parent');
   await mkdir(writableAncestor);
   await chmod(writableAncestor, 0o777);
-  expect(await syncAccount(new LocalStateStore(join(writableAncestor, 'nested')), window, shouldNotRead)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(new LocalStateStore(join(writableAncestor, 'nested')), window, shouldNotRead, discard)).toEqual({ kind: 'failed' });
   expect(await readdir(writableAncestor)).toEqual([]);
   expect(await readFile(sentinel, 'utf8')).toBe(privateBytes);
   expect(called).toBe(false);
@@ -276,7 +279,7 @@ test('the default uses an absolute XDG state home or the private home fallback',
     const read = async () => ({ kind: 'failed', authRejected: true });
     for (const xdg of [${JSON.stringify(xdg)}, 'relative/ignored']) {
       process.env.XDG_STATE_HOME = xdg;
-      const result = await syncAccount(new LocalStateStore(), ${JSON.stringify(window)}, read);
+      const result = await syncAccount(new LocalStateStore(), ${JSON.stringify(window)}, read, () => {});
       if (result.kind !== 'authHalted') process.exit(31);
     }
   `;

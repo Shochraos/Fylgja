@@ -20,7 +20,7 @@ const transport = createIngTransport(async (url, request) => {
   const reply = await bank.exchange(url, Buffer.from(request.body, 'base64').toString('latin1'));
   return new Response(Buffer.from(reply, 'latin1').toString('base64'));
 });
-const result = await syncAccount(new LocalStateStore(directory), fakeWindow, createIngReader(fakeIng, transport, fakeNow));
+const result = await syncAccount(new LocalStateStore(directory), fakeWindow, createIngReader(fakeIng, transport, fakeNow), () => {});
 console.log(JSON.stringify({
   kind: result.kind,
   calls,

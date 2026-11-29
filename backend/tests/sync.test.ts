@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { LocalStateStore } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
+import type { DeliverBatch, SyncBatch, SyncedBooking } from '../src/banking/sync';
 
 const january = { accountKey: 'synthetic-account', from: '2026-01-01', to: '2026-01-31' } as const;
 const balance: BookedBalance = { kind: 'booked', amountMinor: 9_007_199_254_740_993n, currency: 'EUR', observedAt: '2026-01-31T10:00:00Z' };
@@ -12,6 +13,8 @@ const purchase: Booking = {
   entryStatus: 'booked', bookingDate: '2026-01-18', valueDate: '2026-01-19',
   amountMinor: -550n, currency: 'EUR', description: 'synthetic purchase text',
 };
+
+const discard: DeliverBatch = () => {};
 
 let directory: string;
 let store: LocalStateStore;
@@ -39,7 +42,7 @@ function stateBytes() {
 
 test('carries exact twin counts across overlapping windows and process state reloads', async () => {
   const earlier = { ...purchase, bookingDate: '2026-01-03', valueDate: '2026-01-03' };
-  expect(await syncAccount(store, january, reader([earlier, purchase, purchase]))).toMatchObject({
+  expect(await syncAccount(store, january, reader([earlier, purchase, purchase]), discard)).toMatchObject({
     kind: 'complete', added: 3, bookings: [earlier, purchase, purchase], balance,
   });
 
@@ -50,29 +53,29 @@ test('carries exact twin counts across overlapping windows and process state rel
     expect(session).toBe('session-v1');
     return confirmed([purchase, purchase, purchase], 'session-v2', overlap.to);
   };
-  expect(await syncAccount(freshStore, overlap, more)).toMatchObject({ kind: 'complete', added: 1 });
-  expect(await syncAccount(freshStore, overlap, reader([purchase, purchase, purchase], undefined, overlap.to)))
+  expect(await syncAccount(freshStore, overlap, more, discard)).toMatchObject({ kind: 'complete', added: 1 });
+  expect(await syncAccount(freshStore, overlap, reader([purchase, purchase, purchase], undefined, overlap.to), discard))
     .toMatchObject({ kind: 'complete', added: 0 });
-  expect(await syncAccount(freshStore, { ...january, to: '2026-01-05' }, reader([earlier], undefined, '2026-01-05')))
+  expect(await syncAccount(freshStore, { ...january, to: '2026-01-05' }, reader([earlier], undefined, '2026-01-05'), discard))
     .toMatchObject({ kind: 'complete', added: 0 });
   expect(JSON.parse(await stateBytes()).state.committed.through).toBe('2026-02-05');
 });
 
 test('assigns stable IDs that distinguish twins', async () => {
-  const first = await syncAccount(store, january, reader([purchase, purchase]));
+  const first = await syncAccount(store, january, reader([purchase, purchase]), discard);
   if (first.kind !== 'complete') throw new Error('expected a complete sync');
   const ids = first.bookings.map(booking => booking.id);
   expect(ids).toHaveLength(2);
   expect(ids[0]).toMatch(/^[0-9a-f]{64}$/);
   expect(ids[0]).not.toBe(ids[1]);
 
-  const replay = await syncAccount(store, january, reader([purchase, purchase]));
+  const replay = await syncAccount(store, january, reader([purchase, purchase]), discard);
   if (replay.kind !== 'complete') throw new Error('expected a complete sync');
   expect(replay.bookings.map(booking => booking.id)).toEqual(ids);
 
   const otherDirectory = await mkdtemp(join(tmpdir(), 'finance-sync-'));
   try {
-    const fresh = await syncAccount(new LocalStateStore(otherDirectory), january, reader([purchase, purchase]));
+    const fresh = await syncAccount(new LocalStateStore(otherDirectory), january, reader([purchase, purchase]), discard);
     if (fresh.kind !== 'complete') throw new Error('expected a complete sync');
     expect(fresh.bookings.map(booking => booking.id)).toEqual(ids);
   } finally {
@@ -81,27 +84,27 @@ test('assigns stable IDs that distinguish twins', async () => {
 });
 
 test('reports only bookings above the committed count as new', async () => {
-  const first = await syncAccount(store, january, reader([purchase, purchase]));
+  const first = await syncAccount(store, january, reader([purchase, purchase]), discard);
   if (first.kind !== 'complete') throw new Error('expected a complete sync');
   expect(first.newBookings.map(booking => booking.id)).toEqual(first.bookings.map(booking => booking.id));
   const earlierIds = first.bookings.map(booking => booking.id);
 
-  const next = await syncAccount(store, january, reader([purchase, purchase, purchase]));
+  const next = await syncAccount(store, january, reader([purchase, purchase, purchase]), discard);
   if (next.kind !== 'complete') throw new Error('expected a complete sync');
   expect(next.added).toBe(1);
   expect(next.newBookings).toHaveLength(1);
   expect(earlierIds).not.toContain(next.newBookings[0]?.id);
   expect(next.bookings.map(booking => booking.id).filter(id => earlierIds.includes(id))).toEqual(earlierIds);
 
-  const replay = await syncAccount(store, january, reader([purchase, purchase, purchase]));
+  const replay = await syncAccount(store, january, reader([purchase, purchase, purchase]), discard);
   expect(replay).toMatchObject({ kind: 'complete', added: 0, newBookings: [] });
 });
 
 test('the same booking in another account gets another ID', async () => {
-  const mine = await syncAccount(store, january, reader([purchase]));
+  const mine = await syncAccount(store, january, reader([purchase]), discard);
   const otherDirectory = await mkdtemp(join(tmpdir(), 'finance-sync-'));
   try {
-    const theirs = await syncAccount(new LocalStateStore(otherDirectory), { ...january, accountKey: 'other-account' }, reader([purchase]));
+    const theirs = await syncAccount(new LocalStateStore(otherDirectory), { ...january, accountKey: 'other-account' }, reader([purchase]), discard);
     if (mine.kind !== 'complete' || theirs.kind !== 'complete') throw new Error('expected complete syncs');
     expect(mine.bookings[0]?.id).not.toBe(theirs.bookings[0]?.id);
   } finally {
@@ -109,9 +112,101 @@ test('the same booking in another account gets another ID', async () => {
   }
 });
 
+const later: Booking = { ...purchase, bookingDate: '2026-01-20', valueDate: '2026-01-21' };
+
+test('delivers before the checkpoint advances', async () => {
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
+  const before = await stateBytes();
+  let delivered: SyncBatch | undefined;
+  let stateDuringDelivery: string | undefined;
+  const result = await syncAccount(store, january, reader([purchase, later]), async batch => {
+    delivered = batch;
+    stateDuringDelivery = await stateBytes();
+  });
+  if (result.kind !== 'complete') throw new Error('expected a complete sync');
+  expect(stateDuringDelivery).toBe(before);
+  expect(await stateBytes()).not.toBe(before);
+  expect(delivered).toEqual({ bookings: result.bookings, newBookings: result.newBookings, balance: result.balance });
+  expect(delivered?.newBookings).toMatchObject([later]);
+});
+
+test('a replay still delivers the window with no new bookings', async () => {
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
+  const batches: SyncBatch[] = [];
+  expect(await syncAccount(store, january, reader([purchase]), batch => { batches.push(batch); }))
+    .toMatchObject({ kind: 'complete', added: 0 });
+  expect(batches).toHaveLength(1);
+  expect(batches[0]?.newBookings).toEqual([]);
+  expect(batches[0]?.bookings).toMatchObject([purchase]);
+});
+
+test.each(['rejects', 'throws'] as const)('a delivery that %s commits nothing and is retried with the same IDs', async mode => {
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
+  const before = await stateBytes();
+  let failedIds: string[] = [];
+  const failing: DeliverBatch = mode === 'rejects'
+    ? async batch => {
+      failedIds = batch.newBookings.map(booking => booking.id);
+      throw new Error('sink offline');
+    }
+    : batch => {
+      failedIds = batch.newBookings.map(booking => booking.id);
+      throw new Error('sink offline');
+    };
+  expect(await syncAccount(store, january, reader([purchase, later]), failing)).toEqual({ kind: 'deliveryFailed' });
+  expect(await stateBytes()).toBe(before);
+  expect(await readdir(directory)).toEqual(['state.json']);
+
+  let retriedIds: string[] = [];
+  expect(await syncAccount(store, january, reader([purchase, later]), batch => {
+    retriedIds = batch.newBookings.map(booking => booking.id);
+  })).toMatchObject({ kind: 'complete', added: 1 });
+  expect(failedIds).toHaveLength(1);
+  expect(retriedIds).toEqual(failedIds);
+});
+
+test('outcomes other than complete never deliver', async () => {
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
+  let deliveries = 0;
+  const count: DeliverBatch = () => { deliveries++; };
+  const outcomes: [ReadAccount, string][] = [
+    [async () => ({ kind: 'actionRequired' }), 'actionRequired'],
+    [async () => ({ kind: 'incomplete' }), 'incomplete'],
+    [async () => ({ kind: 'failed', authRejected: false }), 'failed'],
+    [reader([]), 'ambiguous'],
+    [async () => ({ kind: 'failed', authRejected: true }), 'authHalted'],
+    [reader([purchase]), 'authHalted'],
+  ];
+  for (const [read, kind] of outcomes) {
+    expect(await syncAccount(store, january, read, count)).toEqual({ kind } as never);
+  }
+  expect(deliveries).toBe(0);
+});
+
+test('a delivery cannot change the result or the checkpoint', async () => {
+  const attempts: boolean[] = [];
+  const attempt = (change: () => void) => {
+    try {
+      change();
+      attempts.push(true);
+    } catch {
+      attempts.push(false);
+    }
+  };
+  const result = await syncAccount(store, january, reader([purchase]), batch => {
+    attempt(() => { (batch.newBookings[0] as { amountMinor: bigint }).amountMinor = 1n; });
+    attempt(() => { (batch.bookings as SyncedBooking[]).length = 0; });
+    attempt(() => { (batch.newBookings as SyncedBooking[]).push({ ...later, id: 'forged' }); });
+    attempt(() => { (batch as { balance: unknown }).balance = undefined; });
+  });
+  expect(attempts).toEqual([false, false, false, false]);
+  expect(result).toMatchObject({ kind: 'complete', added: 1, bookings: [purchase], newBookings: [purchase], balance });
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete', added: 0 });
+});
+
 test('advancing reads must include the committed frontier even after a historical replay', async () => {
-  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete', added: 1 });
-  expect(await syncAccount(store, { ...january, to: '2026-01-05' }, reader([], undefined, '2026-01-05')))
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete', added: 1 });
+  expect(await syncAccount(store, { ...january, to: '2026-01-05' }, reader([], undefined, '2026-01-05'), discard))
     .toMatchObject({ kind: 'complete', added: 0 });
   const before = await stateBytes();
   const advance = { ...january, from: '2026-02-01', to: '2026-02-05' };
@@ -120,24 +215,24 @@ test('advancing reads must include the committed frontier even after a historica
     calls++;
     return confirmed([], 'next-session', advance.to);
   };
-  expect(await syncAccount(store, advance, observe)).toEqual({ kind: 'incomplete' });
+  expect(await syncAccount(store, advance, observe, discard)).toEqual({ kind: 'incomplete' });
   expect(calls).toBe(0);
   expect(await stateBytes()).toBe(before);
 
-  expect(await syncAccount(store, { ...advance, from: january.to }, observe)).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(store, { ...advance, from: january.to }, observe, discard)).toMatchObject({ kind: 'complete', added: 0 });
   expect(calls).toBe(1);
   expect(JSON.parse(await stateBytes()).state.committed.through).toBe(advance.to);
 });
 
 test('a complete read cannot cover dates after its booked balance observation', async () => {
-  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete', added: 1 });
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete', added: 1 });
   const before = await stateBytes();
   const advance = { ...january, from: january.to, to: '2026-02-05' };
   const later = { ...purchase, bookingDate: advance.to, valueDate: advance.to };
-  expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-04T23:30:00-02:00')))
+  expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-04T23:30:00-02:00'), discard))
     .toEqual({ kind: 'incomplete' });
   expect(await stateBytes()).toBe(before);
-  expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-05T00:30:00+02:00')))
+  expect(await syncAccount(store, advance, reader([later], 'next-session', '2026-02-05T00:30:00+02:00'), discard))
     .toMatchObject({ kind: 'complete', added: 1 });
   expect(JSON.parse(await stateBytes()).state.committed.through).toBe(advance.to);
 });
@@ -145,42 +240,42 @@ test('a complete read cannot cover dates after its booked balance observation', 
 test('leaves the checkpoint and session intact when a committed twin disappears or mutates', async () => {
   const first = { ...purchase, bankReference: 'reference-A' };
   const second = { ...purchase, bankReference: 'reference-B' };
-  expect(await syncAccount(store, january, reader([first, second]))).toMatchObject({ kind: 'complete', added: 2 });
+  expect(await syncAccount(store, january, reader([first, second]), discard)).toMatchObject({ kind: 'complete', added: 2 });
   const before = await stateBytes();
 
   const failures = [[first], [first, { ...second, amountMinor: 700n }], [first, { ...second, description: 'amended' }], [first, first]];
   for (const bookings of failures) {
-    expect(await syncAccount(store, january, reader(bookings, 'new-session'))).toEqual({ kind: 'ambiguous' });
+    expect(await syncAccount(store, january, reader(bookings, 'new-session'), discard)).toEqual({ kind: 'ambiguous' });
     expect(await stateBytes()).toBe(before);
   }
-  expect(await syncAccount(store, january, reader([second, first]))).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(store, january, reader([second, first]), discard)).toMatchObject({ kind: 'complete', added: 0 });
 });
 
 test('does not accept a new row reusing a reference outside the requested window', async () => {
   const oldRow = { ...purchase, bankReference: 'reused-reference' };
   const newRow = { ...oldRow, bookingDate: '2026-02-05', valueDate: '2026-02-06' };
   const february = { ...january, from: '2026-02-01', to: '2026-02-28' };
-  expect(await syncAccount(store, january, reader([oldRow]))).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(store, january, reader([oldRow]), discard)).toMatchObject({ kind: 'complete' });
   const before = await stateBytes();
-  expect(await syncAccount(store, { ...february, from: january.to }, reader([newRow], undefined, february.to)))
+  expect(await syncAccount(store, { ...february, from: january.to }, reader([newRow], undefined, february.to), discard))
     .toEqual({ kind: 'ambiguous' });
   expect(await stateBytes()).toBe(before);
 
   const bothDates = { ...january, to: february.to };
-  expect(await syncAccount(store, bothDates, reader([newRow, oldRow], undefined, bothDates.to)))
+  expect(await syncAccount(store, bothDates, reader([newRow, oldRow], undefined, bothDates.to), discard))
     .toMatchObject({ kind: 'complete', added: 1 });
-  expect(await syncAccount(store, february, reader([newRow], undefined, february.to))).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(store, february, reader([newRow], undefined, february.to), discard)).toMatchObject({ kind: 'complete', added: 0 });
 });
 
 test('does not count pending rows and accepts an authoritative empty booked period', async () => {
   const pending = { ...purchase, entryStatus: 'pending' } as const;
-  expect(await syncAccount(store, january, reader([pending]))).toMatchObject({ kind: 'complete', added: 0, bookings: [], balance });
-  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete', added: 1, bookings: [purchase], balance });
-  expect(await syncAccount(store, january, reader([pending]))).toEqual({ kind: 'ambiguous' });
+  expect(await syncAccount(store, january, reader([pending]), discard)).toMatchObject({ kind: 'complete', added: 0, bookings: [], balance });
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete', added: 1, bookings: [purchase], balance });
+  expect(await syncAccount(store, january, reader([pending]), discard)).toEqual({ kind: 'ambiguous' });
 });
 
 test('unconfirmed, malformed and thrown reads cannot commit a new snapshot', async () => {
-  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
   const before = await stateBytes();
   const cases: ReadResult[] = [
     { kind: 'actionRequired' }, { kind: 'incomplete' }, { kind: 'failed', authRejected: false },
@@ -189,10 +284,10 @@ test('unconfirmed, malformed and thrown reads cannot commit a new snapshot', asy
     { kind: 'complete', bookings: [purchase], balance: { ...balance, observedAt: '2026-02-30' }, session: 'session-v2' },
   ];
   for (const result of cases) {
-    expect(await syncAccount(store, january, async () => result)).toEqual({ kind: result.kind === 'complete' ? 'incomplete' : result.kind });
+    expect(await syncAccount(store, january, async () => result, discard)).toEqual({ kind: result.kind === 'complete' ? 'incomplete' : result.kind });
     expect(await stateBytes()).toBe(before);
   }
-  expect(await syncAccount(store, january, async () => { throw new Error('synthetic wire text'); })).toEqual({ kind: 'failed' });
+  expect(await syncAccount(store, january, async () => { throw new Error('synthetic wire text'); }, discard)).toEqual({ kind: 'failed' });
   expect(await stateBytes()).toBe(before);
 });
 
@@ -205,15 +300,15 @@ test('invalid windows do not call the reader', async () => {
     expect(await syncAccount(store, window, async () => {
       calls++;
       return confirmed([]);
-    })).toEqual({ kind: 'failed' });
+    }, discard)).toEqual({ kind: 'failed' });
   }
   expect(calls).toBe(0);
 });
 
 test('explicit auth rejection halts fresh stores until the owner resets that account', async () => {
-  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete' });
-  expect(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: false }))).toEqual({ kind: 'failed' });
-  expect(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: true }))).toEqual({ kind: 'authHalted' });
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: false }), discard)).toEqual({ kind: 'failed' });
+  expect(await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: true }), discard)).toEqual({ kind: 'authHalted' });
 
   const freshStore = new LocalStateStore(directory);
   let calls = 0;
@@ -222,11 +317,11 @@ test('explicit auth rejection halts fresh stores until the owner resets that acc
     expect(session).toBeUndefined();
     return confirmed([purchase]);
   };
-  expect(await syncAccount(freshStore, january, observeReset)).toEqual({ kind: 'authHalted' });
+  expect(await syncAccount(freshStore, january, observeReset, discard)).toEqual({ kind: 'authHalted' });
   expect(await freshStore.resetAuth('different-account')).toEqual({ kind: 'failed' });
-  expect(await syncAccount(freshStore, january, observeReset)).toEqual({ kind: 'authHalted' });
+  expect(await syncAccount(freshStore, january, observeReset, discard)).toEqual({ kind: 'authHalted' });
   expect(calls).toBe(0);
   expect(await freshStore.resetAuth(january.accountKey)).toEqual({ kind: 'reset' });
-  expect(await syncAccount(freshStore, january, observeReset)).toMatchObject({ kind: 'complete', added: 0 });
+  expect(await syncAccount(freshStore, january, observeReset, discard)).toMatchObject({ kind: 'complete', added: 0 });
   expect(calls).toBe(1);
 });

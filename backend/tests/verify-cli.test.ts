@@ -22,6 +22,8 @@ test('without arguments the verifier displays only its fixture run', () => {
   expect(stdout.toString()).toContain('PASS  Overlapping read adds one booking');
   expect(stdout.toString()).toContain('Booked balance: 7533 minor units (EUR)');
   expect(stdout.toString()).toContain('PASS  interrupted: incomplete, checkpoint unchanged');
+  expect(stdout.toString()).toContain('PASS  Delivered bookings stored once by ID');
+  expect(stdout.toString()).toContain('PASS  Failed delivery: checkpoint unchanged');
   expect(stdout.toString()).not.toContain(fixtureCanary);
   expect(stdout.toString()).not.toContain('FAIL');
 });
@@ -43,7 +45,7 @@ test('fresh processes resume the fixture session with stdin closed', async () =>
         import { syncAccount } from './src/banking/sync';
         import { syntheticReader } from './src/banking/fints/synthetic';
         const result = await syncAccount(new LocalStateStore(${JSON.stringify(directory)}),
-          { accountKey: 'demo', from: '2026-01-01', to: '2026-01-31' }, syntheticReader('${scenario}'));
+          { accountKey: 'demo', from: '2026-01-01', to: '2026-01-31' }, syntheticReader('${scenario}'), () => {});
         if (result.kind !== 'complete') process.exit(1);
         console.log(result.added);
       `;
