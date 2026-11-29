@@ -315,7 +315,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         } catch {
           throw new ValidationError('transportFailed');
         }
-        const received = checkedMessage(reply, 'replyMalformed');
+        const received = checkedMessage(reply, initializes ? 'loginReplyUnreadable' : 'replyMalformed');
         const response = received.message;
         requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated');
         requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated');
@@ -485,7 +485,9 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
     } catch (error) {
       const reason = exchangeReason ?? failureReason(error);
       if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };
-      if (reason === 'loginRejected' || reason === 'initializationRefused') return { kind: 'failed', authRejected: true, reason };
+      if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
+        return { kind: 'failed', authRejected: true, reason };
+      }
       return phase === 'statement' ? { kind: 'incomplete', reason } : { kind: 'failed', authRejected: false, reason };
     }
   };

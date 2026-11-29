@@ -209,6 +209,9 @@ test('reasons never carry private data', async () => {
     malformed: 'mt940',
     rejected: 'mt940',
     'init-rejected': 'mt940',
+    'login-refusal-undecodable': 'mt940',
+    'init-garbage': 'mt940',
+    'statement-undecodable': 'mt940',
     'login-rejected-with-zero-system-id': 'mt940',
     'init-rejected-with-zero-system-id': 'mt940',
     'uncorrelated-message-refusal': 'mt940',
@@ -287,9 +290,23 @@ test.each([
   expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
 });
 
-test('distinguishes a malformed wire reply from a transport failure', async () => {
+test('halts authentication on wire garbage during synchronization', async () => {
   const read = createIngReader(fakeIng, async () => privateCanary, fakeNow);
-  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason: 'replyMalformed' });
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+});
+
+test('halts authentication when a decodable login reply fails the envelope checks', async () => {
+  const bank = fakeIngBank('initial');
+  const read = createIngReader(
+    fakeIng,
+    async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      return reply.replace('+300+', '+299+');
+    },
+    fakeNow,
+  );
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+  expect(bank.seen).toEqual(['HKSYN']);
 });
 
 test('a correlated HITAN stops the reader even without an approval answer code', async () => {

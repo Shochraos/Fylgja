@@ -39,7 +39,7 @@ If the reader throws, sync delivers nothing and leaves the checkpoint unchanged.
 
 If `deliver` throws, sync returns `deliveryFailed` and leaves the checkpoint unchanged. Retry the same window. Once a checkpoint exists, a window that starts after it returns `incomplete` with `windowSkipsCheckpoint`. Before the first successful sync, nothing enforces this. If saving the checkpoint fails after a successful delivery, sync returns `failed` and leaves the marker. Recover as described below, reset authentication and retry the same window. After a delivery or checkpoint failure, retrying with the same bookings in the same order delivers the same new bookings with the same IDs. Delivery can repeat; retry before the dates fall outside the bank's lookback period.
 
-The reader requests closed booking dates within the period the bank advertises. It accepts MT940 and CAMT.052.001.08 statements that identify the requested account, reconcile their booked balances and cover the requested end date. A later balance does not prove that missing statement days were empty. If approval is required, the reader stops without submitting or polling for a TAN. A `9xxx` reply during login halts authentication. [ING's FinTS help](https://www.ing.de/hilfe/log-in/fints/) distinguishes the Girokonto's 90-day transaction lookback from the separate requirement to log in to online banking every 90 days. A successful read alone does not prove unattended sync: compare an initial read locally, then repeat from a fresh process after a new booking appears.
+The reader requests closed booking dates within the period the bank advertises. It accepts MT940 and CAMT.052.001.08 statements that identify the requested account, reconcile their booked balances and cover the requested end date. A later balance does not prove that missing statement days were empty. If approval is required, the reader stops without submitting or polling for a TAN. A `9xxx` reply during login halts authentication. An unreadable login reply also halts authentication. Sync won't try again until you [reset authentication](#interrupted-runs-and-upgrades). [ING's FinTS help](https://www.ing.de/hilfe/log-in/fints/) distinguishes the Girokonto's 90-day transaction lookback from the separate requirement to log in to online banking every 90 days. A successful read alone does not prove unattended sync: compare an initial read locally, then repeat from a fresh process after a new booking appears.
 
 ### Interrupted runs and upgrades
 
@@ -55,7 +55,7 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | --- | --- |
 | Inputs and checkpoint | `invalidProfile`, `invalidWindow`, `invalidSession`, `windowSkipsCheckpoint`, `accountKeyMismatch` |
 | Transport and FinTS dialogue | `transportFailed`, `replyMalformed`, `replyUncorrelated`, `unexpectedBankAnswer`, `tooManyExchanges` |
-| Authentication | `approvalRequired`, `loginRejected`, `initializationRefused` |
+| Authentication | `approvalRequired`, `loginRejected`, `initializationRefused`, `loginReplyUnreadable` |
 | Account and orders | `accountNotFound`, `accountNotCheckingEur`, `ordersUnavailable`, `lookbackExceeded` |
 | Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |

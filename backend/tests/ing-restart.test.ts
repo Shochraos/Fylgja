@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { LocalStateStore } from '../src/banking/state-store';
 
 const childScript = fileURLToPath(new URL('./fixtures/ing-process.ts', import.meta.url));
 
@@ -63,6 +64,56 @@ test.each([
       refused: { kind: 'authHalted', reason, calls: 1, synchronized: true },
       next: { kind: 'authHalted', calls: 0, synchronized: false },
     });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['login-refusal-undecodable', 1],
+  ['init-garbage', 3],
+] as const)('halts across processes after %s', async (scenario, calls) => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-ing-auth-'));
+  try {
+    const unreadable = runIng(directory, scenario);
+    const next = runIng(directory, 'initial');
+    expect({ unreadable, next }).toEqual({
+      unreadable: { kind: 'authHalted', reason: 'loginReplyUnreadable', calls, synchronized: true },
+      next: { kind: 'authHalted', calls: 0, synchronized: false },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('an undecodable statement reply does not halt the next process', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-ing-auth-'));
+  try {
+    const unreadable = runIng(directory, 'statement-undecodable');
+    const next = runIng(directory, 'initial');
+    expect(unreadable).toEqual({ kind: 'incomplete', reason: 'replyMalformed', calls: 4, synchronized: true });
+    expect(next).toMatchObject({ kind: 'complete', added: 2, synchronized: true });
+    expect(next.calls).toBeGreaterThan(0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('owner reset clears the unreadable-login halt and preserves the checkpoint', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-ing-auth-'));
+  try {
+    expect(runIng(directory, 'initial')).toMatchObject({ kind: 'complete', added: 2, synchronized: true });
+    const unreadable = runIng(directory, 'init-garbage');
+    const halted = runIng(directory, 'repeat');
+    const reset = await new LocalStateStore(directory).resetAuth(fakeIng.accountKey);
+    const next = runIng(directory, 'repeat');
+    expect({ unreadable, halted, reset }).toEqual({
+      unreadable: { kind: 'authHalted', reason: 'loginReplyUnreadable', calls: 3, synchronized: false },
+      halted: { kind: 'authHalted', calls: 0, synchronized: false },
+      reset: { kind: 'reset' },
+    });
+    expect(next).toMatchObject({ kind: 'complete', added: 1, synchronized: true });
+    expect(next.calls).toBeGreaterThan(0);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

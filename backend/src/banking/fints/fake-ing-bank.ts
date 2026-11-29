@@ -31,6 +31,9 @@ export type IngScenario =
   | 'malformed'
   | 'rejected'
   | 'init-rejected'
+  | 'login-refusal-undecodable'
+  | 'init-garbage'
+  | 'statement-undecodable'
   | 'login-rejected-with-zero-system-id'
   | 'init-rejected-with-zero-system-id'
   | 'uncorrelated-message-refusal'
@@ -105,6 +108,10 @@ export function fakeIngBank(
       seen.push(synchronization ? 'HKSYN' : 'HKIDN');
       fixtureAssert(version?.productId === fakeIng.productId && identity.customerId === fakeIng.userId);
       if (scenario === 'init-rejected') return reply(header, [`HIRMG:2:2+9800::Stopped+9010::${privateCanary}`], '0');
+      if (scenario === 'login-refusal-undecodable') {
+        fixtureAssert(synchronization);
+        return reply(header, [`HIRMG:2:2:${synchronization.header.segNr}+9942::${privateCanary}`, 'HIBPA:3:3+7'], '0');
+      }
       if (scenario === 'login-rejected-with-zero-system-id' || scenario === 'init-rejected-with-zero-system-id') {
         fixtureAssert(synchronization);
         const ref = synchronization.header.segNr;
@@ -119,7 +126,8 @@ export function fakeIngBank(
       }
       if (scenario === 'uncorrelated-message-refusal') return reply(header, [`HIRMG:2:2:777+9942::${privateCanary}`], '0');
       if (version.bpdVersion > 0 && version.updVersion > 0) {
-        fixtureAssert(identity.systemId === systemId && !request.findSegment('HKSYN'));
+        fixtureAssert(identity.systemId === systemId && !synchronization);
+        if (scenario === 'init-garbage') return privateCanary;
         return reply(header, [
           'HIRMG:2:2+0020::Accepted+3920::One step:999',
           ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
@@ -177,6 +185,10 @@ export function fakeIngBank(
     seen.push(continued ? `${statementId}:next` : statementId);
     fixtureAssert(!continued || order.continuationMark === 'PAGE+2');
     const ref = order.header.segNr;
+    if (scenario === 'statement-undecodable') {
+      const payload = format === 'mt940' ? `HIKAZ:4:6:${ref}+` : `HICAZ:4:1:${ref}+`;
+      return reply(header, [received, `HIRMS:3:2:${ref}+0020::Executed`, payload]);
+    }
     if (continued && scenario === 'challenge') return reply(header, [received, `HIRMS:3:2:${ref}+3955::${privateCanary}`]);
     if (continued && scenario === 'rejected') return reply(header, [received, `HIRMS:3:2:${ref}+9942::${privateCanary}`]);
     if (continued && scenario === 'uncorrelated-auth') return reply(header, [received, `HIRMS:3:2:777+9942::${privateCanary}`]);

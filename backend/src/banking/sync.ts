@@ -19,7 +19,7 @@ export type SyncResult =
   | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
   | { readonly kind: 'incomplete'; readonly reason: FailureReason }
   | { readonly kind: 'failed'; readonly reason: FailureReason }
-  | { readonly kind: 'authHalted'; readonly reason?: 'loginRejected' | 'initializationRefused' }
+  | { readonly kind: 'authHalted'; readonly reason?: 'loginRejected' | 'initializationRefused' | 'loginReplyUnreadable' }
   | { readonly kind: 'ambiguous'; readonly reason: FailureReason }
   | { readonly kind: 'deliveryFailed'; readonly reason: FailureReason }
   | { readonly kind: 'busy' }
@@ -194,7 +194,7 @@ function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResu
         const { authRejected, reason } = result;
         if (typeof authRejected !== 'boolean' || !isFailureReason(reason)) return invalidRead;
         if (authRejected) {
-          if (reason !== 'loginRejected' && reason !== 'initializationRefused') return invalidRead;
+          if (reason !== 'loginRejected' && reason !== 'initializationRefused' && reason !== 'loginReplyUnreadable') return invalidRead;
           return { kind: 'authHalted', reason };
         }
         return { kind: 'failed', reason };
