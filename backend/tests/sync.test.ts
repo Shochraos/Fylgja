@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
@@ -163,6 +163,27 @@ test.each(['rejects', 'throws'] as const)('a delivery that %s commits nothing an
   })).toMatchObject({ kind: 'complete', added: 1 });
   expect(failedIds).toHaveLength(1);
   expect(retriedIds).toEqual(failedIds);
+});
+
+test('a checkpoint failure after delivery is recovered and redelivers the same IDs', async () => {
+  expect(await syncAccount(store, january, reader([purchase]), discard)).toMatchObject({ kind: 'complete' });
+  let deliveredIds: string[] = [];
+  const blocked = await syncAccount(store, january, reader([purchase, later]), async batch => {
+    deliveredIds = batch.newBookings.map(booking => booking.id);
+    await chmod(directory, 0o500);
+  });
+  await chmod(directory, 0o700);
+  expect(blocked).toEqual({ kind: 'failed' });
+  expect(await readdir(directory)).toContain('sync.lock');
+
+  expect(await store.recoverInterruptedRun(january.accountKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
+  expect(await store.resetAuth(january.accountKey)).toEqual({ kind: 'reset' });
+  let retriedIds: string[] = [];
+  expect(await syncAccount(store, january, reader([purchase, later]), batch => {
+    retriedIds = batch.newBookings.map(booking => booking.id);
+  })).toMatchObject({ kind: 'complete', added: 1 });
+  expect(deliveredIds).toHaveLength(1);
+  expect(retriedIds).toEqual(deliveredIds);
 });
 
 test('outcomes other than complete never deliver', async () => {

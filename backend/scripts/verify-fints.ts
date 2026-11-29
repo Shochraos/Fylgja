@@ -16,10 +16,17 @@ async function verify(directory: string): Promise<boolean> {
     for (const booking of bookings) stored.set(booking.id, booking);
   };
   const initial = await syncAccount(state, window, syntheticReader('initial'), upsert);
+  const checkpointPath = join(directory, 'overlap', 'state.json');
+  const afterInitial = await readFile(checkpointPath);
+  const undelivered = await syncAccount(state, window, syntheticReader('repeat'), () => {
+    throw new Error('Synthetic storage failure');
+  });
+  const deliveryHeld = undelivered.kind === 'deliveryFailed' && (await readFile(checkpointPath)).equals(afterInitial);
   const repeat = await syncAccount(state, window, syntheticReader('repeat'), upsert);
   const replay = await syncAccount(state, window, syntheticReader('repeat'), upsert);
   const checks = new Map<string, boolean>([
     ['Both initial purchases retained', initial.kind === 'complete' && initial.added === 2 && initial.bookings.length === 2],
+    ['Failed delivery: checkpoint unchanged', deliveryHeld],
     ['Overlapping read adds one booking', repeat.kind === 'complete' && repeat.added === 1 && repeat.bookings.length === 3],
     ['Replaying the same period adds none', replay.kind === 'complete' && replay.added === 0 && replay.bookings.length === 3],
     ['Delivered bookings stored once by ID', stored.size === 3],
@@ -27,16 +34,11 @@ async function verify(directory: string): Promise<boolean> {
 
   const empty = await syncAccount(new LocalStateStore(join(directory, 'empty')), window, syntheticReader('empty'), discard);
   checks.set('Confirmed empty period', empty.kind === 'complete' && empty.bookings.length === 0);
-  const checkpointPath = join(directory, 'overlap', 'state.json');
   const checkpoint = await readFile(checkpointPath);
   for (const [scenario, expected] of [['challenge', 'actionRequired'], ['interrupted', 'incomplete'], ['parseError', 'incomplete']] as const) {
     const result = await syncAccount(state, window, syntheticReader(scenario), discard);
     checks.set(`${scenario}: ${expected}, checkpoint unchanged`, result.kind === expected && (await readFile(checkpointPath)).equals(checkpoint));
   }
-  const undelivered = await syncAccount(state, window, syntheticReader('repeat'), () => {
-    throw new Error('Synthetic storage failure');
-  });
-  checks.set('Failed delivery: checkpoint unchanged', undelivered.kind === 'deliveryFailed' && (await readFile(checkpointPath)).equals(checkpoint));
   const rejected = await syncAccount(state, window, syntheticReader('authRejected'), discard);
   let attempted = false;
   const halted = await syncAccount(state, window, async () => {
