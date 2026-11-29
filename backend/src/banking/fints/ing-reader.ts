@@ -1,0 +1,494 @@
+import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
+import { AccountType, FinTSClient, FinTSConfig, Message } from 'lib-fints';
+import {
+  accountDay,
+  daysBefore,
+  euroMinor,
+  failureReason,
+  isAuthCode,
+  isChallengeCode,
+  isIngDate,
+  isRecord,
+  isUnknownArray,
+  requireValid,
+  ValidationError,
+} from './checks';
+import type { StatementOrder } from './ing-statements';
+import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
+import { ingFinTsUrl, isUnreadableIngBody } from './ing-transport';
+import type { BookedBalance, FailureReason, ReadAccount, ReadWindow } from './types';
+
+export interface IngProfile {
+  readonly accountKey: string;
+  readonly iban: string;
+  readonly productId: string;
+  readonly userId: string;
+  readonly pin: string;
+}
+
+type SelectedAccount = Readonly<{ iban: string; accountNumber: string; subAccountId: string | undefined }>;
+
+const bankId = '50010517';
+const country = 280;
+const maxPages = 16;
+const maxWireSize = 4 * 1024 * 1024;
+const maxExchanges = 32;
+const readOrderIds = ['HKKAZ', 'HKCAZ', 'HKSAL', 'HKSPA'];
+const allowedSegments = new Set(['HNHBK', 'HNHBS', 'HNSHK', 'HNSHA', 'HKIDN', 'HKVVB', 'HKSYN', 'HKEND', ...readOrderIds]);
+const infoCodes = new Set([10, 20, 100, 3050, 3060, 3920]);
+
+function validateProfile({ accountKey, iban, productId, userId, pin }: IngProfile) {
+  requireValid(typeof accountKey === 'string' && accountKey.trim().length > 0 && accountKey.length <= 256, 'invalidProfile');
+  requireValid(typeof iban === 'string' && /^DE\d{2}50010517\d{10}$/.test(iban), 'invalidProfile');
+  requireValid(BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n, 'invalidProfile');
+  requireValid(typeof productId === 'string' && /^[A-Za-z0-9_-]{1,25}$/.test(productId), 'invalidProfile');
+  requireValid(typeof userId === 'string' && /^[\x20-\x7e\xa0-\xff]{1,30}$/.test(userId) && userId.trim(), 'invalidProfile');
+  requireValid(typeof pin === 'string' && /^[\x20-\x7e\xa0-\xff]{1,128}$/.test(pin) && pin.trim(), 'invalidProfile');
+}
+
+function validateWindow({ accountKey, from, to }: ReadWindow, profile: IngProfile, today: string) {
+  requireValid(accountKey === profile.accountKey, 'invalidWindow');
+  requireValid(isIngDate(from) && isIngDate(to), 'invalidWindow');
+  requireValid(from <= to && to < today, 'invalidWindow');
+  requireValid(from >= daysBefore(today, 90), 'lookbackExceeded');
+}
+
+function validSystemId(value: unknown): value is string {
+  return typeof value === 'string' && value !== '0' && /^[\x21-\x7e]{1,30}$/.test(value);
+}
+
+function sessionBinding(profile: IngProfile, systemId: string): string {
+  return new Bun.CryptoHasher('sha256')
+    .update(JSON.stringify([ingFinTsUrl, profile.accountKey, profile.iban, profile.userId, profile.productId, systemId]))
+    .digest('hex');
+}
+
+function savedSystemId(profile: IngProfile, session: unknown): string {
+  if (session === undefined) return '0';
+  requireValid(typeof session === 'string' && session.length <= 160, 'invalidSession');
+  let token: unknown;
+  try {
+    token = JSON.parse(session);
+  } catch {
+    throw new ValidationError('invalidSession');
+  }
+  requireValid(isUnknownArray(token) && token.length === 3 && token[0] === 1, 'invalidSession');
+  const systemId = token[1];
+  requireValid(validSystemId(systemId), 'invalidSession');
+  requireValid(token[2] === sessionBinding(profile, systemId), 'invalidSession');
+  return systemId;
+}
+
+function sameAccountNumber(a: unknown, b: string): a is string {
+  return typeof a === 'string' && /^\d{1,10}$/.test(a) && /^\d{1,10}$/.test(b) && a.padStart(10, '0') === b.padStart(10, '0');
+}
+
+function matchesNational(identity: unknown, account: SelectedAccount): boolean {
+  return (
+    isRecord(identity) &&
+    sameAccountNumber(identity.accountNumber, account.accountNumber) &&
+    (identity.subAccountId ?? '') === (account.subAccountId ?? '')
+  );
+}
+
+function matchesIdentity(identity: unknown, account: SelectedAccount): boolean {
+  if (!isRecord(identity) || (identity.iban && identity.iban !== account.iban)) return false;
+  const { accountNumber, bank, subAccountId } = identity;
+  if (accountNumber !== undefined || bank !== undefined || subAccountId !== undefined) {
+    return matchesNational(identity, account) && isRecord(bank) && bank.bankId === bankId && bank.country === country;
+  }
+  return identity.iban === account.iban;
+}
+
+function matchesStatementIdentity(identity: string, account: SelectedAccount, order: StatementOrder): boolean {
+  if (identity === account.iban) return true;
+  if (order !== 'HKKAZ' || account.subAccountId) return false;
+  const national = identity.match(/^(\d{8})\/(\d{1,10})$/);
+  return national?.[1] === bankId && sameAccountNumber(national[2], account.accountNumber);
+}
+
+function checkedMessage(wire: unknown, reason: FailureReason) {
+  requireValid(typeof wire === 'string' && wire.length > 0 && wire.length <= maxWireSize && wire.endsWith("'"), reason);
+  let message: Message;
+  try {
+    message = Message.decode(wire);
+  } catch {
+    throw new ValidationError(reason);
+  }
+  const headers = message.findAllSegments('HNHBK');
+  const trailers = message.findAllSegments('HNHBS');
+  const header: unknown = headers[0];
+  const trailer: unknown = trailers[0];
+  requireValid(isRecord(header) && headers.length === 1 && message.segments[0] === header, reason);
+  requireValid(isRecord(trailer) && trailers.length === 1 && message.segments.at(-1) === trailer, reason);
+  const { dialogId, msgNr, refMsg } = header;
+  requireValid(header.hbciVersion === 300 && header.messageLength === wire.length, reason);
+  requireValid(typeof msgNr === 'number' && Number.isInteger(msgNr) && msgNr === trailer.msgNr, reason);
+  requireValid(typeof dialogId === 'string' && dialogId.length > 0 && dialogId.length <= 30, reason);
+  requireValid(refMsg === undefined || isRecord(refMsg), reason);
+  return { message, dialogId, msgNr, refMsg };
+}
+
+function dateDay(value: unknown): string | undefined {
+  return value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : undefined;
+}
+
+function bookedBalance(reply: unknown, account: SelectedAccount, end: string, receivedAt: Date): BookedBalance {
+  requireValid(isRecord(reply) && matchesIdentity(reply.account, account), 'balanceInvalid');
+  const { balance } = reply;
+  requireValid(isRecord(balance) && isRecord(balance.amount), 'balanceInvalid');
+  requireValid(reply.currency === 'EUR' && balance.amount.currency === 'EUR', 'balanceInvalid');
+  const { creditDebit } = balance;
+  requireValid(creditDebit === 'C' || creditDebit === 'D', 'balanceInvalid');
+  const bankDay = dateDay(balance.date);
+  requireValid(isIngDate(bankDay) && bankDay <= accountDay(receivedAt), 'balanceInvalid');
+  requireValid(bankDay >= end, 'balanceBeforeWindowEnd');
+  const minor = euroMinor(balance.amount.valueText, 'balanceInvalid');
+  requireValid(minor >= 0n, 'balanceInvalid');
+  return { kind: 'booked', amountMinor: creditDebit === 'D' ? -minor : minor, currency: 'EUR', observedAt: receivedAt.toISOString() };
+}
+
+function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string) {
+  const { bpd } = config.bankingInformation;
+  const transactions = bpd?.allowedTransactions;
+  requireValid(isUnknownArray(transactions), 'ordersUnavailable');
+  const permission = (id: string) => {
+    const matches = transactions.filter((transaction) => isRecord(transaction) && transaction.transId === id);
+    const transaction = matches[0];
+    if (matches.length !== 1 || !transaction || typeof transaction.tanRequired !== 'boolean') return;
+    if (!config.isAccountTransactionSupported(account, id) || !config.getMaxSupportedTransactionVersion(id)) return;
+    return transaction;
+  };
+  const balance = permission('HKSAL');
+  const camt = permission('HKCAZ');
+  const mt940 = permission('HKKAZ');
+  const params: unknown = camt?.params;
+  const camtFormats = isRecord(params) ? params.supportedCamtFormats : undefined;
+  const camtSupported = camt && isUnknownArray(camtFormats) && camtFormats.includes(ingCamtFormat);
+  const useCamt = camtSupported && (!camt.tanRequired || !mt940);
+  const selected = useCamt ? camt : mt940;
+  requireValid(balance && selected, 'ordersUnavailable');
+  const statementOrder: StatementOrder = useCamt ? 'HKCAZ' : 'HKKAZ';
+  const limits: unknown = selected.params;
+  const limit = isRecord(limits) ? limits.maxDays : undefined;
+  requireValid(typeof limit === 'number' && Number.isInteger(limit) && limit > 0, 'ordersUnavailable');
+  requireValid(from >= daysBefore(today, Math.min(limit, 90)), 'lookbackExceeded');
+  return { statementOrder, tanRequired: balance.tanRequired || selected.tanRequired };
+}
+
+function matchesCheckingAccount(candidate: unknown, account: SelectedAccount): boolean {
+  return (
+    isRecord(candidate) &&
+    candidate.iban === account.iban &&
+    candidate.accountType === AccountType.CheckingAccount &&
+    candidate.currency === 'EUR' &&
+    matchesIdentity(candidate, account)
+  );
+}
+
+function segmentFields(segment: unknown, reason: FailureReason): Record<string, unknown> {
+  requireValid(isRecord(segment), reason);
+  return segment;
+}
+
+function checkOrderReply(reply: Segment, order: Segment | undefined, expectedOrder: string) {
+  requireValid(order?.header.segId === expectedOrder, 'replyUncorrelated');
+  requireValid(reply.header.refSegNr === order.header.segNr && reply.header.version === order.header.version, 'replyUncorrelated');
+}
+
+function verifyDiscovery(
+  response: Message,
+  order: Segment | undefined,
+  config: FinTSConfig | undefined,
+  account: SelectedAccount | undefined,
+) {
+  for (const reply of response.findAllSegments('HISPA')) {
+    checkOrderReply(reply, order, 'HKSPA');
+    if (!account || !config) continue;
+    const { sepaAccounts } = segmentFields(reply, 'replyMalformed');
+    if (sepaAccounts === undefined) continue;
+    requireValid(isUnknownArray(sepaAccounts), 'replyMalformed');
+    for (const sepa of sepaAccounts) {
+      requireValid(isRecord(sepa), 'replyMalformed');
+      const { accountNumber, subAccountId } = sepa;
+      requireValid(typeof accountNumber === 'string', 'replyMalformed');
+      requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
+      const resolved = config.matchBankAccount({ accountNumber, ...(subAccountId === undefined ? {} : { subAccountId }) });
+      if (sepa.iban === account.iban || (resolved && matchesNational(resolved, account))) {
+        requireValid(sepa.isSepaAccount === true && sepa.iban === account.iban && matchesIdentity(sepa, account), 'accountNotFound');
+      }
+    }
+  }
+}
+
+function isFeedbackAnswer(answer: unknown): answer is { code: number; params?: unknown } {
+  return isRecord(answer) && typeof answer.code === 'number' && Number.isInteger(answer.code);
+}
+
+function feedbackAnswers(segment: unknown) {
+  if (!isRecord(segment) || !isUnknownArray(segment.answers)) return { answers: [], malformed: true };
+  const answers = segment.answers.filter(isFeedbackAnswer);
+  return { answers, malformed: answers.length !== segment.answers.length };
+}
+
+function checkSdkSuccess(value: unknown, reason: FailureReason): asserts value is Record<string, unknown> {
+  requireValid(isRecord(value), reason);
+  requireValid(value.requiresTan !== true, 'approvalRequired');
+  requireValid(value.success === true && value.requiresTan === false, reason);
+}
+
+export function createIngReader(inputProfile: IngProfile, exchange: FinTSTransport, clock: () => Date = () => new Date()): ReadAccount {
+  let profile: IngProfile;
+  try {
+    const { accountKey, iban, productId, userId, pin } = inputProfile;
+    profile = { accountKey, iban, productId, userId, pin };
+  } catch {
+    return async () => ({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
+  }
+  return async (inputWindow, previousSession) => {
+    let phase: 'setup' | 'statement' | 'balance' = 'setup';
+    let exchangeReason: FailureReason | undefined;
+    try {
+      validateProfile(profile);
+      let window: ReadWindow;
+      try {
+        requireValid(isRecord(inputWindow), 'invalidWindow');
+        const { accountKey, from, to } = inputWindow;
+        window = { accountKey, from, to };
+      } catch {
+        throw new ValidationError('invalidWindow');
+      }
+      const { from, to } = window;
+      const today = accountDay(clock());
+      validateWindow(window, profile, today);
+      const restored = savedSystemId(profile, previousSession);
+
+      let account: SelectedAccount | undefined;
+      let config: FinTSConfig | undefined;
+      let statementOrder: StatementOrder | undefined;
+      let balance: BookedBalance | undefined;
+      let statementParts = 0;
+      let exchanges = 0;
+      let continuationMark: string | undefined;
+      let statementFinished = false;
+      const seenMarks = new Set<string>();
+
+      const checkedExchange: FinTSTransport = async (url, wire) => {
+        requireValid(url === ingFinTsUrl, 'transportFailed');
+        requireValid(++exchanges <= maxExchanges, 'tooManyExchanges');
+        const sent = checkedMessage(wire, 'unexpectedError');
+        const request = sent.message;
+        requireValid(
+          request.segments.every((segment) => allowedSegments.has(segment.header.segId)),
+          'unexpectedError',
+        );
+        requireValid(request.findAllSegments('HNSHK').length === 1 && request.findAllSegments('HNSHA').length === 1, 'unexpectedError');
+        const orders = request.segments.filter((segment) => readOrderIds.includes(segment.header.segId));
+        requireValid(orders.length <= 1, 'unexpectedError');
+        const order = orders[0];
+        const initializes = !!request.findSegment('HKIDN');
+        const ends = !!request.findSegment('HKEND');
+        requireValid([initializes, ends, !!order].filter(Boolean).length === 1, 'unexpectedError');
+        const orderId = order?.header.segId;
+        const statement = orderId === 'HKCAZ' || orderId === 'HKKAZ';
+        const requestsBalance = orderId === 'HKSAL';
+        if (statement || requestsBalance) {
+          const selected = account;
+          requireValid(selected && config, 'unexpectedError');
+          const fields = segmentFields(order, 'unexpectedError');
+          requireValid(matchesIdentity(fields.account, selected) && fields.allAccounts === false, 'unexpectedError');
+          const current = config.bankingInformation.upd?.bankAccounts.filter((candidate) => matchesNational(candidate, selected));
+          requireValid(current?.length === 1, 'accountNotFound');
+          requireValid(matchesCheckingAccount(current[0], selected), 'accountNotCheckingEur');
+          if (statement) {
+            const canReadPage = phase === 'statement' && orderId === statementOrder && !statementFinished;
+            requireValid(canReadPage && (fields.continuationMark || undefined) === continuationMark, 'unexpectedError');
+            requireValid(dateDay(fields.from) === from && dateDay(fields.to) === to, 'unexpectedError');
+          } else {
+            requireValid(phase === 'balance' && !balance && !fields.continuationMark, 'unexpectedError');
+          }
+        }
+
+        let reply: string;
+        try {
+          reply = await exchange(ingFinTsUrl, wire);
+        } catch (error) {
+          throw new ValidationError(initializes && isUnreadableIngBody(error) ? 'loginReplyUnreadable' : 'transportFailed');
+        }
+        const received = checkedMessage(reply, initializes ? 'loginReplyUnreadable' : 'replyMalformed');
+        const response = received.message;
+        requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated');
+        requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated');
+        const reference = received.refMsg;
+        requireValid(!reference || (reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId), 'replyUncorrelated');
+        const general = response.findAllSegments('HIRMG');
+        const segmentFeedback = response.findAllSegments('HIRMS');
+        const challenges = response.findAllSegments('HITAN');
+        const refersToRequest = (segment: Segment) => request.segments.some((sent) => sent.header.segNr === segment.header.refSegNr);
+        const feedback = [...general, ...segmentFeedback].map((segment) => ({
+          segment,
+          correlated: segment.header.refSegNr === undefined ? segment.header.segId === 'HIRMG' : refersToRequest(segment),
+          ...feedbackAnswers(segment),
+        }));
+        const answers = feedback.flatMap((group) => (group.correlated ? group.answers : []));
+        requireValid(!answers.some((answer) => isAuthCode(answer.code)), 'loginRejected');
+        requireValid(!initializes || !answers.some((answer) => answer.code >= 9000 && answer.code < 10000), 'initializationRefused');
+        requireValid(
+          feedback.every((group) => group.correlated),
+          'replyUncorrelated',
+        );
+        requireValid(general.length <= 1 && challenges.length <= 1 && feedback.every((group) => !group.malformed), 'replyMalformed');
+        requireValid(
+          challenges.every((challenge) => challenge.header.refSegNr === undefined || refersToRequest(challenge)),
+          'replyUncorrelated',
+        );
+        const synchronizations = response.findAllSegments('HISYN');
+        const synchronizationRequest = request.findSegment('HKSYN');
+        const synchronization = synchronizations[0];
+        if (synchronization) {
+          requireValid(synchronizations.length === 1, 'replyMalformed');
+          requireValid(initializes && synchronizationRequest, 'replyUncorrelated');
+          const ref = synchronization.header.refSegNr;
+          requireValid(ref === undefined || ref === synchronizationRequest.header.segNr, 'replyUncorrelated');
+          requireValid(validSystemId(segmentFields(synchronization, 'replyMalformed').systemId), 'invalidSession');
+        }
+        verifyDiscovery(response, order, config, account);
+        requireValid(!answers.some((answer) => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
+        requireValid(received.dialogId !== '0', 'replyUncorrelated');
+        requireValid(!synchronizationRequest || synchronization, 'invalidSession');
+        const orderFeedback = order
+          ? feedback
+              .filter(({ segment }) => segment.header.segId === 'HIRMS' && segment.header.refSegNr === order.header.segNr)
+              .flatMap((group) => group.answers)
+          : [];
+        const marks = orderFeedback.filter((answer) => answer.code === 3040);
+        const acceptedAnswers =
+          answers.length > 0 && answers.every((answer) => infoCodes.has(answer.code) || (statement && answer.code === 3040));
+        requireValid(acceptedAnswers, 'unexpectedBankAnswer');
+        requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated');
+        const messageSuccess = feedback.some(
+          ({ segment, answers }) => segment.header.segId === 'HIRMG' && answers.some((answer) => answer.code === 20),
+        );
+        const orderSuccess = orderFeedback.some((answer) => answer.code === 20) || (segmentFeedback.length === 0 && messageSuccess);
+        if (statement) {
+          requireValid(order && account, 'unexpectedError');
+          requireValid(marks.length === 1 || (marks.length === 0 && orderSuccess), 'unexpectedBankAnswer');
+          const responseId = statementOrder === 'HKCAZ' ? 'HICAZ' : 'HIKAZ';
+          const portions = response.findAllSegments(responseId);
+          requireValid(portions.length > 0, 'statementSequenceBroken');
+          for (const portion of portions) {
+            checkOrderReply(portion, order, orderId);
+            const fields = segmentFields(portion, 'replyMalformed');
+            const payload = fields.bookedTransactions;
+            if (statementOrder === 'HKCAZ') {
+              requireValid(matchesIdentity(fields.account, account), 'statementAccountMismatch');
+              requireValid(fields.camtDescriptor === ingCamtFormat, 'replyMalformed');
+              const validPayload =
+                isUnknownArray(payload) && payload.length > 0 && payload.every((part) => typeof part === 'string' && part.length > 0);
+              requireValid(validPayload, 'replyMalformed');
+              statementParts += payload.length;
+            } else {
+              requireValid(typeof payload === 'string' && payload.length > 0, 'replyMalformed');
+              statementParts++;
+            }
+            requireValid(statementParts <= maxPages, 'statementSequenceBroken');
+          }
+          if (marks.length === 1) {
+            const params = marks[0]?.params;
+            requireValid(isUnknownArray(params) && params.length === 1, 'statementSequenceBroken');
+            const mark = params[0];
+            requireValid(typeof mark === 'string' && /^[\x20-\x7e\xa0-\xff]{1,35}$/.test(mark), 'statementSequenceBroken');
+            requireValid(seenMarks.size < maxPages - 1 && !seenMarks.has(mark), 'statementSequenceBroken');
+            seenMarks.add(mark);
+            continuationMark = mark;
+          } else {
+            continuationMark = undefined;
+            statementFinished = true;
+          }
+        } else if (requestsBalance) {
+          requireValid(account && orderSuccess, 'unexpectedBankAnswer');
+          const replies = response.findAllSegments('HISAL');
+          const selected = replies[0];
+          requireValid(replies.length === 1 && selected, 'balanceInvalid');
+          checkOrderReply(selected, order, 'HKSAL');
+          balance = bookedBalance(selected, account, to, clock());
+        } else if (ends) {
+          requireValid(
+            answers.some((answer) => answer.code === 100),
+            'unexpectedBankAnswer',
+          );
+        } else {
+          requireValid(
+            answers.some((answer) => answer.code === 20),
+            'unexpectedBankAnswer',
+          );
+        }
+        return reply;
+      };
+
+      const transport: FinTSTransport = async (url, wire) => {
+        try {
+          return await checkedExchange(url, wire);
+        } catch (error) {
+          exchangeReason = failureReason(error);
+          throw new ValidationError(exchangeReason);
+        }
+      };
+
+      config = FinTSConfig.forFirstTimeUse(profile.productId, '1', ingFinTsUrl, bankId, profile.userId, profile.pin);
+      config.bankingInformation.systemId = restored;
+      const client = new FinTSClient(config, transport);
+      const sync: unknown = await client.synchronize();
+      checkSdkSuccess(sync, 'unexpectedBankAnswer');
+      const { bpd, upd, systemId } = config.bankingInformation;
+      requireValid(bpd && bpd.bankId === bankId && bpd.countryCode === country, 'replyMalformed');
+      requireValid(isUnknownArray(bpd.supportedHbciVersions) && bpd.supportedHbciVersions.includes(300), 'replyMalformed');
+      requireValid(validSystemId(systemId) && (restored === '0' || restored === systemId), 'invalidSession');
+      bpd.url = ingFinTsUrl;
+      const accounts = upd?.bankAccounts;
+      requireValid(isUnknownArray(accounts), 'accountNotFound');
+      const matches = accounts.filter((candidate) => isRecord(candidate) && candidate.iban === profile.iban);
+      const sdkAccount = matches[0];
+      requireValid(
+        matches.length === 1 && sdkAccount && sameAccountNumber(sdkAccount.accountNumber, profile.iban.slice(-10)),
+        'accountNotFound',
+      );
+      const subAccountId: unknown = sdkAccount.subAccountId;
+      requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
+      const selected: SelectedAccount = { iban: profile.iban, accountNumber: sdkAccount.accountNumber, subAccountId };
+      requireValid(accounts.filter((candidate) => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
+      requireValid(matchesCheckingAccount(sdkAccount, selected), 'accountNotCheckingEur');
+      account = selected;
+      const orders = getReadOrders(config, sdkAccount, today, from);
+      requireValid(!orders.tanRequired, 'approvalRequired');
+      if (orders.statementOrder === 'HKCAZ') {
+        const capabilities = bpd.allowedTransactions.find((transaction) => transaction.transId === 'HKCAZ');
+        requireValid(capabilities && isRecord(capabilities.params), 'ordersUnavailable');
+        capabilities.params = { ...capabilities.params, supportedCamtFormats: [ingCamtFormat] };
+      }
+      phase = 'statement';
+      const format = orders.statementOrder;
+      statementOrder = format;
+      const statement: unknown = await client.getAccountStatements(sdkAccount, new Date(from), new Date(to), format === 'HKCAZ');
+      checkSdkSuccess(statement, 'unexpectedBankAnswer');
+      requireValid(statementFinished && !continuationMark && statementParts > 0, 'statementSequenceBroken');
+      requireValid(isUnknownArray(statement.statements) && statement.statements.length >= statementParts, 'statementSequenceBroken');
+      const bookings = reconcileIngStatements(statement.statements, format, window, (identity) =>
+        matchesStatementIdentity(identity, selected, format),
+      );
+      phase = 'balance';
+      const result: unknown = await client.getAccountBalance(sdkAccount);
+      checkSdkSuccess(result, 'unexpectedBankAnswer');
+      requireValid(isRecord(result.balance) && balance, 'balanceInvalid');
+      requireValid(config.bankingInformation.systemId === systemId, 'invalidSession');
+      return { kind: 'complete', bookings, balance, session: JSON.stringify([1, systemId, sessionBinding(profile, systemId)]) };
+    } catch (error) {
+      const reason = exchangeReason ?? failureReason(error);
+      if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };
+      if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
+        return { kind: 'failed', authRejected: true, reason };
+      }
+      return phase === 'statement' ? { kind: 'incomplete', reason } : { kind: 'failed', authRejected: false, reason };
+    }
+  };
+}

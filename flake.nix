@@ -1,5 +1,5 @@
 {
-  description = "Finance Tracker rough-idea bootstrap and development tools";
+  description = "Finance Tracker development environment and documentation package";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -22,15 +22,93 @@
         '';
       });
 
-      devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShellNoCC {
-          packages = [
-            pkgs.nodejs
-            pkgs.bun
-            pkgs.python3
-            pkgs.uv
-          ];
-        };
-      });
+      devShells = forAllSystems (pkgs:
+        let
+          coreutils = "${pkgs.coreutils}/bin";
+          checkoutIdentity = ''
+            finance_tracker_checkout_identity() {
+              local cwd_id git_top git_id
+              pwd -P >/dev/null 2>&1 || return 1
+              cwd_id=$(${coreutils}/stat -Lc '%d:%i' -- . 2>/dev/null) || return 1
+              git_top=$(
+                unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR &&
+                git rev-parse --show-toplevel 2>/dev/null && printf '.'
+              ) || return 1
+              [[ $git_top == *$'\n.' ]] || return 1
+              git_top=''${git_top%$'\n.'}
+              [[ $git_top == /* ]] || return 1
+              git_id=$(${coreutils}/stat -Lc '%d:%i' -- "$git_top" 2>/dev/null) || return 1
+              [[ -n $cwd_id && $cwd_id == "$git_id" && -f flake.nix ]] || return 1
+              ${coreutils}/sha256sum --check --status 2>/dev/null <<< '${builtins.hashFile "sha256" ./flake.nix}  flake.nix' || return 1
+              printf '%s\n' "$cwd_id"
+            }
+          '';
+          nixWrapper = pkgs.writeShellScriptBin "nix" ''
+            set -eu
+            ${checkoutIdentity}
+
+            self=$(${coreutils}/realpath -e -- "$0")
+            host_nix=
+            while IFS= read -r candidate; do
+              if resolved=$(${coreutils}/realpath -e -- "$candidate") && [[ $resolved != "$self" ]]; then
+                host_nix=$candidate
+                break
+              fi
+            done < <(type -aP nix)
+
+            if [[ -z $host_nix ]]; then
+              printf 'nix wrapper: no other nix executable found on PATH\n' >&2
+              exit 127
+            fi
+
+            if [[ $# != 1 || $1 != build || -z ''${FINANCE_TRACKER_CHECKOUT_ID:-} ]] ||
+               ! checkout_id=$(finance_tracker_checkout_identity) || [[ $checkout_id != "$FINANCE_TRACKER_CHECKOUT_ID" ]]; then
+              exec "$host_nix" "$@"
+            fi
+
+            errors=$(${coreutils}/mktemp)
+            trap '${coreutils}/rm -f -- "$errors"' EXIT
+            out=$("$host_nix" build --no-link --print-out-paths 2>"$errors") || {
+              status=$?
+              ${coreutils}/cat -- "$errors" >&2 || :
+              exit "$status"
+            }
+            if [[ $out != /* || $out == *$'\n'* || ! -d $out ]]; then
+              printf 'nix wrapper: expected exactly one directory output from nix build\n' >&2
+              exit 1
+            fi
+
+            if [[ -L ./result || -d ./result ]]; then
+              ${coreutils}/rm -rf -- ./result
+            elif [[ -e ./result ]]; then
+              printf 'nix wrapper: ./result is not a symlink or directory\n' >&2
+              exit 1
+            fi
+            ${coreutils}/cp -rL --no-preserve=mode,ownership -- "$out" ./result
+            ${coreutils}/chmod -R u+rwX -- ./result
+          '';
+        in
+        {
+          default = pkgs.mkShellNoCC {
+            packages = [
+              nixWrapper
+              pkgs.nodejs
+              pkgs.bun
+              pkgs.python3
+              pkgs.uv
+            ];
+            shellHook = ''
+              unset FINANCE_TRACKER_CHECKOUT_ID
+              if FINANCE_TRACKER_CHECKOUT_ID=$(
+                ${checkoutIdentity}
+                finance_tracker_checkout_identity
+              ); then
+                export FINANCE_TRACKER_CHECKOUT_ID
+              else
+                unset FINANCE_TRACKER_CHECKOUT_ID
+              fi
+            '';
+          };
+        });
     };
 }

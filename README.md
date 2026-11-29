@@ -2,7 +2,7 @@
 
 ## Summary
 
-A personal financial planner for ING Deutschland accounts. The first backend module reads a simulated bank’s balances and bookings over FinTS. There is no live bank connection or dashboard yet.
+A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter. Its offline verifier runs the same reader against a simulated ING bank. Live account access is unverified, and there is no dashboard yet.
 
 ## Installation
 
@@ -12,6 +12,8 @@ With Nix flakes enabled, enter the development environment from the repository r
 nix develop
 ```
 
+If you use direnv, run `direnv allow` from the root to load the same shell automatically. In this environment, plain `nix build` at the root silently replaces `result/` with an ordinary, writable directory, even if Nix already built the package. The package contains only this README and the license. Keep your own files out of `result/`. Other Nix invocations work as usual.
+
 Install the backend dependencies in that shell:
 
 ```sh
@@ -19,17 +21,50 @@ cd backend
 bun install --no-env-file --frozen-lockfile
 ```
 
+The backend uses Biome for lint and formatting. Run `bun run --no-env-file lint` from `backend/` to run the same check as CI.
+
 ## Usage
 
-Run `bun run --no-env-file verify:fints --mode=synthetic` from `backend/` on Linux with glibc. The verifier starts with two identical purchases, then reads the same period after a one-cent refund. It should add two bookings, then one, then none on replay. All displayed rows and balances are invented. It also checks that an interrupted or incomplete read leaves the saved checkpoint unchanged. A passing run does not establish that ING will return the same data or allow unattended access.
+Run `bun run --no-env-file verify:fints --mode=synthetic` from `backend/` on Linux with glibc. The verifier starts with two identical purchases, then reads the same period after a one-cent refund. It should add two bookings, then one, then none on replay. Its in-memory store ends up with three bookings. All displayed rows and balances are invented. An interrupted or incomplete read or a failed delivery must leave the saved checkpoint unchanged. A passing run does not establish that ING will return the same data or allow unattended access.
 
-The verifier creates and removes its own state in the local temporary directory. If `TMPDIR` points into a shared checkout, select a private local temporary directory instead. The default Nix package contains only this README and the license.
+The verifier creates and removes its own state in the local temporary directory. If `TMPDIR` points into a shared checkout, choose a private local temporary directory instead.
 
-For callers that keep state between runs, `LocalStateStore` uses one owner-only directory per account. After an interrupted run, the owner can call `store.recoverInterruptedRun(accountKey, { acknowledgeUnknownOutcome: true })`. A `busy` result means another process still owns the directory; `recovered` restores the previous checkpoint and leaves authentication halted. Call `store.resetAuth(accountKey)` separately only when a fresh login is appropriate. Neither operation contacts the bank. Do not delete the lock file or the checkpoint to force a retry.
+The verifier never contacts ING. For a separately authorized owner-local integration, compose `createIngReader(profile, createIngTransport())` with `syncAccount`. The profile takes a local account key, one ING Girokonto IBAN, the application's registered FinTS product ID, and the online-banking username and password. Provide login inputs from your own local secret storage, not from command-line arguments, Git, or a shared `.env` file. Use a separate, private state directory for the real account.
+
+`syncAccount` takes a `deliver` function as its last argument. After a complete read it calls `deliver` with every booking in the window, the new bookings and the booked balance, and saves the checkpoint only after `deliver` returns. Return or resolve only once the bookings are durably stored, and store them as an insert-or-update by `id`.
+
+Sync matches bookings by booking date, value date, amount and currency. It delivers updated descriptions or bank references under the matched ID. Bookings with the same key get distinct IDs. Sync matches unchanged text first, then assigns the remaining IDs in read order. If two same-key bookings both change text, their IDs can swap. If a different booking replaces one with the same key, sync can treat that as a text edit. IDs also depend on the account key: use a stable key that no other account writing to the same storage uses.
+
+If the reader throws, sync delivers nothing and leaves the checkpoint unchanged. It removes the interrupted-run marker if cleanup succeeds and returns `failed` with `readerThrew`. A cleanup failure can instead return `stateWriteFailed`. If a later sync returns `recoveryRequired`, follow the recovery steps below.
+
+If `deliver` throws, sync returns `deliveryFailed` and leaves the checkpoint unchanged. Retry the same window. Once a checkpoint exists, a window that starts after it returns `incomplete` with `windowSkipsCheckpoint`. Before the first successful sync, nothing enforces this. If saving the checkpoint fails after a successful delivery, sync returns `failed` and leaves the marker. Recover as described below, reset authentication and retry the same window. After a delivery or checkpoint failure, retrying with the same bookings in the same order delivers the same new bookings with the same IDs. Delivery can repeat; retry before the dates fall outside the bank's lookback period.
+
+The reader requests closed booking dates within the period the bank advertises. It accepts MT940 and CAMT.052.001.08 statements that identify the requested account, reconcile their booked balances and cover the requested end date. A later balance does not prove that missing statement days were empty. If approval is required, the reader stops without submitting or polling for a TAN. A `9xxx` reply during login halts authentication. An unreadable login reply also halts authentication. Sync won't try again until you [reset authentication](#interrupted-runs-and-upgrades). [ING's FinTS help](https://www.ing.de/hilfe/log-in/fints/) distinguishes the Girokonto's 90-day transaction lookback from the separate requirement to log in to online banking every 90 days. A successful read alone does not prove unattended sync: compare an initial read locally, then repeat from a fresh process after a new booking appears.
+
+### Interrupted runs and upgrades
+
+Use a separate owner-only `LocalStateStore` directory for each account. `busy` means another process holds the directory lock. If the lock is free but `interrupted-run.json` remains, `syncAccount` and `store.resetAuth(accountKey)` return `recoveryRequired` with `interruptedRun`. Call `store.recoverInterruptedRun(accountKey, { acknowledgeUnknownOutcome: true })` to recover. `recovered` means the previous checkpoint was restored and authentication is halted. Call `store.resetAuth(accountKey)` separately only when a fresh login is appropriate. Neither recovery nor reset contacts the bank. Do not delete the marker or checkpoint to force a retry.
+
+The state format is now version 2. The store refuses version 1 state files. If an older build left a version 1 `interrupted-run.json`, sync still returns `recoveryRequired`, but recovery refuses the old marker with `stateVersionUnsupported`. After upgrading, start with a fresh, private state directory. Version 1 booking IDs are not compatible; reconcile any previously delivered bookings before importing into the same storage.
+
+### Sync diagnostics
+
+Every non-complete reader result and every sync failure carries a fixed `reason` code. `busy` has no reason, and `authHalted` has one only if the current run caused the halt. Log `kind` and `reason` rather than entire results, which may contain banking data.
+
+| Area | Reasons |
+| --- | --- |
+| Inputs and checkpoint | `invalidProfile`, `invalidWindow`, `invalidSession`, `windowSkipsCheckpoint`, `accountKeyMismatch` |
+| Transport and FinTS dialogue | `transportFailed`, `replyMalformed`, `replyUncorrelated`, `unexpectedBankAnswer`, `tooManyExchanges` |
+| Authentication | `approvalRequired`, `loginRejected`, `initializationRefused`, `loginReplyUnreadable` |
+| Account and orders | `accountNotFound`, `accountNotCheckingEur`, `ordersUnavailable`, `lookbackExceeded` |
+| Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
+| Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
+| Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
+| State and recovery | `platformUnsupported`, `statePathUnsafe`, `stateUnreadable`, `stateVersionUnsupported`, `stateWriteFailed`, `interruptedRun`, `recoveryAcknowledgementRequired` |
 
 ## Architecture
 
-The mobile-first Next.js frontend will use Tailwind CSS and shadcn/ui and call the TypeScript backend. The backend will read from ING through `lib-fints` and store financial data in PostgreSQL using Drizzle ORM. Python is reserved for a separate ML component later.
+The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. A mobile-first Next.js frontend, PostgreSQL storage through Drizzle ORM, and a separate Python ML component are planned.
 
 ## License
 

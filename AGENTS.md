@@ -1,28 +1,32 @@
 # Finance Tracker contributor guide
 
-Finance Tracker is a personal financial planner for ING Deutschland. The Bun backend includes an offline FinTS verifier; it has no live-bank mode.
+## Repository map
 
-## Component boundaries
+- `backend/src/banking/sync.ts` reconciles overlapping reads and delivers batches. `backend/src/banking/state-store.ts` owns locking, checkpoints and recovery.
+- `backend/src/banking/fints/`: `ing-reader` handles the ING dialogue, `ing-statements` parses statements, `ing-transport` handles requests, `checks` and `types` define shared validation and results, and `fake-ing-bank` provides the offline fixtures.
+- `backend/scripts/verify-fints.ts` runs the real reader against the simulated bank. `backend/tests/` holds the offline suite; `backend/patches/` holds the local `lib-fints` patch and its license.
+- `.github/workflows/backend.yml` runs the backend checks. `flake.nix` defines the development shell and the README/license package.
 
-- `frontend/`: mobile-first React and TypeScript with Next.js App Router, Tailwind CSS and shadcn/ui. Verify the `Next.js > 16` requirement before pinning a release. The frontend calls the application API; keep banking credentials, database access and private financial data out of client bundles, static output and shared caches.
-- `backend/`: TypeScript runs on Bun. Keep bank access in the FinTS connector and overlap reconciliation outside it. The application API and PostgreSQL persistence through Drizzle ORM are planned, not implemented. The web framework, API contract and schema are not settled.
-- Python is reserved for a separate ML component called by the backend. It is not a banking bridge. No ML task, framework or transport has been selected.
+## Implementation rules
 
-## First milestone: unattended FinTS sync
-
-Validate the connector before building screens, ML or a file importer. With the planner's own registered FinTS product ID and separate authorization for a live read, the owner authenticates locally. A later run in a fresh process must pick up a new booked transaction without interaction and without duplicating older bookings in an overlapping period. A successful login or mock is not proof. ING still requires periodic online-banking login. Backfill the current year later.
-
-Use synthetic accounts and statements for development and CI. Test incomplete pages and authentication challenges separately from an empty result; never mark a partial sync complete. Keep amounts exact and distinguish booked from pending entries. Never request credentials in chat or put credentials, raw FinTS messages, private transactions or training data in logs, Git, Nix inputs or external models.
+- Run backend TypeScript on Bun. Keep bank access inside the FinTS connector and overlap reconciliation outside it. The backend owns database access; the planned stack is PostgreSQL with Drizzle ORM.
+- Keep amounts in exact `bigint` minor units. Keep pending and booked entries distinct. Match bookings by booking date, value date, amount and currency; description and bank reference can change.
+- Return discriminated unions from readers and sync rather than throwing for failures. Use a fixed, non-sensitive `reason` code for failures, not exception or bank text.
+- Never advance the checkpoint on a partial read. Call `deliver` before saving it; if delivery throws, return `deliveryFailed` without advancing the checkpoint.
+- Keep tests and the verifier offline. Test incomplete reads and approval challenges separately from a confirmed empty period. Halt authentication on any FinTS `9xxx` answer during login. Require separate authorization for a live read. Never request credentials in chat or expose credentials, raw FinTS messages, private transactions or training data in logs, Git, Nix inputs or external models.
+- Validate unattended sync before building the frontend, ML or a file importer. A synthetic pass is not live validation.
+- Use Biome for TypeScript formatting and lint. Do not add comments to code, config or tests.
+- Keep the planned mobile-first frontend on Next.js App Router with React, TypeScript, Tailwind CSS and shadcn/ui. Verify the `Next.js > 16` requirement before pinning a release. Use the application API; keep credentials and private financial data out of client bundles, static output and shared caches. Keep Python separate for ML, not banking.
 
 ## Environment and verification
 
-Use `nix develop` for the shell. From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --no-env-file typecheck`, `bun test --no-env-file` and `bun run --no-env-file verify:fints --mode=synthetic`. Use a private local filesystem for test state; the state store requires Linux with glibc. Keep tests and the verifier offline. `nix flake check --no-build --no-allow-import-from-derivation` evaluates the bootstrap, not bank compatibility.
+Enter the project shell with `nix develop` or approve `.envrc` with `direnv allow`. In that shell, plain `nix build` at the flake root silently refreshes an ordinary, writable `result/` directory on success. Other Nix invocations pass through. Keep `flake.lock` in Git; `nix flake check --no-build --no-allow-import-from-derivation` checks the flake, not ING compatibility.
 
-Run authorized builds as `agent` via `ssh nix-workspace`, after checking the hostname, in `/projects/finance-tracker` using the project environment. Keep `flake.lock` in Git. The bootstrap package ships only `README.md` and `UNLICENSE`. The required dev-shell wrapper for `nix build` is not implemented: it must use `--no-link`, refresh an ordinary `result/` directory even on cache hits, and be silent on success while preserving errors.
+From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --no-env-file typecheck`, `bun run --no-env-file lint`, `bun test --no-env-file` and `bun run --no-env-file verify:fints --mode=synthetic </dev/null`. Use a private local filesystem for test state; the state store requires Linux with glibc.
 
 ## Working in this repository
 
-- Read `.hermes/IDEA.md` if present, otherwise the legacy root idea note (`IDEA.md` or `idea.md`). If older notes leave the ORM or banking client open, use the component choices above.
-- Keep agent-only notes, evidence and one handoff per receiving session under the ignored `.hermes/` directory. Verify private files are untracked and excluded from packages. Preserve `.hermes/IDEA.md` and other sessions' unconsumed handoffs.
-- Use a fresh task branch, not `main`. Keep follow-up fixes on that branch while its PR is open. Preserve unrelated changes and review the exact diff before delivery. Do not merge or rewrite history without explicit authorization.
-- Keep `README.md` user-facing. Update it for major architecture changes or when requested. Preserve the root `UNLICENSE` and third-party notices.
+- Read `.hermes/IDEA.md` if present, otherwise `IDEA.md` or `idea.md`. Follow the component choices above if older notes leave them open.
+- Keep agent-only notes, evidence and handoffs under the ignored `.hermes/` directory. Verify they stay untracked and excluded from packages. Preserve `.hermes/IDEA.md` and unconsumed handoffs.
+- Work on a task branch, not `main`. Keep follow-up fixes on that branch while its PR is open. Preserve unrelated changes and review the exact diff before delivery. Do not merge or rewrite history without explicit authorization.
+- Keep `README.md` user-facing and current. Preserve `UNLICENSE` and third-party notices.

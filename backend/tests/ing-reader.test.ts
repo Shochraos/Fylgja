@@ -1,0 +1,393 @@
+import { expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { createIngReader } from '../src/banking/fints/ing-reader';
+import { createIngTransport } from '../src/banking/fints/ing-transport';
+import { LocalStateStore } from '../src/banking/state-store';
+import { syncAccount } from '../src/banking/sync';
+import { expectSafeDiagnostic } from './fixtures/reason-privacy';
+
+test.each(['mt940', 'camt'] as const)('%s: reads all booked pages and the independently returned balance', async (format) => {
+  const bank = fakeIngBank('initial', format);
+  const read = createIngReader(fakeIng, bank.exchange, fakeNow);
+  expect(bank.seen).toEqual([]);
+  const result = await read(fakeWindow);
+  expect(result.kind).toBe('complete');
+  if (result.kind !== 'complete') return;
+  expect(
+    result.bookings.map(({ bookingDate, valueDate, amountMinor, currency, entryStatus }) => [
+      bookingDate,
+      valueDate,
+      amountMinor,
+      currency,
+      entryStatus,
+    ]),
+  ).toEqual([
+    ['2026-01-06', '2026-01-07', -1234n, 'EUR', 'booked'],
+    ['2026-01-06', '2026-01-07', -1234n, 'EUR', 'booked'],
+  ]);
+  expect(result.balance).toEqual({ kind: 'booked', amountMinor: 8000n, currency: 'EUR', observedAt: '2026-02-01T12:34:56.000Z' });
+  expect(bank.synchronizedIds).toEqual(['0']);
+  expect(bank.seen.filter((order) => /HKKAZ|HKCAZ|HKSAL/.test(order))).toEqual(
+    format === 'mt940' ? ['HKKAZ', 'HKKAZ:next', 'HKSAL'] : ['HKCAZ', 'HKCAZ:next', 'HKSAL'],
+  );
+  for (const privateValue of [fakeIng.pin, fakeIng.userId, fakeIng.iban, privateCanary]) {
+    expect(result.session).not.toContain(privateValue);
+  }
+});
+
+test('refreshes capabilities in a new reader without requesting another system ID', async () => {
+  const first = await createIngReader(fakeIng, fakeIngBank('initial').exchange, fakeNow)(fakeWindow);
+  expect(first.kind).toBe('complete');
+  if (first.kind !== 'complete') return;
+  const bank = fakeIngBank('repeat');
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow, first.session);
+  expect(result.kind).toBe('complete');
+  if (result.kind !== 'complete') return;
+  expect(bank.seen).not.toContain('HKSYN');
+  expect(bank.synchronizedIds).toEqual(['FAKE-ING-SYSTEM']);
+  expect(result.bookings.map((booking) => booking.amountMinor)).toEqual([-1234n, -1234n, 1n]);
+});
+
+test('does not use a URL advertised in bank parameters for later requests', async () => {
+  const bank = fakeIngBank('redirect-bpd');
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  expect(bank.seen).toContain('HKSAL');
+});
+
+test('rejects another profile, altered session and invalid windows before transport', async () => {
+  const first = await createIngReader(fakeIng, fakeIngBank('initial').exchange, fakeNow)(fakeWindow);
+  expect(first.kind).toBe('complete');
+  if (first.kind !== 'complete') return;
+  const bank = fakeIngBank('initial');
+  const read = createIngReader(fakeIng, bank.exchange, fakeNow);
+  const badSession = first.session.replace('FAKE-ING-SYSTEM', 'ALTERED-SYSTEM');
+  expect(badSession).not.toBe(first.session);
+  for (const [window, session, reason] of [
+    [{ ...fakeWindow, accountKey: 'wrong' }, first.session, 'invalidWindow'],
+    [{ ...fakeWindow, to: '2026-02-01' }, undefined, 'invalidWindow'],
+    [{ ...fakeWindow, from: '2025-10-01' }, undefined, 'lookbackExceeded'],
+    [{ ...fakeWindow, from: '2026-01-32' }, undefined, 'invalidWindow'],
+    [{ ...fakeWindow, from: '2026-01-01\n' }, undefined, 'invalidWindow'],
+    [{ ...fakeWindow, from: '2026-02-01' }, undefined, 'invalidWindow'],
+    [fakeWindow, badSession, 'invalidSession'],
+    [fakeWindow, privateCanary, 'invalidSession'],
+    [fakeWindow, '[]', 'invalidSession'],
+  ] as const) {
+    expectSafeDiagnostic(await read(window, session)).toEqual({ kind: 'failed', authRejected: false, reason });
+  }
+  const other = createIngReader({ ...fakeIng, productId: 'OTHER-SYNTHETIC-PRODUCT' }, bank.exchange, fakeNow);
+  expectSafeDiagnostic(await other(fakeWindow, first.session)).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidSession' });
+  expect(bank.seen).toEqual([]);
+});
+
+test.each(['mt940', 'camt'] as const)('%s: a reconciled empty statement is not a missing statement', async (format) => {
+  const result = await createIngReader(fakeIng, fakeIngBank('empty', format).exchange, fakeNow)(fakeWindow);
+  expect(result).toMatchObject({ kind: 'complete', bookings: [] });
+});
+
+test.each([
+  ['missing', 'statementSequenceBroken'],
+  ['repeated-mark', 'statementSequenceBroken'],
+  ['uncorrelated', 'replyUncorrelated'],
+  ['unclear-empty', 'unexpectedBankAnswer'],
+  ['bad-amount', 'statementUnbalanced'],
+  ['bad-booking-date', 'bookingInvalid'],
+  ['wrong-account', 'statementAccountMismatch'],
+] as const)('does not return a batch after %s', async (scenario, reason) => {
+  const bank = fakeIngBank(scenario);
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({ kind: 'incomplete', reason });
+  expect(bank.seen).not.toContain('HKSAL');
+});
+
+test.each([
+  ['wrong-balance', 'balanceInvalid'],
+  ['stale-balance', 'balanceBeforeWindowEnd'],
+  ['unclosed', 'unexpectedBankAnswer'],
+] as const)('does not complete a read after %s', async (scenario, reason) => {
+  const bank = fakeIngBank(scenario);
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason,
+  });
+});
+
+test.each([
+  ['challenge', { kind: 'actionRequired', reason: 'approvalRequired' }],
+  ['rejected', { kind: 'failed', authRejected: true, reason: 'loginRejected' }],
+  ['init-rejected', { kind: 'failed', authRejected: true, reason: 'initializationRefused' }],
+] as const)('stops without another request after %s', async (scenario, expected) => {
+  const bank = fakeIngBank(scenario);
+  expect(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual(expected);
+  expect(bank.seen.at(-1)).toBe(scenario === 'init-rejected' ? 'HKSYN' : 'HKKAZ:next');
+});
+
+test.each(['mt940', 'camt'] as const)('%s: refuses a reconciled statement that does not cover the requested end date', async (format) => {
+  const bank = fakeIngBank('early-close', format);
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+    kind: 'incomplete',
+    reason: 'statementEndNotCovered',
+  });
+  expect(bank.seen).not.toContain('HKSAL');
+});
+
+test('refuses a repeated report even with a valid continuation sequence', async () => {
+  const bank = fakeIngBank('duplicate-report');
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(lastDayWindow)).toEqual({
+    kind: 'incomplete',
+    reason: 'statementSequenceBroken',
+  });
+  expect(bank.seen).toContain('HKKAZ:next');
+  expect(bank.seen).not.toContain('HKSAL');
+});
+
+test('accepts a later SEPA discovery response when it confirms the selected account', async () => {
+  const bank = fakeIngBank('sepa-refresh');
+  expect(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toMatchObject({ kind: 'complete' });
+  expect(bank.seen).toContain('HKSPA');
+});
+
+test('stops before a statement order when later SEPA discovery conflicts with the selected account', async () => {
+  const bank = fakeIngBank('sepa-conflict');
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+    kind: 'incomplete',
+    reason: 'accountNotFound',
+  });
+  expect(bank.seen.at(-1)).toBe('HKSPA');
+});
+
+test.each(['uncorrelated-auth', 'wrong-message-ref'] as const)('does not trust mismatched reply correlation: %s', async (scenario) => {
+  const bank = fakeIngBank(scenario);
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+    kind: 'incomplete',
+    reason: 'replyUncorrelated',
+  });
+  expect(bank.seen.at(-1)).toBe('HKKAZ:next');
+});
+
+test('never sends an order using a system ID received without an active synchronization request', async () => {
+  const bank = fakeIngBank('unrequested-system-id');
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+    kind: 'incomplete',
+    reason: 'replyUncorrelated',
+  });
+  expect(bank.seen).toEqual(['HKSYN', 'HKEND', 'HKIDN']);
+});
+
+test('rejects a synchronization result referencing a different segment before ending the dialogue', async () => {
+  const bank = fakeIngBank('wrong-system-ref');
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason: 'replyUncorrelated',
+  });
+  expect(bank.seen).toEqual(['HKSYN']);
+});
+
+test('does not place balance or statement orders for a savings product', async () => {
+  const bank = fakeIngBank('savings');
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason: 'accountNotCheckingEur',
+  });
+  expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
+});
+
+test('reasons never carry private data', async () => {
+  const scenarios = {
+    initial: 'mt940',
+    repeat: 'mt940',
+    empty: 'mt940',
+    challenge: 'mt940',
+    interrupted: 'mt940',
+    malformed: 'mt940',
+    rejected: 'mt940',
+    'init-rejected': 'mt940',
+    'login-refusal-undecodable': 'mt940',
+    'init-garbage': 'mt940',
+    'statement-undecodable': 'mt940',
+    'login-rejected-with-zero-system-id': 'mt940',
+    'init-rejected-with-zero-system-id': 'mt940',
+    'uncorrelated-message-refusal': 'mt940',
+    missing: 'mt940',
+    'repeated-mark': 'mt940',
+    uncorrelated: 'mt940',
+    unclosed: 'mt940',
+    'unclear-empty': 'mt940',
+    'bad-amount': 'mt940',
+    'bad-booking-date': 'mt940',
+    'wrong-account': 'mt940',
+    'wrong-balance': 'mt940',
+    'stale-balance': 'mt940',
+    'redirect-bpd': 'mt940',
+    'early-close': 'mt940',
+    'duplicate-report': 'mt940',
+    'uncorrelated-auth': 'mt940',
+    'wrong-message-ref': 'mt940',
+    'unrequested-system-id': 'mt940',
+    'wrong-system-ref': 'mt940',
+    'sepa-refresh': 'mt940',
+    'sepa-conflict': 'mt940',
+    savings: 'mt940',
+  } satisfies Record<IngScenario, 'mt940' | 'camt'>;
+  const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarios, name);
+  for (const scenario of Object.keys(scenarios).filter(isScenario)) {
+    for (const format of scenario === 'duplicate-report' ? [scenarios[scenario]] : (['mt940', 'camt'] as const)) {
+      const window = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow;
+      const result = await createIngReader(fakeIng, fakeIngBank(scenario, format).exchange, fakeNow)(window);
+      const completes =
+        ['initial', 'repeat', 'empty', 'redirect-bpd', 'sepa-refresh'].includes(scenario) ||
+        (scenario === 'bad-booking-date' && format === 'camt');
+      expect(result.kind === 'complete').toBe(completes);
+      if (result.kind !== 'complete') expectSafeDiagnostic(result);
+    }
+  }
+  const secret = `${privateCanary} ${fakeIng.pin} ${fakeIng.userId} ${fakeIng.iban} 12,34`;
+  const transport = createIngTransport(async () => {
+    throw new Error(secret);
+  });
+  const refused = await createIngReader(fakeIng, transport, fakeNow)(fakeWindow);
+  expectSafeDiagnostic(refused).toEqual({ kind: 'failed', authRejected: false, reason: 'transportFailed' });
+  const invalidProfile = await createIngReader({ ...fakeIng, iban: secret }, transport, fakeNow)(fakeWindow);
+  expectSafeDiagnostic(invalidProfile).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
+  const unknownError = await createIngReader(fakeIng, transport, () => {
+    throw new Error(secret);
+  })(fakeWindow);
+  expectSafeDiagnostic(unknownError).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  const badWindow = {
+    ...fakeWindow,
+    get to(): string {
+      throw new Error(secret);
+    },
+  };
+  const invalidWindow = await createIngReader(fakeIng, transport, fakeNow)(badWindow).catch(() => undefined);
+  expect(invalidWindow).toBeDefined();
+  if (invalidWindow) expectSafeDiagnostic(invalidWindow).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidWindow' });
+});
+
+test.each([
+  ['missing account', '+DE57500105170000000042+', '+DE57500105170000000043+', 'accountNotFound'],
+  ['unsupported order', '+HKKAZ:1+HKSAL:1', '+HKKAZ:1', 'ordersUnavailable'],
+  ['advertised shorter lookback', 'HIKAZS:7:6+1+1+0+90', 'HIKAZS:7:6+1+1+0+3', 'lookbackExceeded'],
+] as const)('validates %s from the bank before placing an order', async (_name, from, to, reason) => {
+  const bank = fakeIngBank('initial');
+  const read = createIngReader(
+    fakeIng,
+    async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      const updated = reply.replaceAll(from, to);
+      return updated.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(updated.length).padStart(12, '0')}`);
+    },
+    fakeNow,
+  );
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason });
+  expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
+});
+
+test('halts authentication on wire garbage during synchronization', async () => {
+  const read = createIngReader(fakeIng, async () => privateCanary, fakeNow);
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+});
+
+test('halts authentication when a decodable login reply fails the envelope checks', async () => {
+  const bank = fakeIngBank('initial');
+  const read = createIngReader(
+    fakeIng,
+    async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      return reply.replace('+300+', '+299+');
+    },
+    fakeNow,
+  );
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+  expect(bank.seen).toEqual(['HKSYN']);
+});
+
+test('a correlated HITAN stops the reader even without an approval answer code', async () => {
+  const bank = fakeIngBank('challenge');
+  const read = createIngReader(
+    fakeIng,
+    async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      const changed = reply.replace(/HIRMS:3:2:(\d+)\+3955::[^']+/, `HITAN:3:6:$1+4++APPROVAL+${privateCanary}`);
+      return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+    },
+    fakeNow,
+  );
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'actionRequired', reason: 'approvalRequired' });
+  expect(bank.seen.at(-1)).toBe('HKKAZ:next');
+});
+
+test.each([
+  ['9010', 'initializationRefused'],
+  ['9942', 'loginRejected'],
+] as const)('persists auth halt for correlated %s alongside malformed feedback', async (code, reason) => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-mixed-feedback-'));
+  try {
+    const bank = fakeIngBank('init-rejected');
+    const read = createIngReader(
+      fakeIng,
+      async (url, wire) => {
+        const reply = await bank.exchange(url, wire);
+        const changed = reply.replace('9800::Stopped+9010::', `BADX::Stopped+${code}::`);
+        return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+      },
+      fakeNow,
+    );
+    const discard = () => {};
+    const refused = await syncAccount(new LocalStateStore(directory), fakeWindow, read, discard);
+    const nextBank = fakeIngBank('initial');
+    const next = await syncAccount(
+      new LocalStateStore(directory),
+      fakeWindow,
+      createIngReader(fakeIng, nextBank.exchange, fakeNow),
+      discard,
+    );
+    expectSafeDiagnostic(refused);
+    expect({ refused, nextKind: next.kind, nextExchanges: nextBank.seen.length }).toEqual({
+      refused: { kind: 'authHalted', reason },
+      nextKind: 'authHalted',
+      nextExchanges: 0,
+    });
+    expectSafeDiagnostic(next).toEqual({ kind: 'authHalted' });
+    expect(bank.seen).toEqual(['HKSYN']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('malformed feedback without a correlated refusal still fails closed', async () => {
+  const bank = fakeIngBank('init-rejected');
+  const read = createIngReader(
+    fakeIng,
+    async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      return reply.replace('9800::Stopped+9010::', 'BADX::Stopped+BADY::');
+    },
+    fakeNow,
+  );
+  expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason: 'replyMalformed' });
+  expect(bank.seen).toEqual(['HKSYN']);
+});
+
+test('a throwing profile getter is rejected without constructing an active reader', async () => {
+  const profile = {
+    ...fakeIng,
+    get pin(): string {
+      throw new Error(privateCanary);
+    },
+  };
+  const bank = fakeIngBank('initial');
+  const read = await Promise.resolve()
+    .then(() => createIngReader(profile, bank.exchange, fakeNow))
+    .catch(() => undefined);
+  expect(read).toBeDefined();
+  if (read) expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
+  expect(bank.seen).toEqual([]);
+});

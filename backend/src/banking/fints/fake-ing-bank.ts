@@ -1,0 +1,274 @@
+import type { FinTSTransport, Segment } from 'lib-fints';
+import { Message } from 'lib-fints';
+import { daysBefore } from './checks';
+import { ingCamtFormat } from './ing-statements';
+import type { ReadWindow } from './types';
+
+export const fakeIng = {
+  accountKey: 'ing-giro-fixture',
+  iban: 'DE57500105170000000042',
+  productId: 'SYNTHETIC-ING-PRODUCT',
+  userId: 'synthetic-ing-customer',
+  pin: 'SYNTHETIC_WIRE_SECRET',
+};
+export const fakeWindow = { accountKey: fakeIng.accountKey, from: '2026-01-01', to: '2026-01-31' };
+export const lastDayWindow = { ...fakeWindow, from: fakeWindow.to };
+export const fakeNow = () => new Date('2026-02-01T12:34:56.000Z');
+export const privateCanary = 'SYNTHETIC_PRIVATE_WIRE';
+const endpoint = 'https://fints.ing.de/fints/';
+const bankId = '50010517';
+const national = `0000000042::280:${bankId}`;
+const systemId = 'FAKE-ING-SYSTEM';
+const escapeField = (text: string) => text.replace(/[?:+@']/g, '?$&');
+const binary = (value: string) => `@${value.length}@${value}`;
+
+export type IngScenario =
+  | 'initial'
+  | 'repeat'
+  | 'empty'
+  | 'challenge'
+  | 'interrupted'
+  | 'malformed'
+  | 'rejected'
+  | 'init-rejected'
+  | 'login-refusal-undecodable'
+  | 'init-garbage'
+  | 'statement-undecodable'
+  | 'login-rejected-with-zero-system-id'
+  | 'init-rejected-with-zero-system-id'
+  | 'uncorrelated-message-refusal'
+  | 'missing'
+  | 'repeated-mark'
+  | 'uncorrelated'
+  | 'unclosed'
+  | 'unclear-empty'
+  | 'bad-amount'
+  | 'bad-booking-date'
+  | 'wrong-account'
+  | 'wrong-balance'
+  | 'stale-balance'
+  | 'redirect-bpd'
+  | 'early-close'
+  | 'duplicate-report'
+  | 'uncorrelated-auth'
+  | 'wrong-message-ref'
+  | 'unrequested-system-id'
+  | 'wrong-system-ref'
+  | 'sepa-refresh'
+  | 'sepa-conflict'
+  | 'savings';
+
+type RequestHeader = Segment & { dialogId: string; msgNr: number };
+type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
+
+function reply(
+  header: RequestHeader,
+  segments: readonly string[],
+  dialogId = header.dialogId === '0' ? 'INGFAKE-01' : header.dialogId,
+  refMsg?: string,
+) {
+  const body = `+300+${dialogId}+${header.msgNr}${refMsg ? `+${refMsg}` : ''}'${segments.join("'")}'HNHBS:${segments.length + 2}:1+${header.msgNr}'`;
+  const prefix = 'HNHBK:1:3+';
+  return prefix + String(prefix.length + 12 + body.length).padStart(12, '0') + body;
+}
+
+function fixtureAssert(condition: unknown): asserts condition {
+  if (!condition) throw new Error('Unexpected ING fixture request');
+}
+
+export function fakeIngBank(
+  scenario: IngScenario,
+  format: 'mt940' | 'camt' = 'mt940',
+  expectedWindow: ReadWindow = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow,
+) {
+  const seen: string[] = [];
+  const synchronizedIds: string[] = [];
+  const statementId = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+  const sepaRefresh = scenario === 'sepa-refresh' || scenario === 'sepa-conflict';
+  const statement = format === 'mt940' ? 'HIKAZS:7:6+1+1+0+90:N:N' : `HICAZS:7:1+1+1+0+90:N:N:${escapeField(ingCamtFormat)}`;
+  const parameters = (version: number, sepa: boolean) => [
+    `HIBPA:4:3+${version}+280:${bankId}+Fixture ING+1+1+300`,
+    `HIPINS:5:1+1+1+0+4:30:8:::${statementId}:N:HKSAL:N${sepa ? ':HKSPA:N' : ''}`,
+    'HISALS:6:6+1+1+0',
+    statement,
+    ...(sepa ? ['HISPAS:8:3+1+1+0+J:N:N:N:0'] : []),
+  ];
+  const exchange: FinTSTransport = async (url, wire) => {
+    fixtureAssert(url === endpoint);
+    const request = Message.decode(wire);
+    const header = request.findSegment<RequestHeader>('HNHBK');
+    const version = request.findSegment<Segment & { bpdVersion: number; updVersion: number; productId: string }>('HKVVB');
+    const identity = request.findSegment<Segment & { customerId: string; systemId: string }>('HKIDN');
+    const signed = request.findSegment<Segment & { customSignature?: { pin: string; tan?: string } }>('HNSHA');
+    fixtureAssert(header && signed?.customSignature?.pin === fakeIng.pin && !signed.customSignature.tan);
+    fixtureAssert(!request.findSegment('HKTAN'));
+    const received = 'HIRMG:2:2+0010::Received';
+    if (identity) {
+      const synchronization = request.findSegment('HKSYN');
+      seen.push(synchronization ? 'HKSYN' : 'HKIDN');
+      fixtureAssert(version?.productId === fakeIng.productId && identity.customerId === fakeIng.userId);
+      if (scenario === 'init-rejected') return reply(header, [`HIRMG:2:2+9800::Stopped+9010::${privateCanary}`], '0');
+      if (scenario === 'login-refusal-undecodable') {
+        fixtureAssert(synchronization);
+        return reply(header, [`HIRMG:2:2:${synchronization.header.segNr}+9942::${privateCanary}`, 'HIBPA:3:3+7'], '0');
+      }
+      if (scenario === 'login-rejected-with-zero-system-id' || scenario === 'init-rejected-with-zero-system-id') {
+        fixtureAssert(synchronization);
+        const ref = synchronization.header.segNr;
+        return reply(
+          header,
+          [
+            `HIRMG:2:2:${ref}+${scenario === 'login-rejected-with-zero-system-id' ? '9942' : '9010'}::${privateCanary}`,
+            `HISYN:3:4:${ref}+0`,
+          ],
+          '0',
+        );
+      }
+      if (scenario === 'uncorrelated-message-refusal') return reply(header, [`HIRMG:2:2:777+9942::${privateCanary}`], '0');
+      if (version.bpdVersion > 0 && version.updVersion > 0) {
+        fixtureAssert(identity.systemId === systemId && !synchronization);
+        if (scenario === 'init-garbage') return privateCanary;
+        return reply(header, [
+          'HIRMG:2:2+0020::Accepted+3920::One step:999',
+          ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
+          ...(sepaRefresh && version.bpdVersion === 7 ? parameters(8, true) : []),
+        ]);
+      }
+      synchronizedIds.push(identity.systemId);
+      return reply(header, [
+        'HIRMG:2:2+0020::Accepted+3920::One step:999',
+        ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
+        ...parameters(7, false),
+        `HIUPA:8:4+${fakeIng.userId}+11+0`,
+        `HIUPD:9:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
+        `HIUPD:10:6+${national}+${fakeIng.iban}+${fakeIng.userId}+${scenario === 'savings' ? 10 : 1}+EUR+${privateCanary}++++${statementId}:1+HKSAL:1`,
+        `HIKIM:11:2+Private+${privateCanary}`,
+        ...(scenario === 'redirect-bpd' ? ['HIKOM:12:4+280:50010517+1+3:https?:?/?/synthetic.invalid'] : []),
+      ]);
+    }
+    const sepa = request.findSegment('HKSPA');
+    if (sepa) {
+      seen.push('HKSPA');
+      fixtureAssert(sepaRefresh);
+      const account = scenario === 'sepa-conflict' ? 'DE84500105170000000041' : fakeIng.iban;
+      return reply(
+        header,
+        [received, `HIRMS:3:2:${sepa.header.segNr}+0020::Executed`, `HISPA:4:3:${sepa.header.segNr}+J:${account}:INGDDEFFXXX:${national}`],
+        undefined,
+        `${header.dialogId}:${header.msgNr}`,
+      );
+    }
+    if (request.findSegment('HKEND')) {
+      seen.push('HKEND');
+      return reply(header, [scenario === 'unclosed' ? 'HIRMG:2:2+0010::Received' : 'HIRMG:2:2+0100::Ended']);
+    }
+    const balance = request.findSegment<Order>('HKSAL');
+    if (balance) {
+      seen.push('HKSAL');
+      fixtureAssert(balance.allAccounts === false);
+      const id = scenario === 'wrong-balance' ? `0000000041::280:${bankId}` : national;
+      const date = scenario === 'stale-balance' ? '20260130' : '20260201';
+      return reply(header, [
+        received,
+        `HIRMS:3:2:${balance.header.segNr}+0020::Executed`,
+        `HISAL:4:6:${balance.header.segNr}+${id}+Fixture+EUR+C:80,00:EUR:${date}+C:999,99:EUR:${date}`,
+      ]);
+    }
+    const order = request.findSegment<Order>(statementId);
+    fixtureAssert(
+      order &&
+        order.allAccounts === false &&
+        order.from.toISOString().slice(0, 10) === expectedWindow.from &&
+        order.to.toISOString().slice(0, 10) === expectedWindow.to,
+    );
+    const continued = order.continuationMark !== undefined;
+    seen.push(continued ? `${statementId}:next` : statementId);
+    fixtureAssert(!continued || order.continuationMark === 'PAGE+2');
+    const ref = order.header.segNr;
+    if (scenario === 'statement-undecodable') {
+      const payload = format === 'mt940' ? `HIKAZ:4:6:${ref}+` : `HICAZ:4:1:${ref}+`;
+      return reply(header, [received, `HIRMS:3:2:${ref}+0020::Executed`, payload]);
+    }
+    if (continued && scenario === 'challenge') return reply(header, [received, `HIRMS:3:2:${ref}+3955::${privateCanary}`]);
+    if (continued && scenario === 'rejected') return reply(header, [received, `HIRMS:3:2:${ref}+9942::${privateCanary}`]);
+    if (continued && scenario === 'uncorrelated-auth') return reply(header, [received, `HIRMS:3:2:777+9942::${privateCanary}`]);
+    if (continued && scenario === 'interrupted') throw new Error(privateCanary);
+    if (continued && scenario === 'missing') return reply(header, [received, `HIRMS:3:2:${ref}+0020::Executed`]);
+    if (scenario === 'unclear-empty') return reply(header, [received, `HIRMS:3:2:${ref}+3010::Invalid fixture reference`]);
+    if (scenario === 'duplicate-report') {
+      fixtureAssert(format === 'mt940');
+      const report = [
+        ':20:One-day report',
+        `:25:${bankId}/0000000042`,
+        ':28C:00001/1',
+        ':60F:C260131EUR100,00',
+        ':61:2601310131D12,34NMSCNONREF',
+        ':61:2601310131C12,34NMSCNONREF',
+        ':62F:C260131EUR100,00',
+        '-',
+        '',
+      ].join('\r\n');
+      return reply(header, [
+        received,
+        `HIRMS:3:2:${ref}+${continued ? '0020::Executed' : '3040::More:PAGE?+2'}`,
+        `HIKAZ:4:6:${ref}+${binary(report)}`,
+      ]);
+    }
+    const empty = scenario === 'empty';
+    const last = empty || continued;
+    const page = continued ? 2 : 1;
+    const includeRefund = continued && scenario === 'repeat' && expectedWindow.to >= '2026-01-29';
+    const closing = empty ? '100.00' : scenario === 'bad-amount' ? '100.01' : continued ? (includeRefund ? '75.33' : '75.32') : '87.66';
+    const opening = continued ? '87.66' : '100.00';
+    const end = last ? (scenario === 'early-close' ? daysBefore(expectedWindow.to, 1) : expectedWindow.to) : '2026-01-06';
+    const start = continued ? '2026-01-06' : daysBefore(expectedWindow.from, 1);
+    const account = scenario === 'wrong-account' ? 'DE43500105170000000041' : fakeIng.iban;
+    const bookingDay = scenario === 'bad-booking-date' ? '0230' : '0106';
+    const purchase = `:61:260107${bookingDay}D12,34NMSCNONREF\r\n:86:999?20Fixture shop`;
+    const refund = ':61:2601300129C0,01NMSCNONREF\r\n:86:999?20Fixture refund';
+    const shortDate = (date: string) => date.replaceAll('-', '').slice(2);
+    const decimal = (value: string) => value.replace('.', ',');
+    const nativeAccount = scenario === 'wrong-account' ? '50010517/0000000041' : `${bankId}/0000000042`;
+    const entries = empty ? [] : [purchase, ...(includeRefund ? [refund] : [])];
+    const mt940 = [
+      ':20:Example archive',
+      `:25:${nativeAccount}`,
+      `:28C:00001/${page}`,
+      `:60${continued ? 'M' : 'F'}:C${shortDate(start)}EUR${decimal(opening)}`,
+      ...entries,
+      `:62${last ? 'F' : 'M'}:C${shortDate(end)}EUR${decimal(closing)}`,
+      '-',
+      '',
+    ].join('\r\n');
+    const camtEntry = (row: string) => {
+      const isRefund = row === refund;
+      return (
+        `<Ntry><Amt Ccy="EUR">${isRefund ? '0.01' : '12.34'}</Amt><CdtDbtInd>${isRefund ? 'CRDT' : 'DBIT'}</CdtDbtInd>` +
+        `<Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>${isRefund ? '2026-01-29' : '2026-01-06'}</Dt></BookgDt>` +
+        `<ValDt><Dt>${isRefund ? '2026-01-30' : '2026-01-07'}</Dt></ValDt>` +
+        `<NtryDtls><TxDtls><RmtInf><Ustrd>${isRefund ? 'Fixture refund' : 'Fixture shop'}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>`
+      );
+    };
+    const booked = (type: string, amount: string, date: string) =>
+      `<Bal><Tp><CdOrPrtry><Cd>${type}</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${date}</Dt></Dt></Bal>`;
+    const camt =
+      `<Document xmlns="${ingCamtFormat}"><BkToCstmrAcctRpt><GrpHdr><MsgId>ING-PAGE-${page}</MsgId>` +
+      `<CreDtTm>2026-02-01T10:00:00+01:00</CreDtTm></GrpHdr><Rpt><Id>Archive/fixture</Id>` +
+      `<RptPgntn><PgNb>${page}</PgNb><LastPgInd>${last}</LastPgInd></RptPgntn><ElctrncSeqNb>1</ElctrncSeqNb>` +
+      `<Acct><Id><IBAN>${account}</IBAN></Id><Ccy>EUR</Ccy></Acct>${booked('OPBD', opening, start)}${booked('CLBD', closing, end)}` +
+      `<TxsSummry><TtlNtries><NbOfNtries>${entries.length}</NbOfNtries></TtlNtries></TxsSummry>${entries.map(camtEntry).join('')}</Rpt></BkToCstmrAcctRpt></Document>`;
+    const payloadRef = scenario === 'uncorrelated' ? ref + 1 : ref;
+    const malformed = continued && scenario === 'malformed';
+    const payload =
+      format === 'mt940'
+        ? `HIKAZ:4:6:${payloadRef}+${binary(malformed ? mt940.replace(':60M:', ':67:') : mt940)}+${binary(privateCanary)}`
+        : `HICAZ:4:1:${payloadRef}+${account}+${escapeField(ingCamtFormat)}+${binary(malformed ? camt.replace('<Cd>OPBD</Cd>', '<Cd>CLAV</Cd>') : camt)}+${binary(privateCanary)}`;
+    return reply(
+      header,
+      [received, `HIRMS:3:2:${ref}+${!last || scenario === 'repeated-mark' ? '3040::More:PAGE?+2' : '0020::Executed'}`, payload],
+      undefined,
+      continued && scenario === 'wrong-message-ref' ? `${header.dialogId}:${header.msgNr + 1}` : undefined,
+    );
+  };
+  return { exchange, seen, synchronizedIds };
+}
