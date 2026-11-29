@@ -39,7 +39,7 @@ function stateBytes() {
 
 test('carries exact twin counts across overlapping windows and process state reloads', async () => {
   const earlier = { ...purchase, bookingDate: '2026-01-03', valueDate: '2026-01-03' };
-  expect(await syncAccount(store, january, reader([earlier, purchase, purchase]))).toEqual({
+  expect(await syncAccount(store, january, reader([earlier, purchase, purchase]))).toMatchObject({
     kind: 'complete', added: 3, bookings: [earlier, purchase, purchase], balance,
   });
 
@@ -56,6 +56,57 @@ test('carries exact twin counts across overlapping windows and process state rel
   expect(await syncAccount(freshStore, { ...january, to: '2026-01-05' }, reader([earlier], undefined, '2026-01-05')))
     .toMatchObject({ kind: 'complete', added: 0 });
   expect(JSON.parse(await stateBytes()).state.committed.through).toBe('2026-02-05');
+});
+
+test('assigns stable IDs that distinguish twins', async () => {
+  const first = await syncAccount(store, january, reader([purchase, purchase]));
+  if (first.kind !== 'complete') throw new Error('expected a complete sync');
+  const ids = first.bookings.map(booking => booking.id);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toMatch(/^[0-9a-f]{64}$/);
+  expect(ids[0]).not.toBe(ids[1]);
+
+  const replay = await syncAccount(store, january, reader([purchase, purchase]));
+  if (replay.kind !== 'complete') throw new Error('expected a complete sync');
+  expect(replay.bookings.map(booking => booking.id)).toEqual(ids);
+
+  const otherDirectory = await mkdtemp(join(tmpdir(), 'finance-sync-'));
+  try {
+    const fresh = await syncAccount(new LocalStateStore(otherDirectory), january, reader([purchase, purchase]));
+    if (fresh.kind !== 'complete') throw new Error('expected a complete sync');
+    expect(fresh.bookings.map(booking => booking.id)).toEqual(ids);
+  } finally {
+    await rm(otherDirectory, { recursive: true, force: true });
+  }
+});
+
+test('reports only bookings above the committed count as new', async () => {
+  const first = await syncAccount(store, january, reader([purchase, purchase]));
+  if (first.kind !== 'complete') throw new Error('expected a complete sync');
+  expect(first.newBookings.map(booking => booking.id)).toEqual(first.bookings.map(booking => booking.id));
+  const earlierIds = first.bookings.map(booking => booking.id);
+
+  const next = await syncAccount(store, january, reader([purchase, purchase, purchase]));
+  if (next.kind !== 'complete') throw new Error('expected a complete sync');
+  expect(next.added).toBe(1);
+  expect(next.newBookings).toHaveLength(1);
+  expect(earlierIds).not.toContain(next.newBookings[0]?.id);
+  expect(next.bookings.map(booking => booking.id).filter(id => earlierIds.includes(id))).toEqual(earlierIds);
+
+  const replay = await syncAccount(store, january, reader([purchase, purchase, purchase]));
+  expect(replay).toMatchObject({ kind: 'complete', added: 0, newBookings: [] });
+});
+
+test('the same booking in another account gets another ID', async () => {
+  const mine = await syncAccount(store, january, reader([purchase]));
+  const otherDirectory = await mkdtemp(join(tmpdir(), 'finance-sync-'));
+  try {
+    const theirs = await syncAccount(new LocalStateStore(otherDirectory), { ...january, accountKey: 'other-account' }, reader([purchase]));
+    if (mine.kind !== 'complete' || theirs.kind !== 'complete') throw new Error('expected complete syncs');
+    expect(mine.bookings[0]?.id).not.toBe(theirs.bookings[0]?.id);
+  } finally {
+    await rm(otherDirectory, { recursive: true, force: true });
+  }
 });
 
 test('advancing reads must include the committed frontier even after a historical replay', async () => {
@@ -123,8 +174,8 @@ test('does not accept a new row reusing a reference outside the requested window
 
 test('does not count pending rows and accepts an authoritative empty booked period', async () => {
   const pending = { ...purchase, entryStatus: 'pending' } as const;
-  expect(await syncAccount(store, january, reader([pending]))).toEqual({ kind: 'complete', added: 0, bookings: [], balance });
-  expect(await syncAccount(store, january, reader([purchase]))).toEqual({ kind: 'complete', added: 1, bookings: [purchase], balance });
+  expect(await syncAccount(store, january, reader([pending]))).toMatchObject({ kind: 'complete', added: 0, bookings: [], balance });
+  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete', added: 1, bookings: [purchase], balance });
   expect(await syncAccount(store, january, reader([pending]))).toEqual({ kind: 'ambiguous' });
 });
 

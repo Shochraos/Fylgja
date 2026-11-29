@@ -4,8 +4,18 @@ import {
 import type { BookingEvidence } from './state-store';
 import type { BookedBalance, Booking, ReadAccount, ReadWindow } from './fints/types';
 
+export interface SyncedBooking extends Booking {
+  readonly id: string;
+}
+
 export type SyncResult =
-  | { readonly kind: 'complete'; readonly added: number; readonly bookings: readonly Booking[]; readonly balance: BookedBalance }
+  | {
+    readonly kind: 'complete';
+    readonly added: number;
+    readonly bookings: readonly SyncedBooking[];
+    readonly newBookings: readonly SyncedBooking[];
+    readonly balance: BookedBalance;
+  }
   | { readonly kind: 'actionRequired' }
   | { readonly kind: 'incomplete' }
   | { readonly kind: 'failed' }
@@ -40,14 +50,18 @@ function readBookings(input: readonly Booking[], { from, to }: ReadWindow): Book
   return bookings;
 }
 
+function fingerprintOf(row: Booking): string {
+  return stateDigest([
+    'booking', row.bookingDate, row.valueDate, row.amountMinor.toString(), row.currency, row.bankReference ?? null, row.description ?? null,
+  ]);
+}
+
 function collectEvidence(bookings: readonly Booking[]): Map<string, BookingEvidence> {
   const evidence = new Map<string, BookingEvidence>();
   for (const row of bookings) {
     const date = row.bookingDate;
     const reference = row.bankReference ? stateDigest(['reference', row.bankReference]) : null;
-    const fingerprint = stateDigest([
-      'booking', date, row.valueDate, row.amountMinor.toString(), row.currency, row.bankReference ?? null, row.description ?? null,
-    ]);
+    const fingerprint = fingerprintOf(row);
     const count = (evidence.get(fingerprint)?.count ?? 0) + 1;
     evidence.set(fingerprint, { date, fingerprint, reference, count });
   }
@@ -55,12 +69,11 @@ function collectEvidence(bookings: readonly Booking[]): Map<string, BookingEvide
 }
 
 function reconcile(previous: readonly BookingEvidence[], bookings: readonly Booking[], { from, to }: ReadWindow):
-  { readonly added: number; readonly rows: readonly BookingEvidence[] } | undefined {
+  { readonly committedCounts: ReadonlyMap<string, number>; readonly rows: readonly BookingEvidence[] } | undefined {
   const current = collectEvidence(bookings);
   const outsideWindow: BookingEvidence[] = [];
   const outsideReferences = new Set<string>();
   const overlapCounts = new Map<string, number>();
-  let matched = 0;
   for (const row of previous) {
     if (row.date < from || row.date > to) {
       outsideWindow.push(row);
@@ -69,14 +82,29 @@ function reconcile(previous: readonly BookingEvidence[], bookings: readonly Book
     }
     if ((current.get(row.fingerprint)?.count ?? 0) < row.count) return undefined;
     overlapCounts.set(row.fingerprint, row.count);
-    matched += row.count;
   }
 
   for (const row of current.values()) {
     if (row.count > (overlapCounts.get(row.fingerprint) ?? 0) &&
         row.reference !== null && outsideReferences.has(row.reference)) return undefined;
   }
-  return { added: bookings.length - matched, rows: [...outsideWindow, ...current.values()] };
+  return { committedCounts: overlapCounts, rows: [...outsideWindow, ...current.values()] };
+}
+
+function identify(accountKey: string, bookings: readonly Booking[], committedCounts: ReadonlyMap<string, number>):
+  { readonly bookings: readonly SyncedBooking[]; readonly newBookings: readonly SyncedBooking[] } {
+  const ordinals = new Map<string, number>();
+  const identified: SyncedBooking[] = [];
+  const newBookings: SyncedBooking[] = [];
+  for (const row of bookings) {
+    const fingerprint = fingerprintOf(row);
+    const ordinal = (ordinals.get(fingerprint) ?? 0) + 1;
+    ordinals.set(fingerprint, ordinal);
+    const booking: SyncedBooking = { ...row, id: stateDigest(['booking-id', accountKey, fingerprint, ordinal]) };
+    identified.push(booking);
+    if (ordinal > (committedCounts.get(fingerprint) ?? 0)) newBookings.push(booking);
+  }
+  return { bookings: identified, newBookings };
 }
 
 export async function syncAccount(store: LocalStateStore, window: ReadWindow, reader: ReadAccount): Promise<SyncResult> {
@@ -109,7 +137,8 @@ export async function syncAccount(store: LocalStateStore, window: ReadWindow, re
 
         const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
         if (!reconciliation) return { kind: 'ambiguous' };
-        const { added, rows } = reconciliation;
+        const { committedCounts, rows } = reconciliation;
+        const identified = identify(request.accountKey, bookings, committedCounts);
         const { from, to } = request;
         const { amountMinor, currency, observedAt } = result.balance;
         const balance: BookedBalance = { kind: 'booked', amountMinor, currency, observedAt };
@@ -121,7 +150,7 @@ export async function syncAccount(store: LocalStateStore, window: ReadWindow, re
             balance: { amountMinor: amountMinor.toString(), currency, observedAt },
           },
         });
-        return { kind: 'complete', added, bookings, balance };
+        return { kind: 'complete', added: identified.newBookings.length, ...identified, balance };
       }
       default:
         return { kind: 'failed' };
