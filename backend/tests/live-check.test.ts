@@ -16,6 +16,7 @@ const notInteractive = 'live-check read needs an interactive terminal. It never 
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const savedLine = 'Saved to bookings.json in the data directory.';
+const emptyDirectory = '--dir is empty. Set DIR first, or leave out --dir to use the default data directory.';
 const readArgs = (dir: string) => ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`, `--dir=${dir}`];
 
 let scratch: string;
@@ -497,6 +498,19 @@ describe('refusals', () => {
   test('usage error', async () => {
     await refused({ args: ['read', '--mode=live'] }, setupMessages.usage);
     await refused({ args: [] }, setupMessages.usage);
+  });
+
+  test.each([
+    [['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`, '--dir=']],
+    [['read', '--dir=']],
+    [['reset-auth', '--dir=']],
+    [['recover', '--dir=']],
+  ] as const)('an empty --dir in %p', async (args) => {
+    await refused({ args }, emptyDirectory);
+  });
+
+  test('an empty --dir is reported before a bad date', async () => {
+    await refused({ args: ['read', '--from=2026-13-01', `--to=${fakeWindow.to}`, '--dir='] }, emptyDirectory);
   });
 
   test('Ctrl-C at the PIN', async () => {

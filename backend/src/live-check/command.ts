@@ -143,6 +143,7 @@ export function describeDiagnostic(event: DiagnosticEvent): string {
 }
 
 export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
+  if (io.args.includes('--dir=')) return refuse(io, setupMessages.directoryEmpty);
   const command = parseCommand(io.args, io.env, io.home, io.cwd);
   if (command === undefined) return refuse(io, setupMessages.usage);
   if (isInsideDirectory(command.dir, io.repoRoot)) return refuse(io, setupMessages.directoryInsideRepository);
