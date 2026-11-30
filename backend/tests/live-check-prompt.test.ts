@@ -7,6 +7,10 @@ function collector(): { writes: string[]; write: (text: string) => void } {
   return { writes, write: (text) => void writes.push(text) };
 }
 
+async function read(chunks: readonly (Buffer | string)[]): Promise<string | undefined> {
+  return readHidden(new FakeTerminal(chunks), () => {}, 'PIN: ');
+}
+
 describe('readHidden', () => {
   test('returns typed text without echoing it', async () => {
     const terminal = new FakeTerminal(['secret\r']);
@@ -15,25 +19,45 @@ describe('readHidden', () => {
     expect(writes).toEqual(['PIN: ', '\n']);
     expect(terminal.rawModes).toEqual([true, false]);
     expect(terminal.paused).toBe(true);
+    expect(terminal.listenerCount).toBe(0);
+  });
+
+  test('enables raw mode before the label is written and listens before resuming', async () => {
+    const terminal = new FakeTerminal(['x\r']);
+    await readHidden(terminal, (text) => void terminal.events.push(`write:${text}`), 'PIN: ');
+    expect(terminal.events).toEqual(['on', 'raw:true', 'resume', 'write:PIN: ', 'off', 'raw:false', 'pause', 'write:\n']);
   });
 
   test('handles backspace', async () => {
-    expect(await readHidden(new FakeTerminal(['abx\x7f', 'c\r']), () => {}, 'PIN: ')).toBe('abc');
-    expect(await readHidden(new FakeTerminal(['abx\b', 'c\r']), () => {}, 'PIN: ')).toBe('abc');
+    expect(await read(['abx\x7f', 'c\r'])).toBe('abc');
+    expect(await read(['abx\b', 'c\r'])).toBe('abc');
   });
 
   test('ends at Enter and discards the rest of the chunk', async () => {
     const terminal = new FakeTerminal(['user\rpin\r', 'pin2\r']);
     expect(await readHidden(terminal, () => {}, 'User: ')).toBe('user');
     expect(await readHidden(terminal, () => {}, 'PIN: ')).toBe('pin2');
+    expect(terminal.listenerCount).toBe(0);
   });
 
   test('accepts LF as Enter', async () => {
-    expect(await readHidden(new FakeTerminal(['abc\n']), () => {}, 'PIN: ')).toBe('abc');
+    expect(await read(['abc\n'])).toBe('abc');
   });
 
   test('ignores escape sequences', async () => {
-    expect(await readHidden(new FakeTerminal(['ab', '\x1b[A', 'c\r']), () => {}, 'PIN: ')).toBe('abc');
+    expect(await read(['ab', '\x1b[A', 'c\r'])).toBe('abc');
+    expect(await read(['ab\x1b[Ac\r'])).toBe('abc');
+    expect(await read(['ab\x1b[A\r'])).toBe('ab');
+    expect(await read(['a\x1b[1;5', 'Db\r'])).toBe('ab');
+    expect(await read(['a\x1bOPb\r'])).toBe('ab');
+    expect(await read(['a\x1bxb\r'])).toBe('ab');
+    expect(await read(['a\x1b', '[', 'Ab\r'])).toBe('ab');
+  });
+
+  test('decodes UTF-8 input', async () => {
+    expect(await read([Buffer.from('ä', 'utf8'), '\r'])).toBe('ä');
+    expect(await read([Buffer.from([0xc3]), Buffer.from([0xa4]), '\r'])).toBe('ä');
+    expect(await read([Buffer.from('pä\r', 'utf8')])).toBe('pä');
   });
 
   test('cancels on Ctrl-C and Ctrl-D', async () => {
@@ -43,6 +67,7 @@ describe('readHidden', () => {
       expect(await readHidden(terminal, write, 'PIN: ')).toBeUndefined();
       expect(terminal.rawModes.at(-1)).toBe(false);
       expect(terminal.paused).toBe(true);
+      expect(terminal.listenerCount).toBe(0);
       expect(writes.at(-1)).toBe('\n');
     }
   });
@@ -51,6 +76,38 @@ describe('readHidden', () => {
     const terminal = new FakeTerminal([], false);
     expect(await readHidden(terminal, () => {}, 'PIN: ')).toBeUndefined();
     expect(terminal.rawModes).toEqual([]);
+    expect(terminal.events).toEqual([]);
+  });
+
+  test('cleans up and rejects when setup fails', async () => {
+    class FailingTerminal extends FakeTerminal {
+      override setRawMode(mode: boolean): void {
+        super.setRawMode(mode);
+        if (mode) throw new Error('raw mode unavailable');
+      }
+    }
+    const terminal = new FailingTerminal(['x\r']);
+    const { writes, write } = collector();
+    await expect(readHidden(terminal, write, 'PIN: ')).rejects.toThrow('raw mode unavailable');
+    expect(terminal.rawModes).toEqual([true, false]);
+    expect(terminal.paused).toBe(true);
+    expect(terminal.listenerCount).toBe(0);
+    expect(writes).toEqual(['\n']);
+  });
+
+  test('attempts every cleanup step and rejects when one fails', async () => {
+    class FailingTerminal extends FakeTerminal {
+      override setRawMode(mode: boolean): void {
+        super.setRawMode(mode);
+        if (!mode) throw new Error('raw mode stuck');
+      }
+    }
+    const terminal = new FailingTerminal(['x\r']);
+    const { writes, write } = collector();
+    await expect(readHidden(terminal, write, 'PIN: ')).rejects.toThrow('raw mode stuck');
+    expect(terminal.paused).toBe(true);
+    expect(terminal.listenerCount).toBe(0);
+    expect(writes.at(-1)).toBe('\n');
   });
 
   test('accepts the process terminal type', () => {
