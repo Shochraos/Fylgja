@@ -286,23 +286,42 @@ function boundedInteger(value: unknown, min: number, max: number): number | unde
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : undefined;
 }
 
-export function summarizeMessage(message: Message): readonly SegmentSummary[] {
-  return Object.freeze(
-    message.segments.map((segment) => {
-      const { header } = segment;
-      const fields: unknown = segment;
-      const wireId: unknown = isRecord(fields) && fields.originalId !== undefined ? fields.originalId : header.segId;
-      const id = typeof wireId === 'string' && /^[A-Z]{5,6}$/.test(wireId) ? wireId : '?';
-      const ref = boundedInteger(header.refSegNr, 1, 999);
-      const codes = feedbackAnswers(segment).answers.flatMap((answer) => boundedInteger(answer.code, 0, 9999) ?? []);
-      return Object.freeze({
-        id,
-        nr: boundedInteger(header.segNr, 1, 999) ?? null,
-        ...(ref === undefined ? {} : { ref }),
-        ...(id === 'HIRMG' || id === 'HIRMS' ? { codes: Object.freeze(codes) } : {}),
-      });
-    }),
-  );
+function wireId(segment: Segment): unknown {
+  const fields: unknown = segment;
+  return isRecord(fields) && fields.originalId !== undefined ? fields.originalId : segment.header.segId;
+}
+
+function summarizeSegment(segment: Segment): SegmentSummary {
+  const { header } = segment;
+  const original = wireId(segment);
+  const id = typeof original === 'string' && /^H[IKN][A-Z]{3}S?$/.test(original) ? original : '?';
+  const ref = boundedInteger(header.refSegNr, 1, 999);
+  const codes = feedbackAnswers(segment).answers.flatMap((answer) => boundedInteger(answer.code, 0, 9999) ?? []);
+  return Object.freeze({
+    id,
+    nr: boundedInteger(header.segNr, 1, 999) ?? null,
+    ...(ref === undefined ? {} : { ref }),
+    ...(id === 'HIRMG' || id === 'HIRMS' ? { codes: Object.freeze(codes) } : {}),
+  });
+}
+
+function encryptionEnvelope(wire: string): { index: number; wrappers: Segment[] } | undefined {
+  let segments: Segment[];
+  try {
+    segments = Message.decode(wire, 'HNVSD').segments;
+  } catch {
+    return undefined;
+  }
+  const index = segments.findIndex((segment) => segment.header.segId === 'HNVSK');
+  const data = segments.findIndex((segment) => wireId(segment) === 'HNVSD');
+  return index !== -1 && data === index + 1 ? { index, wrappers: segments.slice(index, data + 1) } : undefined;
+}
+
+export function summarizeMessage(message: Message, wire?: string): readonly SegmentSummary[] {
+  const segments = [...message.segments];
+  const envelope = wire === undefined ? undefined : encryptionEnvelope(wire);
+  if (envelope) segments.splice(envelope.index, 0, ...envelope.wrappers);
+  return Object.freeze(segments.map(summarizeSegment));
 }
 
 function summarizeHeader(reply: Message | undefined, sent: { msgNr: number; dialogId: string }): HeaderSummary {
@@ -319,16 +338,16 @@ function summarizeHeader(reply: Message | undefined, sent: { msgNr: number; dial
 
 function exchangeEvent(
   index: number,
-  sent: { message: Message; msgNr: number; dialogId: string },
-  reply?: Message,
+  sent: { message: Message; msgNr: number; dialogId: string; wire: string },
+  reply?: { message: Message; wire: string },
   transport?: 'unreadable' | 'failed',
 ): DiagnosticEvent {
   return Object.freeze({
     kind: 'exchange',
     index,
-    sent: summarizeMessage(sent.message),
-    reply: reply ? summarizeMessage(reply) : Object.freeze([]),
-    header: summarizeHeader(reply, sent),
+    sent: summarizeMessage(sent.message, sent.wire),
+    reply: reply ? summarizeMessage(reply.message, reply.wire) : Object.freeze([]),
+    header: summarizeHeader(reply?.message, sent),
     ...(transport === undefined ? {} : { transport }),
   });
 }
@@ -429,7 +448,7 @@ export function createIngReader(
           reply = await exchange(ingFinTsUrl, wire);
         } catch (error) {
           const unreadable = isUnreadableIngBody(error);
-          report(diagnostics, () => exchangeEvent(exchanges, sent, undefined, unreadable ? 'unreadable' : 'failed'));
+          report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }, undefined, unreadable ? 'unreadable' : 'failed'));
           throw new ValidationError(initializes && unreadable ? 'loginReplyUnreadable' : 'transportFailed');
         }
         const replyReason = initializes ? 'loginReplyUnreadable' : 'replyMalformed';
@@ -437,10 +456,10 @@ export function createIngReader(
         try {
           decoded = decodedMessage(reply, replyReason);
         } catch (error) {
-          report(diagnostics, () => exchangeEvent(exchanges, sent));
+          report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }));
           throw error;
         }
-        report(diagnostics, () => exchangeEvent(exchanges, sent, decoded.message));
+        report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }, { message: decoded.message, wire: reply }));
         const received = checkedEnvelope(decoded, replyReason);
         const response = received.message;
         requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated', 'messageNumber');

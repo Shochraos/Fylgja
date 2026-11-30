@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { FinTSTransport, Segment } from 'lib-fints';
-import { Message } from 'lib-fints';
+import { CustomerMessage, Message } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
@@ -201,7 +201,7 @@ test('shows six-letter parameter segment IDs', async () => {
   expect(camt).toContain('HICAZS');
 });
 
-test.each(['HIkazs', 'HIKAZSX', 'HI1AZ'])('summarizes the reply segment ID %s as ?', async (id) => {
+test.each(['HIkazs', 'HIKAZSX', 'HI1AZ', 'MAIER', 'HXABC', 'DIPINS', 'HIkaz'])('summarizes the reply segment ID %s as ?', async (id) => {
   const { events } = await trace('initial', 'mt940', renameSegment('HIKIM', id));
   const replies = exchangeEvents(events).flatMap((event) => event.reply);
   expect(replies).toContainEqual({ id: '?', nr: 11 });
@@ -359,4 +359,106 @@ test('projects only bounded integers from decoded segment numbers and answer cod
     { id: 'HIKAZ', nr: null },
     { id: 'HISAL', nr: 999, ref: 1 },
   ]);
+});
+
+const segmentWith = (segId: string): Segment => ({ header: { segId, segNr: 5, version: 1 } });
+
+test.each(['HIKAZS', 'HISALS', 'HIPINS', 'HITANS', 'HNVSK', 'HKKAZ', 'HNSHK'])('shows the FinTS segment ID %s', (id) => {
+  expect(summarizeMessage(new Message([segmentWith(id)]))).toStrictEqual([{ id, nr: 5 }]);
+});
+
+test.each(['MAIER', 'HXABC', 'HIKAZSX', 'HIkaz', 'DIPINS', 'HIKAZT', 'HKAZ'])('summarizes the segment ID %s as ?', (id) => {
+  const unknown = { header: { segId: 'UNKNOW', segNr: 5, version: 1 }, originalId: id };
+  expect(summarizeMessage(new Message([segmentWith(id), unknown]))).toStrictEqual([
+    { id: '?', nr: 5 },
+    { id: '?', nr: 5 },
+  ]);
+});
+
+function encryptedMessage() {
+  const message = new CustomerMessage('SYNTHETIC-DIALOG', 3);
+  message.sign(280, '50010517', 'synthetic-user', 'synthetic-pin', 'synthetic-system');
+  const general = { header: { segId: 'HIRMG', segNr: 0, version: 2 }, answers: [{ code: 10, text: 'Fixture' }] };
+  const feedback = { header: { segId: 'HIRMS', segNr: 0, version: 2, refSegNr: 3 }, answers: [{ code: 20, text: 'Fixture' }] };
+  message.addSegment(general);
+  message.addSegment(feedback);
+  return message.encode();
+}
+
+test('lists the encryption envelope of an encrypted reply with its segment numbers', () => {
+  const wire = encryptedMessage();
+  expect(wire).toContain("'HNVSK:998:");
+  expect(wire).toContain("'HNVSD:999:");
+  expect(summarizeMessage(Message.decode(wire), wire)).toStrictEqual([
+    { id: 'HNHBK', nr: 1 },
+    { id: 'HNVSK', nr: 998 },
+    { id: 'HNVSD', nr: 999 },
+    { id: 'HNSHK', nr: 2 },
+    { id: 'HIRMG', nr: 3, codes: [10] },
+    { id: 'HIRMS', nr: 4, ref: 3, codes: [20] },
+    { id: 'HNSHA', nr: 5 },
+    { id: 'HNHBS', nr: 6 },
+  ]);
+  const summary = JSON.stringify(summarizeMessage(Message.decode(wire), wire));
+  for (const secret of ['synthetic-user', 'synthetic-pin', 'synthetic-system', 'SYNTHETIC-DIALOG', 'Fixture']) {
+    expect(summary).not.toContain(secret);
+  }
+});
+
+test('lists no envelope for an unencrypted message or an HNVSK not followed by HNVSD', () => {
+  const plain = "HNHBK:1:3+000000000000+300+0+1'HIRMG:2:2+0010::Fixture'HNHBS:3:1+1'";
+  expect(summarizeMessage(Message.decode(plain), plain).map((segment) => segment.id)).toEqual(['HNHBK', 'HIRMG', 'HNHBS']);
+  const wire = encryptedMessage();
+  const split = wire.replace("'HNVSD:999:", "'HIRMG:997:2+0010::Fixture'HNVSD:999:");
+  const decoded = Message.decode(split);
+  expect(summarizeMessage(decoded, split)).toStrictEqual(summarizeMessage(decoded));
+});
+
+test('lists the encryption envelope of every sent message', async () => {
+  const { events } = await trace('initial');
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.length).toBeGreaterThan(0);
+  for (const event of exchanges) {
+    expect(event.sent.slice(0, 4).map((segment) => [segment.id, segment.nr])).toEqual([
+      ['HNHBK', 1],
+      ['HNVSK', 998],
+      ['HNVSD', 999],
+      ['HNSHK', 2],
+    ]);
+    expect(event.sent.filter((segment) => segment.id === 'HNVSK' || segment.id === 'HNVSD')).toHaveLength(2);
+    expect(event.reply.some((segment) => segment.id === 'HNVSK' || segment.id === 'HNVSD')).toBe(false);
+  }
+});
+
+const withLength = (wire: string) =>
+  wire.replace(/^(HNHBK:1:3\+)\d{12}/, (_match, head: string) => `${head}${String(wire.length).padStart(12, '0')}`);
+
+const encryptReplies =
+  (exchange: FinTSTransport): FinTSTransport =>
+  async (url, wire) => {
+    const reply = await exchange(url, wire);
+    const envelope = wire.match(/'(HNVSK:998:3\+.*?')HNVSD:999:/s)?.[1];
+    const parts = reply.match(/^(HNHBK:[^']*')(.*)(HNHBS:[^']*')$/s);
+    if (!envelope || !parts) throw new Error('fixture envelope not found');
+    const [, header, inner, trailer] = parts;
+    return withLength(`${header}${envelope}HNVSD:999:1+@${inner?.length}@${inner}'${trailer}`);
+  };
+
+test('lists the encryption envelope of encrypted replies without changing the result', async () => {
+  const plain = await run('initial', 'mt940');
+  const encrypted = await run('initial', 'mt940', undefined, encryptReplies);
+  expect(json(encrypted.result)).toBe(json(plain.result));
+  const { result, events } = await trace('initial', 'mt940', encryptReplies);
+  expect(json(result)).toBe(json(plain.result));
+  const exchanges = exchangeEvents(events);
+  expect(exchanges).toHaveLength(plain.seen.length);
+  for (const event of exchanges) {
+    expect(event.reply.slice(0, 4).map((segment) => [segment.id, segment.nr])).toEqual([
+      ['HNHBK', 1],
+      ['HNVSK', 998],
+      ['HNVSD', 999],
+      ['HIRMG', 2],
+    ]);
+  }
+  expect(JSON.stringify(events)).not.toContain(fakeIng.userId);
 });

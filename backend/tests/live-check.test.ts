@@ -250,8 +250,8 @@ describe('--diagnose', () => {
     expect(trace.length).toBeGreaterThan(0);
     for (const line of trace) expect(line).toMatch(header);
     expect(trace.map((line) => line.split(' ')[0])).toEqual(trace.map((_line, index) => `#${index + 1}`));
-    expect(trace[0]).toStartWith('#1 sent HNHBK:1 ');
-    expect(trace[0]).toContain('| reply HNHBK:1 ');
+    expect(trace[0]).toStartWith('#1 sent HNHBK:1 HNVSK:998 HNVSD:999 HNSHK:2 ');
+    expect(trace[0]).toContain('| reply HNHBK:1 HIRMG:2 ');
     expect(trace[0]).toMatch(/ HIRMG:\d+ \[\d{4}(,\d{4})*\]/);
     for (const id of ['HIPINS', 'HISALS', 'HIKAZS']) expect(trace[0]).toMatch(new RegExp(` ${id}:\\d+ `));
     expect(trace.join('\n')).not.toContain(' ?:');
