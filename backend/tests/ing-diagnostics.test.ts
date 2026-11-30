@@ -539,21 +539,25 @@ test.each([
   ['literal-message-ref', 'mt940'],
   ['literal-message-ref', 'camt'],
 ] as const)('accepts the dialog-start reference message of %s (%s)', async (scenario, format) => {
-  const starts: (readonly [dialogId: string, reference: string | undefined])[] = [];
+  const starts: { readonly call: number; readonly start: boolean; readonly header: RegExpMatchArray | null }[] = [];
+  let calls = 0;
   const recordStarts =
     (exchange: FinTSTransport): FinTSTransport =>
     async (url, wire) => {
       const reply = await exchange(url, wire);
-      const fields = reply.match(headerFields);
-      if (wire.includes('HKIDN:') && fields?.[2] !== undefined) {
-        starts.push([fields[2], fields[4] === undefined ? undefined : `${fields[4]}:${fields[5]}`]);
-      }
+      const start = wire.includes('HKIDN:');
+      if (++calls === 1 || start) starts.push({ call: calls, start, header: reply.match(headerFields) });
       return reply;
     };
   const { result, events } = await trace(scenario, format, recordStarts);
-  expect(starts.length).toBeGreaterThan(0);
-  for (const [dialogId, reference] of starts) {
+  expect(starts[0]?.call).toBe(1);
+  expect(starts.every(({ start }) => start)).toBe(true);
+  for (const { header } of starts) {
+    expect(header).not.toBeNull();
+    const dialogId = header?.[2];
+    expect(dialogId).toBeString();
     expect(dialogId).not.toBe('0');
+    const reference = header?.[4] === undefined ? undefined : `${header[4]}:${header[5]}`;
     expect(reference).toBe(scenario === 'literal-message-ref' ? '0:1' : `${dialogId}:1`);
   }
   expect(result.kind).toBe('complete');
