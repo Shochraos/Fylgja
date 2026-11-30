@@ -487,8 +487,7 @@ const editHeader = (edit: (dialogId: string, msgNr: string, reference: Reference
     (_match, head: string, dialogId: string, msgNr: string, refDialog: string | undefined, refNr: string | undefined) =>
       `${head}${edit(dialogId, msgNr, refDialog === undefined || refNr === undefined ? undefined : [refDialog, refNr])}'`,
   );
-const withDialog = (dialogId: string) =>
-  editHeader((_dialog, msgNr, reference) => headerText(dialogId, msgNr, reference && [dialogId, reference[1]]));
+const withDialog = (dialogId: string) => editHeader((_dialog, msgNr, reference) => headerText(dialogId, msgNr, reference));
 const withMessageNumber = (msgNr: number) => (reply: string) =>
   editHeader((dialogId, _msgNr, reference) => headerText(dialogId, String(msgNr), reference))(reply).replace(
     /(HNHBS:\d+:1\+)\d+'$/,
@@ -500,6 +499,8 @@ const withReference = (edit: (reference: Reference) => Reference | undefined) =>
     return headerText(dialogId, msgNr, edit(reference));
   });
 const referenceDialog = (dialogId: string) => withReference(([_dialogId, msgNr]) => [dialogId, msgNr]);
+const withoutReference = withReference(() => undefined);
+const unreferenced = (edit: (reply: string) => string) => (reply: string) => edit(withoutReference(reply));
 const beforeTrailer = (segment: string) => (reply: string) =>
   reply.replace(/'(HNHBS:\d+:1\+\d+')$/, (_match, trailer: string) => `'${segment}'${trailer}`);
 const extraMark = (reply: string) => reply.replace("HIRMG:2:2+0010::Received'", "HIRMG:2:2+0010::Received+3040::More:PAGE?+3'");
@@ -509,9 +510,9 @@ const statementFailure = { kind: 'incomplete', reason: 'replyUncorrelated' } as 
 test.each([
   ['orderReplyMissing', 2, beforeTrailer('HISPA:3:3+J:DE43500105170000000041:INGDDEFFXXX:0000000041::280:50010517'), setupFailure],
   ['messageNumber', 1, withMessageNumber(2), setupFailure],
-  ['dialogId', 2, withDialog('INGFAKE-02'), setupFailure],
+  ['dialogId', 2, unreferenced(withDialog('INGFAKE-02')), setupFailure],
   ['challengeReference', 1, beforeTrailer('HITAN:12:7:777+4'), setupFailure],
-  ['dialogNotOpened', 1, withDialog('0'), setupFailure],
+  ['dialogNotOpened', 1, unreferenced(withDialog('0')), setupFailure],
   ['continuationCount', 4, extraMark, statementFailure],
 ] as const)('names the failed check %s for a reply altered at exchange %p', async (detail, call, edit, expected) => {
   const plain = await run('initial', 'mt940', undefined, alterReply(call, edit));
@@ -538,7 +539,23 @@ test.each([
   ['literal-message-ref', 'mt940'],
   ['literal-message-ref', 'camt'],
 ] as const)('accepts the dialog-start reference message of %s (%s)', async (scenario, format) => {
-  const { result, events } = await trace(scenario, format);
+  const starts: (readonly [dialogId: string, reference: string | undefined])[] = [];
+  const recordStarts =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      const reply = await exchange(url, wire);
+      const fields = reply.match(headerFields);
+      if (wire.includes('HKIDN:') && fields?.[2] !== undefined) {
+        starts.push([fields[2], fields[4] === undefined ? undefined : `${fields[4]}:${fields[5]}`]);
+      }
+      return reply;
+    };
+  const { result, events } = await trace(scenario, format, recordStarts);
+  expect(starts.length).toBeGreaterThan(0);
+  for (const [dialogId, reference] of starts) {
+    expect(dialogId).not.toBe('0');
+    expect(reference).toBe(scenario === 'literal-message-ref' ? '0:1' : `${dialogId}:1`);
+  }
   expect(result.kind).toBe('complete');
   const exchanges = exchangeEvents(events);
   expect(exchanges.length).toBeGreaterThan(0);
@@ -596,8 +613,7 @@ test.each([
 });
 
 test.each([1, 3, 4])('accepts a reply without a reference message at exchange %p', async (call) => {
-  const edit = withReference(() => undefined);
-  const { result, events } = await trace('initial', 'mt940', alterReply(call, edit));
+  const { result, events } = await trace('initial', 'mt940', alterReply(call, withoutReference));
   expect(result.kind).toBe('complete');
   const exchanges = exchangeEvents(events);
   expect(exchanges.map((event) => event.header.reference)).toEqual(
