@@ -1,8 +1,9 @@
-import { constants, realpathSync } from 'node:fs';
-import { type FileHandle, lstat, open } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { accountDay, daysBefore, isIngDate, isRecord } from '../banking/fints/checks';
 import { isAccountKey, isTrustedAncestor } from '../banking/state-store';
+import { readPrivateText } from './private-file';
 
 export type LiveCommand =
   | { readonly kind: 'read'; readonly dir: string; readonly from: string; readonly to: string }
@@ -121,30 +122,6 @@ function parseConfig(text: string): LiveConfig | 'configInvalid' {
   return { accountKey, iban, productId };
 }
 
-async function readBounded(handle: FileHandle): Promise<Buffer | undefined> {
-  const buffer = Buffer.alloc(configLimit + 1);
-  let length = 0;
-  while (length <= configLimit) {
-    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-    if (bytesRead === 0) return buffer.subarray(0, length);
-    length += bytesRead;
-  }
-  return undefined;
-}
-
-async function inspectConfig(handle: FileHandle, owner: number): Promise<LiveConfig | SetupProblem> {
-  const file = await handle.stat();
-  if (!file.isFile() || file.uid !== owner || (file.mode & 0o077) !== 0) return 'configUnsafe';
-  if (file.size > configLimit) return 'configInvalid';
-  const bytes = await readBounded(handle);
-  if (bytes === undefined) return 'configInvalid';
-  try {
-    return parseConfig(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    return 'configInvalid';
-  }
-}
-
 async function checkPath(dir: string, owner: number): Promise<SetupProblem | undefined> {
   const ancestors: string[] = [];
   for (let current = dirname(dir); current !== dirname(current); current = dirname(current)) ancestors.unshift(current);
@@ -171,18 +148,7 @@ export async function loadConfig(dir: string): Promise<LiveConfig | SetupProblem
   const path = resolve(dir);
   const problem = await checkPath(path, owner);
   if (problem !== undefined) return problem;
-  let handle: FileHandle;
-  try {
-    handle = await open(join(path, configName), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    return errorCode(error) === 'ENOENT' ? 'configMissing' : 'configUnsafe';
-  }
-  let result: LiveConfig | SetupProblem;
-  try {
-    result = await inspectConfig(handle, owner);
-  } catch {
-    result = 'configUnsafe';
-  }
-  await handle.close().catch(() => undefined);
-  return result;
+  const file = await readPrivateText(join(path, configName), configLimit);
+  if (file.kind === 'text') return parseConfig(file.text);
+  return file.kind === 'missing' ? 'configMissing' : file.kind === 'unsafe' ? 'configUnsafe' : 'configInvalid';
 }
