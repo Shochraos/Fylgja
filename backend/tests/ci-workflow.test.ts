@@ -6,6 +6,7 @@ import { forbiddenWorkflowText, runsSyntheticVerifier } from './fixtures/workflo
 
 const workflows = fileURLToPath(new URL('../../.github/workflows/', import.meta.url));
 const files = readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name));
+const verifier = 'bun run --no-env-file verify:fints --mode=synthetic </dev/null';
 
 test('workflows exist', () => {
   expect(files).toContain('backend.yml');
@@ -15,20 +16,29 @@ test.each(files)('%s uses no secrets and never runs the live check', (name) => {
   expect(forbiddenWorkflowText(readFileSync(join(workflows, name), 'utf8'))).toEqual([]);
 });
 
-test('backend.yml still runs the synthetic verifier in a run step', () => {
+test('backend.yml still runs the synthetic verifier in the backend job', () => {
   expect(runsSyntheticVerifier(readFileSync(join(workflows, 'backend.yml'), 'utf8'))).toBe(true);
 });
 
 const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
+const job = (step: string) => `jobs:\n  backend:\n    steps:\n      ${step}`;
 
 describe('workflow guard matchers', () => {
   test.each([
     ['dotted secret', `env:\n  TOKEN: ${expression('secrets.TOKEN')}`, 'secret reference'],
     ['indexed secret', `env:\n  TOKEN: ${expression("secrets['TOKEN']")}`, 'secret reference'],
     ['spaced secret', `env:\n  TOKEN: ${expression('secrets . TOKEN')}`, 'secret reference'],
-    ['inherited secrets', 'jobs:\n  call:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit', 'secret inheritance'],
-    ['spaced inherited secrets', 'secrets :  inherit', 'secret inheritance'],
+    ['whole secrets context', `env:\n  TOKEN: ${expression('toJSON(secrets)')}`, 'secret reference'],
+    ['secret in a condition', `if: ${expression("secrets.TOKEN != ''")}`, 'secret reference'],
+    ['secret in a key', `env:\n  ${expression('secrets.NAME')}: x`, 'secret reference'],
+    ['inherited secrets', 'jobs:\n  call:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit', 'secrets key'],
+    ['spaced inherited secrets', 'secrets :  inherit', 'secrets key'],
+    ['quoted inherited secrets', 'secrets: "inherit"', 'secrets key'],
+    ['quoted secrets key', "'secrets': 'inherit'", 'secrets key'],
+    ['a secrets mapping', 'secrets: { X: y }', 'secrets key'],
+    ['a multiline secrets mapping', 'jobs:\n  call:\n    secrets:\n      X: y', 'secrets key'],
     ['live check', '- run: bun run live-check read', 'live-check'],
+    ['live check in a quoted value', 'run: "bun run live-check"', 'live-check'],
   ])('flags %s', (_name, text, expected) => {
     expect(forbiddenWorkflowText(text)).toContain(expected);
   });
@@ -37,12 +47,23 @@ describe('workflow guard matchers', () => {
     expect(forbiddenWorkflowText('permissions:\n  contents: read\nsteps:\n  - run: bun test --no-env-file')).toEqual([]);
   });
 
+  test('ignores a commented secret reference', () => {
+    expect(forbiddenWorkflowText(`# ${expression('secrets.TOKEN')}\nsteps:\n  - run: bun test`)).toEqual([]);
+  });
+
   test.each([
-    ['a run step', '      - name: Verify\n        run: bun run --no-env-file verify:fints --mode=synthetic </dev/null', true],
-    ['a list item run', '      - run: bun run --no-env-file verify:fints --mode=synthetic', true],
-    ['a commented line', '      # run: bun run --no-env-file verify:fints --mode=synthetic', false],
-    ['a step name', '      - name: bun run --no-env-file verify:fints --mode=synthetic', false],
-    ['an echo', '        run: echo bun run --no-env-file verify:fints --mode=synthetic', false],
+    ['a run step', job(`- name: Verify\n        run: ${verifier}`), true],
+    ['a list item run', job(`- run: ${verifier}`), true],
+    ['a quoted run', job(`- run: "${verifier}"`), true],
+    ['a commented line', job(`# run: ${verifier}`), false],
+    ['a step name', job(`- name: ${verifier}`), false],
+    ['an echo', job(`- run: echo ${verifier}`), false],
+    ['a longer mode', job('- run: bun run --no-env-file verify:fints --mode=synthetic-extra </dev/null'), false],
+    ['a missing redirect', job('- run: bun run --no-env-file verify:fints --mode=synthetic'), false],
+    ['a trailing command', job(`- run: ${verifier} && echo done`), false],
+    ['another job', `jobs:\n  other:\n    steps:\n      - run: ${verifier}`, false],
+    ['no steps', 'jobs:\n  backend:\n    name: x', false],
+    ['no jobs', `- run: ${verifier}`, false],
   ])('verifier matcher on %s', (_name, text, expected) => {
     expect(runsSyntheticVerifier(text)).toBe(expected);
   });
