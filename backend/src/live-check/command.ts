@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
-import { createIngReader, type DiagnosticEvent, type SegmentSummary } from '../banking/fints/ing-reader';
+import { createIngReader, type DiagnosticEvent, type HeaderSummary, type SegmentSummary } from '../banking/fints/ing-reader';
 import { LocalStateStore } from '../banking/state-store';
 import { type SyncResult, syncAccount } from '../banking/sync';
 import { createBookingsFile } from './bookings-file';
@@ -124,15 +124,21 @@ function describeSegments(segments: readonly SegmentSummary[]): string {
     .join(' ');
 }
 
-function flag(value: boolean | 'absent'): string {
-  return value === 'absent' ? 'absent' : value ? 'ok' : 'mismatch';
+function flag(value: boolean): string {
+  return value ? 'ok' : 'mismatch';
+}
+
+function referenceFlag(reference: HeaderSummary['reference']): string {
+  if (reference === 'absent') return 'absent';
+  const failed = (['messageNumber', 'dialog'] as const).filter((check) => !reference[check]);
+  return failed.length === 0 ? 'ok' : `mismatch(${failed.join(',')})`;
 }
 
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
   const { index, sent, reply, header } = event;
   const unusable = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : undefined;
-  const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${flag(header.reference)}`;
+  const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${referenceFlag(header.reference)}`;
   return `#${index} sent ${describeSegments(sent)} | reply ${unusable ?? describeSegments(reply)} | header ${unusable ? 'unavailable' : flags}`;
 }
 

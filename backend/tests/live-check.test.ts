@@ -212,7 +212,7 @@ describe('read', () => {
 });
 
 describe('--diagnose', () => {
-  const header = /^#\d+ sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=absent$/;
+  const header = /^#\d+ sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=ok$/;
   const noExchange = 'No messages were exchanged with ING.';
 
   async function diagnosed(scenario: IngScenario, wrap?: (exchange: FinTSTransport) => FinTSTransport) {
@@ -301,6 +301,35 @@ describe('--diagnose', () => {
     expect(result.out.filter((line) => line.includes('header unavailable'))).toHaveLength(1);
   });
 
+  test.each(['initial', 'literal-message-ref'] as const)('traces the dialog-start reference message of %s as ok', async (scenario) => {
+    const result = await diagnosed(scenario);
+    expect(result.code).toBe(0);
+    const trace = result.out.slice(2);
+    expect(trace.length).toBe(result.counts.wire);
+    for (const line of trace) expect(line).toMatch(header);
+    expect(trace[0]).toContain(' HKIDN:');
+  });
+
+  test('names messageReference after a dialog-start reply that refers to another dialog', async () => {
+    const otherDialog =
+      (exchange: FinTSTransport): FinTSTransport =>
+      async (url, wire) => {
+        const reply = await exchange(url, wire);
+        if (!wire.includes('HKSYN:')) return reply;
+        const changed = reply.replace(/^(HNHBK:1:3\+\d{12}\+300\+[^+']+\+\d+\+)[^:+']+:/, '$1OTHER-ID:');
+        if (changed === reply) throw new Error('fixture reference not found');
+        return changed.replace(/^(HNHBK:1:3\+)\d{12}/, (_match, head: string) => `${head}${String(changed.length).padStart(12, '0')}`);
+      };
+    const result = await diagnosed('initial', otherDialog);
+    expect(result.code).toBe(1);
+    expect(result.out.slice(0, 2)).toEqual(['failed (replyUncorrelated)', unfinishedRead]);
+    expect(result.out.slice(2)).toHaveLength(2);
+    expect(result.out[2]).toMatch(/^#1 sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=mismatch\(dialog\)$/);
+    expect(result.out.at(-1)).toBe('failed check: messageReference');
+    expect(result.out.join('\n')).not.toContain('OTHER-ID');
+    expect(result.out.join('\n')).not.toContain('INGFAKE');
+  });
+
   test('leaves the output unchanged without --diagnose', async () => {
     const result = await run('initial');
     expectPrivateOutput(result.out.join('\n'), result.err.join(''));
@@ -333,13 +362,31 @@ describe('--diagnose', () => {
     expectPrivateOutput(`${line}\n${failure}`, '');
   });
 
+  test.each([
+    ['absent', 'absent'],
+    [{ messageNumber: true, dialog: true }, 'ok'],
+    [{ messageNumber: false, dialog: true }, 'mismatch(messageNumber)'],
+    [{ messageNumber: true, dialog: false }, 'mismatch(dialog)'],
+    [{ messageNumber: false, dialog: false }, 'mismatch(messageNumber,dialog)'],
+  ] as const)('formats the reference check %p as %s', (reference, text) => {
+    const line = describeDiagnostic({
+      kind: 'exchange',
+      index: 1,
+      sent: [{ id: 'HNHBK', nr: 1 }],
+      reply: [{ id: 'HNHBK', nr: 1 }],
+      header: { messageNumber: true, dialog: true, reference },
+    });
+    expect(line).toBe(`#1 sent HNHBK:1 | reply HNHBK:1 | header messageNumber=ok dialog=ok reference=${text}`);
+    expectPrivateOutput(line, '');
+  });
+
   test('marks an undecodable reply', () => {
     const line = describeDiagnostic({
       kind: 'exchange',
       index: 1,
       sent: [{ id: 'HNHBK', nr: 1 }],
       reply: [],
-      header: { messageNumber: false, dialog: false, reference: false },
+      header: { messageNumber: false, dialog: false, reference: { messageNumber: false, dialog: false } },
     });
     expect(line).toBe('#1 sent HNHBK:1 | reply (undecodable) | header unavailable');
     expectPrivateOutput(line, '');
@@ -354,7 +401,7 @@ describe('--diagnose', () => {
       index: 2,
       sent: [{ id: 'HNHBK', nr: 1 }],
       reply: [],
-      header: { messageNumber: false, dialog: false, reference: false },
+      header: { messageNumber: false, dialog: false, reference: { messageNumber: false, dialog: false } },
       transport,
     });
     expect(line).toBe(`#2 sent HNHBK:1 | reply (${label}) | header unavailable`);

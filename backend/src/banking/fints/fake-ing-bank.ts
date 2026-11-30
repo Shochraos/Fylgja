@@ -52,6 +52,7 @@ export type IngScenario =
   | 'duplicate-report'
   | 'uncorrelated-auth'
   | 'wrong-message-ref'
+  | 'literal-message-ref'
   | 'unrequested-system-id'
   | 'wrong-system-ref'
   | 'sepa-refresh'
@@ -65,9 +66,9 @@ function reply(
   header: RequestHeader,
   segments: readonly string[],
   dialogId = header.dialogId === '0' ? 'INGFAKE-01' : header.dialogId,
-  refMsg?: string,
+  refMsg = `${dialogId}:${header.msgNr}`,
 ) {
-  const body = `+300+${dialogId}+${header.msgNr}${refMsg ? `+${refMsg}` : ''}'${segments.join("'")}'HNHBS:${segments.length + 2}:1+${header.msgNr}'`;
+  const body = `+300+${dialogId}+${header.msgNr}+${refMsg}'${segments.join("'")}'HNHBS:${segments.length + 2}:1+${header.msgNr}'`;
   const prefix = 'HNHBK:1:3+';
   return prefix + String(prefix.length + 12 + body.length).padStart(12, '0') + body;
 }
@@ -104,6 +105,7 @@ export function fakeIngBank(
     fixtureAssert(!request.findSegment('HKTAN'));
     const received = 'HIRMG:2:2+0010::Received';
     if (identity) {
+      const startReference = scenario === 'literal-message-ref' ? `0:${header.msgNr}` : undefined;
       const synchronization = request.findSegment('HKSYN');
       seen.push(synchronization ? 'HKSYN' : 'HKIDN');
       fixtureAssert(version?.productId === fakeIng.productId && identity.customerId === fakeIng.userId);
@@ -128,35 +130,44 @@ export function fakeIngBank(
       if (version.bpdVersion > 0 && version.updVersion > 0) {
         fixtureAssert(identity.systemId === systemId && !synchronization);
         if (scenario === 'init-garbage') return privateCanary;
-        return reply(header, [
-          'HIRMG:2:2+0020::Accepted+3920::One step:999',
-          ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
-          ...(sepaRefresh && version.bpdVersion === 7 ? parameters(8, true) : []),
-        ]);
+        return reply(
+          header,
+          [
+            'HIRMG:2:2+0020::Accepted+3920::One step:999',
+            ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
+            ...(sepaRefresh && version.bpdVersion === 7 ? parameters(8, true) : []),
+          ],
+          undefined,
+          startReference,
+        );
       }
       synchronizedIds.push(identity.systemId);
-      return reply(header, [
-        'HIRMG:2:2+0020::Accepted+3920::One step:999',
-        ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
-        ...parameters(7, false),
-        `HIUPA:8:4+${fakeIng.userId}+11+0`,
-        `HIUPD:9:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
-        `HIUPD:10:6+${national}+${fakeIng.iban}+${fakeIng.userId}+${scenario === 'savings' ? 10 : 1}+EUR+${privateCanary}++++${statementId}:1+HKSAL:1`,
-        `HIKIM:11:2+Private+${privateCanary}`,
-        ...(scenario === 'redirect-bpd' ? ['HIKOM:12:4+280:50010517+1+3:https?:?/?/synthetic.invalid'] : []),
-      ]);
+      return reply(
+        header,
+        [
+          'HIRMG:2:2+0020::Accepted+3920::One step:999',
+          ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
+          ...parameters(7, false),
+          `HIUPA:8:4+${fakeIng.userId}+11+0`,
+          `HIUPD:9:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
+          `HIUPD:10:6+${national}+${fakeIng.iban}+${fakeIng.userId}+${scenario === 'savings' ? 10 : 1}+EUR+${privateCanary}++++${statementId}:1+HKSAL:1`,
+          `HIKIM:11:2+Private+${privateCanary}`,
+          ...(scenario === 'redirect-bpd' ? ['HIKOM:12:4+280:50010517+1+3:https?:?/?/synthetic.invalid'] : []),
+        ],
+        undefined,
+        startReference,
+      );
     }
     const sepa = request.findSegment('HKSPA');
     if (sepa) {
       seen.push('HKSPA');
       fixtureAssert(sepaRefresh);
       const account = scenario === 'sepa-conflict' ? 'DE84500105170000000041' : fakeIng.iban;
-      return reply(
-        header,
-        [received, `HIRMS:3:2:${sepa.header.segNr}+0020::Executed`, `HISPA:4:3:${sepa.header.segNr}+J:${account}:INGDDEFFXXX:${national}`],
-        undefined,
-        `${header.dialogId}:${header.msgNr}`,
-      );
+      return reply(header, [
+        received,
+        `HIRMS:3:2:${sepa.header.segNr}+0020::Executed`,
+        `HISPA:4:3:${sepa.header.segNr}+J:${account}:INGDDEFFXXX:${national}`,
+      ]);
     }
     if (request.findSegment('HKEND')) {
       seen.push('HKEND');

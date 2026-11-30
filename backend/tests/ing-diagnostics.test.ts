@@ -37,6 +37,7 @@ const scenarioNames = {
   'duplicate-report': true,
   'uncorrelated-auth': true,
   'wrong-message-ref': true,
+  'literal-message-ref': true,
   'unrequested-system-id': true,
   'wrong-system-ref': true,
   'sepa-refresh': true,
@@ -86,7 +87,7 @@ test('traces every exchange of a complete read with matching headers', async () 
   expect(exchanges.map((event) => event.index)).toEqual(exchanges.map((_event, index) => index + 1));
   expect(exchanges[0]?.sent.map((segment) => segment.id)).toEqual(expect.arrayContaining(['HKIDN', 'HKVVB', 'HKSYN']));
   for (const event of exchanges) {
-    expect(event.header).toEqual({ messageNumber: true, dialog: true, reference: 'absent' });
+    expect(event.header).toEqual({ messageNumber: true, dialog: true, reference: { messageNumber: true, dialog: true } });
   }
   const general = exchanges.flatMap((event) => event.reply.filter((segment) => segment.id === 'HIRMG'));
   expect(general.some((segment) => segment.codes?.includes(20) || segment.codes?.includes(10))).toBe(true);
@@ -129,7 +130,7 @@ test('marks the mismatched reference message in the exchange before the failure'
   const previous = events.at(-2);
   expect(previous?.kind).toBe('exchange');
   if (previous?.kind !== 'exchange') return;
-  expect(previous.header).toEqual({ messageNumber: true, dialog: true, reference: false });
+  expect(previous.header).toEqual({ messageNumber: true, dialog: true, reference: { messageNumber: false, dialog: true } });
 });
 
 test('emits no failure event for a failure without a correlation detail', async () => {
@@ -245,7 +246,7 @@ test.each([
   expect(last?.index).toBe(call);
   expect(last?.transport).toBe(transport);
   expect(last?.reply).toEqual([]);
-  expect(last?.header).toEqual({ messageNumber: false, dialog: false, reference: false });
+  expect(last?.header).toEqual({ messageNumber: false, dialog: false, reference: { messageNumber: false, dialog: false } });
   expect(last?.sent.length).toBeGreaterThan(0);
   expect(JSON.stringify(events)).not.toContain(privateCanary);
   expect(events.every(everyObjectFrozen)).toBe(true);
@@ -324,7 +325,7 @@ test('traces a decoded reply that fails the envelope check without changing the 
   expect(events).toHaveLength(1);
   const [event] = exchangeEvents(events);
   expect(event?.index).toBe(1);
-  expect(event?.header).toEqual({ messageNumber: true, dialog: true, reference: 'absent' });
+  expect(event?.header).toEqual({ messageNumber: true, dialog: true, reference: { messageNumber: true, dialog: true } });
   expect(event?.reply.map((segment) => segment.id)).toEqual(expect.arrayContaining(['HNHBK', 'HIRMG', 'HISYN', 'HNHBS']));
 });
 
@@ -337,7 +338,7 @@ test('traces an undecodable reply as an empty reply with failed header checks', 
   expect(last.index).toBe(exchangeEvents(events).length);
   expect(last.sent.map((segment) => segment.id)).toContain('HKIDN');
   expect(last.reply).toEqual([]);
-  expect(last.header).toEqual({ messageNumber: false, dialog: false, reference: false });
+  expect(last.header).toEqual({ messageNumber: false, dialog: false, reference: { messageNumber: false, dialog: false } });
 });
 
 test('projects only bounded integers from decoded segment numbers and answer codes', () => {
@@ -476,13 +477,29 @@ const alterReply =
     };
   };
 
-const headerFields = /^(HNHBK:1:3\+\d{12}\+300\+)([^+']+)\+(\d+)'/;
-const withDialog = (dialogId: string) => (reply: string) =>
-  reply.replace(headerFields, (_match, head: string, _dialog: string, msgNr: string) => `${head}${dialogId}+${msgNr}'`);
+type Reference = readonly [dialogId: string, msgNr: string];
+const headerFields = /^(HNHBK:1:3\+\d{12}\+300\+)([^+']+)\+(\d+)(?:\+([^:+']+):(\d+))?'/;
+const headerText = (dialogId: string, msgNr: string, reference: Reference | undefined) =>
+  `${dialogId}+${msgNr}${reference ? `+${reference[0]}:${reference[1]}` : ''}`;
+const editHeader = (edit: (dialogId: string, msgNr: string, reference: Reference | undefined) => string) => (reply: string) =>
+  reply.replace(
+    headerFields,
+    (_match, head: string, dialogId: string, msgNr: string, refDialog: string | undefined, refNr: string | undefined) =>
+      `${head}${edit(dialogId, msgNr, refDialog === undefined || refNr === undefined ? undefined : [refDialog, refNr])}'`,
+  );
+const withDialog = (dialogId: string) =>
+  editHeader((_dialog, msgNr, reference) => headerText(dialogId, msgNr, reference && [dialogId, reference[1]]));
 const withMessageNumber = (msgNr: number) => (reply: string) =>
-  reply
-    .replace(headerFields, (_match, head: string, dialogId: string) => `${head}${dialogId}+${msgNr}'`)
-    .replace(/(HNHBS:\d+:1\+)\d+'$/, (_match, head: string) => `${head}${msgNr}'`);
+  editHeader((dialogId, _msgNr, reference) => headerText(dialogId, String(msgNr), reference))(reply).replace(
+    /(HNHBS:\d+:1\+)\d+'$/,
+    (_match, head: string) => `${head}${msgNr}'`,
+  );
+const withReference = (edit: (reference: Reference) => Reference | undefined) =>
+  editHeader((dialogId, msgNr, reference) => {
+    if (!reference) throw new Error('fixture reference not found');
+    return headerText(dialogId, msgNr, edit(reference));
+  });
+const referenceDialog = (dialogId: string) => withReference(([_dialogId, msgNr]) => [dialogId, msgNr]);
 const beforeTrailer = (segment: string) => (reply: string) =>
   reply.replace(/'(HNHBS:\d+:1\+\d+')$/, (_match, trailer: string) => `'${segment}'${trailer}`);
 const extraMark = (reply: string) => reply.replace("HIRMG:2:2+0010::Received'", "HIRMG:2:2+0010::Received+3040::More:PAGE?+3'");
@@ -513,4 +530,78 @@ test.each([
   expect(events.at(-1)).toEqual({ kind: 'failure', reason: 'replyUncorrelated', detail });
   expect(events.filter((event) => event.kind === 'failure')).toHaveLength(1);
   expect(exchangeEvents(events).map((event) => event.index)).toEqual(Array.from({ length: call }, (_item, index) => index + 1));
+});
+
+test.each([
+  ['initial', 'mt940'],
+  ['initial', 'camt'],
+  ['literal-message-ref', 'mt940'],
+  ['literal-message-ref', 'camt'],
+] as const)('accepts the dialog-start reference message of %s (%s)', async (scenario, format) => {
+  const { result, events } = await trace(scenario, format);
+  expect(result.kind).toBe('complete');
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.length).toBeGreaterThan(0);
+  for (const event of exchanges) {
+    expect(event.header).toEqual({ messageNumber: true, dialog: true, reference: { messageNumber: true, dialog: true } });
+  }
+  expect(events.some((event) => event.kind === 'failure')).toBe(false);
+});
+
+test.each([
+  [
+    'a dialog-start reply referring to another dialog',
+    1,
+    referenceDialog('OTHER-ID'),
+    setupFailure,
+    { messageNumber: true, dialog: false },
+  ],
+  [
+    'a statement dialog-start reply referring to another dialog',
+    3,
+    referenceDialog('OTHER-ID'),
+    statementFailure,
+    { messageNumber: true, dialog: false },
+  ],
+  ['a later reply referring to dialog 0', 2, referenceDialog('0'), setupFailure, { messageNumber: true, dialog: false }],
+  ['a later statement reply referring to dialog 0', 4, referenceDialog('0'), statementFailure, { messageNumber: true, dialog: false }],
+  [
+    'a dialog-start reply referring to another message number',
+    1,
+    withReference(([dialogId]) => [dialogId, '2']),
+    setupFailure,
+    { messageNumber: false, dialog: true },
+  ],
+  [
+    'a dialog-start reply referring to another message in another dialog',
+    1,
+    withReference(() => ['OTHER-ID', '2']),
+    setupFailure,
+    { messageNumber: false, dialog: false },
+  ],
+] as const)('rejects %s as messageReference', async (_name, call, edit, expected, reference) => {
+  const plain = await run('initial', 'mt940', undefined, alterReply(call, edit));
+  const { result, events } = await trace('initial', 'mt940', alterReply(call, edit));
+  expect(plain.result).toEqual(expected);
+  expect(json(result)).toBe(json(plain.result));
+  expect(events.at(-1)).toEqual({ kind: 'failure', reason: 'replyUncorrelated', detail: 'messageReference' });
+  expect(events.filter((event) => event.kind === 'failure')).toHaveLength(1);
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.map((event) => event.index)).toEqual(Array.from({ length: call }, (_item, index) => index + 1));
+  expect(exchanges.at(-1)?.header).toEqual({ messageNumber: true, dialog: true, reference });
+  const text = JSON.stringify(events);
+  for (const secret of ['OTHER-ID', 'INGFAKE', 'FAKE-ING-SYSTEM', fakeIng.userId, fakeIng.iban, privateCanary]) {
+    expect(text).not.toContain(secret);
+  }
+});
+
+test.each([1, 3, 4])('accepts a reply without a reference message at exchange %p', async (call) => {
+  const edit = withReference(() => undefined);
+  const { result, events } = await trace('initial', 'mt940', alterReply(call, edit));
+  expect(result.kind).toBe('complete');
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.map((event) => event.header.reference)).toEqual(
+    exchanges.map((event) => (event.index === call ? 'absent' : { messageNumber: true, dialog: true })),
+  );
+  expect(events.some((event) => event.kind === 'failure')).toBe(false);
 });

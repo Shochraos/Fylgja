@@ -37,10 +37,15 @@ export interface SegmentSummary {
   readonly codes?: readonly number[];
 }
 
+export interface ReferenceSummary {
+  readonly messageNumber: boolean;
+  readonly dialog: boolean;
+}
+
 export interface HeaderSummary {
   readonly messageNumber: boolean;
   readonly dialog: boolean;
-  readonly reference: boolean | 'absent';
+  readonly reference: 'absent' | ReferenceSummary;
 }
 
 export type DiagnosticEvent =
@@ -324,15 +329,29 @@ export function summarizeMessage(message: Message, wire?: string): readonly Segm
   return Object.freeze(segments.map(summarizeSegment));
 }
 
+const unmatchedReference: ReferenceSummary = Object.freeze({ messageNumber: false, dialog: false });
+
+function referencesDialog(reference: unknown, sent: string, received: unknown): boolean {
+  return reference === sent || (sent === '0' && reference === received);
+}
+
+function summarizeReference(refMsg: unknown, sent: { msgNr: number; dialogId: string }, dialogId: unknown): ReferenceSummary {
+  if (!isRecord(refMsg)) return unmatchedReference;
+  return Object.freeze({
+    messageNumber: refMsg.msgNr === sent.msgNr,
+    dialog: referencesDialog(refMsg.dialogId, sent.dialogId, dialogId),
+  });
+}
+
 function summarizeHeader(reply: Message | undefined, sent: { msgNr: number; dialogId: string }): HeaderSummary {
   const first = reply?.segments[0];
   const header: unknown = first?.header.segId === 'HNHBK' ? first : undefined;
-  if (!isRecord(header)) return Object.freeze({ messageNumber: false, dialog: false, reference: false });
+  if (!isRecord(header)) return Object.freeze({ messageNumber: false, dialog: false, reference: unmatchedReference });
   const { msgNr, dialogId, refMsg } = header;
   return Object.freeze({
     messageNumber: msgNr === sent.msgNr,
     dialog: sent.dialogId === '0' || dialogId === sent.dialogId,
-    reference: refMsg === undefined ? 'absent' : isRecord(refMsg) && refMsg.msgNr === sent.msgNr && refMsg.dialogId === sent.dialogId,
+    reference: refMsg === undefined ? 'absent' : summarizeReference(refMsg, sent, dialogId),
   });
 }
 
@@ -466,7 +485,7 @@ export function createIngReader(
         requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated', 'dialogId');
         const reference = received.refMsg;
         requireValid(
-          !reference || (reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId),
+          !reference || (reference.msgNr === sent.msgNr && referencesDialog(reference.dialogId, sent.dialogId, received.dialogId)),
           'replyUncorrelated',
           'messageReference',
         );
