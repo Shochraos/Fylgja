@@ -3,15 +3,16 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
 import { LocalStateStore } from '../src/banking/state-store';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
+import { expectNoCanaries } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
 
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
-const sensitive = [fakeIng.pin, fakeIng.userId, fakeIng.iban, fakeIng.productId, privateCanary, '-1234'];
+const unfinishedRead = 'The read did not finish. Note the reason above.';
 const readArgs = (dir: string) => ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`, `--dir=${dir}`];
 
 let scratch: string;
@@ -52,8 +53,7 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
     clock: fakeNow,
   };
   const code = await runLiveCheck(io);
-  const everything = [...out, ...err].join('\n');
-  for (const secret of sensitive) expect(everything.includes(secret)).toBe(false);
+  expectNoCanaries(out.join('\n'), err.join(''));
   return { code, out, err, counts, terminal };
 }
 
@@ -151,61 +151,35 @@ describe('read', () => {
   test('reports an interrupted read as incomplete', async () => {
     const result = await run('interrupted');
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['incomplete (transportFailed)', 'Nothing was saved. Note the reason above.']);
+    expect(result.out).toEqual(['incomplete (transportFailed)', unfinishedRead]);
     expect(await exists(join(dir, 'bookings.json'))).toBe(false);
   });
 
   test('reports a failed login without a login in the output', async () => {
     const result = await run('initial', { terminal: new FakeTerminal([' \r', ' \r']) });
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['failed (invalidProfile)', 'Nothing was saved. Note the reason above.']);
+    expect(result.out).toEqual(['failed (invalidProfile)', unfinishedRead]);
     expect(result.counts.wire).toBe(0);
   });
 
   test('reports another run holding the directory', async () => {
     const store = new LocalStateStore(join(dir, 'state'));
-    let release: () => void = () => {};
-    let entered: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const inside = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const holder = store.withAccount(fakeIng.accountKey, async () => {
-      entered();
-      await gate;
-    });
-    await inside;
-    const result = await run('initial');
-    release();
-    await holder;
-    expect(result.code).toBe(1);
-    expect(result.out).toEqual(['busy', 'Another live check is using this data directory.']);
-    expect(result.counts.wire).toBe(0);
+    const held = await store.withAccount(fakeIng.accountKey, () => run('initial'));
+    if ('kind' in held) throw new Error('lock not acquired');
+    expect(held.code).toBe(1);
+    expect(held.out).toEqual(['busy', 'Another live check is using this data directory.']);
+    expect(held.counts.wire).toBe(0);
   });
 
   describe('with an interrupted previous run', () => {
     beforeEach(async () => {
       const state = join(dir, 'state');
-      const store = new LocalStateStore(state);
       const marker = join(scratch, 'marker.json');
-      let release: () => void = () => {};
-      let entered: () => void = () => {};
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const inside = new Promise<void>((resolve) => {
-        entered = resolve;
-      });
-      const holder = store.withAccount(fakeIng.accountKey, async () => {
+      const copied = await new LocalStateStore(state).withAccount(fakeIng.accountKey, async () => {
         await copyFile(join(state, 'interrupted-run.json'), marker);
-        entered();
-        await gate;
+        return 'copied';
       });
-      await inside;
-      release();
-      await holder;
+      expect(copied).toBe('copied');
       await copyFile(marker, join(state, 'interrupted-run.json'));
       await chmod(join(state, 'interrupted-run.json'), 0o600);
     });
@@ -236,6 +210,27 @@ describe('maintenance', () => {
     expect(result.out).toEqual(['Nothing to recover.']);
     expect(result.err).toEqual([]);
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
+  });
+
+  describe('with an unsafe state directory', () => {
+    beforeEach(async () => {
+      await mkdir(join(dir, 'state'), { mode: 0o755 });
+      await chmod(join(dir, 'state'), 0o755);
+    });
+
+    test('reset-auth reports that authentication was not reset', async () => {
+      const result = await run('initial', { args: ['reset-auth', `--dir=${dir}`] });
+      expect(result.code).toBe(1);
+      expect(result.out).toEqual(['failed (statePathUnsafe)', 'Authentication was not reset. Note the reason above.']);
+      expect(result.counts).toEqual({ factory: 0, wire: 0 });
+    });
+
+    test('recover reports that recovery did not finish', async () => {
+      const result = await run('initial', { args: ['recover', `--dir=${dir}`] });
+      expect(result.code).toBe(1);
+      expect(result.out).toEqual(['failed (statePathUnsafe)', 'Recovery did not finish. Note the reason above.']);
+      expect(result.counts).toEqual({ factory: 0, wire: 0 });
+    });
   });
 
   test('reset-auth and recover refuse a directory inside the repository', async () => {
@@ -276,8 +271,8 @@ describe('refusals', () => {
     await refused({ stdoutIsTty: false }, notInteractive);
   });
 
-  test('CI is set', async () => {
-    await refused({ env: { CI: 'true' } }, notInteractive);
+  test.each(['true', '', '0', 'false'])('CI is set to %p', async (value) => {
+    await refused({ env: { CI: value } }, notInteractive);
   });
 
   test('directory inside the repository', async () => {

@@ -33,19 +33,20 @@ const hints: Readonly<Record<string, string>> = {
   deliveryFailed: 'Saving bookings failed. The checkpoint did not move. Retry the same period.',
   busy: 'Another live check is using this data directory.',
   recoveryRequired: 'A previous run was interrupted. Run: bun run live-check recover',
-  incomplete: 'Nothing was saved. Note the reason above.',
-  failed: 'Nothing was saved. Note the reason above.',
-  ambiguous: 'Nothing was saved. Note the reason above.',
 };
+const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
+const unfinishedRead = 'The read did not finish. Note the reason above.';
+const notReset = 'Authentication was not reset. Note the reason above.';
+const notRecovered = 'Recovery did not finish. Note the reason above.';
 
 function refuse(io: LiveCheckIo, message: string): number {
   io.err(`${message}\n`);
   return 2;
 }
 
-function report(io: LiveCheckIo, result: Reported): number {
+function report(io: LiveCheckIo, result: Reported, unfinishedHint: string): number {
   io.out(result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`);
-  const hint = hints[result.kind];
+  const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
   if (hint !== undefined) io.out(hint);
   return 1;
 }
@@ -59,7 +60,7 @@ async function ask(io: LiveCheckIo, label: string): Promise<string | undefined> 
 }
 
 async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind: 'read' }>, config: LiveConfig): Promise<number> {
-  if (!(io.terminal.isTTY && io.stdoutIsTty && !io.env.CI)) return refuse(io, notInteractive);
+  if (!(io.terminal.isTTY && io.stdoutIsTty && io.env.CI === undefined)) return refuse(io, notInteractive);
   const userId = await ask(io, 'ING username: ');
   const pin = userId === undefined ? undefined : await ask(io, 'ING PIN: ');
   if (userId === undefined || pin === undefined) return refuse(io, cancelled);
@@ -69,7 +70,7 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
     createIngReader({ ...config, userId, pin }, io.exchange(), io.clock),
     createBookingsFile(join(command.dir, bookingsName), config.accountKey),
   );
-  if (result.kind !== 'complete') return report(io, result);
+  if (result.kind !== 'complete') return report(io, result, unfinishedRead);
   io.out(`complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
   io.out(`Saved to ${join(command.dir, bookingsName)}.`);
   return 0;
@@ -79,14 +80,14 @@ async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: '
   const store = new LocalStateStore(join(command.dir, 'state'));
   if (command.kind === 'reset-auth') {
     const result = await store.resetAuth(config.accountKey);
-    if (result.kind !== 'reset') return report(io, result);
+    if (result.kind !== 'reset') return report(io, result, notReset);
     io.out('Authentication reset. The next read logs in again.');
     return 0;
   }
   const result = await store.recoverInterruptedRun(config.accountKey, { acknowledgeUnknownOutcome: true });
   if (result.kind === 'recovered') io.out('Recovered. Authentication is halted; run reset-auth before the next read.');
   else if (result.kind === 'notNeeded') io.out('Nothing to recover.');
-  else return report(io, result);
+  else return report(io, result, notRecovered);
   return 0;
 }
 

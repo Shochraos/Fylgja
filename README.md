@@ -43,29 +43,31 @@ The reader requests closed booking dates within the period the bank advertises. 
 
 ### Live check on your own machine
 
-`bun run live-check` reads one closed period from your own ING account and saves the bookings to a private file. Run it by hand in a terminal on your own machine. It asks for your ING username and PIN at hidden prompts, and refuses to run from pipes, files or CI. CI never runs it.
+`bun run live-check` reads one closed period from your own ING account and saves the bookings to a private file. Run it by hand in a terminal on your own machine. It asks for your ING username and PIN at hidden prompts, and refuses to run from pipes, files or CI, or whenever the `CI` variable is set. CI never runs it.
 
-Create a data directory outside this checkout, readable only by you, with a `config.json` that holds only these three keys. The values below are placeholders:
+Pick one data directory outside this checkout and pass the same `--dir` to `read`, `reset-auth` and `recover`. Without `--dir`, all three use `$XDG_STATE_HOME/finance-tracker/ing-live`, or `~/.local/state/finance-tracker/ing-live` if `XDG_STATE_HOME` is not an absolute path. The examples below set `DIR` once. Create the directory with a `config.json` that holds only these three keys. The values are placeholders:
 
 ```sh
-mkdir -p -m 700 ~/.local/state/finance-tracker/ing-live
-cd ~/.local/state/finance-tracker/ing-live
-(umask 077 && cat > config.json) <<'EOF'
+DIR=~/.local/state/finance-tracker/ing-live
+mkdir -p -m 700 "$DIR"
+(umask 077 && cat > "$DIR/config.json") <<'EOF'
 { "accountKey": "my-giro", "iban": "DE00000000000000000000", "productId": "YOUR-PRODUCT-ID" }
 EOF
 ```
 
-`accountKey` is a stable local name, `iban` is your Girokonto IBAN and `productId` is the application's registered FinTS product ID. Use `--dir=PATH` to pick another directory.
+`accountKey` is a stable local name, `iban` is your Girokonto IBAN and `productId` is the application's registered FinTS product ID.
 
-From `backend/`, start with a short closed period within the last 90 days:
+From `backend/`, run the first-run safety step. Type your username, then press Ctrl-C at the PIN prompt. The command should print `Cancelled. Nothing was sent to ING.`, and nothing you typed should appear:
 
 ```sh
-bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD
+bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD --dir="$DIR"
 ```
 
-The command prints the number of bookings and how many were new, then saves them to `bookings.json` in the data directory. It never prints your login, IBAN, amounts or booking text. Compare the saved bookings with online banking. After a new booking appears, read the same period again from a fresh process; it should add only that booking.
+Then run the same command again and enter both values for a short closed period within the last 90 days. It prints the number of bookings and how many were new, then saves them to `bookings.json` in the data directory. It never prints your login, IBAN, amounts or booking text. Compare the saved bookings with online banking.
 
-If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `bun run live-check reset-auth`. If a run was interrupted, run `bun run live-check recover`, then `reset-auth` before the next read. Neither command contacts ING.
+To check an overlapping read, wait for a new booking and for its booking day to close. Then read a window that overlaps the previous one and ends on or after that day. It should report 1 new. Run the same window again. It should report 0 new.
+
+If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `bun run live-check reset-auth --dir="$DIR"`. If a run was interrupted, run `bun run live-check recover --dir="$DIR"`, then `reset-auth` with the same `--dir` before the next read. Neither command contacts ING.
 
 ### Interrupted runs and upgrades
 

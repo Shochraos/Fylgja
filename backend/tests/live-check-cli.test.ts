@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { accountDay, daysBefore } from '../src/banking/fints/checks';
 import { fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { setupMessages } from '../src/live-check/settings';
+import { expectNoCanaries } from './fixtures/canaries';
 
 const command = fileURLToPath(new URL('../scripts/live-check.ts', import.meta.url));
 
@@ -23,6 +24,7 @@ test('refuses unsupported arguments', () => {
   expect(exitCode).toBe(2);
   expect(stdout.toString()).toBe('');
   expect(stderr.toString()).toBe(`${setupMessages.usage}\n`);
+  expectNoCanaries(stdout.toString(), stderr.toString());
 });
 
 test('refuses to prompt without a terminal', async () => {
@@ -44,6 +46,7 @@ test('refuses to prompt without a terminal', async () => {
     expect(exitCode).toBe(2);
     expect(stdout.toString()).toBe('');
     expect(stderr.toString()).toBe('live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.\n');
+    expectNoCanaries(stdout.toString(), stderr.toString());
   } finally {
     await rm(home, { recursive: true, force: true });
   }
