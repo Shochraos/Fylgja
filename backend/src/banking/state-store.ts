@@ -199,6 +199,12 @@ async function syncParent(path: string): Promise<void> {
   }
 }
 
+export function isTrustedAncestor(info: Stats, owner: number): boolean {
+  const trustedOwner = info.uid === owner || info.uid === 0;
+  const safePermissions = (info.mode & 0o022) === 0 || (info.mode & 0o1000) !== 0;
+  return info.isDirectory() && trustedOwner && safePermissions;
+}
+
 async function prepareDirectory(path: string): Promise<FileHandle> {
   const owner = process.geteuid?.();
   requireValid(owner !== undefined, 'platformUnsupported');
@@ -218,9 +224,7 @@ async function prepareDirectory(path: string): Promise<FileHandle> {
       info = await lstat(ancestor);
       await stateWrite(() => syncParent(ancestor));
     }
-    const trustedOwner = info.uid === owner || info.uid === 0;
-    const safePermissions = (info.mode & 0o022) === 0 || (info.mode & 0o1000) !== 0;
-    requireValid(info.isDirectory() && trustedOwner && safePermissions, 'statePathUnsafe');
+    requireValid(isTrustedAncestor(info, owner), 'statePathUnsafe');
   }
 
   const directory = await openDirectory(path);

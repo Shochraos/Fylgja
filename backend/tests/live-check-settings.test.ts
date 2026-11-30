@@ -228,6 +228,82 @@ describe('loadConfig', () => {
     expect(await loadConfig(dir)).toBe('configUnsafe');
   });
 
+  test('returns configUnsafe for a FIFO named config.json without hanging', async () => {
+    const dir = await fresh();
+    const path = join(dir, 'config.json');
+    expect(Bun.spawnSync(['mkfifo', path]).exitCode).toBe(0);
+    await chmod(path, 0o600);
+    expect(await loadConfig(dir)).toBe('configUnsafe');
+  }, 5000);
+
+  test('returns configInvalid for malformed UTF-8 inside a value', async () => {
+    const dir = await fresh();
+    const path = join(dir, 'config.json');
+    const head = Buffer.from('{"accountKey":"a');
+    const tail = Buffer.from(`b","iban":"${validConfig.iban}","productId":"${validConfig.productId}"}`);
+    await writeFile(path, Buffer.concat([head, Buffer.from([0xff]), tail]));
+    await chmod(path, 0o600);
+    expect(await loadConfig(dir)).toBe('configInvalid');
+  });
+
+  describe('ancestors of the data directory', () => {
+    async function nested(ancestorMode: number): Promise<{ ancestor: string; data: string }> {
+      const base = await fresh();
+      const ancestor = join(base, 'ancestor');
+      const data = join(ancestor, 'data');
+      await mkdir(data, { recursive: true, mode: 0o700 });
+      await chmod(data, 0o700);
+      const path = join(data, 'config.json');
+      await writeFile(path, JSON.stringify(validConfig));
+      await chmod(path, 0o600);
+      await chmod(ancestor, ancestorMode);
+      return { ancestor, data };
+    }
+
+    test('returns configMissing for an absent ancestor', async () => {
+      const base = await fresh();
+      expect(await loadConfig(join(base, 'absent', 'data'))).toBe('configMissing');
+    });
+
+    test('accepts a private ancestor', async () => {
+      const { data } = await nested(0o700);
+      expect(await loadConfig(data)).toEqual(validConfig);
+    });
+
+    test('returns configUnsafe for a world-writable ancestor', async () => {
+      const { data } = await nested(0o777);
+      expect(await loadConfig(data)).toBe('configUnsafe');
+    });
+
+    test('returns configUnsafe for a group-writable ancestor', async () => {
+      const { data } = await nested(0o770);
+      expect(await loadConfig(data)).toBe('configUnsafe');
+    });
+
+    test('accepts a world-writable ancestor with the sticky bit', async () => {
+      const { data } = await nested(0o1777);
+      expect(await loadConfig(data)).toEqual(validConfig);
+    });
+
+    test('returns configUnsafe for a symlinked ancestor', async () => {
+      const { ancestor, data } = await nested(0o700);
+      const link = `${ancestor}-link`;
+      await symlink(ancestor, link);
+      try {
+        expect(await loadConfig(join(link, 'data'))).toBe('configUnsafe');
+        expect(await loadConfig(data)).toEqual(validConfig);
+      } finally {
+        await rm(link, { force: true });
+      }
+    });
+
+    test('returns configUnsafe when an ancestor is a file', async () => {
+      const base = await fresh();
+      await writeFile(join(base, 'file'), '');
+      expect(await loadConfig(join(base, 'file', 'data'))).toBe('configUnsafe');
+    });
+  });
+
   test.each([
     ['invalid JSON', '{'],
     ['a non-object', '[]'],

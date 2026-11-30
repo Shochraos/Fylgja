@@ -1,8 +1,8 @@
 import { constants, realpathSync } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { type FileHandle, lstat, open } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { accountDay, daysBefore, isIngDate, isRecord } from '../banking/fints/checks';
-import { isAccountKey } from '../banking/state-store';
+import { isAccountKey, isTrustedAncestor } from '../banking/state-store';
 
 export type LiveCommand =
   | { readonly kind: 'read'; readonly dir: string; readonly from: string; readonly to: string }
@@ -121,33 +121,68 @@ function parseConfig(text: string): LiveConfig | 'configInvalid' {
   return { accountKey, iban, productId };
 }
 
-export async function loadConfig(dir: string): Promise<LiveConfig | SetupProblem> {
-  const owner = process.geteuid?.();
-  if (owner === undefined) return 'configUnsafe';
+async function readBounded(handle: FileHandle): Promise<Buffer | undefined> {
+  const buffer = Buffer.alloc(configLimit + 1);
+  let length = 0;
+  while (length <= configLimit) {
+    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+    if (bytesRead === 0) return buffer.subarray(0, length);
+    length += bytesRead;
+  }
+  return undefined;
+}
+
+async function inspectConfig(handle: FileHandle, owner: number): Promise<LiveConfig | SetupProblem> {
+  const file = await handle.stat();
+  if (!file.isFile() || file.uid !== owner || (file.mode & 0o077) !== 0) return 'configUnsafe';
+  if (file.size > configLimit) return 'configInvalid';
+  const bytes = await readBounded(handle);
+  if (bytes === undefined) return 'configInvalid';
+  try {
+    return parseConfig(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return 'configInvalid';
+  }
+}
+
+async function checkPath(dir: string, owner: number): Promise<SetupProblem | undefined> {
+  const ancestors: string[] = [];
+  for (let current = dirname(dir); current !== dirname(current); current = dirname(current)) ancestors.unshift(current);
+  ancestors.unshift(parse(dir).root);
+  for (const ancestor of ancestors) {
+    try {
+      if (!isTrustedAncestor(await lstat(ancestor), owner)) return 'configUnsafe';
+    } catch (error) {
+      return errorCode(error) === 'ENOENT' ? 'configMissing' : 'configUnsafe';
+    }
+  }
   try {
     const directory = await lstat(dir);
     if (!directory.isDirectory() || directory.uid !== owner || (directory.mode & 0o077) !== 0) return 'configUnsafe';
   } catch (error) {
     return errorCode(error) === 'ENOENT' ? 'configMissing' : 'configUnsafe';
   }
-  let handle: Awaited<ReturnType<typeof open>>;
+  return undefined;
+}
+
+export async function loadConfig(dir: string): Promise<LiveConfig | SetupProblem> {
+  const owner = process.geteuid?.();
+  if (owner === undefined) return 'configUnsafe';
+  const path = resolve(dir);
+  const problem = await checkPath(path, owner);
+  if (problem !== undefined) return problem;
+  let handle: FileHandle;
   try {
-    handle = await open(join(dir, configName), constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await open(join(path, configName), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    const code = errorCode(error);
-    return code === 'ENOENT' ? 'configMissing' : 'configUnsafe';
+    return errorCode(error) === 'ENOENT' ? 'configMissing' : 'configUnsafe';
   }
+  let result: LiveConfig | SetupProblem;
   try {
-    const file = await handle.stat();
-    if (!file.isFile() || file.uid !== owner || (file.mode & 0o077) !== 0) return 'configUnsafe';
-    if (file.size > configLimit) return 'configInvalid';
-    const buffer = Buffer.alloc(configLimit + 1);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    if (bytesRead > configLimit) return 'configInvalid';
-    return parseConfig(buffer.toString('utf8', 0, bytesRead));
+    result = await inspectConfig(handle, owner);
   } catch {
-    return 'configUnsafe';
-  } finally {
-    await handle.close();
+    result = 'configUnsafe';
   }
+  await handle.close().catch(() => undefined);
+  return result;
 }
