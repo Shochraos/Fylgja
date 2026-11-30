@@ -60,6 +60,15 @@ describe('readHidden', () => {
     expect(await read([Buffer.from('pä\r', 'utf8')])).toBe('pä');
   });
 
+  test('keeps a leading byte order mark', async () => {
+    expect(await read([Buffer.from('\uFEFFa', 'utf8'), '\r'])).toBe('\uFEFFa');
+  });
+
+  test('backspace removes a whole code point', async () => {
+    expect(await read(['a😀\x7f\r'])).toBe('a');
+    expect(await read(['a😀\b\r'])).toBe('a');
+  });
+
   test('cancels on Ctrl-C and Ctrl-D', async () => {
     for (const chunk of ['ab\x03', '\x04']) {
       const terminal = new FakeTerminal([chunk]);
@@ -108,6 +117,18 @@ describe('readHidden', () => {
     expect(terminal.paused).toBe(true);
     expect(terminal.listenerCount).toBe(0);
     expect(writes.at(-1)).toBe('\n');
+  });
+
+  test('the fake terminal delivers only while resumed', async () => {
+    const terminal = new FakeTerminal(['a']);
+    const received: string[] = [];
+    terminal.on('data', (chunk) => void received.push(chunk.toString()));
+    expect(terminal.paused).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(received).toEqual([]);
+    terminal.resume();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(received).toEqual(['a']);
   });
 
   test('accepts the process terminal type', () => {

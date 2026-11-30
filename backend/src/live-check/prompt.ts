@@ -13,7 +13,7 @@ type Mode = 'text' | 'escape' | 'csi' | 'ss3';
 export function readHidden(terminal: HiddenTerminal, write: (text: string) => void, label: string): Promise<string | undefined> {
   if (!terminal.isTTY) return Promise.resolve(undefined);
   return new Promise((resolve, reject) => {
-    const decoder = new TextDecoder('utf-8');
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
     let value = '';
     let mode: Mode = 'text';
     let settled = false;
@@ -53,7 +53,7 @@ export function readHidden(terminal: HiddenTerminal, write: (text: string) => vo
       if (character === '\x1b') mode = 'escape';
       else if (character === '\r' || character === '\n') return { kind: 'value', value };
       else if (character === '\x03' || character === '\x04') return { kind: 'value', value: undefined };
-      else if (character === '\x7f' || character === '\b') value = value.slice(0, -1);
+      else if (character === '\x7f' || character === '\b') value = Array.from(value).slice(0, -1).join('');
       else if (character >= '\x20') value += character;
       return undefined;
     };

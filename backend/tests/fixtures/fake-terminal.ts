@@ -5,7 +5,7 @@ type DataListener = (chunk: Buffer | string) => void;
 export class FakeTerminal implements HiddenTerminal {
   readonly rawModes: boolean[] = [];
   readonly events: string[] = [];
-  paused = false;
+  paused = true;
   private readonly queue: (Buffer | string)[];
   private readonly listeners = new Set<DataListener>();
   private pumping = false;
@@ -40,6 +40,7 @@ export class FakeTerminal implements HiddenTerminal {
   resume(): void {
     this.paused = false;
     this.events.push('resume');
+    this.schedule();
   }
 
   pause(): void {
@@ -53,7 +54,7 @@ export class FakeTerminal implements HiddenTerminal {
     setTimeout(() => {
       this.pumping = false;
       const chunk = this.queue[0];
-      if (chunk === undefined || this.listeners.size === 0) return;
+      if (chunk === undefined || this.paused || this.listeners.size === 0) return;
       this.queue.shift();
       for (const listener of [...this.listeners]) listener(chunk);
       this.schedule();
