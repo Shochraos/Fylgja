@@ -4,12 +4,14 @@ import {
   accountDay,
   daysBefore,
   euroMinor,
+  failureDetail,
   failureReason,
   isAuthCode,
   isChallengeCode,
   isIngDate,
   isRecord,
   isUnknownArray,
+  type MismatchDetail,
   requireValid,
   ValidationError,
 } from './checks';
@@ -25,6 +27,27 @@ export interface IngProfile {
   readonly userId: string;
   readonly pin: string;
 }
+
+export type { MismatchDetail };
+
+export interface SegmentSummary {
+  readonly id: string;
+  readonly nr: number;
+  readonly ref?: number;
+  readonly codes?: readonly number[];
+}
+
+export type DiagnosticEvent =
+  | {
+      readonly kind: 'exchange';
+      readonly index: number;
+      readonly sent: readonly SegmentSummary[];
+      readonly reply: readonly SegmentSummary[];
+      readonly header: { readonly messageNumber: boolean; readonly dialog: boolean; readonly reference: boolean | 'absent' };
+    }
+  | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail };
+
+export type Diagnostics = (event: DiagnosticEvent) => void;
 
 type SelectedAccount = Readonly<{ iban: string; accountNumber: string; subAccountId: string | undefined }>;
 
@@ -203,8 +226,12 @@ function segmentFields(segment: unknown, reason: FailureReason): Record<string, 
 }
 
 function checkOrderReply(reply: Segment, order: Segment | undefined, expectedOrder: string) {
-  requireValid(order?.header.segId === expectedOrder, 'replyUncorrelated');
-  requireValid(reply.header.refSegNr === order.header.segNr && reply.header.version === order.header.version, 'replyUncorrelated');
+  requireValid(order?.header.segId === expectedOrder, 'replyUncorrelated', 'orderReplyMissing');
+  requireValid(
+    reply.header.refSegNr === order.header.segNr && reply.header.version === order.header.version,
+    'replyUncorrelated',
+    'orderReplyReference',
+  );
 }
 
 function verifyDiscovery(
@@ -242,13 +269,41 @@ function feedbackAnswers(segment: unknown) {
   return { answers, malformed: answers.length !== segment.answers.length };
 }
 
+function summarize(message: Message): SegmentSummary[] {
+  return message.segments.map((segment) => {
+    const { header } = segment;
+    const fields: unknown = segment;
+    const wireId: unknown = isRecord(fields) && fields.originalId !== undefined ? fields.originalId : header.segId;
+    const id = typeof wireId === 'string' && /^[A-Z]{5}$/.test(wireId) ? wireId : '?';
+    const ref = header.refSegNr;
+    return {
+      id,
+      nr: header.segNr,
+      ...(ref !== undefined && Number.isInteger(ref) ? { ref } : {}),
+      ...(id === 'HIRMG' || id === 'HIRMS' ? { codes: feedbackAnswers(segment).answers.map((answer) => answer.code) } : {}),
+    };
+  });
+}
+
+function report(diagnostics: Diagnostics | undefined, event: () => DiagnosticEvent) {
+  if (!diagnostics) return;
+  try {
+    diagnostics(event());
+  } catch {}
+}
+
 function checkSdkSuccess(value: unknown, reason: FailureReason): asserts value is Record<string, unknown> {
   requireValid(isRecord(value), reason);
   requireValid(value.requiresTan !== true, 'approvalRequired');
   requireValid(value.success === true && value.requiresTan === false, reason);
 }
 
-export function createIngReader(inputProfile: IngProfile, exchange: FinTSTransport, clock: () => Date = () => new Date()): ReadAccount {
+export function createIngReader(
+  inputProfile: IngProfile,
+  exchange: FinTSTransport,
+  clock: () => Date = () => new Date(),
+  diagnostics?: Diagnostics,
+): ReadAccount {
   let profile: IngProfile;
   try {
     const { accountKey, iban, productId, userId, pin } = inputProfile;
@@ -259,6 +314,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
   return async (inputWindow, previousSession) => {
     let phase: 'setup' | 'statement' | 'balance' = 'setup';
     let exchangeReason: FailureReason | undefined;
+    let exchangeDetail: MismatchDetail | undefined;
     try {
       validateProfile(profile);
       let window: ReadWindow;
@@ -328,10 +384,16 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         }
         const received = checkedMessage(reply, initializes ? 'loginReplyUnreadable' : 'replyMalformed');
         const response = received.message;
-        requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated');
-        requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated');
         const reference = received.refMsg;
-        requireValid(!reference || (reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId), 'replyUncorrelated');
+        const header = {
+          messageNumber: received.msgNr === sent.msgNr,
+          dialog: sent.dialogId === '0' || received.dialogId === sent.dialogId,
+          reference: reference ? reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId : ('absent' as const),
+        };
+        report(diagnostics, () => ({ kind: 'exchange', index: exchanges, sent: summarize(request), reply: summarize(response), header }));
+        requireValid(header.messageNumber, 'replyUncorrelated', 'messageNumber');
+        requireValid(header.dialog, 'replyUncorrelated', 'dialogId');
+        requireValid(header.reference !== false, 'replyUncorrelated', 'messageReference');
         const general = response.findAllSegments('HIRMG');
         const segmentFeedback = response.findAllSegments('HIRMS');
         const challenges = response.findAllSegments('HITAN');
@@ -347,25 +409,27 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         requireValid(
           feedback.every((group) => group.correlated),
           'replyUncorrelated',
+          'feedbackReference',
         );
         requireValid(general.length <= 1 && challenges.length <= 1 && feedback.every((group) => !group.malformed), 'replyMalformed');
         requireValid(
           challenges.every((challenge) => challenge.header.refSegNr === undefined || refersToRequest(challenge)),
           'replyUncorrelated',
+          'challengeReference',
         );
         const synchronizations = response.findAllSegments('HISYN');
         const synchronizationRequest = request.findSegment('HKSYN');
         const synchronization = synchronizations[0];
         if (synchronization) {
           requireValid(synchronizations.length === 1, 'replyMalformed');
-          requireValid(initializes && synchronizationRequest, 'replyUncorrelated');
+          requireValid(initializes && synchronizationRequest, 'replyUncorrelated', 'synchronizationUnrequested');
           const ref = synchronization.header.refSegNr;
-          requireValid(ref === undefined || ref === synchronizationRequest.header.segNr, 'replyUncorrelated');
+          requireValid(ref === undefined || ref === synchronizationRequest.header.segNr, 'replyUncorrelated', 'synchronizationReference');
           requireValid(validSystemId(segmentFields(synchronization, 'replyMalformed').systemId), 'invalidSession');
         }
         verifyDiscovery(response, order, config, account);
         requireValid(!answers.some((answer) => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
-        requireValid(received.dialogId !== '0', 'replyUncorrelated');
+        requireValid(received.dialogId !== '0', 'replyUncorrelated', 'dialogNotOpened');
         requireValid(!synchronizationRequest || synchronization, 'invalidSession');
         const orderFeedback = order
           ? feedback
@@ -376,7 +440,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         const acceptedAnswers =
           answers.length > 0 && answers.every((answer) => infoCodes.has(answer.code) || (statement && answer.code === 3040));
         requireValid(acceptedAnswers, 'unexpectedBankAnswer');
-        requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated');
+        requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated', 'continuationCount');
         const messageSuccess = feedback.some(
           ({ segment, answers }) => segment.header.segId === 'HIRMG' && answers.some((answer) => answer.code === 20),
         );
@@ -442,7 +506,8 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
           return await checkedExchange(url, wire);
         } catch (error) {
           exchangeReason = failureReason(error);
-          throw new ValidationError(exchangeReason);
+          exchangeDetail = failureDetail(error);
+          throw new ValidationError(exchangeReason, exchangeDetail);
         }
       };
 
@@ -495,6 +560,8 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
       return { kind: 'complete', bookings, balance, session: JSON.stringify([1, systemId, sessionBinding(profile, systemId)]) };
     } catch (error) {
       const reason = exchangeReason ?? failureReason(error);
+      const detail = exchangeReason ? exchangeDetail : failureDetail(error);
+      if (detail) report(diagnostics, () => ({ kind: 'failure', reason, detail }));
       if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };
       if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
         return { kind: 'failed', authRejected: true, reason };

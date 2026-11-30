@@ -13,14 +13,34 @@ export function isAuthCode(code: number): boolean {
   return authCodes.has(code);
 }
 
+export type MismatchDetail =
+  | 'orderReplyMissing'
+  | 'orderReplyReference'
+  | 'messageNumber'
+  | 'dialogId'
+  | 'messageReference'
+  | 'feedbackReference'
+  | 'challengeReference'
+  | 'synchronizationUnrequested'
+  | 'synchronizationReference'
+  | 'dialogNotOpened'
+  | 'continuationCount';
+
 export class ValidationError extends Error {
-  constructor(readonly reason: FailureReason) {
+  constructor(
+    readonly reason: FailureReason,
+    readonly detail?: MismatchDetail,
+  ) {
     super();
   }
 }
 
-export function requireValid(condition: unknown, reason: FailureReason): asserts condition {
-  if (!condition) throw new ValidationError(reason);
+export function requireValid(condition: unknown, reason: FailureReason, detail?: MismatchDetail): asserts condition {
+  if (!condition) throw new ValidationError(reason, detail);
+}
+
+export function failureDetail(error: unknown): MismatchDetail | undefined {
+  return error instanceof ValidationError ? error.detail : undefined;
 }
 
 export function failureReason(error: unknown): FailureReason {
