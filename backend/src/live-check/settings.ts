@@ -17,7 +17,14 @@ export interface LiveConfig {
   readonly productId: string;
 }
 
-export type SetupProblem = 'usage' | 'directoryInsideRepository' | 'windowInvalid' | 'configMissing' | 'configUnsafe' | 'configInvalid';
+export type SetupProblem =
+  | 'usage'
+  | 'directoryEmpty'
+  | 'directoryInsideRepository'
+  | 'windowInvalid'
+  | 'configMissing'
+  | 'configUnsafe'
+  | 'configInvalid';
 
 const configName = 'config.json';
 const configLimit = 4096;
@@ -28,6 +35,7 @@ const diagnoseFlag = '--diagnose';
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   usage:
     'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--dir=PATH] [--diagnose] | reset-auth [--dir=PATH] | recover [--dir=PATH]',
+  directoryEmpty: '--dir is empty. Set DIR first, or leave out --dir to use the default data directory.',
   directoryInsideRepository: 'Choose a data directory outside the repository checkout.',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
   configMissing: 'Create config.json in the data directory first. See the README.',

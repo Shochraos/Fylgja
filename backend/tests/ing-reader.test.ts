@@ -161,6 +161,13 @@ test('stops before a statement order when later SEPA discovery conflicts with th
   expect(bank.seen.at(-1)).toBe('HKSPA');
 });
 
+test.each(['mt940', 'camt'] as const)('%s: accepts a dialog-start reply that refers to the literal dialog ID 0', async (format) => {
+  const bank = fakeIngBank('literal-message-ref', format);
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  expect(bank.seen).toContain('HKSAL');
+});
+
 test.each(['uncorrelated-auth', 'wrong-message-ref'] as const)('does not trust mismatched reply correlation: %s', async (scenario) => {
   const bank = fakeIngBank(scenario);
   expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
@@ -230,6 +237,7 @@ test('reasons never carry private data', async () => {
     'duplicate-report': 'mt940',
     'uncorrelated-auth': 'mt940',
     'wrong-message-ref': 'mt940',
+    'literal-message-ref': 'mt940',
     'unrequested-system-id': 'mt940',
     'wrong-system-ref': 'mt940',
     'sepa-refresh': 'mt940',
@@ -242,7 +250,7 @@ test('reasons never carry private data', async () => {
       const window = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow;
       const result = await createIngReader(fakeIng, fakeIngBank(scenario, format).exchange, fakeNow)(window);
       const completes =
-        ['initial', 'repeat', 'empty', 'redirect-bpd', 'sepa-refresh'].includes(scenario) ||
+        ['initial', 'repeat', 'empty', 'redirect-bpd', 'sepa-refresh', 'literal-message-ref'].includes(scenario) ||
         (scenario === 'bad-booking-date' && format === 'camt');
       expect(result.kind === 'complete').toBe(completes);
       if (result.kind !== 'complete') expectSafeDiagnostic(result);

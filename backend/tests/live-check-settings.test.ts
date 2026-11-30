@@ -435,7 +435,12 @@ describe('setupMessages', () => {
 
   test('covers every problem', () => {
     expect(Object.keys(setupMessages).sort()).toEqual(
-      ['configInvalid', 'configMissing', 'configUnsafe', 'directoryInsideRepository', 'usage', 'windowInvalid'].sort(),
+      ['configInvalid', 'configMissing', 'configUnsafe', 'directoryEmpty', 'directoryInsideRepository', 'usage', 'windowInvalid'].sort(),
     );
+  });
+
+  test('explains an empty --dir', () => {
+    expect(setupMessages.directoryEmpty).toBe('--dir is empty. Set DIR first, or leave out --dir to use the default data directory.');
+    expectPrivateOutput(setupMessages.directoryEmpty, '');
   });
 });

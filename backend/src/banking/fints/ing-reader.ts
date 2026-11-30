@@ -37,10 +37,15 @@ export interface SegmentSummary {
   readonly codes?: readonly number[];
 }
 
+export interface ReferenceSummary {
+  readonly messageNumber: boolean;
+  readonly dialog: boolean;
+}
+
 export interface HeaderSummary {
   readonly messageNumber: boolean;
   readonly dialog: boolean;
-  readonly reference: boolean | 'absent';
+  readonly reference: 'absent' | ReferenceSummary;
 }
 
 export type DiagnosticEvent =
@@ -324,21 +329,37 @@ export function summarizeMessage(message: Message, wire?: string): readonly Segm
   return Object.freeze(segments.map(summarizeSegment));
 }
 
-function summarizeHeader(reply: Message | undefined, sent: { msgNr: number; dialogId: string }): HeaderSummary {
+const unmatchedReference: ReferenceSummary = Object.freeze({ messageNumber: false, dialog: false });
+
+type SentHeader = { readonly msgNr: number; readonly dialogId: string; readonly initializes: boolean };
+
+function referencesDialog(reference: unknown, sent: SentHeader, received: unknown): boolean {
+  return reference === sent.dialogId || (sent.initializes && sent.dialogId === '0' && reference === received);
+}
+
+function summarizeReference(refMsg: unknown, sent: SentHeader, dialogId: unknown): ReferenceSummary {
+  if (!isRecord(refMsg)) return unmatchedReference;
+  return Object.freeze({
+    messageNumber: refMsg.msgNr === sent.msgNr,
+    dialog: referencesDialog(refMsg.dialogId, sent, dialogId),
+  });
+}
+
+function summarizeHeader(reply: Message | undefined, sent: SentHeader): HeaderSummary {
   const first = reply?.segments[0];
   const header: unknown = first?.header.segId === 'HNHBK' ? first : undefined;
-  if (!isRecord(header)) return Object.freeze({ messageNumber: false, dialog: false, reference: false });
+  if (!isRecord(header)) return Object.freeze({ messageNumber: false, dialog: false, reference: unmatchedReference });
   const { msgNr, dialogId, refMsg } = header;
   return Object.freeze({
     messageNumber: msgNr === sent.msgNr,
     dialog: sent.dialogId === '0' || dialogId === sent.dialogId,
-    reference: refMsg === undefined ? 'absent' : isRecord(refMsg) && refMsg.msgNr === sent.msgNr && refMsg.dialogId === sent.dialogId,
+    reference: refMsg === undefined ? 'absent' : summarizeReference(refMsg, sent, dialogId),
   });
 }
 
 function exchangeEvent(
   index: number,
-  sent: { message: Message; msgNr: number; dialogId: string; wire: string },
+  sent: SentHeader & { message: Message; wire: string },
   reply?: { message: Message; wire: string },
   transport?: 'unreadable' | 'failed',
 ): DiagnosticEvent {
@@ -421,6 +442,7 @@ export function createIngReader(
         requireValid(orders.length <= 1, 'unexpectedError');
         const order = orders[0];
         const initializes = !!request.findSegment('HKIDN');
+        const outgoing = { ...sent, wire, initializes };
         const ends = !!request.findSegment('HKEND');
         requireValid([initializes, ends, !!order].filter(Boolean).length === 1, 'unexpectedError');
         const orderId = order?.header.segId;
@@ -448,7 +470,7 @@ export function createIngReader(
           reply = await exchange(ingFinTsUrl, wire);
         } catch (error) {
           const unreadable = isUnreadableIngBody(error);
-          report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }, undefined, unreadable ? 'unreadable' : 'failed'));
+          report(diagnostics, () => exchangeEvent(exchanges, outgoing, undefined, unreadable ? 'unreadable' : 'failed'));
           throw new ValidationError(initializes && unreadable ? 'loginReplyUnreadable' : 'transportFailed');
         }
         const replyReason = initializes ? 'loginReplyUnreadable' : 'replyMalformed';
@@ -456,17 +478,17 @@ export function createIngReader(
         try {
           decoded = decodedMessage(reply, replyReason);
         } catch (error) {
-          report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }));
+          report(diagnostics, () => exchangeEvent(exchanges, outgoing));
           throw error;
         }
-        report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }, { message: decoded.message, wire: reply }));
+        report(diagnostics, () => exchangeEvent(exchanges, outgoing, { message: decoded.message, wire: reply }));
         const received = checkedEnvelope(decoded, replyReason);
         const response = received.message;
         requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated', 'messageNumber');
         requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated', 'dialogId');
         const reference = received.refMsg;
         requireValid(
-          !reference || (reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId),
+          !reference || (reference.msgNr === sent.msgNr && referencesDialog(reference.dialogId, outgoing, received.dialogId)),
           'replyUncorrelated',
           'messageReference',
         );
