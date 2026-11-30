@@ -75,6 +75,8 @@ Leave `bookings.json` in place between reads. If you moved or replaced it, resto
 
 If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `bun run live-check reset-auth --dir="$DIR"`. If a run was interrupted, run `bun run live-check recover --dir="$DIR"`, then `reset-auth` with the same `--dir` before the next read. Neither command contacts ING.
 
+If a read fails and the reason does not explain why, run the same `read` command once more with `--diagnose` added. After the usual result it prints one line per message exchanged with ING and, if a check failed, the name of that check. These lines show only the message structure and numeric ING codes, never your login, IBAN, amounts, booking text or ING's answer texts. Use it for one run, not routinely.
+
 ### Interrupted runs and upgrades
 
 Use a separate owner-only `LocalStateStore` directory for each account. `busy` means another process holds the directory lock. If the lock is free but `interrupted-run.json` remains, `syncAccount` and `store.resetAuth(accountKey)` return `recoveryRequired` with `interruptedRun`. Call `store.recoverInterruptedRun(accountKey, { acknowledgeUnknownOutcome: true })` to recover. `recovered` means the previous checkpoint was restored and authentication is halted. Call `store.resetAuth(accountKey)` separately only when a fresh login is appropriate. Neither recovery nor reset contacts the bank. Do not delete the marker or checkpoint to force a retry.

@@ -40,6 +40,7 @@ describe('parseCommand', () => {
       dir: defaultDirectory,
       from: '2026-01-01',
       to: '2026-01-31',
+      diagnose: false,
     });
   });
 
@@ -49,7 +50,19 @@ describe('parseCommand', () => {
       dir: '/d',
       from: '2026-01-01',
       to: '2026-01-31',
+      diagnose: false,
     });
+  });
+
+  test('accepts --diagnose on read', () => {
+    expect(parse(['read', '--from=2026-01-01', '--to=2026-01-31', '--diagnose'])).toEqual({
+      kind: 'read',
+      dir: defaultDirectory,
+      from: '2026-01-01',
+      to: '2026-01-31',
+      diagnose: true,
+    });
+    expect(parse(['read', '--diagnose', '--from=2026-01-01', '--to=2026-01-31'])?.kind).toBe('read');
   });
 
   test('accepts reset-auth', () => {
@@ -83,6 +96,11 @@ describe('parseCommand', () => {
     [['reset-auth', '--dir=']],
     [['reset-auth', '--dir']],
     [['reset-auth', '--=x']],
+    [['read', '--from=2026-01-01', '--to=2026-01-31', '--diagnose=1']],
+    [['read', '--from=2026-01-01', '--to=2026-01-31', '--diagnose', '--diagnose']],
+    [['read', '--diagnose']],
+    [['reset-auth', '--diagnose']],
+    [['recover', '--diagnose']],
     [['fetch']],
   ] as const)('rejects %p', (args) => {
     expect(parse(args)).toBeUndefined();

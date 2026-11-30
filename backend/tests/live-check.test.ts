@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
 import { LocalStateStore } from '../src/banking/state-store';
-import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
+import { describeDiagnostic, type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
 import { expectNoCanaries } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
@@ -204,6 +204,101 @@ describe('read', () => {
       expect(halted.out[0]).toBe('authHalted');
       expect(halted.counts.wire).toBe(0);
     });
+  });
+});
+
+describe('--diagnose', () => {
+  const header = /^#\d+ sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=absent$/;
+  const noExchange = 'No messages were exchanged with ING.';
+
+  async function diagnosed(scenario: IngScenario) {
+    const result = await run(scenario, { args: [...readArgs(dir), '--diagnose'] });
+    const stdout = result.out.join('\n');
+    expectNoCanaries(stdout, result.err.join(''));
+    expect(stdout).not.toContain('INGFAKE');
+    expect(stdout).not.toContain('FAKE-ING-SYSTEM');
+    return result;
+  }
+
+  test('adds one line per exchange after a complete read', async () => {
+    const result = await diagnosed('initial');
+    expect(result.code).toBe(0);
+    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    const trace = result.out.slice(2);
+    expect(trace.length).toBe(result.counts.wire);
+    expect(trace.length).toBeGreaterThan(0);
+    for (const line of trace) expect(line).toMatch(header);
+    expect(trace.map((line) => line.split(' ')[0])).toEqual(trace.map((_line, index) => `#${index + 1}`));
+    expect(trace[0]).toStartWith('#1 sent HNHBK:1 ');
+    expect(trace[0]).toContain('| reply HNHBK:1 ');
+    expect(trace[0]).toMatch(/ HIRMG:\d+ \[\d{4}(,\d{4})*\]/);
+    expect(result.out.some((line) => line.startsWith('failed check:'))).toBe(false);
+  });
+
+  test('names the failed check last after an uncorrelated reply', async () => {
+    const result = await diagnosed('uncorrelated');
+    expect(result.code).toBe(1);
+    expect(result.out.slice(0, 2)).toEqual(['incomplete (replyUncorrelated)', unfinishedRead]);
+    expect(result.out.at(-1)).toBe('failed check: orderReplyReference');
+    expect(result.out.slice(2, -1).every((line) => line.startsWith('#'))).toBe(true);
+    expect(result.out.length).toBeGreaterThan(3);
+  });
+
+  test('says no message was exchanged when the account is halted', async () => {
+    await run('init-rejected');
+    const result = await diagnosed('initial');
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([
+      'authHalted',
+      'Login halted. Check your login in online banking, then run bun run live-check reset-auth with the same --dir.',
+      noExchange,
+    ]);
+    expect(result.counts.wire).toBe(0);
+  });
+
+  test('leaves the output unchanged without --diagnose', async () => {
+    const result = await run('initial');
+    const stdout = result.out.join('\n');
+    expectNoCanaries(stdout, result.err.join(''));
+    expect(stdout).not.toContain('INGFAKE');
+    expect(stdout).not.toContain('FAKE-ING-SYSTEM');
+    expect(result.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+  });
+
+  test('formats segment numbers, references, codes and header flags', () => {
+    const line = describeDiagnostic({
+      kind: 'exchange',
+      index: 3,
+      sent: [
+        { id: 'HNHBK', nr: 1 },
+        { id: 'HKKAZ', nr: 4 },
+      ],
+      reply: [
+        { id: 'HNHBK', nr: 1 },
+        { id: 'HIRMG', nr: 2, codes: [10, 3920] },
+        { id: 'HIRMS', nr: 3, ref: 4, codes: [20] },
+        { id: 'HIKAZ', nr: null, ref: 4 },
+        { id: 'HIRMS', nr: 5, codes: [] },
+      ],
+      header: { messageNumber: true, dialog: false, reference: 'absent' },
+    });
+    expect(line).toBe(
+      '#3 sent HNHBK:1 HKKAZ:4 | reply HNHBK:1 HIRMG:2 [0010,3920] HIRMS:3→4 [0020] HIKAZ:?→4 HIRMS:5 [] | header messageNumber=ok dialog=mismatch reference=absent',
+    );
+    expect(describeDiagnostic({ kind: 'failure', reason: 'replyUncorrelated', detail: 'dialogId' })).toBe('failed check: dialogId');
+    expectNoCanaries(line, '');
+  });
+
+  test('marks an undecodable reply', () => {
+    const line = describeDiagnostic({
+      kind: 'exchange',
+      index: 1,
+      sent: [{ id: 'HNHBK', nr: 1 }],
+      reply: [],
+      header: { messageNumber: false, dialog: false, reference: false },
+    });
+    expect(line).toBe('#1 sent HNHBK:1 | reply (undecodable) | header messageNumber=mismatch dialog=mismatch reference=mismatch');
+    expectNoCanaries(line, '');
   });
 });
 

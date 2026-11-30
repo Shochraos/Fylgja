@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
-import { createIngReader } from '../banking/fints/ing-reader';
+import { createIngReader, type DiagnosticEvent, type SegmentSummary } from '../banking/fints/ing-reader';
 import { LocalStateStore } from '../banking/state-store';
 import { type SyncResult, syncAccount } from '../banking/sync';
 import { createBookingsFile } from './bookings-file';
@@ -26,6 +26,7 @@ type Reported = { readonly kind: string; readonly reason?: string };
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const bookingsName = 'bookings.json';
+const noExchange = 'No messages were exchanged with ING.';
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
@@ -65,16 +66,36 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
   const userId = await ask(io, 'ING username: ');
   const pin = userId === undefined ? undefined : await ask(io, 'ING PIN: ');
   if (userId === undefined || pin === undefined) return refuse(io, cancelled);
+  const events: DiagnosticEvent[] = [];
+  const reader = command.diagnose
+    ? createIngReader({ ...config, userId, pin }, io.exchange(), io.clock, (event) => {
+        events.push(event);
+      })
+    : createIngReader({ ...config, userId, pin }, io.exchange(), io.clock);
   const result: SyncResult = await syncAccount(
     new LocalStateStore(join(command.dir, 'state')),
     { accountKey: config.accountKey, from: command.from, to: command.to },
-    createIngReader({ ...config, userId, pin }, io.exchange(), io.clock),
+    reader,
     createBookingsFile(join(command.dir, bookingsName), config.accountKey),
   );
-  if (result.kind !== 'complete') return report(io, result, unfinishedRead);
+  const code = result.kind === 'complete' ? reportComplete(io, command, result) : report(io, result, unfinishedRead);
+  if (command.diagnose) printDiagnostics(io, events);
+  return code;
+}
+
+function reportComplete(
+  io: LiveCheckIo,
+  command: Extract<LiveCommand, { kind: 'read' }>,
+  result: Extract<SyncResult, { kind: 'complete' }>,
+) {
   io.out(`complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
   io.out(`Saved to ${bookingsName} in the data directory.`);
   return 0;
+}
+
+function printDiagnostics(io: LiveCheckIo, events: readonly DiagnosticEvent[]) {
+  if (!events.some((event) => event.kind === 'exchange')) io.out(noExchange);
+  for (const event of events) io.out(describeDiagnostic(event));
 }
 
 async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: 'read' }>, config: LiveConfig): Promise<number> {
@@ -90,6 +111,28 @@ async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: '
   else if (result.kind === 'notNeeded') io.out('Nothing to recover.');
   else return report(io, result, notRecovered);
   return 0;
+}
+
+function describeSegments(segments: readonly SegmentSummary[]): string {
+  return segments
+    .map(({ id, nr, ref, codes }) => {
+      const reference = ref === undefined ? '' : `→${ref}`;
+      const answers = codes === undefined ? '' : ` [${codes.map((code) => String(code).padStart(4, '0')).join(',')}]`;
+      return `${id}:${nr ?? '?'}${reference}${answers}`;
+    })
+    .join(' ');
+}
+
+function flag(value: boolean | 'absent'): string {
+  return value === 'absent' ? 'absent' : value ? 'ok' : 'mismatch';
+}
+
+export function describeDiagnostic(event: DiagnosticEvent): string {
+  if (event.kind === 'failure') return `failed check: ${event.detail}`;
+  const { index, sent, reply, header } = event;
+  const replied = reply.length === 0 ? '(undecodable)' : describeSegments(reply);
+  const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${flag(header.reference)}`;
+  return `#${index} sent ${describeSegments(sent)} | reply ${replied} | header ${flags}`;
 }
 
 export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
