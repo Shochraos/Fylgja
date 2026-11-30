@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import type { FinTSTransport } from 'lib-fints';
+import type { FinTSTransport, Segment } from 'lib-fints';
+import { Message } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
-import { createIngReader } from '../src/banking/fints/ing-reader';
+import { createIngReader, summarizeMessage } from '../src/banking/fints/ing-reader';
 
 const scenarioNames = {
   initial: true,
@@ -95,10 +96,11 @@ test('summarizes segment numbers, references and answer codes only for feedback 
   const exchanges = exchangeEvents(events);
   const statementReply = exchanges.find((event) => event.sent.some((segment) => segment.id === 'HKKAZ'));
   const order = statementReply?.sent.find((segment) => segment.id === 'HKKAZ');
-  expect(order?.nr).toBeNumber();
-  if (!order) return;
-  expect(statementReply?.reply).toContainEqual({ id: 'HIRMS', nr: 3, ref: order.nr, codes: [3040] });
-  expect(statementReply?.reply).toContainEqual({ id: 'HIKAZ', nr: 4, ref: order.nr });
+  const ref = order?.nr;
+  expect(ref).toBeNumber();
+  if (typeof ref !== 'number') return;
+  expect(statementReply?.reply).toContainEqual({ id: 'HIRMS', nr: 3, ref, codes: [3040] });
+  expect(statementReply?.reply).toContainEqual({ id: 'HIKAZ', nr: 4, ref });
   expect(statementReply?.reply).toContainEqual({ id: 'HIRMG', nr: 2, codes: [10] });
   for (const event of exchanges) {
     for (const segment of [...event.sent, ...event.reply]) {
@@ -194,4 +196,108 @@ test('summarizes a segment unknown to the decoder by its wire ID', async () => {
   const { events } = await trace('initial', 'mt940', renameSegment('HIKIM', 'HIXYZ'));
   const replies = exchangeEvents(events).flatMap((event) => event.reply);
   expect(replies).toContainEqual({ id: 'HIXYZ', nr: 11 });
+});
+
+function vandalize(value: unknown) {
+  if (value === null || typeof value !== 'object') return;
+  for (const key of Reflect.ownKeys(value)) {
+    const item: unknown = Reflect.get(value, key);
+    vandalize(item);
+    const replacement =
+      typeof item === 'boolean'
+        ? !item
+        : item === 'absent'
+          ? true
+          : typeof item === 'number'
+            ? 0
+            : typeof item === 'string'
+              ? 'HKIDN'
+              : item;
+    Reflect.set(value, key, replacement);
+  }
+}
+
+function everyObjectFrozen(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  return Object.isFrozen(value) && Object.values(value).every(everyObjectFrozen);
+}
+
+test('a callback that mutates every event and throws never changes the result', async () => {
+  for (const scenario of scenarios) {
+    for (const format of formatsFor(scenario)) {
+      const plain = await run(scenario, format);
+      let calls = 0;
+      const vandalized = await run(scenario, format, (event) => {
+        calls++;
+        vandalize(event);
+        throw new Error(privateCanary);
+      });
+      expect(calls).toBeGreaterThan(0);
+      expect(json(vandalized.result)).toBe(json(plain.result));
+      expect(vandalized.seen).toEqual(plain.seen);
+    }
+  }
+});
+
+test('every reported event is deeply frozen', async () => {
+  for (const scenario of ['initial', 'uncorrelated'] as const) {
+    const { events } = await trace(scenario);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every(everyObjectFrozen)).toBe(true);
+  }
+});
+
+const breakFirstTrailer =
+  (exchange: FinTSTransport): FinTSTransport =>
+  async (url, wire) => {
+    const reply = await exchange(url, wire);
+    if (!wire.includes('HKSYN:')) return reply;
+    const broken = reply.replace(/(HNHBS:\d+:1\+)(\d)'$/, (_match, head: string, nr: string) => `${head}${(Number(nr) % 9) + 1}'`);
+    if (broken === reply) throw new Error('fixture trailer not found');
+    return broken;
+  };
+
+test('traces a decoded reply that fails the envelope check without changing the rejection', async () => {
+  const plain = await run('initial', 'mt940', undefined, breakFirstTrailer);
+  expect(plain.result).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+  const { result, events } = await trace('initial', 'mt940', breakFirstTrailer);
+  expect(json(result)).toBe(json(plain.result));
+  expect(events).toHaveLength(1);
+  const [event] = exchangeEvents(events);
+  expect(event?.index).toBe(1);
+  expect(event?.header).toEqual({ messageNumber: true, dialog: true, reference: 'absent' });
+  expect(event?.reply.map((segment) => segment.id)).toEqual(expect.arrayContaining(['HNHBK', 'HIRMG', 'HISYN', 'HNHBS']));
+});
+
+test('traces an undecodable reply as an empty reply with failed header checks', async () => {
+  const { result, events } = await trace('init-garbage');
+  expect(result).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+  const last = events.at(-1);
+  expect(last?.kind).toBe('exchange');
+  if (last?.kind !== 'exchange') return;
+  expect(last.index).toBe(exchangeEvents(events).length);
+  expect(last.sent.map((segment) => segment.id)).toContain('HKIDN');
+  expect(last.reply).toEqual([]);
+  expect(last.header).toEqual({ messageNumber: false, dialog: false, reference: false });
+});
+
+test('projects only bounded integers from decoded segment numbers and answer codes', () => {
+  const feedback = {
+    header: { segId: 'HIRMS', segNr: Number.NaN, version: 2, refSegNr: 1000 },
+    answers: [{ code: 10000 }, { code: 20 }, { code: -1 }, { code: 12.5 }],
+  };
+  const general = { header: { segId: 'HIRMG', segNr: 1000, version: 2, refSegNr: -1 }, answers: [{ code: 9999 }, { code: 0 }] };
+  const negative = { header: { segId: 'HIKAZ', segNr: -1, version: 6, refSegNr: 12.5 } };
+  const fraction = { header: { segId: 'HIKAZ', segNr: 12.5, version: 6, refSegNr: Number.NaN } };
+  const zero = { header: { segId: 'HIKAZ', segNr: 0, version: 6, refSegNr: 0 } };
+  const bounds = { header: { segId: 'HISAL', segNr: 999, version: 6, refSegNr: 1 } };
+  const segments: Segment[] = [feedback, general, negative, fraction, zero, bounds];
+  expect(summarizeMessage(new Message(segments))).toStrictEqual([
+    { id: 'HIRMS', nr: null, codes: [20] },
+    { id: 'HIRMG', nr: null, codes: [9999, 0] },
+    { id: 'HIKAZ', nr: null },
+    { id: 'HIKAZ', nr: null },
+    { id: 'HIKAZ', nr: null },
+    { id: 'HISAL', nr: 999, ref: 1 },
+  ]);
 });

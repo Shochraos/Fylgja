@@ -32,9 +32,15 @@ export type { MismatchDetail };
 
 export interface SegmentSummary {
   readonly id: string;
-  readonly nr: number;
+  readonly nr: number | null;
   readonly ref?: number;
   readonly codes?: readonly number[];
+}
+
+export interface HeaderSummary {
+  readonly messageNumber: boolean;
+  readonly dialog: boolean;
+  readonly reference: boolean | 'absent';
 }
 
 export type DiagnosticEvent =
@@ -43,7 +49,7 @@ export type DiagnosticEvent =
       readonly index: number;
       readonly sent: readonly SegmentSummary[];
       readonly reply: readonly SegmentSummary[];
-      readonly header: { readonly messageNumber: boolean; readonly dialog: boolean; readonly reference: boolean | 'absent' };
+      readonly header: HeaderSummary;
     }
   | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail };
 
@@ -141,14 +147,16 @@ function matchesStatementIdentity(identity: string, account: SelectedAccount, or
   return national?.[1] === bankId && sameAccountNumber(national[2], account.accountNumber);
 }
 
-function checkedMessage(wire: unknown, reason: FailureReason) {
+function decodedMessage(wire: unknown, reason: FailureReason) {
   requireValid(typeof wire === 'string' && wire.length > 0 && wire.length <= maxWireSize && wire.endsWith("'"), reason);
-  let message: Message;
   try {
-    message = Message.decode(wire);
+    return { message: Message.decode(wire), length: wire.length };
   } catch {
     throw new ValidationError(reason);
   }
+}
+
+function checkedEnvelope({ message, length }: ReturnType<typeof decodedMessage>, reason: FailureReason) {
   const headers = message.findAllSegments('HNHBK');
   const trailers = message.findAllSegments('HNHBS');
   const header: unknown = headers[0];
@@ -156,11 +164,15 @@ function checkedMessage(wire: unknown, reason: FailureReason) {
   requireValid(isRecord(header) && headers.length === 1 && message.segments[0] === header, reason);
   requireValid(isRecord(trailer) && trailers.length === 1 && message.segments.at(-1) === trailer, reason);
   const { dialogId, msgNr, refMsg } = header;
-  requireValid(header.hbciVersion === 300 && header.messageLength === wire.length, reason);
+  requireValid(header.hbciVersion === 300 && header.messageLength === length, reason);
   requireValid(typeof msgNr === 'number' && Number.isInteger(msgNr) && msgNr === trailer.msgNr, reason);
   requireValid(typeof dialogId === 'string' && dialogId.length > 0 && dialogId.length <= 30, reason);
   requireValid(refMsg === undefined || isRecord(refMsg), reason);
   return { message, dialogId, msgNr, refMsg };
+}
+
+function checkedMessage(wire: unknown, reason: FailureReason) {
+  return checkedEnvelope(decodedMessage(wire, reason), reason);
 }
 
 function dateDay(value: unknown): string | undefined {
@@ -269,19 +281,48 @@ function feedbackAnswers(segment: unknown) {
   return { answers, malformed: answers.length !== segment.answers.length };
 }
 
-function summarize(message: Message): SegmentSummary[] {
-  return message.segments.map((segment) => {
-    const { header } = segment;
-    const fields: unknown = segment;
-    const wireId: unknown = isRecord(fields) && fields.originalId !== undefined ? fields.originalId : header.segId;
-    const id = typeof wireId === 'string' && /^[A-Z]{5}$/.test(wireId) ? wireId : '?';
-    const ref = header.refSegNr;
-    return {
-      id,
-      nr: header.segNr,
-      ...(ref !== undefined && Number.isInteger(ref) ? { ref } : {}),
-      ...(id === 'HIRMG' || id === 'HIRMS' ? { codes: feedbackAnswers(segment).answers.map((answer) => answer.code) } : {}),
-    };
+function boundedInteger(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : undefined;
+}
+
+export function summarizeMessage(message: Message): readonly SegmentSummary[] {
+  return Object.freeze(
+    message.segments.map((segment) => {
+      const { header } = segment;
+      const fields: unknown = segment;
+      const wireId: unknown = isRecord(fields) && fields.originalId !== undefined ? fields.originalId : header.segId;
+      const id = typeof wireId === 'string' && /^[A-Z]{5}$/.test(wireId) ? wireId : '?';
+      const ref = boundedInteger(header.refSegNr, 1, 999);
+      const codes = feedbackAnswers(segment).answers.flatMap((answer) => boundedInteger(answer.code, 0, 9999) ?? []);
+      return Object.freeze({
+        id,
+        nr: boundedInteger(header.segNr, 1, 999) ?? null,
+        ...(ref === undefined ? {} : { ref }),
+        ...(id === 'HIRMG' || id === 'HIRMS' ? { codes: Object.freeze(codes) } : {}),
+      });
+    }),
+  );
+}
+
+function summarizeHeader(reply: Message | undefined, sent: { msgNr: number; dialogId: string }): HeaderSummary {
+  const first = reply?.segments[0];
+  const header: unknown = first?.header.segId === 'HNHBK' ? first : undefined;
+  if (!isRecord(header)) return Object.freeze({ messageNumber: false, dialog: false, reference: false });
+  const { msgNr, dialogId, refMsg } = header;
+  return Object.freeze({
+    messageNumber: msgNr === sent.msgNr,
+    dialog: sent.dialogId === '0' || dialogId === sent.dialogId,
+    reference: refMsg === undefined ? 'absent' : isRecord(refMsg) && refMsg.msgNr === sent.msgNr && refMsg.dialogId === sent.dialogId,
+  });
+}
+
+function exchangeEvent(index: number, sent: { message: Message; msgNr: number; dialogId: string }, reply?: Message): DiagnosticEvent {
+  return Object.freeze({
+    kind: 'exchange',
+    index,
+    sent: summarizeMessage(sent.message),
+    reply: reply ? summarizeMessage(reply) : Object.freeze([]),
+    header: summarizeHeader(reply, sent),
   });
 }
 
@@ -382,18 +423,25 @@ export function createIngReader(
         } catch (error) {
           throw new ValidationError(initializes && isUnreadableIngBody(error) ? 'loginReplyUnreadable' : 'transportFailed');
         }
-        const received = checkedMessage(reply, initializes ? 'loginReplyUnreadable' : 'replyMalformed');
+        const replyReason = initializes ? 'loginReplyUnreadable' : 'replyMalformed';
+        let decoded: ReturnType<typeof decodedMessage>;
+        try {
+          decoded = decodedMessage(reply, replyReason);
+        } catch (error) {
+          report(diagnostics, () => exchangeEvent(exchanges, sent));
+          throw error;
+        }
+        report(diagnostics, () => exchangeEvent(exchanges, sent, decoded.message));
+        const received = checkedEnvelope(decoded, replyReason);
         const response = received.message;
+        requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated', 'messageNumber');
+        requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated', 'dialogId');
         const reference = received.refMsg;
-        const header = {
-          messageNumber: received.msgNr === sent.msgNr,
-          dialog: sent.dialogId === '0' || received.dialogId === sent.dialogId,
-          reference: reference ? reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId : ('absent' as const),
-        };
-        report(diagnostics, () => ({ kind: 'exchange', index: exchanges, sent: summarize(request), reply: summarize(response), header }));
-        requireValid(header.messageNumber, 'replyUncorrelated', 'messageNumber');
-        requireValid(header.dialog, 'replyUncorrelated', 'dialogId');
-        requireValid(header.reference !== false, 'replyUncorrelated', 'messageReference');
+        requireValid(
+          !reference || (reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId),
+          'replyUncorrelated',
+          'messageReference',
+        );
         const general = response.findAllSegments('HIRMG');
         const segmentFeedback = response.findAllSegments('HIRMS');
         const challenges = response.findAllSegments('HITAN');
@@ -561,7 +609,7 @@ export function createIngReader(
     } catch (error) {
       const reason = exchangeReason ?? failureReason(error);
       const detail = exchangeReason ? exchangeDetail : failureDetail(error);
-      if (detail) report(diagnostics, () => ({ kind: 'failure', reason, detail }));
+      if (detail) report(diagnostics, () => Object.freeze({ kind: 'failure', reason, detail }));
       if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };
       if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
         return { kind: 'failed', authRejected: true, reason };
