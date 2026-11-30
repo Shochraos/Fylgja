@@ -4,12 +4,14 @@ import {
   accountDay,
   daysBefore,
   euroMinor,
+  failureDetail,
   failureReason,
   isAuthCode,
   isChallengeCode,
   isIngDate,
   isRecord,
   isUnknownArray,
+  type MismatchDetail,
   requireValid,
   ValidationError,
 } from './checks';
@@ -25,6 +27,34 @@ export interface IngProfile {
   readonly userId: string;
   readonly pin: string;
 }
+
+export type { MismatchDetail };
+
+export interface SegmentSummary {
+  readonly id: string;
+  readonly nr: number | null;
+  readonly ref?: number;
+  readonly codes?: readonly number[];
+}
+
+export interface HeaderSummary {
+  readonly messageNumber: boolean;
+  readonly dialog: boolean;
+  readonly reference: boolean | 'absent';
+}
+
+export type DiagnosticEvent =
+  | {
+      readonly kind: 'exchange';
+      readonly index: number;
+      readonly sent: readonly SegmentSummary[];
+      readonly reply: readonly SegmentSummary[];
+      readonly header: HeaderSummary;
+      readonly transport?: 'unreadable' | 'failed';
+    }
+  | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail };
+
+export type Diagnostics = (event: DiagnosticEvent) => void;
 
 type SelectedAccount = Readonly<{ iban: string; accountNumber: string; subAccountId: string | undefined }>;
 
@@ -118,14 +148,16 @@ function matchesStatementIdentity(identity: string, account: SelectedAccount, or
   return national?.[1] === bankId && sameAccountNumber(national[2], account.accountNumber);
 }
 
-function checkedMessage(wire: unknown, reason: FailureReason) {
+function decodedMessage(wire: unknown, reason: FailureReason) {
   requireValid(typeof wire === 'string' && wire.length > 0 && wire.length <= maxWireSize && wire.endsWith("'"), reason);
-  let message: Message;
   try {
-    message = Message.decode(wire);
+    return { message: Message.decode(wire), length: wire.length };
   } catch {
     throw new ValidationError(reason);
   }
+}
+
+function checkedEnvelope({ message, length }: ReturnType<typeof decodedMessage>, reason: FailureReason) {
   const headers = message.findAllSegments('HNHBK');
   const trailers = message.findAllSegments('HNHBS');
   const header: unknown = headers[0];
@@ -133,11 +165,15 @@ function checkedMessage(wire: unknown, reason: FailureReason) {
   requireValid(isRecord(header) && headers.length === 1 && message.segments[0] === header, reason);
   requireValid(isRecord(trailer) && trailers.length === 1 && message.segments.at(-1) === trailer, reason);
   const { dialogId, msgNr, refMsg } = header;
-  requireValid(header.hbciVersion === 300 && header.messageLength === wire.length, reason);
+  requireValid(header.hbciVersion === 300 && header.messageLength === length, reason);
   requireValid(typeof msgNr === 'number' && Number.isInteger(msgNr) && msgNr === trailer.msgNr, reason);
   requireValid(typeof dialogId === 'string' && dialogId.length > 0 && dialogId.length <= 30, reason);
   requireValid(refMsg === undefined || isRecord(refMsg), reason);
   return { message, dialogId, msgNr, refMsg };
+}
+
+function checkedMessage(wire: unknown, reason: FailureReason) {
+  return checkedEnvelope(decodedMessage(wire, reason), reason);
 }
 
 function dateDay(value: unknown): string | undefined {
@@ -203,8 +239,12 @@ function segmentFields(segment: unknown, reason: FailureReason): Record<string, 
 }
 
 function checkOrderReply(reply: Segment, order: Segment | undefined, expectedOrder: string) {
-  requireValid(order?.header.segId === expectedOrder, 'replyUncorrelated');
-  requireValid(reply.header.refSegNr === order.header.segNr && reply.header.version === order.header.version, 'replyUncorrelated');
+  requireValid(order?.header.segId === expectedOrder, 'replyUncorrelated', 'orderReplyMissing');
+  requireValid(
+    reply.header.refSegNr === order.header.segNr && reply.header.version === order.header.version,
+    'replyUncorrelated',
+    'orderReplyReference',
+  );
 }
 
 function verifyDiscovery(
@@ -242,13 +282,95 @@ function feedbackAnswers(segment: unknown) {
   return { answers, malformed: answers.length !== segment.answers.length };
 }
 
+function boundedInteger(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : undefined;
+}
+
+function wireId(segment: Segment): unknown {
+  const fields: unknown = segment;
+  return isRecord(fields) && fields.originalId !== undefined ? fields.originalId : segment.header.segId;
+}
+
+function summarizeSegment(segment: Segment): SegmentSummary {
+  const { header } = segment;
+  const original = wireId(segment);
+  const id = typeof original === 'string' && /^H[IKN][A-Z]{3}S?$/.test(original) ? original : '?';
+  const ref = boundedInteger(header.refSegNr, 1, 999);
+  const codes = feedbackAnswers(segment).answers.flatMap((answer) => boundedInteger(answer.code, 0, 9999) ?? []);
+  return Object.freeze({
+    id,
+    nr: boundedInteger(header.segNr, 1, 999) ?? null,
+    ...(ref === undefined ? {} : { ref }),
+    ...(id === 'HIRMG' || id === 'HIRMS' ? { codes: Object.freeze(codes) } : {}),
+  });
+}
+
+function encryptionEnvelope(wire: string): { index: number; wrappers: Segment[] } | undefined {
+  let segments: Segment[];
+  try {
+    segments = Message.decode(wire, 'HNVSD').segments;
+  } catch {
+    return undefined;
+  }
+  const index = segments.findIndex((segment) => segment.header.segId === 'HNVSK');
+  const data = segments.findIndex((segment) => wireId(segment) === 'HNVSD');
+  return index !== -1 && data === index + 1 ? { index, wrappers: segments.slice(index, data + 1) } : undefined;
+}
+
+export function summarizeMessage(message: Message, wire?: string): readonly SegmentSummary[] {
+  const segments = [...message.segments];
+  const envelope = wire === undefined ? undefined : encryptionEnvelope(wire);
+  if (envelope) segments.splice(envelope.index, 0, ...envelope.wrappers);
+  return Object.freeze(segments.map(summarizeSegment));
+}
+
+function summarizeHeader(reply: Message | undefined, sent: { msgNr: number; dialogId: string }): HeaderSummary {
+  const first = reply?.segments[0];
+  const header: unknown = first?.header.segId === 'HNHBK' ? first : undefined;
+  if (!isRecord(header)) return Object.freeze({ messageNumber: false, dialog: false, reference: false });
+  const { msgNr, dialogId, refMsg } = header;
+  return Object.freeze({
+    messageNumber: msgNr === sent.msgNr,
+    dialog: sent.dialogId === '0' || dialogId === sent.dialogId,
+    reference: refMsg === undefined ? 'absent' : isRecord(refMsg) && refMsg.msgNr === sent.msgNr && refMsg.dialogId === sent.dialogId,
+  });
+}
+
+function exchangeEvent(
+  index: number,
+  sent: { message: Message; msgNr: number; dialogId: string; wire: string },
+  reply?: { message: Message; wire: string },
+  transport?: 'unreadable' | 'failed',
+): DiagnosticEvent {
+  return Object.freeze({
+    kind: 'exchange',
+    index,
+    sent: summarizeMessage(sent.message, sent.wire),
+    reply: reply ? summarizeMessage(reply.message, reply.wire) : Object.freeze([]),
+    header: summarizeHeader(reply?.message, sent),
+    ...(transport === undefined ? {} : { transport }),
+  });
+}
+
+function report(diagnostics: Diagnostics | undefined, event: () => DiagnosticEvent) {
+  if (!diagnostics) return;
+  try {
+    diagnostics(event());
+  } catch {}
+}
+
 function checkSdkSuccess(value: unknown, reason: FailureReason): asserts value is Record<string, unknown> {
   requireValid(isRecord(value), reason);
   requireValid(value.requiresTan !== true, 'approvalRequired');
   requireValid(value.success === true && value.requiresTan === false, reason);
 }
 
-export function createIngReader(inputProfile: IngProfile, exchange: FinTSTransport, clock: () => Date = () => new Date()): ReadAccount {
+export function createIngReader(
+  inputProfile: IngProfile,
+  exchange: FinTSTransport,
+  clock: () => Date = () => new Date(),
+  diagnostics?: Diagnostics,
+): ReadAccount {
   let profile: IngProfile;
   try {
     const { accountKey, iban, productId, userId, pin } = inputProfile;
@@ -259,6 +381,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
   return async (inputWindow, previousSession) => {
     let phase: 'setup' | 'statement' | 'balance' = 'setup';
     let exchangeReason: FailureReason | undefined;
+    let exchangeDetail: MismatchDetail | undefined;
     try {
       validateProfile(profile);
       let window: ReadWindow;
@@ -324,14 +447,29 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         try {
           reply = await exchange(ingFinTsUrl, wire);
         } catch (error) {
-          throw new ValidationError(initializes && isUnreadableIngBody(error) ? 'loginReplyUnreadable' : 'transportFailed');
+          const unreadable = isUnreadableIngBody(error);
+          report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }, undefined, unreadable ? 'unreadable' : 'failed'));
+          throw new ValidationError(initializes && unreadable ? 'loginReplyUnreadable' : 'transportFailed');
         }
-        const received = checkedMessage(reply, initializes ? 'loginReplyUnreadable' : 'replyMalformed');
+        const replyReason = initializes ? 'loginReplyUnreadable' : 'replyMalformed';
+        let decoded: ReturnType<typeof decodedMessage>;
+        try {
+          decoded = decodedMessage(reply, replyReason);
+        } catch (error) {
+          report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }));
+          throw error;
+        }
+        report(diagnostics, () => exchangeEvent(exchanges, { ...sent, wire }, { message: decoded.message, wire: reply }));
+        const received = checkedEnvelope(decoded, replyReason);
         const response = received.message;
-        requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated');
-        requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated');
+        requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated', 'messageNumber');
+        requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated', 'dialogId');
         const reference = received.refMsg;
-        requireValid(!reference || (reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId), 'replyUncorrelated');
+        requireValid(
+          !reference || (reference.msgNr === sent.msgNr && reference.dialogId === sent.dialogId),
+          'replyUncorrelated',
+          'messageReference',
+        );
         const general = response.findAllSegments('HIRMG');
         const segmentFeedback = response.findAllSegments('HIRMS');
         const challenges = response.findAllSegments('HITAN');
@@ -347,25 +485,27 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         requireValid(
           feedback.every((group) => group.correlated),
           'replyUncorrelated',
+          'feedbackReference',
         );
         requireValid(general.length <= 1 && challenges.length <= 1 && feedback.every((group) => !group.malformed), 'replyMalformed');
         requireValid(
           challenges.every((challenge) => challenge.header.refSegNr === undefined || refersToRequest(challenge)),
           'replyUncorrelated',
+          'challengeReference',
         );
         const synchronizations = response.findAllSegments('HISYN');
         const synchronizationRequest = request.findSegment('HKSYN');
         const synchronization = synchronizations[0];
         if (synchronization) {
           requireValid(synchronizations.length === 1, 'replyMalformed');
-          requireValid(initializes && synchronizationRequest, 'replyUncorrelated');
+          requireValid(initializes && synchronizationRequest, 'replyUncorrelated', 'synchronizationUnrequested');
           const ref = synchronization.header.refSegNr;
-          requireValid(ref === undefined || ref === synchronizationRequest.header.segNr, 'replyUncorrelated');
+          requireValid(ref === undefined || ref === synchronizationRequest.header.segNr, 'replyUncorrelated', 'synchronizationReference');
           requireValid(validSystemId(segmentFields(synchronization, 'replyMalformed').systemId), 'invalidSession');
         }
         verifyDiscovery(response, order, config, account);
         requireValid(!answers.some((answer) => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
-        requireValid(received.dialogId !== '0', 'replyUncorrelated');
+        requireValid(received.dialogId !== '0', 'replyUncorrelated', 'dialogNotOpened');
         requireValid(!synchronizationRequest || synchronization, 'invalidSession');
         const orderFeedback = order
           ? feedback
@@ -376,7 +516,7 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
         const acceptedAnswers =
           answers.length > 0 && answers.every((answer) => infoCodes.has(answer.code) || (statement && answer.code === 3040));
         requireValid(acceptedAnswers, 'unexpectedBankAnswer');
-        requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated');
+        requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated', 'continuationCount');
         const messageSuccess = feedback.some(
           ({ segment, answers }) => segment.header.segId === 'HIRMG' && answers.some((answer) => answer.code === 20),
         );
@@ -442,7 +582,8 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
           return await checkedExchange(url, wire);
         } catch (error) {
           exchangeReason = failureReason(error);
-          throw new ValidationError(exchangeReason);
+          exchangeDetail = failureDetail(error);
+          throw new ValidationError(exchangeReason, exchangeDetail);
         }
       };
 
@@ -495,6 +636,8 @@ export function createIngReader(inputProfile: IngProfile, exchange: FinTSTranspo
       return { kind: 'complete', bookings, balance, session: JSON.stringify([1, systemId, sessionBinding(profile, systemId)]) };
     } catch (error) {
       const reason = exchangeReason ?? failureReason(error);
+      const detail = exchangeReason ? exchangeDetail : failureDetail(error);
+      if (detail) report(diagnostics, () => Object.freeze({ kind: 'failure', reason, detail }));
       if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };
       if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
         return { kind: 'failed', authRejected: true, reason };

@@ -7,7 +7,7 @@ import { isAccountKey, isTrustedAncestor } from '../banking/state-store';
 import { readPrivateText } from './private-file';
 
 export type LiveCommand =
-  | { readonly kind: 'read'; readonly dir: string; readonly from: string; readonly to: string }
+  | { readonly kind: 'read'; readonly dir: string; readonly from: string; readonly to: string; readonly diagnose: boolean }
   | { readonly kind: 'reset-auth'; readonly dir: string }
   | { readonly kind: 'recover'; readonly dir: string };
 
@@ -23,9 +23,11 @@ const configName = 'config.json';
 const configLimit = 4096;
 const configMode = 0o600;
 const windowDays = 90;
+const diagnoseFlag = '--diagnose';
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
-  usage: 'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--dir=PATH] | reset-auth [--dir=PATH] | recover [--dir=PATH]',
+  usage:
+    'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--dir=PATH] [--diagnose] | reset-auth [--dir=PATH] | recover [--dir=PATH]',
   directoryInsideRepository: 'Choose a data directory outside the repository checkout.',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
   configMissing: 'Create config.json in the data directory first. See the README.',
@@ -59,11 +61,16 @@ export function parseCommand(
 ): LiveCommand | undefined {
   const [command, ...rest] = args;
   if (command === 'read') {
-    const options = parseOptions(rest, ['from', 'to', 'dir']);
+    const flags = rest.filter((arg) => arg === diagnoseFlag).length;
+    const options = parseOptions(
+      rest.filter((arg) => arg !== diagnoseFlag),
+      ['from', 'to', 'dir'],
+    );
     const from = options?.get('from');
     const to = options?.get('to');
-    if (options === undefined || from === undefined || to === undefined) return undefined;
-    return { kind: 'read', dir: resolve(cwd, options.get('dir') ?? defaultDataDirectory(env, home)), from, to };
+    if (flags > 1 || options === undefined || from === undefined || to === undefined) return undefined;
+    const dir = resolve(cwd, options.get('dir') ?? defaultDataDirectory(env, home));
+    return { kind: 'read', dir, from, to, diagnose: flags === 1 };
   }
   if (command === 'reset-auth' || command === 'recover') {
     const options = parseOptions(rest, ['dir']);

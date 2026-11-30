@@ -12,6 +12,7 @@ import {
   parseCommand,
   setupMessages,
 } from '../src/live-check/settings';
+import { expectPrivateOutput } from './fixtures/canaries';
 
 const validConfig: LiveConfig = { accountKey: 'ing-giro-fixture', iban: 'DE57500105170000000042', productId: 'SYNTHETIC-ING-PRODUCT' };
 
@@ -40,6 +41,7 @@ describe('parseCommand', () => {
       dir: defaultDirectory,
       from: '2026-01-01',
       to: '2026-01-31',
+      diagnose: false,
     });
   });
 
@@ -49,7 +51,41 @@ describe('parseCommand', () => {
       dir: '/d',
       from: '2026-01-01',
       to: '2026-01-31',
+      diagnose: false,
     });
+  });
+
+  test('accepts --diagnose on read', () => {
+    const flagged = parse(['read', '--from=2026-01-01', '--to=2026-01-31', '--diagnose']);
+    expect(flagged).toEqual({
+      kind: 'read',
+      dir: defaultDirectory,
+      from: '2026-01-01',
+      to: '2026-01-31',
+      diagnose: true,
+    });
+    const first = parse(['read', '--diagnose', '--from=2026-01-01', '--to=2026-01-31']);
+    expect(first?.kind).toBe('read');
+    expectPrivateOutput(JSON.stringify([flagged, first]), '');
+  });
+
+  test.each([
+    [['read', '--from=2026-01-01', '--to=2026-01-31', '--diagnose=1']],
+    [['read', '--from=2026-01-01', '--to=2026-01-31', '--diagnose', '--diagnose']],
+    [['read', '--diagnose']],
+    [['reset-auth', '--diagnose']],
+    [['recover', '--diagnose']],
+  ] as const)('rejects the diagnose flag in %p', (args) => {
+    const parsed = parse(args);
+    expect(parsed).toBeUndefined();
+    expectPrivateOutput(String(parsed), '');
+  });
+
+  test('names --diagnose in the usage message', () => {
+    expect(setupMessages.usage).toBe(
+      'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--dir=PATH] [--diagnose] | reset-auth [--dir=PATH] | recover [--dir=PATH]',
+    );
+    expectPrivateOutput(setupMessages.usage, '');
   });
 
   test('accepts reset-auth', () => {

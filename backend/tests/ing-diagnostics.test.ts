@@ -1,0 +1,516 @@
+import { expect, test } from 'bun:test';
+import type { FinTSTransport, Segment } from 'lib-fints';
+import { CustomerMessage, Message } from 'lib-fints';
+import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import type { DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
+import { createIngReader, summarizeMessage } from '../src/banking/fints/ing-reader';
+import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
+
+const scenarioNames = {
+  initial: true,
+  repeat: true,
+  empty: true,
+  challenge: true,
+  interrupted: true,
+  malformed: true,
+  rejected: true,
+  'init-rejected': true,
+  'login-refusal-undecodable': true,
+  'init-garbage': true,
+  'statement-undecodable': true,
+  'login-rejected-with-zero-system-id': true,
+  'init-rejected-with-zero-system-id': true,
+  'uncorrelated-message-refusal': true,
+  missing: true,
+  'repeated-mark': true,
+  uncorrelated: true,
+  unclosed: true,
+  'unclear-empty': true,
+  'bad-amount': true,
+  'bad-booking-date': true,
+  'wrong-account': true,
+  'wrong-balance': true,
+  'stale-balance': true,
+  'redirect-bpd': true,
+  'early-close': true,
+  'duplicate-report': true,
+  'uncorrelated-auth': true,
+  'wrong-message-ref': true,
+  'unrequested-system-id': true,
+  'wrong-system-ref': true,
+  'sepa-refresh': true,
+  'sepa-conflict': true,
+  savings: true,
+} satisfies Record<IngScenario, true>;
+const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarioNames, name);
+const scenarios = Object.keys(scenarioNames).filter(isScenario);
+const formatsFor = (scenario: IngScenario) => (scenario === 'duplicate-report' ? (['mt940'] as const) : (['mt940', 'camt'] as const));
+
+const json = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item));
+
+async function run(
+  scenario: IngScenario,
+  format: 'mt940' | 'camt',
+  diagnostics?: Diagnostics,
+  wrap?: (exchange: FinTSTransport) => FinTSTransport,
+) {
+  const bank = fakeIngBank(scenario, format);
+  const window = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow;
+  const exchange = wrap ? wrap(bank.exchange) : bank.exchange;
+  const result = await createIngReader(fakeIng, exchange, fakeNow, diagnostics)(window);
+  return { result, seen: bank.seen };
+}
+
+async function trace(scenario: IngScenario, format: 'mt940' | 'camt' = 'mt940', wrap?: (exchange: FinTSTransport) => FinTSTransport) {
+  const events: DiagnosticEvent[] = [];
+  const { result } = await run(
+    scenario,
+    format,
+    (event) => {
+      events.push(event);
+    },
+    wrap,
+  );
+  return { result, events };
+}
+
+const exchangeEvents = (events: readonly DiagnosticEvent[]) => events.flatMap((event) => (event.kind === 'exchange' ? [event] : []));
+
+test('traces every exchange of a complete read with matching headers', async () => {
+  const { result, events } = await trace('initial');
+  expect(result.kind).toBe('complete');
+  expect(events.length).toBeGreaterThan(0);
+  expect(events.every((event) => event.kind === 'exchange')).toBe(true);
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.map((event) => event.index)).toEqual(exchanges.map((_event, index) => index + 1));
+  expect(exchanges[0]?.sent.map((segment) => segment.id)).toEqual(expect.arrayContaining(['HKIDN', 'HKVVB', 'HKSYN']));
+  for (const event of exchanges) {
+    expect(event.header).toEqual({ messageNumber: true, dialog: true, reference: 'absent' });
+  }
+  const general = exchanges.flatMap((event) => event.reply.filter((segment) => segment.id === 'HIRMG'));
+  expect(general.some((segment) => segment.codes?.includes(20) || segment.codes?.includes(10))).toBe(true);
+});
+
+test('summarizes segment numbers, references and answer codes only for feedback segments', async () => {
+  const { events } = await trace('initial');
+  const exchanges = exchangeEvents(events);
+  const statementReply = exchanges.find((event) => event.sent.some((segment) => segment.id === 'HKKAZ'));
+  const order = statementReply?.sent.find((segment) => segment.id === 'HKKAZ');
+  const ref = order?.nr;
+  expect(ref).toBeNumber();
+  if (typeof ref !== 'number') return;
+  expect(statementReply?.reply).toContainEqual({ id: 'HIRMS', nr: 3, ref, codes: [3040] });
+  expect(statementReply?.reply).toContainEqual({ id: 'HIKAZ', nr: 4, ref });
+  expect(statementReply?.reply).toContainEqual({ id: 'HIRMG', nr: 2, codes: [10] });
+  for (const event of exchanges) {
+    for (const segment of [...event.sent, ...event.reply]) {
+      expect(Object.hasOwn(segment, 'codes')).toBe(segment.id === 'HIRMG' || segment.id === 'HIRMS');
+    }
+  }
+});
+
+test.each([
+  ['uncorrelated', { kind: 'incomplete', reason: 'replyUncorrelated' }, 'orderReplyReference'],
+  ['wrong-message-ref', { kind: 'incomplete', reason: 'replyUncorrelated' }, 'messageReference'],
+  ['uncorrelated-auth', { kind: 'incomplete', reason: 'replyUncorrelated' }, 'feedbackReference'],
+  ['uncorrelated-message-refusal', { kind: 'failed', authRejected: false, reason: 'replyUncorrelated' }, 'feedbackReference'],
+  ['unrequested-system-id', { kind: 'incomplete', reason: 'replyUncorrelated' }, 'synchronizationUnrequested'],
+  ['wrong-system-ref', { kind: 'failed', authRejected: false, reason: 'replyUncorrelated' }, 'synchronizationReference'],
+] as const)('names the failed correlation check for %s', async (scenario, expected, detail) => {
+  const { result, events } = await trace(scenario);
+  expect(result).toEqual(expected);
+  expect(events.at(-1)).toEqual({ kind: 'failure', reason: 'replyUncorrelated', detail });
+  expect(events.filter((event) => event.kind === 'failure')).toHaveLength(1);
+});
+
+test('marks the mismatched reference message in the exchange before the failure', async () => {
+  const { events } = await trace('wrong-message-ref');
+  const previous = events.at(-2);
+  expect(previous?.kind).toBe('exchange');
+  if (previous?.kind !== 'exchange') return;
+  expect(previous.header).toEqual({ messageNumber: true, dialog: true, reference: false });
+});
+
+test('emits no failure event for a failure without a correlation detail', async () => {
+  const { result, events } = await trace('missing');
+  expect(result).toEqual({ kind: 'incomplete', reason: 'statementSequenceBroken' });
+  expect(events.length).toBeGreaterThan(0);
+  expect(events.every((event) => event.kind === 'exchange')).toBe(true);
+});
+
+test('returns the same results and exchanges with and without diagnostics for every scenario', async () => {
+  for (const scenario of scenarios) {
+    for (const format of formatsFor(scenario)) {
+      const plain = await run(scenario, format);
+      const traced = await run(scenario, format, () => undefined);
+      expect(json(traced.result)).toBe(json(plain.result));
+      expect(traced.seen).toEqual(plain.seen);
+    }
+  }
+});
+
+test('a throwing diagnostics callback never changes the result', async () => {
+  for (const scenario of ['initial', 'uncorrelated'] as const) {
+    const plain = await run(scenario, 'mt940');
+    let calls = 0;
+    const throwing = await run(scenario, 'mt940', () => {
+      calls++;
+      throw new Error(privateCanary);
+    });
+    expect(calls).toBeGreaterThan(0);
+    expect(json(throwing.result)).toBe(json(plain.result));
+    expect(throwing.seen).toEqual(plain.seen);
+  }
+});
+
+test('diagnostic events never carry private data', async () => {
+  const secrets = [fakeIng.pin, fakeIng.userId, fakeIng.iban, fakeIng.productId, privateCanary, 'INGFAKE', 'FAKE-ING-SYSTEM'];
+  let traced = 0;
+  for (const scenario of scenarios) {
+    for (const format of formatsFor(scenario)) {
+      const { events } = await trace(scenario, format);
+      traced += events.length;
+      const text = JSON.stringify(events);
+      for (const secret of secrets) {
+        expect(text).not.toContain(secret);
+      }
+    }
+  }
+  expect(traced).toBeGreaterThan(scenarios.length);
+});
+
+const renameSegment =
+  (from: string, to: string) =>
+  (exchange: FinTSTransport): FinTSTransport =>
+  async (url, wire) =>
+    (await exchange(url, wire)).replace(`${from}:`, `${to}:`);
+
+test('summarizes a reply segment ID outside the FinTS pattern as ?', async () => {
+  const { events } = await trace('initial', 'mt940', renameSegment('HIKIM', 'HIxyz'));
+  const replies = exchangeEvents(events).flatMap((event) => event.reply);
+  expect(replies).toContainEqual({ id: '?', nr: 11 });
+  expect(JSON.stringify(events)).not.toContain('HIxyz');
+});
+
+test('shows six-letter parameter segment IDs', async () => {
+  const mt940 = exchangeEvents((await trace('initial')).events).flatMap((event) => event.reply.map((segment) => segment.id));
+  expect(mt940).toEqual(expect.arrayContaining(['HIKAZS', 'HISALS', 'HIPINS']));
+  expect(mt940).not.toContain('?');
+  const camt = exchangeEvents((await trace('initial', 'camt')).events).flatMap((event) => event.reply.map((segment) => segment.id));
+  expect(camt).toContain('HICAZS');
+});
+
+test.each(['HIkazs', 'HIKAZSX', 'HI1AZ', 'MAIER', 'HXABC', 'DIPINS', 'HIkaz'])('summarizes the reply segment ID %s as ?', async (id) => {
+  const { events } = await trace('initial', 'mt940', renameSegment('HIKIM', id));
+  const replies = exchangeEvents(events).flatMap((event) => event.reply);
+  expect(replies).toContainEqual({ id: '?', nr: 11 });
+  expect(JSON.stringify(events)).not.toContain(id);
+});
+
+async function unreadableBodyError(): Promise<unknown> {
+  const transport = createIngTransport(async () => new Response('not base64!', { status: 200 }));
+  return transport(ingFinTsUrl, 'HNHBK:1:3').then(
+    () => {
+      throw new Error('fixture transport accepted an unreadable body');
+    },
+    (error: unknown) => error,
+  );
+}
+
+const failingAt =
+  (failure: () => Promise<unknown>, call: number) =>
+  (exchange: FinTSTransport): FinTSTransport => {
+    let calls = 0;
+    return async (url, wire) => {
+      if (++calls === call) throw await failure();
+      return exchange(url, wire);
+    };
+  };
+
+test.each([
+  ['unreadable', 1, unreadableBodyError, 'loginReplyUnreadable'],
+  ['failed', 1, async () => new Error(privateCanary), 'transportFailed'],
+  ['unreadable', 4, unreadableBodyError, 'transportFailed'],
+  ['failed', 4, async () => new Error(privateCanary), 'transportFailed'],
+] as const)('traces the transport failure %p at exchange %p without changing the result', async (transport, call, failure, reason) => {
+  const plain = await run('initial', 'mt940', undefined, failingAt(failure, call));
+  const { result, events } = await trace('initial', 'mt940', failingAt(failure, call));
+  expect(json(result)).toBe(json(plain.result));
+  expect(result).toMatchObject({ reason });
+  const exchanges = exchangeEvents(events);
+  expect(exchanges).toHaveLength(call);
+  expect(exchanges.filter((event) => event.transport !== undefined)).toHaveLength(1);
+  const last = exchanges.at(-1);
+  expect(last?.index).toBe(call);
+  expect(last?.transport).toBe(transport);
+  expect(last?.reply).toEqual([]);
+  expect(last?.header).toEqual({ messageNumber: false, dialog: false, reference: false });
+  expect(last?.sent.length).toBeGreaterThan(0);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+  expect(events.every(everyObjectFrozen)).toBe(true);
+});
+
+test('summarizes a segment unknown to the decoder by its wire ID', async () => {
+  const { events } = await trace('initial', 'mt940', renameSegment('HIKIM', 'HIXYZ'));
+  const replies = exchangeEvents(events).flatMap((event) => event.reply);
+  expect(replies).toContainEqual({ id: 'HIXYZ', nr: 11 });
+});
+
+function vandalize(value: unknown) {
+  if (value === null || typeof value !== 'object') return;
+  for (const key of Reflect.ownKeys(value)) {
+    const item: unknown = Reflect.get(value, key);
+    vandalize(item);
+    const replacement =
+      typeof item === 'boolean'
+        ? !item
+        : item === 'absent'
+          ? true
+          : typeof item === 'number'
+            ? 0
+            : typeof item === 'string'
+              ? 'HKIDN'
+              : item;
+    Reflect.set(value, key, replacement);
+  }
+}
+
+function everyObjectFrozen(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  return Object.isFrozen(value) && Object.values(value).every(everyObjectFrozen);
+}
+
+test('a callback that mutates every event and throws never changes the result', async () => {
+  for (const scenario of scenarios) {
+    for (const format of formatsFor(scenario)) {
+      const plain = await run(scenario, format);
+      let calls = 0;
+      const vandalized = await run(scenario, format, (event) => {
+        calls++;
+        vandalize(event);
+        throw new Error(privateCanary);
+      });
+      expect(calls).toBeGreaterThan(0);
+      expect(json(vandalized.result)).toBe(json(plain.result));
+      expect(vandalized.seen).toEqual(plain.seen);
+    }
+  }
+});
+
+test('every reported event is deeply frozen', async () => {
+  for (const scenario of ['initial', 'uncorrelated'] as const) {
+    const { events } = await trace(scenario);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every(everyObjectFrozen)).toBe(true);
+  }
+});
+
+const breakFirstTrailer =
+  (exchange: FinTSTransport): FinTSTransport =>
+  async (url, wire) => {
+    const reply = await exchange(url, wire);
+    if (!wire.includes('HKSYN:')) return reply;
+    const broken = reply.replace(/(HNHBS:\d+:1\+)(\d)'$/, (_match, head: string, nr: string) => `${head}${(Number(nr) % 9) + 1}'`);
+    if (broken === reply) throw new Error('fixture trailer not found');
+    return broken;
+  };
+
+test('traces a decoded reply that fails the envelope check without changing the rejection', async () => {
+  const plain = await run('initial', 'mt940', undefined, breakFirstTrailer);
+  expect(plain.result).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+  const { result, events } = await trace('initial', 'mt940', breakFirstTrailer);
+  expect(json(result)).toBe(json(plain.result));
+  expect(events).toHaveLength(1);
+  const [event] = exchangeEvents(events);
+  expect(event?.index).toBe(1);
+  expect(event?.header).toEqual({ messageNumber: true, dialog: true, reference: 'absent' });
+  expect(event?.reply.map((segment) => segment.id)).toEqual(expect.arrayContaining(['HNHBK', 'HIRMG', 'HISYN', 'HNHBS']));
+});
+
+test('traces an undecodable reply as an empty reply with failed header checks', async () => {
+  const { result, events } = await trace('init-garbage');
+  expect(result).toEqual({ kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' });
+  const last = events.at(-1);
+  expect(last?.kind).toBe('exchange');
+  if (last?.kind !== 'exchange') return;
+  expect(last.index).toBe(exchangeEvents(events).length);
+  expect(last.sent.map((segment) => segment.id)).toContain('HKIDN');
+  expect(last.reply).toEqual([]);
+  expect(last.header).toEqual({ messageNumber: false, dialog: false, reference: false });
+});
+
+test('projects only bounded integers from decoded segment numbers and answer codes', () => {
+  const feedback = {
+    header: { segId: 'HIRMS', segNr: Number.NaN, version: 2, refSegNr: 1000 },
+    answers: [{ code: 10000 }, { code: 20 }, { code: -1 }, { code: 12.5 }],
+  };
+  const general = { header: { segId: 'HIRMG', segNr: 1000, version: 2, refSegNr: -1 }, answers: [{ code: 9999 }, { code: 0 }] };
+  const negative = { header: { segId: 'HIKAZ', segNr: -1, version: 6, refSegNr: 12.5 } };
+  const fraction = { header: { segId: 'HIKAZ', segNr: 12.5, version: 6, refSegNr: Number.NaN } };
+  const zero = { header: { segId: 'HIKAZ', segNr: 0, version: 6, refSegNr: 0 } };
+  const bounds = { header: { segId: 'HISAL', segNr: 999, version: 6, refSegNr: 1 } };
+  const segments: Segment[] = [feedback, general, negative, fraction, zero, bounds];
+  expect(summarizeMessage(new Message(segments))).toStrictEqual([
+    { id: 'HIRMS', nr: null, codes: [20] },
+    { id: 'HIRMG', nr: null, codes: [9999, 0] },
+    { id: 'HIKAZ', nr: null },
+    { id: 'HIKAZ', nr: null },
+    { id: 'HIKAZ', nr: null },
+    { id: 'HISAL', nr: 999, ref: 1 },
+  ]);
+});
+
+const segmentWith = (segId: string): Segment => ({ header: { segId, segNr: 5, version: 1 } });
+
+test.each(['HIKAZS', 'HISALS', 'HIPINS', 'HITANS', 'HNVSK', 'HKKAZ', 'HNSHK'])('shows the FinTS segment ID %s', (id) => {
+  expect(summarizeMessage(new Message([segmentWith(id)]))).toStrictEqual([{ id, nr: 5 }]);
+});
+
+test.each(['MAIER', 'HXABC', 'HIKAZSX', 'HIkaz', 'DIPINS', 'HIKAZT', 'HKAZ'])('summarizes the segment ID %s as ?', (id) => {
+  const unknown = { header: { segId: 'UNKNOW', segNr: 5, version: 1 }, originalId: id };
+  expect(summarizeMessage(new Message([segmentWith(id), unknown]))).toStrictEqual([
+    { id: '?', nr: 5 },
+    { id: '?', nr: 5 },
+  ]);
+});
+
+function encryptedMessage() {
+  const message = new CustomerMessage('SYNTHETIC-DIALOG', 3);
+  message.sign(280, '50010517', 'synthetic-user', 'synthetic-pin', 'synthetic-system');
+  const general = { header: { segId: 'HIRMG', segNr: 0, version: 2 }, answers: [{ code: 10, text: 'Fixture' }] };
+  const feedback = { header: { segId: 'HIRMS', segNr: 0, version: 2, refSegNr: 3 }, answers: [{ code: 20, text: 'Fixture' }] };
+  message.addSegment(general);
+  message.addSegment(feedback);
+  return message.encode();
+}
+
+test('lists the encryption envelope of an encrypted reply with its segment numbers', () => {
+  const wire = encryptedMessage();
+  expect(wire).toContain("'HNVSK:998:");
+  expect(wire).toContain("'HNVSD:999:");
+  expect(summarizeMessage(Message.decode(wire), wire)).toStrictEqual([
+    { id: 'HNHBK', nr: 1 },
+    { id: 'HNVSK', nr: 998 },
+    { id: 'HNVSD', nr: 999 },
+    { id: 'HNSHK', nr: 2 },
+    { id: 'HIRMG', nr: 3, codes: [10] },
+    { id: 'HIRMS', nr: 4, ref: 3, codes: [20] },
+    { id: 'HNSHA', nr: 5 },
+    { id: 'HNHBS', nr: 6 },
+  ]);
+  const summary = JSON.stringify(summarizeMessage(Message.decode(wire), wire));
+  for (const secret of ['synthetic-user', 'synthetic-pin', 'synthetic-system', 'SYNTHETIC-DIALOG', 'Fixture']) {
+    expect(summary).not.toContain(secret);
+  }
+});
+
+test('lists no envelope for an unencrypted message or an HNVSK not followed by HNVSD', () => {
+  const plain = "HNHBK:1:3+000000000000+300+0+1'HIRMG:2:2+0010::Fixture'HNHBS:3:1+1'";
+  expect(summarizeMessage(Message.decode(plain), plain).map((segment) => segment.id)).toEqual(['HNHBK', 'HIRMG', 'HNHBS']);
+  const wire = encryptedMessage();
+  const split = wire.replace("'HNVSD:999:", "'HIRMG:997:2+0010::Fixture'HNVSD:999:");
+  const decoded = Message.decode(split);
+  expect(summarizeMessage(decoded, split)).toStrictEqual(summarizeMessage(decoded));
+});
+
+test('lists the encryption envelope of every sent message', async () => {
+  const { events } = await trace('initial');
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.length).toBeGreaterThan(0);
+  for (const event of exchanges) {
+    expect(event.sent.slice(0, 4).map((segment) => [segment.id, segment.nr])).toEqual([
+      ['HNHBK', 1],
+      ['HNVSK', 998],
+      ['HNVSD', 999],
+      ['HNSHK', 2],
+    ]);
+    expect(event.sent.filter((segment) => segment.id === 'HNVSK' || segment.id === 'HNVSD')).toHaveLength(2);
+    expect(event.reply.some((segment) => segment.id === 'HNVSK' || segment.id === 'HNVSD')).toBe(false);
+  }
+});
+
+const withLength = (wire: string) =>
+  wire.replace(/^(HNHBK:1:3\+)\d{12}/, (_match, head: string) => `${head}${String(wire.length).padStart(12, '0')}`);
+
+const encryptReplies =
+  (exchange: FinTSTransport): FinTSTransport =>
+  async (url, wire) => {
+    const reply = await exchange(url, wire);
+    const envelope = wire.match(/'(HNVSK:998:3\+.*?')HNVSD:999:/s)?.[1];
+    const parts = reply.match(/^(HNHBK:[^']*')(.*)(HNHBS:[^']*')$/s);
+    if (!envelope || !parts) throw new Error('fixture envelope not found');
+    const [, header, inner, trailer] = parts;
+    return withLength(`${header}${envelope}HNVSD:999:1+@${inner?.length}@${inner}'${trailer}`);
+  };
+
+test('lists the encryption envelope of encrypted replies without changing the result', async () => {
+  const plain = await run('initial', 'mt940');
+  const encrypted = await run('initial', 'mt940', undefined, encryptReplies);
+  expect(json(encrypted.result)).toBe(json(plain.result));
+  const { result, events } = await trace('initial', 'mt940', encryptReplies);
+  expect(json(result)).toBe(json(plain.result));
+  const exchanges = exchangeEvents(events);
+  expect(exchanges).toHaveLength(plain.seen.length);
+  for (const event of exchanges) {
+    expect(event.reply.slice(0, 4).map((segment) => [segment.id, segment.nr])).toEqual([
+      ['HNHBK', 1],
+      ['HNVSK', 998],
+      ['HNVSD', 999],
+      ['HIRMG', 2],
+    ]);
+  }
+  expect(JSON.stringify(events)).not.toContain(fakeIng.userId);
+});
+
+const alterReply =
+  (call: number, edit: (reply: string) => string) =>
+  (exchange: FinTSTransport): FinTSTransport => {
+    let calls = 0;
+    return async (url, wire) => {
+      const reply = await exchange(url, wire);
+      if (++calls !== call) return reply;
+      const altered = edit(reply);
+      if (altered === reply) throw new Error('fixture edit not applied');
+      return withLength(altered);
+    };
+  };
+
+const headerFields = /^(HNHBK:1:3\+\d{12}\+300\+)([^+']+)\+(\d+)'/;
+const withDialog = (dialogId: string) => (reply: string) =>
+  reply.replace(headerFields, (_match, head: string, _dialog: string, msgNr: string) => `${head}${dialogId}+${msgNr}'`);
+const withMessageNumber = (msgNr: number) => (reply: string) =>
+  reply
+    .replace(headerFields, (_match, head: string, dialogId: string) => `${head}${dialogId}+${msgNr}'`)
+    .replace(/(HNHBS:\d+:1\+)\d+'$/, (_match, head: string) => `${head}${msgNr}'`);
+const beforeTrailer = (segment: string) => (reply: string) =>
+  reply.replace(/'(HNHBS:\d+:1\+\d+')$/, (_match, trailer: string) => `'${segment}'${trailer}`);
+const extraMark = (reply: string) => reply.replace("HIRMG:2:2+0010::Received'", "HIRMG:2:2+0010::Received+3040::More:PAGE?+3'");
+const setupFailure = { kind: 'failed', authRejected: false, reason: 'replyUncorrelated' } as const;
+const statementFailure = { kind: 'incomplete', reason: 'replyUncorrelated' } as const;
+
+test.each([
+  ['orderReplyMissing', 2, beforeTrailer('HISPA:3:3+J:DE43500105170000000041:INGDDEFFXXX:0000000041::280:50010517'), setupFailure],
+  ['messageNumber', 1, withMessageNumber(2), setupFailure],
+  ['dialogId', 2, withDialog('INGFAKE-02'), setupFailure],
+  ['challengeReference', 1, beforeTrailer('HITAN:12:7:777+4'), setupFailure],
+  ['dialogNotOpened', 1, withDialog('0'), setupFailure],
+  ['continuationCount', 4, extraMark, statementFailure],
+] as const)('names the failed check %s for a reply altered at exchange %p', async (detail, call, edit, expected) => {
+  const plain = await run('initial', 'mt940', undefined, alterReply(call, edit));
+  const events: DiagnosticEvent[] = [];
+  const traced = await run(
+    'initial',
+    'mt940',
+    (event) => {
+      events.push(event);
+    },
+    alterReply(call, edit),
+  );
+  expect(plain.result).toEqual(expected);
+  expect(json(traced.result)).toBe(json(plain.result));
+  expect(traced.seen).toEqual(plain.seen);
+  expect(events.at(-1)).toEqual({ kind: 'failure', reason: 'replyUncorrelated', detail });
+  expect(events.filter((event) => event.kind === 'failure')).toHaveLength(1);
+  expect(exchangeEvents(events).map((event) => event.index)).toEqual(Array.from({ length: call }, (_item, index) => index + 1));
+});
