@@ -281,7 +281,7 @@ describe('--diagnose', () => {
 
   test.each([
     ['an unreadable body', unreadableBodyError, 'unreadable body'],
-    ['a failed transport', async () => new Error(fakeIng.pin), 'no reply: transport failed'],
+    ['a failed transport', async () => new Error(fakeIng.pin), 'no usable FinTS reply'],
   ] as const)('traces %s as an exchange, not as no exchange', async (_name, failure, label) => {
     const result = await diagnosed('initial', failFirst(failure));
     expect(result.code).toBe(1);
@@ -290,7 +290,15 @@ describe('--diagnose', () => {
     expect(result.out.filter((line) => line.startsWith('#'))).toHaveLength(1);
     const line = result.out.at(-1);
     expect(line).toStartWith('#1 sent HNHBK:1 ');
-    expect(line).toEndWith(` | reply (${label}) | header messageNumber=mismatch dialog=mismatch reference=mismatch`);
+    expect(line).toEndWith(` | reply (${label}) | header unavailable`);
+  });
+
+  test('traces an undecodable reply without header flags', async () => {
+    const result = await diagnosed('init-garbage');
+    expect(result.code).toBe(1);
+    const line = result.out.at(-1);
+    expect(line).toMatch(/^#\d+ sent HNHBK:1 .+ \| reply \(undecodable\) \| header unavailable$/);
+    expect(result.out.filter((line) => line.includes('header unavailable'))).toHaveLength(1);
   });
 
   test('leaves the output unchanged without --diagnose', async () => {
@@ -333,13 +341,13 @@ describe('--diagnose', () => {
       reply: [],
       header: { messageNumber: false, dialog: false, reference: false },
     });
-    expect(line).toBe('#1 sent HNHBK:1 | reply (undecodable) | header messageNumber=mismatch dialog=mismatch reference=mismatch');
+    expect(line).toBe('#1 sent HNHBK:1 | reply (undecodable) | header unavailable');
     expectPrivateOutput(line, '');
   });
 
   test.each([
     ['unreadable', 'unreadable body'],
-    ['failed', 'no reply: transport failed'],
+    ['failed', 'no usable FinTS reply'],
   ] as const)('marks a %s transport', (transport, label) => {
     const line = describeDiagnostic({
       kind: 'exchange',
@@ -349,7 +357,7 @@ describe('--diagnose', () => {
       header: { messageNumber: false, dialog: false, reference: false },
       transport,
     });
-    expect(line).toBe(`#2 sent HNHBK:1 | reply (${label}) | header messageNumber=mismatch dialog=mismatch reference=mismatch`);
+    expect(line).toBe(`#2 sent HNHBK:1 | reply (${label}) | header unavailable`);
     expectPrivateOutput(line, '');
   });
 });

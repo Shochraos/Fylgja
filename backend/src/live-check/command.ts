@@ -27,7 +27,7 @@ const notInteractive = 'live-check read needs an interactive terminal. It never 
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const bookingsName = 'bookings.json';
 const noExchange = 'No messages were exchanged with ING.';
-const replyFailures = { unreadable: '(unreadable body)', failed: '(no reply: transport failed)' } as const;
+const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable FinTS reply)' } as const;
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
@@ -131,9 +131,9 @@ function flag(value: boolean | 'absent'): string {
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
   const { index, sent, reply, header } = event;
-  const replied = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : describeSegments(reply);
+  const unusable = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : undefined;
   const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${flag(header.reference)}`;
-  return `#${index} sent ${describeSegments(sent)} | reply ${replied} | header ${flags}`;
+  return `#${index} sent ${describeSegments(sent)} | reply ${unusable ?? describeSegments(reply)} | header ${unusable ? 'unavailable' : flags}`;
 }
 
 export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
