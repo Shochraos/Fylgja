@@ -8,7 +8,8 @@
     "lint": "biome ci .",
     "format": "biome format --write .",
     "test": "bun test",
-    "verify:fints": "bun run --no-env-file scripts/verify-fints.ts"
+    "verify:fints": "bun run --no-env-file scripts/verify-fints.ts",
+    "live-check": "bun run --no-env-file scripts/live-check.ts"
   },
   "dependencies": {
     "lib-fints": "1.5.3"

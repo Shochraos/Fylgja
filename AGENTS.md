@@ -5,6 +5,7 @@
 - `backend/src/banking/sync.ts` reconciles overlapping reads and delivers batches. `backend/src/banking/state-store.ts` owns locking, checkpoints and recovery.
 - `backend/src/banking/fints/`: `ing-reader` handles the ING dialogue, `ing-statements` parses statements, `ing-transport` handles requests, `checks` and `types` define shared validation and results, and `fake-ing-bank` provides the offline fixtures.
 - `backend/scripts/verify-fints.ts` runs the real reader against the simulated bank. `backend/tests/` holds the offline suite; `backend/patches/` holds the local `lib-fints` patch and its license.
+- `backend/src/live-check/` and `backend/scripts/live-check.ts` implement `bun run live-check`, the owner-run read of one closed ING period. CI never runs it.
 - `.github/workflows/backend.yml` runs the backend checks. `flake.nix` defines the development shell and the README/license package.
 
 ## Implementation rules

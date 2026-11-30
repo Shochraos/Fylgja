@@ -41,6 +41,32 @@ If `deliver` throws, sync returns `deliveryFailed` and leaves the checkpoint unc
 
 The reader requests closed booking dates within the period the bank advertises. It accepts MT940 and CAMT.052.001.08 statements that identify the requested account, reconcile their booked balances and cover the requested end date. A later balance does not prove that missing statement days were empty. If approval is required, the reader stops without submitting or polling for a TAN. A `9xxx` reply during login halts authentication. An unreadable login reply also halts authentication. Sync won't try again until you [reset authentication](#interrupted-runs-and-upgrades). [ING's FinTS help](https://www.ing.de/hilfe/log-in/fints/) distinguishes the Girokonto's 90-day transaction lookback from the separate requirement to log in to online banking every 90 days. A successful read alone does not prove unattended sync: compare an initial read locally, then repeat from a fresh process after a new booking appears.
 
+### Live check on your own machine
+
+`bun run live-check` reads one closed period from your own ING account and saves the bookings to a private file. Run it by hand in a terminal on your own machine. It asks for your ING username and PIN at hidden prompts, and refuses to run from pipes, files or CI. CI never runs it.
+
+Create a data directory outside this checkout, readable only by you, with a `config.json` that holds only these three keys. The values below are placeholders:
+
+```sh
+mkdir -p -m 700 ~/.local/state/finance-tracker/ing-live
+cd ~/.local/state/finance-tracker/ing-live
+(umask 077 && cat > config.json) <<'EOF'
+{ "accountKey": "my-giro", "iban": "DE00000000000000000000", "productId": "YOUR-PRODUCT-ID" }
+EOF
+```
+
+`accountKey` is a stable local name, `iban` is your Girokonto IBAN and `productId` is the application's registered FinTS product ID. Use `--dir=PATH` to pick another directory.
+
+From `backend/`, start with a short closed period within the last 90 days:
+
+```sh
+bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD
+```
+
+The command prints the number of bookings and how many were new, then saves them to `bookings.json` in the data directory. It never prints your login, IBAN, amounts or booking text. Compare the saved bookings with online banking. After a new booking appears, read the same period again from a fresh process; it should add only that booking.
+
+If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `bun run live-check reset-auth`. If a run was interrupted, run `bun run live-check recover`, then `reset-auth` before the next read. Neither command contacts ING.
+
 ### Interrupted runs and upgrades
 
 Use a separate owner-only `LocalStateStore` directory for each account. `busy` means another process holds the directory lock. If the lock is free but `interrupted-run.json` remains, `syncAccount` and `store.resetAuth(accountKey)` return `recoveryRequired` with `interruptedRun`. Call `store.recoverInterruptedRun(accountKey, { acknowledgeUnknownOutcome: true })` to recover. `recovered` means the previous checkpoint was restored and authentication is halted. Call `store.resetAuth(accountKey)` separately only when a fresh login is appropriate. Neither recovery nor reset contacts the bank. Do not delete the marker or checkpoint to force a retry.
