@@ -45,27 +45,33 @@ The reader requests closed booking dates within the period the bank advertises. 
 
 `bun run live-check` reads one closed period from your own ING account and saves the bookings to a private file. Run it by hand in a terminal on your own machine. It asks for your ING username and PIN at hidden prompts, and refuses to run from pipes, files or CI, or whenever the `CI` variable is set. CI never runs it.
 
-Pick one data directory outside this checkout and pass the same `--dir` to `read`, `reset-auth` and `recover`. Without `--dir`, all three use `$XDG_STATE_HOME/finance-tracker/ing-live`, or `~/.local/state/finance-tracker/ing-live` if `XDG_STATE_HOME` is not an absolute path. The examples below set `DIR` once. Create the directory with a `config.json` that holds only these three keys. The values are placeholders:
+Pick one data directory outside this checkout and pass the same `--dir` to `read`, `reset-auth` and `recover`. Without `--dir`, all three use `$XDG_STATE_HOME/finance-tracker/ing-live`, or `~/.local/state/finance-tracker/ing-live` if `XDG_STATE_HOME` is not an absolute path. The examples below set `DIR` once. Create the directory and an empty, private `config.json` without overwriting an existing one:
 
 ```sh
 DIR=~/.local/state/finance-tracker/ing-live
 mkdir -p -m 700 "$DIR"
-(umask 077 && cat > "$DIR/config.json") <<'EOF'
-{ "accountKey": "my-giro", "iban": "DE00000000000000000000", "productId": "YOUR-PRODUCT-ID" }
-EOF
+test -e "$DIR/config.json" || install -m 600 /dev/null "$DIR/config.json"
 ```
 
-`accountKey` is a stable local name, `iban` is your Girokonto IBAN and `productId` is the application's registered FinTS product ID.
+Then open `"$DIR/config.json"` in a text editor and enter your own values, so they never become shell commands or land in your shell history. It must hold only these three keys and must keep mode 600. The values below are placeholders, and the command refuses them:
 
-From `backend/`, run the first-run safety step. Type your username, then press Ctrl-C at the PIN prompt. The command should print `Cancelled. Nothing was sent to ING.`, and nothing you typed should appear:
+```json
+{ "accountKey": "my-giro", "iban": "DE00500105170000000000", "productId": "YOUR-PRODUCT-ID" }
+```
+
+`accountKey` is a stable local name, `iban` is your Girokonto IBAN and `productId` is the application's registered FinTS product ID. The command checks the IBAN, including the ING bank code and checksum, before it asks for anything.
+
+From `backend/`, run the first-run safety step with a closed window within the last 90 days, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
 
 ```sh
 bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD --dir="$DIR"
 ```
 
-Then run the same command again and enter both values for a short closed period within the last 90 days. It prints the number of bookings and how many were new, then saves them to `bookings.json` in the data directory. It never prints your login, IBAN, amounts or booking text. Compare the saved bookings with online banking.
+Then run the same command again and enter both real values. It saves the bookings and the booked balance to `bookings.json` in the data directory, then prints the number of bookings and how many were new. It never prints your login, IBAN, amounts or booking text. Compare the saved bookings and the booked balance with online banking.
 
 To check an overlapping read, wait for a new booking and for its booking day to close. Then read a window that overlaps the previous one and ends on or after that day. It should report 1 new. Run the same window again. It should report 0 new.
+
+Leave `bookings.json` in place between reads. If you move or replace it, an overlapping read reports `deliveryFailed` and the checkpoint does not move. Restore the file or start with a new data directory.
 
 If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `bun run live-check reset-auth --dir="$DIR"`. If a run was interrupted, run `bun run live-check recover --dir="$DIR"`, then `reset-auth` with the same `--dir` before the next read. Neither command contacts ING.
 

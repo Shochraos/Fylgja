@@ -214,6 +214,14 @@ describe('loadConfig', () => {
     expect(await loadConfig(await write(JSON.stringify(validConfig), 0o620))).toBe('configUnsafe');
   });
 
+  test('returns configUnsafe for a read-only file', async () => {
+    expect(await loadConfig(await write(JSON.stringify(validConfig), 0o400))).toBe('configUnsafe');
+  });
+
+  test('returns configUnsafe for an executable owner-only file', async () => {
+    expect(await loadConfig(await write(JSON.stringify(validConfig), 0o700))).toBe('configUnsafe');
+  });
+
   test('returns configUnsafe for an open directory', async () => {
     const dir = await write(JSON.stringify(validConfig));
     await chmod(dir, 0o755);
@@ -344,6 +352,11 @@ describe('loadConfig', () => {
     ['an empty productId', JSON.stringify({ ...validConfig, productId: '' })],
     ['an oversized file', JSON.stringify({ ...validConfig, accountKey: 'k'.repeat(5000) })],
     ['an overlong accountKey', JSON.stringify({ ...validConfig, accountKey: 'k'.repeat(513) })],
+    ['an accountKey of 257 characters', JSON.stringify({ ...validConfig, accountKey: 'k'.repeat(257) })],
+    ['an accountKey of 512 characters', JSON.stringify({ ...validConfig, accountKey: 'k'.repeat(512) })],
+    ['a wrong IBAN checksum', JSON.stringify({ ...validConfig, iban: 'DE58500105170000000042' })],
+    ['the placeholder IBAN', JSON.stringify({ ...validConfig, iban: 'DE00500105170000000000' })],
+    ['a non-ING bank code', JSON.stringify({ ...validConfig, iban: 'DE89370400440532013000' })],
   ])('returns configInvalid for %s', async (_name, text) => {
     expect(await loadConfig(await write(text))).toBe('configInvalid');
   });
@@ -362,6 +375,11 @@ describe('loadConfig', () => {
 
   test('returns the valid config', async () => {
     expect(await loadConfig(await write(JSON.stringify(validConfig)))).toEqual(validConfig);
+  });
+
+  test('accepts an accountKey of 256 characters', async () => {
+    const config = { ...validConfig, accountKey: 'k'.repeat(256) };
+    expect(await loadConfig(await write(JSON.stringify(config)))).toEqual(config);
   });
 
   test('accepts a productId of 25 characters', async () => {

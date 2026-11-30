@@ -35,6 +35,7 @@ export function readHidden(terminal: HiddenTerminal, write: (text: string) => vo
     };
 
     const consume = (character: string): Outcome | undefined => {
+      if (character === '\x03' || character === '\x04') return { kind: 'value', value: undefined };
       if (mode === 'escape') {
         if (character === '[') mode = 'csi';
         else if (character === 'O') mode = 'ss3';
@@ -52,7 +53,6 @@ export function readHidden(terminal: HiddenTerminal, write: (text: string) => vo
       }
       if (character === '\x1b') mode = 'escape';
       else if (character === '\r' || character === '\n') return { kind: 'value', value };
-      else if (character === '\x03' || character === '\x04') return { kind: 'value', value: undefined };
       else if (character === '\x7f' || character === '\b') value = Array.from(value).slice(0, -1).join('');
       else if (character >= '\x20') value += character;
       return undefined;

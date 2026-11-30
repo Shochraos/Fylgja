@@ -29,10 +29,11 @@ const bookingsName = 'bookings.json';
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
-  authHalted: 'Login halted. Check your login in online banking before running reset-auth.',
-  deliveryFailed: 'Saving bookings failed. The checkpoint did not move. Retry the same period.',
+  authHalted: 'Login halted. Check your login in online banking, then run bun run live-check reset-auth with the same --dir.',
+  deliveryFailed:
+    'Saving bookings failed. The checkpoint did not move. If bookings.json was moved or replaced, restore it or start with a new data directory.',
   busy: 'Another live check is using this data directory.',
-  recoveryRequired: 'A previous run was interrupted. Run: bun run live-check recover',
+  recoveryRequired: 'A previous run was interrupted. Run bun run live-check recover with the same --dir as this read.',
 };
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
 const unfinishedRead = 'The read did not finish. Note the reason above.';
@@ -72,7 +73,7 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
   );
   if (result.kind !== 'complete') return report(io, result, unfinishedRead);
   io.out(`complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
-  io.out(`Saved to ${join(command.dir, bookingsName)}.`);
+  io.out(`Saved to ${bookingsName} in the data directory.`);
   return 0;
 }
 
@@ -85,7 +86,7 @@ async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: '
     return 0;
   }
   const result = await store.recoverInterruptedRun(config.accountKey, { acknowledgeUnknownOutcome: true });
-  if (result.kind === 'recovered') io.out('Recovered. Authentication is halted; run reset-auth before the next read.');
+  if (result.kind === 'recovered') io.out('Recovered. Authentication is halted; run reset-auth with the same --dir before the next read.');
   else if (result.kind === 'notNeeded') io.out('Nothing to recover.');
   else return report(io, result, notRecovered);
   return 0;

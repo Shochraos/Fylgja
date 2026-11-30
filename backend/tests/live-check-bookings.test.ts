@@ -110,7 +110,7 @@ describe('createBookingsFile', () => {
 
   test('sorts by booking date then id', async () => {
     const { repeat } = await batches();
-    await createBookingsFile(path, 'a')({ ...repeat, bookings: [...repeat.bookings].reverse() });
+    await createBookingsFile(path, 'a')({ ...repeat, newBookings: repeat.bookings, bookings: [...repeat.bookings].reverse() });
     const rows = (await readDocument()).bookings;
     expect(rows).toEqual(ordered(rows));
     expect(rows).toEqual(ordered(repeat.bookings.map(fileEntry)));
@@ -296,6 +296,54 @@ describe('createBookingsFile', () => {
       await writeFile(path, Buffer.alloc(16 * 1024 * 1024 + 1, 0x20), { mode: 0o600 });
       await expect(Promise.resolve(createBookingsFile(path, 'a')(initial))).rejects.toThrow();
       expect((await stat(path)).size).toBe(16 * 1024 * 1024 + 1);
+    });
+  });
+
+  describe('committed bookings', () => {
+    test('refuses a replay when the file was deleted', async () => {
+      const { initial, repeat } = await batches();
+      const deliver = createBookingsFile(path, 'a');
+      await deliver(initial);
+      await deliver(repeat);
+      await rm(path);
+      await expect(Promise.resolve(deliver({ ...repeat, newBookings: [] }))).rejects.toThrow();
+      expect(await readdir(dataDir)).toEqual([]);
+    });
+
+    test('refuses a replay when the file was replaced by an older copy', async () => {
+      const { initial, repeat } = await batches();
+      const deliver = createBookingsFile(path, 'a');
+      await deliver(initial);
+      const older = await readFile(path, 'utf8');
+      await deliver(repeat);
+      await writeFile(path, older, { mode: 0o600 });
+      await expect(Promise.resolve(deliver({ ...repeat, newBookings: [] }))).rejects.toThrow();
+      expect(await readFile(path, 'utf8')).toBe(older);
+      expect(await readdir(dataDir)).toEqual(['bookings.json']);
+    });
+
+    test('accepts a replay of the same window with the file intact', async () => {
+      const { initial, repeat } = await batches();
+      const deliver = createBookingsFile(path, 'a');
+      await deliver(initial);
+      await deliver(repeat);
+      const before = await readFile(path, 'utf8');
+      await deliver({ ...repeat, newBookings: [] });
+      expect(await readFile(path, 'utf8')).toBe(before);
+    });
+
+    test('keeps extra ids that the batch does not mention', async () => {
+      const { initial, repeat } = await batches();
+      const deliver = createBookingsFile(path, 'a');
+      await deliver({ ...repeat, newBookings: repeat.bookings });
+      await deliver({ ...initial, newBookings: [] });
+      expect((await readDocument()).bookings.length).toBe(3);
+    });
+
+    test('does not check bookings that the batch delivers as new', async () => {
+      const { initial } = await batches();
+      await createBookingsFile(path, 'a')(initial);
+      expect((await readDocument()).bookings.length).toBe(2);
     });
   });
 

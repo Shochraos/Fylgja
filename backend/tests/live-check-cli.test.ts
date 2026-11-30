@@ -9,6 +9,7 @@ import { setupMessages } from '../src/live-check/settings';
 import { expectNoCanaries } from './fixtures/canaries';
 
 const command = fileURLToPath(new URL('../scripts/live-check.ts', import.meta.url));
+const backend = fileURLToPath(new URL('../', import.meta.url));
 
 function liveCheck(args: string[], home: string) {
   return Bun.spawnSync([process.execPath, '--no-env-file', command, ...args], {
@@ -25,6 +26,24 @@ test('refuses unsupported arguments', () => {
   expect(stdout.toString()).toBe('');
   expect(stderr.toString()).toBe(`${setupMessages.usage}\n`);
   expectNoCanaries(stdout.toString(), stderr.toString());
+});
+
+test('the package command refuses unsupported arguments without echoing them', () => {
+  const { exitCode, stdout, stderr } = Bun.spawnSync(
+    [process.execPath, 'run', '--no-env-file', 'live-check', '--mode=SYNTHETIC_ARGV_CANARY'],
+    {
+      cwd: backend,
+      env: { TMPDIR: tmpdir(), HOME: tmpdir() },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
+  expect(exitCode).toBe(2);
+  expect(stdout.toString()).toBe('');
+  expect(stderr.toString()).toBe(`${setupMessages.usage}\n`);
+  expect(stdout.toString().includes('SYNTHETIC_ARGV_CANARY')).toBe(false);
+  expect(stderr.toString().includes('SYNTHETIC_ARGV_CANARY')).toBe(false);
 });
 
 test('refuses to prompt without a terminal', async () => {

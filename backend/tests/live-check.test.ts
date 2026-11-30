@@ -13,6 +13,7 @@ import { FakeTerminal } from './fixtures/fake-terminal';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
+const savedLine = 'Saved to bookings.json in the data directory.';
 const readArgs = (dir: string) => ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`, `--dir=${dir}`];
 
 let scratch: string;
@@ -94,7 +95,7 @@ describe('read', () => {
   test('reads, saves and reports counts', async () => {
     const result = await run('initial');
     expect(result.code).toBe(0);
-    expect(result.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', `Saved to ${dir}/bookings.json.`]);
+    expect(result.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
     expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n']);
     expect(result.counts.factory).toBe(1);
     expect(await bookingCount()).toBe(2);
@@ -106,7 +107,7 @@ describe('read', () => {
     await run('initial');
     const result = await run('repeat');
     expect(result.code).toBe(0);
-    expect(result.out).toEqual(['complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', `Saved to ${dir}/bookings.json.`]);
+    expect(result.out).toEqual(['complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
     expect(await bookingCount()).toBe(3);
   });
 
@@ -122,7 +123,7 @@ describe('read', () => {
     expect(refused.code).toBe(1);
     expect(refused.out).toEqual([
       'authHalted (initializationRefused)',
-      'Login halted. Check your login in online banking before running reset-auth.',
+      'Login halted. Check your login in online banking, then run bun run live-check reset-auth with the same --dir.',
     ]);
     const halted = await run('initial');
     expect(halted.code).toBe(1);
@@ -143,7 +144,7 @@ describe('read', () => {
     expect(result.code).toBe(1);
     expect(result.out).toEqual([
       'deliveryFailed (deliveryFailed)',
-      'Saving bookings failed. The checkpoint did not move. Retry the same period.',
+      'Saving bookings failed. The checkpoint did not move. If bookings.json was moved or replaced, restore it or start with a new data directory.',
     ]);
     expect(await exists(join(dir, 'state', 'state.json'))).toBe(false);
   });
@@ -187,14 +188,17 @@ describe('read', () => {
     test('a read asks for recovery', async () => {
       const result = await run('initial');
       expect(result.code).toBe(1);
-      expect(result.out).toEqual(['recoveryRequired (interruptedRun)', 'A previous run was interrupted. Run: bun run live-check recover']);
+      expect(result.out).toEqual([
+        'recoveryRequired (interruptedRun)',
+        'A previous run was interrupted. Run bun run live-check recover with the same --dir as this read.',
+      ]);
       expect(result.counts.wire).toBe(0);
     });
 
     test('recover halts authentication until reset-auth', async () => {
       const recovered = await run('initial', { args: ['recover', `--dir=${dir}`] });
       expect(recovered.code).toBe(0);
-      expect(recovered.out).toEqual(['Recovered. Authentication is halted; run reset-auth before the next read.']);
+      expect(recovered.out).toEqual(['Recovered. Authentication is halted; run reset-auth with the same --dir before the next read.']);
       expect(recovered.counts.factory).toBe(0);
       const halted = await run('initial');
       expect(halted.out[0]).toBe('authHalted');
@@ -302,6 +306,21 @@ describe('refusals', () => {
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
     expect(terminal.rawModes).toEqual([true, false, true, false]);
     expect(terminal.listenerCount).toBe(0);
+  });
+
+  test('Ctrl-C after an escape at the PIN', async () => {
+    const terminal = new FakeTerminal([`${fakeIng.userId}\r`, 'pin\x1b\x03', '\r']);
+    const result = await run('initial', { terminal });
+    expect(result.code).toBe(2);
+    expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n', `${cancelled}\n`]);
+    expect(result.out).toEqual([]);
+    expect(result.counts).toEqual({ factory: 0, wire: 0 });
+    expect(terminal.listenerCount).toBe(0);
+  });
+
+  test('an invalid IBAN in the config', async () => {
+    await writeConfig(dir, { accountKey: fakeIng.accountKey, iban: 'DE00500105170000000000', productId: fakeIng.productId });
+    await refused({}, setupMessages.configInvalid);
   });
 
   test('Ctrl-D at the username', async () => {

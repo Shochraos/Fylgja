@@ -81,6 +81,20 @@ describe('readHidden', () => {
     }
   });
 
+  test.each([
+    ['escape', 'ab\x1b\x03'],
+    ['CSI', 'ab\x1b[1;\x03'],
+    ['SS3', 'ab\x1bO\x03'],
+    ['escape and Ctrl-D', 'ab\x1b\x04'],
+    ['CSI and Ctrl-D', 'ab\x1b[1;\x04'],
+    ['SS3 and Ctrl-D', 'ab\x1bO\x04'],
+  ])('cancels from the %s state', async (_name, chunk) => {
+    const terminal = new FakeTerminal([chunk, 'more\r']);
+    expect(await readHidden(terminal, () => {}, 'PIN: ')).toBeUndefined();
+    expect(terminal.rawModes.at(-1)).toBe(false);
+    expect(terminal.listenerCount).toBe(0);
+  });
+
   test('refuses a terminal that is not a TTY', async () => {
     const terminal = new FakeTerminal([], false);
     expect(await readHidden(terminal, () => {}, 'PIN: ')).toBeUndefined();
@@ -99,6 +113,7 @@ describe('readHidden', () => {
     const { writes, write } = collector();
     await expect(readHidden(terminal, write, 'PIN: ')).rejects.toThrow('raw mode unavailable');
     expect(terminal.rawModes).toEqual([true, false]);
+    expect(terminal.events).toContain('pause');
     expect(terminal.paused).toBe(true);
     expect(terminal.listenerCount).toBe(0);
     expect(writes).toEqual(['\n']);

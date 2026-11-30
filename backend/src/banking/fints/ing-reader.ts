@@ -37,11 +37,22 @@ const readOrderIds = ['HKKAZ', 'HKCAZ', 'HKSAL', 'HKSPA'];
 const allowedSegments = new Set(['HNHBK', 'HNHBS', 'HNSHK', 'HNSHA', 'HKIDN', 'HKVVB', 'HKSYN', 'HKEND', ...readOrderIds]);
 const infoCodes = new Set([10, 20, 100, 3050, 3060, 3920]);
 
-function validateProfile({ accountKey, iban, productId, userId, pin }: IngProfile) {
-  requireValid(typeof accountKey === 'string' && accountKey.trim().length > 0 && accountKey.length <= 256, 'invalidProfile');
-  requireValid(typeof iban === 'string' && /^DE\d{2}50010517\d{10}$/.test(iban), 'invalidProfile');
-  requireValid(BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n, 'invalidProfile');
-  requireValid(typeof productId === 'string' && /^[A-Za-z0-9_-]{1,25}$/.test(productId), 'invalidProfile');
+export function isValidIngSettings({ accountKey, iban, productId }: Pick<IngProfile, 'accountKey' | 'iban' | 'productId'>): boolean {
+  return (
+    typeof accountKey === 'string' &&
+    accountKey.trim().length > 0 &&
+    accountKey.length <= 256 &&
+    typeof iban === 'string' &&
+    /^DE\d{2}50010517\d{10}$/.test(iban) &&
+    BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n &&
+    typeof productId === 'string' &&
+    /^[A-Za-z0-9_-]{1,25}$/.test(productId)
+  );
+}
+
+function validateProfile(profile: IngProfile) {
+  const { userId, pin } = profile;
+  requireValid(isValidIngSettings(profile), 'invalidProfile');
   requireValid(typeof userId === 'string' && /^[\x20-\x7e\xa0-\xff]{1,30}$/.test(userId) && userId.trim(), 'invalidProfile');
   requireValid(typeof pin === 'string' && /^[\x20-\x7e\xa0-\xff]{1,128}$/.test(pin) && pin.trim(), 'invalidProfile');
 }

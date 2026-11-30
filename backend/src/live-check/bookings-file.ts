@@ -110,11 +110,17 @@ function compare(left: FileBooking, right: FileBooking): number {
   return left.id < right.id ? -1 : 1;
 }
 
-async function readExisting(path: string, accountKey: string): Promise<readonly FileBooking[]> {
-  const file = await readPrivateText(path, maxFileBytes, true);
-  if (file.kind === 'missing') return [];
+async function readExisting(path: string, accountKey: string, committed: ReadonlySet<string>): Promise<readonly FileBooking[]> {
+  const file = await readPrivateText(path, maxFileBytes, { closeFailureIsFatal: true });
+  if (file.kind === 'missing') {
+    if (committed.size > 0) throw new Error('bookings file missing');
+    return [];
+  }
   if (file.kind !== 'text') throw new Error('bookings file unsafe or unreadable');
-  return parseDocument(file.text, accountKey).bookings;
+  const bookings = parseDocument(file.text, accountKey).bookings;
+  const present = new Set(bookings.map((row) => row.id));
+  for (const id of committed) if (!present.has(id)) throw new Error('bookings file lacks committed bookings');
+  return bookings;
 }
 
 async function syncDirectory(path: string): Promise<void> {
@@ -149,7 +155,9 @@ async function replaceFile(path: string, text: string): Promise<void> {
 export function createBookingsFile(path: string, accountKey: string): DeliverBatch {
   return async (batch) => {
     if (!isAccountKey(accountKey)) throw new Error('account key invalid');
-    const existing = await readExisting(path, accountKey);
+    const added = new Set(batch.newBookings.map((row) => row.id));
+    const committed = new Set(batch.bookings.map((row) => row.id).filter((id) => !added.has(id)));
+    const existing = await readExisting(path, accountKey, committed);
     const delivered = fromBatch(batch);
     const merged = new Map<string, FileBooking>();
     for (const row of existing) merged.set(row.id, row);

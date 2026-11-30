@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { accountDay, daysBefore, isIngDate, isRecord } from '../banking/fints/checks';
+import { isValidIngSettings } from '../banking/fints/ing-reader';
 import { isAccountKey, isTrustedAncestor } from '../banking/state-store';
 import { readPrivateText } from './private-file';
 
@@ -20,6 +21,7 @@ export type SetupProblem = 'usage' | 'directoryInsideRepository' | 'windowInvali
 
 const configName = 'config.json';
 const configLimit = 4096;
+const configMode = 0o600;
 const windowDays = 90;
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
@@ -119,6 +121,7 @@ function parseConfig(text: string): LiveConfig | 'configInvalid' {
   if (!isAccountKey(accountKey)) return 'configInvalid';
   if (typeof iban !== 'string' || !/^DE\d{20}$/.test(iban)) return 'configInvalid';
   if (typeof productId !== 'string' || !/^[A-Za-z0-9_-]{1,25}$/.test(productId)) return 'configInvalid';
+  if (!isValidIngSettings({ accountKey, iban, productId })) return 'configInvalid';
   return { accountKey, iban, productId };
 }
 
@@ -148,7 +151,7 @@ export async function loadConfig(dir: string): Promise<LiveConfig | SetupProblem
   const path = resolve(dir);
   const problem = await checkPath(path, owner);
   if (problem !== undefined) return problem;
-  const file = await readPrivateText(join(path, configName), configLimit);
+  const file = await readPrivateText(join(path, configName), configLimit, { mode: configMode });
   if (file.kind === 'text') return parseConfig(file.text);
   return file.kind === 'missing' ? 'configMissing' : file.kind === 'unsafe' ? 'configUnsafe' : 'configInvalid';
 }

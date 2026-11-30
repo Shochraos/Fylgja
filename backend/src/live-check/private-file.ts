@@ -4,6 +4,11 @@ import { isRecord } from '../banking/fints/checks';
 
 export type PrivateText = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'missing' | 'unsafe' | 'invalid' };
 
+export interface PrivateTextOptions {
+  readonly closeFailureIsFatal?: boolean;
+  readonly mode?: number;
+}
+
 const chunkSize = 64 * 1024;
 
 function errorCode(error: unknown): unknown {
@@ -23,9 +28,10 @@ async function readBounded(handle: FileHandle, limit: number): Promise<Buffer | 
   return undefined;
 }
 
-async function inspect(handle: FileHandle, owner: number, limit: number): Promise<PrivateText> {
+async function inspect(handle: FileHandle, owner: number, limit: number, mode: number | undefined): Promise<PrivateText> {
   const file = await handle.stat();
   if (!file.isFile() || file.uid !== owner || (file.mode & 0o077) !== 0) return { kind: 'unsafe' };
+  if (mode !== undefined && (file.mode & 0o7777) !== mode) return { kind: 'unsafe' };
   if (file.size > limit) return { kind: 'invalid' };
   const bytes = await readBounded(handle, limit);
   if (bytes === undefined) return { kind: 'invalid' };
@@ -36,7 +42,7 @@ async function inspect(handle: FileHandle, owner: number, limit: number): Promis
   }
 }
 
-export async function readPrivateText(path: string, limit: number, closeFailureIsFatal = false): Promise<PrivateText> {
+export async function readPrivateText(path: string, limit: number, options: PrivateTextOptions = {}): Promise<PrivateText> {
   const owner = process.geteuid?.();
   if (owner === undefined) return { kind: 'unsafe' };
   let handle: FileHandle;
@@ -47,14 +53,14 @@ export async function readPrivateText(path: string, limit: number, closeFailureI
   }
   let result: PrivateText;
   try {
-    result = await inspect(handle, owner, limit);
+    result = await inspect(handle, owner, limit, options.mode);
   } catch {
     result = { kind: 'unsafe' };
   }
   try {
     await handle.close();
   } catch {
-    if (closeFailureIsFatal) return { kind: 'unsafe' };
+    if (options.closeFailureIsFatal) return { kind: 'unsafe' };
   }
   return result;
 }
