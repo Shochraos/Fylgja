@@ -462,3 +462,55 @@ test('lists the encryption envelope of encrypted replies without changing the re
   }
   expect(JSON.stringify(events)).not.toContain(fakeIng.userId);
 });
+
+const alterReply =
+  (call: number, edit: (reply: string) => string) =>
+  (exchange: FinTSTransport): FinTSTransport => {
+    let calls = 0;
+    return async (url, wire) => {
+      const reply = await exchange(url, wire);
+      if (++calls !== call) return reply;
+      const altered = edit(reply);
+      if (altered === reply) throw new Error('fixture edit not applied');
+      return withLength(altered);
+    };
+  };
+
+const headerFields = /^(HNHBK:1:3\+\d{12}\+300\+)([^+']+)\+(\d+)'/;
+const withDialog = (dialogId: string) => (reply: string) =>
+  reply.replace(headerFields, (_match, head: string, _dialog: string, msgNr: string) => `${head}${dialogId}+${msgNr}'`);
+const withMessageNumber = (msgNr: number) => (reply: string) =>
+  reply
+    .replace(headerFields, (_match, head: string, dialogId: string) => `${head}${dialogId}+${msgNr}'`)
+    .replace(/(HNHBS:\d+:1\+)\d+'$/, (_match, head: string) => `${head}${msgNr}'`);
+const beforeTrailer = (segment: string) => (reply: string) =>
+  reply.replace(/'(HNHBS:\d+:1\+\d+')$/, (_match, trailer: string) => `'${segment}'${trailer}`);
+const extraMark = (reply: string) => reply.replace("HIRMG:2:2+0010::Received'", "HIRMG:2:2+0010::Received+3040::More:PAGE?+3'");
+const setupFailure = { kind: 'failed', authRejected: false, reason: 'replyUncorrelated' } as const;
+const statementFailure = { kind: 'incomplete', reason: 'replyUncorrelated' } as const;
+
+test.each([
+  ['orderReplyMissing', 2, beforeTrailer('HISPA:3:3+J:DE43500105170000000041:INGDDEFFXXX:0000000041::280:50010517'), setupFailure],
+  ['messageNumber', 1, withMessageNumber(2), setupFailure],
+  ['dialogId', 2, withDialog('INGFAKE-02'), setupFailure],
+  ['challengeReference', 1, beforeTrailer('HITAN:12:7:777+4'), setupFailure],
+  ['dialogNotOpened', 1, withDialog('0'), setupFailure],
+  ['continuationCount', 4, extraMark, statementFailure],
+] as const)('names the failed check %s for a reply altered at exchange %p', async (detail, call, edit, expected) => {
+  const plain = await run('initial', 'mt940', undefined, alterReply(call, edit));
+  const events: DiagnosticEvent[] = [];
+  const traced = await run(
+    'initial',
+    'mt940',
+    (event) => {
+      events.push(event);
+    },
+    alterReply(call, edit),
+  );
+  expect(plain.result).toEqual(expected);
+  expect(json(traced.result)).toBe(json(plain.result));
+  expect(traced.seen).toEqual(plain.seen);
+  expect(events.at(-1)).toEqual({ kind: 'failure', reason: 'replyUncorrelated', detail });
+  expect(events.filter((event) => event.kind === 'failure')).toHaveLength(1);
+  expect(exchangeEvents(events).map((event) => event.index)).toEqual(Array.from({ length: call }, (_item, index) => index + 1));
+});
