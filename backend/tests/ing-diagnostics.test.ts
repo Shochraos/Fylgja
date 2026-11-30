@@ -625,3 +625,58 @@ test.each([1, 3, 4])('accepts a reply without a reference message at exchange %p
   );
   expect(events.some((event) => event.kind === 'failure')).toBe(false);
 });
+
+const paddedZeroDialog = alterReply(
+  1,
+  editHeader((_dialogId, msgNr) => headerText(' 0', msgNr, [' 0', msgNr])),
+);
+
+test('rejects a later reply that refers to its own dialog after a request encoded with dialog ID 0', async () => {
+  const sentDialogs: string[] = [];
+  const recordSent =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      sentDialogs.push(wire.match(/^HNHBK:1:3\+\d{12}\+300\+([^+']+)\+/)?.[1] ?? '?');
+      return exchange(url, wire);
+    };
+  const wrap = (exchange: FinTSTransport) => recordSent(paddedZeroDialog(exchange));
+  const plain = await run('initial', 'mt940', undefined, wrap);
+  expect(plain.result).toEqual(setupFailure);
+  expect(sentDialogs).toEqual(['0', '0']);
+  expect(plain.seen).toEqual(['HKSYN', 'HKEND']);
+  const { result, events } = await trace('initial', 'mt940', paddedZeroDialog);
+  expect(json(result)).toBe(json(plain.result));
+  expect(events.at(-1)).toEqual({ kind: 'failure', reason: 'replyUncorrelated', detail: 'messageReference' });
+  expect(events.filter((event) => event.kind === 'failure')).toHaveLength(1);
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.map((event) => event.index)).toEqual([1, 2]);
+  expect(exchanges[0]?.header).toEqual({ messageNumber: true, dialog: true, reference: { messageNumber: true, dialog: true } });
+  expect(exchanges[1]?.sent.map((segment) => segment.id)).toContain('HKEND');
+  expect(exchanges[1]?.header).toEqual({ messageNumber: true, dialog: true, reference: { messageNumber: true, dialog: false } });
+  expect(JSON.stringify(events)).not.toContain('INGFAKE');
+});
+
+test('completes a read in which no reply carries a reference message', async () => {
+  const stripAll =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) =>
+      withLength(withoutReference(await exchange(url, wire)));
+  const { result, events } = await trace('initial', 'mt940', stripAll);
+  expect(result.kind).toBe('complete');
+  const exchanges = exchangeEvents(events);
+  expect(exchanges.map((event) => event.sent.find((segment) => /^HK(IDN|END|KAZ|SAL)$/.test(segment.id))?.id)).toEqual([
+    'HKIDN',
+    'HKEND',
+    'HKIDN',
+    'HKKAZ',
+    'HKKAZ',
+    'HKEND',
+    'HKIDN',
+    'HKSAL',
+    'HKEND',
+  ]);
+  for (const event of exchanges) {
+    expect(event.header).toEqual({ messageNumber: true, dialog: true, reference: 'absent' });
+  }
+  expect(events.some((event) => event.kind === 'failure')).toBe(false);
+});
