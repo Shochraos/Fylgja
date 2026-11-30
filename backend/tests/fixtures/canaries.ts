@@ -9,3 +9,11 @@ export function expectNoCanaries(stdout: string, stderr: string): void {
     expect(stderr.includes(canary)).toBe(false);
   }
 }
+
+export function expectPrivateOutput(stdout: string, stderr: string): void {
+  expectNoCanaries(stdout, stderr);
+  for (const identifier of ['INGFAKE', 'FAKE-ING-SYSTEM']) {
+    expect(stdout).not.toContain(identifier);
+    expect(stderr).not.toContain(identifier);
+  }
+}

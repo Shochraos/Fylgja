@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { FinTSTransport } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
+import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { LocalStateStore } from '../src/banking/state-store';
 import { describeDiagnostic, type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
-import { expectNoCanaries } from './fixtures/canaries';
+import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
 
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
@@ -26,6 +28,7 @@ interface Overrides {
   readonly terminal?: FakeTerminal;
   readonly stdoutIsTty?: boolean;
   readonly repoRoot?: string;
+  readonly wrap?: (exchange: FinTSTransport) => FinTSTransport;
 }
 
 async function run(scenario: IngScenario, overrides: Overrides = {}) {
@@ -45,7 +48,8 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
     err: (text) => err.push(text),
     exchange: () => {
       counts.factory += 1;
-      const bank = fakeIngBank(scenario).exchange;
+      const fake = fakeIngBank(scenario).exchange;
+      const bank = overrides.wrap ? overrides.wrap(fake) : fake;
       return (...parameters) => {
         counts.wire += 1;
         return bank(...parameters);
@@ -211,13 +215,30 @@ describe('--diagnose', () => {
   const header = /^#\d+ sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=absent$/;
   const noExchange = 'No messages were exchanged with ING.';
 
-  async function diagnosed(scenario: IngScenario) {
-    const result = await run(scenario, { args: [...readArgs(dir), '--diagnose'] });
-    const stdout = result.out.join('\n');
-    expectNoCanaries(stdout, result.err.join(''));
-    expect(stdout).not.toContain('INGFAKE');
-    expect(stdout).not.toContain('FAKE-ING-SYSTEM');
+  async function diagnosed(scenario: IngScenario, wrap?: (exchange: FinTSTransport) => FinTSTransport) {
+    const result = await run(scenario, { args: [...readArgs(dir), '--diagnose'], ...(wrap ? { wrap } : {}) });
+    expectPrivateOutput(result.out.join('\n'), result.err.join(''));
     return result;
+  }
+
+  const failFirst =
+    (failure: () => Promise<unknown>) =>
+    (exchange: FinTSTransport): FinTSTransport => {
+      let calls = 0;
+      return async (url, wire) => {
+        if (++calls === 1) throw await failure();
+        return exchange(url, wire);
+      };
+    };
+
+  async function unreadableBodyError(): Promise<unknown> {
+    const transport = createIngTransport(async () => new Response('not base64!', { status: 200 }));
+    return transport(ingFinTsUrl, 'HNHBK:1:3').then(
+      () => {
+        throw new Error('fixture transport accepted an unreadable body');
+      },
+      (error: unknown) => error,
+    );
   }
 
   test('adds one line per exchange after a complete read', async () => {
@@ -232,6 +253,8 @@ describe('--diagnose', () => {
     expect(trace[0]).toStartWith('#1 sent HNHBK:1 ');
     expect(trace[0]).toContain('| reply HNHBK:1 ');
     expect(trace[0]).toMatch(/ HIRMG:\d+ \[\d{4}(,\d{4})*\]/);
+    for (const id of ['HIPINS', 'HISALS', 'HIKAZS']) expect(trace[0]).toMatch(new RegExp(` ${id}:\\d+ `));
+    expect(trace.join('\n')).not.toContain(' ?:');
     expect(result.out.some((line) => line.startsWith('failed check:'))).toBe(false);
   });
 
@@ -256,12 +279,23 @@ describe('--diagnose', () => {
     expect(result.counts.wire).toBe(0);
   });
 
+  test.each([
+    ['an unreadable body', unreadableBodyError, 'unreadable body'],
+    ['a failed transport', async () => new Error(fakeIng.pin), 'no reply: transport failed'],
+  ] as const)('traces %s as an exchange, not as no exchange', async (_name, failure, label) => {
+    const result = await diagnosed('initial', failFirst(failure));
+    expect(result.code).toBe(1);
+    expect(result.counts.wire).toBe(1);
+    expect(result.out).not.toContain(noExchange);
+    expect(result.out.filter((line) => line.startsWith('#'))).toHaveLength(1);
+    const line = result.out.at(-1);
+    expect(line).toStartWith('#1 sent HNHBK:1 ');
+    expect(line).toEndWith(` | reply (${label}) | header messageNumber=mismatch dialog=mismatch reference=mismatch`);
+  });
+
   test('leaves the output unchanged without --diagnose', async () => {
     const result = await run('initial');
-    const stdout = result.out.join('\n');
-    expectNoCanaries(stdout, result.err.join(''));
-    expect(stdout).not.toContain('INGFAKE');
-    expect(stdout).not.toContain('FAKE-ING-SYSTEM');
+    expectPrivateOutput(result.out.join('\n'), result.err.join(''));
     expect(result.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
   });
 
@@ -279,14 +313,16 @@ describe('--diagnose', () => {
         { id: 'HIRMS', nr: 3, ref: 4, codes: [20] },
         { id: 'HIKAZ', nr: null, ref: 4 },
         { id: 'HIRMS', nr: 5, codes: [] },
+        { id: 'HIKAZS', nr: 6 },
       ],
       header: { messageNumber: true, dialog: false, reference: 'absent' },
     });
     expect(line).toBe(
-      '#3 sent HNHBK:1 HKKAZ:4 | reply HNHBK:1 HIRMG:2 [0010,3920] HIRMS:3→4 [0020] HIKAZ:?→4 HIRMS:5 [] | header messageNumber=ok dialog=mismatch reference=absent',
+      '#3 sent HNHBK:1 HKKAZ:4 | reply HNHBK:1 HIRMG:2 [0010,3920] HIRMS:3→4 [0020] HIKAZ:?→4 HIRMS:5 HIKAZS:6 | header messageNumber=ok dialog=mismatch reference=absent',
     );
-    expect(describeDiagnostic({ kind: 'failure', reason: 'replyUncorrelated', detail: 'dialogId' })).toBe('failed check: dialogId');
-    expectNoCanaries(line, '');
+    const failure = describeDiagnostic({ kind: 'failure', reason: 'replyUncorrelated', detail: 'dialogId' });
+    expect(failure).toBe('failed check: dialogId');
+    expectPrivateOutput(`${line}\n${failure}`, '');
   });
 
   test('marks an undecodable reply', () => {
@@ -298,7 +334,23 @@ describe('--diagnose', () => {
       header: { messageNumber: false, dialog: false, reference: false },
     });
     expect(line).toBe('#1 sent HNHBK:1 | reply (undecodable) | header messageNumber=mismatch dialog=mismatch reference=mismatch');
-    expectNoCanaries(line, '');
+    expectPrivateOutput(line, '');
+  });
+
+  test.each([
+    ['unreadable', 'unreadable body'],
+    ['failed', 'no reply: transport failed'],
+  ] as const)('marks a %s transport', (transport, label) => {
+    const line = describeDiagnostic({
+      kind: 'exchange',
+      index: 2,
+      sent: [{ id: 'HNHBK', nr: 1 }],
+      reply: [],
+      header: { messageNumber: false, dialog: false, reference: false },
+      transport,
+    });
+    expect(line).toBe(`#2 sent HNHBK:1 | reply (${label}) | header messageNumber=mismatch dialog=mismatch reference=mismatch`);
+    expectPrivateOutput(line, '');
   });
 });
 

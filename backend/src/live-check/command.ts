@@ -27,6 +27,7 @@ const notInteractive = 'live-check read needs an interactive terminal. It never 
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const bookingsName = 'bookings.json';
 const noExchange = 'No messages were exchanged with ING.';
+const replyFailures = { unreadable: '(unreadable body)', failed: '(no reply: transport failed)' } as const;
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
@@ -117,7 +118,7 @@ function describeSegments(segments: readonly SegmentSummary[]): string {
   return segments
     .map(({ id, nr, ref, codes }) => {
       const reference = ref === undefined ? '' : `→${ref}`;
-      const answers = codes === undefined ? '' : ` [${codes.map((code) => String(code).padStart(4, '0')).join(',')}]`;
+      const answers = codes === undefined || codes.length === 0 ? '' : ` [${codes.map((code) => String(code).padStart(4, '0')).join(',')}]`;
       return `${id}:${nr ?? '?'}${reference}${answers}`;
     })
     .join(' ');
@@ -130,7 +131,7 @@ function flag(value: boolean | 'absent'): string {
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
   const { index, sent, reply, header } = event;
-  const replied = reply.length === 0 ? '(undecodable)' : describeSegments(reply);
+  const replied = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : describeSegments(reply);
   const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${flag(header.reference)}`;
   return `#${index} sent ${describeSegments(sent)} | reply ${replied} | header ${flags}`;
 }

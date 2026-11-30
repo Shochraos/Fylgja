@@ -5,6 +5,7 @@ import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
 import { createIngReader, summarizeMessage } from '../src/banking/fints/ing-reader';
+import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 
 const scenarioNames = {
   initial: true,
@@ -190,6 +191,64 @@ test('summarizes a reply segment ID outside the FinTS pattern as ?', async () =>
   const replies = exchangeEvents(events).flatMap((event) => event.reply);
   expect(replies).toContainEqual({ id: '?', nr: 11 });
   expect(JSON.stringify(events)).not.toContain('HIxyz');
+});
+
+test('shows six-letter parameter segment IDs', async () => {
+  const mt940 = exchangeEvents((await trace('initial')).events).flatMap((event) => event.reply.map((segment) => segment.id));
+  expect(mt940).toEqual(expect.arrayContaining(['HIKAZS', 'HISALS', 'HIPINS']));
+  expect(mt940).not.toContain('?');
+  const camt = exchangeEvents((await trace('initial', 'camt')).events).flatMap((event) => event.reply.map((segment) => segment.id));
+  expect(camt).toContain('HICAZS');
+});
+
+test.each(['HIkazs', 'HIKAZSX', 'HI1AZ'])('summarizes the reply segment ID %s as ?', async (id) => {
+  const { events } = await trace('initial', 'mt940', renameSegment('HIKIM', id));
+  const replies = exchangeEvents(events).flatMap((event) => event.reply);
+  expect(replies).toContainEqual({ id: '?', nr: 11 });
+  expect(JSON.stringify(events)).not.toContain(id);
+});
+
+async function unreadableBodyError(): Promise<unknown> {
+  const transport = createIngTransport(async () => new Response('not base64!', { status: 200 }));
+  return transport(ingFinTsUrl, 'HNHBK:1:3').then(
+    () => {
+      throw new Error('fixture transport accepted an unreadable body');
+    },
+    (error: unknown) => error,
+  );
+}
+
+const failingAt =
+  (failure: () => Promise<unknown>, call: number) =>
+  (exchange: FinTSTransport): FinTSTransport => {
+    let calls = 0;
+    return async (url, wire) => {
+      if (++calls === call) throw await failure();
+      return exchange(url, wire);
+    };
+  };
+
+test.each([
+  ['unreadable', 1, unreadableBodyError, 'loginReplyUnreadable'],
+  ['failed', 1, async () => new Error(privateCanary), 'transportFailed'],
+  ['unreadable', 4, unreadableBodyError, 'transportFailed'],
+  ['failed', 4, async () => new Error(privateCanary), 'transportFailed'],
+] as const)('traces the transport failure %p at exchange %p without changing the result', async (transport, call, failure, reason) => {
+  const plain = await run('initial', 'mt940', undefined, failingAt(failure, call));
+  const { result, events } = await trace('initial', 'mt940', failingAt(failure, call));
+  expect(json(result)).toBe(json(plain.result));
+  expect(result).toMatchObject({ reason });
+  const exchanges = exchangeEvents(events);
+  expect(exchanges).toHaveLength(call);
+  expect(exchanges.filter((event) => event.transport !== undefined)).toHaveLength(1);
+  const last = exchanges.at(-1);
+  expect(last?.index).toBe(call);
+  expect(last?.transport).toBe(transport);
+  expect(last?.reply).toEqual([]);
+  expect(last?.header).toEqual({ messageNumber: false, dialog: false, reference: false });
+  expect(last?.sent.length).toBeGreaterThan(0);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+  expect(events.every(everyObjectFrozen)).toBe(true);
 });
 
 test('summarizes a segment unknown to the decoder by its wire ID', async () => {

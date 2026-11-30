@@ -50,6 +50,7 @@ export type DiagnosticEvent =
       readonly sent: readonly SegmentSummary[];
       readonly reply: readonly SegmentSummary[];
       readonly header: HeaderSummary;
+      readonly transport?: 'unreadable' | 'failed';
     }
   | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail };
 
@@ -291,7 +292,7 @@ export function summarizeMessage(message: Message): readonly SegmentSummary[] {
       const { header } = segment;
       const fields: unknown = segment;
       const wireId: unknown = isRecord(fields) && fields.originalId !== undefined ? fields.originalId : header.segId;
-      const id = typeof wireId === 'string' && /^[A-Z]{5}$/.test(wireId) ? wireId : '?';
+      const id = typeof wireId === 'string' && /^[A-Z]{5,6}$/.test(wireId) ? wireId : '?';
       const ref = boundedInteger(header.refSegNr, 1, 999);
       const codes = feedbackAnswers(segment).answers.flatMap((answer) => boundedInteger(answer.code, 0, 9999) ?? []);
       return Object.freeze({
@@ -316,13 +317,19 @@ function summarizeHeader(reply: Message | undefined, sent: { msgNr: number; dial
   });
 }
 
-function exchangeEvent(index: number, sent: { message: Message; msgNr: number; dialogId: string }, reply?: Message): DiagnosticEvent {
+function exchangeEvent(
+  index: number,
+  sent: { message: Message; msgNr: number; dialogId: string },
+  reply?: Message,
+  transport?: 'unreadable' | 'failed',
+): DiagnosticEvent {
   return Object.freeze({
     kind: 'exchange',
     index,
     sent: summarizeMessage(sent.message),
     reply: reply ? summarizeMessage(reply) : Object.freeze([]),
     header: summarizeHeader(reply, sent),
+    ...(transport === undefined ? {} : { transport }),
   });
 }
 
@@ -421,7 +428,9 @@ export function createIngReader(
         try {
           reply = await exchange(ingFinTsUrl, wire);
         } catch (error) {
-          throw new ValidationError(initializes && isUnreadableIngBody(error) ? 'loginReplyUnreadable' : 'transportFailed');
+          const unreadable = isUnreadableIngBody(error);
+          report(diagnostics, () => exchangeEvent(exchanges, sent, undefined, unreadable ? 'unreadable' : 'failed'));
+          throw new ValidationError(initializes && unreadable ? 'loginReplyUnreadable' : 'transportFailed');
         }
         const replyReason = initializes ? 'loginReplyUnreadable' : 'replyMalformed';
         let decoded: ReturnType<typeof decodedMessage>;
