@@ -36,7 +36,7 @@ async function inspect(handle: FileHandle, owner: number, limit: number): Promis
   }
 }
 
-export async function readPrivateText(path: string, limit: number): Promise<PrivateText> {
+export async function readPrivateText(path: string, limit: number, closeFailureIsFatal = false): Promise<PrivateText> {
   const owner = process.geteuid?.();
   if (owner === undefined) return { kind: 'unsafe' };
   let handle: FileHandle;
@@ -51,6 +51,10 @@ export async function readPrivateText(path: string, limit: number): Promise<Priv
   } catch {
     result = { kind: 'unsafe' };
   }
-  await handle.close().catch(() => undefined);
+  try {
+    await handle.close();
+  } catch {
+    if (closeFailureIsFatal) return { kind: 'unsafe' };
+  }
   return result;
 }

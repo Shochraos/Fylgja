@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import * as filesystem from 'node:fs/promises';
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -172,6 +173,28 @@ describe('loadConfig', () => {
   afterEach(async () => {
     if (directory !== undefined) await rm(directory, { recursive: true, force: true });
     directory = undefined;
+  });
+
+  test('still returns the config when closing the file fails after a successful read', async () => {
+    const dir = await write(JSON.stringify(validConfig));
+    const original = filesystem.open;
+    const open = spyOn(filesystem, 'open').mockImplementation(async (...args: Parameters<typeof original>) => {
+      const handle = await original(...args);
+      if (args[0] === join(dir, 'config.json')) {
+        const close = handle.close.bind(handle);
+        handle.close = async () => {
+          await close();
+          throw new Error('close failed');
+        };
+      }
+      return handle;
+    });
+    try {
+      expect(await loadConfig(dir)).toEqual(validConfig);
+      expect(open).toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
   });
 
   test('returns configMissing without a file', async () => {

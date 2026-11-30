@@ -111,7 +111,7 @@ function compare(left: FileBooking, right: FileBooking): number {
 }
 
 async function readExisting(path: string, accountKey: string): Promise<readonly FileBooking[]> {
-  const file = await readPrivateText(path, maxFileBytes);
+  const file = await readPrivateText(path, maxFileBytes, true);
   if (file.kind === 'missing') return [];
   if (file.kind !== 'text') throw new Error('bookings file unsafe or unreadable');
   return parseDocument(file.text, accountKey).bookings;

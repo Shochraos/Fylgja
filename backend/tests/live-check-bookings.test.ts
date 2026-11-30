@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import * as filesystem from 'node:fs/promises';
 import { chmod, lstat, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { LocalStateStore } from '../src/banking/state-store';
-import { type SyncBatch, syncAccount } from '../src/banking/sync';
+import { type SyncBatch, type SyncedBooking, syncAccount } from '../src/banking/sync';
 import { createBookingsFile } from '../src/live-check/bookings-file';
 
 let scratch: string;
@@ -34,13 +35,52 @@ async function batches(): Promise<{ initial: SyncBatch; repeat: SyncBatch }> {
   return { initial, repeat };
 }
 
-async function readDocument(): Promise<{
-  version: number;
-  accountKey: string;
-  balance: { amountMinor: string; currency: string; observedAt: string };
-  bookings: { id: string; amountMinor: string; bookingDate: string }[];
-}> {
+interface FileBalance {
+  amountMinor: string;
+  currency: string;
+  observedAt: string;
+}
+
+interface FileBooking {
+  id: string;
+  bookingDate: string;
+  valueDate: string;
+  amountMinor: string;
+  currency: string;
+  bankReference?: string;
+  description?: string;
+}
+
+async function readDocument(): Promise<{ version: number; accountKey: string; balance: FileBalance; bookings: FileBooking[] }> {
   return JSON.parse(await readFile(path, 'utf8'));
+}
+
+function fileEntry(row: SyncedBooking): FileBooking {
+  return {
+    id: row.id,
+    bookingDate: row.bookingDate,
+    valueDate: row.valueDate,
+    amountMinor: row.amountMinor.toString(),
+    currency: row.currency,
+    ...(row.bankReference === undefined ? {} : { bankReference: row.bankReference }),
+    ...(row.description === undefined ? {} : { description: row.description }),
+  };
+}
+
+function fileBalance(batch: SyncBatch): FileBalance {
+  const { amountMinor, currency, observedAt } = batch.balance;
+  return { amountMinor: amountMinor.toString(), currency, observedAt };
+}
+
+function ordered(rows: readonly FileBooking[]): FileBooking[] {
+  return [...rows].sort((left, right) => {
+    if (left.bookingDate !== right.bookingDate) return left.bookingDate < right.bookingDate ? -1 : 1;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  });
+}
+
+function tmpNames(): Promise<string[]> {
+  return readdir(dataDir).then((names) => names.filter((name) => name.endsWith('.tmp')));
 }
 
 beforeEach(async () => {
@@ -72,44 +112,62 @@ describe('createBookingsFile', () => {
     const { repeat } = await batches();
     await createBookingsFile(path, 'a')({ ...repeat, bookings: [...repeat.bookings].reverse() });
     const rows = (await readDocument()).bookings;
-    const sorted = [...rows].sort((left, right) =>
-      left.bookingDate === right.bookingDate ? (left.id < right.id ? -1 : 1) : left.bookingDate < right.bookingDate ? -1 : 1,
-    );
-    expect(rows).toEqual(sorted);
+    expect(rows).toEqual(ordered(rows));
+    expect(rows).toEqual(ordered(repeat.bookings.map(fileEntry)));
   });
 
   test('upserts by id', async () => {
     const { initial, repeat } = await batches();
     const deliver = createBookingsFile(path, 'a');
     await deliver(initial);
+    expect(await readDocument()).toEqual({
+      version: 1,
+      accountKey: 'a',
+      balance: fileBalance(initial),
+      bookings: ordered(initial.bookings.map(fileEntry)),
+    });
     await deliver(repeat);
     const document = await readDocument();
     expect(document.bookings.length).toBe(3);
-    const ids = document.bookings.map((booking) => booking.id);
-    for (const booking of initial.bookings) expect(ids).toContain(booking.id);
+    expect(document.balance).toEqual(fileBalance(repeat));
+    expect(document.bookings).toEqual(ordered(repeat.bookings.map(fileEntry)));
+    for (const booking of initial.bookings) expect(document.bookings).toContainEqual(fileEntry(booking));
     const afterRepeat = await readFile(path, 'utf8');
     await deliver(repeat);
     expect(await readFile(path, 'utf8')).toBe(afterRepeat);
   });
 
+  test('replaces the balance and changed entries of a known id', async () => {
+    const { initial } = await batches();
+    const [first, second] = initial.bookings;
+    if (first === undefined || second === undefined) throw new Error('no booking');
+    const deliver = createBookingsFile(path, 'a');
+    await deliver(initial);
+    const balance = { ...initial.balance, amountMinor: 424_242n, observedAt: '2026-02-01T00:00:00Z' };
+    const changed = { ...first, description: 'changed text' };
+    await deliver({ ...initial, balance, bookings: [changed] });
+    const document = await readDocument();
+    expect(document.balance).toEqual({ amountMinor: '424242', currency: balance.currency, observedAt: balance.observedAt });
+    expect(document.bookings).toEqual(ordered([fileEntry(changed), fileEntry(second)]));
+  });
+
   test('keeps optional text only when present', async () => {
     const { initial } = await batches();
-    const [first] = initial.bookings;
-    if (first === undefined) throw new Error('no booking');
+    const [first, second] = initial.bookings;
+    if (first === undefined || second === undefined) throw new Error('no booking');
     const { bankReference: _reference, description: _description, ...bare } = first;
-    await createBookingsFile(
-      path,
-      'a',
-    )({
-      ...initial,
-      bookings: [
-        { ...bare, id: 'b'.repeat(64) },
-        { ...first, bankReference: 'ref', description: 'text', id: 'a'.repeat(64) },
-      ],
+    const full = { ...second, bankReference: 'ref', description: 'text' };
+    await createBookingsFile(path, 'a')({ ...initial, bookings: [bare, full] });
+    const rows = (await readDocument()).bookings;
+    expect(rows).toEqual(ordered([fileEntry(bare), fileEntry(full)]));
+    expect(rows.find((row) => row.id === first.id)).toEqual({
+      id: first.id,
+      bookingDate: first.bookingDate,
+      valueDate: first.valueDate,
+      amountMinor: first.amountMinor.toString(),
+      currency: first.currency,
     });
-    const rows: Record<string, unknown>[] = (await readDocument()).bookings;
-    expect(rows.some((row) => !('bankReference' in row) && !('description' in row))).toBe(true);
-    expect(rows.some((row) => row.bankReference === 'ref' && row.description === 'text')).toBe(true);
+    expect(rows.find((row) => row.id === second.id)).toMatchObject({ bankReference: 'ref', description: 'text' });
   });
 
   test('refuses a file for another account', async () => {
@@ -146,11 +204,24 @@ describe('createBookingsFile', () => {
       await expectRefused(changed, batch);
     });
 
-    test('invalid utf-8', async () => {
+    test('invalid utf-8 inside a quoted field', async () => {
       const { batch } = await seed();
-      await writeFile(path, Buffer.from([0x7b, 0xff, 0x7d]));
+      const document = await readDocument();
+      const [first] = document.bookings;
+      if (first === undefined) throw new Error('no booking');
+      first.description = 'MARKER';
+      const text = JSON.stringify(document, null, 2);
+      expect(new TextDecoder().decode(Buffer.from(text.replace('MARKER', 'a\u{fffd}b')))).toContain('a\u{fffd}b');
+      const bytes = Buffer.concat([
+        Buffer.from(text.slice(0, text.indexOf('MARKER'))),
+        Buffer.from([0x61, 0xff, 0x62]),
+        Buffer.from(text.slice(text.indexOf('MARKER') + 6)),
+      ]);
+      expect(() => JSON.parse(new TextDecoder().decode(bytes))).not.toThrow();
+      expect(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes)).toThrow();
+      await writeFile(path, bytes, { mode: 0o600 });
       await expect(Promise.resolve(createBookingsFile(path, 'a')(batch))).rejects.toThrow();
-      expect([...(await readFile(path))]).toEqual([0x7b, 0xff, 0x7d]);
+      expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     });
 
     type Mutation = (document: Record<string, unknown>) => unknown;
@@ -255,6 +326,58 @@ describe('createBookingsFile', () => {
     await writeFile(path, '{', { mode: 0o600 });
     await expect(Promise.resolve(deliver(repeat))).rejects.toThrow();
     expect(await readdir(dataDir)).toEqual(['bookings.json']);
+  });
+
+  test('cleans up and keeps the destination when the rename fails after the temporary file exists', async () => {
+    const { initial, repeat } = await batches();
+    const deliver = createBookingsFile(path, 'a');
+    await deliver(initial);
+    const before = await readFile(path);
+    const seen: string[][] = [];
+    const rename = spyOn(filesystem, 'rename').mockImplementation(async () => {
+      seen.push(await readdir(dataDir));
+      throw new Error('rename refused');
+    });
+    let calls = 0;
+    try {
+      await expect(Promise.resolve(deliver(repeat))).rejects.toThrow();
+      calls = rename.mock.calls.length;
+    } finally {
+      rename.mockRestore();
+    }
+    expect(calls).toBe(1);
+    expect(seen.length).toBe(1);
+    expect(seen[0]?.filter((name) => name.endsWith('.tmp')).length).toBe(1);
+    expect(Buffer.compare(await readFile(path), before)).toBe(0);
+    expect(await readdir(dataDir)).toEqual(['bookings.json']);
+    await deliver(repeat);
+    expect((await readDocument()).bookings.length).toBe(3);
+  });
+
+  test('rejects when closing the bookings file fails after a successful read', async () => {
+    const { initial, repeat } = await batches();
+    const deliver = createBookingsFile(path, 'a');
+    await deliver(initial);
+    const before = await readFile(path);
+    const original = filesystem.open;
+    const open = spyOn(filesystem, 'open').mockImplementation(async (...args: Parameters<typeof original>) => {
+      const handle = await original(...args);
+      if (args[0] === path) {
+        const close = handle.close.bind(handle);
+        handle.close = async () => {
+          await close();
+          throw new Error('close failed');
+        };
+      }
+      return handle;
+    });
+    try {
+      await expect(Promise.resolve(deliver(repeat))).rejects.toThrow();
+    } finally {
+      open.mockRestore();
+    }
+    expect(Buffer.compare(await readFile(path), before)).toBe(0);
+    expect(await tmpNames()).toEqual([]);
   });
 
   test('keeps the old file when the directory is read-only', async () => {
