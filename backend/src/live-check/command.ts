@@ -1,0 +1,103 @@
+import { join } from 'node:path';
+import type { FinTSTransport } from 'lib-fints';
+import { createIngReader } from '../banking/fints/ing-reader';
+import { LocalStateStore } from '../banking/state-store';
+import { type SyncResult, syncAccount } from '../banking/sync';
+import { createBookingsFile } from './bookings-file';
+import { type HiddenTerminal, readHidden } from './prompt';
+import { checkWindow, isInsideDirectory, type LiveCommand, type LiveConfig, loadConfig, parseCommand, setupMessages } from './settings';
+
+export interface LiveCheckIo {
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly home: string;
+  readonly cwd: string;
+  readonly repoRoot: string;
+  readonly terminal: HiddenTerminal;
+  readonly stdoutIsTty: boolean;
+  readonly out: (line: string) => void;
+  readonly err: (text: string) => void;
+  readonly exchange: () => FinTSTransport;
+  readonly clock: () => Date;
+}
+
+type Reported = { readonly kind: string; readonly reason?: string };
+
+const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
+const cancelled = 'Cancelled. Nothing was sent to ING.';
+const bookingsName = 'bookings.json';
+
+const hints: Readonly<Record<string, string>> = {
+  actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
+  authHalted: 'Login halted. Check your login in online banking, then run bun run live-check reset-auth with the same --dir.',
+  deliveryFailed:
+    'Saving bookings failed. The checkpoint did not move. If bookings.json was moved or replaced, restore it or start with a new data directory.',
+  busy: 'Another live check is using this data directory.',
+  recoveryRequired: 'A previous run was interrupted. Run bun run live-check recover with the same --dir as this read.',
+};
+const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
+const unfinishedRead = 'The read did not finish. Note the reason above.';
+const notReset = 'Authentication was not reset. Note the reason above.';
+const notRecovered = 'Recovery did not finish. Note the reason above.';
+
+function refuse(io: LiveCheckIo, message: string): number {
+  io.err(`${message}\n`);
+  return 2;
+}
+
+function report(io: LiveCheckIo, result: Reported, unfinishedHint: string): number {
+  io.out(result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`);
+  const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
+  if (hint !== undefined) io.out(hint);
+  return 1;
+}
+
+async function ask(io: LiveCheckIo, label: string): Promise<string | undefined> {
+  try {
+    return await readHidden(io.terminal, io.err, label);
+  } catch {
+    return undefined;
+  }
+}
+
+async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind: 'read' }>, config: LiveConfig): Promise<number> {
+  if (!(io.terminal.isTTY && io.stdoutIsTty && io.env.CI === undefined)) return refuse(io, notInteractive);
+  const userId = await ask(io, 'ING username: ');
+  const pin = userId === undefined ? undefined : await ask(io, 'ING PIN: ');
+  if (userId === undefined || pin === undefined) return refuse(io, cancelled);
+  const result: SyncResult = await syncAccount(
+    new LocalStateStore(join(command.dir, 'state')),
+    { accountKey: config.accountKey, from: command.from, to: command.to },
+    createIngReader({ ...config, userId, pin }, io.exchange(), io.clock),
+    createBookingsFile(join(command.dir, bookingsName), config.accountKey),
+  );
+  if (result.kind !== 'complete') return report(io, result, unfinishedRead);
+  io.out(`complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
+  io.out(`Saved to ${bookingsName} in the data directory.`);
+  return 0;
+}
+
+async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: 'read' }>, config: LiveConfig): Promise<number> {
+  const store = new LocalStateStore(join(command.dir, 'state'));
+  if (command.kind === 'reset-auth') {
+    const result = await store.resetAuth(config.accountKey);
+    if (result.kind !== 'reset') return report(io, result, notReset);
+    io.out('Authentication reset. The next read logs in again.');
+    return 0;
+  }
+  const result = await store.recoverInterruptedRun(config.accountKey, { acknowledgeUnknownOutcome: true });
+  if (result.kind === 'recovered') io.out('Recovered. Authentication is halted; run reset-auth with the same --dir before the next read.');
+  else if (result.kind === 'notNeeded') io.out('Nothing to recover.');
+  else return report(io, result, notRecovered);
+  return 0;
+}
+
+export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
+  const command = parseCommand(io.args, io.env, io.home, io.cwd);
+  if (command === undefined) return refuse(io, setupMessages.usage);
+  if (isInsideDirectory(command.dir, io.repoRoot)) return refuse(io, setupMessages.directoryInsideRepository);
+  if (command.kind === 'read' && !checkWindow(command.from, command.to, io.clock())) return refuse(io, setupMessages.windowInvalid);
+  const config = await loadConfig(command.dir);
+  if (typeof config === 'string') return refuse(io, setupMessages[config]);
+  return command.kind === 'read' ? readPeriod(io, command, config) : maintain(io, command, config);
+}
