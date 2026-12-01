@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { FinTSTransport, Segment } from 'lib-fints';
 import { FinTSClient, FinTSConfig, Message, Mt940Parser } from 'lib-fints';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import type { FailureReason, ReadResult, ReadWindow } from '../src/banking/fints/types';
@@ -613,4 +613,74 @@ test.each(strictRejections)('keeps the strict MT940 parser error as the cause af
   expect(failure).toBeInstanceOf(Error);
   expect(failure instanceof Error && failure.message).toBe('MT940 statement parsing failed');
   expect(failure instanceof Error && failure.cause).toBeInstanceOf(SyntaxError);
+});
+
+const dayReport = (reference: string, number: string, open: string, entries: readonly string[], close: string) => [
+  `:20:${reference}`,
+  ':25:50010517/0000000042',
+  `:28C:${number}`,
+  `:60F:C${open}`,
+  ...entries,
+  `:62F:C${close}`,
+  '-',
+];
+const netZero = [':61:2601310131D12,34NMSCNONREF', ':61:2601310131C12,34NMSCNONREF'];
+const readPortion = (lines: readonly string[], window: ReadWindow) =>
+  editStatement('mt940', 'empty', () => `${lines.join('\r\n')}\r\n`, window);
+
+test('MT940 refuses a repeated statement with a new reference within one portion', async () => {
+  const report = dayReport('One-day report', '00001/1', '260131EUR100,00', netZero, '260131EUR100,00');
+  const single = await readPortion(report, lastDayWindow);
+  complete(single);
+  expect(single.bookings.map((booking) => booking.amountMinor)).toEqual([-1234n, 1234n]);
+  const repeated = await readPortion(
+    [...report, ...dayReport('Other reference', '00001/1', '260131EUR100,00', netZero, '260131EUR100,00')],
+    lastDayWindow,
+  );
+  expectSafeDiagnostic(repeated).toEqual(incomplete('statementSequenceBroken'));
+});
+
+test('MT940 refuses a repeated statement with a new reference in the next portion', async () => {
+  const bank = fakeIngBank('duplicate-report');
+  let edited = false;
+  const result = await createIngReader(
+    fakeIng,
+    async (url, request) => {
+      const response = await bank.exchange(url, request);
+      if (!request.includes('PAGE?+2')) return response;
+      edited = true;
+      return replace(response, ':20:One-day report', ':20:Second report.');
+    },
+    fakeNow,
+  )(lastDayWindow);
+  expect(edited).toBe(true);
+  expectSafeDiagnostic(result).toEqual(incomplete('statementSequenceBroken'));
+});
+
+test.each(['Example archive', 'Next archive'])(
+  'MT940 accepts consecutive days that repeat the statement number, the second with reference %s',
+  async (reference) => {
+    const window = { ...fakeWindow, from: '2026-01-30' };
+    const first = dayReport('Example archive', '00001/1', '260130EUR100,00', [':61:2601300130D12,34NMSCNONREF'], '260130EUR87,66');
+    const second = dayReport(reference, '00001/1', '260130EUR87,66', [':61:2601310131D12,34NMSCNONREF'], '260131EUR75,32');
+    const result = await readPortion([...first, ...second], window);
+    complete(result);
+    expect(result.bookings.map(({ bookingDate, amountMinor }) => [bookingDate, amountMinor])).toEqual([
+      ['2026-01-30', -1234n],
+      ['2026-01-31', -1234n],
+    ]);
+  },
+);
+
+test('MT940 keeps identical purchases within one statement', async () => {
+  const purchase = ':61:2601310131D12,34NMSCNONREF';
+  const result = await readPortion(
+    dayReport('One-day report', '00001/1', '260131EUR100,00', [purchase, purchase], '260131EUR75,32'),
+    lastDayWindow,
+  );
+  complete(result);
+  expect(result.bookings.map(({ bookingDate, amountMinor }) => [bookingDate, amountMinor])).toEqual([
+    ['2026-01-31', -1234n],
+    ['2026-01-31', -1234n],
+  ]);
 });

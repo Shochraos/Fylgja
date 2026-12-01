@@ -91,7 +91,12 @@ export function reconcileIngStatements(
     const opening = statementBalance(statement.openingBalance);
     const closing = statementBalance(statement.closingBalance);
     const page = pageOf(statement, order, opening.type, closing.type);
-    const pageKey = JSON.stringify([page.period.toString(), page.reference, page.page]);
+    const boundaries = [opening, closing].flatMap(({ type, date, amountMinor }) => [type, date, amountMinor.toString()]);
+    const pageKey = JSON.stringify(
+      order === 'HKKAZ'
+        ? [identity, page.period.toString(), page.page, ...boundaries]
+        : [page.period.toString(), page.reference, page.page],
+    );
     requireValid(!seenPages.has(pageKey), 'statementSequenceBroken');
     seenPages.add(pageKey);
     requireValid(opening.date <= closing.date && closing.date <= window.to, 'statementSequenceBroken');
