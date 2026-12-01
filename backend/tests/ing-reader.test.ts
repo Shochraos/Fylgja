@@ -767,3 +767,34 @@ test('a throwing profile getter is rejected without constructing an active reade
   if (read) expectSafeDiagnostic(await read(fakeWindow)).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
   expect(bank.seen).toEqual([]);
 });
+
+test('refuses a purchase replayed in the next daily statement of a continuation page', async () => {
+  const bank = fakeIngBank('repeat');
+  let edited = false;
+  const replayed = (wire: string) => {
+    const prefix = /'HIKAZ:[^+]+\+@(\d+)@/.exec(wire);
+    if (!prefix) return wire;
+    const start = prefix.index + prefix[0].length;
+    const end = start + Number(prefix[1]);
+    const payload = wire.slice(start, end);
+    const changed = payload
+      .replace(':61:2601300129C0,01NMSCNONREF', ':61:2601070106D12,34NMSCNONREF')
+      .replace(':62F:C260131EUR75,33', ':62F:C260131EUR62,98');
+    if (changed === payload) throw new Error('Fixture replay edit did not change data');
+    edited = true;
+    const head = wire.slice(0, start - `@${prefix[1]}@`.length);
+    const reply = `${head}@${changed.length}@${changed}${wire.slice(end)}`;
+    return reply.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(reply.length).padStart(12, '0')}`);
+  };
+  const result = await createIngReader(
+    fakeIng,
+    async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      return wire.includes('PAGE?+2') ? replayed(reply) : reply;
+    },
+    fakeNow,
+  )(fakeWindow);
+  expect(edited).toBe(true);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'statementSequenceBroken' });
+  expect(bank.seen).not.toContain('HKSAL');
+});

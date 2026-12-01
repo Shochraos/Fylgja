@@ -83,6 +83,8 @@ export function reconcileIngStatements(
 ): Booking[] {
   const bookings: Booking[] = [];
   const seenPages = new Set<string>();
+  const bookingStatements = new Map<string, number>();
+  let statementIndex = 0;
   let previous: { page: ReturnType<typeof pageOf>; closing: ReturnType<typeof statementBalance> } | undefined;
   for (const statement of statements) {
     requireValid(isRecord(statement), 'replyMalformed');
@@ -111,11 +113,15 @@ export function reconcileIngStatements(
     let running = opening.amountMinor;
     for (const entry of statement.transactions) {
       const booking = readBooking(entry, order, window, opening.date, closing.date);
+      const bookingKey = JSON.stringify([booking.bookingDate, booking.valueDate, booking.amountMinor.toString(), booking.currency]);
+      requireValid((bookingStatements.get(bookingKey) ?? statementIndex) === statementIndex, 'statementSequenceBroken');
+      bookingStatements.set(bookingKey, statementIndex);
       running += booking.amountMinor;
       bookings.push(booking);
     }
     requireValid(running === closing.amountMinor, 'statementUnbalanced');
     previous = { page, closing };
+    if (page.last) statementIndex++;
   }
   requireValid(previous?.page.last, 'statementSequenceBroken');
   requireValid(previous.closing.date === window.to, 'statementEndNotCovered');

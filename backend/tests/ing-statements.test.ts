@@ -255,6 +255,23 @@ for (const format of formats) {
     expectSafeDiagnostic(await read(true)).toEqual(incomplete('statementSequenceBroken'));
   });
 
+  test(`${format}: refuses a booking repeated in the next period`, async () => {
+    const result = await editStatement(format, 'repeat', (payload, continued) => {
+      if (format === 'mt940') {
+        if (!continued) return replace(payload, ':62M:', ':62F:');
+        const renumbered = replace(replace(payload, ':28C:00002/1', ':28C:00003/1'), ':28C:00001/2', ':28C:00002/1');
+        return replace(replace(renumbered, ':20:Example archive', ':20:Next archive'), ':60M:C260106', ':60F:C260106');
+      }
+      if (!continued) return replace(payload, '<LastPgInd>false', '<LastPgInd>true');
+      return replace(
+        replace(replace(payload, '<Id>Archive/fixture</Id>', '<Id>Next archive</Id>'), '<PgNb>2</PgNb>', '<PgNb>1</PgNb>'),
+        '<ElctrncSeqNb>1</ElctrncSeqNb>',
+        '<ElctrncSeqNb>2</ElctrncSeqNb>',
+      );
+    });
+    expectSafeDiagnostic(result).toEqual(incomplete('statementSequenceBroken'));
+  });
+
   test.each([
     ['90071992547409.91', '90071992547509.91', '90071992547509.90', -9007199254740991n],
     ['900719925474099.93', '900719925474199.93', '900719925474199.92', -90071992547409993n],
@@ -699,5 +716,40 @@ test('MT940 keeps identical purchases within one statement', async () => {
   expect(result.bookings.map(({ bookingDate, amountMinor }) => [bookingDate, amountMinor])).toEqual([
     ['2026-01-31', -1234n],
     ['2026-01-31', -1234n],
+  ]);
+});
+
+const pair = (day: string, text: string) => [
+  `:61:2601${day}01${day}D12,34NMSCNONREF`,
+  `:86:106?20${text}`,
+  `:61:2601${day}01${day}C12,34NMSCNONREF`,
+  `:86:166?20${text}`,
+];
+const replayWindow = { ...fakeWindow, from: '2026-01-30' };
+
+test.each([
+  ['a new statement number', '00002/1', 'Fixture shop'],
+  ['a repeated statement number', '00001/1', 'Fixture shop'],
+  ['a changed description', '00002/1', 'Changed text'],
+] as const)('MT940 refuses a day pair replayed in the next daily statement with %s', async (_name, number, text) => {
+  const first = dayReport('STARTUMS', '00001/1', '260129EUR100,00', pair('30', 'Fixture shop'), '260130EUR100,00');
+  const alone = await readPortion([...first, ...dayReport('STARTUMS', number, '260130EUR100,00', [], '260131EUR100,00')], replayWindow);
+  complete(alone);
+  expect(alone.bookings).toHaveLength(2);
+  const replay = dayReport('STARTUMS', number, '260130EUR100,00', pair('30', text), '260131EUR100,00');
+  expectSafeDiagnostic(await readPortion([...first, ...replay], replayWindow)).toEqual(incomplete('statementSequenceBroken'));
+});
+
+test.each([
+  ['booking dates', ':61:2601310131D12,34NMSCNONREF', ['2026-01-31', '2026-01-31', -1234n]],
+  ['value dates', ':61:2601310130D12,34NMSCNONREF', ['2026-01-30', '2026-01-31', -1234n]],
+] as const)('MT940 keeps equal amounts in different statements on different %s', async (_name, second, expected) => {
+  const first = dayReport('STARTUMS', '00001/1', '260129EUR100,00', [':61:2601300130D12,34NMSCNONREF'], '260130EUR87,66');
+  const next = dayReport('STARTUMS', '00002/1', '260130EUR87,66', [second], '260131EUR75,32');
+  const result = await readPortion([...first, ...next], replayWindow);
+  complete(result);
+  expect(result.bookings.map(({ bookingDate, valueDate, amountMinor }) => [bookingDate, valueDate, amountMinor])).toEqual([
+    ['2026-01-30', '2026-01-30', -1234n],
+    expected,
   ]);
 });
