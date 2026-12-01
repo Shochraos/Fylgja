@@ -412,6 +412,19 @@ test('does not place balance or statement orders for a savings product', async (
   expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
 });
 
+test.each(['foreign-currency', 'other-bank'] as const)(
+  'does not place balance or statement orders for the %s account',
+  async (scenario) => {
+    const bank = fakeIngBank(scenario);
+    expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+      kind: 'failed',
+      authRejected: false,
+      reason: 'accountNotCheckingEur',
+    });
+    expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
+  },
+);
+
 test('reasons never carry private data', async () => {
   const scenarios = {
     initial: 'mt940',
@@ -451,6 +464,8 @@ test('reasons never carry private data', async () => {
     'sepa-iban-only': 'mt940',
     'sepa-iban-absent': 'mt940',
     savings: 'mt940',
+    'foreign-currency': 'mt940',
+    'other-bank': 'mt940',
   } satisfies Record<IngScenario, 'mt940' | 'camt'>;
   const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarios, name);
   for (const scenario of Object.keys(scenarios).filter(isScenario)) {

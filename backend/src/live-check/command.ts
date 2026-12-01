@@ -80,7 +80,7 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
     createBookingsFile(join(command.dir, bookingsName), config.accountKey),
   );
   const code = result.kind === 'complete' ? reportComplete(io, command, result) : report(io, result, unfinishedRead);
-  if (command.diagnose) printDiagnostics(io, events);
+  if (command.diagnose) for (const line of describeTrace(events)) io.out(line);
   return code;
 }
 
@@ -94,9 +94,18 @@ function reportComplete(
   return 0;
 }
 
-function printDiagnostics(io: LiveCheckIo, events: readonly DiagnosticEvent[]) {
-  if (!events.some((event) => event.kind === 'exchange')) io.out(noExchange);
-  for (const event of events) io.out(describeDiagnostic(event));
+export function describeTrace(events: readonly DiagnosticEvent[]): readonly string[] {
+  const lines = events.some((event) => event.kind === 'exchange') ? [] : [noExchange];
+  let account: string | undefined;
+  for (const event of events) {
+    const line = describeDiagnostic(event);
+    if (event.kind === 'account') {
+      if (line === account) continue;
+      account = line;
+    }
+    lines.push(line);
+  }
+  return lines;
 }
 
 async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: 'read' }>, config: LiveConfig): Promise<number> {
@@ -136,6 +145,8 @@ function referenceFlag(reference: HeaderSummary['reference']): string {
 
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
+  if (event.kind === 'account')
+    return `account type=${event.type} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national}`;
   const { index, sent, reply, header } = event;
   const unusable = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : undefined;
   const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${referenceFlag(header.reference)}`;
