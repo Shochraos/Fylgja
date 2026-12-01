@@ -6,7 +6,7 @@ import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary
 import type { DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
 import { createIngReader, summarizeMessage } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
-import { headerOf, orderInSynchronizationDialog } from './fixtures/sync-dialog';
+import { businessOrderBundledIntoSynchronization, headerOf, orderInSynchronizationDialog } from './fixtures/sync-dialog';
 
 const scenarioNames = {
   initial: true,
@@ -43,6 +43,8 @@ const scenarioNames = {
   'wrong-system-ref': true,
   'sepa-refresh': true,
   'sepa-conflict': true,
+  'sepa-iban-only': true,
+  'sepa-iban-absent': true,
   savings: true,
 } satisfies Record<IngScenario, true>;
 const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarioNames, name);
@@ -698,6 +700,17 @@ test.each(['HKSPA', 'HKKAZ', 'HKCAZ', 'HKSAL', 'HKTAB'] as const)(
     expect(seen).toEqual(['HKSYN', order]);
   },
 );
+
+test('the simulated bank aborts a business order bundled into the synchronization opener', async () => {
+  const { sent, reply, seen, request } = await businessOrderBundledIntoSynchronization();
+  expect(summarizeMessage(Message.decode(request)).map((segment) => segment.id)).toEqual(
+    expect.arrayContaining(['HKIDN', 'HKVVB', 'HKSYN', 'HKSPA']),
+  );
+  const header = headerOf(reply);
+  expect(summarizeMessage(Message.decode(reply), reply)).toEqual(abortSummary);
+  expect({ dialogId: header.dialogId === sent.dialogId, msgNr: header.msgNr }).toEqual({ dialogId: true, msgNr: 9999 });
+  expect(seen).toEqual(['HKSYN', 'HKSPA']);
+});
 
 test('traces a synchronization-dialog abort as 9800 and 9120 under a mismatched message number', async () => {
   const { reply: abort } = await orderInSynchronizationDialog('HKSPA');

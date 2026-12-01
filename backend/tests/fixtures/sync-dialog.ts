@@ -58,3 +58,22 @@ export async function orderInSynchronizationDialog(order: BusinessOrder) {
   const reply = await bank.exchange(ingFinTsUrl, request);
   return { sent, reply, seen: bank.seen };
 }
+
+export async function businessOrderBundledIntoSynchronization() {
+  const requests = await recordedRequests('sepa-refresh', 'mt940');
+  const opener = Message.decode(requestWith(requests, 'HKSYN'));
+  const order = Message.decode(requestWith(requests, 'HKSPA')).findSegment('HKSPA');
+  if (!order) throw new Error('fixture order not found');
+  const message = new CustomerMessage('0', 1);
+  message.sign(280, '50010517', fakeIng.userId, fakeIng.pin, '0');
+  for (const id of ['HKIDN', 'HKVVB', 'HKSYN']) {
+    const segment = opener.findSegment(id);
+    if (!segment) throw new Error('fixture segment not found');
+    message.addSegment(segment);
+  }
+  message.addSegment(order);
+  const request = message.encode();
+  const bank = fakeIngBank('sepa-refresh', 'mt940');
+  const reply = await bank.exchange(ingFinTsUrl, request);
+  return { sent: headerOf(request), reply, seen: bank.seen, request };
+}
