@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
-import { CustomerMessage, FinTSConfig, finTsAccountTypeToEnum, Message } from 'lib-fints';
+import { CustomerMessage, Dialog, FinTSClient, FinTSConfig, finTsAccountTypeToEnum, Message } from 'lib-fints';
+import { type FailureOrigin, failureSource } from '../src/banking/fints/failure-stage';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
   fakeIng,
@@ -962,4 +963,283 @@ test.each([
   for (const secret of [privateCanary, foreignCurrency, otherBankCode, fakeIng.iban, otherIban, '0000000042', '93']) {
     expect(text).not.toContain(secret);
   }
+});
+
+const stageEvents = (events: readonly DiagnosticEvent[]) => events.filter((event) => event.kind === 'stage');
+
+const editFirstStatement =
+  (change: (payload: string) => string) =>
+  (exchange: FinTSTransport): FinTSTransport =>
+  async (url, wire) => {
+    const reply = await exchange(url, wire);
+    const prefix = /'HIKAZ:[^+]+\+@(\d+)@/.exec(reply);
+    if (!prefix || wire.includes('PAGE?+2')) return reply;
+    const start = prefix.index + prefix[0].length;
+    const end = start + Number(prefix[1]);
+    const payload = change(reply.slice(start, end));
+    if (payload === reply.slice(start, end)) throw new Error('Fixture statement edit did not change data');
+    const head = reply.slice(0, start - `@${prefix[1]}@`.length);
+    const edited = `${head}@${payload.length}@${payload}${reply.slice(end)}`;
+    return edited.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(edited.length).padStart(12, '0')}`);
+  };
+
+const withCanary = (payload: string) => payload.replace('Fixture merchant', privateCanary);
+
+test.each([
+  ['a stray field', 'mt940Frame', (payload: string) => payload.replace(':62M:', `:67:${privateCanary}\r\n:62M:`)],
+  [
+    'an entry the tokenizer cannot fully read',
+    'mt940Entry',
+    (payload: string) => payload.replace('NMSCNONREF', `NMSCNONREF/${privateCanary}`),
+  ],
+  ['an impossible value date', 'mt940Date', (payload: string) => withCanary(payload.replace(':61:260107', ':61:260231'))],
+  ['a missing credit/debit mark', 'mt940Token', (payload: string) => withCanary(payload.replace('0106D12,34', '0106X12,34'))],
+] as const)('names the MT940 stage after %s without its text', async (_name, source, change) => {
+  const plain = await run('initial', 'mt940', undefined, editFirstStatement(change));
+  const { result, events } = await trace('initial', 'mt940', editFirstStatement(change));
+  expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(json(result)).toBe(json(plain.result));
+  expect(events.at(-1)).toEqual({ kind: 'stage', phase: 'statement', source });
+  expect(stageEvents(events)).toHaveLength(1);
+  expect(events.every(everyObjectFrozen)).toBe(true);
+  const text = JSON.stringify(events);
+  for (const secret of [privateCanary, 'Expected', 'MT940', 'position']) expect(text).not.toContain(secret);
+});
+
+test.each([
+  ['mt940', 'mt940Frame'],
+  ['camt', 'camt'],
+] as const)('%s: names the statement stage of a malformed continuation as %s', async (format, source) => {
+  const { result, events } = await trace('malformed', format);
+  expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source }]);
+  expect(events.at(-1)?.kind).toBe('stage');
+});
+
+async function withFailingLibrary<T>(spy: { mockRestore(): void }, body: () => Promise<T>): Promise<T> {
+  try {
+    return await body();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+test('names a library failure in the synchronization stage', async () => {
+  const spy = spyOn(FinTSClient.prototype, 'synchronize').mockRejectedValue(new Error(privateCanary));
+  const { result, events } = await withFailingLibrary(spy, () => trace('initial'));
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('names a library failure in the discovery stage', async () => {
+  const start = Dialog.prototype.start;
+  let calls = 0;
+  const spy = spyOn(Dialog.prototype, 'start').mockImplementation(function (this: Dialog) {
+    return ++calls === 2 ? Promise.reject(new Error(privateCanary)) : start.call(this);
+  });
+  const { result, events } = await withFailingLibrary(spy, () => trace('sepa-iban-only'));
+  expect(calls).toBe(2);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'discovery', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('names a library failure in the balance stage', async () => {
+  const spy = spyOn(FinTSClient.prototype, 'getAccountBalance').mockRejectedValue(new Error(privateCanary));
+  const { result, events } = await withFailingLibrary(spy, () => trace('initial'));
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'balance', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test.each([
+  [1, 'synchronization'],
+  [2, 'balance'],
+] as const)('names a reader failure at clock call %d in the %s stage', async (failingCall, phase) => {
+  let calls = 0;
+  const clock = () => {
+    if (++calls === failingCall) throw new Error(privateCanary);
+    return fakeNow();
+  };
+  const events: DiagnosticEvent[] = [];
+  const result = await createIngReader(fakeIng, fakeIngBank('initial').exchange, clock, (event) => {
+    events.push(event);
+  })(fakeWindow);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase, source: 'reader' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('emits a stage event exactly when the reason is unexpectedError', async () => {
+  let unexpected = 0;
+  for (const scenario of scenarios) {
+    for (const format of formatsFor(scenario)) {
+      const { result, events } = await trace(scenario, format);
+      const isUnexpected = 'reason' in result && result.reason === 'unexpectedError';
+      if (isUnexpected) unexpected++;
+      expect(stageEvents(events)).toHaveLength(isUnexpected ? 1 : 0);
+    }
+  }
+  expect(unexpected).toBeGreaterThan(0);
+});
+
+const wrapped = (cause?: unknown) => new Error('MT940 statement parsing failed', cause === undefined ? undefined : { cause });
+
+test.each([
+  ['Invalid MT940 statement frame', 'mt940Frame'],
+  ['Unexpected MT940 statement field', 'mt940Frame'],
+  ['Incomplete MT940 entry', 'mt940Entry'],
+  ['Incomplete MT940 statement', 'mt940Statement'],
+  ['MT940 transaction has no statement', 'mt940Statement'],
+  ['Invalid MT940 date', 'mt940Date'],
+  [`Expected Decimal token at position 7, after '${privateCanary}'...`, 'mt940Token'],
+  ['Expected ', 'mt940Token'],
+  ['Invalid MT940 statement frame ', 'mt940Other'],
+  ['invalid MT940 date', 'mt940Other'],
+  ['expected Decimal token', 'mt940Other'],
+  [' Expected Decimal token', 'mt940Other'],
+  [privateCanary, 'mt940Other'],
+] as const)('maps the MT940 parser cause %j to %s', (message, source) => {
+  expect(failureSource(wrapped(new SyntaxError(message)), 'library')).toBe(source);
+});
+
+test.each([
+  ['the MT940 wrapper without a cause', 'library', 'mt940Other', wrapped()],
+  ['the MT940 wrapper with a text cause', 'library', 'mt940Other', wrapped('Invalid MT940 date')],
+  ['the MT940 wrapper with a non-error cause', 'library', 'mt940Other', wrapped({ message: 'Invalid MT940 date' })],
+  ['the CAMT wrapper', 'library', 'camt', new Error('CAMT statement parsing failed')],
+  ['an unwrapped MT940 parser error', 'library', 'library', new SyntaxError('Invalid MT940 date')],
+  ['an unwrapped token error', 'library', 'library', new SyntaxError('Expected Decimal token')],
+  [
+    'a near-miss wrapper',
+    'library',
+    'library',
+    new Error('MT940 statement parsing failed.', { cause: new SyntaxError('Invalid MT940 date') }),
+  ],
+  ['another library error', 'library', 'library', new Error(privateCanary)],
+  ['a thrown text', 'library', 'library', privateCanary],
+  ['a reader error', 'reader', 'reader', new Error(privateCanary)],
+  ['an MT940 wrapper from the reader', 'reader', 'reader', wrapped(new SyntaxError('Invalid MT940 date'))],
+] as const)('maps %s from the %s to %s', (_name, origin: FailureOrigin, source, error: unknown) => {
+  expect(failureSource(error, origin)).toBe(source);
+});
+
+async function withThrowingSdkHelper(
+  helper: 'isAccountTransactionSupported' | 'matchBankAccount',
+  scenario: IngScenario,
+  armAfterExchange: number,
+  thrown: unknown = new Error(privateCanary),
+) {
+  const original: (...parameters: never[]) => unknown = FinTSConfig.prototype[helper];
+  let armed = armAfterExchange === 0;
+  let throws = 0;
+  const spy = spyOn(FinTSConfig.prototype, helper).mockImplementation(function (this: FinTSConfig, ...parameters: unknown[]) {
+    if (!armed) return Reflect.apply(original, this, parameters);
+    throws++;
+    throw thrown;
+  } as never);
+  const exchangesSeen: string[] = [];
+  const arm =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      const reply = await exchange(url, wire);
+      if (exchangesSeen.push(wire) === armAfterExchange) armed = true;
+      return reply;
+    };
+  const bank = fakeIngBank(scenario);
+  const events: DiagnosticEvent[] = [];
+  try {
+    const result = await createIngReader(fakeIng, arm(bank.exchange), fakeNow, (event) => {
+      events.push(event);
+    })(fakeWindow);
+    return { result, events, seen: bank.seen, throws };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+test('names a throwing SDK helper during account selection as a library failure', async () => {
+  const { result, events, seen, throws } = await withThrowingSdkHelper('isAccountTransactionSupported', 'initial', 2);
+  expect(throws).toBeGreaterThan(0);
+  expect(seen).toEqual(['HKSYN', 'HKEND']);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('names a throwing SDK helper inside the statement order check as a library failure', async () => {
+  const { result, events, seen, throws } = await withThrowingSdkHelper('isAccountTransactionSupported', 'type-absent', 3);
+  expect(throws).toBeGreaterThan(0);
+  expect(seen).toEqual(['HKSYN', 'HKEND', 'HKIDN']);
+  expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('names a primitive thrown by an SDK helper as a library failure', async () => {
+  const { result, events, throws } = await withThrowingSdkHelper('isAccountTransactionSupported', 'initial', 2, privateCanary);
+  expect(throws).toBeGreaterThan(0);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('labels each read by its own origin when two reads throw the same object', async () => {
+  const shared = new Error(privateCanary);
+  const helper = await withThrowingSdkHelper('isAccountTransactionSupported', 'initial', 2, shared);
+  expect(stageEvents(helper.events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'library' }]);
+  const events: DiagnosticEvent[] = [];
+  const result = await createIngReader(
+    fakeIng,
+    fakeIngBank('initial').exchange,
+    () => {
+      throw shared;
+    },
+    (event) => {
+      events.push(event);
+    },
+  )(fakeWindow);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'reader' }]);
+});
+
+test.each([
+  ['sepa-iban-only', 5, { kind: 'failed', authRejected: false, reason: 'unexpectedError' }, 'discovery'],
+  ['sepa-refresh', 0, { kind: 'incomplete', reason: 'unexpectedError' }, 'statement'],
+] as const)('%s: names a throwing account lookup in the SDK as a library failure', async (scenario, armAfter, expected, phase) => {
+  const { result, events, throws } = await withThrowingSdkHelper('matchBankAccount', scenario, armAfter);
+  expect(throws).toBe(1);
+  expect(result).toEqual(expected);
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase, source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+async function withThrowingLookup<T>(segmentId: string, body: () => Promise<T>) {
+  const original = Message.prototype.findAllSegments;
+  let throws = 0;
+  const spy = spyOn(Message.prototype, 'findAllSegments').mockImplementation(function (this: Message, id: string) {
+    if (id !== segmentId || throws > 0) return original.call(this, id);
+    throws++;
+    throw new Error(privateCanary);
+  } as never);
+  try {
+    return { value: await body(), throws };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+test.each([
+  ['HNHBS', { kind: 'failed', authRejected: false, reason: 'unexpectedError' }, 'synchronization', []],
+  ['HIKAZ', { kind: 'incomplete', reason: 'unexpectedError' }, 'statement', ['HKSYN', 'HKEND', 'HKIDN', 'HKKAZ']],
+] as const)('names a throwing %s segment lookup as a library failure', async (segmentId, expected, phase, seen) => {
+  const plain = await withThrowingLookup(segmentId, () => run('initial', 'mt940'));
+  const traced = await withThrowingLookup(segmentId, () => trace('initial'));
+  expect([plain.throws, traced.throws]).toEqual([1, 1]);
+  expect(plain.value.result).toEqual(expected);
+  expect(plain.value.seen).toEqual([...seen]);
+  expect(traced.value.result).toEqual(expected);
+  expect(stageEvents(traced.value.events)).toEqual([{ kind: 'stage', phase, source: 'library' }]);
+  expect(JSON.stringify(traced.value.events)).not.toContain(privateCanary);
 });

@@ -80,7 +80,9 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
     createBookingsFile(join(command.dir, bookingsName), config.accountKey),
   );
   const code = result.kind === 'complete' ? reportComplete(io, command, result) : report(io, result, unfinishedRead);
-  if (command.diagnose) for (const line of describeTrace(events)) io.out(line);
+  const unexpected = 'reason' in result && result.reason === 'unexpectedError';
+  const traced = unexpected ? events : events.filter((event) => event.kind !== 'stage');
+  if (command.diagnose) for (const line of describeTrace(traced)) io.out(line);
   return code;
 }
 
@@ -145,6 +147,7 @@ function referenceFlag(reference: HeaderSummary['reference']): string {
 
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
+  if (event.kind === 'stage') return `failed stage: ${event.phase} ${event.source}`;
   if (event.kind === 'account')
     return `account type=${event.type} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
   const { index, sent, reply, header } = event;

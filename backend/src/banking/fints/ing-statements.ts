@@ -83,6 +83,8 @@ export function reconcileIngStatements(
 ): Booking[] {
   const bookings: Booking[] = [];
   const seenPages = new Set<string>();
+  const bookingStatements = new Map<string, number>();
+  let statementIndex = 0;
   let previous: { page: ReturnType<typeof pageOf>; closing: ReturnType<typeof statementBalance> } | undefined;
   for (const statement of statements) {
     requireValid(isRecord(statement), 'replyMalformed');
@@ -91,7 +93,10 @@ export function reconcileIngStatements(
     const opening = statementBalance(statement.openingBalance);
     const closing = statementBalance(statement.closingBalance);
     const page = pageOf(statement, order, opening.type, closing.type);
-    const pageKey = JSON.stringify([page.period.toString(), page.reference, page.page]);
+    const boundaries = [opening, closing].flatMap(({ type, date, amountMinor }) => [type, date, amountMinor.toString()]);
+    const pageKey = JSON.stringify(
+      order === 'HKKAZ' ? [page.period.toString(), page.page, ...boundaries] : [page.period.toString(), page.reference, page.page],
+    );
     requireValid(!seenPages.has(pageKey), 'statementSequenceBroken');
     seenPages.add(pageKey);
     requireValid(opening.date <= closing.date && closing.date <= window.to, 'statementSequenceBroken');
@@ -108,11 +113,15 @@ export function reconcileIngStatements(
     let running = opening.amountMinor;
     for (const entry of statement.transactions) {
       const booking = readBooking(entry, order, window, opening.date, closing.date);
+      const bookingKey = JSON.stringify([booking.bookingDate, booking.valueDate, booking.amountMinor.toString(), booking.currency]);
+      requireValid((bookingStatements.get(bookingKey) ?? statementIndex) === statementIndex, 'statementSequenceBroken');
+      bookingStatements.set(bookingKey, statementIndex);
       running += booking.amountMinor;
       bookings.push(booking);
     }
     requireValid(running === closing.amountMinor, 'statementUnbalanced');
     previous = { page, closing };
+    if (page.last) statementIndex++;
   }
   requireValid(previous?.page.last, 'statementSequenceBroken');
   requireValid(previous.closing.date === window.to, 'statementEndNotCovered');
