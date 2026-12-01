@@ -20,6 +20,7 @@ const bankId = '50010517';
 const national = `0000000042::280:${bankId}`;
 const systemId = 'FAKE-ING-SYSTEM';
 const escapeField = (text: string) => text.replace(/[?:+@']/g, '?$&');
+const businessOrders = ['HKSPA', 'HKKAZ', 'HKCAZ', 'HKSAL', 'HKTAB'];
 const binary = (value: string) => `@${value.length}@${value}`;
 
 export type IngScenario =
@@ -84,15 +85,16 @@ export function fakeIngBank(
 ) {
   const seen: string[] = [];
   const synchronizedIds: string[] = [];
+  let synchronizationDialog = false;
   const statementId = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
   const sepaRefresh = scenario === 'sepa-refresh' || scenario === 'sepa-conflict';
   const statement = format === 'mt940' ? 'HIKAZS:7:6+1+1+0+90:N:N' : `HICAZS:7:1+1+1+0+90:N:N:${escapeField(ingCamtFormat)}`;
+  const sepaParameters = (nr: number) => `HISPAS:${nr}:3+1+1+0+J:N:N:N:0`;
   const parameters = (version: number, sepa: boolean) => [
     `HIBPA:4:3+${version}+280:${bankId}+Fixture ING+1+1+300`,
     `HIPINS:5:1+1+1+0+4:30:8:::${statementId}:N:HKSAL:N${sepa ? ':HKSPA:N' : ''}`,
     'HISALS:6:6+1+1+0',
     statement,
-    ...(sepa ? ['HISPAS:8:3+1+1+0+J:N:N:N:0'] : []),
   ];
   const exchange: FinTSTransport = async (url, wire) => {
     fixtureAssert(url === endpoint);
@@ -108,6 +110,7 @@ export function fakeIngBank(
       const startReference = scenario === 'literal-message-ref' ? `0:${header.msgNr}` : undefined;
       const synchronization = request.findSegment('HKSYN');
       seen.push(synchronization ? 'HKSYN' : 'HKIDN');
+      synchronizationDialog = !!synchronization;
       fixtureAssert(version?.productId === fakeIng.productId && identity.customerId === fakeIng.userId);
       if (scenario === 'init-rejected') return reply(header, [`HIRMG:2:2+9800::Stopped+9010::${privateCanary}`], '0');
       if (scenario === 'login-refusal-undecodable') {
@@ -135,7 +138,7 @@ export function fakeIngBank(
           [
             'HIRMG:2:2+0020::Accepted+3920::One step:999',
             ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
-            ...(sepaRefresh && version.bpdVersion === 7 ? parameters(8, true) : []),
+            ...(sepaRefresh && version.bpdVersion === 7 ? [...parameters(8, true), sepaParameters(8)] : []),
           ],
           undefined,
           startReference,
@@ -147,16 +150,22 @@ export function fakeIngBank(
         [
           'HIRMG:2:2+0020::Accepted+3920::One step:999',
           ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
-          ...parameters(7, false),
+          ...parameters(7, sepaRefresh),
           `HIUPA:8:4+${fakeIng.userId}+11+0`,
           `HIUPD:9:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
           `HIUPD:10:6+${national}+${fakeIng.iban}+${fakeIng.userId}+${scenario === 'savings' ? 10 : 1}+EUR+${privateCanary}++++${statementId}:1+HKSAL:1`,
           `HIKIM:11:2+Private+${privateCanary}`,
+          ...(sepaRefresh ? [sepaParameters(12)] : []),
           ...(scenario === 'redirect-bpd' ? ['HIKOM:12:4+280:50010517+1+3:https?:?/?/synthetic.invalid'] : []),
         ],
         undefined,
         startReference,
       );
+    }
+    const businessOrder = request.segments.find((segment) => businessOrders.includes(segment.header.segId));
+    if (businessOrder && synchronizationDialog) {
+      seen.push(businessOrder.header.segId);
+      return reply({ ...header, msgNr: 9999 }, ['HIRMG:2:2+9800::Dialog abgebrochen+9120::Nicht erwartet']);
     }
     const sepa = request.findSegment('HKSPA');
     if (sepa) {

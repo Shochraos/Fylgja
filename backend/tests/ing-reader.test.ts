@@ -4,11 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { createIngTransport } from '../src/banking/fints/ing-transport';
 import { LocalStateStore } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
+import { dialogsOf, orderInSynchronizationDialog } from './fixtures/sync-dialog';
+
+const json = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item));
 
 test.each(['mt940', 'camt'] as const)('%s: reads all booked pages and the independently returned balance', async (format) => {
   const bank = fakeIngBank('initial', format);
@@ -146,19 +150,97 @@ test('refuses a repeated report even with a valid continuation sequence', async 
   expect(bank.seen).not.toContain('HKSAL');
 });
 
-test('accepts a later SEPA discovery response when it confirms the selected account', async () => {
+test.each(['mt940', 'camt'] as const)(
+  '%s: sends SEPA discovery once, before the statement order and outside the synchronization dialog',
+  async (format) => {
+    const statementOrder = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+    const initial = await createIngReader(fakeIng, fakeIngBank('initial', format).exchange, fakeNow)(fakeWindow);
+    const bank = fakeIngBank('sepa-refresh', format);
+    const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+    expect(dialogsOf(bank.seen)).toEqual([
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA', statementOrder, `${statementOrder}:next`, 'HKEND'],
+      ['HKIDN', 'HKSAL', 'HKEND'],
+    ]);
+    expect(result.kind).toBe('complete');
+    expect(initial.kind).toBe('complete');
+    if (result.kind !== 'complete' || initial.kind !== 'complete') return;
+    expect(json(result.bookings)).toBe(json(initial.bookings));
+  },
+);
+
+test('sends SEPA discovery in the statement dialog when a saved session skips synchronization', async () => {
+  const first = await createIngReader(fakeIng, fakeIngBank('initial').exchange, fakeNow)(fakeWindow);
+  expect(first.kind).toBe('complete');
+  if (first.kind !== 'complete') return;
   const bank = fakeIngBank('sepa-refresh');
-  expect(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toMatchObject({ kind: 'complete' });
-  expect(bank.seen).toContain('HKSPA');
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow, first.session);
+  expect(dialogsOf(bank.seen)).toEqual([
+    ['HKIDN', 'HKEND'],
+    ['HKIDN', 'HKSPA', 'HKKAZ', 'HKKAZ:next', 'HKEND'],
+    ['HKIDN', 'HKSAL', 'HKEND'],
+  ]);
+  expect(bank.synchronizedIds).toEqual(['FAKE-ING-SYSTEM']);
+  expect(result.kind).toBe('complete');
 });
 
-test('stops before a statement order when later SEPA discovery conflicts with the selected account', async () => {
-  const bank = fakeIngBank('sepa-conflict');
-  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
-    kind: 'incomplete',
-    reason: 'accountNotFound',
-  });
-  expect(bank.seen.at(-1)).toBe('HKSPA');
+test.each(['mt940', 'camt'] as const)('%s: sends no SEPA discovery when the bank does not offer it', async (format) => {
+  const bank = fakeIngBank('initial', format);
+  expect((await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).kind).toBe('complete');
+  expect(bank.seen).not.toContain('HKSPA');
+});
+
+test.each(['mt940', 'camt'] as const)(
+  '%s: stops before a statement order when SEPA discovery conflicts with the selected account',
+  async (format) => {
+    const bank = fakeIngBank('sepa-conflict', format);
+    const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+    expect(dialogsOf(bank.seen)).toEqual([
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA'],
+    ]);
+    expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'accountNotFound' });
+  },
+);
+
+test('a synchronization-dialog abort fails the read without halting authentication', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-sync-abort-'));
+  try {
+    const { reply: abort } = await orderInSynchronizationDialog('HKSPA');
+    const failures: DiagnosticEvent[] = [];
+    const abortingReader = () => {
+      const bank = fakeIngBank('initial');
+      let calls = 0;
+      return createIngReader(
+        fakeIng,
+        async (url, wire) => {
+          const reply = await bank.exchange(url, wire);
+          return ++calls === 2 ? abort : reply;
+        },
+        fakeNow,
+        (event) => {
+          if (event.kind === 'failure') failures.push(event);
+        },
+      );
+    };
+    const discard = () => {};
+    const aborted = await abortingReader()(fakeWindow);
+    expectSafeDiagnostic(aborted).toEqual({ kind: 'failed', authRejected: false, reason: 'replyUncorrelated' });
+    expect(failures).toEqual([{ kind: 'failure', reason: 'replyUncorrelated', detail: 'messageNumber' }]);
+    const failed = await syncAccount(new LocalStateStore(directory), fakeWindow, abortingReader(), discard);
+    const nextBank = fakeIngBank('initial');
+    const next = await syncAccount(
+      new LocalStateStore(directory),
+      fakeWindow,
+      createIngReader(fakeIng, nextBank.exchange, fakeNow),
+      discard,
+    );
+    expectSafeDiagnostic(failed).toEqual({ kind: 'failed', reason: 'replyUncorrelated' });
+    expect(next.kind).toBe('complete');
+    expect(dialogsOf(nextBank.seen)[0]).toEqual(['HKSYN', 'HKEND']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test.each(['mt940', 'camt'] as const)('%s: accepts a dialog-start reply that refers to the literal dialog ID 0', async (format) => {
