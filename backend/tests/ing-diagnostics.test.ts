@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { FinTSTransport, Segment } from 'lib-fints';
-import { CustomerMessage, Message } from 'lib-fints';
+import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
+import { CustomerMessage, FinTSConfig, finTsAccountTypeToEnum, Message } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
   fakeIng,
@@ -12,7 +12,7 @@ import {
   otherBankCode,
   privateCanary,
 } from '../src/banking/fints/fake-ing-bank';
-import type { DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
+import type { AccountSummary, DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
 import { createIngReader, summarizeAccount, summarizeMessage } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { businessOrderBundledIntoSynchronization, headerOf, orderInSynchronizationDialog } from './fixtures/sync-dialog';
@@ -57,6 +57,12 @@ const scenarioNames = {
   savings: true,
   'foreign-currency': true,
   'other-bank': true,
+  'type-absent': true,
+  'type-other': true,
+  'type-absent-without-statements': true,
+  'type-absent-without-balance': true,
+  'type-absent-withdrawn': true,
+  'checking-without-statements': true,
 } satisfies Record<IngScenario, true>;
 const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarioNames, name);
 const scenarios = Object.keys(scenarioNames).filter(isScenario);
@@ -758,7 +764,25 @@ test.each(['mt940', 'camt'] as const)('%s: traces SEPA discovery after the synch
 });
 
 const accountEvents = (events: readonly DiagnosticEvent[]) => events.flatMap((event) => (event.kind === 'account' ? [event] : []));
-const checking = { kind: 'account', type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' } as const;
+const checking = {
+  kind: 'account',
+  type: 'CheckingAccount',
+  iban: 'ok',
+  currency: 'EUR',
+  bank: 'ok',
+  national: 'ok',
+  orders: 'ok',
+} as const;
+const untyped = { ...checking, type: 'absent' } as const;
+const failedFields = ({ kind: _kind, type, orders, ...fields }: AccountSummary) => [
+  ...(type === 'CheckingAccount' || type === 'absent' ? [] : [type]),
+  ...(type === 'absent' && orders === 'missing' ? [orders] : []),
+  ...Object.values(fields).filter((value) => value !== 'ok' && value !== 'EUR'),
+];
+const acceptedSummary = (scenario: IngScenario) => {
+  if (scenario.startsWith('type-absent')) return untyped;
+  return scenario === 'checking-without-statements' ? { ...checking, orders: 'missing' } : checking;
+};
 const otherIban = 'DE43500105170000000041';
 const selected = { iban: fakeIng.iban, accountNumber: '0000000042', subAccountId: undefined };
 const listed = {
@@ -766,14 +790,30 @@ const listed = {
   accountNumber: '42',
   bank: { bankId: '50010517', country: 280 },
   accountType: 'CheckingAccount',
+  accountTypeCode: 1,
   currency: 'EUR',
   holder1: privateCanary,
+  allowedTransactions: [
+    { transId: 'HKSAL', numSignatures: 1 },
+    { transId: 'HKKAZ', numSignatures: 1 },
+  ],
+};
+const permissions = (...transIds: string[]) => transIds.map((transId) => ({ transId, numSignatures: 1 }));
+const configListing = (...accounts: unknown[]) => {
+  const config = FinTSConfig.forFirstTimeUse(fakeIng.productId, '1', ingFinTsUrl, '50010517');
+  const bankAccounts: BankAccount[] = [];
+  for (const account of accounts) Reflect.apply(Array.prototype.push, bankAccounts, [account]);
+  config.bankingInformation.upd = { version: 1, usage: 0, bankAccounts };
+  return config;
 };
 
 test.each([
-  ['savings', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
-  ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok' }],
-  ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok' }],
+  ['savings', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
+  ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok', orders: 'ok' }],
+  ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok', orders: 'ok' }],
+  ['type-other', { type: 'Miscellaneous', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
+  ['type-absent-without-statements', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
+  ['type-absent-without-balance', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
 ] as const)('%s: summarizes the rejected account with labels only', async (scenario, summary) => {
   for (const format of ['mt940', 'camt'] as const) {
     const { result, events } = await trace(scenario, format);
@@ -802,6 +842,43 @@ test.each(['mt940', 'camt'] as const)('%s: summarizes the account before selecti
   expect(first).toBeLessThan(events.indexOf(orders[0] as DiagnosticEvent));
 });
 
+test.each(['mt940', 'camt'] as const)('%s: summarizes an account without a type as absent', async (format) => {
+  const { result, events } = await trace('type-absent', format);
+  expect(result.kind).toBe('complete');
+  const orders = exchangeEvents(events).filter((event) => event.sent.some((segment) => /^HK(KAZ|CAZ|SAL)$/.test(segment.id)));
+  expect(orders.length).toBeGreaterThan(0);
+  expect(accountEvents(events)).toEqual(Array.from({ length: orders.length + 1 }, () => untyped));
+  expect(events.every(everyObjectFrozen)).toBe(true);
+});
+
+test.each(['mt940', 'camt'] as const)('%s: summarizes the account again before the order it stops', async (format) => {
+  const { result, events } = await trace('type-absent-withdrawn', format);
+  expect(result).toEqual({ kind: 'incomplete', reason: 'accountNotCheckingEur' });
+  const withdrawn = { ...untyped, orders: 'missing' } as const;
+  expect(accountEvents(events)).toEqual([untyped, withdrawn]);
+  expect(events.at(-1)).toEqual(withdrawn);
+  expect(events.some((event) => event.kind === 'failure')).toBe(false);
+});
+
+test.each(['mt940', 'camt'] as const)('%s: reports missing orders without failing the account check', async (format) => {
+  const { result, events } = await trace('checking-without-statements', format);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'ordersUnavailable' });
+  const summary = { ...checking, orders: 'missing' } as const;
+  expect(accountEvents(events)).toEqual([summary]);
+  expect(failedFields(summary)).toEqual([]);
+});
+
+test.each([
+  ['savings', 10, 'SavingsAccount'],
+  ['other', 90, 'Miscellaneous'],
+  ['unstated', undefined, 'Miscellaneous'],
+] as const)('summarizes an account without the type code property by its %s type label', (_name, code, type) => {
+  const candidate = { ...listed, accountType: finTsAccountTypeToEnum(code ?? 0) };
+  Reflect.deleteProperty(candidate, 'accountTypeCode');
+  expect(Object.hasOwn(candidate, 'accountTypeCode')).toBe(false);
+  expect(summarizeAccount(candidate, selected, configListing(candidate))).toEqual({ ...checking, type });
+});
+
 test('summarizes the account before a later failure event', async () => {
   const { result, events } = await trace('uncorrelated');
   expect(result).toEqual({ kind: 'incomplete', reason: 'replyUncorrelated' });
@@ -820,10 +897,17 @@ test('flags a failed field in the last account summary exactly when the account 
       const rejected = 'reason' in result && result.reason === 'accountNotCheckingEur';
       for (const [index, event] of summaries.entries()) {
         const last = index === summaries.length - 1;
-        expect(json(event) === json(checking)).toBe(!(rejected && last));
+        expect(json(event) === json(acceptedSummary(scenario))).toBe(!(rejected && last));
+        expect(failedFields(event).length > 0).toBe(rejected && last);
       }
+      if (rejected) expect(summaries.length).toBeGreaterThan(0);
     }
   }
+});
+
+test('summarizes orders as missing for an account outside the bank parameters', () => {
+  const summary = summarizeAccount(listed, selected, configListing({ ...listed }));
+  expect(summary).toEqual({ ...checking, orders: 'missing' });
 });
 
 test.each([
@@ -834,6 +918,13 @@ test.each([
   ['an unknown type label', { ...listed, accountType: privateCanary }, { ...checking, type: 'absent' }],
   ['a raw account type number', { ...listed, accountType: 10 }, { ...checking, type: 'absent' }],
   ['a missing type', { ...listed, accountType: undefined }, { ...checking, type: 'absent' }],
+  ['a missing type code', { ...listed, accountTypeCode: undefined }, { ...checking, type: 'absent' }],
+  [
+    'a missing type code and label',
+    { ...listed, accountType: 'Miscellaneous', accountTypeCode: undefined },
+    { ...checking, type: 'absent' },
+  ],
+  ['an other type code', { ...listed, accountType: 'Miscellaneous', accountTypeCode: 93 }, { ...checking, type: 'Miscellaneous' }],
   ['the miscellaneous type', { ...listed, accountType: 'Miscellaneous' }, { ...checking, type: 'Miscellaneous' }],
   ['a savings type', { ...listed, accountType: 'SavingsAccount' }, { ...checking, type: 'SavingsAccount' }],
   ['another currency', { ...listed, currency: foreignCurrency }, { ...checking, currency: 'other' }],
@@ -846,17 +937,29 @@ test.each([
   ['another account number', { ...listed, accountNumber: '41' }, { ...checking, national: 'mismatch' }],
   ['another sub-account', { ...listed, subAccountId: privateCanary }, { ...checking, national: 'mismatch' }],
   ['a missing account number', { ...listed, accountNumber: undefined }, { ...checking, national: 'mismatch' }],
+  ['an entry with only CAMT statements', { ...listed, allowedTransactions: permissions('HKSAL', 'HKCAZ') }, checking],
+  [
+    'an entry without the balance order',
+    { ...listed, allowedTransactions: permissions('HKKAZ', 'HKCAZ') },
+    { ...checking, orders: 'missing' },
+  ],
+  [
+    'an entry without statement orders',
+    { ...listed, allowedTransactions: permissions('HKSAL', 'HKSPA') },
+    { ...checking, orders: 'missing' },
+  ],
+  ['an entry without orders', { ...listed, allowedTransactions: undefined }, { ...checking, orders: 'missing' }],
   [
     'no record',
     privateCanary,
-    { kind: 'account', type: 'absent', iban: 'absent', currency: 'absent', bank: 'absent', national: 'mismatch' },
+    { kind: 'account', type: 'absent', iban: 'absent', currency: 'absent', bank: 'absent', national: 'mismatch', orders: 'missing' },
   ],
 ] as const)('summarizes %s with labels only', (_name, candidate, expected) => {
-  const summary = summarizeAccount(candidate, selected);
+  const summary = summarizeAccount(candidate, selected, configListing(...(typeof candidate === 'object' ? [candidate] : [])));
   expect(summary).toEqual(expected);
   expect(everyObjectFrozen(summary)).toBe(true);
   const text = JSON.stringify(summary);
-  for (const secret of [privateCanary, foreignCurrency, otherBankCode, fakeIng.iban, otherIban, '0000000042']) {
+  for (const secret of [privateCanary, foreignCurrency, otherBankCode, fakeIng.iban, otherIban, '0000000042', '93']) {
     expect(text).not.toContain(secret);
   }
 });
