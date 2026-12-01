@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
 import { CustomerMessage, Dialog, FinTSClient, FinTSConfig, finTsAccountTypeToEnum, Message } from 'lib-fints';
+import { type FailureOrigin, failureSource } from '../src/banking/fints/failure-stage';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
   fakeIng,
@@ -14,7 +15,6 @@ import {
 } from '../src/banking/fints/fake-ing-bank';
 import type { AccountSummary, DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
 import { createIngReader, summarizeAccount, summarizeMessage } from '../src/banking/fints/ing-reader';
-import { type FailureOrigin, failureSource } from '../src/banking/fints/failure-stage';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { businessOrderBundledIntoSynchronization, headerOf, orderInSynchronizationDialog } from './fixtures/sync-dialog';
 
