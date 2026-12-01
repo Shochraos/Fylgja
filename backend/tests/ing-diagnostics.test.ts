@@ -758,7 +758,8 @@ test.each(['mt940', 'camt'] as const)('%s: traces SEPA discovery after the synch
 });
 
 const accountEvents = (events: readonly DiagnosticEvent[]) => events.flatMap((event) => (event.kind === 'account' ? [event] : []));
-const checking = { kind: 'account', type: 'CheckingAccount', currency: 'EUR', bank: 'ok', national: 'ok' } as const;
+const checking = { kind: 'account', type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' } as const;
+const otherIban = 'DE43500105170000000041';
 const selected = { iban: fakeIng.iban, accountNumber: '0000000042', subAccountId: undefined };
 const listed = {
   iban: fakeIng.iban,
@@ -770,9 +771,9 @@ const listed = {
 };
 
 test.each([
-  ['savings', { type: 'SavingsAccount', currency: 'EUR', bank: 'ok', national: 'ok' }],
-  ['foreign-currency', { type: 'CheckingAccount', currency: 'other', bank: 'ok', national: 'ok' }],
-  ['other-bank', { type: 'CheckingAccount', currency: 'EUR', bank: 'mismatch', national: 'ok' }],
+  ['savings', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
+  ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok' }],
+  ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok' }],
 ] as const)('%s: summarizes the rejected account with labels only', async (scenario, summary) => {
   for (const format of ['mt940', 'camt'] as const) {
     const { result, events } = await trace(scenario, format);
@@ -810,19 +811,26 @@ test('summarizes the account before a later failure event', async () => {
   expect(accountEvents(events).every((event) => json(event) === json(checking))).toBe(true);
 });
 
-test('reports an ok account summary for every complete read', async () => {
+test('flags a failed field in the last account summary exactly when the account check fails', async () => {
   for (const scenario of scenarios) {
     for (const format of formatsFor(scenario)) {
       const { result, events } = await trace(scenario, format);
-      if (result.kind !== 'complete') continue;
-      expect(accountEvents(events).length).toBeGreaterThan(0);
-      for (const event of accountEvents(events)) expect(event).toEqual(checking);
+      const summaries = accountEvents(events);
+      if (result.kind === 'complete') expect(summaries.length).toBeGreaterThan(0);
+      const rejected = 'reason' in result && result.reason === 'accountNotCheckingEur';
+      for (const [index, event] of summaries.entries()) {
+        const last = index === summaries.length - 1;
+        expect(json(event) === json(checking)).toBe(!(rejected && last));
+      }
     }
   }
 });
 
 test.each([
   ['a listed checking account', listed, checking],
+  ['another IBAN', { ...listed, iban: otherIban }, { ...checking, iban: 'mismatch' }],
+  ['a malformed IBAN', { ...listed, iban: 42 }, { ...checking, iban: 'mismatch' }],
+  ['a missing IBAN', { ...listed, iban: undefined }, { ...checking, iban: 'absent' }],
   ['an unknown type label', { ...listed, accountType: privateCanary }, { ...checking, type: 'absent' }],
   ['a raw account type number', { ...listed, accountType: 10 }, { ...checking, type: 'absent' }],
   ['a missing type', { ...listed, accountType: undefined }, { ...checking, type: 'absent' }],
@@ -838,11 +846,17 @@ test.each([
   ['another account number', { ...listed, accountNumber: '41' }, { ...checking, national: 'mismatch' }],
   ['another sub-account', { ...listed, subAccountId: privateCanary }, { ...checking, national: 'mismatch' }],
   ['a missing account number', { ...listed, accountNumber: undefined }, { ...checking, national: 'mismatch' }],
-  ['no record', privateCanary, { kind: 'account', type: 'absent', currency: 'absent', bank: 'absent', national: 'mismatch' }],
+  [
+    'no record',
+    privateCanary,
+    { kind: 'account', type: 'absent', iban: 'absent', currency: 'absent', bank: 'absent', national: 'mismatch' },
+  ],
 ] as const)('summarizes %s with labels only', (_name, candidate, expected) => {
   const summary = summarizeAccount(candidate, selected);
   expect(summary).toEqual(expected);
   expect(everyObjectFrozen(summary)).toBe(true);
   const text = JSON.stringify(summary);
-  for (const secret of [privateCanary, foreignCurrency, otherBankCode, fakeIng.iban, '0000000042']) expect(text).not.toContain(secret);
+  for (const secret of [privateCanary, foreignCurrency, otherBankCode, fakeIng.iban, otherIban, '0000000042']) {
+    expect(text).not.toContain(secret);
+  }
 });

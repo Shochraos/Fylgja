@@ -7,7 +7,7 @@ import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, foreignCurrency, otherBankCode } from '../src/banking/fints/fake-ing-bank';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { LocalStateStore } from '../src/banking/state-store';
-import { describeDiagnostic, type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
+import { describeDiagnostic, describeTrace, type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
 import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
@@ -215,7 +215,8 @@ describe('read', () => {
 describe('--diagnose', () => {
   const header = /^#\d+ sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=ok$/;
   const noExchange = 'No messages were exchanged with ING.';
-  const checkingLine = 'account type=CheckingAccount currency=EUR bank=ok national=ok';
+  const checkingLine = 'account type=CheckingAccount iban=ok currency=EUR bank=ok national=ok';
+  const exchangeLines = (lines: readonly string[]) => lines.filter((line) => !line.startsWith('account '));
 
   async function diagnosed(scenario: IngScenario, wrap?: (exchange: FinTSTransport) => FinTSTransport) {
     const result = await run(scenario, { args: [...readArgs(dir), '--diagnose'], ...(wrap ? { wrap } : {}) });
@@ -246,8 +247,8 @@ describe('--diagnose', () => {
   test('adds one line per exchange after a complete read', async () => {
     const result = await diagnosed('initial');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 3)).toEqual([checkingLine, 'complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
-    const trace = result.out.slice(3);
+    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    const trace = exchangeLines(result.out.slice(2));
     expect(trace.length).toBe(result.counts.wire);
     expect(trace.length).toBeGreaterThan(0);
     for (const line of trace) expect(line).toMatch(header);
@@ -263,10 +264,10 @@ describe('--diagnose', () => {
   test('names the failed check last after an uncorrelated reply', async () => {
     const result = await diagnosed('uncorrelated');
     expect(result.code).toBe(1);
-    expect(result.out.slice(0, 3)).toEqual([checkingLine, 'incomplete (replyUncorrelated)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['incomplete (replyUncorrelated)', unfinishedRead]);
     expect(result.out.at(-1)).toBe('failed check: orderReplyReference');
-    expect(result.out.slice(3, -1).every((line) => line.startsWith('#'))).toBe(true);
-    expect(result.out.length).toBeGreaterThan(4);
+    expect(exchangeLines(result.out.slice(2, -1)).every((line) => line.startsWith('#'))).toBe(true);
+    expect(result.out.length).toBeGreaterThan(3);
   });
 
   test('says no message was exchanged when the account is halted', async () => {
@@ -306,8 +307,7 @@ describe('--diagnose', () => {
   test.each(['initial', 'literal-message-ref'] as const)('traces the dialog-start reference message of %s as ok', async (scenario) => {
     const result = await diagnosed(scenario);
     expect(result.code).toBe(0);
-    expect(result.out[0]).toBe(checkingLine);
-    const trace = result.out.slice(3);
+    const trace = exchangeLines(result.out.slice(2));
     expect(trace.length).toBe(result.counts.wire);
     for (const line of trace) expect(line).toMatch(header);
     expect(trace[0]).toContain(' HKIDN:');
@@ -340,18 +340,19 @@ describe('--diagnose', () => {
   });
 
   test.each([
-    ['savings', 'account type=SavingsAccount currency=EUR bank=ok national=ok'],
-    ['foreign-currency', 'account type=CheckingAccount currency=other bank=ok national=ok'],
-    ['other-bank', 'account type=CheckingAccount currency=EUR bank=mismatch national=ok'],
-  ] as const)('%s: shows which account check failed before the failure', async (scenario, line) => {
+    ['savings', 'account type=SavingsAccount iban=ok currency=EUR bank=ok national=ok'],
+    ['foreign-currency', 'account type=CheckingAccount iban=ok currency=other bank=ok national=ok'],
+    ['other-bank', 'account type=CheckingAccount iban=ok currency=EUR bank=mismatch national=ok'],
+  ] as const)('%s: traces which account check failed after the exchanges before it', async (scenario, line) => {
     const plain = await run(scenario);
     expect(plain.out).toEqual(['failed (accountNotCheckingEur)', unfinishedRead]);
     await rm(join(dir, 'state'), { recursive: true, force: true });
     const result = await diagnosed(scenario);
     expect(result.code).toBe(1);
     expect(result.counts.wire).toBe(plain.counts.wire);
-    expect(result.out.slice(0, 3)).toEqual([line, 'failed (accountNotCheckingEur)', unfinishedRead]);
-    const trace = result.out.slice(3);
+    expect(result.out.slice(0, 2)).toEqual(['failed (accountNotCheckingEur)', unfinishedRead]);
+    expect(result.out.at(-1)).toBe(line);
+    const trace = result.out.slice(2, -1);
     expect(trace).toHaveLength(result.counts.wire);
     for (const entry of trace) expect(entry).toMatch(header);
     expect(result.out.filter((entry) => entry.startsWith('account '))).toEqual([line]);
@@ -360,18 +361,52 @@ describe('--diagnose', () => {
     for (const secret of [foreignCurrency, otherBankCode, '0000000042', fakeIng.iban]) expect(text).not.toContain(secret);
   });
 
-  test('prints one account line for a complete read and completes', async () => {
+  test('traces one account line after the synchronization dialog of a complete read', async () => {
     const result = await diagnosed('initial');
     expect(result.code).toBe(0);
-    expect(result.out[0]).toBe(checkingLine);
+    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    const position = result.out.indexOf(checkingLine);
+    expect(result.out[position - 1]).toStartWith('#2 sent ');
+    expect(result.out[position - 1]).toContain(' HKEND:');
+    expect(result.out[position + 1]).toStartWith('#3 sent ');
     expect(result.out.filter((line) => line.startsWith('account '))).toEqual([checkingLine]);
     expect(await bookingCount()).toBe(2);
   });
 
   test('formats an account summary as labels', () => {
-    const line = describeDiagnostic({ kind: 'account', type: 'Miscellaneous', currency: 'absent', bank: 'absent', national: 'mismatch' });
-    expect(line).toBe('account type=Miscellaneous currency=absent bank=absent national=mismatch');
+    const line = describeDiagnostic({
+      kind: 'account',
+      type: 'Miscellaneous',
+      iban: 'mismatch',
+      currency: 'absent',
+      bank: 'absent',
+      national: 'mismatch',
+    });
+    expect(line).toBe('account type=Miscellaneous iban=mismatch currency=absent bank=absent national=mismatch');
     expectPrivateOutput(line, '');
+  });
+
+  test('prints an account line again only when the summary changes', () => {
+    const exchange = (index: number) =>
+      ({
+        kind: 'exchange',
+        index,
+        sent: [{ id: 'HNHBK', nr: 1 }],
+        reply: [{ id: 'HNHBK', nr: 1 }],
+        header: { messageNumber: true, dialog: true, reference: 'absent' },
+      }) as const;
+    const ok = { kind: 'account', type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' } as const;
+    const changed = { ...ok, iban: 'mismatch' } as const;
+    const lines = describeTrace([exchange(1), ok, exchange(2), ok, ok, exchange(3), changed, changed, ok]);
+    expect(lines.map((line) => line.split(' ').slice(0, 3).join(' '))).toEqual([
+      '#1 sent HNHBK:1',
+      'account type=CheckingAccount iban=ok',
+      '#2 sent HNHBK:1',
+      '#3 sent HNHBK:1',
+      'account type=CheckingAccount iban=mismatch',
+      'account type=CheckingAccount iban=ok',
+    ]);
+    expect(describeTrace([])).toEqual([noExchange]);
   });
 
   test('formats segment numbers, references, codes and header flags', () => {

@@ -63,6 +63,7 @@ export type DiagnosticEvent =
 export interface AccountSummary {
   readonly kind: 'account';
   readonly type: `${AccountType}` | 'absent';
+  readonly iban: 'ok' | 'mismatch' | 'absent';
   readonly currency: 'EUR' | 'other' | 'absent';
   readonly bank: 'ok' | 'mismatch' | 'absent';
   readonly national: 'ok' | 'mismatch';
@@ -267,10 +268,14 @@ const accountTypes: readonly unknown[] = Object.values(AccountType);
 const isAccountType = (value: unknown): value is `${AccountType}` => accountTypes.includes(value);
 const euro = 'EUR';
 
+function matchesIban(iban: unknown, account: SelectedAccount): boolean {
+  return iban === account.iban;
+}
+
 function matchesCheckingAccount(candidate: unknown, account: SelectedAccount): boolean {
   return (
     isRecord(candidate) &&
-    candidate.iban === account.iban &&
+    matchesIban(candidate.iban, account) &&
     candidate.accountType === AccountType.CheckingAccount &&
     candidate.currency === euro &&
     matchesIdentity(candidate, account)
@@ -279,10 +284,11 @@ function matchesCheckingAccount(candidate: unknown, account: SelectedAccount): b
 
 export function summarizeAccount(candidate: unknown, account: SelectedAccount): AccountSummary {
   const fields: Record<string, unknown> = isRecord(candidate) ? candidate : {};
-  const { accountType, currency, bank } = fields;
+  const { accountType, iban, currency, bank } = fields;
   return Object.freeze({
     kind: 'account',
     type: isAccountType(accountType) ? accountType : 'absent',
+    iban: iban === undefined ? 'absent' : matchesIban(iban, account) ? 'ok' : 'mismatch',
     currency: currency === undefined ? 'absent' : currency === euro ? euro : 'other',
     bank: bank === undefined ? 'absent' : matchesBank(bank) ? 'ok' : 'mismatch',
     national: matchesNational(candidate, account) ? 'ok' : 'mismatch',
