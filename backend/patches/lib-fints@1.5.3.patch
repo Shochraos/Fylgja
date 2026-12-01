@@ -428,7 +428,7 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..be8a28afb562e59b75cb354694e5470b
          }
          else {
 diff --git a/dist/mt940parser.js b/dist/mt940parser.js
-index 5d196e3c8f9def6d68b20eafc476aad577314617..420fdac871b272c20e6377a0ff8937b052b64ee1 100644
+index 5d196e3c8f9def6d68b20eafc476aad577314617..4d97d825e712ff68ea4e33d3fed7c00d73b66f23 100644
 --- a/dist/mt940parser.js
 +++ b/dist/mt940parser.js
 @@ -28,7 +28,7 @@ const tokens = {
@@ -575,7 +575,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..420fdac871b272c20e6377a0ff8937b0
 +    reference: /^:20:[^\r\n]+$/,
 +    relatedReference: /^:21:[^\r\n]+$/,
 +    account: /^:25:[^\r\n]+$/,
-+    sequence: /^:28C:\d{1,5}\/\d{1,5}$/,
++    sequence: /^:28C:\d{1,5}(?:\/\d{1,5})?$/,
 +    opening: /^:60[FM]:[CD]\d{6}[A-Z]{3}\d+,\d*$/,
 +    entry: /^:61:[^\r\n]+$/,
 +    description: /^:86:[^\r\n]+$/,
@@ -587,8 +587,8 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..420fdac871b272c20e6377a0ff8937b0
 +};
 +function countFramedEntries(input) {
 +    const lines = input.split('\r\n');
-+    if (lines.pop() !== '') {
-+        throw new SyntaxError('Invalid MT940 statement frame');
++    if (lines.at(-1) === '') {
++        lines.pop();
 +    }
 +    let position = 0;
 +    const accept = (pattern) => {

@@ -557,8 +557,41 @@ test.each(strictRejections)('strict MT940 rejects %s', (_name, lines) => {
   expect(() => new Mt940Parser(`${lines.join('\r\n')}\r\n`).parse()).not.toThrow();
 });
 
-test('strict MT940 rejects a portion without its final line end', () => {
-  expect(() => strictParse(strictReport(), '')).toThrow(SyntaxError);
+test.each([
+  ['a statement number without a page', '00001', ''],
+  ['a statement number with a page', '00001/1', ''],
+  ['a five-digit statement number without a page', '12345', '\r\n'],
+  ['a statement number without a page', '1', '\r\n'],
+] as const)('strict MT940 accepts %s %s, ending with %j', (_name, number, end) => {
+  const statements = strictParse([...strictReport(strictEntry, [], number), ...strictReport([], [], '00002')], end);
+  expect(statements.map((statement) => [statement.number, statement.transactions.length])).toEqual([
+    [number, 1],
+    ['00002', 0],
+  ]);
+});
+
+test.each([
+  ['a statement number with six digits', strictReport(strictEntry, [], '123456'), '\r\n'],
+  ['a statement page with six digits', strictReport(strictEntry, [], '00001/123456'), '\r\n'],
+  ['a statement number with an empty page', strictReport(strictEntry, [], '00001/'), '\r\n'],
+  ['a statement number with text', strictReport(strictEntry, [], '00001A'), ''],
+  ['a blank line after the last terminator', strictReport(), '\r\n\r\n'],
+  ['text after the last terminator', [...strictReport(), 'stray'], ''],
+  ['a terminator followed by text', [...strictReport().slice(0, -1), '-stray'], ''],
+] as const)('strict MT940 rejects %s', (_name, lines, end) => {
+  expect(() => strictParse(lines, end)).toThrow(SyntaxError);
+});
+
+test.each([
+  ['repeat', [shop, shop, credit]],
+  ['empty', []],
+] as const)('MT940: reads %s statements numbered without a page and without a final line break', async (scenario, bookings) => {
+  const result = await editStatement('mt940', scenario, (payload, continued) => {
+    const unpaged = continued || scenario === 'empty' ? replace(payload, /:28C:(\d+)\/1\r\n/g, ':28C:$1\r\n') : payload;
+    return replace(unpaged, /\r\n$/, '');
+  });
+  complete(result);
+  expect(result.bookings).toEqual(bookings);
 });
 
 test.each(strictRejections)('keeps the strict MT940 parser error as the cause after %s', async (_name, lines) => {
