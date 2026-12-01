@@ -215,7 +215,7 @@ describe('read', () => {
 describe('--diagnose', () => {
   const header = /^#\d+ sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=ok$/;
   const noExchange = 'No messages were exchanged with ING.';
-  const checkingLine = 'account type=CheckingAccount iban=ok currency=EUR bank=ok national=ok';
+  const checkingLine = 'account type=CheckingAccount iban=ok currency=EUR bank=ok national=ok orders=ok';
   const exchangeLines = (lines: readonly string[]) => lines.filter((line) => !line.startsWith('account '));
 
   async function diagnosed(scenario: IngScenario, wrap?: (exchange: FinTSTransport) => FinTSTransport) {
@@ -342,11 +342,11 @@ describe('--diagnose', () => {
   });
 
   test.each([
-    ['savings', 'account type=SavingsAccount iban=ok currency=EUR bank=ok national=ok'],
-    ['foreign-currency', 'account type=CheckingAccount iban=ok currency=other bank=ok national=ok'],
-    ['other-bank', 'account type=CheckingAccount iban=ok currency=EUR bank=mismatch national=ok'],
-    ['type-other', 'account type=Miscellaneous iban=ok currency=EUR bank=ok national=ok'],
-    ['type-absent-without-statements', 'account type=absent iban=ok currency=EUR bank=ok national=ok'],
+    ['savings', 'account type=SavingsAccount iban=ok currency=EUR bank=ok national=ok orders=ok'],
+    ['foreign-currency', 'account type=CheckingAccount iban=ok currency=other bank=ok national=ok orders=ok'],
+    ['other-bank', 'account type=CheckingAccount iban=ok currency=EUR bank=mismatch national=ok orders=ok'],
+    ['type-other', 'account type=Miscellaneous iban=ok currency=EUR bank=ok national=ok orders=ok'],
+    ['type-absent-without-statements', 'account type=absent iban=ok currency=EUR bank=ok national=ok orders=missing'],
   ] as const)('%s: traces which account check failed after the exchanges before it', async (scenario, line) => {
     const plain = await run(scenario);
     expect(plain.out).toEqual(['failed (accountNotCheckingEur)', unfinishedRead]);
@@ -378,7 +378,7 @@ describe('--diagnose', () => {
   });
 
   test('reads an account whose type the bank leaves out and traces it as absent', async () => {
-    const line = 'account type=absent iban=ok currency=EUR bank=ok national=ok';
+    const line = 'account type=absent iban=ok currency=EUR bank=ok national=ok orders=ok';
     const result = await diagnosed('type-absent');
     expect(result.code).toBe(0);
     expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
@@ -394,8 +394,9 @@ describe('--diagnose', () => {
       currency: 'absent',
       bank: 'absent',
       national: 'mismatch',
+      orders: 'missing',
     });
-    expect(line).toBe('account type=Miscellaneous iban=mismatch currency=absent bank=absent national=mismatch');
+    expect(line).toBe('account type=Miscellaneous iban=mismatch currency=absent bank=absent national=mismatch orders=missing');
     expectPrivateOutput(line, '');
   });
 
@@ -408,7 +409,7 @@ describe('--diagnose', () => {
         reply: [{ id: 'HNHBK', nr: 1 }],
         header: { messageNumber: true, dialog: true, reference: 'absent' },
       }) as const;
-    const ok = { kind: 'account', type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' } as const;
+    const ok = { kind: 'account', type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' } as const;
     const changed = { ...ok, iban: 'mismatch' } as const;
     const lines = describeTrace([exchange(1), ok, exchange(2), ok, ok, exchange(3), changed, changed, ok]);
     expect(lines.map((line) => line.split(' ').slice(0, 3).join(' '))).toEqual([

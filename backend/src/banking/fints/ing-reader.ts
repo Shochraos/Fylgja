@@ -67,6 +67,7 @@ export interface AccountSummary {
   readonly currency: 'EUR' | 'other' | 'absent';
   readonly bank: 'ok' | 'mismatch' | 'absent';
   readonly national: 'ok' | 'mismatch';
+  readonly orders: 'ok' | 'missing';
 }
 
 export type Diagnostics = (event: DiagnosticEvent) => void;
@@ -297,7 +298,7 @@ export function matchesCheckingAccount(candidate: unknown, account: SelectedAcco
   );
 }
 
-export function summarizeAccount(candidate: unknown, account: SelectedAccount): AccountSummary {
+export function summarizeAccount(candidate: unknown, account: SelectedAccount, config: FinTSConfig): AccountSummary {
   const fields: Record<string, unknown> = isRecord(candidate) ? candidate : {};
   const { accountType, accountTypeCode, iban, currency, bank } = fields;
   return Object.freeze({
@@ -307,6 +308,7 @@ export function summarizeAccount(candidate: unknown, account: SelectedAccount): 
     currency: currency === undefined ? 'absent' : currency === euro ? euro : 'other',
     bank: bank === undefined ? 'absent' : matchesBank(bank) ? 'ok' : 'mismatch',
     national: matchesNational(candidate, account) ? 'ok' : 'mismatch',
+    orders: isRecord(candidate) && listsReadOrders(config, candidate) ? 'ok' : 'missing',
   });
 }
 
@@ -528,13 +530,14 @@ export function createIngReader(
         const requestsBalance = orderId === 'HKSAL';
         if (statement || requestsBalance) {
           const selected = account;
-          requireValid(selected && config, 'unexpectedError');
+          const parameters = config;
+          requireValid(selected && parameters, 'unexpectedError');
           const fields = segmentFields(order, 'unexpectedError');
           requireValid(matchesIdentity(fields.account, selected) && fields.allAccounts === false, 'unexpectedError');
-          const current = config.bankingInformation.upd?.bankAccounts.filter((candidate) => matchesNational(candidate, selected));
+          const current = parameters.bankingInformation.upd?.bankAccounts.filter((candidate) => matchesNational(candidate, selected));
           requireValid(current?.length === 1, 'accountNotFound');
-          report(diagnostics, () => summarizeAccount(current[0], selected));
-          requireValid(matchesCheckingAccount(current[0], selected, config), 'accountNotCheckingEur');
+          report(diagnostics, () => summarizeAccount(current[0], selected, parameters));
+          requireValid(matchesCheckingAccount(current[0], selected, parameters), 'accountNotCheckingEur');
           if (statement) {
             const canReadPage = phase === 'statement' && orderId === statementOrder && !statementFinished;
             requireValid(canReadPage && (fields.continuationMark || undefined) === continuationMark, 'unexpectedError');
@@ -726,7 +729,7 @@ export function createIngReader(
       requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
       const selected: SelectedAccount = { iban: profile.iban, accountNumber: sdkAccount.accountNumber, subAccountId };
       requireValid(accounts.filter((candidate) => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
-      report(diagnostics, () => summarizeAccount(sdkAccount, selected));
+      report(diagnostics, () => summarizeAccount(sdkAccount, selected, config));
       requireValid(matchesCheckingAccount(sdkAccount, selected, config), 'accountNotCheckingEur');
       account = selected;
       for (const reply of unverifiedDiscovery) verifySepaRows(reply, config, selected);

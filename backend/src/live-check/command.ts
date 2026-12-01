@@ -146,7 +146,7 @@ function referenceFlag(reference: HeaderSummary['reference']): string {
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
   if (event.kind === 'account')
-    return `account type=${event.type} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national}`;
+    return `account type=${event.type} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
   const { index, sent, reply, header } = event;
   const unusable = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : undefined;
   const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${referenceFlag(header.reference)}`;

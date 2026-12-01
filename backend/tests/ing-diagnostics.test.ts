@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { FinTSTransport, Segment } from 'lib-fints';
-import { CustomerMessage, Message } from 'lib-fints';
+import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
+import { CustomerMessage, FinTSConfig, Message } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
   fakeIng,
@@ -12,7 +12,7 @@ import {
   otherBankCode,
   privateCanary,
 } from '../src/banking/fints/fake-ing-bank';
-import type { DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
+import type { AccountSummary, DiagnosticEvent, Diagnostics } from '../src/banking/fints/ing-reader';
 import { createIngReader, summarizeAccount, summarizeMessage } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { businessOrderBundledIntoSynchronization, headerOf, orderInSynchronizationDialog } from './fixtures/sync-dialog';
@@ -763,13 +763,20 @@ test.each(['mt940', 'camt'] as const)('%s: traces SEPA discovery after the synch
 });
 
 const accountEvents = (events: readonly DiagnosticEvent[]) => events.flatMap((event) => (event.kind === 'account' ? [event] : []));
-const checking = { kind: 'account', type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' } as const;
+const checking = {
+  kind: 'account',
+  type: 'CheckingAccount',
+  iban: 'ok',
+  currency: 'EUR',
+  bank: 'ok',
+  national: 'ok',
+  orders: 'ok',
+} as const;
 const untyped = { ...checking, type: 'absent' } as const;
-const rejectedByPermissions = new Set<IngScenario>([
-  'type-absent-without-statements',
-  'type-absent-without-balance',
-  'type-absent-withdrawn',
-]);
+const failedFields = ({ kind: _kind, type, ...fields }: AccountSummary) => [
+  ...(type === 'CheckingAccount' || type === 'absent' ? [] : [type]),
+  ...Object.values(fields).filter((value) => value !== 'ok' && value !== 'EUR'),
+];
 const acceptedSummary = (scenario: IngScenario) => (scenario.startsWith('type-absent') ? untyped : checking);
 const otherIban = 'DE43500105170000000041';
 const selected = { iban: fakeIng.iban, accountNumber: '0000000042', subAccountId: undefined };
@@ -781,15 +788,27 @@ const listed = {
   accountTypeCode: 1,
   currency: 'EUR',
   holder1: privateCanary,
+  allowedTransactions: [
+    { transId: 'HKSAL', numSignatures: 1 },
+    { transId: 'HKKAZ', numSignatures: 1 },
+  ],
+};
+const permissions = (...transIds: string[]) => transIds.map((transId) => ({ transId, numSignatures: 1 }));
+const configListing = (...accounts: unknown[]) => {
+  const config = FinTSConfig.forFirstTimeUse(fakeIng.productId, '1', ingFinTsUrl, '50010517');
+  const bankAccounts: BankAccount[] = [];
+  for (const account of accounts) Reflect.apply(Array.prototype.push, bankAccounts, [account]);
+  config.bankingInformation.upd = { version: 1, usage: 0, bankAccounts };
+  return config;
 };
 
 test.each([
-  ['savings', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
-  ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok' }],
-  ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok' }],
-  ['type-other', { type: 'Miscellaneous', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
-  ['type-absent-without-statements', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
-  ['type-absent-without-balance', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
+  ['savings', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
+  ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok', orders: 'ok' }],
+  ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok', orders: 'ok' }],
+  ['type-other', { type: 'Miscellaneous', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
+  ['type-absent-without-statements', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
+  ['type-absent-without-balance', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
 ] as const)('%s: summarizes the rejected account with labels only', async (scenario, summary) => {
   for (const format of ['mt940', 'camt'] as const) {
     const { result, events } = await trace(scenario, format);
@@ -830,8 +849,9 @@ test.each(['mt940', 'camt'] as const)('%s: summarizes an account without a type 
 test.each(['mt940', 'camt'] as const)('%s: summarizes the account again before the order it stops', async (format) => {
   const { result, events } = await trace('type-absent-withdrawn', format);
   expect(result).toEqual({ kind: 'incomplete', reason: 'accountNotCheckingEur' });
-  expect(accountEvents(events)).toEqual([untyped, untyped]);
-  expect(events.at(-1)).toEqual(untyped);
+  const withdrawn = { ...untyped, orders: 'missing' } as const;
+  expect(accountEvents(events)).toEqual([untyped, withdrawn]);
+  expect(events.at(-1)).toEqual(withdrawn);
   expect(events.some((event) => event.kind === 'failure')).toBe(false);
 });
 
@@ -851,14 +871,19 @@ test('flags a failed field in the last account summary exactly when the account 
       const summaries = accountEvents(events);
       if (result.kind === 'complete') expect(summaries.length).toBeGreaterThan(0);
       const rejected = 'reason' in result && result.reason === 'accountNotCheckingEur';
-      expect(rejectedByPermissions.has(scenario)).toBe(rejected && acceptedSummary(scenario) === untyped);
-      const flagged = rejected && !rejectedByPermissions.has(scenario);
       for (const [index, event] of summaries.entries()) {
         const last = index === summaries.length - 1;
-        expect(json(event) === json(acceptedSummary(scenario))).toBe(!(flagged && last));
+        expect(json(event) === json(acceptedSummary(scenario))).toBe(!(rejected && last));
+        expect(failedFields(event).length > 0).toBe(rejected && last);
       }
+      if (rejected) expect(summaries.length).toBeGreaterThan(0);
     }
   }
+});
+
+test('summarizes orders as missing for an account outside the bank parameters', () => {
+  const summary = summarizeAccount(listed, selected, configListing({ ...listed }));
+  expect(summary).toEqual({ ...checking, orders: 'missing' });
 });
 
 test.each([
@@ -888,13 +913,25 @@ test.each([
   ['another account number', { ...listed, accountNumber: '41' }, { ...checking, national: 'mismatch' }],
   ['another sub-account', { ...listed, subAccountId: privateCanary }, { ...checking, national: 'mismatch' }],
   ['a missing account number', { ...listed, accountNumber: undefined }, { ...checking, national: 'mismatch' }],
+  ['an entry with only CAMT statements', { ...listed, allowedTransactions: permissions('HKSAL', 'HKCAZ') }, checking],
+  [
+    'an entry without the balance order',
+    { ...listed, allowedTransactions: permissions('HKKAZ', 'HKCAZ') },
+    { ...checking, orders: 'missing' },
+  ],
+  [
+    'an entry without statement orders',
+    { ...listed, allowedTransactions: permissions('HKSAL', 'HKSPA') },
+    { ...checking, orders: 'missing' },
+  ],
+  ['an entry without orders', { ...listed, allowedTransactions: undefined }, { ...checking, orders: 'missing' }],
   [
     'no record',
     privateCanary,
-    { kind: 'account', type: 'absent', iban: 'absent', currency: 'absent', bank: 'absent', national: 'mismatch' },
+    { kind: 'account', type: 'absent', iban: 'absent', currency: 'absent', bank: 'absent', national: 'mismatch', orders: 'missing' },
   ],
 ] as const)('summarizes %s with labels only', (_name, candidate, expected) => {
-  const summary = summarizeAccount(candidate, selected);
+  const summary = summarizeAccount(candidate, selected, configListing(...(typeof candidate === 'object' ? [candidate] : [])));
   expect(summary).toEqual(expected);
   expect(everyObjectFrozen(summary)).toBe(true);
   const text = JSON.stringify(summary);
