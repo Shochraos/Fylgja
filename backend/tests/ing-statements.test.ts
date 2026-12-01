@@ -750,6 +750,6 @@ test.each([
   complete(result);
   expect(result.bookings.map(({ bookingDate, valueDate, amountMinor }) => [bookingDate, valueDate, amountMinor])).toEqual([
     ['2026-01-30', '2026-01-30', -1234n],
-    expected,
+    [...expected],
   ]);
 });
