@@ -391,7 +391,7 @@ index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..1de482a78a1187a8b505a520c2c0174f
          }
          else {
 diff --git a/dist/interactions/statementInteractionMT940.js b/dist/interactions/statementInteractionMT940.js
-index a184982fcf5d13a256e65e7ddf0ef5b988a42965..2654b243983afbb8807b379161e85ecf379d7a32 100644
+index a184982fcf5d13a256e65e7ddf0ef5b988a42965..be8a28afb562e59b75cb354694e5470b67fe0c50 100644
 --- a/dist/interactions/statementInteractionMT940.js
 +++ b/dist/interactions/statementInteractionMT940.js
 @@ -33,19 +33,26 @@ export class StatementInteractionMT940 extends CustomerOrderInteraction {
@@ -409,8 +409,8 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..2654b243983afbb8807b379161e85ecf
 +            try {
 +                clientResponse.statements = portions.flatMap(portion => new Mt940Parser(portion, true).parse());
 +            }
-+            catch {
-+                throw new Error('MT940 statement parsing failed');
++            catch (error) {
++                throw new Error('MT940 statement parsing failed', { cause: error });
 +            }
 +            return;
 +        }
@@ -420,16 +420,15 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..2654b243983afbb8807b379161e85ecf
                  const parser = new Mt940Parser(bookedTransactions);
                  clientResponse.statements = parser.parse();
              }
--            catch (error) {
+             catch (error) {
 -                console.warn('MT940 parsing failed:', error);
 -                clientResponse.statements = [];
-+            catch {
-+                throw new Error('MT940 statement parsing failed');
++                throw new Error('MT940 statement parsing failed', { cause: error });
              }
          }
          else {
 diff --git a/dist/mt940parser.js b/dist/mt940parser.js
-index 5d196e3c8f9def6d68b20eafc476aad577314617..07d3e7914cdaea4aecedc7e8f78335a9b3d8d74f 100644
+index 5d196e3c8f9def6d68b20eafc476aad577314617..420fdac871b272c20e6377a0ff8937b052b64ee1 100644
 --- a/dist/mt940parser.js
 +++ b/dist/mt940parser.js
 @@ -28,7 +28,7 @@ const tokens = {
@@ -459,7 +458,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..07d3e7914cdaea4aecedc7e8f78335a9
                          this.statements.push(this.currentStatement);
                          this.currentStatement.transactionReference = this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, true);
                          break;
-@@ -75,11 +77,13 @@ export class Mt940Parser {
+@@ -75,11 +77,14 @@ export class Mt940Parser {
                      case ':28C:':
                          this.currentStatement.number = this.tokenizer.parseNextToken(TokenType.StatementNumber, true);
                          break;
@@ -472,10 +471,11 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..07d3e7914cdaea4aecedc7e8f78335a9
                      case ':62F:':
 -                        this.currentStatement.closingBalance = this.parseBalance();
 +                        this.currentStatement.closingBalance = this.parseBalance(tag.slice(1, -1));
++                        this.currentTransaction = undefined;
                          break;
                      case ':64:':
                          this.currentStatement.availableBalance = this.parseBalance();
-@@ -91,32 +95,42 @@ export class Mt940Parser {
+@@ -91,32 +96,42 @@ export class Mt940Parser {
                          this.currentStatement.forwardBalances.push(this.parseBalance());
                          break;
                      case ':61:': {
@@ -523,18 +523,18 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..07d3e7914cdaea4aecedc7e8f78335a9
                              transactionType: transactionType,
                              customerReference: customerReference,
                              bankReference: bankReference,
-@@ -146,6 +160,10 @@ export class Mt940Parser {
+@@ -146,6 +161,10 @@ export class Mt940Parser {
                  this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, false);
              }
          }
-+        if (this.expectedEntries !== undefined && (this.statements.length !== 1 ||
-+            this.statements[0].transactions.length !== this.expectedEntries)) {
++        if (this.expectedEntries !== undefined && (this.statements.length !== this.expectedEntries.length ||
++            this.statements.some((statement, index) => statement.transactions.length !== this.expectedEntries[index]))) {
 +            throw new SyntaxError('Incomplete MT940 statement');
 +        }
          return this.statements;
      }
      parseInfoToAccountOwner(infoToAccountOwner) {
-@@ -257,15 +275,19 @@ export class Mt940Parser {
+@@ -257,15 +276,19 @@ export class Mt940Parser {
              purposeTokenizer.parseNextToken(TokenType.WhiteSpace, false);
          } while (!purposeTokenizer.isAtEnd());
      }
@@ -559,7 +559,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..07d3e7914cdaea4aecedc7e8f78335a9
          };
      }
      parseDate(isMandatory = true) {
-@@ -273,13 +295,48 @@ export class Mt940Parser {
+@@ -273,13 +296,85 @@ export class Mt940Parser {
          const year = parseInt(date.substring(0, 2), 10) + 2000;
          const month = parseInt(date.substring(2, 4), 10);
          const day = parseInt(date.substring(4, 6), 10);
@@ -571,30 +571,67 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..07d3e7914cdaea4aecedc7e8f78335a9
          return (parseFloat(amount.replace(',', '.')) * (creditDebit === 'D' || creditDebit === 'RC' ? -1 : 1));
      }
  }
++const framedLines = {
++    reference: /^:20:[^\r\n]+$/,
++    relatedReference: /^:21:[^\r\n]+$/,
++    account: /^:25:[^\r\n]+$/,
++    sequence: /^:28C:\d{1,5}\/\d{1,5}$/,
++    opening: /^:60[FM]:[CD]\d{6}[A-Z]{3}\d+,\d*$/,
++    entry: /^:61:[^\r\n]+$/,
++    description: /^:86:[^\r\n]+$/,
++    continuation: /^(?!-$)[^:\r\n][^\r\n]*$/,
++    closing: /^:62[FM]:[CD]\d{6}[A-Z]{3}\d+,\d*$/,
++    available: /^:64:[CD]\d{6}[A-Z]{3}\d+,\d*$/,
++    forward: /^:65:[CD]\d{6}[A-Z]{3}\d+,\d*$/,
++    terminator: /^-$/,
++};
 +function countFramedEntries(input) {
-+    const [reference, account, sequence, opening, ...lines] = input.split('\r\n');
-+    const [closing, terminator, end] = lines.splice(-3);
-+    if (!/^:20:[^\r\n]+$/.test(reference ?? '') || !/^:25:[^\r\n]+$/.test(account ?? '') ||
-+        !/^:28C:\d{1,5}\/\d{1,5}$/.test(sequence ?? '') ||
-+        !/^:60[FM]:[CD]\d{6}[A-Z]{3}\d+,\d*$/.test(opening ?? '') ||
-+        !/^:62[FM]:[CD]\d{6}[A-Z]{3}\d+,\d*$/.test(closing ?? '') || terminator !== '-' || end !== '') {
++    const lines = input.split('\r\n');
++    if (lines.pop() !== '') {
 +        throw new SyntaxError('Invalid MT940 statement frame');
 +    }
-+    let count = 0;
-+    let acceptsDescription = false;
-+    for (const line of lines) {
-+        if (/^:61:[^\r\n]+$/.test(line)) {
-+            count++;
-+            acceptsDescription = true;
++    let position = 0;
++    const accept = (pattern) => {
++        const accepted = position < lines.length && pattern.test(lines[position]);
++        if (accepted) {
++            position++;
 +        }
-+        else if (acceptsDescription && /^:86:[^\r\n]+$/.test(line)) {
-+            acceptsDescription = false;
++        return accepted;
++    };
++    const requireLine = (pattern) => {
++        if (position >= lines.length) {
++            throw new SyntaxError('Invalid MT940 statement frame');
 +        }
-+        else {
++        if (!accept(pattern)) {
 +            throw new SyntaxError('Unexpected MT940 statement field');
 +        }
-+    }
-+    return count;
++    };
++    const acceptDescription = () => {
++        if (accept(framedLines.description)) {
++            while (accept(framedLines.continuation)) { }
++        }
++    };
++    const counts = [];
++    do {
++        requireLine(framedLines.reference);
++        accept(framedLines.relatedReference);
++        requireLine(framedLines.account);
++        requireLine(framedLines.sequence);
++        requireLine(framedLines.opening);
++        let count = 0;
++        while (accept(framedLines.entry)) {
++            count++;
++            accept(framedLines.continuation);
++            acceptDescription();
++        }
++        requireLine(framedLines.closing);
++        accept(framedLines.available);
++        while (accept(framedLines.forward)) { }
++        acceptDescription();
++        requireLine(framedLines.terminator);
++        counts.push(count);
++    } while (position < lines.length);
++    return counts;
 +}
 +function checkedDate(year, month, day) {
 +    const date = new Date(Date.UTC(year, month - 1, day));
@@ -686,6 +723,19 @@ index 7d164188a49e816832922ebef468204613fe9ac1..7b64bf0c0c4259b61a5ea77faf4874be
  }
  //# sourceMappingURL=httpClient.d.ts.map
 \ No newline at end of file
+diff --git a/dist/types/mt940parser.d.ts b/dist/types/mt940parser.d.ts
+index 88e41b5780e6df9a424f3fcf40b22824956284a6..97af7c789f670f725a9fdc6a9465b0eed4a2ddf0 100644
+--- a/dist/types/mt940parser.d.ts
++++ b/dist/types/mt940parser.d.ts
+@@ -26,7 +26,7 @@ export declare class Mt940Parser {
+     statements: Statement[];
+     currentStatement: Partial<Statement>;
+     currentTransaction: Transaction | undefined;
+-    constructor(input: string);
++    constructor(input: string, strict?: boolean);
+     parse(): Statement[];
+     parseInfoToAccountOwner(infoToAccountOwner: string): void;
+     parsePurpose(transaction: Transaction): void;
 diff --git a/dist/types/statement.d.ts b/dist/types/statement.d.ts
 index 02aa9af276ed00a8be02941f78eea192989d54c2..e6f316f5978d3161905f5386452c3109b8a0dbcb 100644
 --- a/dist/types/statement.d.ts

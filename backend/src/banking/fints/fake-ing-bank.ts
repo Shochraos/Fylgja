@@ -74,6 +74,7 @@ export type IngScenario =
 
 type RequestHeader = Segment & { dialogId: string; msgNr: number };
 type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
+type MtBalance = readonly [amount: string, date: string];
 
 function reply(
   header: RequestHeader,
@@ -269,22 +270,36 @@ export function fakeIngBank(
     const start = continued ? '2026-01-06' : daysBefore(expectedWindow.from, 1);
     const account = scenario === 'wrong-account' ? 'DE43500105170000000041' : fakeIng.iban;
     const bookingDay = scenario === 'bad-booking-date' ? '0230' : '0106';
-    const purchase = `:61:260107${bookingDay}D12,34NMSCNONREF\r\n:86:999?20Fixture shop`;
-    const refund = ':61:2601300129C0,01NMSCNONREF\r\n:86:999?20Fixture refund';
+    const purchase = [
+      `:61:260107${bookingDay}D12,34NMSCNONREF`,
+      '/OCMT/EUR12,34/',
+      ':86:106?00Kartenzahlung?20EREF+NOTPROVIDED',
+      '?21SVWZ+Fixture shop',
+      '?32Fixture merchant',
+    ].join('\r\n');
+    const refund = [':61:2601300129C0,01NMSCNONREF', ':86:166?00Gutschrift?20EREF+NOTPROVIDED', '?21SVWZ+Fixture refund'].join('\r\n');
     const shortDate = (date: string) => date.replaceAll('-', '').slice(2);
     const decimal = (value: string) => value.replace('.', ',');
     const nativeAccount = scenario === 'wrong-account' ? '50010517/0000000041' : `${bankId}/0000000042`;
     const entries = empty ? [] : [purchase, ...(includeRefund ? [refund] : [])];
-    const mt940 = [
+    const mtBalance = ([amount, date]: MtBalance) => `C${shortDate(date)}EUR${decimal(amount)}`;
+    const report = (number: string, open: MtBalance, rows: readonly string[], close: MtBalance, final: boolean) => [
       ':20:Example archive',
       `:25:${nativeAccount}`,
-      `:28C:00001/${page}`,
-      `:60${continued ? 'M' : 'F'}:C${shortDate(start)}EUR${decimal(opening)}`,
-      ...entries,
-      `:62${last ? 'F' : 'M'}:C${shortDate(end)}EUR${decimal(closing)}`,
+      `:28C:${number}`,
+      `:60${number.endsWith('/1') ? 'F' : 'M'}:${mtBalance(open)}`,
+      ...rows,
+      `:62${final ? 'F' : 'M'}:${mtBalance(close)}`,
       '-',
-      '',
-    ].join('\r\n');
+    ];
+    const firstDayClosing: MtBalance = ['75.32', '2026-01-06'];
+    const reports = includeRefund
+      ? [
+          ...report(`00001/${page}`, [opening, start], [purchase], firstDayClosing, true),
+          ...report('00002/1', firstDayClosing, [refund], [closing, end], true),
+        ]
+      : report(`00001/${page}`, [opening, start], entries, [closing, end], last);
+    const mt940 = [...reports, ''].join('\r\n');
     const camtEntry = (row: string) => {
       const isRefund = row === refund;
       return (

@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import type { Segment } from 'lib-fints';
-import { Message } from 'lib-fints';
+import type { FinTSTransport, Segment } from 'lib-fints';
+import { FinTSClient, FinTSConfig, Message, Mt940Parser } from 'lib-fints';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
+import { ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import type { FailureReason, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
@@ -231,7 +232,11 @@ for (const format of formats) {
       editStatement(format, 'repeat', (payload, continued) => {
         if (format === 'mt940') {
           if (!continued) return replace(payload, ':62M:', ':62F:');
-          const nextPeriod = replace(replace(payload, ':20:Example archive', ':20:Next archive'), ':28C:00001/2', ':28C:00002/1');
+          const renumbered = replace(replace(payload, ':28C:00002/1', ':28C:00003/1'), ':28C:00001/2', ':28C:00002/1');
+          const nextPeriod = replace(renumbered, ':20:Example archive', ':20:Next archive').replaceAll(
+            'C260106EUR75,32',
+            'C260108EUR75,32',
+          );
           return replace(replace(nextPeriod, ':60M:C260106', gap ? ':60F:C260107' : ':60F:C260106'), '2601070106D', '2601070108D');
         }
         if (!continued) return replace(payload, '<LastPgInd>false', '<LastPgInd>true');
@@ -293,7 +298,7 @@ test.each([
 });
 
 test.each([
-  ['dropped booking', 'statementUnbalanced', /:61:[^\r\n]+\r\n:86:[^\r\n]+\r\n/, ''],
+  ['dropped booking', 'statementUnbalanced', /:61:[\s\S]*?(?=:62M:)/, ''],
   ['garbled booking tag', 'unexpectedError', ':61:', ':67:'],
   ['altered booking sign', 'statementUnbalanced', '0106D12,34', '0106C12,34'],
   ['wrong statement account', 'statementAccountMismatch', ':25:50010517/0000000042', ':25:50010517/0000000041'],
@@ -445,4 +450,133 @@ test('classifies approval, stopped pages, parser errors and auth rejection with 
     'FinTS exchange failed',
     'FinTS transport must be injected',
   ]);
+});
+
+test('MT940: reads the standard layout of the simulated bank with the same bookings', async () => {
+  const bank = fakeIngBank('repeat');
+  const payloads: string[] = [];
+  const result = await createIngReader(
+    fakeIng,
+    async (url, request) => {
+      const response = await bank.exchange(url, request);
+      if (!response.includes("'HIKAZ:")) return response;
+      return editFirstBinary(response, (payload) => {
+        payloads.push(payload);
+        return payload;
+      });
+    },
+    fakeNow,
+  )(fakeWindow);
+  expect(result).toMatchObject({ kind: 'complete', bookings: [shop, shop, credit] });
+  expect(payloads.map((payload) => payload.split('\r\n').filter((line) => line.startsWith(':20:')).length)).toEqual([1, 2]);
+  for (const payload of payloads) {
+    expect(payload).toMatch(/:61:[^\r\n]+\r\n\/OCMT\/[^\r\n]+\r\n:86:/);
+    expect(payload).toMatch(/:86:[^\r\n]+\r\n\?21SVWZ\+Fixture shop\r\n\?32/);
+  }
+});
+
+const strictEntry = [':61:2601070106D12,34NMSCNONREF', ':86:106?00Kartenzahlung?20EREF+NOTPROVIDED', '?21SVWZ+Fixture shop'];
+const strictReport = (entries: readonly string[] = strictEntry, extra: readonly string[] = [], number = '00001/1') => [
+  ':20:Example archive',
+  ':25:50010517/0000000042',
+  `:28C:${number}`,
+  ':60F:C251231EUR100,00',
+  ...entries,
+  ':62F:C260131EUR87,66',
+  ...extra,
+  '-',
+];
+const strictParse = (lines: readonly string[], end = '\r\n') => new Mt940Parser(lines.join('\r\n') + end, true).parse();
+
+test('strict MT940 joins a multi-line description into one entry', () => {
+  const [statement] = strictParse(strictReport([...strictEntry, '?32Fixture merchant']));
+  expect(statement?.transactions).toHaveLength(1);
+  expect(statement?.transactions[0]).toMatchObject({
+    bookingText: 'Kartenzahlung',
+    e2eReference: 'NOTPROVIDED',
+    purpose: 'Fixture shop',
+    remoteName: 'Fixture merchant',
+  });
+});
+
+test.each([
+  ['with a description', [':61:2601070106D12,34NMSCNONREF', '/OCMT/EUR12,34/', ...strictEntry.slice(1)], 'Fixture shop'],
+  ['without a description', [':61:2601070106D12,34NMSCNONREF//BANKREF', '/OCMT/EUR12,34/'], undefined],
+] as const)('strict MT940 accepts a supplementary entry line %s', (_name, entries, purpose) => {
+  const [statement] = strictParse(strictReport(entries));
+  expect(statement?.transactions).toHaveLength(1);
+  expect(statement?.transactions[0]?.additionalInformation).toBe('/OCMT/EUR12,34/');
+  expect(statement?.transactions[0]?.purpose).toBe(purpose);
+});
+
+test('strict MT940 accepts several statements in one portion', () => {
+  const credit = [':61:2601300129C0,01NMSCNONREF', ':86:166?20SVWZ+Fixture refund'];
+  const statements = strictParse([
+    ...strictReport(),
+    ...strictReport([...strictEntry, ...credit], [], '00002/1'),
+    ...strictReport([], [], '00003/1'),
+  ]);
+  expect(statements.map((statement) => statement.transactions.length)).toEqual([1, 2, 0]);
+  expect(statements.map((statement) => statement.number)).toEqual(['00001/1', '00002/1', '00003/1']);
+});
+
+test('strict MT940 accepts the optional statement fields without changing the entries', () => {
+  const report = strictReport(strictEntry, [
+    ':64:C260131EUR87,66',
+    ':65:C260201EUR87,66',
+    ':65:C260202EUR87,66',
+    ':86:Statement note',
+    'continued note',
+  ]);
+  const [statement] = strictParse([report[0] ?? '', ':21:NONREF', ...report.slice(1)]);
+  expect(statement?.relatedReference).toBe('NONREF');
+  expect(statement?.availableBalance?.amountText).toBe('87.66');
+  expect(statement?.forwardBalances?.map((balance) => balance.dateText)).toEqual(['2026-02-01', '2026-02-02']);
+  expect(statement?.transactions).toHaveLength(1);
+  expect(statement?.transactions[0]).toMatchObject({ transactionCode: '106', purpose: 'Fixture shop' });
+});
+
+const strictRejections = [
+  ['a stray field between entries', strictReport([...strictEntry, ':67:2601070106D0,00NMSCNONREF', ...strictEntry])],
+  ['a stray line after the closing balance', strictReport(strictEntry, ['stray'])],
+  ['a blank line', strictReport([...strictEntry, ''])],
+  ['a second supplementary entry line', strictReport([strictEntry[0] ?? '', '/OCMT/EUR12,34/', 'stray', ...strictEntry.slice(1)])],
+  ['a description before any entry', strictReport(strictEntry.slice(1))],
+  ['a second entry description', strictReport([...strictEntry, ':86:999?20Second'])],
+  ['a terminator inside the entries', strictReport([...strictEntry, '-'])],
+  ['a missing terminator', strictReport().slice(0, -1)],
+  ['an entry after the terminator', [...strictReport(), ...strictEntry]],
+  ['a missing opening balance', strictReport().filter((line) => !line.startsWith(':60F:'))],
+  ['a missing closing balance', strictReport().filter((line) => !line.startsWith(':62F:'))],
+  ['a missing statement number', strictReport().filter((line) => !line.startsWith(':28C:'))],
+  ['an entry the tokenizer cannot fully read', strictReport([':61:2601070106D12,34NMSCNONREF/X', ...strictEntry.slice(1)])],
+] as const;
+
+test.each(strictRejections)('strict MT940 rejects %s', (_name, lines) => {
+  expect(() => strictParse(lines)).toThrow(SyntaxError);
+  expect(() => new Mt940Parser(`${lines.join('\r\n')}\r\n`).parse()).not.toThrow();
+});
+
+test('strict MT940 rejects a portion without its final line end', () => {
+  expect(() => strictParse(strictReport(), '')).toThrow(SyntaxError);
+});
+
+test.each(strictRejections)('keeps the strict MT940 parser error as the cause after %s', async (_name, lines) => {
+  const bank = fakeIngBank('initial');
+  const exchange: FinTSTransport = async (url, request) => {
+    const response = await bank.exchange(url, request);
+    return response.includes("'HIKAZ:") ? editFirstBinary(response, () => `${lines.join('\r\n')}\r\n`) : response;
+  };
+  const client = new FinTSClient(
+    FinTSConfig.forFirstTimeUse(fakeIng.productId, '1', ingFinTsUrl, '50010517', fakeIng.userId, fakeIng.pin),
+    exchange,
+  );
+  await client.synchronize();
+  const failure: unknown = await client.getAccountStatements('0000000042', new Date(fakeWindow.from), new Date(fakeWindow.to), false).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure instanceof Error && failure.message).toBe('MT940 statement parsing failed');
+  expect(failure instanceof Error && failure.cause).toBeInstanceOf(SyntaxError);
 });
