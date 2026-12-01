@@ -520,7 +520,7 @@ test('strict MT940 accepts several statements in one portion', () => {
   expect(statements.map((statement) => statement.number)).toEqual(['00001/1', '00002/1', '00003/1']);
 });
 
-test('strict MT940 accepts the optional statement fields without changing the entries', () => {
+test.each([true, false])('MT940 with strict=%p accepts the optional statement fields without changing the entries', (strict) => {
   const report = strictReport(strictEntry, [
     ':64:C260131EUR87,66',
     ':65:C260201EUR87,66',
@@ -528,7 +528,8 @@ test('strict MT940 accepts the optional statement fields without changing the en
     ':86:Statement note',
     'continued note',
   ]);
-  const [statement] = strictParse([report[0] ?? '', ':21:NONREF', ...report.slice(1)]);
+  const lines = [report[0] ?? '', ':21:NONREF', ...report.slice(1)];
+  const [statement] = new Mt940Parser(`${lines.join('\r\n')}\r\n`, strict).parse();
   expect(statement?.relatedReference).toBe('NONREF');
   expect(statement?.availableBalance?.amountText).toBe('87.66');
   expect(statement?.forwardBalances?.map((balance) => balance.dateText)).toEqual(['2026-02-01', '2026-02-02']);
