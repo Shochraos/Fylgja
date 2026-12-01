@@ -272,22 +272,37 @@ function matchesIban(iban: unknown, account: SelectedAccount): boolean {
   return iban === account.iban;
 }
 
-function matchesCheckingAccount(candidate: unknown, account: SelectedAccount): boolean {
+function isCheckingAccountCode(code: unknown): boolean {
+  return typeof code === 'number' && Number.isInteger(code) && code >= 1 && code <= 9;
+}
+
+function listsReadOrders(config: FinTSConfig, candidate: Record<string, unknown>): boolean {
+  const listed = config.bankingInformation.upd?.bankAccounts.find((entry) => entry === candidate);
+  const permits = (id: string) => !!listed && config.isAccountTransactionSupported(listed, id);
+  return permits('HKSAL') && (permits('HKKAZ') || permits('HKCAZ'));
+}
+
+function hasCheckingAccountType(config: FinTSConfig, candidate: Record<string, unknown>): boolean {
+  const code = candidate.accountTypeCode;
+  return code === undefined ? listsReadOrders(config, candidate) : isCheckingAccountCode(code);
+}
+
+export function matchesCheckingAccount(candidate: unknown, account: SelectedAccount, config: FinTSConfig): boolean {
   return (
     isRecord(candidate) &&
     matchesIban(candidate.iban, account) &&
-    candidate.accountType === AccountType.CheckingAccount &&
     candidate.currency === euro &&
-    matchesIdentity(candidate, account)
+    matchesIdentity(candidate, account) &&
+    hasCheckingAccountType(config, candidate)
   );
 }
 
 export function summarizeAccount(candidate: unknown, account: SelectedAccount): AccountSummary {
   const fields: Record<string, unknown> = isRecord(candidate) ? candidate : {};
-  const { accountType, iban, currency, bank } = fields;
+  const { accountType, accountTypeCode, iban, currency, bank } = fields;
   return Object.freeze({
     kind: 'account',
-    type: isAccountType(accountType) ? accountType : 'absent',
+    type: accountTypeCode !== undefined && isAccountType(accountType) ? accountType : 'absent',
     iban: iban === undefined ? 'absent' : matchesIban(iban, account) ? 'ok' : 'mismatch',
     currency: currency === undefined ? 'absent' : currency === euro ? euro : 'other',
     bank: bank === undefined ? 'absent' : matchesBank(bank) ? 'ok' : 'mismatch',
@@ -519,7 +534,7 @@ export function createIngReader(
           const current = config.bankingInformation.upd?.bankAccounts.filter((candidate) => matchesNational(candidate, selected));
           requireValid(current?.length === 1, 'accountNotFound');
           report(diagnostics, () => summarizeAccount(current[0], selected));
-          requireValid(matchesCheckingAccount(current[0], selected), 'accountNotCheckingEur');
+          requireValid(matchesCheckingAccount(current[0], selected, config), 'accountNotCheckingEur');
           if (statement) {
             const canReadPage = phase === 'statement' && orderId === statementOrder && !statementFinished;
             requireValid(canReadPage && (fields.continuationMark || undefined) === continuationMark, 'unexpectedError');
@@ -712,7 +727,7 @@ export function createIngReader(
       const selected: SelectedAccount = { iban: profile.iban, accountNumber: sdkAccount.accountNumber, subAccountId };
       requireValid(accounts.filter((candidate) => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
       report(diagnostics, () => summarizeAccount(sdkAccount, selected));
-      requireValid(matchesCheckingAccount(sdkAccount, selected), 'accountNotCheckingEur');
+      requireValid(matchesCheckingAccount(sdkAccount, selected, config), 'accountNotCheckingEur');
       account = selected;
       for (const reply of unverifiedDiscovery) verifySepaRows(reply, config, selected);
       const orders = getReadOrders(config, sdkAccount, today, from);

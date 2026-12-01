@@ -346,10 +346,18 @@ index 0d87f59aa8a0cec564a8d062d7c0327701e00192..4e1039f1210d535c8b7f761ec38974a9
      }
  }
 diff --git a/dist/interactions/initDialogInteraction.js b/dist/interactions/initDialogInteraction.js
-index fb1b0de93b76d1d60357678c89e28a8c332bba1c..0bc1b1ea5df3dd8b7caa4d5f2e21a79b02cd983e 100644
+index fb1b0de93b76d1d60357678c89e28a8c332bba1c..f4bba33a7c206b4ec5184092ddbd941e1c799f2b 100644
 --- a/dist/interactions/initDialogInteraction.js
 +++ b/dist/interactions/initDialogInteraction.js
-@@ -175,6 +175,9 @@ export class InitDialogInteraction extends CustomerInteraction {
+@@ -153,6 +153,7 @@ export class InitDialogInteraction extends CustomerInteraction {
+                     iban: upd.iban,
+                     customerId: upd.customerId,
+                     accountType: finTsAccountTypeToEnum(upd.accountType),
++                    accountTypeCode: upd.accountType,
+                     currency: upd.currency,
+                     holder1: upd.accountHolder1,
+                     holder2: upd.accountHolder2,
+@@ -175,6 +176,9 @@ export class InitDialogInteraction extends CustomerInteraction {
          }));
          this.config.bankingInformation.bankMessages = bankMessages;
          clientResponse.bankingInformation = this.config.bankingInformation;
@@ -601,6 +609,18 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..07d3e7914cdaea4aecedc7e8f78335a9
  export class Mt940Tokenizer {
      input;
      position = 0;
+diff --git a/dist/types/bankAccount.d.ts b/dist/types/bankAccount.d.ts
+index 5b447dc8f4d45702f71894d51faa107afb423545..2c00c012e1b2b4814010a14b28b66d6183592507 100644
+--- a/dist/types/bankAccount.d.ts
++++ b/dist/types/bankAccount.d.ts
+@@ -15,6 +15,7 @@ export declare enum AccountType {
+ export type BankAccount = SepaAccount & {
+     customerId: string;
+     accountType: AccountType;
++    accountTypeCode: number | undefined;
+     currency: string;
+     holder1: string;
+     holder2?: string;
 diff --git a/dist/types/client.d.ts b/dist/types/client.d.ts
 index fc63d146f218a0b0e30caac62924b15f456105f4..dd28711b3e8ea0f8bea41c2d11aa6a2ef53a1f59 100644
 --- a/dist/types/client.d.ts

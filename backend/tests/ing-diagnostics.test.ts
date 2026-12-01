@@ -57,6 +57,11 @@ const scenarioNames = {
   savings: true,
   'foreign-currency': true,
   'other-bank': true,
+  'type-absent': true,
+  'type-other': true,
+  'type-absent-without-statements': true,
+  'type-absent-without-balance': true,
+  'type-absent-withdrawn': true,
 } satisfies Record<IngScenario, true>;
 const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarioNames, name);
 const scenarios = Object.keys(scenarioNames).filter(isScenario);
@@ -759,6 +764,13 @@ test.each(['mt940', 'camt'] as const)('%s: traces SEPA discovery after the synch
 
 const accountEvents = (events: readonly DiagnosticEvent[]) => events.flatMap((event) => (event.kind === 'account' ? [event] : []));
 const checking = { kind: 'account', type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' } as const;
+const untyped = { ...checking, type: 'absent' } as const;
+const rejectedByPermissions = new Set<IngScenario>([
+  'type-absent-without-statements',
+  'type-absent-without-balance',
+  'type-absent-withdrawn',
+]);
+const acceptedSummary = (scenario: IngScenario) => (scenario.startsWith('type-absent') ? untyped : checking);
 const otherIban = 'DE43500105170000000041';
 const selected = { iban: fakeIng.iban, accountNumber: '0000000042', subAccountId: undefined };
 const listed = {
@@ -766,6 +778,7 @@ const listed = {
   accountNumber: '42',
   bank: { bankId: '50010517', country: 280 },
   accountType: 'CheckingAccount',
+  accountTypeCode: 1,
   currency: 'EUR',
   holder1: privateCanary,
 };
@@ -774,6 +787,9 @@ test.each([
   ['savings', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
   ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok' }],
   ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok' }],
+  ['type-other', { type: 'Miscellaneous', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
+  ['type-absent-without-statements', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
+  ['type-absent-without-balance', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok' }],
 ] as const)('%s: summarizes the rejected account with labels only', async (scenario, summary) => {
   for (const format of ['mt940', 'camt'] as const) {
     const { result, events } = await trace(scenario, format);
@@ -802,6 +818,23 @@ test.each(['mt940', 'camt'] as const)('%s: summarizes the account before selecti
   expect(first).toBeLessThan(events.indexOf(orders[0] as DiagnosticEvent));
 });
 
+test.each(['mt940', 'camt'] as const)('%s: summarizes an account without a type as absent', async (format) => {
+  const { result, events } = await trace('type-absent', format);
+  expect(result.kind).toBe('complete');
+  const orders = exchangeEvents(events).filter((event) => event.sent.some((segment) => /^HK(KAZ|CAZ|SAL)$/.test(segment.id)));
+  expect(orders.length).toBeGreaterThan(0);
+  expect(accountEvents(events)).toEqual(Array.from({ length: orders.length + 1 }, () => untyped));
+  expect(events.every(everyObjectFrozen)).toBe(true);
+});
+
+test.each(['mt940', 'camt'] as const)('%s: summarizes the account again before the order it stops', async (format) => {
+  const { result, events } = await trace('type-absent-withdrawn', format);
+  expect(result).toEqual({ kind: 'incomplete', reason: 'accountNotCheckingEur' });
+  expect(accountEvents(events)).toEqual([untyped, untyped]);
+  expect(events.at(-1)).toEqual(untyped);
+  expect(events.some((event) => event.kind === 'failure')).toBe(false);
+});
+
 test('summarizes the account before a later failure event', async () => {
   const { result, events } = await trace('uncorrelated');
   expect(result).toEqual({ kind: 'incomplete', reason: 'replyUncorrelated' });
@@ -818,9 +851,11 @@ test('flags a failed field in the last account summary exactly when the account 
       const summaries = accountEvents(events);
       if (result.kind === 'complete') expect(summaries.length).toBeGreaterThan(0);
       const rejected = 'reason' in result && result.reason === 'accountNotCheckingEur';
+      expect(rejectedByPermissions.has(scenario)).toBe(rejected && acceptedSummary(scenario) === untyped);
+      const flagged = rejected && !rejectedByPermissions.has(scenario);
       for (const [index, event] of summaries.entries()) {
         const last = index === summaries.length - 1;
-        expect(json(event) === json(checking)).toBe(!(rejected && last));
+        expect(json(event) === json(acceptedSummary(scenario))).toBe(!(flagged && last));
       }
     }
   }
@@ -834,6 +869,13 @@ test.each([
   ['an unknown type label', { ...listed, accountType: privateCanary }, { ...checking, type: 'absent' }],
   ['a raw account type number', { ...listed, accountType: 10 }, { ...checking, type: 'absent' }],
   ['a missing type', { ...listed, accountType: undefined }, { ...checking, type: 'absent' }],
+  ['a missing type code', { ...listed, accountTypeCode: undefined }, { ...checking, type: 'absent' }],
+  [
+    'a missing type code and label',
+    { ...listed, accountType: 'Miscellaneous', accountTypeCode: undefined },
+    { ...checking, type: 'absent' },
+  ],
+  ['an other type code', { ...listed, accountType: 'Miscellaneous', accountTypeCode: 93 }, { ...checking, type: 'Miscellaneous' }],
   ['the miscellaneous type', { ...listed, accountType: 'Miscellaneous' }, { ...checking, type: 'Miscellaneous' }],
   ['a savings type', { ...listed, accountType: 'SavingsAccount' }, { ...checking, type: 'SavingsAccount' }],
   ['another currency', { ...listed, currency: foreignCurrency }, { ...checking, currency: 'other' }],
@@ -856,7 +898,7 @@ test.each([
   expect(summary).toEqual(expected);
   expect(everyObjectFrozen(summary)).toBe(true);
   const text = JSON.stringify(summary);
-  for (const secret of [privateCanary, foreignCurrency, otherBankCode, fakeIng.iban, otherIban, '0000000042']) {
+  for (const secret of [privateCanary, foreignCurrency, otherBankCode, fakeIng.iban, otherIban, '0000000042', '93']) {
     expect(text).not.toContain(secret);
   }
 });
