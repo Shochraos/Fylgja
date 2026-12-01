@@ -1,7 +1,15 @@
 import { expect, spyOn, test } from 'bun:test';
 import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
 import { CustomerMessage, Dialog, FinTSClient, FinTSConfig, finTsAccountTypeToEnum, Message } from 'lib-fints';
-import { type FailureOrigin, failureSource } from '../src/banking/fints/failure-stage';
+import {
+  type FailureOrigin,
+  type FrameEndings,
+  type FrameLine,
+  type FrameRule,
+  type FrameSummary,
+  failureSource,
+  frameSummary,
+} from '../src/banking/fints/failure-stage';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
   fakeIng,
@@ -985,22 +993,52 @@ const editFirstStatement =
 
 const withCanary = (payload: string) => payload.replace('Fixture merchant', privateCanary);
 
+const frameEvent = (
+  statement: number,
+  line: number,
+  lines: number,
+  expected: FrameRule,
+  found: FrameLine,
+  previous: FrameLine,
+  endings: FrameEndings = 'crlf',
+): FrameSummary => ({ kind: 'mt940Frame', statement, line, lines, expected, found, previous, endings });
+const frameEvents = (events: readonly DiagnosticEvent[]) => events.filter((event) => event.kind === 'mt940Frame');
+
 test.each([
-  ['a stray field', 'mt940Frame', (payload: string) => payload.replace(':62M:', `:67:${privateCanary}\r\n:62M:`)],
+  [
+    'a stray field',
+    'mt940Frame',
+    (payload: string) => payload.replace(':62M:', `:67:${privateCanary}\r\n:62M:`),
+    [frameEvent(1, 10, 12, 'closing', ':67:', 'text')],
+  ],
+  [
+    'a statement number with text',
+    'mt940Frame',
+    (payload: string) => payload.replace(':28C:00001/1', `:28C:00001/1${privateCanary}`),
+    [frameEvent(1, 3, 11, 'sequence', ':28C:', ':25:')],
+  ],
+  [
+    'line feeds only',
+    'mt940Frame',
+    (payload: string) => withCanary(payload.replaceAll('\r\n', '\n')),
+    [frameEvent(1, 1, 1, 'reference', ':20:', 'none', 'lf')],
+  ],
   [
     'an entry the tokenizer cannot fully read',
     'mt940Entry',
     (payload: string) => payload.replace('NMSCNONREF', `NMSCNONREF/${privateCanary}`),
+    [],
   ],
-  ['an impossible value date', 'mt940Date', (payload: string) => withCanary(payload.replace(':61:260107', ':61:260231'))],
-  ['a missing credit/debit mark', 'mt940Token', (payload: string) => withCanary(payload.replace('0106D12,34', '0106X12,34'))],
-] as const)('names the MT940 stage after %s without its text', async (_name, source, change) => {
+  ['an impossible value date', 'mt940Date', (payload: string) => withCanary(payload.replace(':61:260107', ':61:260231')), []],
+  ['a missing credit/debit mark', 'mt940Token', (payload: string) => withCanary(payload.replace('0106D12,34', '0106X12,34')), []],
+] as const)('names the MT940 stage after %s without its text', async (_name, source, change, frames) => {
   const plain = await run('initial', 'mt940', undefined, editFirstStatement(change));
   const { result, events } = await trace('initial', 'mt940', editFirstStatement(change));
   expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
   expect(json(result)).toBe(json(plain.result));
-  expect(events.at(-1)).toEqual({ kind: 'stage', phase: 'statement', source });
+  expect(events.slice(-1 - frames.length)).toEqual([{ kind: 'stage', phase: 'statement', source }, ...frames]);
   expect(stageEvents(events)).toHaveLength(1);
+  expect(frameEvents(events)).toEqual([...frames]);
   expect(events.every(everyObjectFrozen)).toBe(true);
   const text = JSON.stringify(events);
   for (const secret of [privateCanary, 'Expected', 'MT940', 'position']) expect(text).not.toContain(secret);
@@ -1013,7 +1051,9 @@ test.each([
   const { result, events } = await trace('malformed', format);
   expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
   expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source }]);
-  expect(events.at(-1)?.kind).toBe('stage');
+  const frames = format === 'mt940' ? [frameEvent(1, 4, 11, 'opening', ':67:', ':28C:')] : [];
+  expect(frameEvents(events)).toEqual(frames);
+  expect(events.slice(-1 - frames.length).map((event) => event.kind)).toEqual(['stage', ...frames.map(() => 'mt940Frame' as const)]);
 });
 
 async function withFailingLibrary<T>(spy: { mockRestore(): void }, body: () => Promise<T>): Promise<T> {
@@ -1079,6 +1119,8 @@ test('emits a stage event exactly when the reason is unexpectedError', async () 
       const isUnexpected = 'reason' in result && result.reason === 'unexpectedError';
       if (isUnexpected) unexpected++;
       expect(stageEvents(events)).toHaveLength(isUnexpected ? 1 : 0);
+      const framed = stageEvents(events).some((event) => event.kind === 'stage' && event.source === 'mt940Frame');
+      expect(frameEvents(events)).toHaveLength(framed ? 1 : 0);
     }
   }
   expect(unexpected).toBeGreaterThan(0);
@@ -1242,4 +1284,119 @@ test.each([
   expect(traced.value.result).toEqual(expected);
   expect(stageEvents(traced.value.events)).toEqual([{ kind: 'stage', phase, source: 'library' }]);
   expect(JSON.stringify(traced.value.events)).not.toContain(privateCanary);
+});
+
+const unknownFrame = {
+  kind: 'mt940Frame',
+  statement: 'unknown',
+  line: 'unknown',
+  lines: 'unknown',
+  expected: 'unknown',
+  found: 'unknown',
+  previous: 'unknown',
+  endings: 'unknown',
+} as const;
+const framed = (frame: unknown, message = 'Unexpected MT940 statement field') =>
+  wrapped(Object.assign(new SyntaxError(message), { frame }));
+const textFrame = {
+  statement: privateCanary,
+  line: privateCanary,
+  lines: privateCanary,
+  expected: privateCanary,
+  kind: privateCanary,
+  previous: privateCanary,
+  endings: privateCanary,
+};
+
+test.each([
+  ['free text in every field', textFrame],
+  [
+    'near-miss values',
+    {
+      statement: 0,
+      line: 100001,
+      lines: 1.5,
+      expected: 'Closing',
+      kind: `:86:${privateCanary}`,
+      previous: ':86:\n',
+      endings: 'crlf ',
+    },
+  ],
+  [
+    'numbers as text and labels with values',
+    { statement: '2', line: -1, lines: Number.NaN, expected: 'end ', kind: ':6:', previous: 'blank\n', endings: 'CRLF' },
+  ],
+  ['wrapped values', { statement: [1], line: { valueOf: () => 1 }, lines: 2n, expected: ['end'], kind: [':20:'], previous: null }],
+  ['no object', privateCanary],
+  ['no frame', undefined],
+])('prints every field of a frame with %s as unknown', (_name, frame) => {
+  const summary = frameSummary(framed(frame));
+  expect(summary).toEqual(unknownFrame);
+  expect(Object.isFrozen(summary)).toBe(true);
+  expect(JSON.stringify(summary)).not.toContain(privateCanary);
+});
+
+test('keeps the valid fields of a partly forged frame', () => {
+  const frame = { ...textFrame, statement: 100000, line: 1, kind: ':62F:', previous: 'dashText', endings: 'mixed' };
+  expect(frameSummary(framed(frame))).toEqual({
+    ...unknownFrame,
+    statement: 100000,
+    line: 1,
+    found: ':62F:',
+    previous: 'dashText',
+    endings: 'mixed',
+  });
+});
+
+test('prints a frame whose fields throw as unknown', () => {
+  const throwing = new Proxy(
+    {},
+    {
+      get: () => {
+        throw new Error(privateCanary);
+      },
+    },
+  );
+  expect(frameSummary(framed(throwing))).toEqual(unknownFrame);
+  const cause = new SyntaxError('Unexpected MT940 statement field');
+  Object.defineProperty(cause, 'frame', {
+    get: () => {
+      throw new Error(privateCanary);
+    },
+  });
+  expect(frameSummary(wrapped(cause))).toEqual(unknownFrame);
+});
+
+test('reports a forged frame from the library as unknown fields', async () => {
+  const spy = spyOn(FinTSClient.prototype, 'getAccountStatements').mockRejectedValue(framed(textFrame));
+  const { result, events } = await withFailingLibrary(spy, () => trace('initial'));
+  expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(events.slice(-2)).toEqual([{ kind: 'stage', phase: 'statement', source: 'mt940Frame' }, unknownFrame]);
+  expect(events.every(everyObjectFrozen)).toBe(true);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test.each([
+  ['Incomplete MT940 entry', 'mt940Entry'],
+  ['Invalid MT940 date', 'mt940Date'],
+] as const)('reports no frame for a %s cause that carries one', async (message, source) => {
+  const frame = { statement: 1, line: 1, lines: 1, expected: 'end', kind: 'none', previous: 'none', endings: 'none' };
+  const spy = spyOn(FinTSClient.prototype, 'getAccountStatements').mockRejectedValue(framed(frame, message));
+  const { events } = await withFailingLibrary(spy, () => trace('initial'));
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source }]);
+  expect(frameEvents(events)).toEqual([]);
+});
+
+test('reports no frame when the reader throws a frame error itself', async () => {
+  let calls = 0;
+  const clock = () => {
+    if (++calls === 2) throw framed({ statement: 1, line: 1, lines: 1, expected: 'end', kind: 'none', previous: 'none', endings: 'none' });
+    return fakeNow();
+  };
+  const events: DiagnosticEvent[] = [];
+  await createIngReader(fakeIng, fakeIngBank('initial').exchange, clock, (event) => {
+    events.push(event);
+  })(fakeWindow);
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'balance', source: 'reader' }]);
+  expect(frameEvents(events)).toEqual([]);
 });

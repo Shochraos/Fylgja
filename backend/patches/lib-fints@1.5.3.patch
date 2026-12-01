@@ -428,7 +428,7 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..be8a28afb562e59b75cb354694e5470b
          }
          else {
 diff --git a/dist/mt940parser.js b/dist/mt940parser.js
-index 5d196e3c8f9def6d68b20eafc476aad577314617..4d97d825e712ff68ea4e33d3fed7c00d73b66f23 100644
+index 5d196e3c8f9def6d68b20eafc476aad577314617..64e2cb4ded954f382760f0fb8c3500b47ee0e505 100644
 --- a/dist/mt940parser.js
 +++ b/dist/mt940parser.js
 @@ -28,7 +28,7 @@ const tokens = {
@@ -559,7 +559,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..4d97d825e712ff68ea4e33d3fed7c00d
          };
      }
      parseDate(isMandatory = true) {
-@@ -273,13 +296,85 @@ export class Mt940Parser {
+@@ -273,13 +296,125 @@ export class Mt940Parser {
          const year = parseInt(date.substring(0, 2), 10) + 2000;
          const month = parseInt(date.substring(2, 4), 10);
          const day = parseInt(date.substring(4, 6), 10);
@@ -591,6 +591,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..4d97d825e712ff68ea4e33d3fed7c00d
 +        lines.pop();
 +    }
 +    let position = 0;
++    const counts = [];
 +    const accept = (pattern) => {
 +        const accepted = position < lines.length && pattern.test(lines[position]);
 +        if (accepted) {
@@ -598,12 +599,25 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..4d97d825e712ff68ea4e33d3fed7c00d
 +        }
 +        return accepted;
 +    };
-+    const requireLine = (pattern) => {
++    const frameError = (message, expected) => {
++        const error = new SyntaxError(message);
++        error.frame = Object.freeze({
++            statement: counts.length + 1,
++            line: position + 1,
++            lines: lines.length,
++            expected,
++            kind: frameLineKind(lines[position]),
++            previous: frameLineKind(lines[position - 1]),
++            endings: frameLineEndings(input),
++        });
++        return error;
++    };
++    const requireLine = (rule) => {
 +        if (position >= lines.length) {
-+            throw new SyntaxError('Invalid MT940 statement frame');
++            throw frameError('Invalid MT940 statement frame', 'end');
 +        }
-+        if (!accept(pattern)) {
-+            throw new SyntaxError('Unexpected MT940 statement field');
++        if (!accept(framedLines[rule])) {
++            throw frameError('Unexpected MT940 statement field', rule);
 +        }
 +    };
 +    const acceptDescription = () => {
@@ -611,27 +625,53 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..4d97d825e712ff68ea4e33d3fed7c00d
 +            while (accept(framedLines.continuation)) { }
 +        }
 +    };
-+    const counts = [];
 +    do {
-+        requireLine(framedLines.reference);
++        requireLine('reference');
 +        accept(framedLines.relatedReference);
-+        requireLine(framedLines.account);
-+        requireLine(framedLines.sequence);
-+        requireLine(framedLines.opening);
++        requireLine('account');
++        requireLine('sequence');
++        requireLine('opening');
 +        let count = 0;
 +        while (accept(framedLines.entry)) {
 +            count++;
 +            accept(framedLines.continuation);
 +            acceptDescription();
 +        }
-+        requireLine(framedLines.closing);
++        requireLine('closing');
 +        accept(framedLines.available);
 +        while (accept(framedLines.forward)) { }
 +        acceptDescription();
-+        requireLine(framedLines.terminator);
++        requireLine('terminator');
 +        counts.push(count);
 +    } while (position < lines.length);
 +    return counts;
++}
++function frameLineKind(line) {
++    if (line === undefined) {
++        return 'none';
++    }
++    if (line === '') {
++        return 'blank';
++    }
++    if (line === '-') {
++        return 'dash';
++    }
++    if (line.startsWith('-')) {
++        return 'dashText';
++    }
++    const tag = /^:\d\d[A-Z]?:/.exec(line);
++    return tag ? tag[0] : 'text';
++}
++function frameLineEndings(input) {
++    const found = [/\r\n/, /(?<!\r)\n/, /\r(?!\n)/].map((ending) => ending.test(input));
++    const kinds = found.filter(Boolean).length;
++    if (kinds === 0) {
++        return 'none';
++    }
++    if (kinds > 1) {
++        return 'mixed';
++    }
++    return ['crlf', 'lf', 'cr'][found.indexOf(true)];
 +}
 +function checkedDate(year, month, day) {
 +    const date = new Date(Date.UTC(year, month - 1, day));

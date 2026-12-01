@@ -10,6 +10,20 @@ export type StageSource =
   | 'library'
   | 'reader';
 export type FailureOrigin = 'library' | 'reader';
+export type FrameRule = 'reference' | 'account' | 'sequence' | 'opening' | 'closing' | 'terminator' | 'end';
+export type FrameLine = 'blank' | 'dash' | 'dashText' | 'text' | 'none' | `:${string}:`;
+export type FrameEndings = 'crlf' | 'lf' | 'cr' | 'mixed' | 'none';
+type Unknown = 'unknown';
+export interface FrameSummary {
+  readonly kind: 'mt940Frame';
+  readonly statement: number | Unknown;
+  readonly line: number | Unknown;
+  readonly lines: number | Unknown;
+  readonly expected: FrameRule | Unknown;
+  readonly found: FrameLine | Unknown;
+  readonly previous: FrameLine | Unknown;
+  readonly endings: FrameEndings | Unknown;
+}
 
 const mt940Failure = 'MT940 statement parsing failed';
 const camtFailure = 'CAMT statement parsing failed';
@@ -35,4 +49,43 @@ export function failureSource(error: unknown, origin: FailureOrigin): StageSourc
   if (!(error instanceof Error)) return 'library';
   if (error.message === camtFailure) return 'camt';
   return error.message === mt940Failure ? mt940Source(error.cause) : 'library';
+}
+
+const frameRules: ReadonlySet<string> = new Set<FrameRule>(['reference', 'account', 'sequence', 'opening', 'closing', 'terminator', 'end']);
+const frameLines: ReadonlySet<string> = new Set(['blank', 'dash', 'dashText', 'text', 'none']);
+const frameEndings: ReadonlySet<string> = new Set<FrameEndings>(['crlf', 'lf', 'cr', 'mixed', 'none']);
+const frameTag = /^:\d\d[A-Z]?:$/;
+
+function property(value: unknown, key: string): unknown {
+  try {
+    return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function position(value: unknown): number | Unknown {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100000 ? value : 'unknown';
+}
+
+function label<T extends string>(value: unknown, allowed: (text: string) => boolean): T | Unknown {
+  return typeof value === 'string' && allowed(value) ? (value as T) : 'unknown';
+}
+
+function lineLabel(value: unknown): FrameLine | Unknown {
+  return label<FrameLine>(value, (text) => frameLines.has(text) || frameTag.test(text));
+}
+
+export function frameSummary(error: unknown): FrameSummary {
+  const frame = property(property(error, 'cause'), 'frame');
+  return Object.freeze({
+    kind: 'mt940Frame',
+    statement: position(property(frame, 'statement')),
+    line: position(property(frame, 'line')),
+    lines: position(property(frame, 'lines')),
+    expected: label<FrameRule>(property(frame, 'expected'), (text) => frameRules.has(text)),
+    found: lineLabel(property(frame, 'kind')),
+    previous: lineLabel(property(frame, 'previous')),
+    endings: label<FrameEndings>(property(frame, 'endings'), (text) => frameEndings.has(text)),
+  });
 }
