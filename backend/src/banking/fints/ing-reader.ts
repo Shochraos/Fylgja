@@ -1,5 +1,5 @@
 import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
-import { AccountType, FinTSClient, FinTSConfig, Message } from 'lib-fints';
+import { AccountType, Dialog, FinTSClient, FinTSConfig, Message } from 'lib-fints';
 import {
   accountDay,
   daysBefore,
@@ -200,17 +200,39 @@ function bookedBalance(reply: unknown, account: SelectedAccount, end: string, re
   return { kind: 'booked', amountMinor: creditDebit === 'D' ? -minor : minor, currency: 'EUR', observedAt: receivedAt.toISOString() };
 }
 
+function checkedBankParameters(config: FinTSConfig) {
+  const { bpd } = config.bankingInformation;
+  requireValid(bpd && bpd.bankId === bankId && bpd.countryCode === country, 'replyMalformed');
+  requireValid(isUnknownArray(bpd.supportedHbciVersions) && bpd.supportedHbciVersions.includes(300), 'replyMalformed');
+  return bpd;
+}
+
+function awaitsSepaDiscovery(config: FinTSConfig, iban: string): boolean {
+  const accounts: unknown = config.bankingInformation.upd?.bankAccounts;
+  if (!isUnknownArray(accounts) || !config.isTransactionSupported('HKSPA')) return false;
+  const listed = accounts.filter(isRecord);
+  return (
+    !listed.some((candidate) => candidate.iban === iban) &&
+    listed.some((candidate) => !candidate.iban && candidate.isSepaAccount === undefined)
+  );
+}
+
+function bankPermission(config: FinTSConfig, id: string, account?: BankAccount) {
+  const transactions = config.bankingInformation.bpd?.allowedTransactions;
+  if (!isUnknownArray(transactions)) return;
+  const matches = transactions.filter((transaction) => isRecord(transaction) && transaction.transId === id);
+  const transaction = matches[0];
+  if (matches.length !== 1 || !transaction || typeof transaction.tanRequired !== 'boolean') return;
+  if (account && !config.isAccountTransactionSupported(account, id)) return;
+  if (!config.getMaxSupportedTransactionVersion(id)) return;
+  return transaction;
+}
+
 function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string) {
   const { bpd } = config.bankingInformation;
   const transactions = bpd?.allowedTransactions;
   requireValid(isUnknownArray(transactions), 'ordersUnavailable');
-  const permission = (id: string) => {
-    const matches = transactions.filter((transaction) => isRecord(transaction) && transaction.transId === id);
-    const transaction = matches[0];
-    if (matches.length !== 1 || !transaction || typeof transaction.tanRequired !== 'boolean') return;
-    if (!config.isAccountTransactionSupported(account, id) || !config.getMaxSupportedTransactionVersion(id)) return;
-    return transaction;
-  };
+  const permission = (id: string) => bankPermission(config, id, account);
   const balance = permission('HKSAL');
   const camt = permission('HKCAZ');
   const mt940 = permission('HKKAZ');
@@ -252,28 +274,33 @@ function checkOrderReply(reply: Segment, order: Segment | undefined, expectedOrd
   );
 }
 
+function verifySepaRows(reply: Segment, config: FinTSConfig, account: SelectedAccount) {
+  const { sepaAccounts } = segmentFields(reply, 'replyMalformed');
+  if (sepaAccounts === undefined) return;
+  requireValid(isUnknownArray(sepaAccounts), 'replyMalformed');
+  for (const sepa of sepaAccounts) {
+    requireValid(isRecord(sepa), 'replyMalformed');
+    const { accountNumber, subAccountId } = sepa;
+    requireValid(typeof accountNumber === 'string', 'replyMalformed');
+    requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
+    const resolved = config.matchBankAccount({ accountNumber, ...(subAccountId === undefined ? {} : { subAccountId }) });
+    if (sepa.iban === account.iban || (resolved && matchesNational(resolved, account))) {
+      requireValid(sepa.isSepaAccount === true && sepa.iban === account.iban && matchesIdentity(sepa, account), 'accountNotFound');
+    }
+  }
+}
+
 function verifyDiscovery(
   response: Message,
   order: Segment | undefined,
   config: FinTSConfig | undefined,
   account: SelectedAccount | undefined,
+  unverified: Segment[],
 ) {
   for (const reply of response.findAllSegments('HISPA')) {
     checkOrderReply(reply, order, 'HKSPA');
-    if (!account || !config) continue;
-    const { sepaAccounts } = segmentFields(reply, 'replyMalformed');
-    if (sepaAccounts === undefined) continue;
-    requireValid(isUnknownArray(sepaAccounts), 'replyMalformed');
-    for (const sepa of sepaAccounts) {
-      requireValid(isRecord(sepa), 'replyMalformed');
-      const { accountNumber, subAccountId } = sepa;
-      requireValid(typeof accountNumber === 'string', 'replyMalformed');
-      requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
-      const resolved = config.matchBankAccount({ accountNumber, ...(subAccountId === undefined ? {} : { subAccountId }) });
-      if (sepa.iban === account.iban || (resolved && matchesNational(resolved, account))) {
-        requireValid(sepa.isSepaAccount === true && sepa.iban === account.iban && matchesIdentity(sepa, account), 'accountNotFound');
-      }
-    }
+    if (account && config) verifySepaRows(reply, config, account);
+    else unverified.push(reply);
   }
 }
 
@@ -427,6 +454,7 @@ export function createIngReader(
       let continuationMark: string | undefined;
       let statementFinished = false;
       const seenMarks = new Set<string>();
+      const unverifiedDiscovery: Segment[] = [];
 
       const checkedExchange: FinTSTransport = async (url, wire) => {
         requireValid(url === ingFinTsUrl, 'transportFailed');
@@ -463,6 +491,11 @@ export function createIngReader(
           } else {
             requireValid(phase === 'balance' && !balance && !fields.continuationMark, 'unexpectedError');
           }
+        }
+        if (orderId === 'HKSPA') {
+          const discovery = config && bankPermission(config, 'HKSPA');
+          requireValid(discovery, 'unexpectedError');
+          requireValid(!discovery.tanRequired, 'approvalRequired');
         }
 
         let reply: string;
@@ -525,7 +558,7 @@ export function createIngReader(
           requireValid(ref === undefined || ref === synchronizationRequest.header.segNr, 'replyUncorrelated', 'synchronizationReference');
           requireValid(validSystemId(segmentFields(synchronization, 'replyMalformed').systemId), 'invalidSession');
         }
-        verifyDiscovery(response, order, config, account);
+        verifyDiscovery(response, order, config, account, unverifiedDiscovery);
         requireValid(!answers.some((answer) => isChallengeCode(answer.code)) && challenges.length === 0, 'approvalRequired');
         requireValid(received.dialogId !== '0', 'replyUncorrelated', 'dialogNotOpened');
         requireValid(!synchronizationRequest || synchronization, 'invalidSession');
@@ -614,12 +647,23 @@ export function createIngReader(
       const client = new FinTSClient(config, transport);
       const sync: unknown = await client.synchronize();
       checkSdkSuccess(sync, 'unexpectedBankAnswer');
-      const { bpd, upd, systemId } = config.bankingInformation;
-      requireValid(bpd && bpd.bankId === bankId && bpd.countryCode === country, 'replyMalformed');
-      requireValid(isUnknownArray(bpd.supportedHbciVersions) && bpd.supportedHbciVersions.includes(300), 'replyMalformed');
+      let bpd = checkedBankParameters(config);
+      const { systemId } = config.bankingInformation;
       requireValid(validSystemId(systemId) && (restored === '0' || restored === systemId), 'invalidSession');
       bpd.url = ingFinTsUrl;
-      const accounts = upd?.bankAccounts;
+      if (awaitsSepaDiscovery(config, profile.iban)) {
+        const permission = bankPermission(config, 'HKSPA');
+        requireValid(permission, 'accountNotFound');
+        requireValid(!permission.tanRequired, 'approvalRequired');
+        const discovery = await new Dialog(config, false, transport).start();
+        requireValid(discovery.has('HKSPA'), 'accountNotFound');
+        checkSdkSuccess(discovery.get('HKSPA'), 'unexpectedBankAnswer');
+        checkSdkSuccess(discovery.get('HKEND'), 'unexpectedBankAnswer');
+        bpd = checkedBankParameters(config);
+        bpd.url = ingFinTsUrl;
+        requireValid(config.bankingInformation.systemId === systemId, 'invalidSession');
+      }
+      const accounts = config.bankingInformation.upd?.bankAccounts;
       requireValid(isUnknownArray(accounts), 'accountNotFound');
       const matches = accounts.filter((candidate) => isRecord(candidate) && candidate.iban === profile.iban);
       const sdkAccount = matches[0];
@@ -633,6 +677,7 @@ export function createIngReader(
       requireValid(accounts.filter((candidate) => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
       requireValid(matchesCheckingAccount(sdkAccount, selected), 'accountNotCheckingEur');
       account = selected;
+      for (const reply of unverifiedDiscovery) verifySepaRows(reply, config, selected);
       const orders = getReadOrders(config, sdkAccount, today, from);
       requireValid(!orders.tanRequired, 'approvalRequired');
       if (orders.statementOrder === 'HKCAZ') {
