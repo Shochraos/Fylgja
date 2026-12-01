@@ -21,6 +21,8 @@ cd backend
 bun install --no-env-file --frozen-lockfile
 ```
 
+Run the same command again after every `git pull`. The backend patches one dependency, and pulling alone leaves the previous patched copy in `node_modules`.
+
 The backend uses Biome for lint and formatting. Run `bun run --no-env-file lint` from `backend/` to run the same check as CI.
 
 ## Usage
@@ -75,7 +77,7 @@ Leave `bookings.json` in place between reads. If you moved or replaced it, resto
 
 If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `bun run live-check reset-auth --dir="$DIR"`. If a run was interrupted, run `bun run live-check recover --dir="$DIR"`, then `reset-auth` with the same `--dir` before the next read. Neither command contacts ING.
 
-If a read fails and the reason does not explain why, do not retry right away. A login refusal that the command cannot match to its request can end as `failed (replyUncorrelated)` without halting authentication, so the next run logs in again. First confirm in online banking that your account is not locked and that your username and PIN are correct. Then run the same `read` command once more with `--diagnose` added. This is a real login attempt. After the usual result it prints one line per exchange with ING and, if a reply-correlation check failed, the name of that check. These lines show only the message structure and numeric ING codes, never your login, IBAN, amounts, booking text or ING's answer texts. Use it for one run, not routinely.
+If a read fails and the reason does not explain why, do not retry right away. A login refusal that the command cannot match to its request can end as `failed (replyUncorrelated)` without halting authentication, so the next run logs in again. First confirm in online banking that your account is not locked and that your username and PIN are correct. Then run the same `read` command once more with `--diagnose` added. This is a real login attempt. After the usual result it prints one line per exchange with ING and, if a reply-correlation check failed, the name of that check. When the command checks the selected account, it also prints an `account` line: the account type as a category (for example `CheckingAccount`), and whether the IBAN, currency, bank and account number matched. Apart from that line, the trace shows only the message structure and numeric ING codes, never your login, IBAN, account number, amounts, booking text or ING's answer texts. Use it for one run, not routinely.
 
 ### Interrupted runs and upgrades
 

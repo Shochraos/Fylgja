@@ -266,8 +266,10 @@ describe('--diagnose', () => {
     expect(result.code).toBe(1);
     expect(result.out.slice(0, 2)).toEqual(['incomplete (replyUncorrelated)', unfinishedRead]);
     expect(result.out.at(-1)).toBe('failed check: orderReplyReference');
-    expect(exchangeLines(result.out.slice(2, -1)).every((line) => line.startsWith('#'))).toBe(true);
-    expect(result.out.length).toBeGreaterThan(3);
+    const trace = exchangeLines(result.out.slice(2, -1));
+    expect(trace.length).toBe(result.counts.wire);
+    expect(trace.length).toBeGreaterThan(0);
+    expect(trace.every((line) => line.startsWith('#'))).toBe(true);
   });
 
   test('says no message was exchanged when the account is halted', async () => {
