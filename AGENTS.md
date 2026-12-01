@@ -12,6 +12,7 @@
 
 - Run backend TypeScript on Bun. Keep bank access inside the FinTS connector and overlap reconciliation outside it. The backend owns database access; the planned stack is PostgreSQL with Drizzle ORM.
 - Keep amounts in exact `bigint` minor units. Keep pending and booked entries distinct. Match bookings by booking date, value date, amount and currency; description and bank reference can change.
+- Keep FinTS handling bank-neutral and spec-conformant. Put unavoidable bank-specific behaviour only in that bank's selectable profile, never in shared reader or sync code.
 - Return discriminated unions from readers and sync rather than throwing for failures. Use a fixed, non-sensitive `reason` code for failures, not exception or bank text.
 - Never advance the checkpoint on a partial read. Call `deliver` before saving it; if delivery throws, return `deliveryFailed` without advancing the checkpoint.
 - Keep tests and the verifier offline. Test incomplete reads and approval challenges separately from a confirmed empty period. Halt authentication on any FinTS `9xxx` answer during login. Require separate authorization for a live read. Never request credentials in chat or expose credentials, raw FinTS messages, private transactions or training data in logs, Git, Nix inputs or external models.
