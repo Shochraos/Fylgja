@@ -217,12 +217,13 @@ function awaitsSepaDiscovery(config: FinTSConfig, iban: string): boolean {
   );
 }
 
-function bankPermission(config: FinTSConfig, id: string) {
+function bankPermission(config: FinTSConfig, id: string, account?: BankAccount) {
   const transactions = config.bankingInformation.bpd?.allowedTransactions;
   if (!isUnknownArray(transactions)) return;
   const matches = transactions.filter((transaction) => isRecord(transaction) && transaction.transId === id);
   const transaction = matches[0];
   if (matches.length !== 1 || !transaction || typeof transaction.tanRequired !== 'boolean') return;
+  if (account && !config.isAccountTransactionSupported(account, id)) return;
   if (!config.getMaxSupportedTransactionVersion(id)) return;
   return transaction;
 }
@@ -231,10 +232,7 @@ function getReadOrders(config: FinTSConfig, account: BankAccount, today: string,
   const { bpd } = config.bankingInformation;
   const transactions = bpd?.allowedTransactions;
   requireValid(isUnknownArray(transactions), 'ordersUnavailable');
-  const permission = (id: string) => {
-    const transaction = bankPermission(config, id);
-    return transaction && config.isAccountTransactionSupported(account, id) ? transaction : undefined;
-  };
+  const permission = (id: string) => bankPermission(config, id, account);
   const balance = permission('HKSAL');
   const camt = permission('HKCAZ');
   const mt940 = permission('HKKAZ');
