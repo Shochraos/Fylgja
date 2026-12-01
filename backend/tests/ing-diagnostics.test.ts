@@ -1125,18 +1125,20 @@ test.each([
   expect(failureSource(error, origin)).toBe(source);
 });
 
-async function withThrowingAccountHelper(scenario: IngScenario, armAfterExchange: number) {
-  const original = FinTSConfig.prototype.isAccountTransactionSupported;
-  let armed = false;
+async function withThrowingSdkHelper(
+  helper: 'isAccountTransactionSupported' | 'matchBankAccount',
+  scenario: IngScenario,
+  armAfterExchange: number,
+  thrown: unknown = new Error(privateCanary),
+) {
+  const original: (...parameters: never[]) => unknown = FinTSConfig.prototype[helper];
+  let armed = armAfterExchange === 0;
   let throws = 0;
-  const spy = spyOn(FinTSConfig.prototype, 'isAccountTransactionSupported').mockImplementation(function (
-    this: FinTSConfig,
-    ...parameters: Parameters<FinTSConfig['isAccountTransactionSupported']>
-  ) {
-    if (!armed) return original.apply(this, parameters);
+  const spy = spyOn(FinTSConfig.prototype, helper).mockImplementation(function (this: FinTSConfig, ...parameters: unknown[]) {
+    if (!armed) return Reflect.apply(original, this, parameters);
     throws++;
-    throw new Error(privateCanary);
-  });
+    throw thrown;
+  } as never);
   const exchangesSeen: string[] = [];
   const arm =
     (exchange: FinTSTransport): FinTSTransport =>
@@ -1158,7 +1160,7 @@ async function withThrowingAccountHelper(scenario: IngScenario, armAfterExchange
 }
 
 test('names a throwing SDK helper during account selection as a library failure', async () => {
-  const { result, events, seen, throws } = await withThrowingAccountHelper('initial', 2);
+  const { result, events, seen, throws } = await withThrowingSdkHelper('isAccountTransactionSupported', 'initial', 2);
   expect(throws).toBeGreaterThan(0);
   expect(seen).toEqual(['HKSYN', 'HKEND']);
   expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
@@ -1167,10 +1169,48 @@ test('names a throwing SDK helper during account selection as a library failure'
 });
 
 test('names a throwing SDK helper inside the statement order check as a library failure', async () => {
-  const { result, events, seen, throws } = await withThrowingAccountHelper('type-absent', 3);
+  const { result, events, seen, throws } = await withThrowingSdkHelper('isAccountTransactionSupported', 'type-absent', 3);
   expect(throws).toBeGreaterThan(0);
   expect(seen).toEqual(['HKSYN', 'HKEND', 'HKIDN']);
   expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
   expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('names a primitive thrown by an SDK helper as a library failure', async () => {
+  const { result, events, throws } = await withThrowingSdkHelper('isAccountTransactionSupported', 'initial', 2, privateCanary);
+  expect(throws).toBeGreaterThan(0);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('labels each read by its own origin when two reads throw the same object', async () => {
+  const shared = new Error(privateCanary);
+  const helper = await withThrowingSdkHelper('isAccountTransactionSupported', 'initial', 2, shared);
+  expect(stageEvents(helper.events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'library' }]);
+  const events: DiagnosticEvent[] = [];
+  const result = await createIngReader(
+    fakeIng,
+    fakeIngBank('initial').exchange,
+    () => {
+      throw shared;
+    },
+    (event) => {
+      events.push(event);
+    },
+  )(fakeWindow);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'reader' }]);
+});
+
+test.each([
+  ['sepa-iban-only', 5, { kind: 'failed', authRejected: false, reason: 'unexpectedError' }, 'discovery'],
+  ['sepa-refresh', 0, { kind: 'incomplete', reason: 'unexpectedError' }, 'statement'],
+] as const)('%s: names a throwing account lookup in the SDK as a library failure', async (scenario, armAfter, expected, phase) => {
+  const { result, events, throws } = await withThrowingSdkHelper('matchBankAccount', scenario, armAfter);
+  expect(throws).toBe(1);
+  expect(result).toEqual(expected);
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase, source: 'library' }]);
   expect(JSON.stringify(events)).not.toContain(privateCanary);
 });
