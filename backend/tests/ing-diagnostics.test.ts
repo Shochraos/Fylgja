@@ -1214,3 +1214,32 @@ test.each([
   expect(stageEvents(events)).toEqual([{ kind: 'stage', phase, source: 'library' }]);
   expect(JSON.stringify(events)).not.toContain(privateCanary);
 });
+
+async function withThrowingLookup<T>(segmentId: string, body: () => Promise<T>) {
+  const original = Message.prototype.findAllSegments;
+  let throws = 0;
+  const spy = spyOn(Message.prototype, 'findAllSegments').mockImplementation(function (this: Message, id: string) {
+    if (id !== segmentId || throws > 0) return original.call(this, id);
+    throws++;
+    throw new Error(privateCanary);
+  } as never);
+  try {
+    return { value: await body(), throws };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+test.each([
+  ['HNHBS', { kind: 'failed', authRejected: false, reason: 'unexpectedError' }, 'synchronization', []],
+  ['HIKAZ', { kind: 'incomplete', reason: 'unexpectedError' }, 'statement', ['HKSYN', 'HKEND', 'HKIDN', 'HKKAZ']],
+] as const)('names a throwing %s segment lookup as a library failure', async (segmentId, expected, phase, seen) => {
+  const plain = await withThrowingLookup(segmentId, () => run('initial', 'mt940'));
+  const traced = await withThrowingLookup(segmentId, () => trace('initial'));
+  expect([plain.throws, traced.throws]).toEqual([1, 1]);
+  expect(plain.value.result).toEqual(expected);
+  expect(plain.value.seen).toEqual([...seen]);
+  expect(traced.value.result).toEqual(expected);
+  expect(stageEvents(traced.value.events)).toEqual([{ kind: 'stage', phase, source: 'library' }]);
+  expect(JSON.stringify(traced.value.events)).not.toContain(privateCanary);
+});

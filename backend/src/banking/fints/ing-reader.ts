@@ -170,18 +170,18 @@ function matchesStatementIdentity(identity: string, account: SelectedAccount, or
   return national?.[1] === bankId && sameAccountNumber(national[2], account.accountNumber);
 }
 
-function decodedMessage(wire: unknown, reason: FailureReason) {
+function decodedMessage(wire: unknown, reason: FailureReason, sdk: SdkCall) {
   requireValid(typeof wire === 'string' && wire.length > 0 && wire.length <= maxWireSize && wire.endsWith("'"), reason);
   try {
-    return { message: Message.decode(wire), length: wire.length };
+    return { message: sdk(() => Message.decode(wire)), length: wire.length };
   } catch {
     throw new ValidationError(reason);
   }
 }
 
-function checkedEnvelope({ message, length }: ReturnType<typeof decodedMessage>, reason: FailureReason) {
-  const headers = message.findAllSegments('HNHBK');
-  const trailers = message.findAllSegments('HNHBS');
+function checkedEnvelope({ message, length }: ReturnType<typeof decodedMessage>, reason: FailureReason, sdk: SdkCall) {
+  const headers = sdk(() => message.findAllSegments('HNHBK'));
+  const trailers = sdk(() => message.findAllSegments('HNHBS'));
   const header: unknown = headers[0];
   const trailer: unknown = trailers[0];
   requireValid(isRecord(header) && headers.length === 1 && message.segments[0] === header, reason);
@@ -194,8 +194,8 @@ function checkedEnvelope({ message, length }: ReturnType<typeof decodedMessage>,
   return { message, dialogId, msgNr, refMsg };
 }
 
-function checkedMessage(wire: unknown, reason: FailureReason) {
-  return checkedEnvelope(decodedMessage(wire, reason), reason);
+function checkedMessage(wire: unknown, reason: FailureReason, sdk: SdkCall) {
+  return checkedEnvelope(decodedMessage(wire, reason, sdk), reason, sdk);
 }
 
 function dateDay(value: unknown): string | undefined {
@@ -376,7 +376,7 @@ function verifyDiscovery(
   unverified: Segment[],
   sdk: SdkCall,
 ) {
-  for (const reply of response.findAllSegments('HISPA')) {
+  for (const reply of sdk(() => response.findAllSegments('HISPA'))) {
     checkOrderReply(reply, order, 'HKSPA');
     if (account && config) verifySepaRows(reply, config, account, sdk);
     else unverified.push(reply);
@@ -558,19 +558,22 @@ export function createIngReader(
       const checkedExchange: FinTSTransport = async (url, wire) => {
         requireValid(url === ingFinTsUrl, 'transportFailed');
         requireValid(++exchanges <= maxExchanges, 'tooManyExchanges');
-        const sent = checkedMessage(wire, 'unexpectedError');
+        const sent = checkedMessage(wire, 'unexpectedError', sdk);
         const request = sent.message;
         requireValid(
           request.segments.every((segment) => allowedSegments.has(segment.header.segId)),
           'unexpectedError',
         );
-        requireValid(request.findAllSegments('HNSHK').length === 1 && request.findAllSegments('HNSHA').length === 1, 'unexpectedError');
+        requireValid(
+          sdk(() => request.findAllSegments('HNSHK')).length === 1 && sdk(() => request.findAllSegments('HNSHA')).length === 1,
+          'unexpectedError',
+        );
         const orders = request.segments.filter((segment) => readOrderIds.includes(segment.header.segId));
         requireValid(orders.length <= 1, 'unexpectedError');
         const order = orders[0];
-        const initializes = !!request.findSegment('HKIDN');
+        const initializes = !!sdk(() => request.findSegment('HKIDN'));
         const outgoing = { ...sent, wire, initializes };
-        const ends = !!request.findSegment('HKEND');
+        const ends = !!sdk(() => request.findSegment('HKEND'));
         requireValid([initializes, ends, !!order].filter(Boolean).length === 1, 'unexpectedError');
         const orderId = order?.header.segId;
         const statement = orderId === 'HKCAZ' || orderId === 'HKKAZ';
@@ -610,13 +613,13 @@ export function createIngReader(
         const replyReason = initializes ? 'loginReplyUnreadable' : 'replyMalformed';
         let decoded: ReturnType<typeof decodedMessage>;
         try {
-          decoded = decodedMessage(reply, replyReason);
+          decoded = decodedMessage(reply, replyReason, sdk);
         } catch (error) {
           report(diagnostics, () => exchangeEvent(exchanges, outgoing));
           throw error;
         }
         report(diagnostics, () => exchangeEvent(exchanges, outgoing, { message: decoded.message, wire: reply }));
-        const received = checkedEnvelope(decoded, replyReason);
+        const received = checkedEnvelope(decoded, replyReason, sdk);
         const response = received.message;
         requireValid(received.msgNr === sent.msgNr, 'replyUncorrelated', 'messageNumber');
         requireValid(sent.dialogId === '0' || received.dialogId === sent.dialogId, 'replyUncorrelated', 'dialogId');
@@ -626,9 +629,9 @@ export function createIngReader(
           'replyUncorrelated',
           'messageReference',
         );
-        const general = response.findAllSegments('HIRMG');
-        const segmentFeedback = response.findAllSegments('HIRMS');
-        const challenges = response.findAllSegments('HITAN');
+        const general = sdk(() => response.findAllSegments('HIRMG'));
+        const segmentFeedback = sdk(() => response.findAllSegments('HIRMS'));
+        const challenges = sdk(() => response.findAllSegments('HITAN'));
         const refersToRequest = (segment: Segment) => request.segments.some((sent) => sent.header.segNr === segment.header.refSegNr);
         const feedback = [...general, ...segmentFeedback].map((segment) => ({
           segment,
@@ -649,8 +652,8 @@ export function createIngReader(
           'replyUncorrelated',
           'challengeReference',
         );
-        const synchronizations = response.findAllSegments('HISYN');
-        const synchronizationRequest = request.findSegment('HKSYN');
+        const synchronizations = sdk(() => response.findAllSegments('HISYN'));
+        const synchronizationRequest = sdk(() => request.findSegment('HKSYN'));
         const synchronization = synchronizations[0];
         if (synchronization) {
           requireValid(synchronizations.length === 1, 'replyMalformed');
@@ -681,7 +684,7 @@ export function createIngReader(
           requireValid(order && account, 'unexpectedError');
           requireValid(marks.length === 1 || (marks.length === 0 && orderSuccess), 'unexpectedBankAnswer');
           const responseId = statementOrder === 'HKCAZ' ? 'HICAZ' : 'HIKAZ';
-          const portions = response.findAllSegments(responseId);
+          const portions = sdk(() => response.findAllSegments(responseId));
           requireValid(portions.length > 0, 'statementSequenceBroken');
           for (const portion of portions) {
             checkOrderReply(portion, order, orderId);
@@ -714,7 +717,7 @@ export function createIngReader(
           }
         } else if (requestsBalance) {
           requireValid(account && orderSuccess, 'unexpectedBankAnswer');
-          const replies = response.findAllSegments('HISAL');
+          const replies = sdk(() => response.findAllSegments('HISAL'));
           const selected = replies[0];
           requireValid(replies.length === 1 && selected, 'balanceInvalid');
           checkOrderReply(selected, order, 'HKSAL');
