@@ -640,7 +640,24 @@ test('MT940 refuses a repeated statement with a new reference within one portion
   expectSafeDiagnostic(repeated).toEqual(incomplete('statementSequenceBroken'));
 });
 
-test('MT940 refuses a repeated statement with a new reference in the next portion', async () => {
+test('MT940 refuses a repeated statement that spells the account as its IBAN within one portion', async () => {
+  const report = dayReport('One-day report', '00001/1', '260131EUR100,00', netZero, '260131EUR100,00');
+  const iban = report.map((line) => (line.startsWith(':25:') ? `:25:${fakeIng.iban}` : line));
+  expectSafeDiagnostic(await readPortion([...report, ...iban], lastDayWindow)).toEqual(incomplete('statementSequenceBroken'));
+  const alone = await readPortion(iban, lastDayWindow);
+  complete(alone);
+  expect(alone.bookings).toHaveLength(2);
+});
+
+test.each([
+  ['a new reference', (payload: string) => replace(payload, ':20:One-day report', ':20:Second report')],
+  ['the IBAN instead of the account number', (payload: string) => replace(payload, ':25:50010517/0000000042', `:25:${fakeIng.iban}`)],
+  [
+    'a new reference and the IBAN',
+    (payload: string) =>
+      replace(replace(payload, ':20:One-day report', ':20:Second report'), ':25:50010517/0000000042', `:25:${fakeIng.iban}`),
+  ],
+] as const)('MT940 refuses a repeated statement with %s in the next portion', async (_name, change) => {
   const bank = fakeIngBank('duplicate-report');
   let edited = false;
   const result = await createIngReader(
@@ -649,7 +666,7 @@ test('MT940 refuses a repeated statement with a new reference in the next portio
       const response = await bank.exchange(url, request);
       if (!request.includes('PAGE?+2')) return response;
       edited = true;
-      return replace(response, ':20:One-day report', ':20:Second report.');
+      return editFirstBinary(response, change);
     },
     fakeNow,
   )(lastDayWindow);

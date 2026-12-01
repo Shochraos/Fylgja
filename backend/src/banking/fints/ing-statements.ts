@@ -93,9 +93,7 @@ export function reconcileIngStatements(
     const page = pageOf(statement, order, opening.type, closing.type);
     const boundaries = [opening, closing].flatMap(({ type, date, amountMinor }) => [type, date, amountMinor.toString()]);
     const pageKey = JSON.stringify(
-      order === 'HKKAZ'
-        ? [identity, page.period.toString(), page.page, ...boundaries]
-        : [page.period.toString(), page.reference, page.page],
+      order === 'HKKAZ' ? [page.period.toString(), page.page, ...boundaries] : [page.period.toString(), page.reference, page.page],
     );
     requireValid(!seenPages.has(pageKey), 'statementSequenceBroken');
     seenPages.add(pageKey);
