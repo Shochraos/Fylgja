@@ -386,7 +386,7 @@ describe('--diagnose', () => {
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
 
-  test('names the failing stage last after an unexpected error', async () => {
+  test('names the failing stage and the MT940 frame position at the end after an unexpected error', async () => {
     const plain = await run('malformed');
     expect(plain.out).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
     await rm(join(dir, 'state'), { recursive: true, force: true });

@@ -428,7 +428,7 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..be8a28afb562e59b75cb354694e5470b
          }
          else {
 diff --git a/dist/mt940parser.js b/dist/mt940parser.js
-index 5d196e3c8f9def6d68b20eafc476aad577314617..64e2cb4ded954f382760f0fb8c3500b47ee0e505 100644
+index 5d196e3c8f9def6d68b20eafc476aad577314617..f86fff4ce4a83a7ec484583903078b3342b60223 100644
 --- a/dist/mt940parser.js
 +++ b/dist/mt940parser.js
 @@ -28,7 +28,7 @@ const tokens = {
@@ -559,7 +559,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..64e2cb4ded954f382760f0fb8c3500b4
          };
      }
      parseDate(isMandatory = true) {
-@@ -273,13 +296,125 @@ export class Mt940Parser {
+@@ -273,13 +296,128 @@ export class Mt940Parser {
          const year = parseInt(date.substring(0, 2), 10) + 2000;
          const month = parseInt(date.substring(2, 4), 10);
          const day = parseInt(date.substring(4, 6), 10);
@@ -660,7 +660,10 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..64e2cb4ded954f382760f0fb8c3500b4
 +        return 'dashText';
 +    }
 +    const tag = /^:\d\d[A-Z]?:/.exec(line);
-+    return tag ? tag[0] : 'text';
++    if (tag) {
++        return tag[0];
++    }
++    return line.startsWith(':') ? 'colonText' : 'text';
 +}
 +function frameLineEndings(input) {
 +    const found = [/\r\n/, /(?<!\r)\n/, /\r(?!\n)/].map((ending) => ending.test(input));

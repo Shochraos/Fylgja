@@ -11,7 +11,7 @@ export type StageSource =
   | 'reader';
 export type FailureOrigin = 'library' | 'reader';
 export type FrameRule = 'reference' | 'account' | 'sequence' | 'opening' | 'closing' | 'terminator' | 'end';
-export type FrameLine = 'blank' | 'dash' | 'dashText' | 'text' | 'none' | `:${string}:`;
+export type FrameLine = 'blank' | 'dash' | 'dashText' | 'colonText' | 'text' | 'none' | `:${string}:`;
 export type FrameEndings = 'crlf' | 'lf' | 'cr' | 'mixed' | 'none';
 type Unknown = 'unknown';
 export interface FrameSummary {
@@ -52,7 +52,7 @@ export function failureSource(error: unknown, origin: FailureOrigin): StageSourc
 }
 
 const frameRules: ReadonlySet<string> = new Set<FrameRule>(['reference', 'account', 'sequence', 'opening', 'closing', 'terminator', 'end']);
-const frameLines: ReadonlySet<string> = new Set(['blank', 'dash', 'dashText', 'text', 'none']);
+const frameLines: ReadonlySet<string> = new Set(['blank', 'dash', 'dashText', 'colonText', 'text', 'none']);
 const frameEndings: ReadonlySet<string> = new Set<FrameEndings>(['crlf', 'lf', 'cr', 'mixed', 'none']);
 const frameTag = /^:\d\d[A-Z]?:$/;
 
@@ -64,8 +64,8 @@ function property(value: unknown, key: string): unknown {
   }
 }
 
-function position(value: unknown): number | Unknown {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100000 ? value : 'unknown';
+function position(value: unknown, lowest = 1): number | Unknown {
+  return typeof value === 'number' && Number.isInteger(value) && value >= lowest && value <= 100000 ? value : 'unknown';
 }
 
 function label<T extends string>(value: unknown, allowed: (text: string) => boolean): T | Unknown {
@@ -82,7 +82,7 @@ export function frameSummary(error: unknown): FrameSummary {
     kind: 'mt940Frame',
     statement: position(property(frame, 'statement')),
     line: position(property(frame, 'line')),
-    lines: position(property(frame, 'lines')),
+    lines: position(property(frame, 'lines'), 0),
     expected: label<FrameRule>(property(frame, 'expected'), (text) => frameRules.has(text)),
     found: lineLabel(property(frame, 'kind')),
     previous: lineLabel(property(frame, 'previous')),

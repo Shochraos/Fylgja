@@ -1337,15 +1337,29 @@ test.each([
 });
 
 test('keeps the valid fields of a partly forged frame', () => {
-  const frame = { ...textFrame, statement: 100000, line: 1, kind: ':62F:', previous: 'dashText', endings: 'mixed' };
+  const frame = { ...textFrame, statement: 100000, line: 1, lines: 0, kind: ':62F:', previous: 'dashText', endings: 'mixed' };
   expect(frameSummary(framed(frame))).toEqual({
     ...unknownFrame,
     statement: 100000,
     line: 1,
+    lines: 0,
     found: ':62F:',
     previous: 'dashText',
     endings: 'mixed',
   });
+});
+
+test.each([
+  ['colonText', 'colonText'],
+  ['a line of zero', { line: 0 }],
+  ['a statement of zero', { statement: 0 }],
+  ['negative lines', { lines: -1 }],
+  ['too many lines', { lines: 100001 }],
+] as const)('validates %s', (_name, change) => {
+  const valid = { statement: 1, line: 1, lines: 1, expected: 'end', kind: 'none', previous: 'none', endings: 'none' };
+  const summary = frameSummary(framed(typeof change === 'string' ? { ...valid, kind: change, previous: change } : { ...valid, ...change }));
+  if (typeof change === 'string') expect([summary.found, summary.previous]).toEqual(['colonText', 'colonText']);
+  else for (const key of Object.keys(change)) expect(summary[key as keyof typeof summary]).toBe('unknown');
 });
 
 test('prints a frame whose fields throw as unknown', () => {

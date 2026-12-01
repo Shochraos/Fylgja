@@ -623,7 +623,7 @@ test.each([
   [
     'a :NS: line after :86:',
     crlf(strictReport([strictEntry[0] ?? '', strictEntry[1] ?? '', `:NS:01${privateCanary}`])),
-    'mt940 statement=1 line=7 of=9 expected=closing kind=text previous=:86: endings=crlf',
+    'mt940 statement=1 line=7 of=9 expected=closing kind=colonText previous=:86: endings=crlf',
   ],
   [
     'a portion with LF-only endings',
@@ -670,6 +670,17 @@ test.each([
     `:20:${privateCanary}`,
     'mt940 statement=1 line=2 of=1 expected=end kind=none previous=:20: endings=none',
   ],
+  [
+    'a wrapped description line that starts with a colon',
+    crlf(strictReport([...strictEntry, `:Rechnung ${privateCanary}`])),
+    'mt940 statement=1 line=8 of=10 expected=closing kind=colonText previous=text endings=crlf',
+  ],
+  [
+    'a second text line after a supplementary entry line',
+    crlf(strictReport([strictEntry[0] ?? '', '/OCMT/EUR12,34/', `stray ${privateCanary}`, ...strictEntry.slice(1)])),
+    'mt940 statement=1 line=7 of=11 expected=closing kind=text previous=text endings=crlf',
+  ],
+  ['an empty portion', '', 'mt940 statement=1 line=1 of=0 expected=end kind=none previous=none endings=none'],
   [
     'a stray field in the second statement',
     crlf([...strictReport(), ...strictReport([...strictEntry, `:67:${privateCanary}`])]),
