@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { FinTSTransport } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
@@ -221,6 +222,87 @@ test.each([
   if (result.kind !== 'complete') return;
   expect(json(result.bookings)).toBe(json(initial.bookings));
 });
+
+function editedBank(scenario: IngScenario, format: 'mt940' | 'camt', from: string | RegExp, to: string) {
+  const bank = fakeIngBank(scenario, format);
+  const exchange: FinTSTransport = async (url, wire) => {
+    const reply = (await bank.exchange(url, wire)).replaceAll(from, to);
+    return reply.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(reply.length).padStart(12, '0')}`);
+  };
+  return { bank, exchange };
+}
+
+const discoveryFailure = { kind: 'failed', authRejected: false, reason: 'accountNotFound' } as const;
+const statementDialogFailure = { kind: 'incomplete', reason: 'accountNotFound' } as const;
+
+test.each([
+  [
+    'mt940',
+    'sepa-iban-only',
+    discoveryFailure,
+    [
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA', 'HKEND'],
+    ],
+  ],
+  [
+    'camt',
+    'sepa-iban-only',
+    discoveryFailure,
+    [
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA', 'HKEND'],
+    ],
+  ],
+  [
+    'mt940',
+    'sepa-refresh',
+    statementDialogFailure,
+    [
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA'],
+    ],
+  ],
+  [
+    'camt',
+    'sepa-refresh',
+    statementDialogFailure,
+    [
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA'],
+    ],
+  ],
+] as const)(
+  '%s, %s: refuses a SEPA discovery row whose sub-account conflicts with the selected account',
+  async (format, scenario, expected, dialogs) => {
+    const { bank, exchange } = editedBank(scenario, format, 'INGDDEFFXXX:0000000042::280', 'INGDDEFFXXX:0000000042:7:280');
+    const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+    expect<unknown>(dialogsOf(bank.seen)).toEqual(dialogs);
+    expectSafeDiagnostic(result).toEqual(expected);
+  },
+);
+
+test.each([
+  ['mt940', 'sepa-iban-only', [['HKSYN', 'HKEND']]],
+  ['camt', 'sepa-iban-only', [['HKSYN', 'HKEND']]],
+  ['mt940', 'sepa-refresh', [['HKSYN', 'HKEND'], ['HKIDN']]],
+  ['camt', 'sepa-refresh', [['HKSYN', 'HKEND'], ['HKIDN']]],
+] as const)('%s, %s: never sends SEPA discovery that the bank says needs a TAN', async (format, scenario, dialogs) => {
+  const { bank, exchange } = editedBank(scenario, format, ':HKSPA:N', ':HKSPA:J');
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect<unknown>(dialogsOf(bank.seen)).toEqual(dialogs);
+  expectSafeDiagnostic(result).toEqual({ kind: 'actionRequired', reason: 'approvalRequired' });
+});
+
+test.each(['mt940', 'camt'] as const)(
+  '%s: reports a missing account without a discovery dialog when no SEPA version is shared',
+  async (format) => {
+    const { bank, exchange } = editedBank('sepa-iban-only', format, /HISPAS:(\d+):3\+/g, 'HISPAS:$1:4+');
+    const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+    expect(dialogsOf(bank.seen)).toEqual([['HKSYN', 'HKEND']]);
+    expectSafeDiagnostic(result).toEqual(discoveryFailure);
+  },
+);
 
 test.each(['mt940', 'camt'] as const)('%s: still reports a missing account when SEPA discovery lacks its IBAN', async (format) => {
   const bank = fakeIngBank('sepa-iban-absent', format);
