@@ -283,9 +283,20 @@ function listsReadOrders(config: FinTSConfig, candidate: Record<string, unknown>
   return permits('HKSAL') && (permits('HKKAZ') || permits('HKCAZ'));
 }
 
+function accountTypeSource(candidate: Record<string, unknown>): 'label' | 'unstated' | 'code' {
+  if (!Object.hasOwn(candidate, 'accountTypeCode')) return 'label';
+  return candidate.accountTypeCode === undefined ? 'unstated' : 'code';
+}
+
 function hasCheckingAccountType(config: FinTSConfig, candidate: Record<string, unknown>): boolean {
-  const code = candidate.accountTypeCode;
-  return code === undefined ? listsReadOrders(config, candidate) : isCheckingAccountCode(code);
+  switch (accountTypeSource(candidate)) {
+    case 'label':
+      return candidate.accountType === AccountType.CheckingAccount;
+    case 'unstated':
+      return listsReadOrders(config, candidate);
+    case 'code':
+      return isCheckingAccountCode(candidate.accountTypeCode);
+  }
 }
 
 export function matchesCheckingAccount(candidate: unknown, account: SelectedAccount, config: FinTSConfig): boolean {
@@ -300,10 +311,10 @@ export function matchesCheckingAccount(candidate: unknown, account: SelectedAcco
 
 export function summarizeAccount(candidate: unknown, account: SelectedAccount, config: FinTSConfig): AccountSummary {
   const fields: Record<string, unknown> = isRecord(candidate) ? candidate : {};
-  const { accountType, accountTypeCode, iban, currency, bank } = fields;
+  const { accountType, iban, currency, bank } = fields;
   return Object.freeze({
     kind: 'account',
-    type: accountTypeCode !== undefined && isAccountType(accountType) ? accountType : 'absent',
+    type: accountTypeSource(fields) !== 'unstated' && isAccountType(accountType) ? accountType : 'absent',
     iban: iban === undefined ? 'absent' : matchesIban(iban, account) ? 'ok' : 'mismatch',
     currency: currency === undefined ? 'absent' : currency === euro ? euro : 'other',
     bank: bank === undefined ? 'absent' : matchesBank(bank) ? 'ok' : 'mismatch',

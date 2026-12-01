@@ -69,7 +69,8 @@ export type IngScenario =
   | 'type-other'
   | 'type-absent-without-statements'
   | 'type-absent-without-balance'
-  | 'type-absent-withdrawn';
+  | 'type-absent-withdrawn'
+  | 'checking-without-statements';
 
 type RequestHeader = Segment & { dialogId: string; msgNr: number };
 type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
@@ -106,7 +107,7 @@ export function fakeIngBank(
   const accountType = scenario === 'savings' ? '10' : scenario === 'type-other' ? '90' : typeAbsent ? '' : '1';
   const permissions = (orders: readonly string[]) => orders.map((order) => `${order}:1`).join('+');
   const accountOrders = [
-    ...(scenario === 'type-absent-without-statements' ? [] : [statementId]),
+    ...(scenario === 'type-absent-without-statements' || scenario === 'checking-without-statements' ? [] : [statementId]),
     ...(scenario === 'type-absent-without-balance' ? [] : ['HKSAL']),
   ];
   const giro = (orders: readonly string[]) =>

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { BankAccount, FinTSTransport, Segment } from 'lib-fints';
-import { CustomerMessage, FinTSConfig, Message } from 'lib-fints';
+import { CustomerMessage, FinTSConfig, finTsAccountTypeToEnum, Message } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
   fakeIng,
@@ -62,6 +62,7 @@ const scenarioNames = {
   'type-absent-without-statements': true,
   'type-absent-without-balance': true,
   'type-absent-withdrawn': true,
+  'checking-without-statements': true,
 } satisfies Record<IngScenario, true>;
 const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarioNames, name);
 const scenarios = Object.keys(scenarioNames).filter(isScenario);
@@ -773,11 +774,15 @@ const checking = {
   orders: 'ok',
 } as const;
 const untyped = { ...checking, type: 'absent' } as const;
-const failedFields = ({ kind: _kind, type, ...fields }: AccountSummary) => [
+const failedFields = ({ kind: _kind, type, orders, ...fields }: AccountSummary) => [
   ...(type === 'CheckingAccount' || type === 'absent' ? [] : [type]),
+  ...(type === 'absent' && orders === 'missing' ? [orders] : []),
   ...Object.values(fields).filter((value) => value !== 'ok' && value !== 'EUR'),
 ];
-const acceptedSummary = (scenario: IngScenario) => (scenario.startsWith('type-absent') ? untyped : checking);
+const acceptedSummary = (scenario: IngScenario) => {
+  if (scenario.startsWith('type-absent')) return untyped;
+  return scenario === 'checking-without-statements' ? { ...checking, orders: 'missing' } : checking;
+};
 const otherIban = 'DE43500105170000000041';
 const selected = { iban: fakeIng.iban, accountNumber: '0000000042', subAccountId: undefined };
 const listed = {
@@ -853,6 +858,25 @@ test.each(['mt940', 'camt'] as const)('%s: summarizes the account again before t
   expect(accountEvents(events)).toEqual([untyped, withdrawn]);
   expect(events.at(-1)).toEqual(withdrawn);
   expect(events.some((event) => event.kind === 'failure')).toBe(false);
+});
+
+test.each(['mt940', 'camt'] as const)('%s: reports missing orders without failing the account check', async (format) => {
+  const { result, events } = await trace('checking-without-statements', format);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'ordersUnavailable' });
+  const summary = { ...checking, orders: 'missing' } as const;
+  expect(accountEvents(events)).toEqual([summary]);
+  expect(failedFields(summary)).toEqual([]);
+});
+
+test.each([
+  ['savings', 10, 'SavingsAccount'],
+  ['other', 90, 'Miscellaneous'],
+  ['unstated', undefined, 'Miscellaneous'],
+] as const)('summarizes an account without the type code property by its %s type label', (_name, code, type) => {
+  const candidate = { ...listed, accountType: finTsAccountTypeToEnum(code ?? 0) };
+  Reflect.deleteProperty(candidate, 'accountTypeCode');
+  expect(Object.hasOwn(candidate, 'accountTypeCode')).toBe(false);
+  expect(summarizeAccount(candidate, selected, configListing(candidate))).toEqual({ ...checking, type });
 });
 
 test('summarizes the account before a later failure event', async () => {

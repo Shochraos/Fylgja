@@ -461,6 +461,19 @@ test.each(['mt940', 'camt'] as const)('%s: stops before the first order when the
   expect(bank.seen).toEqual(['HKSYN', 'HKEND', 'HKIDN']);
 });
 
+test.each(['mt940', 'camt'] as const)(
+  '%s: accepts a stated checking type and stops when the account lacks statement orders',
+  async (format) => {
+    const bank = fakeIngBank('checking-without-statements', format);
+    expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+      kind: 'failed',
+      authRejected: false,
+      reason: 'ordersUnavailable',
+    });
+    expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
+  },
+);
+
 describe('matchesCheckingAccount', () => {
   const selected = { iban: fakeIng.iban, accountNumber: '0000000042', subAccountId: undefined };
   const permissions = (...orders: string[]) => orders.map((transId) => ({ transId, numSignatures: 1 }));
@@ -513,6 +526,31 @@ describe('matchesCheckingAccount', () => {
       expect(listed(candidate)).toBe(false);
     },
   );
+
+  const unpatched = (account: BankAccount) => {
+    Reflect.deleteProperty(account, 'accountTypeCode');
+    expect(Object.hasOwn(account, 'accountTypeCode')).toBe(false);
+    return account;
+  };
+
+  test.each([
+    { name: 'savings', code: 10 },
+    { name: 'other', code: 90 },
+    { name: 'unstated', code: undefined },
+  ])('rejects an account without the type code property by its $name type label', ({ code }) => {
+    expect(listed(unpatched(entry(code, 'HKSAL', 'HKKAZ', 'HKCAZ')))).toBe(false);
+  });
+
+  test('accepts a checking account without the type code property by its type label', () => {
+    expect(listed(unpatched(entry(1, 'HKSAL', 'HKKAZ')))).toBe(true);
+  });
+
+  test('applies the permission rule only to an own type code property that is undefined', () => {
+    const stated = entry(undefined, 'HKSAL', 'HKKAZ');
+    expect(Object.hasOwn(stated, 'accountTypeCode')).toBe(true);
+    expect(listed(stated)).toBe(true);
+    expect(listed(unpatched(entry(undefined, 'HKSAL', 'HKKAZ')))).toBe(false);
+  });
 
   test('keeps the IBAN, currency and identity checks for a missing type', () => {
     const permitted = entry(undefined, 'HKSAL', 'HKKAZ');
@@ -569,6 +607,7 @@ test('reasons never carry private data', async () => {
     'type-absent-without-statements': 'mt940',
     'type-absent-without-balance': 'mt940',
     'type-absent-withdrawn': 'mt940',
+    'checking-without-statements': 'mt940',
   } satisfies Record<IngScenario, 'mt940' | 'camt'>;
   const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarios, name);
   for (const scenario of Object.keys(scenarios).filter(isScenario)) {
