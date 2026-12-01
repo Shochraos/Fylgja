@@ -1124,3 +1124,53 @@ test.each([
 ] as const)('maps %s from the %s to %s', (_name, origin: FailureOrigin, source, error: unknown) => {
   expect(failureSource(error, origin)).toBe(source);
 });
+
+async function withThrowingAccountHelper(scenario: IngScenario, armAfterExchange: number) {
+  const original = FinTSConfig.prototype.isAccountTransactionSupported;
+  let armed = false;
+  let throws = 0;
+  const spy = spyOn(FinTSConfig.prototype, 'isAccountTransactionSupported').mockImplementation(function (
+    this: FinTSConfig,
+    ...parameters: Parameters<FinTSConfig['isAccountTransactionSupported']>
+  ) {
+    if (!armed) return original.apply(this, parameters);
+    throws++;
+    throw new Error(privateCanary);
+  });
+  const exchangesSeen: string[] = [];
+  const arm =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      const reply = await exchange(url, wire);
+      if (exchangesSeen.push(wire) === armAfterExchange) armed = true;
+      return reply;
+    };
+  const bank = fakeIngBank(scenario);
+  const events: DiagnosticEvent[] = [];
+  try {
+    const result = await createIngReader(fakeIng, arm(bank.exchange), fakeNow, (event) => {
+      events.push(event);
+    })(fakeWindow);
+    return { result, events, seen: bank.seen, throws };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+test('names a throwing SDK helper during account selection as a library failure', async () => {
+  const { result, events, seen, throws } = await withThrowingAccountHelper('initial', 2);
+  expect(throws).toBeGreaterThan(0);
+  expect(seen).toEqual(['HKSYN', 'HKEND']);
+  expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'synchronization', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
+test('names a throwing SDK helper inside the statement order check as a library failure', async () => {
+  const { result, events, seen, throws } = await withThrowingAccountHelper('type-absent', 3);
+  expect(throws).toBeGreaterThan(0);
+  expect(seen).toEqual(['HKSYN', 'HKEND', 'HKIDN']);
+  expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source: 'library' }]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});

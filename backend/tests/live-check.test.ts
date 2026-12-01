@@ -418,6 +418,25 @@ describe('--diagnose', () => {
     expect(result.out.at(-1)).toBe('failed stage: statement mt940Entry');
   });
 
+  test('prints no stage line when a state failure replaces unexpectedError', async () => {
+    const state = join(dir, 'state');
+    const lockState =
+      (exchange: FinTSTransport): FinTSTransport =>
+      async (url, wire) => {
+        const reply = await exchange(url, wire);
+        if (wire.includes('PAGE?+2')) await chmod(state, 0o500);
+        return reply;
+      };
+    try {
+      const result = await diagnosed('malformed', lockState);
+      expect(result.out.slice(0, 2)).toEqual(['failed (stateWriteFailed)', unfinishedRead]);
+      expect(result.out.filter((line) => line.startsWith('#'))).toHaveLength(result.counts.wire);
+      expect(result.out.some((line) => line.startsWith('failed stage:'))).toBe(false);
+    } finally {
+      await chmod(state, 0o700);
+    }
+  });
+
   test('prints no stage line after other reasons', async () => {
     for (const scenario of ['uncorrelated', 'interrupted', 'bad-amount'] as const) {
       await rm(join(dir, 'state'), { recursive: true, force: true });

@@ -217,6 +217,21 @@ function bookedBalance(reply: unknown, account: SelectedAccount, end: string, re
   return { kind: 'booked', amountMinor: creditDebit === 'D' ? -minor : minor, currency: 'EUR', observedAt: receivedAt.toISOString() };
 }
 
+const libraryErrors = new WeakSet<object>();
+
+function viaSdk<T>(call: () => T): T {
+  try {
+    return call();
+  } catch (error) {
+    if (typeof error === 'object' && error !== null) libraryErrors.add(error);
+    throw error;
+  }
+}
+
+function isLibraryError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && libraryErrors.has(error);
+}
+
 function checkedBankParameters(config: FinTSConfig) {
   const { bpd } = config.bankingInformation;
   requireValid(bpd && bpd.bankId === bankId && bpd.countryCode === country, 'replyMalformed');
@@ -226,7 +241,7 @@ function checkedBankParameters(config: FinTSConfig) {
 
 function awaitsSepaDiscovery(config: FinTSConfig, iban: string): boolean {
   const accounts: unknown = config.bankingInformation.upd?.bankAccounts;
-  if (!isUnknownArray(accounts) || !config.isTransactionSupported('HKSPA')) return false;
+  if (!isUnknownArray(accounts) || !viaSdk(() => config.isTransactionSupported('HKSPA'))) return false;
   const listed = accounts.filter(isRecord);
   return (
     !listed.some((candidate) => candidate.iban === iban) &&
@@ -240,8 +255,8 @@ function bankPermission(config: FinTSConfig, id: string, account?: BankAccount) 
   const matches = transactions.filter((transaction) => isRecord(transaction) && transaction.transId === id);
   const transaction = matches[0];
   if (matches.length !== 1 || !transaction || typeof transaction.tanRequired !== 'boolean') return;
-  if (account && !config.isAccountTransactionSupported(account, id)) return;
-  if (!config.getMaxSupportedTransactionVersion(id)) return;
+  if (account && !viaSdk(() => config.isAccountTransactionSupported(account, id))) return;
+  if (!viaSdk(() => config.getMaxSupportedTransactionVersion(id))) return;
   return transaction;
 }
 
@@ -281,7 +296,7 @@ function isCheckingAccountCode(code: unknown): boolean {
 
 function listsReadOrders(config: FinTSConfig, candidate: Record<string, unknown>): boolean {
   const listed = config.bankingInformation.upd?.bankAccounts.find((entry) => entry === candidate);
-  const permits = (id: string) => !!listed && config.isAccountTransactionSupported(listed, id);
+  const permits = (id: string) => !!listed && viaSdk(() => config.isAccountTransactionSupported(listed, id));
   return permits('HKSAL') && (permits('HKKAZ') || permits('HKCAZ'));
 }
 
@@ -503,6 +518,7 @@ export function createIngReader(
     };
     let exchangeReason: FailureReason | undefined;
     let exchangeDetail: MismatchDetail | undefined;
+    let exchangeOrigin: FailureOrigin = 'reader';
     try {
       validateProfile(profile);
       let window: ReadWindow;
@@ -713,6 +729,7 @@ export function createIngReader(
         } catch (error) {
           exchangeReason = failureReason(error);
           exchangeDetail = failureDetail(error);
+          exchangeOrigin = isLibraryError(error) ? 'library' : 'reader';
           throw new ValidationError(exchangeReason, exchangeDetail);
         }
       };
@@ -790,7 +807,11 @@ export function createIngReader(
       if (reason === 'unexpectedError') {
         const stage = phase === 'setup' ? setupPhase : phase;
         report(diagnostics, () =>
-          Object.freeze({ kind: 'stage', phase: stage, source: exchangeReason ? 'reader' : failureSource(error, origin) }),
+          Object.freeze({
+            kind: 'stage',
+            phase: stage,
+            source: exchangeReason ? exchangeOrigin : failureSource(error, isLibraryError(error) ? 'library' : origin),
+          }),
         );
       }
       if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };

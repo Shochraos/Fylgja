@@ -80,7 +80,9 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
     createBookingsFile(join(command.dir, bookingsName), config.accountKey),
   );
   const code = result.kind === 'complete' ? reportComplete(io, command, result) : report(io, result, unfinishedRead);
-  if (command.diagnose) for (const line of describeTrace(events)) io.out(line);
+  const unexpected = 'reason' in result && result.reason === 'unexpectedError';
+  const traced = unexpected ? events : events.filter((event) => event.kind !== 'stage');
+  if (command.diagnose) for (const line of describeTrace(traced)) io.out(line);
   return code;
 }
 
