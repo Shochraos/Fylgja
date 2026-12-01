@@ -386,6 +386,52 @@ describe('--diagnose', () => {
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
 
+  test('names the failing stage last after an unexpected error', async () => {
+    const plain = await run('malformed');
+    expect(plain.out).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    await rm(join(dir, 'state'), { recursive: true, force: true });
+    const result = await diagnosed('malformed');
+    expect(result.code).toBe(1);
+    expect(result.counts.wire).toBe(plain.counts.wire);
+    expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    expect(result.out.at(-1)).toBe('failed stage: statement mt940Frame');
+    expect(result.out.filter((line) => line.startsWith('failed stage:'))).toHaveLength(1);
+    expect(result.out.some((line) => line.startsWith('failed check:'))).toBe(false);
+  });
+
+  test('keeps the MT940 text out of the stage line', async () => {
+    const canaryEntry =
+      (exchange: FinTSTransport): FinTSTransport =>
+      async (url, wire) => {
+        const reply = await exchange(url, wire);
+        const changed = reply.replace('NMSCNONREF\r\n', `NMSCNONREF/${fakeIng.pin}\r\n`);
+        if (changed === reply) return reply;
+        const shift = changed.length - reply.length;
+        const resized = changed.replace(
+          /'HIKAZ:([^+]+)\+@(\d+)@/,
+          (_match, head: string, size: string) => `'HIKAZ:${head}+@${Number(size) + shift}@`,
+        );
+        return resized.replace(/^(HNHBK:1:3\+)\d{12}/, (_match, head: string) => `${head}${String(resized.length).padStart(12, '0')}`);
+      };
+    const result = await diagnosed('initial', canaryEntry);
+    expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    expect(result.out.at(-1)).toBe('failed stage: statement mt940Entry');
+  });
+
+  test('prints no stage line after other reasons', async () => {
+    for (const scenario of ['uncorrelated', 'interrupted', 'bad-amount'] as const) {
+      await rm(join(dir, 'state'), { recursive: true, force: true });
+      const result = await diagnosed(scenario);
+      expect(result.out.some((line) => line.startsWith('failed stage:'))).toBe(false);
+    }
+  });
+
+  test('formats a failing stage as labels', () => {
+    const line = describeDiagnostic({ kind: 'stage', phase: 'discovery', source: 'library' });
+    expect(line).toBe('failed stage: discovery library');
+    expectPrivateOutput(line, '');
+  });
+
   test('formats an account summary as labels', () => {
     const line = describeDiagnostic({
       kind: 'account',

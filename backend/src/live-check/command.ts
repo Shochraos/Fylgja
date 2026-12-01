@@ -145,6 +145,7 @@ function referenceFlag(reference: HeaderSummary['reference']): string {
 
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
+  if (event.kind === 'stage') return `failed stage: ${event.phase} ${event.source}`;
   if (event.kind === 'account')
     return `account type=${event.type} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
   const { index, sent, reply, header } = event;

@@ -15,6 +15,7 @@ import {
   requireValid,
   ValidationError,
 } from './checks';
+import { type FailureOrigin, type FailurePhase, failureSource, type StageSource } from './failure-stage';
 import type { StatementOrder } from './ing-statements';
 import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
 import { ingFinTsUrl, isUnreadableIngBody } from './ing-transport';
@@ -28,7 +29,7 @@ export interface IngProfile {
   readonly pin: string;
 }
 
-export type { MismatchDetail };
+export type { FailurePhase, MismatchDetail, StageSource };
 
 export interface SegmentSummary {
   readonly id: string;
@@ -58,7 +59,8 @@ export type DiagnosticEvent =
       readonly transport?: 'unreadable' | 'failed';
     }
   | AccountSummary
-  | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail };
+  | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail }
+  | { readonly kind: 'stage'; readonly phase: FailurePhase; readonly source: StageSource };
 
 export interface AccountSummary {
   readonly kind: 'account';
@@ -491,6 +493,14 @@ export function createIngReader(
   }
   return async (inputWindow, previousSession) => {
     let phase: 'setup' | 'statement' | 'balance' = 'setup';
+    let setupPhase: 'synchronization' | 'discovery' = 'synchronization';
+    let origin: FailureOrigin = 'reader';
+    const viaLibrary = async <T>(call: () => T | Promise<T>): Promise<T> => {
+      origin = 'library';
+      const value = await call();
+      origin = 'reader';
+      return value;
+    };
     let exchangeReason: FailureReason | undefined;
     let exchangeDetail: MismatchDetail | undefined;
     try {
@@ -707,10 +717,13 @@ export function createIngReader(
         }
       };
 
-      config = FinTSConfig.forFirstTimeUse(profile.productId, '1', ingFinTsUrl, bankId, profile.userId, profile.pin);
-      config.bankingInformation.systemId = restored;
-      const client = new FinTSClient(config, transport);
-      const sync: unknown = await client.synchronize();
+      const created = await viaLibrary(() =>
+        FinTSConfig.forFirstTimeUse(profile.productId, '1', ingFinTsUrl, bankId, profile.userId, profile.pin),
+      );
+      config = created;
+      created.bankingInformation.systemId = restored;
+      const client = await viaLibrary(() => new FinTSClient(created, transport));
+      const sync: unknown = await viaLibrary(() => client.synchronize());
       checkSdkSuccess(sync, 'unexpectedBankAnswer');
       let bpd = checkedBankParameters(config);
       const { systemId } = config.bankingInformation;
@@ -720,7 +733,8 @@ export function createIngReader(
         const permission = bankPermission(config, 'HKSPA');
         requireValid(permission, 'accountNotFound');
         requireValid(!permission.tanRequired, 'approvalRequired');
-        const discovery = await new Dialog(config, false, transport).start();
+        setupPhase = 'discovery';
+        const discovery = await viaLibrary(() => new Dialog(created, false, transport).start());
         requireValid(discovery.has('HKSPA'), 'accountNotFound');
         checkSdkSuccess(discovery.get('HKSPA'), 'unexpectedBankAnswer');
         checkSdkSuccess(discovery.get('HKEND'), 'unexpectedBankAnswer');
@@ -754,7 +768,9 @@ export function createIngReader(
       phase = 'statement';
       const format = orders.statementOrder;
       statementOrder = format;
-      const statement: unknown = await client.getAccountStatements(sdkAccount, new Date(from), new Date(to), format === 'HKCAZ');
+      const statement: unknown = await viaLibrary(() =>
+        client.getAccountStatements(sdkAccount, new Date(from), new Date(to), format === 'HKCAZ'),
+      );
       checkSdkSuccess(statement, 'unexpectedBankAnswer');
       requireValid(statementFinished && !continuationMark && statementParts > 0, 'statementSequenceBroken');
       requireValid(isUnknownArray(statement.statements) && statement.statements.length >= statementParts, 'statementSequenceBroken');
@@ -762,7 +778,7 @@ export function createIngReader(
         matchesStatementIdentity(identity, selected, format),
       );
       phase = 'balance';
-      const result: unknown = await client.getAccountBalance(sdkAccount);
+      const result: unknown = await viaLibrary(() => client.getAccountBalance(sdkAccount));
       checkSdkSuccess(result, 'unexpectedBankAnswer');
       requireValid(isRecord(result.balance) && balance, 'balanceInvalid');
       requireValid(config.bankingInformation.systemId === systemId, 'invalidSession');
@@ -771,6 +787,12 @@ export function createIngReader(
       const reason = exchangeReason ?? failureReason(error);
       const detail = exchangeReason ? exchangeDetail : failureDetail(error);
       if (detail) report(diagnostics, () => Object.freeze({ kind: 'failure', reason, detail }));
+      if (reason === 'unexpectedError') {
+        const stage = phase === 'setup' ? setupPhase : phase;
+        report(diagnostics, () =>
+          Object.freeze({ kind: 'stage', phase: stage, source: exchangeReason ? 'reader' : failureSource(error, origin) }),
+        );
+      }
       if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };
       if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
         return { kind: 'failed', authRejected: true, reason };
