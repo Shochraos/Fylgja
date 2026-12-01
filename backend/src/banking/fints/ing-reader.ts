@@ -57,7 +57,16 @@ export type DiagnosticEvent =
       readonly header: HeaderSummary;
       readonly transport?: 'unreadable' | 'failed';
     }
+  | AccountSummary
   | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail };
+
+export interface AccountSummary {
+  readonly kind: 'account';
+  readonly type: `${AccountType}` | 'absent';
+  readonly currency: 'EUR' | 'other' | 'absent';
+  readonly bank: 'ok' | 'mismatch' | 'absent';
+  readonly national: 'ok' | 'mismatch';
+}
 
 export type Diagnostics = (event: DiagnosticEvent) => void;
 
@@ -137,11 +146,15 @@ function matchesNational(identity: unknown, account: SelectedAccount): boolean {
   );
 }
 
+function matchesBank(bank: unknown): boolean {
+  return isRecord(bank) && bank.bankId === bankId && bank.country === country;
+}
+
 function matchesIdentity(identity: unknown, account: SelectedAccount): boolean {
   if (!isRecord(identity) || (identity.iban && identity.iban !== account.iban)) return false;
   const { accountNumber, bank, subAccountId } = identity;
   if (accountNumber !== undefined || bank !== undefined || subAccountId !== undefined) {
-    return matchesNational(identity, account) && isRecord(bank) && bank.bankId === bankId && bank.country === country;
+    return matchesNational(identity, account) && matchesBank(bank);
   }
   return identity.iban === account.iban;
 }
@@ -250,14 +263,30 @@ function getReadOrders(config: FinTSConfig, account: BankAccount, today: string,
   return { statementOrder, tanRequired: balance.tanRequired || selected.tanRequired };
 }
 
+const accountTypes: readonly unknown[] = Object.values(AccountType);
+const isAccountType = (value: unknown): value is `${AccountType}` => accountTypes.includes(value);
+const euro = 'EUR';
+
 function matchesCheckingAccount(candidate: unknown, account: SelectedAccount): boolean {
   return (
     isRecord(candidate) &&
     candidate.iban === account.iban &&
     candidate.accountType === AccountType.CheckingAccount &&
-    candidate.currency === 'EUR' &&
+    candidate.currency === euro &&
     matchesIdentity(candidate, account)
   );
+}
+
+export function summarizeAccount(candidate: unknown, account: SelectedAccount): AccountSummary {
+  const fields: Record<string, unknown> = isRecord(candidate) ? candidate : {};
+  const { accountType, currency, bank } = fields;
+  return Object.freeze({
+    kind: 'account',
+    type: isAccountType(accountType) ? accountType : 'absent',
+    currency: currency === undefined ? 'absent' : currency === euro ? euro : 'other',
+    bank: bank === undefined ? 'absent' : matchesBank(bank) ? 'ok' : 'mismatch',
+    national: matchesNational(candidate, account) ? 'ok' : 'mismatch',
+  });
 }
 
 function segmentFields(segment: unknown, reason: FailureReason): Record<string, unknown> {
@@ -483,6 +512,7 @@ export function createIngReader(
           requireValid(matchesIdentity(fields.account, selected) && fields.allAccounts === false, 'unexpectedError');
           const current = config.bankingInformation.upd?.bankAccounts.filter((candidate) => matchesNational(candidate, selected));
           requireValid(current?.length === 1, 'accountNotFound');
+          report(diagnostics, () => summarizeAccount(current[0], selected));
           requireValid(matchesCheckingAccount(current[0], selected), 'accountNotCheckingEur');
           if (statement) {
             const canReadPage = phase === 'statement' && orderId === statementOrder && !statementFinished;
@@ -675,6 +705,7 @@ export function createIngReader(
       requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
       const selected: SelectedAccount = { iban: profile.iban, accountNumber: sdkAccount.accountNumber, subAccountId };
       requireValid(accounts.filter((candidate) => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
+      report(diagnostics, () => summarizeAccount(sdkAccount, selected));
       requireValid(matchesCheckingAccount(sdkAccount, selected), 'accountNotCheckingEur');
       account = selected;
       for (const reply of unverifiedDiscovery) verifySepaRows(reply, config, selected);

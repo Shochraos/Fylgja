@@ -15,6 +15,8 @@ export const fakeWindow = { accountKey: fakeIng.accountKey, from: '2026-01-01', 
 export const lastDayWindow = { ...fakeWindow, from: fakeWindow.to };
 export const fakeNow = () => new Date('2026-02-01T12:34:56.000Z');
 export const privateCanary = 'SYNTHETIC_PRIVATE_WIRE';
+export const foreignCurrency = 'XTS';
+export const otherBankCode = '12345678';
 const endpoint = 'https://fints.ing.de/fints/';
 const bankId = '50010517';
 const national = `0000000042::280:${bankId}`;
@@ -60,7 +62,9 @@ export type IngScenario =
   | 'sepa-conflict'
   | 'sepa-iban-only'
   | 'sepa-iban-absent'
-  | 'savings';
+  | 'savings'
+  | 'foreign-currency'
+  | 'other-bank';
 
 type RequestHeader = Segment & { dialogId: string; msgNr: number };
 type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
@@ -162,7 +166,7 @@ export function fakeIngBank(
           ...parameters(7, sepaRefresh),
           `HIUPA:8:4+${fakeIng.userId}+11+0`,
           `HIUPD:9:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
-          `HIUPD:10:6+${national}+${ibanOnlyInDiscovery ? '' : fakeIng.iban}+${fakeIng.userId}+${scenario === 'savings' ? 10 : 1}+EUR+${privateCanary}++++${statementId}:1+HKSAL:1`,
+          `HIUPD:10:6+${scenario === 'other-bank' ? `0000000042::280:${otherBankCode}` : national}+${ibanOnlyInDiscovery ? '' : fakeIng.iban}+${fakeIng.userId}+${scenario === 'savings' ? 10 : 1}+${scenario === 'foreign-currency' ? foreignCurrency : 'EUR'}+${privateCanary}++++${statementId}:1+HKSAL:1`,
           `HIKIM:11:2+Private+${privateCanary}`,
           ...(sepaRefresh ? [sepaParameters(12)] : []),
           ...(scenario === 'redirect-bpd' ? ['HIKOM:12:4+280:50010517+1+3:https?:?/?/synthetic.invalid'] : []),
