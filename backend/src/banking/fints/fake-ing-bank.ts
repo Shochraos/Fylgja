@@ -296,10 +296,11 @@ export function fakeIngBank(
     const reports = includeRefund
       ? [
           ...report(`00001/${page}`, [opening, start], [purchase], firstDayClosing, true),
+          '',
           ...report('00002/1', firstDayClosing, [refund], [closing, end], true),
         ]
       : report(`00001/${page}`, [opening, start], entries, [closing, end], last);
-    const mt940 = [...reports, ''].join('\r\n');
+    const mt940 = ['', ...reports, ''].join('\r\n');
     const camtEntry = (row: string) => {
       const isRefund = row === refund;
       return (

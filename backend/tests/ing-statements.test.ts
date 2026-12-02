@@ -488,6 +488,8 @@ test('MT940: reads the standard layout of the simulated bank with the same booki
   )(fakeWindow);
   expect(result).toMatchObject({ kind: 'complete', bookings: [shop, shop, credit] });
   expect(payloads.map((payload) => payload.split('\r\n').filter((line) => line.startsWith(':20:')).length)).toEqual([1, 2]);
+  expect(payloads.map((payload) => payload.startsWith('\r\n:20:'))).toEqual([true, true]);
+  expect(payloads.map((payload) => payload.split('\r\n-\r\n\r\n:20:').length - 1)).toEqual([0, 1]);
   for (const payload of payloads) {
     expect(payload).toMatch(/:61:[^\r\n]+\r\n\/OCMT\/[^\r\n]+\r\n:86:/);
     expect(payload).toMatch(/:86:[^\r\n]+\r\n\?21SVWZ\+Fixture shop\r\n\?32/);
@@ -537,6 +539,26 @@ test('strict MT940 accepts several statements in one portion', () => {
   ]);
   expect(statements.map((statement) => statement.transactions.length)).toEqual([1, 2, 0]);
   expect(statements.map((statement) => statement.number)).toEqual(['00001/1', '00002/1', '00003/1']);
+});
+
+const twoEntries = [...strictEntry, ...strictEntry];
+
+test.each([
+  ['a leading empty line', ['', ...strictReport()], '\r\n', [1]],
+  ['several leading empty lines', ['', '', '', ...strictReport()], '\r\n', [1]],
+  ['an empty line between statements', [...strictReport(), '', ...strictReport(twoEntries, [], '00002/1')], '\r\n', [1, 2]],
+  [
+    'empty lines before, between and after statements',
+    ['', ...strictReport([]), '', '', ...strictReport(twoEntries, [], '00002/1'), '', ...strictReport(strictEntry, [], '00003/1'), ''],
+    '\r\n',
+    [0, 2, 1],
+  ],
+  ['an empty line after the last terminator', strictReport(), '\r\n\r\n', [1]],
+  ['empty lines after the last terminator without a final line break', [...strictReport(twoEntries), '', ''], '', [2]],
+] as const)('strict MT940 accepts %s', (_name, lines, end, counts) => {
+  const input = lines.join('\r\n') + end;
+  expect(new Mt940Parser(input, true).parse().map((statement) => statement.transactions.length)).toEqual([...counts]);
+  expect(new Mt940Parser(input).parse().map((statement) => statement.transactions.length)).toEqual([...counts]);
 });
 
 test.each([true, false])('MT940 with strict=%p accepts the optional statement fields without changing the entries', (strict) => {
@@ -595,7 +617,6 @@ test.each([
   ['a statement page with six digits', strictReport(strictEntry, [], '00001/123456'), '\r\n'],
   ['a statement number with an empty page', strictReport(strictEntry, [], '00001/'), '\r\n'],
   ['a statement number with text', strictReport(strictEntry, [], '00001A'), ''],
-  ['a blank line after the last terminator', strictReport(), '\r\n\r\n'],
   ['text after the last terminator', [...strictReport(), 'stray'], ''],
   ['a terminator followed by text', [...strictReport().slice(0, -1), '-stray'], ''],
 ] as const)('strict MT940 rejects %s', (_name, lines, end) => {
@@ -681,6 +702,43 @@ test.each([
     'mt940 statement=1 line=7 of=11 expected=closing kind=text previous=text endings=crlf',
   ],
   ['an empty portion', '', 'mt940 statement=1 line=1 of=0 expected=end kind=none previous=none endings=none'],
+  [
+    'an empty line before the closing balance',
+    crlf(strictReport([...strictEntry, ''])),
+    'mt940 statement=1 line=8 of=10 expected=closing kind=blank previous=text endings=crlf',
+  ],
+  [
+    'an empty line after the reference',
+    crlf(['', strictReport()[0] ?? '', '', ...strictReport().slice(1)]),
+    'mt940 statement=1 line=3 of=11 expected=account kind=blank previous=:20: endings=crlf',
+  ],
+  [
+    'an empty line before the terminator',
+    crlf([...strictReport().slice(0, -1), '', '-']),
+    'mt940 statement=1 line=9 of=10 expected=terminator kind=blank previous=:62F: endings=crlf',
+  ],
+  [
+    'an empty line between entries of a statement after an empty separator',
+    crlf(['', ...strictReport(), '', ...strictReport([...strictEntry, '', ...strictEntry], [], '00002/1')]),
+    'mt940 statement=2 line=19 of=24 expected=closing kind=blank previous=text endings=crlf',
+  ],
+  [
+    'a whitespace-only line before the reference',
+    crlf([' ', ...strictReport()]),
+    'mt940 statement=1 line=1 of=10 expected=reference kind=text previous=none endings=crlf',
+  ],
+  [
+    'a whitespace-only line between statements',
+    crlf([...strictReport(), '\t', ...strictReport()]),
+    'mt940 statement=2 line=10 of=19 expected=reference kind=text previous=dash endings=crlf',
+  ],
+  [
+    'text after an empty line after the terminator',
+    crlf([...strictReport(), '', `stray ${privateCanary}`]),
+    'mt940 statement=2 line=11 of=11 expected=reference kind=text previous=blank endings=crlf',
+  ],
+  ['a portion of one empty line', '\r\n', 'mt940 statement=1 line=2 of=1 expected=end kind=none previous=blank endings=crlf'],
+  ['a portion of only empty lines', '\r\n\r\n\r\n', 'mt940 statement=1 line=4 of=3 expected=end kind=none previous=blank endings=crlf'],
   [
     'a stray field in the second statement',
     crlf([...strictReport(), ...strictReport([...strictEntry, `:67:${privateCanary}`])]),
