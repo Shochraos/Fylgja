@@ -1,12 +1,15 @@
 import { dlopen, read } from 'bun:ffi';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { failureReason, isCalendarDate as isDate, isRecord, isUnknownArray, requireValid, ValidationError } from './fints/checks';
+import { failureReason, isRecord, isUnknownArray, requireValid, ValidationError } from './fints/checks';
 import type { FailureReason } from './fints/types';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-values';
+
+export { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest };
 
 const maxStateBytes = 16 * 1024 * 1024;
 const interruptedRunName = 'interrupted-run.json';
@@ -85,37 +88,8 @@ type StoreFailure = { readonly kind: 'busy' } | { readonly kind: 'failed'; reado
 type AccountFailure = StoreFailure | { readonly kind: 'recoveryRequired'; readonly reason: FailureReason };
 export type RecoveryResult = { readonly kind: 'recovered' } | { readonly kind: 'notNeeded' } | StoreFailure;
 
-export function stateDigest(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
-}
-
 function recordWithKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return isRecord(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-}
-
-export { isDate };
-
-export function isObservationTime(value: unknown): value is string {
-  if (isDate(value)) return true;
-  return (
-    typeof value === 'string' &&
-    isDate(value.slice(0, 10)) &&
-    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) &&
-    !/\s/.test(value) &&
-    Number.isFinite(Date.parse(value))
-  );
-}
-
-export function isCurrency(value: unknown): value is string {
-  return typeof value === 'string' && value.length === 3 && /^[A-Z]{3}$/.test(value);
-}
-
-export function isAccountKey(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 512 && value.trim().length > 0 && !/[\x00-\x1f\x7f]/.test(value);
-}
-
-export function isSession(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[^\x21-\x7e]/.test(value);
 }
 
 function isDigest(value: unknown): value is string {

@@ -21,7 +21,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/banking/fints/ing-transport.ts", "src/banking/state-store.ts"],
+      "includes": ["src/banking/fints/ing-transport.ts", "src/banking/state-store.ts", "src/banking/state-values.ts"],
       "linter": {
         "rules": {
           "suspicious": {

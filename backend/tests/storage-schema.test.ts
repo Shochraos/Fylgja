@@ -89,7 +89,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
       await withClient(url, async (sql) => {
         const ids = await seedRun(sql);
         await insertBooking(sql, ids, 'b1', 'booked');
-        await expect(insertBooking(sql, ids, 'b2', 'pending', 1)).rejects.toThrow(/check constraint/);
+        await expect(insertBooking(sql, ids, 'b2', 'pending', 1)).rejects.toThrow(/bookings_entry_status_check/);
       });
     });
   });
@@ -100,7 +100,20 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         const ids = await seedRun(sql);
         await insertBooking(sql, ids, 'b1', 'booked', 0);
         await insertBooking(sql, ids, 'b2', 'booked', 1);
-        await expect(insertBooking(sql, ids, 'b3', 'booked', 1)).rejects.toThrow(/unique constraint/);
+        await expect(insertBooking(sql, ids, 'b3', 'booked', 1)).rejects.toThrow(/bookings_account_match_occurrence_unique/);
+      });
+    });
+  });
+
+  test('balance_snapshots.kind rejects pending', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        const ids = await seedRun(sql);
+        const insertSnapshot = (kind: string) => sql`
+          insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
+          values (${ids.accountId}, ${kind}, 1, 'EUR', now(), ${ids.runId})`;
+        await insertSnapshot('booked');
+        await expect(insertSnapshot('pending')).rejects.toThrow(/balance_snapshots_kind_check/);
       });
     });
   });
