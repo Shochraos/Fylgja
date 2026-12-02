@@ -81,7 +81,7 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
   );
   const code = result.kind === 'complete' ? reportComplete(io, command, result) : report(io, result, unfinishedRead);
   const unexpected = 'reason' in result && result.reason === 'unexpectedError';
-  const traced = unexpected ? events : events.filter((event) => event.kind !== 'stage');
+  const traced = unexpected ? events : events.filter((event) => event.kind !== 'stage' && event.kind !== 'mt940Frame');
   if (command.diagnose) for (const line of describeTrace(traced)) io.out(line);
   return code;
 }
@@ -148,6 +148,8 @@ function referenceFlag(reference: HeaderSummary['reference']): string {
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
   if (event.kind === 'stage') return `failed stage: ${event.phase} ${event.source}`;
+  if (event.kind === 'mt940Frame')
+    return `mt940 statement=${event.statement} line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
   if (event.kind === 'account')
     return `account type=${event.type} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
   const { index, sent, reply, header } = event;

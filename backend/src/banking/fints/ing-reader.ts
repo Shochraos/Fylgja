@@ -15,7 +15,7 @@ import {
   requireValid,
   ValidationError,
 } from './checks';
-import { type FailureOrigin, type FailurePhase, failureSource, type StageSource } from './failure-stage';
+import { type FailureOrigin, type FailurePhase, type FrameSummary, failureSource, frameSummary, type StageSource } from './failure-stage';
 import type { StatementOrder } from './ing-statements';
 import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
 import { ingFinTsUrl, isUnreadableIngBody } from './ing-transport';
@@ -29,7 +29,7 @@ export interface IngProfile {
   readonly pin: string;
 }
 
-export type { FailurePhase, MismatchDetail, StageSource };
+export type { FailurePhase, FrameSummary, MismatchDetail, StageSource };
 
 export interface SegmentSummary {
   readonly id: string;
@@ -60,7 +60,8 @@ export type DiagnosticEvent =
     }
   | AccountSummary
   | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail }
-  | { readonly kind: 'stage'; readonly phase: FailurePhase; readonly source: StageSource };
+  | { readonly kind: 'stage'; readonly phase: FailurePhase; readonly source: StageSource }
+  | FrameSummary;
 
 export interface AccountSummary {
   readonly kind: 'account';
@@ -819,13 +820,13 @@ export function createIngReader(
       if (detail) report(diagnostics, () => Object.freeze({ kind: 'failure', reason, detail }));
       if (reason === 'unexpectedError') {
         const stage = phase === 'setup' ? setupPhase : phase;
-        report(diagnostics, () =>
-          Object.freeze({
-            kind: 'stage',
-            phase: stage,
-            source: exchangeReason ? exchangeOrigin : failureSource(error, thrownByLibrary(error) ? 'library' : 'reader'),
-          }),
-        );
+        const traced: { source?: StageSource } = {};
+        report(diagnostics, () => {
+          const source = exchangeReason ? exchangeOrigin : failureSource(error, thrownByLibrary(error) ? 'library' : 'reader');
+          traced.source = source;
+          return Object.freeze({ kind: 'stage', phase: stage, source });
+        });
+        if (traced.source === 'mt940Frame') report(diagnostics, () => frameSummary(error));
       }
       if (reason === 'approvalRequired') return { kind: 'actionRequired', reason };
       if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {

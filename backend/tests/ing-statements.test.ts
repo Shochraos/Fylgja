@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { FinTSTransport, Segment } from 'lib-fints';
 import { FinTSClient, FinTSConfig, Message, Mt940Parser } from 'lib-fints';
+import { frameSummary } from '../src/banking/fints/failure-stage';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import type { FailureReason, ReadResult, ReadWindow } from '../src/banking/fints/types';
+import { describeDiagnostic } from '../src/live-check/command';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const incomplete = (reason: FailureReason) => ({ kind: 'incomplete', reason }) as const;
@@ -598,6 +600,108 @@ test.each([
   ['a terminator followed by text', [...strictReport().slice(0, -1), '-stray'], ''],
 ] as const)('strict MT940 rejects %s', (_name, lines, end) => {
   expect(() => strictParse(lines, end)).toThrow(SyntaxError);
+});
+
+const frameFailure = (input: string) => {
+  try {
+    new Mt940Parser(input, true).parse();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('Fixture MT940 portion passed the strict parser');
+};
+const frameLine = (input: string) =>
+  describeDiagnostic(frameSummary(new Error('MT940 statement parsing failed', { cause: frameFailure(input) })));
+const crlf = (lines: readonly string[], end = '\r\n') => lines.join('\r\n') + end;
+
+test.each([
+  [
+    'a blank line between entries',
+    crlf(strictReport([...strictEntry, '', ...strictEntry])),
+    'mt940 statement=1 line=8 of=13 expected=closing kind=blank previous=text endings=crlf',
+  ],
+  [
+    'a :NS: line after :86:',
+    crlf(strictReport([strictEntry[0] ?? '', strictEntry[1] ?? '', `:NS:01${privateCanary}`])),
+    'mt940 statement=1 line=7 of=9 expected=closing kind=colonText previous=:86: endings=crlf',
+  ],
+  [
+    'a portion with LF-only endings',
+    `${strictReport().join('\n')}\n`,
+    'mt940 statement=1 line=1 of=1 expected=reference kind=:20: previous=none endings=lf',
+  ],
+  [
+    'a portion with CR-only endings',
+    `${strictReport().join('\r')}\r`,
+    'mt940 statement=1 line=1 of=1 expected=reference kind=:20: previous=none endings=cr',
+  ],
+  [
+    'a line feed inside a description',
+    crlf(strictReport()).replace('\r\n?21', '\n?21'),
+    'mt940 statement=1 line=6 of=8 expected=closing kind=:86: previous=:61: endings=mixed',
+  ],
+  [
+    'a missing terminator before the next statement',
+    crlf([...strictReport().slice(0, -1), ...strictReport([], [], '00002')]),
+    'mt940 statement=1 line=9 of=14 expected=terminator kind=:20: previous=:62F: endings=crlf',
+  ],
+  [
+    'a terminator followed by text',
+    crlf([...strictReport().slice(0, -1), `-${privateCanary}`]),
+    'mt940 statement=1 line=9 of=9 expected=terminator kind=dashText previous=:62F: endings=crlf',
+  ],
+  [
+    'a text line after the terminator',
+    crlf([...strictReport(), `stray ${privateCanary}`]),
+    'mt940 statement=2 line=10 of=10 expected=reference kind=text previous=dash endings=crlf',
+  ],
+  [
+    'a statement number with text',
+    crlf(strictReport(strictEntry, [], `00001${privateCanary}`)),
+    'mt940 statement=1 line=3 of=9 expected=sequence kind=:28C: previous=:25: endings=crlf',
+  ],
+  [
+    'input ending before the opening balance',
+    crlf(strictReport().slice(0, 3)),
+    'mt940 statement=1 line=4 of=3 expected=end kind=none previous=:28C: endings=crlf',
+  ],
+  [
+    'input without any line break',
+    `:20:${privateCanary}`,
+    'mt940 statement=1 line=2 of=1 expected=end kind=none previous=:20: endings=none',
+  ],
+  [
+    'a wrapped description line that starts with a colon',
+    crlf(strictReport([...strictEntry, `:Rechnung ${privateCanary}`])),
+    'mt940 statement=1 line=8 of=10 expected=closing kind=colonText previous=text endings=crlf',
+  ],
+  [
+    'a second text line after a supplementary entry line',
+    crlf(strictReport([strictEntry[0] ?? '', '/OCMT/EUR12,34/', `stray ${privateCanary}`, ...strictEntry.slice(1)])),
+    'mt940 statement=1 line=7 of=11 expected=closing kind=text previous=text endings=crlf',
+  ],
+  ['an empty portion', '', 'mt940 statement=1 line=1 of=0 expected=end kind=none previous=none endings=none'],
+  [
+    'a stray field in the second statement',
+    crlf([...strictReport(), ...strictReport([...strictEntry, `:67:${privateCanary}`])]),
+    'mt940 statement=2 line=17 of=19 expected=closing kind=:67: previous=text endings=crlf',
+  ],
+] as const)('strict MT940 reports where the frame check failed after %s', (_name, input, line) => {
+  const failure = frameFailure(input);
+  expect(failure).toBeInstanceOf(SyntaxError);
+  expect(['Invalid MT940 statement frame', 'Unexpected MT940 statement field']).toContain(failure instanceof Error ? failure.message : '');
+  expect(frameLine(input)).toBe(line);
+  const frame = failure instanceof Error && 'frame' in failure ? failure.frame : undefined;
+  expect(Object.isFrozen(frame)).toBe(true);
+  expect(Object.keys(frame ?? {}).sort()).toEqual(['endings', 'expected', 'kind', 'lines', 'line', 'previous', 'statement'].sort());
+  expect(JSON.stringify(frame)).not.toContain(privateCanary);
+  expect(line).not.toContain(privateCanary);
+});
+
+test.each(strictRejections)('strict MT940 names a frame position or none after %s', (_name, lines) => {
+  const failure = frameFailure(crlf(lines));
+  const framed = failure instanceof Error && 'frame' in failure;
+  expect(framed).toBe(failure instanceof Error && failure.message !== 'Incomplete MT940 entry');
 });
 
 test.each([

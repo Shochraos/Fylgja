@@ -87,6 +87,16 @@
             ${coreutils}/cp -rL --no-preserve=mode,ownership -- "$out" ./result
             ${coreutils}/chmod -R u+rwX -- ./result
           '';
+          pinnedBiome = (builtins.fromJSON (builtins.readFile ./backend/package.json)).devDependencies."@biomejs/biome";
+          biome = pkgs.writeShellScriptBin "finance-tracker-biome" (
+            if pkgs.biome.version == pinnedBiome then
+              ''exec ${pkgs.biome}/bin/biome "$@"''
+            else
+              ''
+                printf 'biome: the dev shell provides %s, but backend/package.json pins %s\n' '${pkgs.biome.version}' '${pinnedBiome}' >&2
+                exit 1
+              ''
+          );
         in
         {
           default = pkgs.mkShellNoCC {
@@ -97,6 +107,7 @@
               pkgs.python3
               pkgs.uv
             ];
+            BIOME_BINARY = "${biome}/bin/finance-tracker-biome";
             shellHook = ''
               unset FINANCE_TRACKER_CHECKOUT_ID
               if FINANCE_TRACKER_CHECKOUT_ID=$(

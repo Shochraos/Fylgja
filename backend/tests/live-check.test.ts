@@ -386,7 +386,7 @@ describe('--diagnose', () => {
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
 
-  test('names the failing stage last after an unexpected error', async () => {
+  test('names the failing stage and the MT940 frame position at the end after an unexpected error', async () => {
     const plain = await run('malformed');
     expect(plain.out).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
     await rm(join(dir, 'state'), { recursive: true, force: true });
@@ -394,9 +394,51 @@ describe('--diagnose', () => {
     expect(result.code).toBe(1);
     expect(result.counts.wire).toBe(plain.counts.wire);
     expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
-    expect(result.out.at(-1)).toBe('failed stage: statement mt940Frame');
+    expect(result.out.slice(-2)).toEqual([
+      'failed stage: statement mt940Frame',
+      'mt940 statement=1 line=4 of=11 expected=opening kind=:67: previous=:28C: endings=crlf',
+    ]);
     expect(result.out.filter((line) => line.startsWith('failed stage:'))).toHaveLength(1);
+    expect(result.out.filter((line) => line.startsWith('mt940 '))).toHaveLength(1);
     expect(result.out.some((line) => line.startsWith('failed check:'))).toBe(false);
+  });
+
+  const editMt940 =
+    (change: (reply: string) => string) =>
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      const reply = await exchange(url, wire);
+      if (!reply.includes("'HIKAZ:") || wire.includes('PAGE?+2')) return reply;
+      const changed = change(reply);
+      if (changed === reply) throw new Error('Fixture statement edit did not change data');
+      const shift = changed.length - reply.length;
+      const resized = changed.replace(
+        /'HIKAZ:([^+]+)\+@(\d+)@/,
+        (_match, head: string, size: string) => `'HIKAZ:${head}+@${Number(size) + shift}@`,
+      );
+      return resized.replace(/^(HNHBK:1:3\+)\d{12}/, (_match, head: string) => `${head}${String(resized.length).padStart(12, '0')}`);
+    };
+
+  test.each([
+    [
+      'a private value in the statement number',
+      (reply: string) => reply.replace(':28C:00001/1\r\n', `:28C:00001/1 ${fakeIng.pin} ${fakeIng.iban}\r\n`),
+      'mt940 statement=1 line=3 of=11 expected=sequence kind=:28C: previous=:25: endings=crlf',
+    ],
+    [
+      'a private stray field',
+      (reply: string) => reply.replace(':62M:', `:67:${fakeIng.userId} -1234,56\r\n:62M:`),
+      'mt940 statement=1 line=10 of=12 expected=closing kind=:67: previous=text endings=crlf',
+    ],
+    [
+      'a private text line after the terminator',
+      (reply: string) => reply.replace(/\r\n-\r\n/, `\r\n-\r\n${fakeIng.pin}\r\n`),
+      'mt940 statement=2 line=12 of=12 expected=reference kind=text previous=dash endings=crlf',
+    ],
+  ] as const)('prints the frame position after %s without its text', async (_name, change, line) => {
+    const result = await diagnosed('initial', editMt940(change));
+    expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    expect(result.out.slice(-2)).toEqual(['failed stage: statement mt940Frame', line]);
   });
 
   test('keeps the MT940 text out of the stage line', async () => {
@@ -432,6 +474,7 @@ describe('--diagnose', () => {
       expect(result.out.slice(0, 2)).toEqual(['failed (stateWriteFailed)', unfinishedRead]);
       expect(result.out.filter((line) => line.startsWith('#'))).toHaveLength(result.counts.wire);
       expect(result.out.some((line) => line.startsWith('failed stage:'))).toBe(false);
+      expect(result.out.some((line) => line.startsWith('mt940 '))).toBe(false);
     } finally {
       await chmod(state, 0o700);
     }
@@ -443,6 +486,35 @@ describe('--diagnose', () => {
       const result = await diagnosed(scenario);
       expect(result.out.some((line) => line.startsWith('failed stage:'))).toBe(false);
     }
+  });
+
+  test('formats a frame position as labels', () => {
+    const line = describeDiagnostic({
+      kind: 'mt940Frame',
+      statement: 2,
+      line: 7,
+      lines: 40,
+      expected: 'closing',
+      found: 'blank',
+      previous: ':86:',
+      endings: 'crlf',
+    });
+    expect(line).toBe('mt940 statement=2 line=7 of=40 expected=closing kind=blank previous=:86: endings=crlf');
+    expectPrivateOutput(line, '');
+  });
+
+  test('formats an unreadable frame position as unknown', () => {
+    const line = describeDiagnostic({
+      kind: 'mt940Frame',
+      statement: 'unknown',
+      line: 'unknown',
+      lines: 'unknown',
+      expected: 'unknown',
+      found: 'unknown',
+      previous: 'unknown',
+      endings: 'unknown',
+    });
+    expect(line).toBe('mt940 statement=unknown line=unknown of=unknown expected=unknown kind=unknown previous=unknown endings=unknown');
   });
 
   test('formats a failing stage as labels', () => {
