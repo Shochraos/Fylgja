@@ -104,6 +104,7 @@
               nixWrapper
               pkgs.nodejs
               pkgs.bun
+              pkgs.postgresql_18
               pkgs.python3
               pkgs.uv
             ];

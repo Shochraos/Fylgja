@@ -20,6 +20,31 @@ test('backend.yml still runs the synthetic verifier in the backend job', () => {
   expect(runsSyntheticVerifier(readFileSync(join(workflows, 'backend.yml'), 'utf8'))).toBe(true);
 });
 
+describe('backend.yml PostgreSQL service', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(workflows, 'backend.yml'), 'utf8')) as {
+    jobs: {
+      backend: { services?: Record<string, { image?: string; ports?: string[]; options?: string }>; steps: Record<string, unknown>[] };
+    };
+  };
+  const backend = workflow.jobs.backend;
+  const testStep = backend.steps.find((step) => step.run === 'bun test --no-env-file') as { env?: Record<string, string> } | undefined;
+
+  test('runs a postgres:18-alpine service pinned by digest', () => {
+    expect(backend.services?.postgres?.image).toMatch(/^postgres:18-alpine@sha256:[0-9a-f]{64}$/);
+  });
+
+  test('publishes the service port and waits for it to be ready', () => {
+    expect(backend.services?.postgres?.ports).toEqual(['5432:5432']);
+    expect(backend.services?.postgres?.options).toContain('pg_isready');
+  });
+
+  test('gives the test step the service as its test database', () => {
+    const url = new URL(testStep?.env?.FINANCE_TRACKER_TEST_DATABASE_URL ?? 'invalid:');
+    expect(url.protocol).toBe('postgres:');
+    expect(`${url.hostname}:${url.port}`).toBe('127.0.0.1:5432');
+  });
+});
+
 const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
 const job = (step: string) => `jobs:\n  backend:\n    steps:\n      ${step}`;
 
