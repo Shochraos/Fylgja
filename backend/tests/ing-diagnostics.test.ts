@@ -1009,19 +1009,19 @@ test.each([
     'a stray field',
     'mt940Frame',
     (payload: string) => payload.replace(':62M:', `:67:${privateCanary}\r\n:62M:`),
-    [frameEvent(1, 10, 12, 'closing', ':67:', 'text')],
+    [frameEvent(1, 11, 13, 'closing', ':67:', 'text')],
   ],
   [
     'a statement number with text',
     'mt940Frame',
     (payload: string) => payload.replace(':28C:00001/1', `:28C:00001/1${privateCanary}`),
-    [frameEvent(1, 3, 11, 'sequence', ':28C:', ':25:')],
+    [frameEvent(1, 4, 12, 'sequence', ':28C:', ':25:')],
   ],
   [
     'line feeds only',
     'mt940Frame',
     (payload: string) => withCanary(payload.replaceAll('\r\n', '\n')),
-    [frameEvent(1, 1, 1, 'reference', ':20:', 'none', 'lf')],
+    [frameEvent(1, 1, 1, 'reference', 'text', 'none', 'lf')],
   ],
   [
     'an entry the tokenizer cannot fully read',
@@ -1051,7 +1051,7 @@ test.each([
   const { result, events } = await trace('malformed', format);
   expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
   expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source }]);
-  const frames = format === 'mt940' ? [frameEvent(1, 4, 11, 'opening', ':67:', ':28C:')] : [];
+  const frames = format === 'mt940' ? [frameEvent(1, 5, 12, 'opening', ':67:', ':28C:')] : [];
   expect(frameEvents(events)).toEqual(frames);
   expect(events.slice(-1 - frames.length).map((event) => event.kind)).toEqual(['stage', ...frames.map(() => 'mt940Frame' as const)]);
 });

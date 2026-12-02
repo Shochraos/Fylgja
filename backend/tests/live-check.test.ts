@@ -386,6 +386,13 @@ describe('--diagnose', () => {
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
 
+  test.each(['initial', 'repeat'] as const)('%s: completes a portion with empty lines outside its statements', async (scenario) => {
+    const result = await diagnosed(scenario);
+    expect(result.out.filter((line) => line.startsWith('failed stage:') || line.startsWith('mt940 '))).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.out[0]).toStartWith('complete: ');
+  });
+
   test('names the failing stage and the MT940 frame position at the end after an unexpected error', async () => {
     const plain = await run('malformed');
     expect(plain.out).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
@@ -396,7 +403,7 @@ describe('--diagnose', () => {
     expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
     expect(result.out.slice(-2)).toEqual([
       'failed stage: statement mt940Frame',
-      'mt940 statement=1 line=4 of=11 expected=opening kind=:67: previous=:28C: endings=crlf',
+      'mt940 statement=1 line=5 of=12 expected=opening kind=:67: previous=:28C: endings=crlf',
     ]);
     expect(result.out.filter((line) => line.startsWith('failed stage:'))).toHaveLength(1);
     expect(result.out.filter((line) => line.startsWith('mt940 '))).toHaveLength(1);
@@ -423,17 +430,17 @@ describe('--diagnose', () => {
     [
       'a private value in the statement number',
       (reply: string) => reply.replace(':28C:00001/1\r\n', `:28C:00001/1 ${fakeIng.pin} ${fakeIng.iban}\r\n`),
-      'mt940 statement=1 line=3 of=11 expected=sequence kind=:28C: previous=:25: endings=crlf',
+      'mt940 statement=1 line=4 of=12 expected=sequence kind=:28C: previous=:25: endings=crlf',
     ],
     [
       'a private stray field',
       (reply: string) => reply.replace(':62M:', `:67:${fakeIng.userId} -1234,56\r\n:62M:`),
-      'mt940 statement=1 line=10 of=12 expected=closing kind=:67: previous=text endings=crlf',
+      'mt940 statement=1 line=11 of=13 expected=closing kind=:67: previous=text endings=crlf',
     ],
     [
       'a private text line after the terminator',
       (reply: string) => reply.replace(/\r\n-\r\n/, `\r\n-\r\n${fakeIng.pin}\r\n`),
-      'mt940 statement=2 line=12 of=12 expected=reference kind=text previous=dash endings=crlf',
+      'mt940 statement=2 line=13 of=13 expected=reference kind=text previous=dash endings=crlf',
     ],
   ] as const)('prints the frame position after %s without its text', async (_name, change, line) => {
     const result = await diagnosed('initial', editMt940(change));
