@@ -292,6 +292,17 @@ describe('README.md', () => {
     expect(readme).toContain('Delete or move an older `finance-backup.dump` first');
   });
 
+  test('documents pending entries, their failures and their diagnostic stage labels', () => {
+    expect(readme).toContain('`my-giro: complete: 12 bookings from 2026-01-01 to 2026-01-31, 3 new, 2 pending.`');
+    expect(readme).toContain('Each complete read replaces the saved pending entries of that account, also when ING sends none.');
+    expect(readme).toContain('never count toward the bookings or the booked balance');
+    expect(readme).toContain('`import` leaves saved pending entries untouched');
+    expect(readme).toContain('nothing was saved and the checkpoint did not move');
+    for (const label of ['mt942Frame', 'mt942Statement', 'mt942Field', 'mt942Other', 'camtPending'])
+      expect(readme).toContain(`\`${label}\``);
+    expect(readme).toContain('amounts or text of pending entries');
+  });
+
   test('tells users to restore a backup recent enough for the next read', () => {
     expect(readme).toContain(
       'restore the database from your latest backup, as described in [Backups](#backups). The next read must start on or before the restored checkpoint, so use a backup from the last 90 days.',

@@ -137,7 +137,9 @@ function reportAccounts(io: LiveCheckIo, command: ReadCommand, outcomes: readonl
     else if (result.kind !== 'complete') report(io, result, unfinishedRead, prefix);
     else {
       completed += 1;
-      io.out(`${prefix}complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
+      io.out(
+        `${prefix}complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new, ${result.pending.length} pending.`,
+      );
     }
   }
   if (completed > 0) io.out(savedLine);

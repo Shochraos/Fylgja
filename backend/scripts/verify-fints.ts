@@ -24,6 +24,7 @@ export const checkOrder = [
   'malformed',
   'rejected',
   'several',
+  'pending',
 ] as const;
 export type CheckSlot = (typeof checkOrder)[number];
 type Checks = Map<CheckSlot, [string, boolean]>;
@@ -40,6 +41,7 @@ const checkNames: Readonly<Record<CheckSlot, string>> = {
   malformed: 'malformed',
   rejected: 'rejected login',
   several: 'Several accounts read with one login',
+  pending: 'Pending entries stored and replaced',
 };
 interface StoredRow {
   readonly id: string;
@@ -253,6 +255,40 @@ async function severalRead(store: PostgresAccountStore, sql: SQL): Promise<[stri
   return [checkNames.several, completed && once('HKSYN') && once('HKSPA') && (await severalStored(sql))];
 }
 
+async function pendingState(sql: SQL): Promise<string> {
+  const rows = await sql`select id::text, account_id::text, sync_run_id::text, position, booking_date::text, value_date::text,
+    amount_minor::text, currency, description, bank_reference from pending_bookings order by id`;
+  return `${await storedState(sql)}${JSON.stringify(rows)}`;
+}
+
+async function pendingCount(sql: SQL): Promise<number> {
+  const [row]: { count: number }[] = await sql`select count(*)::int as count from pending_bookings`;
+  return row?.count ?? -1;
+}
+
+async function pendingRead(store: PostgresAccountStore, sql: SQL): Promise<[string, boolean]> {
+  const first = await syncAccount(store, fakeWindow, fixtureReader('initial'));
+  if (first.kind !== 'complete') return [`${checkNames.pending}: ${describeOutcome(first)}`, false];
+  const stored = await pendingCount(sql);
+  const before = await pendingState(sql);
+  const floor = await syncAccount(store, fakeWindow, fixtureReader('pending-floor'));
+  const unchanged = (await pendingState(sql)) === before;
+  const cleared = await syncAccount(store, fakeWindow, fixtureReader('no-pending'));
+  if (cleared.kind !== 'complete') return [`${checkNames.pending}: no-pending: ${describeOutcome(cleared)}`, false];
+  const remaining = await pendingCount(sql);
+  const held =
+    first.pending.length === 1 &&
+    first.bookings.length === 2 &&
+    stored === 1 &&
+    floor.kind === 'incomplete' &&
+    floor.reason === 'pendingIncomplete' &&
+    unchanged &&
+    cleared.pending.length === 0 &&
+    remaining === 0;
+  const floorLine = `pending-floor: ${describeOutcome(floor)}, bookings, checkpoint and pending entries unchanged`;
+  return [`${checkNames.pending}: ${stored} stored; ${floorLine}; no-pending: ${remaining} stored`, held];
+}
+
 export function reportLines(checks: ReadonlyMap<CheckSlot, readonly [string, boolean]>, repeat?: Complete): string[] {
   const lines = ['Synthetic FinTS verification (no bank connection)'];
   if (repeat) {
@@ -286,6 +322,7 @@ async function verify(serverUrl: string): Promise<boolean> {
     withStore(url, key, severalRead, (db) => new PostgresAccountStore(db, key, severalAccounts.map(storeAccount), ingBankCode)),
   );
   checks.set('several', several);
+  checks.set('pending', await withScratchDatabase(serverUrl, (url) => withStore(url, key, pendingRead)));
   for (const line of reportLines(checks, repeat)) console.log(line);
   return checkOrder.every((slot) => checks.get(slot)?.[1] === true);
 }
