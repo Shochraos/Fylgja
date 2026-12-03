@@ -44,8 +44,13 @@ const unfinishedRead = 'The read did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
-const sessionKeyHint =
-  'The saved state could not be read. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
+type HintedReason = 'accountKeyMismatch' | 'sessionUnreadable' | 'sessionFormatUnknown';
+const reasonHints: Readonly<Record<HintedReason, string>> = {
+  accountKeyMismatch: 'The saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN.',
+  sessionUnreadable:
+    'The saved FinTS session could not be decrypted. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.',
+  sessionFormatUnknown: 'The saved FinTS session was written by a newer version of this app. Update the app; nothing was changed.',
+};
 const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
   importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
@@ -59,11 +64,15 @@ function refuse(io: LiveCheckIo, message: string): number {
   return 2;
 }
 
+function isHintedReason(reason: string | undefined): reason is HintedReason {
+  return reason !== undefined && Object.hasOwn(reasonHints, reason);
+}
+
 function report(io: LiveCheckIo, result: Reported, unfinishedHint: string): number {
   io.out(result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`);
   const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
   if (hint !== undefined) io.out(hint);
-  if (result.reason === 'stateUnreadable' && (unfinishedHint === unfinishedRead || unfinishedHint === notImported)) io.out(sessionKeyHint);
+  if (isHintedReason(result.reason)) io.out(reasonHints[result.reason]);
   return 1;
 }
 

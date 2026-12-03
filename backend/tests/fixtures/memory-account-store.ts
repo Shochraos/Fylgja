@@ -74,7 +74,7 @@ function failed(reason: FailureReason): StoreFailure {
 
 function loadState(data: Staged['data'], sessionKey: string, discardUnreadableSession = false): AccountState {
   const readable = data.session === null || data.sessionKey === sessionKey;
-  if (!readable && !discardUnreadableSession) throw new ValidationError('stateUnreadable');
+  if (!readable && !discardUnreadableSession) throw new ValidationError('sessionUnreadable');
   const session = readable ? data.session : null;
   if (data.checkpoint === null) return { authHalted: data.authHalted, session, committed: null };
   const latest = data.balances.at(-1);
@@ -228,8 +228,8 @@ export class MemoryAccountStore implements AccountStore {
       let state: AccountState;
       try {
         state = loadState(this.data, this.#sessionKey, discardUnreadableSession);
-      } catch {
-        return failed('stateUnreadable');
+      } catch (error) {
+        return failed(storeFailureReason(error, 'stateUnreadable'));
       }
       const run: MemoryRun | undefined = window === null ? undefined : { window: { ...window }, result: null };
       if (run) this.data.runs.push(run);

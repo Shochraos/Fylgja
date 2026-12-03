@@ -365,7 +365,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
-  test('a different session key gives stateUnreadable without starting a run', async () => {
+  test('a different session key gives sessionUnreadable without starting a run', async () => {
     await withTestDatabase(async (url) => {
       await withStore(url, await newKey(), (store) => commitInitial(store));
       await withStore(url, await newKey(), async (store) => {
@@ -373,9 +373,36 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         const result = await store.withAccount(accountKey, window, async () => {
           called = true;
         });
-        expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
         expect(called).toBe(false);
       });
+      await withClient(url, async (sql) => expect((await counts(sql))?.runs).toBe(1));
+    });
+  });
+
+  test('a session of an unknown format version gives sessionFormatUnknown, and resetAuth keeps it byte-identical', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, (store) => commitInitial(store));
+      const ciphertext = (sql: SQL) =>
+        sql`select session_ciphertext from sync_state`.then((rows: { session_ciphertext: Uint8Array }[]) =>
+          Buffer.from(rows[0]?.session_ciphertext ?? new Uint8Array()),
+        );
+      await withClient(url, (sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+      const before = await withClient(url, ciphertext);
+      expect(before[0]).toBe(2);
+      for (const sessionKey of [key, await newKey()]) {
+        await withStore(url, sessionKey, async (store) => {
+          let called = false;
+          const result = await store.withAccount(accountKey, window, async () => {
+            called = true;
+          });
+          expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'sessionFormatUnknown' });
+          expect(called).toBe(false);
+          expect(await store.resetAuth(accountKey)).toEqual({ kind: 'failed', reason: 'sessionFormatUnknown' });
+        });
+      }
+      expect((await withClient(url, ciphertext)).equals(before)).toBe(true);
       await withClient(url, async (sql) => expect((await counts(sql))?.runs).toBe(1));
     });
   });
@@ -690,7 +717,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     }
   });
 
-  test('a session ciphertext moved to another account gives stateUnreadable', async () => {
+  test('a session ciphertext moved to another account gives sessionUnreadable', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
       const otherKey = 'other-store-account';
@@ -712,7 +739,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
             join accounts a on a.id = s.account_id where a.account_key = ${accountKey})
             where account_id = (select id from accounts where account_key = ${otherKey})`,
         );
-        expect(await other.withAccount(otherKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(await other.withAccount(otherKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
         expect(await own.withAccount(accountKey, window, async (tx) => tx.state.session)).toBe('fixture-session');
       } finally {
         await closeDatabase(db);

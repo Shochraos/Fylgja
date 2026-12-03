@@ -151,7 +151,9 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
 
-If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (stateUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
+If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (sessionUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
+
+`failed (sessionFormatUnknown)` means a newer version saved the session; update the app instead of running `reset-auth`, which refuses to discard it.
 
 ### Sync diagnostics
 
@@ -167,7 +169,7 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
 | Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
 | Import | `importInvalid`, `importConflict`, `importRejected` |
-| State and recovery | `stateUnreadable`, `stateWriteFailed`, `interruptedRun`, `recoveryAcknowledgementRequired` |
+| State and recovery | `stateUnreadable`, `stateWriteFailed`, `sessionUnreadable`, `sessionFormatUnknown`, `interruptedRun`, `recoveryAcknowledgementRequired` |
 
 ## Architecture
 

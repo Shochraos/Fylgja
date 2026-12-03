@@ -22,7 +22,13 @@ export type BookedStoredBooking = StoredBooking & { readonly entryStatus: 'booke
 export type CheckedDelivery = Omit<Delivery, 'bookings'> & { readonly bookings: readonly BookedStoredBooking[] };
 
 const digestPattern = /^[0-9a-f]{64}$/;
-const storeReasons: readonly FailureReason[] = ['stateUnreadable', 'stateWriteFailed', 'accountKeyMismatch'];
+const storeReasons: readonly FailureReason[] = [
+  'stateUnreadable',
+  'stateWriteFailed',
+  'accountKeyMismatch',
+  'sessionUnreadable',
+  'sessionFormatUnknown',
+];
 
 export function storeFailureReason(error: unknown, fallback: FailureReason): FailureReason {
   return error instanceof ValidationError && storeReasons.includes(error.reason) ? error.reason : fallback;

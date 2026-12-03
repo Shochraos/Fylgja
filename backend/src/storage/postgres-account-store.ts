@@ -127,8 +127,10 @@ export class PostgresAccountStore implements AccountStore {
     let session: string | null = null;
     if (row.sessionCiphertext !== null) {
       const opened = await openSession(this.#key, this.#account.accountKey, row.sessionCiphertext);
-      requireValid(isSession(opened) || discardUnreadableSession, 'stateUnreadable');
-      session = isSession(opened) ? opened : null;
+      requireValid(opened.kind !== 'unknownFormat', 'sessionFormatUnknown');
+      const readable = opened.kind === 'opened' && isSession(opened.session);
+      requireValid(readable || discardUnreadableSession, 'sessionUnreadable');
+      session = readable ? opened.session : null;
     }
     const { windowFrom, windowTo, through } = row;
     if (through === null) {
