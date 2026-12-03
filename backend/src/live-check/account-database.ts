@@ -6,10 +6,12 @@ import { retryUntilReady, type WaitClock } from './database-wait';
 import type { LiveConfig } from './settings';
 import type { StoreSettings } from './store-settings';
 
+const connectionTimeoutSeconds = 5;
+
 async function prepare(databaseUrl: string): Promise<Database | undefined> {
   let db: Database;
   try {
-    db = openDatabase(databaseUrl);
+    db = openDatabase(databaseUrl, { connectionTimeoutSeconds });
   } catch {
     return undefined;
   }

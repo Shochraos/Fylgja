@@ -213,6 +213,43 @@ describe('backend.yml Podman job', () => {
   });
 });
 
+type Step = NonNullable<Job['steps']>[number];
+const coldStart = 'Restart the bundled database from scratch';
+const importRun = / app import --file=\/import\/bookings\.json/;
+
+function startsBeforeColdImport(steps: Step[]): string[] {
+  const restart = steps.findIndex((step) => step.name === coldStart);
+  const importIndex = steps.findIndex((step) => importRun.test(step.run ?? ''));
+  return steps
+    .slice(restart + 1, importIndex)
+    .map((step) => step.run ?? '')
+    .filter((run) => /\bup\b/.test(run) || run.includes('--wait'));
+}
+
+describe('backend.yml cold start before the import', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(workflows, 'backend.yml'), 'utf8')) as { jobs: Record<string, Job> };
+  const jobs = ['docker', 'podman'];
+
+  test.each(jobs)('the %s job starts no database between the restart and the import', (name) => {
+    const steps = workflow.jobs[name]?.steps ?? [];
+    const restart = steps.findIndex((step) => step.name === coldStart);
+    expect(restart).toBeGreaterThan(-1);
+    expect(steps.findIndex((step) => importRun.test(step.run ?? ''))).toBeGreaterThan(restart);
+    expect(startsBeforeColdImport(steps)).toEqual([]);
+  });
+
+  test.each(jobs)('the guard flags a database start inserted into a copy of the %s job', (name) => {
+    for (const run of [
+      `${name} compose --profile bundled-db up --detach postgres`,
+      `${name} compose --profile bundled-db start --wait postgres`,
+    ]) {
+      const steps = [...(workflow.jobs[name]?.steps ?? [])];
+      steps.splice(steps.findIndex((step) => step.name === coldStart) + 1, 0, { name: 'Start the bundled database', run });
+      expect(startsBeforeColdImport(steps)).toEqual([run]);
+    }
+  });
+});
+
 const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
 const job = (step: string) => `jobs:\n  backend:\n    steps:\n      ${step}`;
 

@@ -7,8 +7,9 @@ export type Database = BunSQLDatabase<typeof schema>;
 const minimumConnections = 2;
 const clients = new WeakMap<Database, SQL>();
 
-export function openDatabase(url: string): Database {
-  const client = new SQL(url);
+export function openDatabase(url: string, options: { readonly connectionTimeoutSeconds?: number } = {}): Database {
+  const { connectionTimeoutSeconds } = options;
+  const client = connectionTimeoutSeconds === undefined ? new SQL(url) : new SQL(url, { connectionTimeout: connectionTimeoutSeconds });
   if ((client.options.max ?? minimumConnections) < minimumConnections) {
     void client.close();
     throw new Error('the database pool needs at least two connections');
