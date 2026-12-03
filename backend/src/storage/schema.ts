@@ -23,6 +23,15 @@ const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode
 const day = (name: string) => date(name, { mode: 'string' });
 const runId = (name: string) => bigint(name, { mode: 'number' });
 
+export const bankLogins = pgTable('bank_logins', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  loginKey: text('login_key').notNull().unique(),
+  bankCode: char('bank_code', { length: 8 }).notNull(),
+  authHalted: boolean('auth_halted').notNull().default(false),
+  sessionCiphertext: bytea('session_ciphertext'),
+  updatedAt: timestamptz('updated_at').notNull(),
+});
+
 export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey().defaultRandom(),
   accountKey: text('account_key').notNull().unique(),
@@ -30,6 +39,9 @@ export const accounts = pgTable('accounts', {
   iban: text('iban').notNull(),
   currency: char('currency', { length: 3 }).notNull(),
   createdAt: timestamptz('created_at').notNull(),
+  loginId: uuid('login_id')
+    .notNull()
+    .references(() => bankLogins.id),
 });
 
 export const syncRuns = pgTable('sync_runs', {
@@ -101,8 +113,6 @@ export const syncState = pgTable('sync_state', {
   accountId: uuid('account_id')
     .primaryKey()
     .references(() => accounts.id),
-  authHalted: boolean('auth_halted').notNull().default(false),
-  sessionCiphertext: bytea('session_ciphertext'),
   windowFrom: day('window_from'),
   windowTo: day('window_to'),
   through: day('through'),

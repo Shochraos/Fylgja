@@ -9,6 +9,7 @@ import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const january = { accountKey: 'synthetic-account', from: '2026-01-01', to: '2026-01-31' } as const;
+const loginKey = '50010517';
 const balance: BookedBalance = {
   kind: 'booked',
   amountMinor: 9_007_199_254_740_993n,
@@ -200,8 +201,8 @@ test('a lost commit requires recovery and a reset, then redelivers the same IDs'
   const attemptedIds = ids(store.attempts.at(-1)?.bookings);
 
   expect(await syncAccount(store, january, reader([purchase, later]))).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
-  expect(await store.recoverInterruptedRun(january.accountKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
-  expect(await store.resetAuth(january.accountKey)).toEqual({ kind: 'reset' });
+  expect(await store.recoverInterruptedRun(loginKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
+  expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
   expect(await syncAccount(store, january, reader([purchase, later]))).toMatchObject({ kind: 'complete', added: 1 });
   expect(attemptedIds).toHaveLength(2);
   expect(ids(store.deliveries.at(-1)?.bookings)).toEqual(attemptedIds);
@@ -237,7 +238,7 @@ test('a rejected auth halt leaves the run unfinished so recovery halts authentic
   };
   expect(await syncAccount(store.reopen(), january, read)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
   expect(called).toBe(false);
-  expect(await store.recoverInterruptedRun(january.accountKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
+  expect(await store.recoverInterruptedRun(loginKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
   expectSafeDiagnostic(await syncAccount(store, january, read)).toEqual({ kind: 'authHalted' });
   expect(called).toBe(false);
 });
@@ -600,7 +601,7 @@ test('explicit auth rejection halts reopened stores until the owner resets that 
   expectSafeDiagnostic(await freshStore.resetAuth('different-account')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
   expectSafeDiagnostic(await syncAccount(freshStore, january, observeReset)).toEqual({ kind: 'authHalted' });
   expect(calls).toBe(0);
-  expect(await freshStore.resetAuth(january.accountKey)).toEqual({ kind: 'reset' });
+  expect(await freshStore.resetAuth(loginKey)).toEqual({ kind: 'reset' });
   expect(await syncAccount(freshStore, january, observeReset)).toMatchObject({ kind: 'complete', added: 0 });
   expect(calls).toBe(1);
 });
@@ -731,11 +732,11 @@ test.each([
   const retrying = failing.reopen();
   if (failure === 'lost') {
     expect(await syncAccount(retrying, retryWindow, changed)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
-    expect(await retrying.recoverInterruptedRun(retryWindow.accountKey, { acknowledgeUnknownOutcome: true })).toEqual({
+    expect(await retrying.recoverInterruptedRun(loginKey, { acknowledgeUnknownOutcome: true })).toEqual({
       kind: 'recovered',
     });
     expect(await syncAccount(retrying, retryWindow, changed)).toEqual({ kind: 'authHalted' });
-    expect(await retrying.resetAuth(retryWindow.accountKey)).toEqual({ kind: 'reset' });
+    expect(await retrying.resetAuth(loginKey)).toEqual({ kind: 'reset' });
   }
   const retried = await syncAccount(retrying, retryWindow, changed);
   if (retried.kind !== 'complete') throw new Error('expected a complete retry');

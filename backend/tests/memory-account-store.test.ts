@@ -7,6 +7,7 @@ import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const window = { accountKey: 'state-test-account', from: '2026-01-01', to: '2026-01-31' } as const;
+const loginKey = '50010517';
 const range = { from: window.from, to: window.to } as const;
 const acknowledge = { acknowledgeUnknownOutcome: true } as const;
 const read: ReadAccount = async () => ({
@@ -66,8 +67,8 @@ test('another store on the same account is busy while the lock is held, then the
     called = true;
     return read(window);
   });
-  const reset = await other.resetAuth(window.accountKey);
-  const recovery = await other.recoverInterruptedRun(window.accountKey, acknowledge);
+  const reset = await other.resetAuth(loginKey);
+  const recovery = await other.recoverInterruptedRun(loginKey, acknowledge);
   release.resolve();
   expect({ sync, reset, recovery, called }).toEqual({
     sync: { kind: 'busy' },
@@ -86,7 +87,7 @@ test('an unfinished run reports recoveryRequired, not busy, for reads and resets
     called = true;
     return read(window);
   });
-  const reset = await store.resetAuth(window.accountKey);
+  const reset = await store.resetAuth(loginKey);
   expectSafeDiagnostic(sync);
   expectSafeDiagnostic(reset);
   expect({ sync, reset, called }).toEqual({
@@ -101,27 +102,25 @@ test('an interrupted reader requires deliberate recovery and a separate auth res
   const before = store.state();
   await interrupt(store, async () => {});
   expectSafeDiagnostic(await syncAccount(store, window, noRead)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
-  expectSafeDiagnostic(await store.resetAuth(window.accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expectSafeDiagnostic(await store.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
   expectSafeDiagnostic(await store.recoverInterruptedRun('different-account', acknowledge)).toEqual({
     kind: 'failed',
     reason: 'accountKeyMismatch',
   });
   const noAcknowledgement = JSON.parse('{"acknowledgeUnknownOutcome":false}');
-  expectSafeDiagnostic(await store.recoverInterruptedRun(window.accountKey, noAcknowledgement)).toEqual({
+  expectSafeDiagnostic(await store.recoverInterruptedRun(loginKey, noAcknowledgement)).toEqual({
     kind: 'failed',
     reason: 'recoveryAcknowledgementRequired',
   });
   expect(store.state()).toEqual(before);
 
-  const recoveries = await Promise.all(
-    [store, store.reopen()].map((candidate) => candidate.recoverInterruptedRun(window.accountKey, acknowledge)),
-  );
+  const recoveries = await Promise.all([store, store.reopen()].map((candidate) => candidate.recoverInterruptedRun(loginKey, acknowledge)));
   expect(recoveries.filter(({ kind }) => kind === 'recovered')).toHaveLength(1);
   expect(recoveries.every(({ kind }) => kind === 'recovered' || kind === 'busy' || kind === 'notNeeded')).toBe(true);
-  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+  expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
   expect(store.state()).toEqual({ ...before, authHalted: true });
   expectSafeDiagnostic(await syncAccount(store, window, noRead)).toEqual({ kind: 'authHalted' });
-  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'reset' });
+  expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
   expect(store.state()).toEqual({ ...before, session: null });
   expect(await syncAccount(store, window, twins)).toMatchObject({ kind: 'complete', added: 0 });
 });
@@ -130,9 +129,9 @@ test('resetAuth with discardSession discards a readable session and keeps the ch
   expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
   const before = store.state();
   expect(before.session).toBe('fixture-session');
-  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'reset' });
+  expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
   expect(store.state()).toEqual(before);
-  expect(await store.resetAuth(window.accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+  expect(await store.resetAuth(loginKey, { discardSession: true })).toEqual({ kind: 'reset' });
   expect(store.state()).toEqual({ ...before, session: null });
   expect(store.data.runs).toHaveLength(1);
 });
@@ -144,7 +143,7 @@ test('recovery keeps the previous checkpoint after an interrupted run committed 
     await commit({ ...state, authHalted: true, session: null }).catch(() => {});
   });
   expect(store.state()).toEqual(before);
-  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
+  expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
   expect(store.state()).toEqual({ ...before, authHalted: true });
 });
 
@@ -155,13 +154,13 @@ test('an interruption during an auth reset cannot clear the previous rejection',
     kind: 'authHalted',
     reason: 'loginRejected',
   });
-  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+  expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
   expectSafeDiagnostic(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
   await interrupt(store, async (state, commit) => {
     await commit({ ...state, authHalted: false });
   });
   expectSafeDiagnostic(await syncAccount(store, window, read)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
-  expect(await store.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'recovered' });
+  expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
   expectSafeDiagnostic(await syncAccount(store, window, read)).toEqual({ kind: 'authHalted' });
 });
 
@@ -188,7 +187,7 @@ test('a rejection the op did not wait for fails the run', async () => {
     return 'returned early';
   });
   expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
-  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expect(await store.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
 });
 
 test('a commit must equal what the store reads back', async () => {
@@ -263,14 +262,14 @@ test.each([
     throw error();
   });
   expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason });
-  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expect(await store.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
 });
 
 test('an invalid profile is refused before the lock, after an invalid key', async () => {
   const invalid = new MemoryAccountStore({ accountKey: window.accountKey, bankCode: '50010517', iban: 'not an iban', currency: 'EUR' });
   expect(await invalid.withAccount(window.accountKey, range, async () => 'ran')).toEqual({ kind: 'failed', reason: 'invalidProfile' });
-  expect(await invalid.resetAuth(window.accountKey)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
-  expect(await invalid.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
+  expect(await invalid.resetAuth(loginKey)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
+  expect(await invalid.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
   expect(await invalid.withAccount(' ', range, async () => 'ran')).toEqual({ kind: 'failed', reason: 'invalidWindow' });
   expect(invalid.data.runs).toEqual([]);
 });
@@ -340,4 +339,213 @@ test('a delivery without a balance is rejected while no balance is saved', async
   expect(outcome).toBe('rejected');
   expect(store.data.balances).toHaveLength(0);
   expect(store.data.checkpoint).toBeNull();
+});
+
+const first = { accountKey: window.accountKey as string, bankCode: loginKey, iban: 'DE02500105170000000000', currency: 'EUR' };
+const second = { ...first, accountKey: 'state-test-second', iban: 'DE89370400440532013000' };
+const otherLogin = '12030000';
+const otherLoginAccount = { accountKey: 'state-test-other-login', bankCode: otherLogin, iban: 'DE02120300000000202051', currency: 'EUR' };
+
+function halt(target: MemoryAccountStore, accountKey: string) {
+  return target.withAccount(accountKey, null, async ({ state, commit }) => {
+    await commit({ ...state, authHalted: true });
+    return 'halted';
+  });
+}
+
+test('two accounts of one login share the auth halt and the session', async () => {
+  const login = new MemoryAccountStore([first, second]);
+  expect(await syncAccount(login, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  expect(login.state(second.accountKey)).toEqual({ authHalted: false, session: 'fixture-session', committed: null });
+  expect(await halt(login, second.accountKey)).toBe('halted');
+  expect(login.state(first.accountKey)).toMatchObject({ authHalted: true, session: 'fixture-session' });
+  expect(await login.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: true, session: 'fixture-session' });
+  expect([...login.bank.logins.keys()]).toEqual([loginKey]);
+  expect(login.account(first.accountKey).login).toBe(login.account(second.accountKey).login);
+});
+
+test('withLogin holds the login lock: another store is busy, the same store still runs its accounts', async () => {
+  const holder = new MemoryAccountStore([first, second]);
+  const other = holder.reopen();
+  let called = false;
+  const result = await holder.withLogin(loginKey, async (tx) => {
+    const seen = {
+      account: await other.withAccount(second.accountKey, range, async () => {
+        called = true;
+      }),
+      login: await other.withLogin(loginKey, async () => 'ran'),
+      reset: await other.resetAuth(loginKey),
+      recovery: await other.recoverInterruptedRun(loginKey, acknowledge),
+    };
+    const sync = await syncAccount(holder, window, read);
+    const session = await holder.withAccount(second.accountKey, null, async (inner) => inner.state.session);
+    return { seen, sync: sync.kind, session, state: tx.state, interrupted: tx.interrupted };
+  });
+  expect(result).toEqual({
+    seen: { account: { kind: 'busy' }, login: { kind: 'busy' }, reset: { kind: 'busy' }, recovery: { kind: 'busy' } },
+    sync: 'complete',
+    session: 'fixture-session',
+    state: { authHalted: false, session: null },
+    interrupted: false,
+  });
+  expect(called).toBe(false);
+  expect(holder.account(second.accountKey).runs).toEqual([]);
+});
+
+test('interrupted is true when any account of the login has an unfinished run', async () => {
+  const login = new MemoryAccountStore([first, second]);
+  expect(await login.withLogin(loginKey, async (tx) => tx.interrupted)).toBe(false);
+  const crashed = await login.withAccount(second.accountKey, range, async () => {
+    throw new Error('Synthetic crash after the reader started');
+  });
+  expectSafeDiagnostic(crashed as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+  expect(await login.withLogin(loginKey, async (tx) => tx.interrupted)).toBe(true);
+  expect(await login.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  const empty = new MemoryAccountStore([], login.bank, undefined, loginKey);
+  expect(await empty.withLogin(loginKey, async (tx) => tx.interrupted)).toBe(true);
+});
+
+test('saveSession returns halted after an account transaction set the halt, otherwise saves the session', async () => {
+  const login = new MemoryAccountStore([first, second]);
+  const refused = await login.withLogin(loginKey, async (tx) => {
+    expect(await halt(login, first.accountKey)).toBe('halted');
+    return tx.saveSession('fresh-session');
+  });
+  expect(refused).toBe('halted');
+  expect(await login.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: true, session: null });
+  expect(await login.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+  expect(await login.withLogin(loginKey, (tx) => tx.saveSession('fresh-session'))).toBe('saved');
+  expect(login.state(second.accountKey)).toEqual({ authHalted: false, session: 'fresh-session', committed: null });
+  const twice = await login.withLogin(loginKey, async (tx) => {
+    await tx.saveSession('third-session');
+    return tx.commit({ authHalted: true, session: null }).then(
+      () => 'second committed',
+      () => 'second rejected',
+    );
+  });
+  expect(twice).toBe('second rejected');
+  expect(await login.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: false, session: 'third-session' });
+});
+
+test('a login commit is single-use, checked and rolled back when the op throws', async () => {
+  const login = new MemoryAccountStore([first, second]);
+  const invalid = await login.withLogin(loginKey, (tx) =>
+    tx.commit({ authHalted: 'yes', session: null } as unknown as { authHalted: boolean; session: null }).then(
+      () => 'committed',
+      () => 'rejected',
+    ),
+  );
+  expect(invalid).toBe('rejected');
+  const thrown = await login.withLogin(loginKey, async (tx) => {
+    await tx.commit({ authHalted: true, session: 'login-session' });
+    throw new Error('private op text');
+  });
+  expectSafeDiagnostic(thrown as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+  expect(await login.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: false, session: null });
+  login.failNextCommit('lost');
+  const lost = await login.withLogin(loginKey, (tx) => tx.commit({ authHalted: true, session: null }).catch(() => 'observed'));
+  expectSafeDiagnostic(lost as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+  const twice = await login.withLogin(loginKey, async (tx) => {
+    await tx.commit({ authHalted: true, session: 'login-session' });
+    return tx.commit({ authHalted: false, session: null }).then(
+      () => 'second committed',
+      () => 'second rejected',
+    );
+  });
+  expect(twice).toBe('second rejected');
+  expect(login.state(first.accountKey)).toEqual({ authHalted: true, session: 'login-session', committed: null });
+});
+
+test('recoverInterruptedRun closes the unfinished runs of every account of the login and halts the login', async () => {
+  const login = new MemoryAccountStore([first, second]);
+  expect(await syncAccount(login, window, read)).toMatchObject({ kind: 'complete' });
+  for (const accountKey of [first.accountKey, second.accountKey]) {
+    await login.withAccount(accountKey, range, async () => {
+      throw new Error('Synthetic crash');
+    });
+  }
+  expect(await login.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
+  expect(await login.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+  expect(login.account(first.accountKey).runs.map((run) => run.result)).toEqual(['complete', 'interrupted']);
+  expect(login.account(second.accountKey).runs.map((run) => run.result)).toEqual(['interrupted']);
+  expect(login.state(first.accountKey).authHalted).toBe(true);
+  expect(login.state(second.accountKey).authHalted).toBe(true);
+});
+
+test('resetAuth works per login and leaves another login halted', async () => {
+  const login = new MemoryAccountStore([first, second]);
+  const other = new MemoryAccountStore([otherLoginAccount], login.bank);
+  expect(await syncAccount(login, window, read)).toMatchObject({ kind: 'complete' });
+  const before = login.state(first.accountKey);
+  expect(await halt(login, second.accountKey)).toBe('halted');
+  expect(await halt(other, otherLoginAccount.accountKey)).toBe('halted');
+  expect(await login.resetAuth(otherLogin)).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+  expect(await login.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+  expect(login.state(first.accountKey)).toEqual({ ...before, session: null });
+  expect(login.state(second.accountKey).authHalted).toBe(false);
+  expect(other.state(otherLoginAccount.accountKey).authHalted).toBe(true);
+});
+
+test('a new session key gives sessionUnreadable for every account of the login until one resetAuth clears it', async () => {
+  const login = new MemoryAccountStore([first, second]);
+  expect(await syncAccount(login, window, read)).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(login, { ...window, accountKey: second.accountKey }, read)).toMatchObject({ kind: 'complete' });
+  const firstBefore = login.state(first.accountKey);
+  const secondBefore = login.state(second.accountKey);
+  const rekeyed = new MemoryAccountStore([first, second], login.bank, 'another-session-key');
+  for (const accountKey of [first.accountKey, second.accountKey]) {
+    expectSafeDiagnostic((await rekeyed.withAccount(accountKey, range, async () => 'ran')) as { kind: string }).toEqual({
+      kind: 'failed',
+      reason: 'sessionUnreadable',
+    });
+  }
+  expect(await rekeyed.withLogin(loginKey, async () => 'ran')).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
+  expect(await rekeyed.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+  expect(rekeyed.state(first.accountKey)).toEqual({ ...firstBefore, session: null });
+  expect(rekeyed.state(second.accountKey)).toEqual({ ...secondBefore, session: null });
+  expect(await rekeyed.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+  expect(rekeyed.login).toMatchObject({ authHalted: false, session: null, sessionKey: null });
+});
+
+test('constructor misuse gives invalidProfile for every operation', async () => {
+  const misuses: [string, readonly (typeof first)[], string | undefined][] = [
+    ['duplicate account keys', [first, { ...second, accountKey: first.accountKey }], undefined],
+    ['mixed bank codes', [first, otherLoginAccount], undefined],
+    ['login bank code differs from the accounts', [first], otherLogin],
+    ['empty list without a login bank code', [], undefined],
+    ['malformed login bank code', [], '5001051'],
+  ];
+  const invalid = { kind: 'failed', reason: 'invalidProfile' } as const;
+  for (const [name, accounts, loginBankCode] of misuses) {
+    const misused = new MemoryAccountStore(accounts, undefined, undefined, loginBankCode);
+    const outcomes = {
+      account: await misused.withAccount(first.accountKey, range, async () => 'ran'),
+      login: await misused.withLogin(loginKey, async () => 'ran'),
+      reset: await misused.resetAuth(loginKey),
+      recovery: await misused.recoverInterruptedRun(loginKey, acknowledge),
+    };
+    expect({ name, outcomes }).toEqual({ name, outcomes: { account: invalid, login: invalid, reset: invalid, recovery: invalid } });
+  }
+});
+
+test('an empty account list with a login bank code allows only the login operations', async () => {
+  const login = new MemoryAccountStore([], undefined, undefined, loginKey);
+  expect(await login.withLogin(loginKey, async (tx) => ({ state: tx.state, interrupted: tx.interrupted }))).toEqual({
+    state: { authHalted: false, session: null },
+    interrupted: false,
+  });
+  expect(await login.withLogin(otherLogin, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+  expect(await login.recoverInterruptedRun(otherLogin, acknowledge)).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+  expect(await login.withLogin(' ', async () => 'ran')).toEqual({ kind: 'failed', reason: 'invalidWindow' });
+  expect(await login.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+  expect(await login.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+  expect(await login.withAccount(first.accountKey, null, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+  expect([...login.bank.accounts.keys()]).toEqual([]);
+});
+
+test('a stored account that belongs to another login gives accountKeyMismatch', async () => {
+  const other = new MemoryAccountStore([{ ...first, bankCode: otherLogin, iban: otherLoginAccount.iban }]);
+  const login = new MemoryAccountStore([first], other.bank);
+  expect(await login.withAccount(first.accountKey, range, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+  expect(login.account(first.accountKey).runs).toEqual([]);
 });

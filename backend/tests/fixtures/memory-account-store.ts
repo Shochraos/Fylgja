@@ -1,10 +1,12 @@
 import type {
   AccountFailure,
   AccountState,
-  AccountStore,
   AccountTransaction,
+  BankStore,
   DateRange,
   Delivery,
+  LoginState,
+  LoginTransaction,
   RecoveryResult,
   ResetOptions,
   StoredBooking,
@@ -13,9 +15,11 @@ import type {
 import {
   evidenceRows,
   isDelivery,
+  isLoginState,
   isNextState,
-  isProfile,
   isWindow,
+  type LoginProfile,
+  loginProfile,
   type StoreAccount,
   sameCommitted,
   sameState,
@@ -24,7 +28,7 @@ import {
 import { type CommitAttempt, runWithSingleCommit } from '../../src/banking/commit-outcome';
 import { ValidationError } from '../../src/banking/fints/checks';
 import type { FailureReason } from '../../src/banking/fints/types';
-import { isAccountKey } from '../../src/banking/state-values';
+import { isAccountKey, isSession } from '../../src/banking/state-values';
 
 export type CommitFailure = 'rejected' | 'lost';
 export type MemoryBooking = StoredBooking & { readonly firstSeenRun: number; readonly lastSeenRun: number };
@@ -41,20 +45,42 @@ export interface MemoryBalance {
   readonly observedAt: string;
 }
 
-export interface MemoryAccountData {
+export interface MemoryLoginData {
+  readonly loginKey: string;
   held: boolean;
   authHalted: boolean;
   session: string | null;
   sessionKey: string | null;
+}
+
+export interface MemoryAccountData {
+  held: boolean;
+  readonly login: MemoryLoginData;
   checkpoint: { readonly window: DateRange; readonly through: string } | null;
   bookings: Map<string, MemoryBooking>;
   balances: MemoryBalance[];
   runs: MemoryRun[];
 }
 
+export interface MemoryBankData {
+  readonly logins: Map<string, MemoryLoginData>;
+  readonly accounts: Map<string, MemoryAccountData>;
+}
+
+type LoginFields = Pick<MemoryLoginData, 'authHalted' | 'session' | 'sessionKey'>;
+type AccountFields = Pick<MemoryAccountData, 'checkpoint' | 'bookings' | 'balances'>;
+type LoginWrite = { readonly kind: 'state'; readonly next: LoginState } | { readonly kind: 'session'; readonly session: string };
+type Saved = 'saved' | 'halted';
+
 interface Staged {
-  readonly data: Omit<MemoryAccountData, 'held' | 'runs'>;
+  readonly login: LoginFields;
+  readonly account: AccountFields;
   readonly result: RunResult;
+}
+
+interface StagedLogin {
+  readonly login: LoginFields | null;
+  readonly saved: Saved;
 }
 
 const defaultProfile = { bankCode: '50010517', iban: 'DE02500105170000000000', currency: 'EUR' } as const;
@@ -62,8 +88,8 @@ const defaultSessionKey = 'memory-session-key';
 
 type SessionPolicy = 'open' | 'discardUnreadable' | 'discard';
 
-export function emptyAccountData(): MemoryAccountData {
-  return { held: false, authHalted: false, session: null, sessionKey: null, checkpoint: null, bookings: new Map(), balances: [], runs: [] };
+export function emptyBankData(): MemoryBankData {
+  return { logins: new Map(), accounts: new Map() };
 }
 
 function withoutText(booking: MemoryBooking): MemoryBooking {
@@ -75,14 +101,18 @@ function failed(reason: FailureReason): StoreFailure {
   return { kind: 'failed', reason };
 }
 
-function loadState(data: Staged['data'], sessionKey: string, policy: SessionPolicy = 'open'): AccountState {
-  const readable = data.session === null || data.sessionKey === sessionKey;
+function loadLogin(login: LoginFields, sessionKey: string, policy: SessionPolicy = 'open'): LoginState {
+  const readable = login.session === null || login.sessionKey === sessionKey;
   if (!readable && policy === 'open') throw new ValidationError('sessionUnreadable');
-  const session = readable && policy !== 'discard' ? data.session : null;
-  if (data.checkpoint === null) return { authHalted: data.authHalted, session, committed: null };
-  const latest = data.balances.at(-1);
+  return { authHalted: login.authHalted, session: readable && policy !== 'discard' ? login.session : null };
+}
+
+function loadState(login: LoginFields, account: AccountFields, sessionKey: string): AccountState {
+  const { authHalted, session } = loadLogin(login, sessionKey);
+  if (account.checkpoint === null) return { authHalted, session, committed: null };
+  const latest = account.balances.at(-1);
   const rows = evidenceRows(
-    [...data.bookings.values()]
+    [...account.bookings.values()]
       .sort((a, b) => (a.matchKey === b.matchKey ? a.occurrence - b.occurrence : a.matchKey < b.matchKey ? -1 : 1))
       .map(({ bookingDate, matchKey, occurrence, textDigest, referenceDigest }) => ({
         date: bookingDate,
@@ -91,33 +121,70 @@ function loadState(data: Staged['data'], sessionKey: string, policy: SessionPoli
         text: textDigest,
         reference: referenceDigest,
       })),
-    data.checkpoint.through,
+    account.checkpoint.through,
   );
   if (!latest || !rows) throw new ValidationError('stateUnreadable');
   return {
-    authHalted: data.authHalted,
+    authHalted,
     session,
     committed: {
-      window: { ...data.checkpoint.window },
-      through: data.checkpoint.through,
+      window: { ...account.checkpoint.window },
+      through: account.checkpoint.through,
       rows,
       balance: { amountMinor: latest.amountMinor.toString(), currency: latest.currency, observedAt: latest.observedAt },
     },
   };
 }
 
-export class MemoryAccountStore implements AccountStore {
-  readonly data: MemoryAccountData;
+function configuredAccounts(accounts: string | StoreAccount | readonly StoreAccount[]): StoreAccount | readonly StoreAccount[] {
+  return typeof accounts === 'string' ? { accountKey: accounts, ...defaultProfile } : accounts;
+}
+
+export class MemoryAccountStore implements BankStore {
+  readonly bank: MemoryBankData;
   readonly attempts: Delivery[] = [];
   readonly deliveries: Delivery[] = [];
-  readonly #account: StoreAccount;
+  readonly #configured: StoreAccount | readonly StoreAccount[];
+  readonly #loginBankCode: string | undefined;
+  readonly #profile: LoginProfile;
   readonly #sessionKey: string;
   readonly #failures: CommitFailure[] = [];
+  #loginDepth = 0;
 
-  constructor(account: string | StoreAccount, data: MemoryAccountData = emptyAccountData(), sessionKey = defaultSessionKey) {
-    this.#account = Object.freeze(typeof account === 'string' ? { accountKey: account, ...defaultProfile } : { ...account });
-    this.data = data;
+  constructor(
+    accounts: string | StoreAccount | readonly StoreAccount[],
+    data: MemoryBankData = emptyBankData(),
+    sessionKey = defaultSessionKey,
+    loginBankCode?: string,
+  ) {
+    this.#configured = configuredAccounts(accounts);
+    this.#loginBankCode = loginBankCode;
+    this.#profile = loginProfile(this.#configured, loginBankCode);
+    this.bank = data;
     this.#sessionKey = sessionKey;
+    const { loginKey } = this.#profile;
+    if (!data.logins.has(loginKey))
+      data.logins.set(loginKey, { loginKey, held: false, authHalted: false, session: null, sessionKey: null });
+    for (const { accountKey } of this.#profile.accounts) {
+      if (data.accounts.has(accountKey)) continue;
+      data.accounts.set(accountKey, { held: false, login: this.login, checkpoint: null, bookings: new Map(), balances: [], runs: [] });
+    }
+  }
+
+  get login(): MemoryLoginData {
+    const login = this.bank.logins.get(this.#profile.loginKey);
+    if (!login) throw new Error('memory login missing');
+    return login;
+  }
+
+  get data(): MemoryAccountData {
+    return this.account(this.#profile.accounts[0]?.accountKey ?? '');
+  }
+
+  account(accountKey: string): MemoryAccountData {
+    const account = this.bank.accounts.get(accountKey);
+    if (!account) throw new Error('memory account missing');
+    return account;
   }
 
   failNextCommit(failure: CommitFailure = 'rejected'): void {
@@ -125,27 +192,39 @@ export class MemoryAccountStore implements AccountStore {
   }
 
   reopen(): MemoryAccountStore {
-    return new MemoryAccountStore(this.#account, this.data, this.#sessionKey);
+    return new MemoryAccountStore(this.#configured, this.bank, this.#sessionKey, this.#loginBankCode);
   }
 
-  state(): AccountState {
-    return loadState(this.data, this.#sessionKey);
+  state(accountKey?: string): AccountState {
+    const account = accountKey === undefined ? this.data : this.account(accountKey);
+    return loadState(account.login, account, this.#sessionKey);
   }
 
   #precheck(accountKey: string): StoreFailure | undefined {
     if (!isAccountKey(accountKey)) return failed('invalidWindow');
-    if (!isProfile(this.#account)) return failed('invalidProfile');
-    if (accountKey !== this.#account.accountKey) return failed('accountKeyMismatch');
+    if (!this.#profile.valid) return failed('invalidProfile');
+    if (!this.#profile.accounts.some((account) => account.accountKey === accountKey)) return failed('accountKeyMismatch');
+    if (this.bank.accounts.get(accountKey)?.login !== this.login) return failed('accountKeyMismatch');
     return undefined;
   }
 
-  async #locked<R>(operation: () => Promise<R>): Promise<R | StoreFailure> {
-    if (this.data.held) return { kind: 'busy' };
-    this.data.held = true;
+  #loginPrecheck(loginKey: string): StoreFailure | undefined {
+    if (!isAccountKey(loginKey)) return failed('invalidWindow');
+    if (!this.#profile.valid) return failed('invalidProfile');
+    if (loginKey !== this.#profile.loginKey) return failed('accountKeyMismatch');
+    const login = this.login;
+    if (this.#profile.accounts.some(({ accountKey }) => this.bank.accounts.get(accountKey)?.login !== login))
+      return failed('accountKeyMismatch');
+    return undefined;
+  }
+
+  async #locked<R>(locks: readonly { held: boolean }[], operation: () => Promise<R>): Promise<R | StoreFailure> {
+    if (locks.some((lock) => lock.held)) return { kind: 'busy' };
+    for (const lock of locks) lock.held = true;
     try {
       return await operation();
     } finally {
-      this.data.held = false;
+      for (const lock of locks) lock.held = false;
     }
   }
 
@@ -172,7 +251,15 @@ export class MemoryAccountStore implements AccountStore {
     return true;
   }
 
+  async #failure(): Promise<CommitAttempt<never> | undefined> {
+    await Promise.resolve();
+    const failure = this.#failures.shift();
+    return failure === undefined ? undefined : { kind: failure };
+  }
+
   async #stage(
+    target: MemoryAccountData,
+    currency: string,
     state: AccountState,
     runId: number | null,
     next: AccountState,
@@ -180,69 +267,68 @@ export class MemoryAccountStore implements AccountStore {
   ): Promise<CommitAttempt<Staged>> {
     await Promise.resolve();
     if (delivery !== undefined) this.attempts.push(delivery);
-    const failure = this.#failures.shift();
-    if (failure === 'lost') return { kind: 'lost' };
+    const failure = await this.#failure();
+    if (failure) return failure;
     const rejected = { kind: 'rejected' } as const;
-    if (failure === 'rejected' || !isNextState(next)) return rejected;
-    const bookings = new Map(this.data.bookings);
-    const balances = [...this.data.balances];
+    if (!isNextState(next)) return rejected;
+    const bookings = new Map(target.bookings);
+    const balances = [...target.balances];
     if (delivery === undefined) {
       if (!sameCommitted(next.committed, state.committed)) return rejected;
     } else {
-      if (runId === null || next.committed === null || !isDelivery(delivery, this.#account.currency)) return rejected;
+      if (runId === null || next.committed === null || !isDelivery(delivery, currency)) return rejected;
       if (!this.#upsert(bookings, delivery, runId)) return rejected;
       if (delivery.balance !== undefined) {
-        const { amountMinor, currency, observedAt } = delivery.balance;
-        balances.push({ amountMinor, currency, observedAt: new Date(observedAt).toISOString() });
+        const { amountMinor, currency: balanceCurrency, observedAt } = delivery.balance;
+        balances.push({ amountMinor, currency: balanceCurrency, observedAt: new Date(observedAt).toISOString() });
       }
     }
     const committed = next.committed;
-    const data = {
-      authHalted: next.authHalted,
-      session: next.session,
-      sessionKey: next.session === null ? null : this.#sessionKey,
+    const login = { authHalted: next.authHalted, session: next.session, sessionKey: next.session === null ? null : this.#sessionKey };
+    const account = {
       checkpoint: committed === null ? null : { window: { ...committed.window }, through: committed.through },
       bookings,
       balances,
     };
     try {
-      if (!sameState(loadState(data, this.#sessionKey), next)) return rejected;
+      if (!sameState(loadState(login, account, this.#sessionKey), next)) return rejected;
     } catch {
       return rejected;
     }
     if (delivery !== undefined) this.deliveries.push(delivery);
-    return { kind: 'committed', staged: { data, result: delivery === undefined ? 'stateUpdated' : 'complete' } };
+    return { kind: 'committed', staged: { login, account, result: delivery === undefined ? 'stateUpdated' : 'complete' } };
   }
 
-  withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure> {
-    return this.#withAccount(accountKey, window, 'open', (tx) => op(tx));
-  }
-
-  async #withAccount<R>(
+  async withAccount<R>(
     accountKey: string,
     window: DateRange | null,
-    policy: SessionPolicy,
-    op: (tx: AccountTransaction, sessionDiscarded: boolean) => Promise<R>,
+    op: (tx: AccountTransaction) => Promise<R>,
   ): Promise<R | AccountFailure> {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
     if (rejected) return rejected;
-    return this.#locked<R | AccountFailure>(async () => {
-      if (this.data.runs.some((run) => run.result === null)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
+    const target = this.account(accountKey);
+    const currency = this.#profile.accounts.find((account) => account.accountKey === accountKey)?.currency ?? '';
+    const locks = this.#loginDepth === 0 ? [target.login, target] : [target];
+    return this.#locked<R | AccountFailure>(locks, async () => {
+      if (target.runs.some((run) => run.result === null)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
       let state: AccountState;
       try {
-        state = loadState(this.data, this.#sessionKey, policy);
+        state = loadState(target.login, target, this.#sessionKey);
       } catch (error) {
         return failed(storeFailureReason(error, 'stateUnreadable'));
       }
       const run: MemoryRun | undefined = window === null ? undefined : { window: { ...window }, result: null };
-      if (run) this.data.runs.push(run);
-      const runId = run ? this.data.runs.length : null;
+      if (run) target.runs.push(run);
+      const runId = run ? target.runs.length : null;
       try {
         const { value, outcome } = await runWithSingleCommit(
-          (commit) => op(Object.freeze({ state, commit }), state.session === null && this.data.session !== null),
-          (next, delivery) => this.#stage(state, runId, next, delivery),
+          (commit) => op(Object.freeze({ state, commit })),
+          (next, delivery) => this.#stage(target, currency, state, runId, next, delivery),
         );
-        if (outcome.kind === 'committed') Object.assign(this.data, outcome.staged.data);
+        if (outcome.kind === 'committed') {
+          Object.assign(target.login, outcome.staged.login);
+          Object.assign(target, outcome.staged.account);
+        }
         if (run) run.result = outcome.kind === 'none' ? 'noChange' : outcome.kind === 'rejected' ? 'rejected' : outcome.staged.result;
         return value;
       } catch (error) {
@@ -251,25 +337,115 @@ export class MemoryAccountStore implements AccountStore {
     });
   }
 
-  async recoverInterruptedRun(accountKey: string, acknowledgement: { readonly acknowledgeUnknownOutcome: true }): Promise<RecoveryResult> {
-    if (!isAccountKey(accountKey)) return failed('invalidWindow');
-    if (acknowledgement?.acknowledgeUnknownOutcome !== true) return failed('recoveryAcknowledgementRequired');
-    const rejected = this.#precheck(accountKey);
+  #checkEvidence(accountKey: string): void {
+    loadState({ authHalted: false, session: null, sessionKey: null }, this.account(accountKey), this.#sessionKey);
+  }
+
+  #loginAccounts(): MemoryAccountData[] {
+    const login = this.login;
+    return [...this.bank.accounts.values()].filter((account) => account.login === login);
+  }
+
+  async #stageLogin(write: LoginWrite): Promise<CommitAttempt<StagedLogin>> {
+    const failure = await this.#failure();
+    if (failure) return failure;
+    const rejected = { kind: 'rejected' } as const;
+    if (write.kind === 'session') {
+      if (!isSession(write.session)) return rejected;
+      if (this.login.authHalted) return { kind: 'committed', staged: { login: null, saved: 'halted' } };
+      const login = { authHalted: false, session: write.session, sessionKey: this.#sessionKey };
+      return { kind: 'committed', staged: { login, saved: 'saved' } };
+    }
+    if (!isLoginState(write.next)) return rejected;
+    const { authHalted, session } = write.next;
+    return {
+      kind: 'committed',
+      staged: { login: { authHalted, session, sessionKey: session === null ? null : this.#sessionKey }, saved: 'saved' },
+    };
+  }
+
+  withLogin<R>(loginKey: string, op: (tx: LoginTransaction) => Promise<R>): Promise<R | StoreFailure> {
+    return this.#withLogin(loginKey, 'open', (tx) => op(tx));
+  }
+
+  async #withLogin<R>(
+    loginKey: string,
+    policy: SessionPolicy,
+    op: (tx: LoginTransaction, sessionDiscarded: boolean) => Promise<R>,
+    whenInterrupted?: R,
+  ): Promise<R | StoreFailure> {
+    const rejected = this.#loginPrecheck(loginKey);
     if (rejected) return rejected;
-    return this.#locked<RecoveryResult>(async () => {
-      const open = this.data.runs.filter((run) => run.result === null);
+    const login = this.login;
+    return this.#locked<R | StoreFailure>([login], async () => {
+      const interrupted = this.#loginAccounts().some((account) => account.runs.some((run) => run.result === null));
+      if (interrupted && whenInterrupted !== undefined) return whenInterrupted;
+      let state: LoginState;
+      try {
+        state = loadLogin(login, this.#sessionKey, policy);
+        if (policy !== 'open') for (const { accountKey } of this.#profile.accounts) this.#checkEvidence(accountKey);
+      } catch (error) {
+        return failed(storeFailureReason(error, 'stateUnreadable'));
+      }
+      const sessionDiscarded = login.session !== null && state.session === null;
+      let saved: Saved = 'saved';
+      this.#loginDepth += 1;
+      try {
+        const { value, outcome } = await runWithSingleCommit<R, StagedLogin, LoginWrite, never>(
+          (write) =>
+            op(
+              Object.freeze({
+                state: Object.freeze(state),
+                interrupted,
+                commit: (next: LoginState) => write({ kind: 'state', next }),
+                saveSession: async (session: string) => {
+                  await write({ kind: 'session', session });
+                  return saved;
+                },
+              }),
+              sessionDiscarded,
+            ),
+          async (write) => {
+            const attempt = await this.#stageLogin(write);
+            if (attempt.kind === 'committed') saved = attempt.staged.saved;
+            return attempt;
+          },
+        );
+        if (outcome.kind === 'committed' && outcome.staged.login) Object.assign(login, outcome.staged.login);
+        return value;
+      } catch (error) {
+        return failed(storeFailureReason(error, 'stateWriteFailed'));
+      } finally {
+        this.#loginDepth -= 1;
+      }
+    });
+  }
+
+  async recoverInterruptedRun(loginKey: string, acknowledgement: { readonly acknowledgeUnknownOutcome: true }): Promise<RecoveryResult> {
+    if (!isAccountKey(loginKey)) return failed('invalidWindow');
+    if (acknowledgement?.acknowledgeUnknownOutcome !== true) return failed('recoveryAcknowledgementRequired');
+    const rejected = this.#loginPrecheck(loginKey);
+    if (rejected) return rejected;
+    const login = this.login;
+    return this.#locked<RecoveryResult>([login], async () => {
+      const open = this.#loginAccounts().flatMap((account) => account.runs.filter((run) => run.result === null));
       if (open.length === 0) return { kind: 'notNeeded' };
       for (const run of open) run.result = 'interrupted';
-      this.data.authHalted = true;
+      login.authHalted = true;
       return { kind: 'recovered' };
     });
   }
 
-  async resetAuth(accountKey: string, options?: ResetOptions): Promise<{ readonly kind: 'reset' } | AccountFailure> {
+  async resetAuth(loginKey: string, options?: ResetOptions): Promise<{ readonly kind: 'reset' } | AccountFailure> {
     const policy = options?.discardSession === true ? 'discard' : 'discardUnreadable';
-    return this.#withAccount<{ readonly kind: 'reset' }>(accountKey, null, policy, async ({ state, commit }, sessionDiscarded) => {
-      if (state.authHalted || sessionDiscarded) await commit({ ...state, authHalted: false, session: null });
-      return { kind: 'reset' };
-    });
+    return this.#withLogin<{ readonly kind: 'reset' } | AccountFailure>(
+      loginKey,
+      policy,
+      async (tx, sessionDiscarded) => {
+        if (tx.state.authHalted || sessionDiscarded) await tx.commit({ authHalted: false, session: null });
+        return { kind: 'reset' };
+      },
+      { kind: 'recoveryRequired', reason: 'interruptedRun' },
+    );
   }
 }

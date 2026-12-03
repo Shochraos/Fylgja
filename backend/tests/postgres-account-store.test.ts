@@ -14,6 +14,7 @@ import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const accountKey = 'store-test-account';
+const loginKey = '50010517';
 const account = { accountKey, bankCode: '50010517', iban: 'DE02500105170000000000', currency: 'EUR' };
 const window = { from: '2026-01-01', to: '2026-01-31' } as const;
 const acknowledge = { acknowledgeUnknownOutcome: true } as const;
@@ -133,12 +134,12 @@ async function commitInitial(store: PostgresAccountStore, rows = [first, second,
   ).toBe('committed');
 }
 
-async function crash(url: string, store: PostgresAccountStore) {
-  return store.withAccount(accountKey, window, async () => {
+async function crash(url: string, store: PostgresAccountStore, key = accountKey) {
+  return store.withAccount(key, window, async () => {
     const terminated = await withClient(
       url,
-      (sql) => sql`select pg_terminate_backend(pid, 5000) as ok from pg_locks
-        where locktype = 'advisory' and granted and database = (select oid from pg_database where datname = current_database())`,
+      (sql) => sql`select pg_terminate_backend(pid, 5000) as ok from (select distinct pid from pg_locks
+        where locktype = 'advisory' and granted and database = (select oid from pg_database where datname = current_database())) held`,
     );
     expect(terminated).toEqual([{ ok: true }]);
     return 'survived';
@@ -268,7 +269,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         ).toEqual(value);
         await withClient(url, async (sql) => {
           expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: 'loginRejected' }]);
-          expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
+          expect(await sql`select auth_halted from bank_logins`).toEqual([{ auth_halted: true }]);
         });
       });
     });
@@ -285,7 +286,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         ).toEqual({ kind: 'authHalted' });
         await withClient(url, async (sql) => {
           expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: null }]);
-          expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
+          expect(await sql`select auth_halted from bank_logins`).toEqual([{ auth_halted: true }]);
         });
       });
     });
@@ -308,7 +309,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       });
       await withClient(url, async (sql) => {
         expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: null }]);
-        expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
+        expect(await sql`select auth_halted from bank_logins`).toEqual([{ auth_halted: true }]);
         await sql`drop trigger refuse_reason on sync_runs`;
         await sql`drop function refuse_reason`;
       });
@@ -416,7 +417,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         ).toBe('ok');
       });
       await withClient(url, async (sql) => {
-        const [row]: { session_ciphertext: Uint8Array }[] = await sql`select session_ciphertext from sync_state`;
+        const [row]: { session_ciphertext: Uint8Array }[] = await sql`select session_ciphertext from bank_logins`;
         const bytes = Buffer.from(row?.session_ciphertext ?? new Uint8Array());
         expect(bytes.length).toBeGreaterThan(0);
         expect(bytes.includes('fixture-session-secret')).toBe(false);
@@ -444,10 +445,10 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       const key = await newKey();
       await withStore(url, key, (store) => commitInitial(store));
       const ciphertext = (sql: SQL) =>
-        sql`select session_ciphertext from sync_state`.then((rows: { session_ciphertext: Uint8Array }[]) =>
+        sql`select session_ciphertext from bank_logins`.then((rows: { session_ciphertext: Uint8Array }[]) =>
           Buffer.from(rows[0]?.session_ciphertext ?? new Uint8Array()),
         );
-      await withClient(url, (sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+      await withClient(url, (sql) => sql`update bank_logins set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
       const before = await withClient(url, ciphertext);
       expect(before[0]).toBe(2);
       for (const sessionKey of [key, await newKey()]) {
@@ -458,7 +459,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
           });
           expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'sessionFormatUnknown' });
           expect(called).toBe(false);
-          expect(await store.resetAuth(accountKey)).toEqual({ kind: 'failed', reason: 'sessionFormatUnknown' });
+          expect(await store.resetAuth(loginKey)).toEqual({ kind: 'failed', reason: 'sessionFormatUnknown' });
         });
       }
       expect((await withClient(url, ciphertext)).equals(before)).toBe(true);
@@ -472,7 +473,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       await withStore(url, key, (store) => commitInitial(store));
       await withClient(
         url,
-        (sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2), auth_halted = true`,
+        (sql) => sql`update bank_logins set session_ciphertext = set_byte(session_ciphertext, 0, 2), auth_halted = true`,
       );
       const kept = (sql: SQL) =>
         Promise.all([
@@ -483,11 +484,11 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         ]);
       const before = await withClient(url, kept);
       await withStore(url, key, async (store) => {
-        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+        expect(await store.resetAuth(loginKey, { discardSession: true })).toEqual({ kind: 'reset' });
       });
       expect(await withClient(url, kept)).toEqual(before);
       await withClient(url, async (sql) => {
-        expect(await sql`select session_ciphertext, auth_halted from sync_state`).toEqual([
+        expect(await sql`select session_ciphertext, auth_halted from bank_logins`).toEqual([
           { session_ciphertext: null, auth_halted: false },
         ]);
         expect((await counts(sql))?.runs).toBe(1);
@@ -506,14 +507,14 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       const key = await newKey();
       await withStore(url, key, async (store) => {
         await commitInitial(store);
-        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
         expect(await store.withAccount(accountKey, null, async (tx) => tx.state.session)).toBe('fixture-session');
-        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+        expect(await store.resetAuth(loginKey, { discardSession: true })).toEqual({ kind: 'reset' });
         expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({
           ...committedState([first, second, third]),
           session: null,
         });
-        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+        expect(await store.resetAuth(loginKey, { discardSession: true })).toEqual({ kind: 'reset' });
       });
       await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 1, states: 1, runs: 1, open: 0 }));
     });
@@ -556,7 +557,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         });
         expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
         await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 0, snapshots: 0, states: 0, runs: 1, open: 1 }));
-        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
       });
     });
   });
@@ -666,7 +667,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
           return tx.state;
         });
         expect(halted).toEqual(committedState([first]));
-        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
       });
     });
   });
@@ -709,8 +710,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
           const busy = await other.withAccount(accountKey, window, async () => {
             called = true;
           });
-          const recovery = await other.recoverInterruptedRun(accountKey, acknowledge);
-          const reset = await other.resetAuth(accountKey);
+          const recovery = await other.recoverInterruptedRun(loginKey, acknowledge);
+          const reset = await other.resetAuth(loginKey);
           const elapsed = performance.now() - started;
           release();
           expect(await holding).toBe('held');
@@ -739,8 +740,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         });
         expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
         expect(called).toBe(false);
-        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
-        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+        expect(await store.resetAuth(loginKey, { discardSession: true })).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
       });
       await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 1, states: 1, runs: 2, open: 1 }));
     });
@@ -755,15 +756,15 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       });
       await withStore(url, key, async (store) => {
         const missing = { acknowledgeUnknownOutcome: false } as unknown as typeof acknowledge;
-        expect(await store.recoverInterruptedRun(accountKey, missing)).toEqual({
+        expect(await store.recoverInterruptedRun(loginKey, missing)).toEqual({
           kind: 'failed',
           reason: 'recoveryAcknowledgementRequired',
         });
-        expect(await store.recoverInterruptedRun(accountKey, acknowledge)).toEqual({ kind: 'recovered' });
-        expect(await store.recoverInterruptedRun(accountKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+        expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
+        expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
         const halted = await store.withAccount(accountKey, window, async (tx: AccountTransaction) => tx.state);
         expect(halted).toEqual({ ...committedState([first, second, third]), authHalted: true });
-        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
         const restored = await store.withAccount(accountKey, window, async (tx) => tx.state);
         expect(restored).toEqual({ ...committedState([first, second, third]), session: null });
       });
@@ -830,14 +831,20 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     }
   });
 
-  test('a session ciphertext moved to another account gives sessionUnreadable', async () => {
+  test('a session ciphertext moved to another login gives sessionUnreadable', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
       const otherKey = 'other-store-account';
+      const otherLogin = '12030000';
       const db = openDatabase(url);
       try {
         const own = new PostgresAccountStore(db, key, account);
-        const other = new PostgresAccountStore(db, key, { ...account, accountKey: otherKey, iban: 'DE89370400440532013000' });
+        const other = new PostgresAccountStore(db, key, {
+          ...account,
+          accountKey: otherKey,
+          bankCode: otherLogin,
+          iban: 'DE02120300000000202051',
+        });
         await commitInitial(own, [first]);
         const otherFirst = { ...first, id: stateDigest(['booking-id', otherKey, first.matchKey, 1]) };
         expect(
@@ -848,9 +855,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         expect(await other.withAccount(otherKey, window, async (tx) => tx.state.session)).toBe('other-session');
         await withClient(
           url,
-          (sql) => sql`update sync_state set session_ciphertext = (select s.session_ciphertext from sync_state s
-            join accounts a on a.id = s.account_id where a.account_key = ${accountKey})
-            where account_id = (select id from accounts where account_key = ${otherKey})`,
+          (sql) => sql`update bank_logins set session_ciphertext = (select l.session_ciphertext from bank_logins l
+            where l.login_key = ${loginKey}) where login_key = ${otherLogin}`,
         );
         expect(await other.withAccount(otherKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
         expect(await own.withAccount(accountKey, window, async (tx) => tx.state.session)).toBe('fixture-session');
@@ -920,7 +926,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
           throw error();
         });
         expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason });
-        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
       });
     });
   });
@@ -948,10 +954,14 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
   test('a missing accounts row during the lock query gives stateUnreadable, not busy', async () => {
     await withTestDatabase(async (url) => {
       await withStore(url, await newKey(), async (store) => {
-        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+        expect(await store.withAccount(accountKey, null, async () => 'ran')).toBe('ran');
+        await withClient(url, (sql) => sql`delete from sync_state`);
         await withClient(url, (sql) => sql`delete from accounts`);
         expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
-        expect(await store.recoverInterruptedRun(accountKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        await withClient(url, (sql) => sql`delete from bank_logins`);
+        expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
       });
     });
   });
@@ -1015,10 +1025,351 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         const store = new PostgresAccountStore(db, await newKey(), account);
         const result = await store.withAccount(accountKey, window, async () => 'ran');
         expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
-        expect(await store.recoverInterruptedRun(accountKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
       } finally {
         await closeDatabase(db);
       }
+    });
+  });
+});
+
+const secondKey = 'store-test-second';
+const secondAccount = { ...account, accountKey: secondKey, iban: 'DE89370400440532013000' };
+const otherLogin = '12030000';
+const otherLoginAccount = { accountKey: 'store-test-other-login', bankCode: otherLogin, iban: 'DE02120300000000202051', currency: 'EUR' };
+const secondFirst = { ...first, id: stateDigest(['booking-id', secondKey, first.matchKey, 1]) };
+
+async function withLoginStore(
+  url: string,
+  key: CryptoKey,
+  run: (store: PostgresAccountStore, db: Database) => Promise<void>,
+  accounts: readonly (typeof account)[] = [account, secondAccount],
+  loginBankCode?: string,
+) {
+  const db = openDatabase(url);
+  try {
+    await run(new PostgresAccountStore(db, key, accounts, loginBankCode), db);
+  } finally {
+    await closeDatabase(db);
+  }
+}
+
+function halt(store: PostgresAccountStore, key: string) {
+  return store.withAccount(key, null, async (tx) => {
+    await tx.commit({ ...tx.state, authHalted: true });
+    return 'halted';
+  });
+}
+
+describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
+  test('two accounts of one login share the auth halt and the session', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(url, await newKey(), async (store) => {
+        await commitInitial(store, [first]);
+        expect(await store.withAccount(secondKey, null, async (tx) => tx.state)).toEqual({
+          authHalted: false,
+          session: 'fixture-session',
+          committed: null,
+        });
+        expect(await halt(store, secondKey)).toBe('halted');
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({ ...committedState([first]), authHalted: true });
+        expect(await store.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: true, session: 'fixture-session' });
+        await withClient(url, async (sql) => {
+          expect(await sql`select login_key, bank_code, auth_halted from bank_logins`).toEqual([
+            { login_key: loginKey, bank_code: loginKey, auth_halted: true },
+          ]);
+          expect(await sql`select count(distinct login_id)::int as logins, count(*)::int as accounts from accounts`).toEqual([
+            { logins: 1, accounts: 2 },
+          ]);
+        });
+      });
+    });
+  });
+
+  test('withLogin holds the login lock: another store is busy, the same store still runs its accounts', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(url, await newKey(), async (holder) => {
+        await withLoginStore(url, await newKey(), async (other) => {
+          let called = false;
+          const result = await holder.withLogin(loginKey, async (tx) => {
+            const seen = {
+              account: await other.withAccount(secondKey, window, async () => {
+                called = true;
+              }),
+              login: await other.withLogin(loginKey, async () => 'ran'),
+              reset: await other.resetAuth(loginKey),
+              recovery: await other.recoverInterruptedRun(loginKey, acknowledge),
+            };
+            await commitInitial(holder, [first]);
+            const session = await holder.withAccount(secondKey, null, async (inner) => inner.state.session);
+            return { seen, session, state: tx.state, interrupted: tx.interrupted };
+          });
+          expect(result).toEqual({
+            seen: { account: { kind: 'busy' }, login: { kind: 'busy' }, reset: { kind: 'busy' }, recovery: { kind: 'busy' } },
+            session: 'fixture-session',
+            state: { authHalted: false, session: null },
+            interrupted: false,
+          });
+          expect(called).toBe(false);
+          await withClient(url, async (sql) => expect(await counts(sql)).toMatchObject({ runs: 1, open: 0 }));
+        });
+      });
+    });
+  });
+
+  test('interrupted is true when any account of the login has an unfinished run', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, async (store) => {
+        await commitInitial(store, [first]);
+        expect(await store.withLogin(loginKey, async (tx) => tx.interrupted)).toBe(false);
+        expectSafeDiagnostic((await crash(url, store, secondKey)) as { kind: string }).toEqual({
+          kind: 'failed',
+          reason: 'stateWriteFailed',
+        });
+      });
+      await withLoginStore(url, key, async (store) => {
+        expect(await store.withLogin(loginKey, async (tx) => tx.interrupted)).toBe(true);
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+      });
+      await withLoginStore(
+        url,
+        key,
+        async (store) => {
+          expect(await store.withLogin(loginKey, async (tx) => tx.interrupted)).toBe(true);
+        },
+        [],
+        loginKey,
+      );
+    });
+  });
+
+  test('saveSession returns halted after an account transaction set the halt, otherwise saves the session', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(url, await newKey(), async (store) => {
+        const refused = await store.withLogin(loginKey, async (tx) => {
+          expect(await halt(store, accountKey)).toBe('halted');
+          return tx.saveSession('fresh-session');
+        });
+        expect(refused).toBe('halted');
+        expect(await store.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: true, session: null });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+        expect(await store.withLogin(loginKey, (tx) => tx.saveSession('fresh-session'))).toBe('saved');
+        expect(await store.withAccount(secondKey, null, async (tx) => tx.state)).toEqual({
+          authHalted: false,
+          session: 'fresh-session',
+          committed: null,
+        });
+        const twice = await store.withLogin(loginKey, async (tx) => {
+          await tx.saveSession('third-session');
+          return rejectionOf(tx.commit({ authHalted: true, session: null }));
+        });
+        expect(twice).toEqual({ reason: 'stateWriteFailed', message: '' });
+        expect(await store.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: false, session: 'third-session' });
+        await withClient(url, async (sql) => {
+          const [row]: { session_ciphertext: Uint8Array }[] = await sql`select session_ciphertext from bank_logins`;
+          expect(Buffer.from(row?.session_ciphertext ?? new Uint8Array()).includes('third-session')).toBe(false);
+        });
+      });
+    });
+  });
+
+  test('a login commit is single-use, checked and rolled back when the op throws', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(url, await newKey(), async (store) => {
+        const invalid = await store.withLogin(loginKey, (tx) =>
+          rejectionOf(tx.commit({ authHalted: 'yes', session: null } as unknown as { authHalted: boolean; session: null })),
+        );
+        expect(invalid).toEqual({ reason: 'stateWriteFailed', message: '' });
+        const thrown = await store.withLogin(loginKey, async (tx) => {
+          await tx.commit({ authHalted: true, session: 'login-session' });
+          throw new Error('private op text');
+        });
+        expectSafeDiagnostic(thrown as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+        expect(await store.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: false, session: null });
+        expect(
+          await store.withLogin(loginKey, async (tx) => {
+            await tx.commit({ authHalted: true, session: 'login-session' });
+            return rejectionOf(tx.commit({ authHalted: false, session: null }));
+          }),
+        ).toEqual({ reason: 'stateWriteFailed', message: '' });
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({
+          authHalted: true,
+          session: 'login-session',
+          committed: null,
+        });
+      });
+    });
+  });
+
+  test('recoverInterruptedRun closes the unfinished runs of every account of the login and halts the login', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, async (store) => {
+        await commitInitial(store, [first]);
+        await crash(url, store, accountKey);
+      });
+      await withLoginStore(url, key, async (store) => {
+        await crash(url, store, secondKey);
+      });
+      await withLoginStore(url, key, async (store) => {
+        expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
+        expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({ ...committedState([first]), authHalted: true });
+        expect(await store.withAccount(secondKey, null, async (tx) => tx.state.authHalted)).toBe(true);
+      });
+      await withClient(url, async (sql) => {
+        expect(await sql`select result from sync_runs order by id`).toEqual([
+          { result: 'complete' },
+          { result: 'interrupted' },
+          { result: 'interrupted' },
+        ]);
+        expect(await sql`select auth_halted from bank_logins`).toEqual([{ auth_halted: true }]);
+      });
+    });
+  });
+
+  test('resetAuth works per login and leaves another login halted', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, async (store) => {
+        await withLoginStore(
+          url,
+          key,
+          async (other) => {
+            await commitInitial(store, [first]);
+            expect(await halt(store, secondKey)).toBe('halted');
+            expect(await halt(other, otherLoginAccount.accountKey)).toBe('halted');
+            expect(await store.resetAuth(otherLogin)).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+            expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+            expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({
+              ...committedState([first]),
+              session: null,
+            });
+            expect(await store.withAccount(secondKey, null, async (tx) => tx.state.authHalted)).toBe(false);
+            expect(await other.withAccount(otherLoginAccount.accountKey, null, async (tx) => tx.state.authHalted)).toBe(true);
+          },
+          [otherLoginAccount],
+        );
+      });
+    });
+  });
+
+  test('a new session key gives sessionUnreadable for every account of the login until one resetAuth clears it', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(url, await newKey(), async (store) => {
+        await commitInitial(store, [first]);
+        expect(
+          await store.withAccount(secondKey, window, async (tx) => {
+            await tx.commit({ ...committedState([secondFirst]), authHalted: false }, delivery([secondFirst]));
+            return 'committed';
+          }),
+        ).toBe('committed');
+      });
+      await withLoginStore(url, await newKey(), async (store) => {
+        for (const key of [accountKey, secondKey]) {
+          expectSafeDiagnostic((await store.withAccount(key, window, async () => 'ran')) as { kind: string }).toEqual({
+            kind: 'failed',
+            reason: 'sessionUnreadable',
+          });
+        }
+        expect(await store.withLogin(loginKey, async () => 'ran')).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({ ...committedState([first]), session: null });
+        expect(await store.withAccount(secondKey, null, async (tx) => tx.state)).toEqual({
+          ...committedState([secondFirst]),
+          session: null,
+        });
+        expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+      });
+      await withClient(url, async (sql) => {
+        expect(await sql`select session_ciphertext, auth_halted from bank_logins`).toEqual([
+          { session_ciphertext: null, auth_halted: false },
+        ]);
+        expect(await counts(sql)).toEqual({ bookings: 2, snapshots: 2, states: 2, runs: 2, open: 0 });
+      });
+    });
+  });
+
+  test('constructor misuse gives invalidProfile for every operation and writes nothing', async () => {
+    const misuses: [string, readonly (typeof account)[], string | undefined][] = [
+      ['duplicate account keys', [account, { ...secondAccount, accountKey }], undefined],
+      ['mixed bank codes', [account, otherLoginAccount], undefined],
+      ['login bank code differs from the accounts', [account], otherLogin],
+      ['empty list without a login bank code', [], undefined],
+      ['malformed login bank code', [], '5001051'],
+    ];
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      const db = openDatabase(url);
+      try {
+        for (const [name, accounts, loginBankCode] of misuses) {
+          const store = new PostgresAccountStore(db, key, accounts, loginBankCode);
+          const outcomes = {
+            account: await store.withAccount(accountKey, window, async () => 'ran'),
+            login: await store.withLogin(loginKey, async () => 'ran'),
+            reset: await store.resetAuth(loginKey),
+            recovery: await store.recoverInterruptedRun(loginKey, acknowledge),
+          };
+          const invalid = { kind: 'failed', reason: 'invalidProfile' } as const;
+          expect({ name, outcomes }).toEqual({ name, outcomes: { account: invalid, login: invalid, reset: invalid, recovery: invalid } });
+        }
+      } finally {
+        await closeDatabase(db);
+      }
+      await withClient(url, async (sql) => {
+        expect(
+          await sql`select (select count(*)::int from bank_logins) as logins, (select count(*)::int from accounts) as accounts`,
+        ).toEqual([{ logins: 0, accounts: 0 }]);
+      });
+    });
+  });
+
+  test('an empty account list with a login bank code allows only the login operations', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(
+        url,
+        await newKey(),
+        async (store) => {
+          expect(await store.withLogin(loginKey, async (tx) => ({ state: tx.state, interrupted: tx.interrupted }))).toEqual({
+            state: { authHalted: false, session: null },
+            interrupted: false,
+          });
+          expect(await store.withLogin(otherLogin, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+          expect(await store.recoverInterruptedRun(otherLogin, acknowledge)).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+          expect(await store.withLogin(' ', async () => 'ran')).toEqual({ kind: 'failed', reason: 'invalidWindow' });
+          expect(await store.resetAuth(loginKey)).toEqual({ kind: 'reset' });
+          expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
+          expect(await store.withAccount(accountKey, null, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+        },
+        [],
+        loginKey,
+      );
+      await withClient(url, async (sql) => {
+        expect(await sql`select login_key, bank_code from bank_logins`).toEqual([{ login_key: loginKey, bank_code: loginKey }]);
+        expect(await sql`select count(*)::int as n from accounts`).toEqual([{ n: 0 }]);
+      });
+    });
+  });
+
+  test('a stored account that belongs to another login gives accountKeyMismatch', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, (store) => commitInitial(store, [first]), [account]);
+      await withLoginStore(url, key, (store) => store.withLogin(otherLogin, async () => undefined).then(() => {}), [otherLoginAccount]);
+      await withClient(
+        url,
+        (sql) =>
+          sql`update accounts set login_id = (select id from bank_logins where login_key = ${otherLogin}) where account_key = ${accountKey}`,
+      );
+      await withLoginStore(
+        url,
+        key,
+        async (store) => {
+          expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+        },
+        [account],
+      );
     });
   });
 });

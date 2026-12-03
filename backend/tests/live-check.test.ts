@@ -228,9 +228,9 @@ describe.skipIf(!databaseAvailable)('read', () => {
 
   test('a session of an unknown format refuses read and reset-auth and leaves the ciphertext unchanged', async () => {
     expect((await run('initial')).code).toBe(0);
-    await withSql((sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+    await withSql((sql) => sql`update bank_logins set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
     const stored = () =>
-      withSql((sql) => sql`select session_ciphertext from sync_state`).then((rows: { session_ciphertext: Uint8Array }[]) =>
+      withSql((sql) => sql`select session_ciphertext from bank_logins`).then((rows: { session_ciphertext: Uint8Array }[]) =>
         Buffer.from(rows[0]?.session_ciphertext ?? new Uint8Array()).toString('hex'),
       );
     const before = await stored();
@@ -250,13 +250,13 @@ describe.skipIf(!databaseAvailable)('read', () => {
 
   test('reset-auth --discard-session discards a session of an unknown format and keeps the bookings', async () => {
     expect((await run('initial')).code).toBe(0);
-    await withSql((sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+    await withSql((sql) => sql`update bank_logins set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
     const reset = await run('initial', { args: ['reset-auth', '--discard-session'] });
     expect(reset.code).toBe(0);
     expect(reset.out).toEqual([discardedLine]);
     expect(reset.err).toEqual([]);
     expect(reset.counts).toEqual({ factory: 0, wire: 0 });
-    expect(await withSql((sql) => sql`select session_ciphertext from sync_state`)).toEqual([{ session_ciphertext: null }]);
+    expect(await withSql((sql) => sql`select session_ciphertext from bank_logins`)).toEqual([{ session_ciphertext: null }]);
     expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
     const again = await run('initial');
     expect(again.code).toBe(0);
@@ -796,8 +796,11 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
   describe('with an account row that belongs to another IBAN', () => {
     beforeEach(async () => {
       await withSql(
-        (sql) => sql`insert into accounts (account_key, bank_code, iban, currency, created_at)
-          values (${fakeIng.accountKey}, ${ingBankCode}, 'DE89370400440532013000', ${ingCurrency}, now())`,
+        (sql) => sql`with login as (
+            insert into bank_logins (login_key, bank_code, updated_at) values (${ingBankCode}, ${ingBankCode}, now()) returning id
+          )
+          insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
+          select ${fakeIng.accountKey}, ${ingBankCode}, 'DE89370400440532013000', ${ingCurrency}, now(), id from login`,
       );
     });
 

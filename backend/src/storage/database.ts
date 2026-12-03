@@ -4,7 +4,7 @@ import * as schema from './schema';
 
 export type Database = BunSQLDatabase<typeof schema>;
 
-const minimumConnections = 2;
+const minimumConnections = 3;
 const clients = new WeakMap<Database, SQL>();
 
 export function openDatabase(url: string, options: { readonly connectionTimeoutSeconds?: number } = {}): Database {
@@ -12,7 +12,7 @@ export function openDatabase(url: string, options: { readonly connectionTimeoutS
   const client = connectionTimeoutSeconds === undefined ? new SQL(url) : new SQL(url, { connectionTimeout: connectionTimeoutSeconds });
   if ((client.options.max ?? minimumConnections) < minimumConnections) {
     void client.close();
-    throw new Error('the database pool needs at least two connections');
+    throw new Error('the database pool needs at least three connections');
   }
   const db: Database = drizzle({ client, schema });
   clients.set(db, client);

@@ -72,8 +72,9 @@ function bookingMap(result: SyncResult): Map<string, SyncedBooking> {
 }
 
 async function storedState(sql: SQL): Promise<string> {
-  const state = await sql`select auth_halted, encode(session_ciphertext, 'hex') as session,
-    window_from::text, window_to::text, through::text from sync_state`;
+  const state = await sql`select l.auth_halted, encode(l.session_ciphertext, 'hex') as session,
+    s.window_from::text, s.window_to::text, s.through::text
+    from sync_state s join accounts a on a.id = s.account_id join bank_logins l on l.id = a.login_id`;
   const rows = await sql`select id, booking_date::text, value_date::text, amount_minor::text, currency, description,
     bank_reference, match_key, occurrence, text_digest, reference_digest, last_seen_run::text from bookings order by id`;
   const snapshots = await sql`select count(*)::int as count from balance_snapshots`;

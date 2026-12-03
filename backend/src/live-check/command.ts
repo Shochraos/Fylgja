@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
-import type { AccountStore } from '../banking/account-store';
-import { createIngReader, type DiagnosticEvent, type HeaderSummary, type SegmentSummary } from '../banking/fints/ing-reader';
+import type { AccountStore, BankStore } from '../banking/account-store';
+import { createIngReader, type DiagnosticEvent, type HeaderSummary, ingBankCode, type SegmentSummary } from '../banking/fints/ing-reader';
 import { type SyncResult, syncAccount } from '../banking/sync';
 import { withAccountStore } from './account-database';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
@@ -24,7 +24,7 @@ export interface LiveCheckIo {
 }
 
 type Reported = { readonly kind: string; readonly reason?: string };
-type Job = (store: AccountStore) => Promise<number>;
+type Job = (store: BankStore) => Promise<number>;
 
 const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
@@ -157,16 +157,15 @@ async function importFile(io: LiveCheckIo, file: BookingsFile, store: AccountSto
 async function maintain(
   io: LiveCheckIo,
   command: Extract<LiveCommand, { kind: 'reset-auth' | 'recover' }>,
-  config: LiveConfig,
-  store: AccountStore,
+  store: BankStore,
 ): Promise<number> {
   if (command.kind === 'reset-auth') {
-    const result = await store.resetAuth(config.accountKey, command.discardSession ? { discardSession: true } : undefined);
+    const result = await store.resetAuth(ingBankCode, command.discardSession ? { discardSession: true } : undefined);
     if (result.kind !== 'reset') return report(io, result, notReset);
     io.out(command.discardSession ? sessionDiscarded : 'Authentication reset. The next read logs in again.');
     return 0;
   }
-  const result = await store.recoverInterruptedRun(config.accountKey, { acknowledgeUnknownOutcome: true });
+  const result = await store.recoverInterruptedRun(ingBankCode, { acknowledgeUnknownOutcome: true });
   if (result.kind === 'recovered') io.out('Recovered. Authentication is halted; run reset-auth before the next read.');
   else if (result.kind === 'notNeeded') io.out('Nothing to recover.');
   else return report(io, result, notRecovered);
@@ -208,7 +207,7 @@ export function describeDiagnostic(event: DiagnosticEvent): string {
 
 async function prepareJob(io: LiveCheckIo, command: LiveCommand, config: LiveConfig): Promise<Job | number> {
   if (command.kind === 'read') return (store) => readPeriod(io, command, config, store);
-  if (command.kind !== 'import') return (store) => maintain(io, command, config, store);
+  if (command.kind !== 'import') return (store) => maintain(io, command, store);
   const text = await readImportFile(resolve(io.cwd, command.file));
   if (text === undefined) return refuse(io, setupMessages.importFileUnreadable);
   const file = parseBookingsFile(text);

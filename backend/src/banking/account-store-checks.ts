@@ -1,4 +1,13 @@
-import type { AccountState, BookingEvidence, BookingOccurrence, CommittedState, DateRange, Delivery, StoredBooking } from './account-store';
+import type {
+  AccountState,
+  BookingEvidence,
+  BookingOccurrence,
+  CommittedState,
+  DateRange,
+  Delivery,
+  LoginState,
+  StoredBooking,
+} from './account-store';
 import { isRecord, isUnknownArray, ValidationError } from './fints/checks';
 import { type BookedBalance, type FailureReason, isFailureReason } from './fints/types';
 import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-values';
@@ -54,11 +63,40 @@ export function isProfile({ accountKey, bankCode, iban, currency }: StoreAccount
   return isAccountKey(accountKey) && /^\d{8}$/.test(bankCode) && /^[A-Z]{2}\d{2}[A-Z0-9]{1,30}$/.test(iban) && isCurrency(currency);
 }
 
+export interface LoginProfile {
+  readonly valid: boolean;
+  readonly loginKey: string;
+  readonly accounts: readonly StoreAccount[];
+}
+
+const bankCodePattern = /^\d{8}$/;
+
+export function loginProfile(configured: StoreAccount | readonly StoreAccount[], loginBankCode?: string): LoginProfile {
+  const list: readonly StoreAccount[] = Array.isArray(configured) ? configured : [configured as StoreAccount];
+  const accounts = Object.freeze(list.map((account) => Object.freeze({ ...account })));
+  const bankCodes = new Set(accounts.map((account) => account.bankCode));
+  const loginKey = loginBankCode ?? accounts[0]?.bankCode ?? '';
+  const valid =
+    bankCodePattern.test(loginKey) &&
+    accounts.every(isProfile) &&
+    new Set(accounts.map((account) => account.accountKey)).size === accounts.length &&
+    bankCodes.size <= 1 &&
+    (bankCodes.size === 0 || bankCodes.has(loginKey));
+  return Object.freeze({ valid, loginKey, accounts });
+}
+
+export function isLoginState(next: LoginState): boolean {
+  return isRecord(next) && typeof next.authHalted === 'boolean' && (next.session === null || isSession(next.session));
+}
+
+export function sameLoginState(a: LoginState, b: LoginState): boolean {
+  return a.authHalted === b.authHalted && a.session === b.session;
+}
+
 export function isNextState(next: AccountState): boolean {
-  if (!isRecord(next) || typeof next.authHalted !== 'boolean') return false;
-  if (next.session !== null && !isSession(next.session)) return false;
+  if (!isRecord(next) || !isLoginState(next)) return false;
   const committed = next.committed;
-  if (committed === null) return next.session === null;
+  if (committed === null) return true;
   if (!isRecord(committed) || !isRecord(committed.window) || !isUnknownArray(committed.rows) || !isRecord(committed.balance)) return false;
   const { window, through } = committed;
   return isDate(window.from) && isDate(window.to) && isDate(through) && window.from <= window.to && window.to <= through;
