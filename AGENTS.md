@@ -8,7 +8,7 @@
 - `backend/scripts/verify-fints.ts` runs the real reader against the simulated bank. `backend/tests/` holds the offline suite; `backend/patches/` holds the local `lib-fints` patch and its license.
 - `backend/src/live-check/` and `backend/scripts/live-check.ts` implement the owner-run live check: a read of one closed ING period, `reset-auth`, `recover`, and the one-time `bookings.json` import. It is configured from the environment. CI never runs a live read.
 - `Dockerfile` builds the live-check image. `docker-compose.yml` runs it with `.env` and an optional PostgreSQL service in the `bundled-db` profile; `.env.example` lists the settings. The `app` service runs read-only, without capabilities, with `no-new-privileges` and an init process; keep it that way.
-- `.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Its `docker` job builds the image and runs the synthetic verifier and a synthetic import in it against the bundled database. `flake.nix` defines the development shell and the README/license package.
+- `.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Its `docker` job builds the image and runs the synthetic verifier and a synthetic import in it against the bundled database. Its `podman` job runs the same image under rootless Podman and imports into a freshly started database, so the app's own database wait stays covered without Compose healthchecks. `flake.nix` defines the development shell and the README/license package.
 
 ## Implementation rules
 
