@@ -91,6 +91,12 @@ function fixtureAssert(condition: unknown): asserts condition {
   if (!condition) throw new Error('Unexpected ING fixture request');
 }
 
+function nextSegmentNumber(segments: readonly string[]): number {
+  const last = Number(segments.at(-1)?.split(':')[1]);
+  fixtureAssert(Number.isInteger(last));
+  return last + 1;
+}
+
 export function fakeIngBank(
   scenario: IngScenario,
   format: 'mt940' | 'camt' = 'mt940',
@@ -167,13 +173,16 @@ export function fakeIngBank(
       if (version.bpdVersion > 0 && version.updVersion > 0) {
         fixtureAssert(identity.systemId === systemId && !synchronization);
         if (scenario === 'init-garbage') return privateCanary;
+        const preceding = [
+          'HIRMG:2:2+0020::Accepted+3920::One step:999',
+          ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
+          ...(sepaRefresh && version.bpdVersion === 7 ? [...parameters(8, true), sepaParameters(8)] : []),
+        ];
         return reply(
           header,
           [
-            'HIRMG:2:2+0020::Accepted+3920::One step:999',
-            ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
-            ...(sepaRefresh && version.bpdVersion === 7 ? [...parameters(8, true), sepaParameters(8)] : []),
-            ...(sepaRefresh ? userParameters(version.bpdVersion === 7 ? 9 : 3) : []),
+            ...preceding,
+            ...(sepaRefresh ? userParameters(nextSegmentNumber(preceding)) : []),
             ...(scenario === 'type-absent-withdrawn' ? [`HIUPA:3:4+${fakeIng.userId}+12+0`, `HIUPD:4:6+${giro([statementId])}`] : []),
           ],
           undefined,

@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { BankAccount, FinTSTransport } from 'lib-fints';
 import { FinTSConfig, finTsAccountTypeToEnum } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, otherBankCode, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
-import { createIngReader, matchesCheckingAccount } from '../src/banking/fints/ing-reader';
+import { createIngReader, ingBankCode, matchesCheckingAccount } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { syncAccount } from '../src/banking/sync';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
@@ -180,16 +180,20 @@ test.each(['mt940', 'camt'] as const)('%s: sends HKSPA once per read when ING re
 test.each(['mt940', 'camt'] as const)('%s: does not carry SEPA details to an entry whose IBAN changed', async (format) => {
   const bank = fakeIngBank('sepa-refresh', format);
   let userParameters = 0;
+  let rewritten = false;
   const exchange: FinTSTransport = async (url, wire) => {
     const reply = await bank.exchange(url, wire);
-    if (!reply.includes("'HIUPA:") || ++userParameters < 3) return reply;
+    if (!reply.includes("'HIUPA:")) return reply;
+    userParameters++;
+    if (userParameters < 3) return reply;
     const changed = reply.replace(`+${fakeIng.iban}+`, '+DE30500105170000000043+');
-    expect(changed).not.toBe(reply);
+    rewritten = changed !== reply;
     return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
   };
   const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
   const statementOrder = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
   expect(userParameters).toBe(3);
+  expect(rewritten).toBe(true);
   expect(dialogsOf(bank.seen)).toEqual([
     ['HKSYN', 'HKEND'],
     ['HKIDN', 'HKSPA', statementOrder, `${statementOrder}:next`, 'HKEND'],
@@ -197,6 +201,44 @@ test.each(['mt940', 'camt'] as const)('%s: does not carry SEPA details to an ent
   ]);
   expect(result.kind).toBe('complete');
 });
+
+test.each([
+  ['mt940', 'sub-account ID', `0000000042:7:280:${ingBankCode}+`, 'library'],
+  ['camt', 'sub-account ID', `0000000042:7:280:${ingBankCode}+`, 'library'],
+  ['mt940', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
+  ['camt', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
+] as const)(
+  '%s: discovers SEPA details again when a repeated UPD changes the %s of the account',
+  async (format, _field, identity, source) => {
+    const bank = fakeIngBank('sepa-iban-only', format);
+    let userParameters = 0;
+    let rewritten = false;
+    const exchange: FinTSTransport = async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      if (!reply.includes("'HIUPA:")) return reply;
+      userParameters++;
+      if (userParameters < 4) return reply;
+      const changed = reply.replace(`:6+0000000042::280:${ingBankCode}+`, `:6+${identity}`);
+      rewritten = changed !== reply;
+      return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+    };
+    const stages: DiagnosticEvent[] = [];
+    const result = await createIngReader(fakeIng, exchange, fakeNow, (event) => {
+      if (event.kind === 'stage') stages.push(event);
+    })(fakeWindow);
+    const statementOrder = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+    expect(userParameters).toBe(4);
+    expect(rewritten).toBe(true);
+    expect(dialogsOf(bank.seen)).toEqual([
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA', 'HKEND'],
+      ['HKIDN', statementOrder, `${statementOrder}:next`, 'HKEND'],
+      ['HKIDN', 'HKSPA'],
+    ]);
+    expectSafeDiagnostic(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+    expect(stages).toEqual([{ kind: 'stage', phase: 'balance', source }]);
+  },
+);
 
 test('sends SEPA discovery in the statement dialog when a saved session skips synchronization', async () => {
   const first = await createIngReader(fakeIng, fakeIngBank('initial').exchange, fakeNow)(fakeWindow);
