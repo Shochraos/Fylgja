@@ -15,6 +15,7 @@ if (import.meta.main) {
       },
       exchange: () => createIngTransport(),
       clock: () => new Date(),
+      sleep: (ms) => Bun.sleep(ms),
     });
   } catch {
     process.stderr.write('live-check failed. No banking details were printed.\n');

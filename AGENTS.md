@@ -8,7 +8,7 @@
 - `backend/scripts/verify-fints.ts` runs the real reader against the simulated bank. `backend/tests/` holds the offline suite; `backend/patches/` holds the local `lib-fints` patch and its license.
 - `backend/src/live-check/` and `backend/scripts/live-check.ts` implement the owner-run live check: a read of one closed ING period, `reset-auth`, `recover`, and the one-time `bookings.json` import. It is configured from the environment. CI never runs a live read.
 - `Dockerfile` builds the live-check image. `docker-compose.yml` runs it with `.env` and an optional PostgreSQL service in the `bundled-db` profile; `.env.example` lists the settings. The `app` service runs read-only, without capabilities, with `no-new-privileges` and an init process; keep it that way.
-- `.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Its `docker` job builds the image and runs the synthetic verifier and a synthetic import in it against the bundled database. `flake.nix` defines the development shell and the README/license package.
+- `.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Its `docker` job builds the image and runs the synthetic verifier and a synthetic import in it against the bundled database. Its `podman` job runs the same image under rootless Podman and imports into a freshly started database, so the app's own database wait stays covered without Compose healthchecks. `flake.nix` defines the development shell and the README/license package.
 
 ## Implementation rules
 
@@ -37,7 +37,8 @@ From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --n
 
 ## Issue-driven development
 
-- Track all work in GitHub issues. When you discover a problem or start a new feature, create an issue for it before working on it.
+- Track all work in GitHub issues. Create a new issue before starting a new feature or a large-scale problem. Do not open issues for small problems; fix them in the current work and list them in its issue's task list.
+- Handle follow-up problems that arise from an open pull request's work in that same pull request, not in a new one. Add them to the task list of the issue the pull request closes instead of opening a separate issue.
 - Assign every issue to a milestone. If no existing milestone fits, ask the owner which one to use or whether to create a new one.
 - Scope each issue to one process or feature. List its smaller steps or related findings as a task list in the issue body rather than as separate issues.
 - Use sub-issues only for a large piece of work that splits into substantial parts, such as the pages of a new frontend.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
-import { closeDatabase, openDatabase } from '../src/storage/database';
+import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { migrateDatabase } from '../src/storage/migrate';
 import { accounts, balanceSnapshots, bookings, syncRuns, syncState } from '../src/storage/schema';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -51,6 +51,22 @@ test('openDatabase refuses a pool smaller than two connections', async () => {
   expect(() => openDatabase('postgres://postgres@localhost/unused?max=1')).toThrow(/at least two connections/);
   const db = openDatabase('postgres://postgres@localhost/unused?max=2');
   await closeDatabase(db);
+});
+
+const clientOf = (db: Database) => (db as Database & { $client: SQL }).$client;
+
+test('openDatabase bounds each connection attempt only when asked to', async () => {
+  const bounded = openDatabase('postgres://postgres@localhost/unused', { connectionTimeoutSeconds: 5 });
+  const unbounded = openDatabase('postgres://postgres@localhost/unused');
+  const plain = new SQL('postgres://postgres@localhost/unused');
+  try {
+    expect(clientOf(bounded).options.connectionTimeout).toBe(5000);
+    expect(clientOf(unbounded).options.connectionTimeout).toBe(plain.options.connectionTimeout);
+  } finally {
+    await closeDatabase(bounded);
+    await closeDatabase(unbounded);
+    await plain.close();
+  }
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {

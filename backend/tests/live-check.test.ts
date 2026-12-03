@@ -18,12 +18,18 @@ import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
 
+const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const savedLine = 'Saved to the database.';
-const sessionKeyHint =
-  'The saved state could not be read. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
+const sessionUnreadableHint =
+  'The saved FinTS session could not be decrypted. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
+const sessionFormatUnknownHint =
+  'The saved FinTS session was written by a newer version of this app or is damaged. Update the app; if it is already current, run reset-auth --discard-session. Nothing was changed.';
+const stateUnreadableHint = 'The saved sync state could not be read. If this repeats, restore the database from your latest backup.';
+const discardedLine = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
+const accountKeyMismatchHint = 'The saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN.';
 const readArgs = ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`];
 const invalidImport = 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.';
 const accountEnv = {
@@ -44,6 +50,7 @@ interface Overrides {
   readonly terminal?: FakeTerminal;
   readonly stdoutIsTty?: boolean;
   readonly wrap?: (exchange: FinTSTransport) => FinTSTransport;
+  readonly onSleep?: () => Promise<void>;
 }
 
 async function run(scenario: IngScenario, overrides: Overrides = {}) {
@@ -51,6 +58,7 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   const err: string[] = [];
   const counts = { factory: 0, wire: 0 };
   const terminal = overrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
+  let slept = 0;
   const io: LiveCheckIo = {
     args: overrides.args ?? readArgs,
     env: { ...accountEnv, DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
@@ -68,7 +76,11 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
         return bank(...parameters);
       };
     },
-    clock: fakeNow,
+    clock: () => new Date(fakeNow().getTime() + slept),
+    sleep: async (ms) => {
+      slept += ms;
+      await overrides.onSleep?.();
+    },
   };
   const code = await runLiveCheck(io);
   expectNoCanaries(out.join('\n'), err.join(''));
@@ -194,12 +206,16 @@ describe.skipIf(!databaseAvailable)('read', () => {
     const env = { FINANCE_TRACKER_SESSION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') };
     const refused = await run('initial', { env });
     expect(refused.code).toBe(1);
-    expect(refused.out).toEqual(['failed (stateUnreadable)', unfinishedRead, sessionKeyHint]);
+    expect(refused.out).toEqual(['failed (sessionUnreadable)', unfinishedRead, sessionUnreadableHint]);
     expect(refused.counts.wire).toBe(0);
     const file = await writeImportFile(validImportFile());
     const imported = await run('initial', { env, args: ['import', `--file=${file}`] });
     expect(imported.code).toBe(1);
-    expect(imported.out).toEqual(['failed (stateUnreadable)', 'The import did not finish. Note the reason above.', sessionKeyHint]);
+    expect(imported.out).toEqual([
+      'failed (sessionUnreadable)',
+      'The import did not finish. Note the reason above.',
+      sessionUnreadableHint,
+    ]);
     const reset = await run('initial', { env, args: ['reset-auth'] });
     expect(reset.code).toBe(0);
     expect(reset.out).toEqual(['Authentication reset. The next read logs in again.']);
@@ -208,6 +224,55 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect(again.code).toBe(0);
     expect(again.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
     expect(again.counts.wire).toBeGreaterThan(0);
+  });
+
+  test('a session of an unknown format refuses read and reset-auth and leaves the ciphertext unchanged', async () => {
+    expect((await run('initial')).code).toBe(0);
+    await withSql((sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+    const stored = () =>
+      withSql((sql) => sql`select session_ciphertext from sync_state`).then((rows: { session_ciphertext: Uint8Array }[]) =>
+        Buffer.from(rows[0]?.session_ciphertext ?? new Uint8Array()).toString('hex'),
+      );
+    const before = await stored();
+    const reset = await run('initial', { args: ['reset-auth'] });
+    expect(reset.code).toBe(1);
+    expect(reset.out).toEqual([
+      'failed (sessionFormatUnknown)',
+      'Authentication was not reset. Note the reason above.',
+      sessionFormatUnknownHint,
+    ]);
+    const read = await run('initial');
+    expect(read.code).toBe(1);
+    expect(read.out).toEqual(['failed (sessionFormatUnknown)', unfinishedRead, sessionFormatUnknownHint]);
+    expect(read.counts.wire).toBe(0);
+    expect(await stored()).toBe(before);
+  });
+
+  test('reset-auth --discard-session discards a session of an unknown format and keeps the bookings', async () => {
+    expect((await run('initial')).code).toBe(0);
+    await withSql((sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+    const reset = await run('initial', { args: ['reset-auth', '--discard-session'] });
+    expect(reset.code).toBe(0);
+    expect(reset.out).toEqual([discardedLine]);
+    expect(reset.err).toEqual([]);
+    expect(reset.counts).toEqual({ factory: 0, wire: 0 });
+    expect(await withSql((sql) => sql`select session_ciphertext from sync_state`)).toEqual([{ session_ciphertext: null }]);
+    expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
+    const again = await run('initial');
+    expect(again.code).toBe(0);
+    expect(again.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+  });
+
+  test('unreadable stored evidence explains stateUnreadable for read and reset-auth', async () => {
+    expect((await run('initial')).code).toBe(0);
+    await withSql((sql) => sql`update balance_snapshots set currency = 'eur'`);
+    const result = await run('initial');
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual(['failed (stateUnreadable)', unfinishedRead, stateUnreadableHint]);
+    expect(result.counts.wire).toBe(0);
+    const reset = await run('initial', { args: ['reset-auth', '--discard-session'] });
+    expect(reset.code).toBe(1);
+    expect(reset.out).toEqual(['failed (stateUnreadable)', 'Authentication was not reset. Note the reason above.', stateUnreadableHint]);
   });
 
   test('reports a save the database rejects without moving the checkpoint, and the next read starts over', async () => {
@@ -711,15 +776,30 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
     test('reset-auth reports that authentication was not reset', async () => {
       const result = await run('initial', { args: ['reset-auth'] });
       expect(result.code).toBe(1);
-      expect(result.out).toEqual(['failed (accountKeyMismatch)', 'Authentication was not reset. Note the reason above.']);
+      expect(result.out).toEqual([
+        'failed (accountKeyMismatch)',
+        'Authentication was not reset. Note the reason above.',
+        accountKeyMismatchHint,
+      ]);
       expect(result.counts).toEqual({ factory: 0, wire: 0 });
     });
 
     test('recover reports that recovery did not finish', async () => {
       const result = await run('initial', { args: ['recover'] });
       expect(result.code).toBe(1);
-      expect(result.out).toEqual(['failed (accountKeyMismatch)', 'Recovery did not finish. Note the reason above.']);
+      expect(result.out).toEqual([
+        'failed (accountKeyMismatch)',
+        'Recovery did not finish. Note the reason above.',
+        accountKeyMismatchHint,
+      ]);
       expect(result.counts).toEqual({ factory: 0, wire: 0 });
+    });
+
+    test('read reports the account mismatch without contacting ING', async () => {
+      const result = await run('initial');
+      expect(result.code).toBe(1);
+      expect(result.out).toEqual(['failed (accountKeyMismatch)', unfinishedRead, accountKeyMismatchHint]);
+      expect(result.counts.wire).toBe(0);
     });
   });
 
@@ -730,11 +810,35 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
       command === 'read' ? readArgs : command === 'import' ? ['import', `--file=${await writeImportFile(validImportFile())}`] : [command];
     const result = await run('initial', { args, env: { DATABASE_URL: missing.toString() } });
     expect(result.code).toBe(2);
-    expect(result.err).toEqual([`${setupMessages.databaseUnavailable}\n`]);
+    expect(result.err).toEqual([`${waitingForDatabase}\n`, `${setupMessages.databaseUnavailable}\n`]);
     expect(result.out).toEqual([]);
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
     expect(result.terminal.rawModes).toEqual([]);
     expect(result.err.join('')).not.toContain('ft_missing_database');
+  });
+
+  test('reset-auth waits for a database that appears after the first attempt', async () => {
+    const late = new URL(database?.url ?? unusedDatabase);
+    const name = `ft_test_late_${crypto.randomUUID().replaceAll('-', '')}`;
+    late.pathname = `/${name}`;
+    let created = false;
+    try {
+      const result = await run('initial', {
+        args: ['reset-auth'],
+        env: { DATABASE_URL: late.toString() },
+        onSleep: async () => {
+          if (created) return;
+          created = true;
+          await withSql((sql) => sql.unsafe(`create database ${name}`));
+        },
+      });
+      expect(result.code).toBe(0);
+      expect(result.out).toEqual(['Authentication reset. The next read logs in again.']);
+      expect(result.err).toEqual([`${waitingForDatabase}\n`]);
+      expect(result.counts).toEqual({ factory: 0, wire: 0 });
+    } finally {
+      await withSql((sql) => sql.unsafe(`drop database if exists ${name} with (force)`));
+    }
   });
 });
 

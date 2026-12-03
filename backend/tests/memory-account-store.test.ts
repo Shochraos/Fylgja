@@ -126,6 +126,17 @@ test('an interrupted reader requires deliberate recovery and a separate auth res
   expect(await syncAccount(store, window, twins)).toMatchObject({ kind: 'complete', added: 0 });
 });
 
+test('resetAuth with discardSession discards a readable session and keeps the checkpoint, plain resetAuth keeps the session', async () => {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  const before = store.state();
+  expect(before.session).toBe('fixture-session');
+  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'reset' });
+  expect(store.state()).toEqual(before);
+  expect(await store.resetAuth(window.accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+  expect(store.state()).toEqual({ ...before, session: null });
+  expect(store.data.runs).toHaveLength(1);
+});
+
 test('recovery keeps the previous checkpoint after an interrupted run committed a replacement', async () => {
   expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
   const before = store.state();
@@ -244,6 +255,8 @@ test.each([
   ['a plain error', () => new Error('private op text'), 'stateWriteFailed'],
   ['accountKeyMismatch', () => new ValidationError('accountKeyMismatch'), 'accountKeyMismatch'],
   ['stateUnreadable', () => new ValidationError('stateUnreadable'), 'stateUnreadable'],
+  ['sessionUnreadable', () => new ValidationError('sessionUnreadable'), 'sessionUnreadable'],
+  ['sessionFormatUnknown', () => new ValidationError('sessionFormatUnknown'), 'sessionFormatUnknown'],
   ['another fixed reason', () => new ValidationError('transportFailed'), 'stateWriteFailed'],
 ] as const)('an op that throws %s fails with the store reason and leaves the run open', async (_name, error, reason) => {
   const result = await store.withAccount(window.accountKey, range, async () => {

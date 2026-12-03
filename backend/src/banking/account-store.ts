@@ -50,10 +50,11 @@ export interface AccountTransaction {
 
 export type StoreFailure = { readonly kind: 'busy' } | { readonly kind: 'failed'; readonly reason: FailureReason };
 export type AccountFailure = StoreFailure | { readonly kind: 'recoveryRequired'; readonly reason: FailureReason };
+export type ResetOptions = { readonly discardSession?: true };
 export type RecoveryResult = { readonly kind: 'recovered' } | { readonly kind: 'notNeeded' } | StoreFailure;
 
 export interface AccountStore {
   withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure>;
   recoverInterruptedRun(accountKey: string, acknowledgement: { readonly acknowledgeUnknownOutcome: true }): Promise<RecoveryResult>;
-  resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | AccountFailure>;
+  resetAuth(accountKey: string, options?: ResetOptions): Promise<{ readonly kind: 'reset' } | AccountFailure>;
 }

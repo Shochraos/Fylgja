@@ -194,6 +194,144 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
+  test('a run without a commit stores the fixed reason the op returned', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const value = { kind: 'incomplete', reason: 'windowSkipsCheckpoint' } as const;
+        expect(await store.withAccount(accountKey, window, async () => value)).toEqual(value);
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'noChange', reason: 'windowSkipsCheckpoint' }]);
+        });
+      });
+    });
+  });
+
+  test('a run whose op returns an unknown reason stores no reason', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        expect(await store.withAccount(accountKey, window, async () => ({ kind: 'x', reason: 'notAReason' }))).toEqual({
+          kind: 'x',
+          reason: 'notAReason',
+        });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'noChange', reason: null }]);
+        });
+      });
+    });
+  });
+
+  test('a rejected commit stores the reason the op returned', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        await commitInitial(store, [first, second]);
+        const clash = { ...booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }), matchKey: first.matchKey };
+        const result = await store.withAccount(accountKey, window, async (tx) => {
+          await rejectionOf(tx.commit(committedState([first, second, third, clash], 'fixture-session-new'), delivery([third, clash])));
+          return { kind: 'deliveryFailed', reason: 'deliveryFailed' } as const;
+        });
+        expect(result).toEqual({ kind: 'deliveryFailed', reason: 'deliveryFailed' });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs order by id`).toEqual([
+            { result: 'complete', reason: null },
+            { result: 'rejected', reason: 'deliveryFailed' },
+          ]);
+        });
+      });
+    });
+  });
+
+  test('a committed run stores no reason', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit(committedState([first]), delivery([first]));
+            return { kind: 'incomplete', reason: 'windowSkipsCheckpoint' } as const;
+          }),
+        ).toEqual({ kind: 'incomplete', reason: 'windowSkipsCheckpoint' });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'complete', reason: null }]);
+        });
+      });
+    });
+  });
+
+  test('a run that commits only state stores the fixed reason the op returned', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const value = { kind: 'authHalted', reason: 'loginRejected' } as const;
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit({ ...tx.state, authHalted: true });
+            return value;
+          }),
+        ).toEqual(value);
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: 'loginRejected' }]);
+          expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
+        });
+      });
+    });
+  });
+
+  test('a run that commits only state without a reason stores no reason', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit({ ...tx.state, authHalted: true });
+            return { kind: 'authHalted' } as const;
+          }),
+        ).toEqual({ kind: 'authHalted' });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: null }]);
+          expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
+        });
+      });
+    });
+  });
+
+  test('a run whose reason cannot be saved keeps the committed auth halt', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        await sql`create function refuse_reason() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$`;
+        await sql`create trigger refuse_reason before update of reason on sync_runs for each row when (old.finished_at is not null) execute function refuse_reason()`;
+      });
+      await withStore(url, await newKey(), async (store) => {
+        const value = { kind: 'authHalted', reason: 'loginRejected' } as const;
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit({ ...tx.state, authHalted: true });
+            return value;
+          }),
+        ).toEqual(value);
+      });
+      await withClient(url, async (sql) => {
+        expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: null }]);
+        expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
+        await sql`drop trigger refuse_reason on sync_runs`;
+        await sql`drop function refuse_reason`;
+      });
+    });
+  });
+
+  test('a newest balance snapshot in another currency than the account gives stateUnreadable without starting a run', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, (store) => commitInitial(store));
+      await withClient(url, (sql) => sql`update balance_snapshots set currency = 'USD' where id = (select max(id) from balance_snapshots)`);
+      await withStore(url, key, async (store) => {
+        let called = false;
+        const result = await store.withAccount(accountKey, window, async () => {
+          called = true;
+        });
+        expect(result).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(called).toBe(false);
+      });
+      await withClient(url, async (sql) => expect((await counts(sql))?.runs).toBe(1));
+    });
+  });
+
   test('committed rows, occurrences, digests, balance and session round-trip, and later commits keep first sight', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
@@ -286,7 +424,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
-  test('a different session key gives stateUnreadable without starting a run', async () => {
+  test('a different session key gives sessionUnreadable without starting a run', async () => {
     await withTestDatabase(async (url) => {
       await withStore(url, await newKey(), (store) => commitInitial(store));
       await withStore(url, await newKey(), async (store) => {
@@ -294,10 +432,90 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         const result = await store.withAccount(accountKey, window, async () => {
           called = true;
         });
-        expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
         expect(called).toBe(false);
       });
       await withClient(url, async (sql) => expect((await counts(sql))?.runs).toBe(1));
+    });
+  });
+
+  test('a session of an unknown format version gives sessionFormatUnknown, and resetAuth keeps it byte-identical', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, (store) => commitInitial(store));
+      const ciphertext = (sql: SQL) =>
+        sql`select session_ciphertext from sync_state`.then((rows: { session_ciphertext: Uint8Array }[]) =>
+          Buffer.from(rows[0]?.session_ciphertext ?? new Uint8Array()),
+        );
+      await withClient(url, (sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+      const before = await withClient(url, ciphertext);
+      expect(before[0]).toBe(2);
+      for (const sessionKey of [key, await newKey()]) {
+        await withStore(url, sessionKey, async (store) => {
+          let called = false;
+          const result = await store.withAccount(accountKey, window, async () => {
+            called = true;
+          });
+          expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'sessionFormatUnknown' });
+          expect(called).toBe(false);
+          expect(await store.resetAuth(accountKey)).toEqual({ kind: 'failed', reason: 'sessionFormatUnknown' });
+        });
+      }
+      expect((await withClient(url, ciphertext)).equals(before)).toBe(true);
+      await withClient(url, async (sql) => expect((await counts(sql))?.runs).toBe(1));
+    });
+  });
+
+  test('resetAuth with discardSession discards a session of an unknown format and keeps bookings, checkpoint and balance', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, (store) => commitInitial(store));
+      await withClient(
+        url,
+        (sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2), auth_halted = true`,
+      );
+      const kept = (sql: SQL) =>
+        Promise.all([
+          sql`select * from bookings order by id`,
+          sql`select * from balance_snapshots order by id`,
+          sql`select account_id, window_from, window_to, through from sync_state`,
+          sql`select * from sync_runs order by id`,
+        ]);
+      const before = await withClient(url, kept);
+      await withStore(url, key, async (store) => {
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+      });
+      expect(await withClient(url, kept)).toEqual(before);
+      await withClient(url, async (sql) => {
+        expect(await sql`select session_ciphertext, auth_halted from sync_state`).toEqual([
+          { session_ciphertext: null, auth_halted: false },
+        ]);
+        expect((await counts(sql))?.runs).toBe(1);
+      });
+      await withStore(url, key, async (store) => {
+        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual({
+          ...committedState([first, second, third]),
+          session: null,
+        });
+      });
+    });
+  });
+
+  test('resetAuth with discardSession also discards a readable session, and plain resetAuth keeps it', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, async (store) => {
+        await commitInitial(store);
+        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state.session)).toBe('fixture-session');
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({
+          ...committedState([first, second, third]),
+          session: null,
+        });
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+      });
+      await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 1, states: 1, runs: 1, open: 0 }));
     });
   });
 
@@ -522,6 +740,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
         expect(called).toBe(false);
         expect(await store.resetAuth(accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
       });
       await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 1, states: 1, runs: 2, open: 1 }));
     });
@@ -611,7 +830,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     }
   });
 
-  test('a session ciphertext moved to another account gives stateUnreadable', async () => {
+  test('a session ciphertext moved to another account gives sessionUnreadable', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
       const otherKey = 'other-store-account';
@@ -633,7 +852,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
             join accounts a on a.id = s.account_id where a.account_key = ${accountKey})
             where account_id = (select id from accounts where account_key = ${otherKey})`,
         );
-        expect(await other.withAccount(otherKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(await other.withAccount(otherKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
         expect(await own.withAccount(accountKey, window, async (tx) => tx.state.session)).toBe('fixture-session');
       } finally {
         await closeDatabase(db);
@@ -691,6 +910,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     ['a plain error', () => new Error('private op text'), 'stateWriteFailed'],
     ['accountKeyMismatch', () => new ValidationError('accountKeyMismatch'), 'accountKeyMismatch'],
     ['stateUnreadable', () => new ValidationError('stateUnreadable'), 'stateUnreadable'],
+    ['sessionUnreadable', () => new ValidationError('sessionUnreadable'), 'sessionUnreadable'],
+    ['sessionFormatUnknown', () => new ValidationError('sessionFormatUnknown'), 'sessionFormatUnknown'],
     ['another fixed reason', () => new ValidationError('transportFailed'), 'stateWriteFailed'],
   ] as const)('an op that throws %s fails with the store reason and leaves the run open', async (_name, error, reason) => {
     await withTestDatabase(async (url) => {

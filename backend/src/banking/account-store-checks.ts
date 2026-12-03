@@ -1,6 +1,6 @@
 import type { AccountState, BookingEvidence, BookingOccurrence, CommittedState, DateRange, Delivery, StoredBooking } from './account-store';
 import { isRecord, isUnknownArray, ValidationError } from './fints/checks';
-import type { BookedBalance, FailureReason } from './fints/types';
+import { type BookedBalance, type FailureReason, isFailureReason } from './fints/types';
 import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-values';
 
 export interface StoreAccount {
@@ -22,10 +22,20 @@ export type BookedStoredBooking = StoredBooking & { readonly entryStatus: 'booke
 export type CheckedDelivery = Omit<Delivery, 'bookings'> & { readonly bookings: readonly BookedStoredBooking[] };
 
 const digestPattern = /^[0-9a-f]{64}$/;
-const storeReasons: readonly FailureReason[] = ['stateUnreadable', 'stateWriteFailed', 'accountKeyMismatch'];
+const storeReasons: readonly FailureReason[] = [
+  'stateUnreadable',
+  'stateWriteFailed',
+  'accountKeyMismatch',
+  'sessionUnreadable',
+  'sessionFormatUnknown',
+];
 
 export function storeFailureReason(error: unknown, fallback: FailureReason): FailureReason {
   return error instanceof ValidationError && storeReasons.includes(error.reason) ? error.reason : fallback;
+}
+
+export function resultReason(value: unknown): FailureReason | null {
+  return isRecord(value) && isFailureReason(value.reason) ? value.reason : null;
 }
 
 export function isDigest(value: unknown): value is string {

@@ -9,6 +9,21 @@ const workflows = fileURLToPath(new URL('../../.github/workflows/', import.meta.
 const files = readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name));
 const verifier = 'bun run --no-env-file verify:fints --mode=synthetic </dev/null';
 
+type Job = {
+  'runs-on'?: string;
+  permissions?: unknown;
+  services?: unknown;
+  steps?: { name?: string; run?: string; if?: string; env?: unknown }[];
+};
+
+function expectGeneratedEnv(generate: string) {
+  expect(generate).toContain('umask 077');
+  expect(generate).toContain('openssl rand -base64 32');
+  expect(generate).toMatch(/password="\$\(openssl rand -hex \d+\)"/);
+  expect(generate).toContain('::add-mask::');
+  expect(generate).toContain('DATABASE_URL=postgres://finance:$password@postgres:5432/finance');
+}
+
 test('workflows exist', () => {
   expect(files).toContain('backend.yml');
 });
@@ -64,17 +79,12 @@ describe('backend.yml Docker job', () => {
     'docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null';
 
   test('exists beside the backend job without a service of its own', () => {
-    expect(Object.keys(workflow.jobs).sort()).toEqual(['backend', 'docker']);
+    expect(Object.keys(workflow.jobs).sort()).toEqual(['backend', 'docker', 'podman']);
     expect(docker?.services).toBeUndefined();
   });
 
   test('generates the database password and session key in the job', () => {
-    const generate = runs[position(/> \.env$/m)] ?? '';
-    expect(generate).toContain('umask 077');
-    expect(generate).toContain('openssl rand -base64 32');
-    expect(generate).toMatch(/password="\$\(openssl rand -hex \d+\)"/);
-    expect(generate).toContain('::add-mask::');
-    expect(generate).toContain('DATABASE_URL=postgres://finance:$password@postgres:5432/finance');
+    expectGeneratedEnv(runs[position(/> \.env$/m)] ?? '');
     expect(docker?.steps?.every((step) => step.env === undefined)).toBe(true);
   });
 
@@ -120,10 +130,120 @@ describe('backend.yml Docker job', () => {
     expect(index).toBeLessThan(runs.length - 1);
   });
 
+  test('restarts the bundled database from scratch before the import, so the import starts it cold', () => {
+    const restart = runs.indexOf('docker compose --profile bundled-db down --volumes');
+    expect(restart).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
+    expect(restart).toBeLessThan(position(/ app import --file=\/import\/bookings\.json/));
+  });
+
   test('always removes the bundled database afterwards', () => {
     const cleanup = docker?.steps?.at(-1);
     expect(cleanup?.run).toBe('docker compose --profile bundled-db down --volumes');
     expect(cleanup?.if).toBe('always()');
+  });
+});
+
+describe('backend.yml Podman job', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(workflows, 'backend.yml'), 'utf8')) as { jobs: Record<string, Job> };
+  const podman = workflow.jobs.podman;
+  const steps = podman?.steps ?? [];
+  const runs = steps.map((step) => step.run ?? '');
+  const position = (pattern: RegExp) => runs.findIndex((run) => pattern.test(run));
+  const importIndex = position(/ app import --file=\/import\/bookings\.json/);
+
+  test('runs on the GitHub Ubuntu runner without services, step env or own permissions', () => {
+    expect(podman?.['runs-on']).toBe('ubuntu-24.04');
+    expect(podman?.services).toBeUndefined();
+    expect(podman?.permissions).toBeUndefined();
+    expect(steps.length).toBeGreaterThan(0);
+    expect(steps.every((step) => step.env === undefined)).toBe(true);
+  });
+
+  test('starts the rootless Podman socket before using Compose', () => {
+    const socket = position(/^systemctl --user enable --now podman\.socket$/m);
+    expect(socket).toBeGreaterThan(-1);
+    expect(socket).toBeLessThan(position(/^podman compose build app$/m));
+  });
+
+  test('generates the database password and session key in the job', () => {
+    expectGeneratedEnv(runs[position(/> \.env$/m)] ?? '');
+  });
+
+  test('never skips dependencies, waits for healthchecks or overrides the container user', () => {
+    const compose = runs.flatMap((run) => run.split('\n')).filter((line) => line.includes('podman compose'));
+    expect(compose.length).toBeGreaterThan(0);
+    for (const line of compose) expect(line).not.toContain('--user');
+    for (const run of runs) {
+      expect(run).not.toContain('--no-deps');
+      expect(run).not.toContain('--wait');
+    }
+  });
+
+  test('builds the image and generates the synthetic file with podman compose', () => {
+    const build = position(/^podman compose build app$/m);
+    const generate = position(/scripts\/synthetic-bookings-file\.ts/);
+    expect(position(/> \.env$/m)).toBeLessThan(build);
+    expect(build).toBeGreaterThan(-1);
+    expect(generate).toBeGreaterThan(build);
+    expect(runs[generate]).toContain('umask 077');
+    expect(runs[generate]).toContain(
+      'podman compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"',
+    );
+    expect(runs[generate]).toContain('chmod 644 "$RUNNER_TEMP/import/bookings.json"');
+  });
+
+  test('imports the synthetic file cold through the real entrypoint from a read-only mount', () => {
+    const restart = runs.indexOf('podman compose --profile bundled-db down --volumes');
+    const step = runs[importIndex] ?? '';
+    const command = step.split('\n').find((line) => line.includes(' app import ')) ?? '';
+    expect(restart).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
+    expect(importIndex).toBeGreaterThan(restart);
+    expect(importIndex).toBeLessThan(runs.length - 1);
+    expect(command).toContain('podman compose --profile bundled-db run --rm -T ');
+    expect(command).toContain(' -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" ');
+    expect(command).not.toContain('--entrypoint');
+    expect(step).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
+    expect(step).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
+  });
+
+  test('always removes the bundled database afterwards', () => {
+    const cleanup = steps.at(-1);
+    expect(cleanup?.run).toBe('podman compose --profile bundled-db down --volumes');
+    expect(cleanup?.if).toBe('always()');
+  });
+});
+
+type Step = NonNullable<Job['steps']>[number];
+const coldStart = 'Restart the bundled database from scratch';
+const importRun = / app import --file=\/import\/bookings\.json/;
+
+function importFollowsColdRestart(steps: Step[], runtime: string): boolean {
+  const restart = steps.findIndex((step) => step.name === coldStart);
+  return (
+    restart > -1 &&
+    steps[restart]?.run === `${runtime} compose --profile bundled-db down --volumes` &&
+    importRun.test(steps[restart + 1]?.run ?? '')
+  );
+}
+
+describe('backend.yml cold start before the import', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(workflows, 'backend.yml'), 'utf8')) as { jobs: Record<string, Job> };
+  const jobs = ['docker', 'podman'];
+
+  test.each(jobs)('the %s job runs the import directly after the restart', (name) => {
+    expect(importFollowsColdRestart(workflow.jobs[name]?.steps ?? [], name)).toBe(true);
+  });
+
+  test.each(jobs)('the guard flags a step inserted between the restart and the import in a copy of the %s job', (name) => {
+    for (const run of [
+      `${name} compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null`,
+      `${name} compose --profile bundled-db up --detach postgres`,
+      `${name} compose --profile bundled-db start --wait postgres`,
+    ]) {
+      const steps = structuredClone(workflow.jobs[name]?.steps ?? []);
+      steps.splice(steps.findIndex((step) => step.name === coldStart) + 1, 0, { name: 'Start the bundled database', run });
+      expect(importFollowsColdRestart(steps, name)).toBe(false);
+    }
   });
 });
 

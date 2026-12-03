@@ -67,7 +67,7 @@ describe('docker-compose.yml', () => {
     const app = readCompose().services.app;
     expect(app?.build).toBe('.');
     expect(app?.env_file).toBe('.env');
-    expect(app?.depends_on).toEqual({ postgres: { condition: 'service_healthy', required: false } });
+    expect(app?.depends_on).toEqual({ postgres: { condition: 'service_started', required: false } });
     expect(app?.stdin_open).toBe(true);
     expect(app?.tty).toBe(true);
   });
@@ -260,12 +260,29 @@ describe('README.md', () => {
     expect(readme).not.toContain('UPDATE sync_state');
   });
 
-  test('imports an existing file through a read-only mount as the calling user', () => {
-    const command = readme.split('\n').find((line) => line.includes(' import --file='));
-    expect(command).toStartWith('test -f "$FILE" && docker compose run ');
-    expect(command).toContain(' --user "$(id -u):$(id -g)" ');
-    expect(command).toContain(' -v "$FILE:/import/bookings.json:ro" ');
+  test('imports a private readable copy of an existing file through a read-only mount', () => {
+    const lines = readme.split('\n');
+    const index = lines.findIndex((line) => line.includes(' import --file='));
+    const block = lines.slice(index - 2, index + 2).join('\n');
+    const command = lines[index] ?? '';
+    expect(lines[index - 1]).toBe('COPY="$(mktemp -d)"');
+    expect(command).toStartWith('install -m 644 "$FILE" "$COPY/bookings.json" && docker compose run ');
+    expect(command).toContain(' -v "$COPY/bookings.json:/import/bookings.json:ro" ');
     expect(command).toEndWith(' app import --file=/import/bookings.json');
+    expect(lines[index + 1]).toBe('rm -r "$COPY"');
+    expect(block).toContain('install -m 644 "$FILE"');
+    expect(block).toContain('mktemp -d');
+    expect(block).toContain('rm -r');
+    expect(readme).not.toContain('test -f "$FILE" &&');
+    expect(readme).not.toContain('--user "$(id -u)');
+    expect(readme).toContain('change `:ro` to `:ro,Z`');
+  });
+
+  test('says the live check waits for the database and Podman works too', () => {
+    expect(readme).toContain('waits up to 30 seconds for the database');
+    expect(readme).toContain('podman compose');
+    expect(readme).toContain('systemctl --user enable --now podman.socket');
+    expect(readme).toContain('Docker Compose 2.20 or later as its provider');
   });
 
   test('writes backups under a private umask in a subshell to a new file', () => {
@@ -273,5 +290,11 @@ describe('README.md', () => {
     expect(dump).toStartWith('(umask 077; docker compose ');
     expect(dump).toEndWith(' > finance-backup.dump)');
     expect(readme).toContain('Delete or move an older `finance-backup.dump` first');
+  });
+
+  test('tells users to restore a backup recent enough for the next read', () => {
+    expect(readme).toContain(
+      'restore the database from your latest backup, as described in [Backups](#backups). The next read must start on or before the restored checkpoint, so use a backup from the last 90 days.',
+    );
   });
 });

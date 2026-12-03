@@ -20,11 +20,13 @@ export interface LiveCheckIo {
   readonly err: (text: string) => void;
   readonly exchange: () => FinTSTransport;
   readonly clock: () => Date;
+  readonly sleep: (ms: number) => Promise<void>;
 }
 
 type Reported = { readonly kind: string; readonly reason?: string };
 type Job = (store: AccountStore) => Promise<number>;
 
+const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const noExchange = 'No messages were exchanged with ING.';
@@ -40,10 +42,18 @@ const hints: Readonly<Record<string, string>> = {
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
+const sessionDiscarded = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
-const sessionKeyHint =
-  'The saved state could not be read. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
+type HintedReason = 'accountKeyMismatch' | 'sessionUnreadable' | 'sessionFormatUnknown' | 'stateUnreadable';
+const reasonHints: Readonly<Record<HintedReason, string>> = {
+  accountKeyMismatch: 'The saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN.',
+  sessionUnreadable:
+    'The saved FinTS session could not be decrypted. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.',
+  sessionFormatUnknown:
+    'The saved FinTS session was written by a newer version of this app or is damaged. Update the app; if it is already current, run reset-auth --discard-session. Nothing was changed.',
+  stateUnreadable: 'The saved sync state could not be read. If this repeats, restore the database from your latest backup.',
+};
 const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
   importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
@@ -57,11 +67,15 @@ function refuse(io: LiveCheckIo, message: string): number {
   return 2;
 }
 
+function isHintedReason(reason: string | undefined): reason is HintedReason {
+  return reason !== undefined && Object.hasOwn(reasonHints, reason);
+}
+
 function report(io: LiveCheckIo, result: Reported, unfinishedHint: string): number {
   io.out(result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`);
   const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
   if (hint !== undefined) io.out(hint);
-  if (result.reason === 'stateUnreadable' && (unfinishedHint === unfinishedRead || unfinishedHint === notImported)) io.out(sessionKeyHint);
+  if (isHintedReason(result.reason)) io.out(reasonHints[result.reason]);
   return 1;
 }
 
@@ -147,9 +161,9 @@ async function maintain(
   store: AccountStore,
 ): Promise<number> {
   if (command.kind === 'reset-auth') {
-    const result = await store.resetAuth(config.accountKey);
+    const result = await store.resetAuth(config.accountKey, command.discardSession ? { discardSession: true } : undefined);
     if (result.kind !== 'reset') return report(io, result, notReset);
-    io.out('Authentication reset. The next read logs in again.');
+    io.out(command.discardSession ? sessionDiscarded : 'Authentication reset. The next read logs in again.');
     return 0;
   }
   const result = await store.recoverInterruptedRun(config.accountKey, { acknowledgeUnknownOutcome: true });
@@ -212,6 +226,9 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   if (command.kind === 'read' && !isInteractive(io)) return refuse(io, notInteractive);
   const job = await prepareJob(io, command, config);
   if (typeof job === 'number') return job;
-  const code = await withAccountStore(settings, config, job);
+  const code = await withAccountStore(settings, config, job, {
+    clock: { now: () => io.clock().getTime(), sleep: io.sleep },
+    onWaiting: () => io.err(`${waitingForDatabase}\n`),
+  });
   return code === 'databaseUnavailable' ? refuse(io, setupMessages.databaseUnavailable) : code;
 }

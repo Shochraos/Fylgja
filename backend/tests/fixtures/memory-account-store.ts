@@ -6,6 +6,7 @@ import type {
   DateRange,
   Delivery,
   RecoveryResult,
+  ResetOptions,
   StoredBooking,
   StoreFailure,
 } from '../../src/banking/account-store';
@@ -59,6 +60,8 @@ interface Staged {
 const defaultProfile = { bankCode: '50010517', iban: 'DE02500105170000000000', currency: 'EUR' } as const;
 const defaultSessionKey = 'memory-session-key';
 
+type SessionPolicy = 'open' | 'discardUnreadable' | 'discard';
+
 export function emptyAccountData(): MemoryAccountData {
   return { held: false, authHalted: false, session: null, sessionKey: null, checkpoint: null, bookings: new Map(), balances: [], runs: [] };
 }
@@ -72,10 +75,10 @@ function failed(reason: FailureReason): StoreFailure {
   return { kind: 'failed', reason };
 }
 
-function loadState(data: Staged['data'], sessionKey: string, discardUnreadableSession = false): AccountState {
+function loadState(data: Staged['data'], sessionKey: string, policy: SessionPolicy = 'open'): AccountState {
   const readable = data.session === null || data.sessionKey === sessionKey;
-  if (!readable && !discardUnreadableSession) throw new ValidationError('stateUnreadable');
-  const session = readable ? data.session : null;
+  if (!readable && policy === 'open') throw new ValidationError('sessionUnreadable');
+  const session = readable && policy !== 'discard' ? data.session : null;
   if (data.checkpoint === null) return { authHalted: data.authHalted, session, committed: null };
   const latest = data.balances.at(-1);
   const rows = evidenceRows(
@@ -212,13 +215,13 @@ export class MemoryAccountStore implements AccountStore {
   }
 
   withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure> {
-    return this.#withAccount(accountKey, window, false, (tx) => op(tx));
+    return this.#withAccount(accountKey, window, 'open', (tx) => op(tx));
   }
 
   async #withAccount<R>(
     accountKey: string,
     window: DateRange | null,
-    discardUnreadableSession: boolean,
+    policy: SessionPolicy,
     op: (tx: AccountTransaction, sessionDiscarded: boolean) => Promise<R>,
   ): Promise<R | AccountFailure> {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
@@ -227,9 +230,9 @@ export class MemoryAccountStore implements AccountStore {
       if (this.data.runs.some((run) => run.result === null)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
       let state: AccountState;
       try {
-        state = loadState(this.data, this.#sessionKey, discardUnreadableSession);
-      } catch {
-        return failed('stateUnreadable');
+        state = loadState(this.data, this.#sessionKey, policy);
+      } catch (error) {
+        return failed(storeFailureReason(error, 'stateUnreadable'));
       }
       const run: MemoryRun | undefined = window === null ? undefined : { window: { ...window }, result: null };
       if (run) this.data.runs.push(run);
@@ -262,8 +265,9 @@ export class MemoryAccountStore implements AccountStore {
     });
   }
 
-  async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | AccountFailure> {
-    return this.#withAccount<{ readonly kind: 'reset' }>(accountKey, null, true, async ({ state, commit }, sessionDiscarded) => {
+  async resetAuth(accountKey: string, options?: ResetOptions): Promise<{ readonly kind: 'reset' } | AccountFailure> {
+    const policy = options?.discardSession === true ? 'discard' : 'discardUnreadable';
+    return this.#withAccount<{ readonly kind: 'reset' }>(accountKey, null, policy, async ({ state, commit }, sessionDiscarded) => {
       if (state.authHalted || sessionDiscarded) await commit({ ...state, authHalted: false, session: null });
       return { kind: 'reset' };
     });

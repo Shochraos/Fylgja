@@ -30,6 +30,8 @@ export const failureReasons = Object.freeze([
   'deliveryFailed',
   'stateUnreadable',
   'stateWriteFailed',
+  'sessionUnreadable',
+  'sessionFormatUnknown',
   'unexpectedError',
   'committedBookingMissing',
   'referenceReused',

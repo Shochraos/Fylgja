@@ -37,8 +37,16 @@ export async function sealSession(key: CryptoKey, accountKey: string, session: s
   return sealed;
 }
 
-export async function openSession(key: CryptoKey, accountKey: string, sealed: Uint8Array): Promise<string | undefined> {
-  if (sealed.length < 1 + nonceBytes + tagBytes || sealed[0] !== version) return undefined;
+export type OpenedSession =
+  | { readonly kind: 'opened'; readonly session: string }
+  | { readonly kind: 'unknownFormat' }
+  | { readonly kind: 'undecryptable' };
+
+const undecryptable: OpenedSession = Object.freeze({ kind: 'undecryptable' });
+
+export async function openSession(key: CryptoKey, accountKey: string, sealed: Uint8Array): Promise<OpenedSession> {
+  if (sealed.length > 0 && sealed[0] !== version) return { kind: 'unknownFormat' };
+  if (sealed.length < 1 + nonceBytes + tagBytes) return undecryptable;
   try {
     const iv = sealed.slice(1, 1 + nonceBytes);
     const plain = await crypto.subtle.decrypt(
@@ -46,8 +54,8 @@ export async function openSession(key: CryptoKey, accountKey: string, sealed: Ui
       key,
       sealed.slice(1 + nonceBytes),
     );
-    return new TextDecoder('utf-8', { fatal: true }).decode(plain);
+    return { kind: 'opened', session: new TextDecoder('utf-8', { fatal: true }).decode(plain) };
   } catch {
-    return undefined;
+    return undecryptable;
   }
 }

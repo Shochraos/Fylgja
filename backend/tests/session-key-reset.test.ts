@@ -36,7 +36,7 @@ async function lostKeyScenario(withStore: WithStore) {
 
   const refused: (string | undefined)[] = [];
   const unreadable = await withStore('second', (store) => syncAccount(store, fakeWindow, bankReader(refused)));
-  expectSafeDiagnostic(unreadable).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+  expectSafeDiagnostic(unreadable).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
   expect(refused).toEqual([]);
 
   expect(await withStore('second', (store) => store.resetAuth(fakeIng.accountKey))).toEqual({ kind: 'reset' });
