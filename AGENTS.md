@@ -39,6 +39,7 @@ From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --n
 
 - Track all work in GitHub issues. When you discover a problem or start a new feature, create an issue for it before working on it.
 - Assign every issue to a milestone. If no existing milestone fits, ask the owner which one to use or whether to create a new one.
-- When an issue contains several independent tasks, split them into sub-issues of that issue.
+- Scope each issue to one process or feature. List its smaller steps or related findings as a task list in the issue body rather than as separate issues.
+- Use sub-issues only for a large piece of work that splits into substantial parts, such as the pages of a new frontend.
 - Reference the issue in the branch's pull request so that merging it closes the issue.
 - Keep issues free of private data: no credentials, IBANs, amounts, booking text or raw FinTS messages.
