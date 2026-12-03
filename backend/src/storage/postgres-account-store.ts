@@ -317,7 +317,8 @@ export class PostgresAccountStore implements AccountStore {
       if (runId === null) return value;
       if (outcome.kind !== 'committed')
         await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null, resultReason(value));
-      else if (outcome.staged.stateOnly) await this.#recordReason(tx, runId, resultReason(value));
+      else if (outcome.staged.stateOnly)
+        await tx.transaction((savepoint) => this.#recordReason(savepoint, runId, resultReason(value))).catch(() => {});
       return value;
     });
   }

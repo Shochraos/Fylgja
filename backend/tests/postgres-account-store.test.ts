@@ -268,6 +268,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         ).toEqual(value);
         await withClient(url, async (sql) => {
           expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: 'loginRejected' }]);
+          expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
         });
       });
     });
@@ -284,7 +285,32 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         ).toEqual({ kind: 'authHalted' });
         await withClient(url, async (sql) => {
           expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: null }]);
+          expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
         });
+      });
+    });
+  });
+
+  test('a run whose reason cannot be saved keeps the committed auth halt', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        await sql`create function refuse_reason() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$`;
+        await sql`create trigger refuse_reason before update of reason on sync_runs for each row when (old.finished_at is not null) execute function refuse_reason()`;
+      });
+      await withStore(url, await newKey(), async (store) => {
+        const value = { kind: 'authHalted', reason: 'loginRejected' } as const;
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit({ ...tx.state, authHalted: true });
+            return value;
+          }),
+        ).toEqual(value);
+      });
+      await withClient(url, async (sql) => {
+        expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: null }]);
+        expect(await sql`select auth_halted from sync_state`).toEqual([{ auth_halted: true }]);
+        await sql`drop trigger refuse_reason on sync_runs`;
+        await sql`drop function refuse_reason`;
       });
     });
   });
