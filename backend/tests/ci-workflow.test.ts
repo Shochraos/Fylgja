@@ -52,6 +52,48 @@ describe('backend.yml PostgreSQL service', () => {
   });
 });
 
+describe('backend.yml Docker job', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(workflows, 'backend.yml'), 'utf8')) as {
+    jobs: Record<string, { services?: unknown; steps?: { run?: string; if?: string; env?: unknown }[] }>;
+  };
+  const docker = workflow.jobs.docker;
+  const runs = (docker?.steps ?? []).map((step) => step.run ?? '');
+  const position = (pattern: RegExp) => runs.findIndex((run) => pattern.test(run));
+  const imageVerifier =
+    'docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null';
+
+  test('exists beside the backend job without a service of its own', () => {
+    expect(Object.keys(workflow.jobs).sort()).toEqual(['backend', 'docker']);
+    expect(docker?.services).toBeUndefined();
+  });
+
+  test('generates the database password and session key in the job', () => {
+    const generate = runs[position(/> \.env$/m)] ?? '';
+    expect(generate).toContain('umask 077');
+    expect(generate).toContain('openssl rand -base64 32');
+    expect(generate).toMatch(/password="\$\(openssl rand -hex \d+\)"/);
+    expect(generate).toContain('::add-mask::');
+    expect(generate).toContain('DATABASE_URL=postgres://finance:$password@postgres:5432/finance');
+    expect(docker?.steps?.every((step) => step.env === undefined)).toBe(true);
+  });
+
+  test('builds the image, starts the bundled database and runs the synthetic verifier in the image', () => {
+    const build = position(/^docker compose build app$/);
+    const start = position(/^docker compose --profile bundled-db up --detach --wait postgres$/);
+    const verify = runs.indexOf(imageVerifier);
+    expect(position(/> \.env$/m)).toBeLessThan(build);
+    expect(build).toBeGreaterThan(-1);
+    expect(start).toBeGreaterThan(build);
+    expect(verify).toBeGreaterThan(start);
+  });
+
+  test('always removes the bundled database afterwards', () => {
+    const cleanup = docker?.steps?.at(-1);
+    expect(cleanup?.run).toBe('docker compose --profile bundled-db down --volumes');
+    expect(cleanup?.if).toBe('always()');
+  });
+});
+
 const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
 const job = (step: string) => `jobs:\n  backend:\n    steps:\n      ${step}`;
 

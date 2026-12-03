@@ -54,3 +54,37 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: bun run --no-env-file verify:fints --mode=synthetic </dev/null
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Generate a throwaway .env
+        run: |
+          umask 077
+          password="$(openssl rand -hex 24)"
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$password"
+          echo "::add-mask::$key"
+          {
+            echo "POSTGRES_PASSWORD=$password"
+            echo "DATABASE_URL=postgres://finance:$password@postgres:5432/finance"
+            echo "FINANCE_TRACKER_SESSION_KEY=$key"
+          } > .env
+      - name: Build the image
+        run: docker compose build app
+      - name: Start the bundled database
+        run: docker compose --profile bundled-db up --detach --wait postgres
+      - name: Verify synthetic FinTS in the image
+        run: docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null
+      - name: Remove the bundled database
+        if: always()
+        run: docker compose --profile bundled-db down --volumes
