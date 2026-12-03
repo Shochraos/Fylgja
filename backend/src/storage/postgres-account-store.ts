@@ -16,6 +16,7 @@ import {
   isNextState,
   isProfile,
   isWindow,
+  resultReason,
   type StoreAccount,
   sameCommitted,
   sameState,
@@ -141,7 +142,7 @@ export class PostgresAccountStore implements AccountStore {
       .where(eq(balanceSnapshots.accountId, accountId))
       .orderBy(desc(balanceSnapshots.id))
       .limit(1);
-    requireValid(snapshot && isCurrency(snapshot.currency), 'stateUnreadable');
+    requireValid(snapshot && isCurrency(snapshot.currency) && snapshot.currency === this.#account.currency, 'stateUnreadable');
     const rows = evidenceRows(await this.#loadEvidence(tx, accountId), through);
     requireValid(rows, 'stateUnreadable');
     return {
@@ -183,10 +184,10 @@ export class PostgresAccountStore implements AccountStore {
     return run.id;
   }
 
-  async #finishRun(tx: Transaction, runId: number, result: string, added: number | null): Promise<void> {
+  async #finishRun(tx: Transaction, runId: number, result: string, added: number | null, reason: FailureReason | null): Promise<void> {
     const finished = await tx
       .update(syncRuns)
-      .set({ finishedAt: new Date(), result, added })
+      .set({ finishedAt: new Date(), result, added, reason })
       .where(and(eq(syncRuns.id, runId), isNull(syncRuns.finishedAt)))
       .returning({ id: syncRuns.id });
     requireValid(finished.length === 1, 'stateWriteFailed');
@@ -202,7 +203,7 @@ export class PostgresAccountStore implements AccountStore {
     }
     await this.#writeState(tx, accountId, next);
     requireValid(sameState(await this.#load(tx, accountId), next), 'stateWriteFailed');
-    if (runId !== null) await this.#finishRun(tx, runId, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null);
+    if (runId !== null) await this.#finishRun(tx, runId, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null, null);
   }
 
   async #attempt(
@@ -306,7 +307,7 @@ export class PostgresAccountStore implements AccountStore {
         (next, delivery) => this.#attempt(tx, accountId, runId, state, next, delivery),
       );
       if (outcome.kind !== 'committed' && runId !== null)
-        await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null);
+        await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null, resultReason(value));
       return value;
     });
   }

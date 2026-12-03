@@ -194,6 +194,85 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
+  test('a run without a commit stores the fixed reason the op returned', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const value = { kind: 'incomplete', reason: 'windowSkipsCheckpoint' } as const;
+        expect(await store.withAccount(accountKey, window, async () => value)).toEqual(value);
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'noChange', reason: 'windowSkipsCheckpoint' }]);
+        });
+      });
+    });
+  });
+
+  test('a run whose op returns an unknown reason stores no reason', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        expect(await store.withAccount(accountKey, window, async () => ({ kind: 'x', reason: 'notAReason' }))).toEqual({
+          kind: 'x',
+          reason: 'notAReason',
+        });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'noChange', reason: null }]);
+        });
+      });
+    });
+  });
+
+  test('a rejected commit stores the reason the op returned', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        await commitInitial(store, [first, second]);
+        const clash = { ...booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }), matchKey: first.matchKey };
+        const result = await store.withAccount(accountKey, window, async (tx) => {
+          await rejectionOf(tx.commit(committedState([first, second, third, clash], 'fixture-session-new'), delivery([third, clash])));
+          return { kind: 'deliveryFailed', reason: 'deliveryFailed' } as const;
+        });
+        expect(result).toEqual({ kind: 'deliveryFailed', reason: 'deliveryFailed' });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs order by id`).toEqual([
+            { result: 'complete', reason: null },
+            { result: 'rejected', reason: 'deliveryFailed' },
+          ]);
+        });
+      });
+    });
+  });
+
+  test('a committed run stores no reason', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit(committedState([first]), delivery([first]));
+            return { kind: 'incomplete', reason: 'windowSkipsCheckpoint' } as const;
+          }),
+        ).toEqual({ kind: 'incomplete', reason: 'windowSkipsCheckpoint' });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'complete', reason: null }]);
+        });
+      });
+    });
+  });
+
+  test('a newest balance snapshot in another currency than the account gives stateUnreadable without starting a run', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, (store) => commitInitial(store));
+      await withClient(url, (sql) => sql`update balance_snapshots set currency = 'USD' where id = (select max(id) from balance_snapshots)`);
+      await withStore(url, key, async (store) => {
+        let called = false;
+        const result = await store.withAccount(accountKey, window, async () => {
+          called = true;
+        });
+        expect(result).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(called).toBe(false);
+      });
+      await withClient(url, async (sql) => expect((await counts(sql))?.runs).toBe(1));
+    });
+  });
+
   test('committed rows, occurrences, digests, balance and session round-trip, and later commits keep first sight', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
