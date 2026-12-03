@@ -3,7 +3,7 @@ import { SQL } from 'bun';
 import { asc } from 'drizzle-orm';
 import type { AccountState, AccountStore } from '../src/banking/account-store';
 import { bookingId, bookingMatchKey } from '../src/banking/booking-identity';
-import type { Booking, ReadAccount } from '../src/banking/fints/types';
+import type { Booking, PendingEntry, ReadAccount } from '../src/banking/fints/types';
 import { syncAccount } from '../src/banking/sync';
 import { importBookings } from '../src/live-check/bookings-import';
 import { closeDatabase, openDatabase } from '../src/storage/database';
@@ -332,6 +332,19 @@ test('a commit whose outcome is lost fails the run and leaves it open for recove
   expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
   expect(store.data.runs.map((entry) => entry.result)).toEqual([null]);
   expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+});
+
+test('an import leaves the pending rows of the last read untouched', async () => {
+  const store = new MemoryAccountStore(account);
+  const pending: PendingEntry = { bookingDate: '2026-02-01', amountMinor: -42n, currency: 'EUR', description: 'Synthetic pending' };
+  const read: ReadAccount = async (window, session) => {
+    const result = await reader([coffee])(window, session);
+    return result.kind === 'complete' ? { ...result, pending: [pending] } : result;
+  };
+  expect(await syncAccount(store, { accountKey, from: '2026-01-01', to: '2026-01-31' }, read)).toMatchObject({ kind: 'complete' });
+  expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 3, kept: 1, through: '2026-01-31' });
+  expect(store.deliveries.at(-1)).not.toHaveProperty('pending');
+  expect(store.data.pending).toEqual([pending]);
 });
 
 describe('importBookings refuses an invalid file', () => {

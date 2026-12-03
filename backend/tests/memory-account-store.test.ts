@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test';
-import type { AccountState } from '../src/banking/account-store';
+import type { AccountState, Delivery } from '../src/banking/account-store';
 import { ValidationError } from '../src/banking/fints/checks';
-import type { ReadAccount } from '../src/banking/fints/types';
+import type { PendingEntry, ReadAccount } from '../src/banking/fints/types';
 import { syncAccount } from '../src/banking/sync';
 import { emptyBankData, MemoryAccountStore } from './fixtures/memory-account-store';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
@@ -340,6 +340,109 @@ test('a delivery without a balance is rejected while no balance is saved', async
   expect(outcome).toBe('rejected');
   expect(store.data.balances).toHaveLength(0);
   expect(store.data.checkpoint).toBeNull();
+});
+
+const held: PendingEntry = {
+  bookingDate: '2026-01-30',
+  valueDate: '2026-01-31',
+  amountMinor: -2500n,
+  currency: 'EUR',
+  bankReference: 'fixture pending reference',
+  description: 'fixture pending text',
+};
+const queued: PendingEntry = { bookingDate: '2026-02-01', amountMinor: 300n, currency: 'EUR' };
+
+async function bookedDelivery(): Promise<Delivery> {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  const delivery = store.deliveries[0];
+  if (!delivery) throw new Error('expected a delivery');
+  const { pending: _pending, ...rest } = delivery;
+  return { ...rest, added: 0 };
+}
+
+function deliver(delivery: Delivery | undefined): Promise<string | object> {
+  return store.withAccount(window.accountKey, range, ({ state, commit }) =>
+    commit(state, delivery).then(
+      () => 'committed',
+      () => 'rejected',
+    ),
+  );
+}
+
+test('a committed delivery replaces the pending rows, an empty list clears them and a delivery without pending leaves them', async () => {
+  const delivery = await bookedDelivery();
+  expect(store.data.pending).toEqual([]);
+  expect(await deliver({ ...delivery, pending: [held, queued] })).toBe('committed');
+  expect(store.data.pending).toEqual([held, queued]);
+  expect(await deliver({ ...delivery, pending: [queued] })).toBe('committed');
+  expect(store.data.pending).toEqual([queued]);
+  expect(await deliver(delivery)).toBe('committed');
+  expect(await deliver(undefined)).toBe('committed');
+  expect(store.data.pending).toEqual([queued]);
+  expect(await deliver({ ...delivery, pending: [] })).toBe('committed');
+  expect(store.data.pending).toEqual([]);
+});
+
+test('stored pending rows are frozen copies with only the known fields', async () => {
+  const delivery = await bookedDelivery();
+  const extra = { ...held, entryStatus: 'pending', note: 'fixture extra field' } as PendingEntry;
+  const sent = [extra];
+  expect(await deliver({ ...delivery, pending: sent })).toBe('committed');
+  sent.push(queued);
+  expect(store.data.pending).toEqual([held]);
+  expect(Object.isFrozen(store.data.pending) && store.data.pending.every((entry) => Object.isFrozen(entry))).toBe(true);
+});
+
+test.each(['rejected', 'lost'] as const)('a %s commit leaves the pending rows', async (failure) => {
+  const delivery = await bookedDelivery();
+  expect(await deliver({ ...delivery, pending: [held] })).toBe('committed');
+  store.failNextCommit(failure);
+  await deliver({ ...delivery, pending: [queued] });
+  expect(store.data.pending).toEqual([held]);
+});
+
+test('a commit rejected because the state does not read back leaves the pending rows', async () => {
+  const delivery = await bookedDelivery();
+  expect(await deliver({ ...delivery, pending: [held] })).toBe('committed');
+  const outcome = await store.withAccount(window.accountKey, range, ({ state, commit }) =>
+    commit({ ...state, committed: state.committed && { ...state.committed, rows: [] } }, { ...delivery, pending: [queued] }).then(
+      () => 'committed',
+      () => 'rejected',
+    ),
+  );
+  expect(outcome).toBe('rejected');
+  expect(store.data.pending).toEqual([held]);
+});
+
+test('a run that does not complete leaves the pending rows', async () => {
+  const delivery = await bookedDelivery();
+  expect(await deliver({ ...delivery, pending: [held] })).toBe('committed');
+  expectSafeDiagnostic(await syncAccount(store, window, async () => ({ kind: 'incomplete', reason: 'pendingIncomplete' }))).toEqual({
+    kind: 'incomplete',
+    reason: 'pendingIncomplete',
+  });
+  expect(store.data.pending).toEqual([held]);
+});
+
+test.each([
+  ['another currency', [{ ...held, currency: 'USD' }]],
+  ['an invalid currency', [{ ...held, currency: 'EURO' }]],
+  ['no date', [{ amountMinor: 1n, currency: 'EUR' }]],
+  ['a number amount', [{ ...held, amountMinor: 1 }]],
+  ['an invalid booking date', [{ ...held, bookingDate: '2026-02-30' }]],
+  ['an invalid value date', [{ ...queued, valueDate: '20260201' }]],
+  ['a number description', [{ ...held, description: 1 }]],
+  ['a number bank reference', [{ ...held, bankReference: 1 }]],
+  ['a null entry', [held, null]],
+  ['a pending object', { 0: held }],
+] as const)('a delivery with pending rows with %s is rejected and leaves the stored ones', async (_name, pending) => {
+  const delivery = await bookedDelivery();
+  expect(await deliver({ ...delivery, pending: [queued] })).toBe('committed');
+  const before = store.state();
+  expect(await deliver({ ...delivery, pending: pending as unknown as readonly PendingEntry[] })).toBe('rejected');
+  expect(store.data.pending).toEqual([queued]);
+  expect(store.state()).toEqual(before);
+  expect(store.data.runs.at(-1)?.result).toBe('rejected');
 });
 
 const first = { accountKey: window.accountKey as string, bankCode: loginKey, iban: 'DE02500105170000000000', currency: 'EUR' };

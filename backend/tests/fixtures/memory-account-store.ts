@@ -27,7 +27,7 @@ import {
 } from '../../src/banking/account-store-checks';
 import { type CommitAttempt, runWithSingleCommit } from '../../src/banking/commit-outcome';
 import { ValidationError } from '../../src/banking/fints/checks';
-import type { FailureReason } from '../../src/banking/fints/types';
+import type { FailureReason, PendingEntry } from '../../src/banking/fints/types';
 import { LoginScopes, mayOpenJournal, startLoginWrite } from '../../src/banking/login-scope';
 import { isAccountKey, isSession } from '../../src/banking/state-values';
 
@@ -62,6 +62,7 @@ export interface MemoryAccountData {
   checkpoint: { readonly window: DateRange; readonly through: string } | null;
   bookings: Map<string, MemoryBooking>;
   balances: MemoryBalance[];
+  pending: readonly PendingEntry[];
   runs: MemoryRun[];
 }
 
@@ -71,7 +72,7 @@ export interface MemoryBankData {
 }
 
 type LoginFields = Pick<MemoryLoginData, 'authHalted' | 'session' | 'sessionKey'>;
-type AccountFields = Pick<MemoryAccountData, 'checkpoint' | 'bookings' | 'balances'>;
+type AccountFields = Pick<MemoryAccountData, 'checkpoint' | 'bookings' | 'balances' | 'pending'>;
 type LoginWrite = { readonly kind: 'state'; readonly next: LoginState } | { readonly kind: 'session'; readonly session: string };
 type Saved = 'saved' | 'halted';
 
@@ -98,6 +99,21 @@ export function emptyBankData(): MemoryBankData {
 function withoutText(booking: MemoryBooking): MemoryBooking {
   const { description: _description, bankReference: _bankReference, ...rest } = booking;
   return rest;
+}
+
+function pendingRows(pending: readonly PendingEntry[]): readonly PendingEntry[] {
+  return Object.freeze(
+    pending.map(({ amountMinor, currency, bookingDate, valueDate, bankReference, description }) =>
+      Object.freeze({
+        amountMinor,
+        currency,
+        ...(bookingDate === undefined ? {} : { bookingDate }),
+        ...(valueDate === undefined ? {} : { valueDate }),
+        ...(bankReference === undefined ? {} : { bankReference }),
+        ...(description === undefined ? {} : { description }),
+      }),
+    ),
+  );
 }
 
 function failed(reason: FailureReason): StoreFailure {
@@ -187,6 +203,7 @@ export class MemoryAccountStore implements BankStore {
         checkpoint: null,
         bookings: new Map(),
         balances: [],
+        pending: Object.freeze([]),
         runs: [],
       });
     }
@@ -306,6 +323,7 @@ export class MemoryAccountStore implements BankStore {
     if (!isNextState(next) || !sameLoginFields(target.login, loaded)) return rejected;
     const bookings = new Map(target.bookings);
     const balances = [...target.balances];
+    let pending = target.pending;
     if (delivery === undefined) {
       if (!sameCommitted(next.committed, state.committed)) return rejected;
     } else {
@@ -315,6 +333,7 @@ export class MemoryAccountStore implements BankStore {
         const { amountMinor, currency: balanceCurrency, observedAt } = delivery.balance;
         balances.push({ amountMinor, currency: balanceCurrency, observedAt: new Date(observedAt).toISOString() });
       }
+      if (delivery.pending !== undefined) pending = pendingRows(delivery.pending);
     }
     const committed = next.committed;
     const login = { authHalted: next.authHalted, session: next.session, sessionKey: next.session === null ? null : this.#sessionKey };
@@ -322,6 +341,7 @@ export class MemoryAccountStore implements BankStore {
       checkpoint: committed === null ? null : { window: { ...committed.window }, through: committed.through },
       bookings,
       balances,
+      pending,
     };
     try {
       if (!sameState(loadState(login, account, this.#sessionKey), next)) return rejected;

@@ -55,7 +55,7 @@ export interface Money {
 export interface Booking extends Money {
   readonly bookingDate: string;
   readonly valueDate: string;
-  readonly entryStatus: 'booked' | 'pending';
+  readonly entryStatus: 'booked';
   readonly bankReference?: string;
   readonly description?: string;
 }

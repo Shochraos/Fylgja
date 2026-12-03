@@ -594,7 +594,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     const cases: [string, StoredBooking][] = [
       ['currency EURO', booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }, 'EURO')],
       ['another currency', booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }, 'USD')],
-      ['pending', { ...third, entryStatus: 'pending' }],
+      ['pending', { ...third, entryStatus: 'pending' } as unknown as StoredBooking],
       ['bad booking date', { ...third, bookingDate: '2026-02-30' }],
       ['bad value date', { ...third, valueDate: '20260105' }],
       ['occurrence 0', { ...third, occurrence: 0 }],
