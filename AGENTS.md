@@ -37,7 +37,8 @@ From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --n
 
 ## Issue-driven development
 
-- Track all work in GitHub issues. When you discover a problem or start a new feature, create an issue for it before working on it.
+- Track all work in GitHub issues. Create a new issue before starting a new feature or a large-scale problem. Do not open issues for small problems; fix them in the current work and list them in its issue's task list.
+- Handle follow-up problems that arise from an open pull request's work in that same pull request, not in a new one. Add them to the task list of the issue the pull request closes instead of opening a separate issue.
 - Assign every issue to a milestone. If no existing milestone fits, ask the owner which one to use or whether to create a new one.
 - Scope each issue to one process or feature. List its smaller steps or related findings as a task list in the issue body rather than as separate issues.
 - Use sub-issues only for a large piece of work that splits into substantial parts, such as the pages of a new frontend.
