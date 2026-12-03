@@ -131,6 +131,8 @@ If a read fails and the reason does not explain why, do not retry right away. A 
 
 `busy` means another live check is using the same account. If a read stopped without finishing, for example because the container was killed, the next command returns `recoveryRequired` with `interruptedRun`. Run `recover`. `Recovered.` means the unfinished run was closed, the previous checkpoint still applies and authentication is halted. Then run `reset-auth` before the next read. Do not delete rows from the database to force a retry.
 
+`failed (stateUnreadable)` means the saved bookings or checkpoint could not be read. Nothing was changed. If it repeats, restore the database from your latest backup, as described in [Backups](#backups).
+
 ### Backups
 
 The bookings, balances and checkpoints exist only in the database. Back it up with `pg_dump`. For the bundled database:
@@ -155,7 +157,7 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 
 If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (sessionUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
 
-`failed (sessionFormatUnknown)` means a newer version saved the session; update the app instead of running `reset-auth`, which refuses to discard it.
+`failed (sessionFormatUnknown)` means a newer version of the app saved the session or the stored session is damaged. Plain `reset-auth` refuses to discard it. Update the app first. If it is already current, run `reset-auth --discard-session`. It discards any stored session and any login halt, and keeps your bookings, balances and checkpoint. The next read logs in as a new installation, and ING registers it as a new device.
 
 ### Sync diagnostics
 

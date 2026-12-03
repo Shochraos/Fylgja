@@ -5,7 +5,7 @@ import type { StoreSettingsProblem } from './store-settings';
 
 export type LiveCommand =
   | { readonly kind: 'read'; readonly from: string; readonly to: string; readonly diagnose: boolean }
-  | { readonly kind: 'reset-auth' }
+  | { readonly kind: 'reset-auth'; readonly discardSession: boolean }
   | { readonly kind: 'recover' }
   | { readonly kind: 'import'; readonly file: string };
 
@@ -33,10 +33,11 @@ export type SetupProblem =
 
 const windowDays = 90;
 const diagnoseFlag = '--diagnose';
+const discardSessionFlag = '--discard-session';
 const maxAccountKeyLength = 256;
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
-  usage: 'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
+  usage: 'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
   accountKeyMissing: 'Set FINANCE_TRACKER_ACCOUNT_KEY to the name under which this account is stored first.',
   accountKeyInvalid: 'FINANCE_TRACKER_ACCOUNT_KEY must be 1 to 256 characters, not only spaces, and without control characters.',
@@ -77,10 +78,16 @@ function parseRead(rest: readonly string[]): LiveCommand | undefined {
   return { kind: 'read', from, to, diagnose: flags === 1 };
 }
 
+function parseResetAuth(rest: readonly string[]): LiveCommand | undefined {
+  if (rest.length === 0) return { kind: 'reset-auth', discardSession: false };
+  return rest.length === 1 && rest[0] === discardSessionFlag ? { kind: 'reset-auth', discardSession: true } : undefined;
+}
+
 export function parseCommand(args: readonly string[]): LiveCommand | undefined {
   const [command, ...rest] = args;
   if (command === 'read') return parseRead(rest);
-  if (command === 'reset-auth' || command === 'recover') return rest.length === 0 ? { kind: command } : undefined;
+  if (command === 'reset-auth') return parseResetAuth(rest);
+  if (command === 'recover') return rest.length === 0 ? { kind: command } : undefined;
   if (command === 'import') {
     const file = parseOptions(rest, ['file'])?.get('file');
     return file === undefined ? undefined : { kind: 'import', file };

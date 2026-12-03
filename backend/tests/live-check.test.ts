@@ -25,7 +25,10 @@ const unfinishedRead = 'The read did not finish. Note the reason above.';
 const savedLine = 'Saved to the database.';
 const sessionUnreadableHint =
   'The saved FinTS session could not be decrypted. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
-const sessionFormatUnknownHint = 'The saved FinTS session was written by a newer version of this app. Update the app; nothing was changed.';
+const sessionFormatUnknownHint =
+  'The saved FinTS session was written by a newer version of this app or is damaged. Update the app; if it is already current, run reset-auth --discard-session. Nothing was changed.';
+const stateUnreadableHint = 'The saved sync state could not be read. If this repeats, restore the database from your latest backup.';
+const discardedLine = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
 const accountKeyMismatchHint = 'The saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN.';
 const readArgs = ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`];
 const invalidImport = 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.';
@@ -245,13 +248,31 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect(await stored()).toBe(before);
   });
 
-  test('unreadable stored evidence prints no session hint', async () => {
+  test('reset-auth --discard-session discards a session of an unknown format and keeps the bookings', async () => {
+    expect((await run('initial')).code).toBe(0);
+    await withSql((sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2)`);
+    const reset = await run('initial', { args: ['reset-auth', '--discard-session'] });
+    expect(reset.code).toBe(0);
+    expect(reset.out).toEqual([discardedLine]);
+    expect(reset.err).toEqual([]);
+    expect(reset.counts).toEqual({ factory: 0, wire: 0 });
+    expect(await withSql((sql) => sql`select session_ciphertext from sync_state`)).toEqual([{ session_ciphertext: null }]);
+    expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
+    const again = await run('initial');
+    expect(again.code).toBe(0);
+    expect(again.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+  });
+
+  test('unreadable stored evidence explains stateUnreadable for read and reset-auth', async () => {
     expect((await run('initial')).code).toBe(0);
     await withSql((sql) => sql`update balance_snapshots set currency = 'eur'`);
     const result = await run('initial');
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['failed (stateUnreadable)', unfinishedRead]);
+    expect(result.out).toEqual(['failed (stateUnreadable)', unfinishedRead, stateUnreadableHint]);
     expect(result.counts.wire).toBe(0);
+    const reset = await run('initial', { args: ['reset-auth', '--discard-session'] });
+    expect(reset.code).toBe(1);
+    expect(reset.out).toEqual(['failed (stateUnreadable)', 'Authentication was not reset. Note the reason above.', stateUnreadableHint]);
   });
 
   test('reports a save the database rejects without moving the checkpoint, and the next read starts over', async () => {

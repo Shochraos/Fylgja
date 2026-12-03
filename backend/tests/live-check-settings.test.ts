@@ -53,14 +53,18 @@ describe('parseCommand', () => {
 
   test('names every command in the usage message', () => {
     expect(setupMessages.usage).toBe(
-      'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
+      'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH',
     );
     expectPrivateOutput(setupMessages.usage, '');
   });
 
   test('accepts reset-auth and recover', () => {
-    expect(parse(['reset-auth'])).toEqual({ kind: 'reset-auth' });
+    expect(parse(['reset-auth'])).toEqual({ kind: 'reset-auth', discardSession: false });
     expect(parse(['recover'])).toEqual({ kind: 'recover' });
+  });
+
+  test('accepts reset-auth with --discard-session', () => {
+    expect(parse(['reset-auth', '--discard-session'])).toEqual({ kind: 'reset-auth', discardSession: true });
   });
 
   test('accepts import with a file', () => {
@@ -83,6 +87,10 @@ describe('parseCommand', () => {
     [['reset-auth', '--dir=/d']],
     [['recover', '--dir=/d']],
     [['reset-auth', 'extra']],
+    [['reset-auth', '--discard-session', '--discard-session']],
+    [['reset-auth', '--other']],
+    [['reset-auth', '--discard-session=1']],
+    [['recover', '--discard-session']],
     [['import']],
     [['import', '--file=']],
     [['import', '--file']],

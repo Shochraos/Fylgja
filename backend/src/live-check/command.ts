@@ -42,14 +42,17 @@ const hints: Readonly<Record<string, string>> = {
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
+const sessionDiscarded = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
-type HintedReason = 'accountKeyMismatch' | 'sessionUnreadable' | 'sessionFormatUnknown';
+type HintedReason = 'accountKeyMismatch' | 'sessionUnreadable' | 'sessionFormatUnknown' | 'stateUnreadable';
 const reasonHints: Readonly<Record<HintedReason, string>> = {
   accountKeyMismatch: 'The saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN.',
   sessionUnreadable:
     'The saved FinTS session could not be decrypted. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.',
-  sessionFormatUnknown: 'The saved FinTS session was written by a newer version of this app. Update the app; nothing was changed.',
+  sessionFormatUnknown:
+    'The saved FinTS session was written by a newer version of this app or is damaged. Update the app; if it is already current, run reset-auth --discard-session. Nothing was changed.',
+  stateUnreadable: 'The saved sync state could not be read. If this repeats, restore the database from your latest backup.',
 };
 const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
@@ -158,9 +161,9 @@ async function maintain(
   store: AccountStore,
 ): Promise<number> {
   if (command.kind === 'reset-auth') {
-    const result = await store.resetAuth(config.accountKey);
+    const result = await store.resetAuth(config.accountKey, command.discardSession ? { discardSession: true } : undefined);
     if (result.kind !== 'reset') return report(io, result, notReset);
-    io.out('Authentication reset. The next read logs in again.');
+    io.out(command.discardSession ? sessionDiscarded : 'Authentication reset. The next read logs in again.');
     return 0;
   }
   const result = await store.recoverInterruptedRun(config.accountKey, { acknowledgeUnknownOutcome: true });

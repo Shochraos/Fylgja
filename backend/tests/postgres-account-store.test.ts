@@ -466,6 +466,59 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
+  test('resetAuth with discardSession discards a session of an unknown format and keeps bookings, checkpoint and balance', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, (store) => commitInitial(store));
+      await withClient(
+        url,
+        (sql) => sql`update sync_state set session_ciphertext = set_byte(session_ciphertext, 0, 2), auth_halted = true`,
+      );
+      const kept = (sql: SQL) =>
+        Promise.all([
+          sql`select * from bookings order by id`,
+          sql`select * from balance_snapshots order by id`,
+          sql`select account_id, window_from, window_to, through from sync_state`,
+          sql`select * from sync_runs order by id`,
+        ]);
+      const before = await withClient(url, kept);
+      await withStore(url, key, async (store) => {
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+      });
+      expect(await withClient(url, kept)).toEqual(before);
+      await withClient(url, async (sql) => {
+        expect(await sql`select session_ciphertext, auth_halted from sync_state`).toEqual([
+          { session_ciphertext: null, auth_halted: false },
+        ]);
+        expect((await counts(sql))?.runs).toBe(1);
+      });
+      await withStore(url, key, async (store) => {
+        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual({
+          ...committedState([first, second, third]),
+          session: null,
+        });
+      });
+    });
+  });
+
+  test('resetAuth with discardSession also discards a readable session, and plain resetAuth keeps it', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, async (store) => {
+        await commitInitial(store);
+        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state.session)).toBe('fixture-session');
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+        expect(await store.withAccount(accountKey, null, async (tx) => tx.state)).toEqual({
+          ...committedState([first, second, third]),
+          session: null,
+        });
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'reset' });
+      });
+      await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 1, states: 1, runs: 1, open: 0 }));
+    });
+  });
+
   test('a booking the database rejects rolls the whole commit back, commit rejects, and the run finishes as rejected', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
