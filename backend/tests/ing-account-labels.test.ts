@@ -116,3 +116,48 @@ test('a refused login lists nothing', async () => {
   expect(await connection.listAccounts()).toEqual({ kind: 'failed', authRejected: true, reason: 'initializationRefused' });
   expect(connection.session()).toBeUndefined();
 });
+
+test('lists an entry as unsupported when its IBAN does not end in its account number, as the read refuses it', async () => {
+  const edited = () => {
+    const bank = fakeIngBank('several-accounts');
+    const exchange: FinTSTransport = async (url, wire) => {
+      const reply = (await bank.exchange(url, wire)).replaceAll(':6+0000000043::280:', ':6+0000000046::280:');
+      return reply.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(reply.length).padStart(12, '0')}`);
+    };
+    return { bank, exchange };
+  };
+  const key = fakeExtraAccounts.listed.accountKey;
+  const reader = edited();
+  const read = await createIngConnection(configuredProfile, reader.exchange, fakeNow).readAccount(key, { ...fakeWindow, accountKey: key });
+  expect(read).toEqual({ kind: 'failed', authRejected: false, reason: 'accountNotFound' });
+  expect(reader.bank.seen).not.toContain('HKKAZ');
+  const result = await createIngConnection(configuredProfile, edited().exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts[2]).toEqual(entry(3, { type: 'SavingsAccount', supported: false, configured: key }));
+});
+
+test('lists an entry as unsupported when SEPA discovery contradicts it, as the read refuses it', async () => {
+  const edited = () => {
+    const bank = fakeIngBank('several-accounts');
+    const exchange: FinTSTransport = async (url, wire) => {
+      const reply = (await bank.exchange(url, wire)).replace(
+        `J:${fakeExtraAccounts.listed.iban}:INGDDEFFXXX:0000000043::280:`,
+        `N:${fakeExtraAccounts.listed.iban}:INGDDEFFXXX:0000000043::280:`,
+      );
+      return reply.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(reply.length).padStart(12, '0')}`);
+    };
+    return { bank, exchange };
+  };
+  const key = fakeExtraAccounts.listed.accountKey;
+  const read = await createIngConnection(configuredProfile, edited().exchange, fakeNow).readAccount(key, {
+    ...fakeWindow,
+    accountKey: key,
+  });
+  expect(read).toEqual({ kind: 'failed', authRejected: false, reason: 'accountNotFound' });
+  const result = await createIngConnection(configuredProfile, edited().exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts[2]).toMatchObject({ position: 3, supported: false, configured: key });
+  expect(result.accounts[1]).toMatchObject({ position: 2, supported: true });
+});

@@ -136,6 +136,7 @@ test.each([
   const connection = createIngConnection(severalProfile, exchange, fakeNow);
   const first = await connection.readAccount(giro.accountKey, fakeWindow);
   expect(first).toEqual(refused);
+  expect(Object.isFrozen(first)).toBe(true);
   const requests = bank.seen.length;
   const sent = initializations;
   const later = [
@@ -212,4 +213,60 @@ test('refuses an invalid login profile without a request', async () => {
     expectSafeDiagnostic(await connection.listAccounts()).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
   }
   expect(bank.seen).toEqual([]);
+});
+
+type Fault = (wire: string) => boolean;
+const ordersFor = (number: string) => (wire: string) => wire.includes(`${number}::280:`);
+const statementPage = (wire: string) => wire.includes("'HKKAZ:");
+const continuation = (wire: string) => statementPage(wire) && wire.includes('PAGE');
+
+function faultyBank(fault: Fault) {
+  const bank = fakeIngBank('several-accounts');
+  const exchange: FinTSTransport = async (url, wire) => {
+    if (fault(wire)) throw new Error(privateCanary);
+    return bank.exchange(url, wire);
+  };
+  return { bank, exchange };
+}
+
+test.each([
+  [
+    'the first statement page',
+    { kind: 'incomplete', reason: 'transportFailed' },
+    (wire: string) => statementPage(wire) && !continuation(wire),
+  ],
+  ['the page after a continuation mark', { kind: 'incomplete', reason: 'transportFailed' }, continuation],
+  ['the balance order', { kind: 'failed', authRejected: false, reason: 'transportFailed' }, (wire: string) => wire.includes("'HKSAL:")],
+] as const)('a giro fault on %s leaves the next accounts with fresh read state', async (_name, failure, step) => {
+  const giroOrder = ordersFor('0000000042');
+  const { bank, exchange } = faultyBank((wire) => giroOrder(wire) && step(wire));
+  const connection = createIngConnection(severalProfile, exchange, fakeNow);
+  const [giroResult, ...others] = await readAll(connection);
+  expectSafeDiagnostic(giroResult ?? { kind: 'complete' }).toEqual(failure);
+  expect(others.map(amountsOf)).toEqual([
+    [-500n, -500n, 4300n],
+    [-750n, -750n, 4400n],
+  ]);
+  const later = dialogsOf(bank.seen).slice(-4);
+  expect(later).toEqual([
+    ['HKIDN', 'HKKAZ', 'HKKAZ:next', 'HKEND'],
+    ['HKIDN', 'HKSAL', 'HKEND'],
+    ['HKIDN', 'HKKAZ', 'HKKAZ:next', 'HKEND'],
+    ['HKIDN', 'HKSAL', 'HKEND'],
+  ]);
+  expect(bank.seen.filter((request) => request === 'HKSYN')).toEqual(['HKSYN']);
+});
+
+test('checks a balance reply against the account being read, not the giro', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const exchange: FinTSTransport = async (url, wire) => {
+    const reply = await bank.exchange(url, wire);
+    if (!wire.includes("'HKSAL:") || !wire.includes('0000000043::280:')) return reply;
+    return reply.replace(/HISAL:4:6:(\d+)\+0000000043::280:/, 'HISAL:4:6:$1+0000000042::280:');
+  };
+  const connection = createIngConnection(severalProfile, exchange, fakeNow);
+  const [giroResult, savings, discovered] = await readAll(connection);
+  expect(amountsOf(giroResult ?? { kind: 'failed', authRejected: false, reason: 'unexpectedError' })).toEqual([-1234n, -1234n, 8000n]);
+  expectSafeDiagnostic(savings ?? { kind: 'complete' }).toEqual({ kind: 'failed', authRejected: false, reason: 'balanceInvalid' });
+  expect(amountsOf(discovered ?? { kind: 'failed', authRejected: false, reason: 'unexpectedError' })).toEqual([-750n, -750n, 4400n]);
 });

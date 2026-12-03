@@ -1,5 +1,16 @@
 import { isUnknownArray, requireValid } from './checks';
-import type { IngLoginProfile } from './ing-connection';
+
+export interface IngAccount {
+  readonly accountKey: string;
+  readonly iban: string;
+}
+
+export interface IngLoginProfile {
+  readonly productId: string;
+  readonly userId: string;
+  readonly pin: string;
+  readonly accounts: readonly IngAccount[];
+}
 
 const maxAccounts = 10;
 

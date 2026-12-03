@@ -1,8 +1,9 @@
-import type { FinTSConfig } from 'lib-fints';
+import type { BankAccount, FinTSConfig, Segment } from 'lib-fints';
 import { AccountType } from 'lib-fints';
-import { isRecord, isUnknownArray } from './checks';
+import { isRecord, isUnknownArray, requireValid } from './checks';
 import type { StatementOrder } from './ing-statements';
 import { type SdkCall, untracked } from './library-calls';
+import type { FailureReason } from './types';
 
 export const ingBankCode = '50010517';
 export const ingCountry = 280;
@@ -139,4 +140,55 @@ export function summarizeAccount(
     national: matchesNational(candidate, account) ? 'ok' : 'mismatch',
     orders: isRecord(candidate) && listsReadOrders(config, candidate, sdk) ? 'ok' : 'missing',
   });
+}
+
+export type AccountSelection =
+  | { readonly kind: 'selected'; readonly entry: BankAccount; readonly account: SelectedAccount }
+  | { readonly kind: 'refused'; readonly reason: Extract<FailureReason, 'accountNotFound' | 'replyMalformed'> };
+
+export function selectByIban(entries: unknown, iban: string): AccountSelection {
+  if (!isUnknownArray(entries)) return { kind: 'refused', reason: 'accountNotFound' };
+  const matches = entries.filter((candidate): candidate is BankAccount => isRecord(candidate) && candidate.iban === iban);
+  const entry = matches[0];
+  if (matches.length !== 1 || !entry || !sameAccountNumber(entry.accountNumber, iban.slice(-10))) {
+    return { kind: 'refused', reason: 'accountNotFound' };
+  }
+  const subAccountId: unknown = entry.subAccountId;
+  if (subAccountId !== undefined && typeof subAccountId !== 'string') return { kind: 'refused', reason: 'replyMalformed' };
+  const account: SelectedAccount = { iban, accountNumber: entry.accountNumber, subAccountId };
+  if (entries.filter((candidate) => matchesNational(candidate, account)).length !== 1) {
+    return { kind: 'refused', reason: 'accountNotFound' };
+  }
+  return { kind: 'selected', entry, account };
+}
+
+export function verifySepaRows(reply: Segment, config: FinTSConfig, account: SelectedAccount, sdk: SdkCall) {
+  const fields: unknown = reply;
+  requireValid(isRecord(fields), 'replyMalformed');
+  const { sepaAccounts } = fields;
+  if (sepaAccounts === undefined) return;
+  requireValid(isUnknownArray(sepaAccounts), 'replyMalformed');
+  for (const sepa of sepaAccounts) {
+    requireValid(isRecord(sepa), 'replyMalformed');
+    const { accountNumber, subAccountId } = sepa;
+    requireValid(typeof accountNumber === 'string', 'replyMalformed');
+    requireValid(subAccountId === undefined || typeof subAccountId === 'string', 'replyMalformed');
+    const resolved = sdk(() => config.matchBankAccount({ accountNumber, ...(subAccountId === undefined ? {} : { subAccountId }) }));
+    if (sepa.iban === account.iban || (resolved && matchesNational(resolved, account))) {
+      requireValid(sepa.isSepaAccount === true && sepa.iban === account.iban && matchesIdentity(sepa, account), 'accountNotFound');
+    }
+  }
+}
+
+export function isReadableEntry(entry: unknown, config: FinTSConfig, discoveries: readonly Segment[], sdk: SdkCall = untracked): boolean {
+  if (!isRecord(entry) || typeof entry.iban !== 'string') return false;
+  const selection = selectByIban(config.bankingInformation.upd?.bankAccounts, entry.iban);
+  if (selection.kind !== 'selected' || selection.entry !== entry) return false;
+  if (!matchesSupportedAccount(entry, selection.account, config, sdk)) return false;
+  try {
+    for (const reply of discoveries) verifySepaRows(reply, config, selection.account, sdk);
+    return true;
+  } catch {
+    return false;
+  }
 }

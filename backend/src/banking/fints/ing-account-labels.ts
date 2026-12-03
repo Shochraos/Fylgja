@@ -1,6 +1,6 @@
-import type { AccountType, FinTSConfig } from 'lib-fints';
+import type { AccountType, FinTSConfig, Segment } from 'lib-fints';
 import { isRecord, isUnknownArray } from './checks';
-import { accountTypeLabel, currencyLabel, listsOwnOrder, matchesSupportedAccount } from './ing-account-match';
+import { accountTypeLabel, currencyLabel, isReadableEntry, listsOwnOrder } from './ing-account-match';
 import type { SdkCall } from './library-calls';
 
 export interface AccountLabels {
@@ -45,19 +45,13 @@ function ibanLabel(entry: Record<string, unknown>, listed: ListedIbans): Account
   return listed.get(entryKey(entry)) === entry.iban ? 'listed' : 'sepa';
 }
 
-function isSupported(entry: Record<string, unknown>, config: FinTSConfig, sdk: SdkCall): boolean {
-  const { iban, accountNumber, subAccountId } = entry;
-  if (typeof iban !== 'string' || typeof accountNumber !== 'string') return false;
-  if (subAccountId !== undefined && typeof subAccountId !== 'string') return false;
-  return matchesSupportedAccount(entry, { iban, accountNumber, subAccountId }, config, sdk);
-}
-
 function labelEntry(
   entry: unknown,
   position: number,
   config: FinTSConfig,
   configured: readonly ConfiguredIban[],
   listed: ListedIbans,
+  discoveries: readonly Segment[],
   sdk: SdkCall,
 ): AccountLabels {
   const fields: Record<string, unknown> = isRecord(entry) ? entry : {};
@@ -70,7 +64,7 @@ function labelEntry(
     statements: listsOwnOrder(fields, 'HKKAZ') || listsOwnOrder(fields, 'HKCAZ'),
     balance: listsOwnOrder(fields, 'HKSAL'),
     depot: listsOwnOrder(fields, 'HKWPD'),
-    supported: isSupported(fields, config, sdk),
+    supported: isReadableEntry(entry, config, discoveries, sdk),
     configured: typeof iban === 'string' && iban ? configured.find((account) => account.iban === iban)?.accountKey : undefined,
   });
 }
@@ -79,7 +73,10 @@ export function labelAccounts(
   config: FinTSConfig,
   configured: readonly ConfiguredIban[],
   listed: ListedIbans,
+  discoveries: readonly Segment[],
   sdk: SdkCall,
 ): readonly AccountLabels[] {
-  return Object.freeze(userEntries(config).map((entry, index) => labelEntry(entry, index + 1, config, configured, listed, sdk)));
+  return Object.freeze(
+    userEntries(config).map((entry, index) => labelEntry(entry, index + 1, config, configured, listed, discoveries, sdk)),
+  );
 }
