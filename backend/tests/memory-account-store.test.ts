@@ -244,6 +244,8 @@ test.each([
   ['a plain error', () => new Error('private op text'), 'stateWriteFailed'],
   ['accountKeyMismatch', () => new ValidationError('accountKeyMismatch'), 'accountKeyMismatch'],
   ['stateUnreadable', () => new ValidationError('stateUnreadable'), 'stateUnreadable'],
+  ['sessionUnreadable', () => new ValidationError('sessionUnreadable'), 'sessionUnreadable'],
+  ['sessionFormatUnknown', () => new ValidationError('sessionFormatUnknown'), 'sessionFormatUnknown'],
   ['another fixed reason', () => new ValidationError('transportFailed'), 'stateWriteFailed'],
 ] as const)('an op that throws %s fails with the store reason and leaves the run open', async (_name, error, reason) => {
   const result = await store.withAccount(window.accountKey, range, async () => {

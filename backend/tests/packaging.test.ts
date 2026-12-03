@@ -275,6 +275,7 @@ describe('README.md', () => {
     expect(block).toContain('rm -r');
     expect(readme).not.toContain('test -f "$FILE" &&');
     expect(readme).not.toContain('--user "$(id -u)');
+    expect(readme).toContain('change `:ro` to `:ro,Z`');
   });
 
   test('says the live check waits for the database and Podman works too', () => {
