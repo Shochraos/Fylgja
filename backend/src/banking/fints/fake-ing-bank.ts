@@ -63,6 +63,8 @@ export type IngScenario =
   | 'sepa-iban-only'
   | 'sepa-iban-absent'
   | 'savings'
+  | 'savings-without-orders'
+  | 'fixed-deposit'
   | 'foreign-currency'
   | 'other-bank'
   | 'type-absent'
@@ -111,10 +113,21 @@ export function fakeIngBank(
   const statement = format === 'mt940' ? 'HIKAZS:7:6+1+1+0+90:N:N' : `HICAZS:7:1+1+1+0+90:N:N:${escapeField(ingCamtFormat)}`;
   const sepaParameters = (nr: number) => `HISPAS:${nr}:3+1+1+0+J:N:N:N:0`;
   const typeAbsent = scenario.startsWith('type-absent');
-  const accountType = scenario === 'savings' ? '10' : scenario === 'type-other' ? '90' : typeAbsent ? '' : '1';
+  const accountTypes: Partial<Record<IngScenario, string>> = {
+    savings: '10',
+    'savings-without-orders': '10',
+    'fixed-deposit': '20',
+    'type-other': '90',
+  };
+  const accountType = accountTypes[scenario] ?? (typeAbsent ? '' : '1');
   const permissions = (orders: readonly string[]) => orders.map((order) => `${order}:1`).join('+');
+  const withoutStatements: readonly IngScenario[] = [
+    'type-absent-without-statements',
+    'checking-without-statements',
+    'savings-without-orders',
+  ];
   const accountOrders = [
-    ...(scenario === 'type-absent-without-statements' || scenario === 'checking-without-statements' ? [] : [statementId]),
+    ...(withoutStatements.includes(scenario) ? [] : [statementId]),
     ...(scenario === 'type-absent-without-balance' ? [] : ['HKSAL']),
   ];
   const giro = (orders: readonly string[]) =>

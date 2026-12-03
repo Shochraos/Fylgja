@@ -64,6 +64,8 @@ const scenarioNames = {
   'sepa-iban-only': true,
   'sepa-iban-absent': true,
   savings: true,
+  'savings-without-orders': true,
+  'fixed-deposit': true,
   'foreign-currency': true,
   'other-bank': true,
   'type-absent': true,
@@ -783,13 +785,16 @@ const checking = {
   orders: 'ok',
 } as const;
 const untyped = { ...checking, type: 'absent' } as const;
+const savings = { ...checking, type: 'SavingsAccount' } as const;
+const needsOrders: readonly AccountSummary['type'][] = ['absent', 'SavingsAccount'];
 const failedFields = ({ kind: _kind, type, orders, ...fields }: AccountSummary) => [
-  ...(type === 'CheckingAccount' || type === 'absent' ? [] : [type]),
-  ...(type === 'absent' && orders === 'missing' ? [orders] : []),
+  ...(type === 'CheckingAccount' || needsOrders.includes(type) ? [] : [type]),
+  ...(needsOrders.includes(type) && orders === 'missing' ? [orders] : []),
   ...Object.values(fields).filter((value) => value !== 'ok' && value !== 'EUR'),
 ];
 const acceptedSummary = (scenario: IngScenario) => {
   if (scenario.startsWith('type-absent')) return untyped;
+  if (scenario.startsWith('savings')) return savings;
   return scenario === 'checking-without-statements' ? { ...checking, orders: 'missing' } : checking;
 };
 const otherIban = 'DE43500105170000000041';
@@ -817,7 +822,8 @@ const configListing = (...accounts: unknown[]) => {
 };
 
 test.each([
-  ['savings', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
+  ['savings-without-orders', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
+  ['fixed-deposit', { type: 'FixedDepositAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
   ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok', orders: 'ok' }],
   ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok', orders: 'ok' }],
   ['type-other', { type: 'Miscellaneous', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
@@ -826,7 +832,7 @@ test.each([
 ] as const)('%s: summarizes the rejected account with labels only', async (scenario, summary) => {
   for (const format of ['mt940', 'camt'] as const) {
     const { result, events } = await trace(scenario, format);
-    expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'accountNotCheckingEur' });
+    expect(result).toEqual({ kind: 'failed', authRejected: false, reason: 'accountNotSupported' });
     expect(accountEvents(events)).toEqual([{ kind: 'account', ...summary }]);
     expect(events.at(-1)).toEqual({ kind: 'account', ...summary });
     expect(events.some((event) => event.kind === 'failure')).toBe(false);
@@ -860,9 +866,20 @@ test.each(['mt940', 'camt'] as const)('%s: summarizes an account without a type 
   expect(events.every(everyObjectFrozen)).toBe(true);
 });
 
+test.each(['mt940', 'camt'] as const)('%s: summarizes a savings account with its type before every order', async (format) => {
+  const { result, events } = await trace('savings', format);
+  expect(result.kind).toBe('complete');
+  const orders = exchangeEvents(events).filter((event) => event.sent.some((segment) => /^HK(KAZ|CAZ|SAL)$/.test(segment.id)));
+  expect(orders.length).toBeGreaterThan(0);
+  expect(accountEvents(events)).toEqual(Array.from({ length: orders.length + 1 }, () => savings));
+  for (const order of orders) expect(events[events.indexOf(order) - 1]).toEqual(savings);
+  expect(failedFields(savings)).toEqual([]);
+  expect(events.every(everyObjectFrozen)).toBe(true);
+});
+
 test.each(['mt940', 'camt'] as const)('%s: summarizes the account again before the order it stops', async (format) => {
   const { result, events } = await trace('type-absent-withdrawn', format);
-  expect(result).toEqual({ kind: 'incomplete', reason: 'accountNotCheckingEur' });
+  expect(result).toEqual({ kind: 'incomplete', reason: 'accountNotSupported' });
   const withdrawn = { ...untyped, orders: 'missing' } as const;
   expect(accountEvents(events)).toEqual([untyped, withdrawn]);
   expect(events.at(-1)).toEqual(withdrawn);
@@ -903,7 +920,7 @@ test('flags a failed field in the last account summary exactly when the account 
       const { result, events } = await trace(scenario, format);
       const summaries = accountEvents(events);
       if (result.kind === 'complete') expect(summaries.length).toBeGreaterThan(0);
-      const rejected = 'reason' in result && result.reason === 'accountNotCheckingEur';
+      const rejected = 'reason' in result && result.reason === 'accountNotSupported';
       for (const [index, event] of summaries.entries()) {
         const last = index === summaries.length - 1;
         expect(json(event) === json(acceptedSummary(scenario))).toBe(!(rejected && last));

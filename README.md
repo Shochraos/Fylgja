@@ -168,7 +168,7 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | Inputs and checkpoint | `invalidProfile`, `invalidWindow`, `invalidSession`, `windowSkipsCheckpoint`, `accountKeyMismatch` |
 | Transport and FinTS dialogue | `transportFailed`, `replyMalformed`, `replyUncorrelated`, `unexpectedBankAnswer`, `tooManyExchanges` |
 | Authentication | `approvalRequired`, `loginRejected`, `initializationRefused`, `loginReplyUnreadable` |
-| Account and orders | `accountNotFound`, `accountNotCheckingEur`, `ordersUnavailable`, `lookbackExceeded` |
+| Account and orders | `accountNotFound`, `accountNotSupported`, `ordersUnavailable`, `lookbackExceeded` |
 | Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
 | Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |

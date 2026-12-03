@@ -466,18 +466,19 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   });
 
   test.each([
-    ['savings', 'account type=SavingsAccount iban=ok currency=EUR bank=ok national=ok orders=ok'],
+    ['savings-without-orders', 'account type=SavingsAccount iban=ok currency=EUR bank=ok national=ok orders=missing'],
+    ['fixed-deposit', 'account type=FixedDepositAccount iban=ok currency=EUR bank=ok national=ok orders=ok'],
     ['foreign-currency', 'account type=CheckingAccount iban=ok currency=other bank=ok national=ok orders=ok'],
     ['other-bank', 'account type=CheckingAccount iban=ok currency=EUR bank=mismatch national=ok orders=ok'],
     ['type-other', 'account type=Miscellaneous iban=ok currency=EUR bank=ok national=ok orders=ok'],
     ['type-absent-without-statements', 'account type=absent iban=ok currency=EUR bank=ok national=ok orders=missing'],
   ] as const)('%s: traces which account check failed after the exchanges before it', async (scenario, line) => {
     const plain = await run(scenario);
-    expect(plain.out).toEqual(['failed (accountNotCheckingEur)', unfinishedRead]);
+    expect(plain.out).toEqual(['failed (accountNotSupported)', unfinishedRead]);
     const result = await diagnosed(scenario);
     expect(result.code).toBe(1);
     expect(result.counts.wire).toBe(plain.counts.wire);
-    expect(result.out.slice(0, 2)).toEqual(['failed (accountNotCheckingEur)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['failed (accountNotSupported)', unfinishedRead]);
     expect(result.out.at(-1)).toBe(line);
     const trace = result.out.slice(2, -1);
     expect(trace).toHaveLength(result.counts.wire);
@@ -498,6 +499,15 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     expect(result.out[position + 1]).toStartWith('#3 sent ');
     expect(result.out.filter((line) => line.startsWith('account '))).toEqual([checkingLine]);
     expect(await bookingCount()).toBe(2);
+  });
+
+  test('reads a savings account and traces its type', async () => {
+    const line = 'account type=SavingsAccount iban=ok currency=EUR bank=ok national=ok orders=ok';
+    const result = await diagnosed('savings');
+    expect(result.code).toBe(0);
+    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.filter((entry) => entry.startsWith('account '))).toEqual([line]);
+    expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
 
   test('reads an account whose type the bank leaves out and traces it as absent', async () => {

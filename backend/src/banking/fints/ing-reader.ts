@@ -279,8 +279,8 @@ function matchesIban(iban: unknown, account: SelectedAccount): boolean {
   return iban === account.iban;
 }
 
-function isCheckingAccountCode(code: unknown): boolean {
-  return typeof code === 'number' && Number.isInteger(code) && code >= 1 && code <= 9;
+function isCodeBetween(code: unknown, min: number, max: number): boolean {
+  return typeof code === 'number' && Number.isInteger(code) && code >= min && code <= max;
 }
 
 function listsReadOrders(config: FinTSConfig, candidate: Record<string, unknown>, sdk: SdkCall): boolean {
@@ -294,18 +294,24 @@ function accountTypeSource(candidate: Record<string, unknown>): 'label' | 'unsta
   return candidate.accountTypeCode === undefined ? 'unstated' : 'code';
 }
 
-function hasCheckingAccountType(config: FinTSConfig, candidate: Record<string, unknown>, sdk: SdkCall): boolean {
+function hasSupportedAccountCode(config: FinTSConfig, candidate: Record<string, unknown>, sdk: SdkCall): boolean {
+  const code = candidate.accountTypeCode;
+  if (isCodeBetween(code, 1, 9)) return true;
+  return isCodeBetween(code, 10, 19) && listsReadOrders(config, candidate, sdk);
+}
+
+function hasSupportedAccountType(config: FinTSConfig, candidate: Record<string, unknown>, sdk: SdkCall): boolean {
   switch (accountTypeSource(candidate)) {
     case 'label':
       return candidate.accountType === AccountType.CheckingAccount;
     case 'unstated':
       return listsReadOrders(config, candidate, sdk);
     case 'code':
-      return isCheckingAccountCode(candidate.accountTypeCode);
+      return hasSupportedAccountCode(config, candidate, sdk);
   }
 }
 
-export function matchesCheckingAccount(
+export function matchesSupportedAccount(
   candidate: unknown,
   account: SelectedAccount,
   config: FinTSConfig,
@@ -316,7 +322,7 @@ export function matchesCheckingAccount(
     matchesIban(candidate.iban, account) &&
     candidate.currency === ingCurrency &&
     matchesIdentity(candidate, account) &&
-    hasCheckingAccountType(config, candidate, sdk)
+    hasSupportedAccountType(config, candidate, sdk)
   );
 }
 
@@ -588,7 +594,7 @@ export function createIngReader(
           const current = parameters.bankingInformation.upd?.bankAccounts.filter((candidate) => matchesNational(candidate, selected));
           requireValid(current?.length === 1, 'accountNotFound');
           report(diagnostics, () => summarizeAccount(current[0], selected, parameters, sdk));
-          requireValid(matchesCheckingAccount(current[0], selected, parameters, sdk), 'accountNotCheckingEur');
+          requireValid(matchesSupportedAccount(current[0], selected, parameters, sdk), 'accountNotSupported');
           if (statement) {
             const canReadPage = phase === 'statement' && orderId === statementOrder && !statementFinished;
             requireValid(canReadPage && (fields.continuationMark || undefined) === continuationMark, 'unexpectedError');
@@ -786,7 +792,7 @@ export function createIngReader(
       const selected: SelectedAccount = { iban: profile.iban, accountNumber: sdkAccount.accountNumber, subAccountId };
       requireValid(accounts.filter((candidate) => matchesNational(candidate, selected)).length === 1, 'accountNotFound');
       report(diagnostics, () => summarizeAccount(sdkAccount, selected, config, sdk));
-      requireValid(matchesCheckingAccount(sdkAccount, selected, config, sdk), 'accountNotCheckingEur');
+      requireValid(matchesSupportedAccount(sdkAccount, selected, config, sdk), 'accountNotSupported');
       account = selected;
       for (const reply of unverifiedDiscovery) verifySepaRows(reply, config, selected, sdk);
       const orders = getReadOrders(config, sdkAccount, today, from, sdk);
