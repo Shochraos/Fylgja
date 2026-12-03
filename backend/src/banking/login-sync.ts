@@ -83,7 +83,11 @@ async function syncUnderLogin(
   if (tx.state.authHalted) return { kind: 'authHalted' };
   const accounts = await syncAccounts(store, accountKeys, range, reader);
   const session = reader.session();
-  if (session !== undefined && !accounts.some(({ result }) => result.kind === 'authHalted')) await tx.saveSession(session);
+  if (session !== undefined && !accounts.some(({ result }) => result.kind === 'authHalted')) {
+    try {
+      await tx.saveSession(session);
+    } catch {}
+  }
   return { kind: 'synced', accounts };
 }
 

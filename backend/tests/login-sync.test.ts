@@ -75,7 +75,7 @@ function scriptedReader(answers: Readonly<Record<string, ReadResult>>, held: str
   };
 }
 
-function recorded(store: BankStore): { readonly store: BankStore; readonly calls: string[] } {
+function recorded(store: BankStore, beforeSave: () => void = () => {}): { readonly store: BankStore; readonly calls: string[] } {
   const calls: string[] = [];
   const wrapped: BankStore = {
     withAccount: (accountKey, window, op) => {
@@ -93,6 +93,7 @@ function recorded(store: BankStore): { readonly store: BankStore; readonly calls
           },
           saveSession: (saved) => {
             calls.push('saveSession');
+            beforeSave();
             return tx.saveSession(saved);
           },
         }),
@@ -127,6 +128,33 @@ test('reads every account under one login, commits three checkpoints and saves t
   for (const key of keys) expect(store.state(key).committed?.through).toBe(range.to);
   expect(store.login).toMatchObject({ authHalted: false, session, held: false });
   expect([...store.bank.logins.keys()]).toEqual([loginKey]);
+});
+
+test.each([
+  [
+    'throws',
+    (_store: MemoryAccountStore) => {
+      throw new Error('private session write text');
+    },
+  ],
+  ['is rejected by the store', (store: MemoryAccountStore) => store.failNextCommit('rejected')],
+] as const)('a session save that %s keeps every account result and saves no session', async (_case, failSave) => {
+  const store = threeAccounts();
+  const recorder = recorded(store, () => failSave(store));
+  const result = await syncLogin(recorder.store, loginKey, keys, range, scriptedReader({}, 'fresh-session'));
+  expect(synced(result)).toEqual(keys.map((key) => [key, 'complete', null]));
+  expect(recorder.calls).toEqual([...keys.map((key) => `withAccount ${key}`), 'saveSession']);
+  for (const key of keys) expect(store.state(key).committed?.through).toBe(range.to);
+  expect(store.login).toMatchObject({ authHalted: false, session, held: false });
+});
+
+test('a session save lost by the store makes withLogin fail while the checkpoints stay committed', async () => {
+  const store = threeAccounts();
+  const recorder = recorded(store, () => store.failNextCommit('lost'));
+  const result = await syncLogin(recorder.store, loginKey, keys, range, scriptedReader({}, 'fresh-session'));
+  expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+  for (const key of keys) expect(store.state(key).committed?.through).toBe(range.to);
+  expect(store.login).toMatchObject({ authHalted: false, session, held: false });
 });
 
 test('an account-scoped failure on the second account still reads the third and keeps the second checkpoint', async () => {
