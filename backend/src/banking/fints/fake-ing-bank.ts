@@ -11,6 +11,11 @@ export const fakeIng = {
   userId: 'synthetic-ing-customer',
   pin: 'SYNTHETIC_WIRE_SECRET',
 };
+export const fakeExtraAccounts = {
+  listed: { accountKey: 'ing-extra-a-fixture', iban: 'DE30500105170000000043' },
+  discovered: { accountKey: 'ing-extra-b-fixture', iban: 'DE03500105170000000044' },
+  depot: { accountKey: 'ing-depot-fixture', iban: 'DE73500105170000000045' },
+};
 export const fakeWindow = { accountKey: fakeIng.accountKey, from: '2026-01-01', to: '2026-01-31' };
 export const lastDayWindow = { ...fakeWindow, from: fakeWindow.to };
 export const fakeNow = () => new Date('2026-02-01T12:34:56.000Z');
@@ -72,11 +77,28 @@ export type IngScenario =
   | 'type-absent-without-statements'
   | 'type-absent-without-balance'
   | 'type-absent-withdrawn'
-  | 'checking-without-statements';
+  | 'checking-without-statements'
+  | 'several-accounts';
 
 type RequestHeader = Segment & { dialogId: string; msgNr: number };
 type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
 type MtBalance = readonly [amount: string, date: string];
+type AccountOrder = Order & { account?: { accountNumber?: string; iban?: string } };
+type FixtureAccount = { readonly iban: string; readonly purchase: number; readonly balance: string };
+
+const giroFixture: FixtureAccount = { iban: fakeIng.iban, purchase: 1234, balance: '80,00' };
+const severalAccounts: Readonly<Record<string, FixtureAccount>> = {
+  '0000000042': giroFixture,
+  '0000000043': { iban: fakeExtraAccounts.listed.iban, purchase: 500, balance: '43,00' },
+  '0000000044': { iban: fakeExtraAccounts.discovered.iban, purchase: 750, balance: '44,00' },
+};
+const money = (minor: number) => (minor / 100).toFixed(2);
+
+function requestedNumber(order: AccountOrder): string {
+  const number = order.account?.accountNumber ?? order.account?.iban?.slice(-10);
+  fixtureAssert(typeof number === 'string');
+  return number.padStart(10, '0');
+}
 
 function reply(
   header: RequestHeader,
@@ -109,7 +131,15 @@ export function fakeIngBank(
   let synchronizationDialog = false;
   const statementId = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
   const ibanOnlyInDiscovery = scenario === 'sepa-iban-only' || scenario === 'sepa-iban-absent';
-  const sepaRefresh = scenario === 'sepa-refresh' || scenario === 'sepa-conflict' || ibanOnlyInDiscovery;
+  const several = scenario === 'several-accounts';
+  const sepaRefresh = scenario === 'sepa-refresh' || scenario === 'sepa-conflict' || ibanOnlyInDiscovery || several;
+  const fixtureAccount = (order: AccountOrder) => {
+    if (!several) return { number: '0000000042', ...giroFixture };
+    const number = requestedNumber(order);
+    const account = severalAccounts[number];
+    fixtureAssert(account);
+    return { number, ...account };
+  };
   const statement = format === 'mt940' ? 'HIKAZS:7:6+1+1+0+90:N:N' : `HICAZS:7:1+1+1+0+90:N:N:${escapeField(ingCamtFormat)}`;
   const sepaParameters = (nr: number) => `HISPAS:${nr}:3+1+1+0+J:N:N:N:0`;
   const typeAbsent = scenario.startsWith('type-absent');
@@ -136,6 +166,13 @@ export function fakeIngBank(
     `HIUPA:${first}:4+${fakeIng.userId}+11+0`,
     `HIUPD:${first + 1}:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
     `HIUPD:${first + 2}:6+${giro(accountOrders)}`,
+    ...(several
+      ? [
+          `HIUPD:${first + 3}:6+0000000043::280:${bankId}+${fakeExtraAccounts.listed.iban}+${fakeIng.userId}+10+EUR+${privateCanary}++++${permissions(['HKKAZ', 'HKCAZ', 'HKSAL'])}`,
+          `HIUPD:${first + 4}:6+0000000044::280:${bankId}++${fakeIng.userId}+10+EUR+${privateCanary}++++${permissions([statementId, 'HKSAL'])}`,
+          `HIUPD:${first + 5}:6+0000000045::280:${bankId}++${fakeIng.userId}+30+EUR+${privateCanary}++++${permissions(['HKWPD'])}`,
+        ]
+      : []),
   ];
   const parameters = (version: number, sepa: boolean) => [
     `HIBPA:4:3+${version}+280:${bankId}+Fixture ING+1+1+300`,
@@ -203,16 +240,18 @@ export function fakeIngBank(
         );
       }
       synchronizedIds.push(identity.systemId);
+      const synchronizedUser = userParameters(8);
+      const afterUser = 8 + synchronizedUser.length;
       return reply(
         header,
         [
           'HIRMG:2:2+0020::Accepted+3920::One step:999',
           ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
           ...parameters(7, sepaRefresh),
-          ...userParameters(8),
-          `HIKIM:11:2+Private+${privateCanary}`,
-          ...(sepaRefresh ? [sepaParameters(12)] : []),
-          ...(scenario === 'redirect-bpd' ? ['HIKOM:12:4+280:50010517+1+3:https?:?/?/synthetic.invalid'] : []),
+          ...synchronizedUser,
+          `HIKIM:${afterUser}:2+Private+${privateCanary}`,
+          ...(sepaRefresh ? [sepaParameters(afterUser + 1)] : []),
+          ...(scenario === 'redirect-bpd' ? [`HIKOM:${afterUser + 1}:4+280:50010517+1+3:https?:?/?/synthetic.invalid`] : []),
         ],
         undefined,
         startReference,
@@ -222,31 +261,36 @@ export function fakeIngBank(
     const sepa = request.findSegment('HKSPA');
     if (sepa) {
       seen.push('HKSPA');
-      fixtureAssert(sepaRefresh);
+      fixtureAssert(sepaRefresh && (!several || seen.filter((request) => request === 'HKSPA').length === 1));
       const account = scenario === 'sepa-conflict' ? 'DE84500105170000000041' : fakeIng.iban;
-      const listed =
-        scenario === 'sepa-iban-absent'
-          ? `J:DE43500105170000000041:INGDDEFFXXX:0000000041::280:${bankId}`
-          : `J:${account}:INGDDEFFXXX:${national}`;
+      const otherRow = `J:DE43500105170000000041:INGDDEFFXXX:0000000041::280:${bankId}`;
+      const severalRows = [
+        otherRow,
+        `J:${fakeIng.iban}:INGDDEFFXXX:${national}`,
+        `J:${fakeExtraAccounts.listed.iban}:INGDDEFFXXX:0000000043::280:${bankId}`,
+        `J:${fakeExtraAccounts.discovered.iban}:INGDDEFFXXX:0000000044::280:${bankId}`,
+      ];
+      const listed = several ? severalRows.join('+') : scenario === 'sepa-iban-absent' ? otherRow : `J:${account}:INGDDEFFXXX:${national}`;
       return reply(header, [received, `HIRMS:3:2:${sepa.header.segNr}+0020::Executed`, `HISPA:4:3:${sepa.header.segNr}+${listed}`]);
     }
     if (request.findSegment('HKEND')) {
       seen.push('HKEND');
       return reply(header, [scenario === 'unclosed' ? 'HIRMG:2:2+0010::Received' : 'HIRMG:2:2+0100::Ended']);
     }
-    const balance = request.findSegment<Order>('HKSAL');
+    const balance = request.findSegment<AccountOrder>('HKSAL');
     if (balance) {
       seen.push('HKSAL');
       fixtureAssert(balance.allAccounts === false);
-      const id = scenario === 'wrong-balance' ? `0000000041::280:${bankId}` : national;
+      const target = fixtureAccount(balance);
+      const id = scenario === 'wrong-balance' ? `0000000041::280:${bankId}` : `${target.number}::280:${bankId}`;
       const date = scenario === 'stale-balance' ? '20260130' : '20260201';
       return reply(header, [
         received,
         `HIRMS:3:2:${balance.header.segNr}+0020::Executed`,
-        `HISAL:4:6:${balance.header.segNr}+${id}+Fixture+EUR+C:80,00:EUR:${date}+C:999,99:EUR:${date}`,
+        `HISAL:4:6:${balance.header.segNr}+${id}+Fixture+EUR+C:${target.balance}:EUR:${date}+C:999,99:EUR:${date}`,
       ]);
     }
-    const order = request.findSegment<Order>(statementId);
+    const order = request.findSegment<AccountOrder>(statementId);
     fixtureAssert(
       order &&
         order.allAccounts === false &&
@@ -286,19 +330,30 @@ export function fakeIngBank(
         `HIKAZ:4:6:${ref}+${binary(report)}`,
       ]);
     }
+    const target = fixtureAccount(order);
+    const purchaseMinor = target.purchase;
+    const purchaseText = money(purchaseMinor);
     const empty = scenario === 'empty';
     const last = empty || continued;
     const page = continued ? 2 : 1;
     const includeRefund = continued && scenario === 'repeat' && expectedWindow.to >= '2026-01-29';
-    const closing = empty ? '100.00' : scenario === 'bad-amount' ? '100.01' : continued ? (includeRefund ? '75.33' : '75.32') : '87.66';
-    const opening = continued ? '87.66' : '100.00';
+    const twoPurchases = 10000 - 2 * purchaseMinor;
+    const closingMinor = empty
+      ? 10000
+      : scenario === 'bad-amount'
+        ? 10001
+        : continued
+          ? twoPurchases + (includeRefund ? 1 : 0)
+          : 10000 - purchaseMinor;
+    const closing = money(closingMinor);
+    const opening = money(continued ? 10000 - purchaseMinor : 10000);
     const end = last ? (scenario === 'early-close' ? daysBefore(expectedWindow.to, 1) : expectedWindow.to) : '2026-01-06';
     const start = continued ? '2026-01-06' : daysBefore(expectedWindow.from, 1);
-    const account = scenario === 'wrong-account' ? 'DE43500105170000000041' : fakeIng.iban;
+    const account = scenario === 'wrong-account' ? 'DE43500105170000000041' : target.iban;
     const bookingDay = scenario === 'bad-booking-date' ? '0230' : '0106';
     const purchase = [
-      `:61:260107${bookingDay}D12,34NMSCNONREF`,
-      '/OCMT/EUR12,34/',
+      `:61:260107${bookingDay}D${purchaseText.replace('.', ',')}NMSCNONREF`,
+      `/OCMT/EUR${purchaseText.replace('.', ',')}/`,
       ':86:106?00Kartenzahlung?20EREF+NOTPROVIDED',
       '?21SVWZ+Fixture shop',
       '?32Fixture merchant',
@@ -306,7 +361,7 @@ export function fakeIngBank(
     const refund = [':61:2601300129C0,01NMSCNONREF', ':86:166?00Gutschrift?20EREF+NOTPROVIDED', '?21SVWZ+Fixture refund'].join('\r\n');
     const shortDate = (date: string) => date.replaceAll('-', '').slice(2);
     const decimal = (value: string) => value.replace('.', ',');
-    const nativeAccount = scenario === 'wrong-account' ? '50010517/0000000041' : `${bankId}/0000000042`;
+    const nativeAccount = scenario === 'wrong-account' ? '50010517/0000000041' : `${bankId}/${target.number}`;
     const entries = empty ? [] : [purchase, ...(includeRefund ? [refund] : [])];
     const mtBalance = ([amount, date]: MtBalance) => `C${shortDate(date)}EUR${decimal(amount)}`;
     const report = (number: string, open: MtBalance, rows: readonly string[], close: MtBalance, final: boolean) => [
@@ -318,7 +373,7 @@ export function fakeIngBank(
       `:62${final ? 'F' : 'M'}:${mtBalance(close)}`,
       '-',
     ];
-    const firstDayClosing: MtBalance = ['75.32', '2026-01-06'];
+    const firstDayClosing: MtBalance = [money(twoPurchases), '2026-01-06'];
     const reports = includeRefund
       ? [
           ...report(`00001/${page}`, [opening, start], [purchase], firstDayClosing, true),
@@ -330,7 +385,7 @@ export function fakeIngBank(
     const camtEntry = (row: string) => {
       const isRefund = row === refund;
       return (
-        `<Ntry><Amt Ccy="EUR">${isRefund ? '0.01' : '12.34'}</Amt><CdtDbtInd>${isRefund ? 'CRDT' : 'DBIT'}</CdtDbtInd>` +
+        `<Ntry><Amt Ccy="EUR">${isRefund ? '0.01' : purchaseText}</Amt><CdtDbtInd>${isRefund ? 'CRDT' : 'DBIT'}</CdtDbtInd>` +
         `<Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>${isRefund ? '2026-01-29' : '2026-01-06'}</Dt></BookgDt>` +
         `<ValDt><Dt>${isRefund ? '2026-01-30' : '2026-01-07'}</Dt></ValDt>` +
         `<NtryDtls><TxDtls><RmtInf><Ustrd>${isRefund ? 'Fixture refund' : 'Fixture shop'}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>`

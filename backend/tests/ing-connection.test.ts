@@ -1,0 +1,215 @@
+import { expect, test } from 'bun:test';
+import type { FinTSTransport } from 'lib-fints';
+import { fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { createIngConnection, type IngLoginProfile } from '../src/banking/fints/ing-connection';
+import type { ReadResult } from '../src/banking/fints/types';
+import { expectSafeDiagnostic } from './fixtures/reason-privacy';
+import { dialogsOf } from './fixtures/sync-dialog';
+
+const giro = { accountKey: fakeIng.accountKey, iban: fakeIng.iban };
+const severalProfile: IngLoginProfile = {
+  productId: fakeIng.productId,
+  userId: fakeIng.userId,
+  pin: fakeIng.pin,
+  accounts: [giro, fakeExtraAccounts.listed, fakeExtraAccounts.discovered],
+};
+const keys = severalProfile.accounts.map((account) => account.accountKey);
+const windowFor = (accountKey: string) => ({ ...fakeWindow, accountKey });
+
+function amountsOf(result: ReadResult) {
+  expect(result.kind).toBe('complete');
+  if (result.kind !== 'complete') return [];
+  return [...result.bookings.map((booking) => booking.amountMinor), result.balance.amountMinor];
+}
+
+async function readAll(connection: ReturnType<typeof createIngConnection>, session?: string) {
+  const results: ReadResult[] = [];
+  for (const key of keys) results.push(await connection.readAccount(key, windowFor(key), session));
+  return results;
+}
+
+test.each(['mt940', 'camt'] as const)('%s: reads three accounts over one login with one SEPA discovery', async (format) => {
+  const bank = fakeIngBank('several-accounts', format);
+  const connection = createIngConnection(severalProfile, bank.exchange, fakeNow);
+  expect(connection.session()).toBeUndefined();
+  const results = await readAll(connection);
+  expect(results.map(amountsOf)).toEqual([
+    [-1234n, -1234n, 8000n],
+    [-500n, -500n, 4300n],
+    [-750n, -750n, 4400n],
+  ]);
+  const session = connection.session();
+  expect(session).toBeDefined();
+  for (const result of results) expect(result).toMatchObject({ kind: 'complete', session });
+  expect(bank.seen.filter((request) => request === 'HKSYN')).toEqual(['HKSYN']);
+  expect(bank.seen.filter((request) => request === 'HKSPA')).toEqual(['HKSPA']);
+  expect(dialogsOf(bank.seen)[1]).toEqual(['HKIDN', 'HKSPA', 'HKEND']);
+  for (const privateValue of [fakeIng.pin, fakeIng.userId, fakeIng.iban, fakeExtraAccounts.discovered.iban, privateCanary]) {
+    expect(session).not.toContain(privateValue);
+  }
+});
+
+test('a second connection started with the first session logs in without synchronization', async () => {
+  const first = createIngConnection(severalProfile, fakeIngBank('several-accounts').exchange, fakeNow);
+  await readAll(first);
+  const session = first.session();
+  expect(session).toBeDefined();
+  const bank = fakeIngBank('several-accounts');
+  const second = createIngConnection(severalProfile, bank.exchange, fakeNow);
+  const results = await readAll(second, session);
+  expect(results.map((result) => result.kind)).toEqual(['complete', 'complete', 'complete']);
+  expect(bank.seen).not.toContain('HKSYN');
+  expect(bank.synchronizedIds).toEqual(['FAKE-ING-SYSTEM']);
+  expect(second.session()).toBe(session);
+});
+
+test('accepts the session the connection now holds on a later account', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const connection = createIngConnection(severalProfile, bank.exchange, fakeNow);
+  expect((await connection.readAccount(giro.accountKey, fakeWindow)).kind).toBe('complete');
+  const held = connection.session();
+  const later = await connection.readAccount(fakeExtraAccounts.listed.accountKey, windowFor(fakeExtraAccounts.listed.accountKey), held);
+  expect(later.kind).toBe('complete');
+});
+
+test('refuses an account key outside the profile without a request', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const connection = createIngConnection(severalProfile, bank.exchange, fakeNow);
+  const result = await connection.readAccount('unconfigured-fixture', windowFor('unconfigured-fixture'));
+  expectSafeDiagnostic(result).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidWindow' });
+  expect(bank.seen).toEqual([]);
+  expect(connection.session()).toBeUndefined();
+});
+
+test('refuses a window for another configured account', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const connection = createIngConnection(severalProfile, bank.exchange, fakeNow);
+  const result = await connection.readAccount(giro.accountKey, windowFor(fakeExtraAccounts.listed.accountKey));
+  expectSafeDiagnostic(result).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidWindow' });
+  expect(bank.seen).toEqual([]);
+});
+
+test('refuses a mismatched session on the second account without another request', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const connection = createIngConnection(severalProfile, bank.exchange, fakeNow);
+  expect((await connection.readAccount(giro.accountKey, fakeWindow)).kind).toBe('complete');
+  const held = connection.session() ?? '';
+  const altered = held.replace('FAKE-ING-SYSTEM', 'ALTERED-SYSTEM');
+  expect(altered).not.toBe(held);
+  const before = bank.seen.length;
+  const key = fakeExtraAccounts.listed.accountKey;
+  for (const session of [altered, privateCanary]) {
+    expectSafeDiagnostic(await connection.readAccount(key, windowFor(key), session)).toEqual({
+      kind: 'failed',
+      authRejected: false,
+      reason: 'invalidSession',
+    });
+    expectSafeDiagnostic(await connection.listAccounts(session)).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidSession' });
+  }
+  expect(bank.seen.length).toBe(before);
+  expect(connection.session()).toBe(held);
+});
+
+test('refuses a session from another product before any request', async () => {
+  const source = createIngConnection(severalProfile, fakeIngBank('several-accounts').exchange, fakeNow);
+  await source.readAccount(giro.accountKey, fakeWindow);
+  const bank = fakeIngBank('several-accounts');
+  const other = createIngConnection({ ...severalProfile, productId: 'OTHER-SYNTHETIC-PRODUCT' }, bank.exchange, fakeNow);
+  expectSafeDiagnostic(await other.readAccount(giro.accountKey, fakeWindow, source.session())).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason: 'invalidSession',
+  });
+  expect(bank.seen).toEqual([]);
+});
+
+test.each([
+  ['rejected', { kind: 'failed', authRejected: true, reason: 'loginRejected' }, 'HKKAZ:next'],
+  ['init-rejected', { kind: 'failed', authRejected: true, reason: 'initializationRefused' }, 'HKSYN'],
+] as const)('after %s on the first account, later accounts get the same refusal and no request', async (scenario, refused, last) => {
+  let initializations = 0;
+  const bank = fakeIngBank(scenario);
+  const exchange: FinTSTransport = async (url, wire) => {
+    if (wire.includes("'HKIDN:")) initializations++;
+    return bank.exchange(url, wire);
+  };
+  const connection = createIngConnection(severalProfile, exchange, fakeNow);
+  const first = await connection.readAccount(giro.accountKey, fakeWindow);
+  expect(first).toEqual(refused);
+  const requests = bank.seen.length;
+  const sent = initializations;
+  const later = [
+    await connection.readAccount(fakeExtraAccounts.listed.accountKey, windowFor(fakeExtraAccounts.listed.accountKey)),
+    await connection.readAccount(fakeExtraAccounts.discovered.accountKey, windowFor(fakeExtraAccounts.discovered.accountKey)),
+    await connection.listAccounts(),
+  ];
+  expect(later).toEqual([refused, refused, refused]);
+  expect(bank.seen.length).toBe(requests);
+  expect(initializations).toBe(sent);
+  expect(bank.seen.at(-1)).toBe(last);
+  expect(bank.seen.filter((request) => request === 'HKSYN')).toEqual(['HKSYN']);
+});
+
+test.each([
+  ['a version 1 token', (systemId: string, binding: string) => JSON.stringify([1, systemId, binding])],
+  ['a version 3 token', (systemId: string, binding: string) => JSON.stringify([3, systemId, binding])],
+] as const)('refuses %s before any request', async (_name, token) => {
+  const source = createIngConnection(severalProfile, fakeIngBank('several-accounts').exchange, fakeNow);
+  await source.readAccount(giro.accountKey, fakeWindow);
+  const session = source.session();
+  expect(session).toBeDefined();
+  const [, systemId, binding] = JSON.parse(session ?? '[]');
+  const bank = fakeIngBank('several-accounts');
+  const connection = createIngConnection(severalProfile, bank.exchange, fakeNow);
+  expectSafeDiagnostic(await connection.readAccount(giro.accountKey, fakeWindow, token(systemId, binding))).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason: 'invalidSession',
+  });
+  expect(bank.seen).toEqual([]);
+});
+
+test('binds the session to the login, not to one account', async () => {
+  const source = createIngConnection(severalProfile, fakeIngBank('several-accounts').exchange, fakeNow);
+  await source.readAccount(giro.accountKey, fakeWindow);
+  const session = source.session();
+  const bank = fakeIngBank('several-accounts');
+  const single = createIngConnection({ ...severalProfile, accounts: [fakeExtraAccounts.listed] }, bank.exchange, fakeNow);
+  const key = fakeExtraAccounts.listed.accountKey;
+  expect(await single.readAccount(key, windowFor(key), session)).toMatchObject({ kind: 'complete', session });
+  expect(bank.seen).not.toContain('HKSYN');
+});
+
+test('an account failure does not end the connection for the next account', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const profile = { ...severalProfile, accounts: [fakeExtraAccounts.depot, giro] };
+  const connection = createIngConnection(profile, bank.exchange, fakeNow);
+  expectSafeDiagnostic(
+    await connection.readAccount(fakeExtraAccounts.depot.accountKey, windowFor(fakeExtraAccounts.depot.accountKey)),
+  ).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason: 'accountNotFound',
+  });
+  expect((await connection.readAccount(giro.accountKey, fakeWindow)).kind).toBe('complete');
+  expect(bank.seen.filter((request) => request === 'HKSYN')).toEqual(['HKSYN']);
+});
+
+test('refuses an invalid login profile without a request', async () => {
+  const bank = fakeIngBank('several-accounts');
+  for (const profile of [
+    { ...severalProfile, accounts: [giro, giro] },
+    { ...severalProfile, accounts: [giro, { ...fakeExtraAccounts.listed, iban: giro.iban }] },
+    { ...severalProfile, accounts: Array.from({ length: 11 }, (_, index) => ({ accountKey: `fixture-${index}`, iban: giro.iban })) },
+    { ...severalProfile, pin: '' },
+  ]) {
+    const connection = createIngConnection(profile, bank.exchange, fakeNow);
+    expectSafeDiagnostic(await connection.readAccount(giro.accountKey, fakeWindow)).toEqual({
+      kind: 'failed',
+      authRejected: false,
+      reason: 'invalidProfile',
+    });
+    expectSafeDiagnostic(await connection.listAccounts()).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidProfile' });
+  }
+  expect(bank.seen).toEqual([]);
+});

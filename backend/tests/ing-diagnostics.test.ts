@@ -12,6 +12,7 @@ import {
 } from '../src/banking/fints/failure-stage';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
+  fakeExtraAccounts,
   fakeIng,
   fakeIngBank,
   fakeNow,
@@ -74,6 +75,7 @@ const scenarioNames = {
   'type-absent-without-balance': true,
   'type-absent-withdrawn': true,
   'checking-without-statements': true,
+  'several-accounts': true,
 } satisfies Record<IngScenario, true>;
 const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarioNames, name);
 const scenarios = Object.keys(scenarioNames).filter(isScenario);
@@ -206,6 +208,10 @@ test('diagnostic events never carry private data', async () => {
     'INGFAKE',
     'FAKE-ING-SYSTEM',
     '0000000042',
+    '0000000043',
+    '0000000044',
+    fakeExtraAccounts.listed.iban,
+    fakeExtraAccounts.discovered.iban,
     foreignCurrency,
     otherBankCode,
   ];
