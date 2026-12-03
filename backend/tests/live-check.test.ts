@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 import type { FinTSTransport } from 'lib-fints';
+import { bookingId } from '../src/banking/booking-identity';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, foreignCurrency, otherBankCode } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
@@ -21,15 +22,17 @@ const notInteractive = 'live-check read needs an interactive terminal. It never 
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const savedLine = 'Saved to the database.';
-const emptyDirectory = '--dir is empty. Set DIR first, or leave out --dir to use the default data directory.';
-const readArgs = (dir: string) => ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`, `--dir=${dir}`];
+const readArgs = ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`];
+const accountEnv = {
+  FINANCE_TRACKER_ACCOUNT_KEY: fakeIng.accountKey,
+  FINANCE_TRACKER_IBAN: fakeIng.iban,
+  FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
+};
 
 const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 const unusedDatabase = 'postgres://postgres@localhost/unused';
 
 let scratch: string;
-let dir: string;
-let repoRoot: string;
 let database: ScratchDatabase | undefined;
 
 interface Overrides {
@@ -37,7 +40,6 @@ interface Overrides {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly terminal?: FakeTerminal;
   readonly stdoutIsTty?: boolean;
-  readonly repoRoot?: string;
   readonly wrap?: (exchange: FinTSTransport) => FinTSTransport;
 }
 
@@ -47,11 +49,9 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   const counts = { factory: 0, wire: 0 };
   const terminal = overrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
   const io: LiveCheckIo = {
-    args: overrides.args ?? readArgs(dir),
-    env: { DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
-    home: scratch,
+    args: overrides.args ?? readArgs,
+    env: { ...accountEnv, DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
     cwd: scratch,
-    repoRoot: overrides.repoRoot ?? repoRoot,
     terminal,
     stdoutIsTty: overrides.stdoutIsTty ?? true,
     out: (line) => out.push(line),
@@ -72,12 +72,10 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   return { code, out, err, counts, terminal };
 }
 
-async function writeConfig(
-  target: string,
-  config: unknown = { accountKey: fakeIng.accountKey, iban: fakeIng.iban, productId: fakeIng.productId },
-) {
-  await writeFile(join(target, 'config.json'), JSON.stringify(config), { mode: 0o600 });
-  await chmod(join(target, 'config.json'), 0o600);
+async function writeImportFile(text: string, name = 'bookings.json'): Promise<string> {
+  const path = join(scratch, name);
+  await writeFile(path, text, { mode: 0o600 });
+  return path;
 }
 
 async function withSql<R>(run: (sql: SQL) => Promise<R>): Promise<R> {
@@ -121,11 +119,6 @@ const rejectBookings = `create function test_reject_bookings() returns trigger l
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'finance-live-'));
   await chmod(scratch, 0o700);
-  repoRoot = join(scratch, 'repository');
-  dir = join(scratch, 'data');
-  await mkdir(dir, { mode: 0o700 });
-  await chmod(dir, 0o700);
-  await writeConfig(dir);
   database = databaseAvailable ? await createTestDatabase() : undefined;
 });
 
@@ -167,13 +160,13 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect(refused.code).toBe(1);
     expect(refused.out).toEqual([
       'authHalted (initializationRefused)',
-      'Login halted. Check your login in online banking, then run bun run live-check reset-auth with the same --dir.',
+      'Login halted. Check your login in online banking, then run bun run live-check reset-auth.',
     ]);
     const halted = await run('initial');
     expect(halted.code).toBe(1);
     expect(halted.out[0]).toBe('authHalted');
     expect(halted.counts.wire).toBe(0);
-    const reset = await run('initial', { args: ['reset-auth', `--dir=${dir}`] });
+    const reset = await run('initial', { args: ['reset-auth'] });
     expect(reset.code).toBe(0);
     expect(reset.out).toEqual(['Authentication reset. The next read logs in again.']);
     expect(reset.counts.factory).toBe(0);
@@ -231,17 +224,14 @@ describe.skipIf(!databaseAvailable)('read', () => {
     test('a read asks for recovery', async () => {
       const result = await run('initial');
       expect(result.code).toBe(1);
-      expect(result.out).toEqual([
-        'recoveryRequired (interruptedRun)',
-        'A previous run was interrupted. Run bun run live-check recover with the same --dir as this read.',
-      ]);
+      expect(result.out).toEqual(['recoveryRequired (interruptedRun)', 'A previous run was interrupted. Run bun run live-check recover.']);
       expect(result.counts.wire).toBe(0);
     });
 
     test('recover halts authentication until reset-auth', async () => {
-      const recovered = await run('initial', { args: ['recover', `--dir=${dir}`] });
+      const recovered = await run('initial', { args: ['recover'] });
       expect(recovered.code).toBe(0);
-      expect(recovered.out).toEqual(['Recovered. Authentication is halted; run reset-auth with the same --dir before the next read.']);
+      expect(recovered.out).toEqual(['Recovered. Authentication is halted; run reset-auth before the next read.']);
       expect(recovered.counts.factory).toBe(0);
       const halted = await run('initial');
       expect(halted.out[0]).toBe('authHalted');
@@ -257,7 +247,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   const exchangeLines = (lines: readonly string[]) => lines.filter((line) => !line.startsWith('account '));
 
   async function diagnosed(scenario: IngScenario, wrap?: (exchange: FinTSTransport) => FinTSTransport) {
-    const result = await run(scenario, { args: [...readArgs(dir), '--diagnose'], ...(wrap ? { wrap } : {}) });
+    const result = await run(scenario, { args: [...readArgs, '--diagnose'], ...(wrap ? { wrap } : {}) });
     expectPrivateOutput(result.out.join('\n'), result.err.join(''));
     return result;
   }
@@ -316,7 +306,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     expect(result.code).toBe(1);
     expect(result.out).toEqual([
       'authHalted',
-      'Login halted. Check your login in online banking, then run bun run live-check reset-auth with the same --dir.',
+      'Login halted. Check your login in online banking, then run bun run live-check reset-auth.',
       noExchange,
     ]);
     expect(result.counts.wire).toBe(0);
@@ -672,7 +662,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
 
 describe.skipIf(!databaseAvailable)('maintenance', () => {
   test('recover on a clean database', async () => {
-    const result = await run('initial', { args: ['recover', `--dir=${dir}`] });
+    const result = await run('initial', { args: ['recover'] });
     expect(result.code).toBe(0);
     expect(result.out).toEqual(['Nothing to recover.']);
     expect(result.err).toEqual([]);
@@ -688,24 +678,24 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
     });
 
     test('reset-auth reports that authentication was not reset', async () => {
-      const result = await run('initial', { args: ['reset-auth', `--dir=${dir}`] });
+      const result = await run('initial', { args: ['reset-auth'] });
       expect(result.code).toBe(1);
       expect(result.out).toEqual(['failed (accountKeyMismatch)', 'Authentication was not reset. Note the reason above.']);
       expect(result.counts).toEqual({ factory: 0, wire: 0 });
     });
 
     test('recover reports that recovery did not finish', async () => {
-      const result = await run('initial', { args: ['recover', `--dir=${dir}`] });
+      const result = await run('initial', { args: ['recover'] });
       expect(result.code).toBe(1);
       expect(result.out).toEqual(['failed (accountKeyMismatch)', 'Recovery did not finish. Note the reason above.']);
       expect(result.counts).toEqual({ factory: 0, wire: 0 });
     });
   });
 
-  test.each(['read', 'reset-auth', 'recover'])('%s refuses an unreachable database before any prompt', async (command) => {
+  test.each(['read', 'reset-auth', 'recover', 'import'])('%s refuses an unreachable database before any prompt', async (command) => {
     const missing = new URL(database?.url ?? unusedDatabase);
     missing.pathname = '/ft_missing_database';
-    const args = command === 'read' ? readArgs(dir) : [command, `--dir=${dir}`];
+    const args = command === 'read' ? readArgs : command === 'import' ? ['import', `--file=${await writeImportFile('{}')}`] : [command];
     const result = await run('initial', { args, env: { DATABASE_URL: missing.toString() } });
     expect(result.code).toBe(2);
     expect(result.err).toEqual([`${setupMessages.databaseUnavailable}\n`]);
@@ -714,23 +704,124 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
     expect(result.terminal.rawModes).toEqual([]);
     expect(result.err.join('')).not.toContain('ft_missing_database');
   });
+});
 
-  test('reset-auth and recover refuse a directory inside the repository', async () => {
-    for (const command of ['reset-auth', 'recover']) {
-      const result = await run('initial', { args: [command, `--dir=${dir}`], repoRoot: scratch });
-      expect(result.code).toBe(2);
-      expect(result.err).toEqual([`${setupMessages.directoryInsideRepository}\n`]);
-      expect(result.out).toEqual([]);
-    }
+interface StoredRow {
+  readonly matchKey: string;
+  readonly occurrence: number;
+  readonly bookingDate: string;
+  readonly valueDate: string;
+  readonly amountMinor: string;
+  readonly currency: string;
+  readonly bankReference: string | null;
+  readonly description: string | null;
+}
+
+describe.skipIf(!databaseAvailable)('import', () => {
+  const importedLine = (added: number, kept: number) => `imported: ${added} new, ${kept} already saved.`;
+
+  async function exportBookingsFile(accountKey: string = fakeIng.accountKey): Promise<{ text: string; descriptions: string[] }> {
+    const stored: StoredRow[] = await withSql(
+      (sql) => sql`select match_key as "matchKey", occurrence, booking_date::text as "bookingDate", value_date::text as "valueDate",
+        amount_minor::text as "amountMinor", currency, bank_reference as "bankReference", description from bookings order by booking_date, id`,
+    );
+    const rows = stored.map(({ matchKey, occurrence, ...row }) => ({
+      id: bookingId(accountKey, matchKey, occurrence),
+      ...row,
+    }));
+    const [snapshot]: { amountMinor: string; currency: string; observedAt: Date }[] = await withSql(
+      (sql) =>
+        sql`select amount_minor::text as "amountMinor", currency, observed_at as "observedAt" from balance_snapshots order by id desc limit 1`,
+    );
+    if (!snapshot) throw new Error('no balance');
+    const bookings = rows.map((row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)));
+    const balance = { amountMinor: snapshot.amountMinor, currency: snapshot.currency, observedAt: snapshot.observedAt.toISOString() };
+    const descriptions = stored.flatMap((row) => [row.description, row.bankReference].filter((value): value is string => !!value));
+    return { text: `${JSON.stringify({ version: 1, accountKey, balance, bookings }, null, 2)}\n`, descriptions };
+  }
+
+  async function freshDatabase(): Promise<void> {
+    await database?.drop();
+    database = await createTestDatabase();
+  }
+
+  async function importFile(text: string) {
+    const path = await writeImportFile(text);
+    return run('initial', { args: ['import', `--file=${path}`] });
+  }
+
+  test('imports an earlier bookings file once, and a later read of the same period finds nothing new', async () => {
+    expect((await run('initial')).code).toBe(0);
+    const { text, descriptions } = await exportBookingsFile();
+    expect(descriptions.length).toBeGreaterThan(0);
+    await freshDatabase();
+
+    const first = await importFile(text);
+    expect(first.code).toBe(0);
+    expect(first.out).toEqual([importedLine(2, 0)]);
+    expect(first.err).toEqual([]);
+    expect(first.counts).toEqual({ factory: 0, wire: 0 });
+    expect(first.terminal.rawModes).toEqual([]);
+    for (const description of descriptions) expect(first.out.join('\n')).not.toContain(description);
+    expect(await bookingCount()).toBe(2);
+
+    const second = await importFile(text);
+    expect(second.out).toEqual([importedLine(0, 2)]);
+
+    const read = await run('initial');
+    expect(read.code).toBe(0);
+    expect(read.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(await bookingCount()).toBe(2);
   });
 
-  test('reset-auth and recover refuse a missing config', async () => {
-    await rm(join(dir, 'config.json'));
-    for (const command of ['reset-auth', 'recover']) {
-      const result = await run('initial', { args: [command, `--dir=${dir}`] });
-      expect(result.code).toBe(2);
-      expect(result.err).toEqual([`${setupMessages.configMissing}\n`]);
-    }
+  test('a later overlapping read after an import adds only the new booking', async () => {
+    await run('initial');
+    const { text } = await exportBookingsFile();
+    await freshDatabase();
+    await importFile(text);
+    const read = await run('repeat');
+    expect(read.out).toEqual(['complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
+  });
+
+  test('refuses a file of another account', async () => {
+    await run('initial');
+    const { text } = await exportBookingsFile('another-account');
+    await freshDatabase();
+    const result = await importFile(text);
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([
+      'refused (accountKeyMismatch)',
+      'The file belongs to another account than FINANCE_TRACKER_ACCOUNT_KEY. Nothing was imported.',
+    ]);
+    expect(await bookingCount()).toBe(0);
+  });
+
+  test('refuses a file whose ids do not match its bookings', async () => {
+    await run('initial');
+    const { text } = await exportBookingsFile();
+    await freshDatabase();
+    const result = await importFile(text.replace(/"amountMinor": "-1234"/, '"amountMinor": "-1235"'));
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([
+      'refused (importInvalid)',
+      'The file is not a bookings.json from an earlier live check. Nothing was imported.',
+    ]);
+    expect(await bookingCount()).toBe(0);
+  });
+
+  test('reports an interrupted earlier run instead of importing', async () => {
+    await run('initial');
+    const { text } = await exportBookingsFile();
+    await freshDatabase();
+    await withStore((store) =>
+      store.withAccount(fakeIng.accountKey, fakeWindow, async () => {
+        throw new Error('synthetic interruption');
+      }),
+    );
+    const result = await importFile(text);
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual(['recoveryRequired (interruptedRun)', 'A previous run was interrupted. Run bun run live-check recover.']);
+    expect(await bookingCount()).toBe(0);
   });
 });
 
@@ -746,6 +837,14 @@ describe('refusals', () => {
   }
 
   test.each([
+    ['account key missing', { FINANCE_TRACKER_ACCOUNT_KEY: undefined }, setupMessages.accountKeyMissing],
+    ['account key empty', { FINANCE_TRACKER_ACCOUNT_KEY: '' }, setupMessages.accountKeyMissing],
+    ['account key invalid', { FINANCE_TRACKER_ACCOUNT_KEY: `SYNTHETIC_ACCOUNT_CANARY${'k'.repeat(256)}` }, setupMessages.accountKeyInvalid],
+    ['IBAN missing', { FINANCE_TRACKER_IBAN: undefined }, setupMessages.ibanMissing],
+    ['IBAN invalid', { FINANCE_TRACKER_IBAN: 'DE58500105170000000042' }, setupMessages.ibanInvalid],
+    ['IBAN of another bank', { FINANCE_TRACKER_IBAN: 'DE89370400440532013000' }, setupMessages.ibanInvalid],
+    ['product ID missing', { FINANCE_TRACKER_PRODUCT_ID: undefined }, setupMessages.productIdMissing],
+    ['product ID invalid', { FINANCE_TRACKER_PRODUCT_ID: 'SYNTHETIC PRODUCT CANARY' }, setupMessages.productIdInvalid],
     ['DATABASE_URL missing', { DATABASE_URL: undefined }, setupMessages.databaseUrlMissing],
     ['DATABASE_URL empty', { DATABASE_URL: '' }, setupMessages.databaseUrlMissing],
     ['DATABASE_URL not a URL', { DATABASE_URL: 'SYNTHETIC_URL_CANARY' }, setupMessages.databaseUrlInvalid],
@@ -758,10 +857,36 @@ describe('refusals', () => {
     ],
     ['session key not base64', { FINANCE_TRACKER_SESSION_KEY: 'SYNTHETIC_KEY_CANARY!' }, setupMessages.sessionKeyInvalid],
   ] as const)('%s', async (_name, env, message) => {
-    for (const args of [readArgs(dir), ['reset-auth', `--dir=${dir}`], ['recover', `--dir=${dir}`]]) {
+    const importArgs = ['import', `--file=${await writeImportFile('{}')}`];
+    for (const args of [readArgs, ['reset-auth'], ['recover'], importArgs]) {
       await refused({ args, env }, message);
     }
-    expect(message).toContain(Object.keys(env)[0] ?? 'missing');
+    const [variable, value] = Object.entries(env)[0] ?? [];
+    expect(message).toContain(variable ?? 'missing');
+    if (value) expect(message).not.toContain(value);
+  });
+
+  test.each([
+    ['a missing file', (path: string) => `${path}-absent`],
+    ['a directory', () => scratch],
+  ] as const)('an import of %s', async (_name, target) => {
+    const path = target(await writeImportFile('{}'));
+    await refused({ args: ['import', `--file=${path}`] }, setupMessages.importFileUnreadable);
+  });
+
+  test('an oversized import file', async () => {
+    const path = await writeImportFile(' '.repeat(16 * 1024 * 1024 + 1));
+    await refused({ args: ['import', `--file=${path}`] }, setupMessages.importFileUnreadable);
+  });
+
+  test('an import file that is not UTF-8', async () => {
+    const path = join(scratch, 'latin1.json');
+    await writeFile(path, Buffer.from([0x7b, 0xff, 0x7d]));
+    await refused({ args: ['import', `--file=${path}`] }, setupMessages.importFileUnreadable);
+  });
+
+  test('an import reads its file after the environment checks', async () => {
+    await refused({ args: ['import', `--file=${scratch}`], env: { DATABASE_URL: undefined } }, setupMessages.databaseUrlMissing);
   });
 
   test('not a TTY', async () => {
@@ -776,17 +901,8 @@ describe('refusals', () => {
     await refused({ env: { CI: value } }, notInteractive);
   });
 
-  test('directory inside the repository', async () => {
-    await refused({ repoRoot: scratch }, setupMessages.directoryInsideRepository);
-  });
-
   test('window not closed', async () => {
-    await refused({ args: ['read', '--from=2026-01-01', '--to=2026-02-01', `--dir=${dir}`] }, setupMessages.windowInvalid);
-  });
-
-  test('missing config', async () => {
-    await rm(join(dir, 'config.json'));
-    await refused({}, setupMessages.configMissing);
+    await refused({ args: ['read', '--from=2026-01-01', '--to=2026-02-01'] }, setupMessages.windowInvalid);
   });
 
   test('usage error', async () => {
@@ -795,16 +911,13 @@ describe('refusals', () => {
   });
 
   test.each([
-    [['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`, '--dir=']],
-    [['read', '--dir=']],
-    [['reset-auth', '--dir=']],
-    [['recover', '--dir=']],
-  ] as const)('an empty --dir in %p', async (args) => {
-    await refused({ args }, emptyDirectory);
-  });
-
-  test('an empty --dir is reported before a bad date', async () => {
-    await refused({ args: ['read', '--from=2026-13-01', `--to=${fakeWindow.to}`, '--dir='] }, emptyDirectory);
+    [[...readArgs, '--dir=/tmp/data']],
+    [['reset-auth', '--dir=/tmp/data']],
+    [['recover', '--dir=/tmp/data']],
+    [['import']],
+    [['import', '--file=']],
+  ] as const)('the retired or incomplete arguments %p', async (args) => {
+    await refused({ args }, setupMessages.usage);
   });
 
   test('Ctrl-C at the PIN', async () => {
@@ -826,11 +939,6 @@ describe('refusals', () => {
     expect(result.out).toEqual([]);
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
     expect(terminal.listenerCount).toBe(0);
-  });
-
-  test('an invalid IBAN in the config', async () => {
-    await writeConfig(dir, { accountKey: fakeIng.accountKey, iban: 'DE00500105170000000000', productId: fakeIng.productId });
-    await refused({}, setupMessages.configInvalid);
   });
 
   test('Ctrl-D at the username', async () => {

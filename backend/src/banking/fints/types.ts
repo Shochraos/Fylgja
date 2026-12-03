@@ -28,8 +28,6 @@ export const failureReasons = Object.freeze([
   'readResultInvalid',
   'readerThrew',
   'deliveryFailed',
-  'platformUnsupported',
-  'statePathUnsafe',
   'stateUnreadable',
   'stateVersionUnsupported',
   'stateWriteFailed',
