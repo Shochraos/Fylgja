@@ -3,7 +3,7 @@ import { bookingEvidence, bookingId, bookingMatchKey } from './booking-identity'
 import { isRecord, isUnknownArray } from './fints/checks';
 import type { BookedBalance, Booking, FailureReason, PendingEntry, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 import { isFailureReason } from './fints/types';
-import { isAccountKey, isCurrency, isDate, isObservationTime, isSession } from './state-values';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isOptionalDate, isSession } from './state-values';
 
 export interface SyncedBooking extends Booking {
   readonly id: string;
@@ -56,10 +56,6 @@ function readBookings(input: unknown, { from, to }: ReadWindow): Booking[] | und
     });
   }
   return bookings;
-}
-
-function isOptionalDate(value: unknown): value is string | undefined {
-  return value === undefined || isDate(value);
 }
 
 function readPending(input: unknown): readonly PendingEntry[] | undefined {

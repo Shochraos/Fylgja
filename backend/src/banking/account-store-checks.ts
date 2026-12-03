@@ -10,7 +10,7 @@ import type {
 } from './account-store';
 import { isRecord, isUnknownArray, ValidationError } from './fints/checks';
 import { type BookedBalance, type FailureReason, isFailureReason, type PendingEntry } from './fints/types';
-import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-values';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isOptionalDate, isSession, stateDigest } from './state-values';
 
 export interface StoreAccount {
   readonly accountKey: string;
@@ -120,10 +120,6 @@ function isStoredBooking(booking: StoredBooking, currency: string): booking is B
     isDigest(booking.textDigest) &&
     (booking.referenceDigest === null || isDigest(booking.referenceDigest))
   );
-}
-
-function isOptionalDate(value: unknown): boolean {
-  return value === undefined || isDate(value);
 }
 
 export function isPendingEntry(entry: PendingEntry, currency: string): boolean {
