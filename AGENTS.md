@@ -34,3 +34,11 @@ From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --n
 - Keep agent-only notes, evidence and handoffs under the ignored `.hermes/` directory. Verify they stay untracked and excluded from packages. Preserve `.hermes/IDEA.md` and unconsumed handoffs.
 - Work on a task branch, not `main`. Keep follow-up fixes on that branch while its PR is open. Preserve unrelated changes and review the exact diff before delivery. Do not merge or rewrite history without explicit authorization.
 - Keep `README.md` user-facing and current. Preserve `UNLICENSE` and third-party notices.
+
+## Issue-driven development
+
+- Track all work in GitHub issues. When you discover a problem or start a new feature, create an issue for it before working on it.
+- Assign every issue to a milestone. If no existing milestone fits, ask the owner which one to use or whether to create a new one.
+- When an issue contains several independent tasks, split them into sub-issues of that issue.
+- Reference the issue in the branch's pull request so that merging it closes the issue.
+- Keep issues free of private data: no credentials, IBANs, amounts, booking text or raw FinTS messages.
