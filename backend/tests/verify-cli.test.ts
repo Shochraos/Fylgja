@@ -44,6 +44,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       'PASS  interrupted: incomplete (transportFailed), checkpoint unchanged',
       'PASS  malformed: incomplete (unexpectedError), checkpoint unchanged',
       'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
+      'PASS  Several accounts read with one login',
     ]);
   });
 
@@ -142,6 +143,7 @@ describe('report', () => {
       'FAIL  interrupted: not run',
       'FAIL  malformed: not run',
       'FAIL  rejected login: not run',
+      'FAIL  Several accounts read with one login: not run',
     ]);
   });
 });

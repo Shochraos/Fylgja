@@ -1,7 +1,9 @@
 import { SQL } from 'bun';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
+import { fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
+import { createIngConnection } from '../src/banking/fints/ing-connection';
 import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
+import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../src/banking/login-sync';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
 import { closeDatabase, openDatabase } from '../src/storage/database';
@@ -21,6 +23,7 @@ export const checkOrder = [
   'interrupted',
   'malformed',
   'rejected',
+  'several',
 ] as const;
 export type CheckSlot = (typeof checkOrder)[number];
 type Checks = Map<CheckSlot, [string, boolean]>;
@@ -36,6 +39,7 @@ const checkNames: Readonly<Record<CheckSlot, string>> = {
   interrupted: 'interrupted',
   malformed: 'malformed',
   rejected: 'rejected login',
+  several: 'Several accounts read with one login',
 };
 interface StoredRow {
   readonly id: string;
@@ -47,7 +51,14 @@ interface StoredRow {
   readonly reference: string | null;
 }
 
-const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
+const storeAccount = ({ accountKey, iban }: { readonly accountKey: string; readonly iban: string }) => ({
+  accountKey,
+  bankCode: ingBankCode,
+  iban,
+  currency: ingCurrency,
+});
+const account = storeAccount(fakeIng);
+const severalAccounts = [{ accountKey: fakeIng.accountKey, iban: fakeIng.iban }, fakeExtraAccounts.listed, fakeExtraAccounts.discovered];
 const rejectBookings = `
   create function verify_reject_bookings() returns trigger language plpgsql as $$
   begin raise exception 'synthetic storage failure'; end $$;
@@ -59,7 +70,7 @@ function fixtureReader(scenario: IngScenario) {
   return createIngReader(fakeIng, fakeIngBank(scenario).exchange, fakeNow);
 }
 
-function describeOutcome(result: SyncResult): string {
+function describeOutcome(result: AccountOutcome['result']): string {
   return 'reason' in result && result.reason ? `${result.kind} (${result.reason})` : result.kind;
 }
 
@@ -197,15 +208,48 @@ async function verifyStops(store: PostgresAccountStore, sql: SQL, checks: Checks
   ]);
 }
 
-async function withStore<R>(url: string, key: CryptoKey, run: (store: PostgresAccountStore, sql: SQL) => Promise<R>): Promise<R> {
+async function withStore<R>(
+  url: string,
+  key: CryptoKey,
+  run: (store: PostgresAccountStore, sql: SQL) => Promise<R>,
+  open: (db: ReturnType<typeof openDatabase>) => PostgresAccountStore = (db) => new PostgresAccountStore(db, key, account),
+): Promise<R> {
   const db = openDatabase(url);
   const sql = new SQL(url);
   try {
-    return await run(new PostgresAccountStore(db, key, account), sql);
+    return await run(open(db), sql);
   } finally {
     await sql.close();
     await closeDatabase(db);
   }
+}
+
+function severalOutcome(result: LoginSyncResult): string | undefined {
+  if (result.kind !== 'synced') return result.kind;
+  const failed = result.accounts.find(({ result: outcome }) => outcome.kind !== 'complete');
+  return failed ? describeOutcome(failed.result) : undefined;
+}
+
+async function severalStored(sql: SQL): Promise<boolean> {
+  const [state]: { total: number; through: number }[] =
+    await sql`select count(*)::int as total, count(through)::int as through from sync_state`;
+  const logins: { halted: boolean; session: boolean }[] =
+    await sql`select auth_halted as halted, session_ciphertext is not null as session from bank_logins`;
+  const [login] = logins;
+  return state?.total === 3 && state.through === 3 && logins.length === 1 && login?.session === true && !login.halted;
+}
+
+async function severalRead(store: PostgresAccountStore, sql: SQL): Promise<[string, boolean]> {
+  const bank = fakeIngBank('several-accounts');
+  const profile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: severalAccounts };
+  const connection = createIngConnection(profile, bank.exchange, fakeNow);
+  const keys = severalAccounts.map(({ accountKey }) => accountKey);
+  const result = await syncLogin(store, ingBankCode, keys, { from: fakeWindow.from, to: fakeWindow.to }, connection);
+  const failure = severalOutcome(result);
+  if (failure !== undefined) return [`${checkNames.several}: ${failure}`, false];
+  const once = (segment: string) => bank.seen.filter((request) => request === segment).length === 1;
+  const completed = result.kind === 'synced' && result.accounts.length === 3;
+  return [checkNames.several, completed && once('HKSYN') && once('HKSPA') && (await severalStored(sql))];
 }
 
 export function reportLines(checks: ReadonlyMap<CheckSlot, readonly [string, boolean]>, repeat?: Complete): string[] {
@@ -237,6 +281,10 @@ async function verify(serverUrl: string): Promise<boolean> {
     withStore(url, key, (store) => syncAccount(store, fakeWindow, fixtureReader('empty'))),
   );
   checks.set('empty', completeCheck(checkNames.empty, empty, empty.kind === 'complete' && empty.bookings.length === 0));
+  const several = await withScratchDatabase(serverUrl, (url) =>
+    withStore(url, key, severalRead, (db) => new PostgresAccountStore(db, key, severalAccounts.map(storeAccount), ingBankCode)),
+  );
+  checks.set('several', several);
   for (const line of reportLines(checks, repeat)) console.log(line);
   return checkOrder.every((slot) => checks.get(slot)?.[1] === true);
 }
