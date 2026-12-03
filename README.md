@@ -180,6 +180,8 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | Authentication | `approvalRequired`, `loginRejected`, `initializationRefused`, `loginReplyUnreadable` |
 | Account and orders | `accountNotFound`, `accountNotSupported`, `ordersUnavailable`, `lookbackExceeded` |
 | Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
+| Pending entries, damaged or in an unexpected format | `pendingInvalid` |
+| Pending entries, incomplete (for example small amounts hidden) | `pendingIncomplete` |
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
 | Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
 | Import | `importInvalid`, `importConflict`, `importRejected` |
