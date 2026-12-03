@@ -8,7 +8,7 @@ A personal financial planner for ING Deutschland accounts. The backend has a rea
 
 ### Docker
 
-The live check runs in a container. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
+The live check runs in a container. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. With Podman, enable its API socket once with `systemctl --user enable --now podman.socket`; `podman compose` must use Docker Compose 2.20 or later as its provider. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
 
 Create your private configuration file from the template. `.env` is ignored by Git and must stay on your machine:
 

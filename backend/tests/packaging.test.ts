@@ -280,6 +280,8 @@ describe('README.md', () => {
   test('says the live check waits for the database and Podman works too', () => {
     expect(readme).toContain('waits up to 30 seconds for the database');
     expect(readme).toContain('podman compose');
+    expect(readme).toContain('systemctl --user enable --now podman.socket');
+    expect(readme).toContain('Docker Compose 2.20 or later as its provider');
   });
 
   test('writes backups under a private umask in a subshell to a new file', () => {
