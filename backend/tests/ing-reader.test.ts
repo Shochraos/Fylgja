@@ -1,8 +1,19 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { BankAccount, FinTSTransport } from 'lib-fints';
-import { FinTSConfig, finTsAccountTypeToEnum } from 'lib-fints';
+import { FinTSClient, FinTSConfig, finTsAccountTypeToEnum } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, otherBankCode, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import {
+  fakeExtraAccounts,
+  fakeIng,
+  fakeIngBank,
+  fakeNow,
+  fakePending,
+  fakeWindow,
+  lastDayWindow,
+  otherBankCode,
+  privateCanary,
+} from '../src/banking/fints/fake-ing-bank';
+import { createIngConnection } from '../src/banking/fints/ing-connection';
 import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
 import { createIngReader, ingBankCode, matchesSupportedAccount } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
@@ -40,6 +51,97 @@ test.each(['mt940', 'camt'] as const)('%s: reads all booked pages and the indepe
   for (const privateValue of [fakeIng.pin, fakeIng.userId, fakeIng.iban, privateCanary]) {
     expect(result.session).not.toContain(privateValue);
   }
+});
+
+test.each(['mt940', 'camt'] as const)('%s: returns exactly the fixture pending entry', async (format) => {
+  const result = await createIngReader(fakeIng, fakeIngBank('initial', format).exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  if (result.kind !== 'complete') return;
+  expect(result.pending).toEqual([{ ...fakePending }]);
+  expect(result.bookings.every((booking) => booking.entryStatus === 'booked')).toBe(true);
+});
+
+test.each(['mt940', 'camt'] as const)('%s: an answer without a pending part has no pending entries', async (format) => {
+  const result = await createIngReader(fakeIng, fakeIngBank('no-pending', format).exchange, fakeNow)(fakeWindow);
+  expect(result).toMatchObject({ kind: 'complete', pending: [] });
+});
+
+test.each(['mt940', 'camt'] as const)('%s: reads the pending entry of each account over one login', async (format) => {
+  const accounts = [{ accountKey: fakeIng.accountKey, iban: fakeIng.iban }, fakeExtraAccounts.listed, fakeExtraAccounts.discovered];
+  const connection = createIngConnection(
+    { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts },
+    fakeIngBank('several-accounts', format).exchange,
+    fakeNow,
+  );
+  for (const { accountKey } of accounts) {
+    const result = await connection.readAccount(accountKey, { ...fakeWindow, accountKey });
+    expect(result).toMatchObject({ kind: 'complete', pending: [{ ...fakePending }] });
+  }
+});
+
+test.each([
+  ['mt940', 'pending-wrong-account', 'statementAccountMismatch'],
+  ['camt', 'pending-wrong-account', 'statementAccountMismatch'],
+  ['mt940', 'pending-floor', 'pendingIncomplete'],
+  ['mt940', 'pending-sum', 'pendingIncomplete'],
+  ['camt', 'pending-sum', 'unexpectedError'],
+  ['mt940', 'pending-frame', 'unexpectedError'],
+  ['camt', 'pending-frame', 'unexpectedError'],
+  ['mt940', 'pending-bad-date', 'unexpectedError'],
+  ['camt', 'pending-bad-date', 'unexpectedError'],
+] as const)('%s: a read with %s is incomplete with %s', async (format, scenario, reason) => {
+  const bank = fakeIngBank(scenario, format);
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason });
+  expect(bank.seen).not.toContain('HKSAL');
+});
+
+test.each(['mt940', 'camt'] as const)('%s: an empty pending element counts as no pending part', async (format) => {
+  const bank = fakeIngBank('no-pending', format);
+  const segment = format === 'mt940' ? 'HIKAZ' : 'HICAZ';
+  let edited = 0;
+  const exchange: FinTSTransport = async (url, wire) => {
+    const reply = await bank.exchange(url, wire);
+    const end = reply.lastIndexOf("'HNHBS:");
+    if (!wire.includes('PAGE?+2') || !reply.includes(`'${segment}:`) || end < 0) return reply;
+    edited++;
+    const changed = `${reply.slice(0, end)}+@0@${reply.slice(end)}`;
+    return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+  };
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect(edited).toBe(1);
+  expect(result).toMatchObject({ kind: 'complete', pending: [] });
+});
+
+async function readWithNoted(format: 'mt940' | 'camt', change: (noted: unknown) => unknown) {
+  const original = FinTSClient.prototype.getAccountStatements;
+  const spy = spyOn(FinTSClient.prototype, 'getAccountStatements').mockImplementation(async function (
+    this: FinTSClient,
+    ...args: Parameters<FinTSClient['getAccountStatements']>
+  ) {
+    const response = await original.apply(this, args);
+    return { ...response, notedStatements: change(response.notedStatements) } as typeof response;
+  });
+  try {
+    return await createIngReader(fakeIng, fakeIngBank('initial', format).exchange, fakeNow)(fakeWindow);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+test.each([
+  ['mt940', 'missing', () => undefined, 'replyMalformed'],
+  ['camt', 'missing', () => undefined, 'replyMalformed'],
+  ['mt940', 'fewer than the pending parts', () => [], 'pendingInvalid'],
+  ['camt', 'fewer than the pending parts', () => [], 'pendingInvalid'],
+  ['mt940', 'not records', (noted: unknown) => (Array.isArray(noted) ? noted.map(() => privateCanary) : noted), 'replyMalformed'],
+] as const)('%s: pending statements that are %s end incomplete with %s', async (format, _name, change, reason) => {
+  expectSafeDiagnostic(await readWithNoted(format, change)).toEqual({ kind: 'incomplete', reason });
+});
+
+test('camt: a floor in the MT942 part does not touch the camt pending part', async () => {
+  const result = await createIngReader(fakeIng, fakeIngBank('pending-floor', 'camt').exchange, fakeNow)(fakeWindow);
+  expect(result).toMatchObject({ kind: 'complete', pending: [{ ...fakePending }] });
 });
 
 test('refreshes capabilities in a new reader without requesting another system ID', async () => {
@@ -730,10 +832,8 @@ test('reasons never carry private data', async () => {
           'savings',
           'several-accounts',
           'no-pending',
-          'pending-wrong-account',
-          'pending-floor',
         ].includes(scenario) ||
-        (scenario === 'pending-sum' && format === 'mt940') ||
+        (scenario === 'pending-floor' && format === 'camt') ||
         (scenario === 'bad-booking-date' && format === 'camt');
       expect(result.kind === 'complete').toBe(completes);
       if (result.kind !== 'complete') expectSafeDiagnostic(result);

@@ -14,6 +14,13 @@ function producers(): string {
     .join('\n');
 }
 
+test('declares the pending reasons', () => {
+  expect(failureReasons).toContain('pendingInvalid');
+  expect(failureReasons).toContain('pendingIncomplete');
+  const pendingModule = readFileSync(join(sources, 'banking', 'fints', 'ing-pending.ts'), 'utf8');
+  for (const reason of ['pendingInvalid', 'pendingIncomplete']) expect(pendingModule).toContain(`'${reason}'`);
+});
+
 test('every declared failure reason is produced somewhere in the backend', () => {
   const code = producers();
   expect(failureReasons.filter((reason) => !code.includes(`'${reason}'`))).toEqual([]);

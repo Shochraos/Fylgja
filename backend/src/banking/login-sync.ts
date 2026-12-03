@@ -32,6 +32,8 @@ export const accountScopedReasons: ReadonlySet<FailureReason> = new Set<FailureR
   'bookingOutsideWindow',
   'balanceInvalid',
   'balanceBeforeWindowEnd',
+  'pendingInvalid',
+  'pendingIncomplete',
   'readResultInvalid',
   'committedBookingMissing',
   'referenceReused',

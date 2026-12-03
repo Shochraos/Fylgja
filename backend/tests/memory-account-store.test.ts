@@ -13,6 +13,7 @@ const acknowledge = { acknowledgeUnknownOutcome: true } as const;
 const read: ReadAccount = async () => ({
   kind: 'complete',
   session: 'fixture-session',
+  pending: [],
   bookings: [
     {
       bookingDate: '2026-01-11',

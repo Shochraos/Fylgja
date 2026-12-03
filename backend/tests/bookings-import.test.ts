@@ -84,6 +84,7 @@ function reader(bookings: readonly Booking[]): ReadAccount {
     kind: 'complete',
     session: 'fixture-session',
     bookings,
+    pending: [],
     balance: { kind: 'booked', amountMinor: 1n, currency: 'EUR', observedAt: '2026-02-01T00:00:00.000Z' },
   });
 }

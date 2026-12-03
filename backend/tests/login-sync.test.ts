@@ -31,6 +31,8 @@ const expectedScoped: readonly FailureReason[] = [
   'bookingOutsideWindow',
   'balanceInvalid',
   'balanceBeforeWindowEnd',
+  'pendingInvalid',
+  'pendingIncomplete',
   'readResultInvalid',
   'committedBookingMissing',
   'referenceReused',
@@ -40,6 +42,7 @@ const expectedScoped: readonly FailureReason[] = [
 const complete: ReadResult = {
   kind: 'complete',
   session,
+  pending: [],
   bookings: [
     {
       bookingDate: '2026-01-11',

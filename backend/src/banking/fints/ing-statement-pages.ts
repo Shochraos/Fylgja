@@ -19,6 +19,7 @@ export interface AccountRead {
   statementOrder: StatementOrder | undefined;
   balance: BookedBalance | undefined;
   statementParts: number;
+  notedParts: number;
   continuationMark: string | undefined;
   statementFinished: boolean;
   readonly seenMarks: Set<string>;
@@ -33,10 +34,21 @@ export function startAccountRead(account: SelectedAccount, from: string, to: str
     statementOrder: undefined,
     balance: undefined,
     statementParts: 0,
+    notedParts: 0,
     continuationMark: undefined,
     statementFinished: false,
     seenMarks: new Set<string>(),
   };
+}
+
+function notedPartCount(noted: unknown, order: StatementOrder | undefined): number {
+  if (noted === undefined) return 0;
+  if (order === 'HKCAZ') {
+    requireValid(isUnknownArray(noted) && noted.every((part) => typeof part === 'string'), 'replyMalformed');
+    return noted.filter((part) => part !== '').length;
+  }
+  requireValid(typeof noted === 'string', 'replyMalformed');
+  return noted === '' ? 0 : 1;
 }
 
 export function readStatementPortions(response: Message, order: Segment, read: AccountRead, sdk: SdkCall) {
@@ -58,6 +70,7 @@ export function readStatementPortions(response: Message, order: Segment, read: A
       requireValid(typeof payload === 'string' && payload.length > 0, 'replyMalformed');
       read.statementParts++;
     }
+    read.notedParts += notedPartCount(fields.notedTransactions, read.statementOrder);
     requireValid(read.statementParts <= maxPages, 'statementSequenceBroken');
   }
 }

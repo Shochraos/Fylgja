@@ -1121,6 +1121,33 @@ test.each([
   expect(events.slice(-1 - frames.length).map((event) => event.kind)).toEqual(['stage', ...frames.map(() => 'mt940Frame' as const)]);
 });
 
+test.each([
+  ['mt940', 'pending-frame', 'mt942Frame'],
+  ['camt', 'pending-frame', 'camtPending'],
+  ['mt940', 'pending-bad-date', 'mt942Other'],
+  ['camt', 'pending-bad-date', 'camtPending'],
+  ['camt', 'pending-sum', 'camtPending'],
+] as const)('%s: names the pending stage after %s as %s without its text', async (format, scenario, source) => {
+  const { result, events } = await trace(scenario, format);
+  expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source }]);
+  expect(frameEvents(events)).toEqual([]);
+  expect(events.every(everyObjectFrozen)).toBe(true);
+  const text = JSON.stringify(events);
+  for (const secret of [privateCanary, 'Fixture pending', 'MT942', 'CAMT', 'Invalid', 'Unexpected']) expect(text).not.toContain(secret);
+});
+
+test.each([
+  ['pending-wrong-account', 'statementAccountMismatch'],
+  ['pending-floor', 'pendingIncomplete'],
+  ['pending-sum', 'pendingIncomplete'],
+] as const)('mt940: a reader pending failure after %s traces no stage', async (scenario, reason) => {
+  const { result, events } = await trace(scenario, 'mt940');
+  expect(result).toEqual({ kind: 'incomplete', reason });
+  expect(stageEvents(events)).toEqual([]);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
+});
+
 async function withFailingLibrary<T>(spy: { mockRestore(): void }, body: () => Promise<T>): Promise<T> {
   try {
     return await body();
@@ -1192,6 +1219,22 @@ test('emits a stage event exactly when the reason is unexpectedError', async () 
 });
 
 const wrapped = (cause?: unknown) => new Error('MT940 statement parsing failed', cause === undefined ? undefined : { cause });
+const wrappedPending = (cause?: unknown) => new Error('MT942 statement parsing failed', cause === undefined ? undefined : { cause });
+
+test.each([
+  ['Invalid MT942 statement frame', 'mt942Frame'],
+  ['Unexpected MT942 statement field', 'mt942Frame'],
+  ['Incomplete MT942 statement', 'mt942Statement'],
+  ['Invalid MT942 field', 'mt942Field'],
+  ['Invalid MT940 date', 'mt942Other'],
+  ['Incomplete MT940 entry', 'mt942Other'],
+  ['Invalid MT940 statement frame', 'mt942Other'],
+  [`Expected Decimal token at position 7, after '${privateCanary}'...`, 'mt942Other'],
+  ['Invalid MT942 statement frame ', 'mt942Other'],
+  [privateCanary, 'mt942Other'],
+] as const)('maps the MT942 parser cause %j to %s', (message, source) => {
+  expect(failureSource(wrappedPending(new SyntaxError(message)), 'library')).toBe(source);
+});
 
 test.each([
   ['Invalid MT940 statement frame', 'mt940Frame'],
@@ -1216,6 +1259,12 @@ test.each([
   ['the MT940 wrapper with a text cause', 'library', 'mt940Other', wrapped('Invalid MT940 date')],
   ['the MT940 wrapper with a non-error cause', 'library', 'mt940Other', wrapped({ message: 'Invalid MT940 date' })],
   ['the CAMT wrapper', 'library', 'camt', new Error('CAMT statement parsing failed')],
+  ['the CAMT pending wrapper', 'library', 'camtPending', new Error('CAMT pending parsing failed')],
+  ['the MT942 wrapper without a cause', 'library', 'mt942Other', wrappedPending()],
+  ['the MT942 wrapper with a text cause', 'library', 'mt942Other', wrappedPending('Invalid MT942 statement frame')],
+  ['an unwrapped MT942 parser error', 'library', 'library', new SyntaxError('Invalid MT942 statement frame')],
+  ['a near-miss pending wrapper', 'library', 'library', new Error('CAMT pending parsing failed.')],
+  ['an MT942 wrapper from the reader', 'reader', 'reader', wrappedPending(new SyntaxError('Invalid MT942 statement frame'))],
   ['an unwrapped MT940 parser error', 'library', 'library', new SyntaxError('Invalid MT940 date')],
   ['an unwrapped token error', 'library', 'library', new SyntaxError('Expected Decimal token')],
   [

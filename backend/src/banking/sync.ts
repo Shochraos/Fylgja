@@ -168,7 +168,7 @@ function reconcile(
 }
 
 type DecodedReadResult =
-  | Extract<ReadResult, { kind: 'complete' }>
+  | Omit<Extract<ReadResult, { kind: 'complete' }>, 'pending'>
   | Extract<SyncResult, { kind: 'actionRequired' | 'incomplete' | 'failed' | 'authHalted' }>;
 
 function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResult {

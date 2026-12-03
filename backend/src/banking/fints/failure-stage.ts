@@ -6,7 +6,12 @@ export type StageSource =
   | 'mt940Date'
   | 'mt940Token'
   | 'mt940Other'
+  | 'mt942Frame'
+  | 'mt942Statement'
+  | 'mt942Field'
+  | 'mt942Other'
   | 'camt'
+  | 'camtPending'
   | 'library'
   | 'reader';
 export type FailureOrigin = 'library' | 'reader';
@@ -27,6 +32,8 @@ export interface FrameSummary {
 
 const mt940Failure = 'MT940 statement parsing failed';
 const camtFailure = 'CAMT statement parsing failed';
+const mt942Failure = 'MT942 statement parsing failed';
+const camtPendingFailure = 'CAMT pending parsing failed';
 const tokenPrefix = 'Expected ';
 const mt940Causes = new Map<string, StageSource>([
   ['Invalid MT940 statement frame', 'mt940Frame'],
@@ -36,6 +43,17 @@ const mt940Causes = new Map<string, StageSource>([
   ['MT940 transaction has no statement', 'mt940Statement'],
   ['Invalid MT940 date', 'mt940Date'],
 ]);
+
+const mt942Causes = new Map<string, StageSource>([
+  ['Invalid MT942 statement frame', 'mt942Frame'],
+  ['Unexpected MT942 statement field', 'mt942Frame'],
+  ['Incomplete MT942 statement', 'mt942Statement'],
+  ['Invalid MT942 field', 'mt942Field'],
+]);
+
+function mt942Source(cause: unknown): StageSource {
+  return (cause instanceof Error && mt942Causes.get(cause.message)) || 'mt942Other';
+}
 
 function mt940Source(cause: unknown): StageSource {
   if (!(cause instanceof Error)) return 'mt940Other';
@@ -48,6 +66,8 @@ export function failureSource(error: unknown, origin: FailureOrigin): StageSourc
   if (origin === 'reader') return 'reader';
   if (!(error instanceof Error)) return 'library';
   if (error.message === camtFailure) return 'camt';
+  if (error.message === camtPendingFailure) return 'camtPending';
+  if (error.message === mt942Failure) return mt942Source(error.cause);
   return error.message === mt940Failure ? mt940Source(error.cause) : 'library';
 }
 
