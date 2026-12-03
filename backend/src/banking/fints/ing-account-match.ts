@@ -1,6 +1,6 @@
 import type { BankAccount, FinTSConfig, Segment } from 'lib-fints';
 import { AccountType } from 'lib-fints';
-import { isRecord, isUnknownArray, requireValid } from './checks';
+import { isRecord, isUnknownArray, requireValid, ValidationError } from './checks';
 import type { StatementOrder } from './ing-statements';
 import { type SdkCall, untracked } from './library-calls';
 import type { FailureReason } from './types';
@@ -180,14 +180,35 @@ export function verifySepaRows(reply: Segment, config: FinTSConfig, account: Sel
   }
 }
 
+export type ReadableCheck =
+  | { readonly kind: 'selected'; readonly entry: BankAccount; readonly account: SelectedAccount }
+  | { readonly kind: 'refused'; readonly reason: FailureReason; readonly entry?: BankAccount; readonly account?: SelectedAccount };
+
+export function checkReadableEntry(
+  entries: unknown,
+  iban: string,
+  config: FinTSConfig,
+  discoveries: readonly Segment[],
+  sdk: SdkCall,
+): ReadableCheck {
+  const selection = selectByIban(entries, iban);
+  if (selection.kind === 'refused') return selection;
+  const { entry, account } = selection;
+  if (!matchesSupportedAccount(entry, account, config, sdk)) return { kind: 'refused', reason: 'accountNotSupported', entry, account };
+  try {
+    for (const reply of discoveries) verifySepaRows(reply, config, account, sdk);
+  } catch (error) {
+    if (!(error instanceof ValidationError)) throw error;
+    return { kind: 'refused', reason: error.reason, entry, account };
+  }
+  return selection;
+}
+
 export function isReadableEntry(entry: unknown, config: FinTSConfig, discoveries: readonly Segment[], sdk: SdkCall = untracked): boolean {
   if (!isRecord(entry) || typeof entry.iban !== 'string') return false;
-  const selection = selectByIban(config.bankingInformation.upd?.bankAccounts, entry.iban);
-  if (selection.kind !== 'selected' || selection.entry !== entry) return false;
-  if (!matchesSupportedAccount(entry, selection.account, config, sdk)) return false;
   try {
-    for (const reply of discoveries) verifySepaRows(reply, config, selection.account, sdk);
-    return true;
+    const check = checkReadableEntry(config.bankingInformation.upd?.bankAccounts, entry.iban, config, discoveries, sdk);
+    return check.kind === 'selected' && check.entry === entry;
   } catch {
     return false;
   }

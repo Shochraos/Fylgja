@@ -1,13 +1,6 @@
 import type { BankAccount, FinTSClient, FinTSConfig } from 'lib-fints';
 import { isRecord, isUnknownArray, requireValid } from './checks';
-import {
-  matchesStatementIdentity,
-  matchesSupportedAccount,
-  type SelectedAccount,
-  selectByIban,
-  summarizeAccount,
-  verifySepaRows,
-} from './ing-account-match';
+import { checkReadableEntry, matchesStatementIdentity, type SelectedAccount, summarizeAccount } from './ing-account-match';
 import { checkedBankParameters, getReadOrders } from './ing-bank-parameters';
 import type { ExchangeContext } from './ing-checked-exchange';
 import { type Diagnostics, report } from './ing-diagnostic-events';
@@ -41,12 +34,11 @@ function selectAccount(
   diagnostics: Diagnostics | undefined,
 ): { sdkAccount: BankAccount; selected: SelectedAccount } {
   const { sdk } = context.calls;
-  const selection = selectByIban(config.bankingInformation.upd?.bankAccounts, iban);
-  requireValid(selection.kind === 'selected', selection.kind === 'refused' ? selection.reason : 'accountNotFound');
-  const { entry: sdkAccount, account: selected } = selection;
-  report(diagnostics, () => summarizeAccount(sdkAccount, selected, config, sdk));
-  requireValid(matchesSupportedAccount(sdkAccount, selected, config, sdk), 'accountNotSupported');
-  return { sdkAccount, selected };
+  const check = checkReadableEntry(config.bankingInformation.upd?.bankAccounts, iban, config, context.discoveries, sdk);
+  const { entry, account } = check;
+  if (entry && account) report(diagnostics, () => summarizeAccount(entry, account, config, sdk));
+  requireValid(check.kind === 'selected', check.kind === 'refused' ? check.reason : 'accountNotFound');
+  return { sdkAccount: check.entry, selected: check.account };
 }
 
 function offerCamtFormat(config: FinTSConfig) {
@@ -68,7 +60,6 @@ export async function readAccountOver(
   const { sdkAccount, selected } = selectAccount(config, iban, context, diagnostics);
   const read = startAccountRead(selected, from, to);
   context.read = read;
-  for (const reply of context.discoveries) verifySepaRows(reply, config, selected, sdk);
   const orders = getReadOrders(config, sdkAccount, today, from, sdk);
   requireValid(!orders.tanRequired, 'approvalRequired');
   if (orders.statementOrder === 'HKCAZ') offerCamtFormat(config);
