@@ -1,5 +1,5 @@
 import { euroMinor, isIngDate, isRecord, isUnknownArray, requireValid } from './checks';
-import type { StatementOrder } from './ing-statements';
+import { entryTexts, type StatementOrder } from './ing-statements';
 import type { PendingEntry } from './types';
 
 const dayMs = 86_400_000;
@@ -43,17 +43,12 @@ function readPendingEntry(entry: unknown, order: StatementOrder): PendingEntry {
   requireValid(isRecord(entry), 'pendingInvalid');
   const { bookingDate, valueDate } = entryDates(entry, order);
   const amountMinor = euroMinor(entry.amountText, 'pendingInvalid');
-  const { purpose, bookingText, bankReference } = entry;
-  const description = purpose || bookingText;
-  requireValid(description === undefined || typeof description === 'string', 'pendingInvalid');
-  requireValid(bankReference === undefined || typeof bankReference === 'string', 'pendingInvalid');
   return {
     amountMinor,
     currency: 'EUR',
     ...(bookingDate ? { bookingDate } : {}),
     ...(valueDate ? { valueDate } : {}),
-    ...(bankReference ? { bankReference } : {}),
-    ...(description ? { description } : {}),
+    ...entryTexts(entry, 'pendingInvalid'),
   };
 }
 

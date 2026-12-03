@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
+import type { Message, Segment } from 'lib-fints';
 import { ValidationError } from '../src/banking/fints/checks';
 import { readPendingEntries } from '../src/banking/fints/ing-pending';
-import type { StatementOrder } from '../src/banking/fints/ing-statements';
+import { readStatementPortions, startAccountRead } from '../src/banking/fints/ing-statement-pages';
+import { ingCamtFormat, type StatementOrder } from '../src/banking/fints/ing-statements';
+import { untracked } from '../src/banking/fints/library-calls';
 import type { FailureReason } from '../src/banking/fints/types';
 
 type Fields = Record<string, unknown>;
@@ -288,6 +291,55 @@ test.each([
   ['an empty value date', { valueDateText: '' }],
 ] as const)('camt: %s fails with pendingInvalid', (_name, change) => {
   expect(reasonOf([withEntry('HKCAZ', (fields) => ({ ...fields, ...change }))], 'HKCAZ')).toBe('pendingInvalid');
+});
+
+const portionAccount = { iban: 'DE00PORTIONFIXTURE', accountNumber: '0000000042', subAccountId: undefined };
+
+function portionRead(order: StatementOrder, notedTransactions: unknown) {
+  const read = startAccountRead(portionAccount, '2026-01-01', '2026-01-31');
+  read.statementOrder = order;
+  const header = { segId: order, segNr: 3, version: order === 'HKKAZ' ? 7 : 1 };
+  const request = { header } as unknown as Segment;
+  const booked =
+    order === 'HKKAZ'
+      ? { bookedTransactions: 'booked' }
+      : { account: { iban: portionAccount.iban }, camtDescriptor: ingCamtFormat, bookedTransactions: ['booked'] };
+  const portion = {
+    header: { segId: order === 'HKKAZ' ? 'HIKAZ' : 'HICAZ', refSegNr: 3, version: header.version },
+    ...booked,
+    notedTransactions,
+  };
+  const response = { findAllSegments: () => [portion] } as unknown as Message;
+  readStatementPortions(response, request, read, untracked);
+  return read;
+}
+
+test.each([
+  ['HKKAZ', 'absent', undefined, 0],
+  ['HKKAZ', 'empty', '', 0],
+  ['HKKAZ', 'a part', 'pending', 1],
+  ['HKCAZ', 'absent', undefined, 0],
+  ['HKCAZ', 'one empty part', [''], 0],
+  ['HKCAZ', 'an empty and a filled part', ['', 'pending'], 1],
+  ['HKCAZ', 'two parts', ['pending', 'more'], 2],
+] as const)('%s: counts the parts of a pending element that is %s', (order, _name, noted, parts) => {
+  expect(portionRead(order, noted).notedParts).toBe(parts);
+});
+
+test.each([
+  ['HKKAZ', 'a number', 5],
+  ['HKKAZ', 'a list', ['pending']],
+  ['HKCAZ', 'a number', 5],
+  ['HKCAZ', 'text', 'pending'],
+  ['HKCAZ', 'a list with a number', ['pending', 5]],
+] as const)('%s: a pending element that is %s is replyMalformed', (order, _name, noted) => {
+  expect(failure(() => portionRead(order, noted))).toBe('replyMalformed');
+});
+
+test('HKCAZ: an empty and a filled part need one pending statement', () => {
+  const parts = portionRead('HKCAZ', ['', 'pending']).notedParts;
+  expect(reasonOf([], 'HKCAZ', parts)).toBe('pendingInvalid');
+  expect(read([camtStatement()], 'HKCAZ', parts)).toHaveLength(1);
 });
 
 test('passes the statement account to the account check', () => {

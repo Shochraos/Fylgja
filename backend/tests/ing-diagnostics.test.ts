@@ -1138,11 +1138,12 @@ test.each([
 });
 
 test.each([
-  ['pending-wrong-account', 'statementAccountMismatch'],
-  ['pending-floor', 'pendingIncomplete'],
-  ['pending-sum', 'pendingIncomplete'],
-] as const)('mt940: a reader pending failure after %s traces no stage', async (scenario, reason) => {
-  const { result, events } = await trace(scenario, 'mt940');
+  ['mt940', 'pending-wrong-account', 'statementAccountMismatch'],
+  ['camt', 'pending-wrong-account', 'statementAccountMismatch'],
+  ['mt940', 'pending-floor', 'pendingIncomplete'],
+  ['mt940', 'pending-sum', 'pendingIncomplete'],
+] as const)('%s: a reader pending failure after %s traces no stage', async (format, scenario, reason) => {
+  const { result, events } = await trace(scenario, format);
   expect(result).toEqual({ kind: 'incomplete', reason });
   expect(stageEvents(events)).toEqual([]);
   expect(JSON.stringify(events)).not.toContain(privateCanary);

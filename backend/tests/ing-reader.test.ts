@@ -135,7 +135,7 @@ test.each([
   ['mt940', 'fewer than the pending parts', () => [], 'pendingInvalid'],
   ['camt', 'fewer than the pending parts', () => [], 'pendingInvalid'],
   ['mt940', 'not records', (noted: unknown) => (Array.isArray(noted) ? noted.map(() => privateCanary) : noted), 'replyMalformed'],
-] as const)('%s: pending statements that are %s end incomplete with %s', async (format, _name, change, reason) => {
+] as const)('%s: pending statements that are %s end incomplete', async (format, _name, change, reason) => {
   expectSafeDiagnostic(await readWithNoted(format, change)).toEqual({ kind: 'incomplete', reason });
 });
 
