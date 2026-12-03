@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { fakeIng, privateCanary } from '../../src/banking/fints/fake-ing-bank';
+import { fakeExtraAccounts, fakeIng, privateCanary } from '../../src/banking/fints/fake-ing-bank';
 import { failureReasons } from '../../src/banking/fints/types';
 
 const privateValues = [
@@ -8,6 +8,8 @@ const privateValues = [
   fakeIng.userId,
   fakeIng.iban,
   fakeIng.accountKey,
+  fakeExtraAccounts.listed.iban,
+  fakeExtraAccounts.discovered.iban,
   'Fixture shop',
   'Fixture refund',
   'unique fixture transaction text',

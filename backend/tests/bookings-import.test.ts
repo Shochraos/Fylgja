@@ -8,7 +8,7 @@ import { syncAccount } from '../src/banking/sync';
 import { importBookings } from '../src/live-check/bookings-import';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
-import { balanceSnapshots, bookings, syncRuns, syncState } from '../src/storage/schema';
+import { balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from '../src/storage/schema';
 import { parseSessionKey } from '../src/storage/session-cipher';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -102,7 +102,8 @@ async function withMemory(run: (harness: Harness) => Promise<void>): Promise<voi
     runs: async () => store.data.runs.map((entry) => ({ result: entry.result, added: null })),
     snapshots: async () => store.data.balances.length,
     stored: async () => {
-      const { authHalted, session, checkpoint, balances } = store.data;
+      const { authHalted, session } = store.login;
+      const { checkpoint, balances } = store.data;
       return serialize({ bookings: [...store.data.bookings.values()], balances, authHalted, session, checkpoint });
     },
     rejectCommits: async () => store.failNextCommit('rejected'),
@@ -116,6 +117,7 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
     const db = openDatabase(url);
     try {
       const store = new PostgresAccountStore(db, key, account);
+      expect(await store.withLogin(account.bankCode, async (tx) => tx.state)).toEqual({ authHalted: false, session: null });
       await run({
         store,
         state: () => readState(store),
@@ -126,6 +128,7 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
             bookings: await db.select().from(bookings).orderBy(asc(bookings.id)),
             balances: await db.select().from(balanceSnapshots).orderBy(asc(balanceSnapshots.id)),
             state: await db.select().from(syncState),
+            login: await db.select().from(bankLogins),
           }),
         rejectCommits: async () => {
           const client = new SQL(url);

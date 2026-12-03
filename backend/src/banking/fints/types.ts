@@ -14,7 +14,7 @@ export const failureReasons = Object.freeze([
   'initializationRefused',
   'loginReplyUnreadable',
   'accountNotFound',
-  'accountNotCheckingEur',
+  'accountNotSupported',
   'ordersUnavailable',
   'lookbackExceeded',
   'statementAccountMismatch',

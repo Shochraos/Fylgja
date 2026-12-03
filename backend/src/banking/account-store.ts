@@ -53,8 +53,27 @@ export type AccountFailure = StoreFailure | { readonly kind: 'recoveryRequired';
 export type ResetOptions = { readonly discardSession?: true };
 export type RecoveryResult = { readonly kind: 'recovered' } | { readonly kind: 'notNeeded' } | StoreFailure;
 
+export interface LoginState {
+  readonly authHalted: boolean;
+  readonly session: string | null;
+}
+
+export interface LoginTransaction {
+  readonly state: LoginState;
+  readonly interrupted: boolean;
+  openJournal(): Promise<void>;
+  commit(next: LoginState): Promise<void>;
+  saveSession(session: string): Promise<'saved' | 'halted'>;
+}
+
 export interface AccountStore {
   withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure>;
-  recoverInterruptedRun(accountKey: string, acknowledgement: { readonly acknowledgeUnknownOutcome: true }): Promise<RecoveryResult>;
-  resetAuth(accountKey: string, options?: ResetOptions): Promise<{ readonly kind: 'reset' } | AccountFailure>;
 }
+
+export interface LoginStore {
+  withLogin<R>(loginKey: string, op: (tx: LoginTransaction) => Promise<R>): Promise<R | StoreFailure>;
+  resetAuth(loginKey: string, options?: ResetOptions): Promise<{ readonly kind: 'reset' } | AccountFailure>;
+  recoverInterruptedRun(loginKey: string, acknowledgement: { readonly acknowledgeUnknownOutcome: true }): Promise<RecoveryResult>;
+}
+
+export type BankStore = AccountStore & LoginStore;

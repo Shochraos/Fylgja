@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { migrateDatabase } from '../src/storage/migrate';
-import { accounts, balanceSnapshots, bookings, syncRuns, syncState } from '../src/storage/schema';
+import { accounts, balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from '../src/storage/schema';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
-const tables = ['accounts', 'balance_snapshots', 'bookings', 'sync_runs', 'sync_state'];
+const tables = ['accounts', 'balance_snapshots', 'bank_logins', 'bookings', 'sync_runs', 'sync_state'];
 
 async function withClient(url: string, run: (sql: SQL) => Promise<void>): Promise<void> {
   const sql = new SQL(url);
@@ -24,9 +24,12 @@ async function columnType(sql: SQL, table: string, column: string): Promise<stri
 }
 
 async function seedRun(sql: SQL): Promise<{ accountId: string; runId: string }> {
+  const [login]: { id: string }[] = await sql`
+    insert into bank_logins (login_key, bank_code, updated_at) values ('50010517', '50010517', now()) returning id`;
+  if (!login) throw new Error('no login');
   const [account]: { id: string }[] = await sql`
-    insert into accounts (account_key, bank_code, iban, currency, created_at)
-    values ('test', '50010517', 'DE00000000000000000000', 'EUR', now()) returning id`;
+    insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
+    values ('test', '50010517', 'DE00000000000000000000', 'EUR', now(), ${login.id}) returning id`;
   if (!account) throw new Error('no account');
   const [run]: { id: string }[] = await sql`
     insert into sync_runs (account_id, started_at, window_from, window_to)
@@ -43,13 +46,14 @@ function insertBooking(sql: SQL, ids: { accountId: string; runId: string }, id: 
       'digest', ${ids.runId}, ${ids.runId}, now())`;
 }
 
-test('the schema exports the five tables', () => {
-  expect([accounts, bookings, balanceSnapshots, syncState, syncRuns].every(Boolean)).toBe(true);
+test('the schema exports the six tables', () => {
+  expect([accounts, bankLogins, bookings, balanceSnapshots, syncState, syncRuns].every(Boolean)).toBe(true);
 });
 
-test('openDatabase refuses a pool smaller than two connections', async () => {
-  expect(() => openDatabase('postgres://postgres@localhost/unused?max=1')).toThrow(/at least two connections/);
-  const db = openDatabase('postgres://postgres@localhost/unused?max=2');
+test('openDatabase refuses a pool smaller than three connections', async () => {
+  expect(() => openDatabase('postgres://postgres@localhost/unused?max=1')).toThrow(/at least three connections/);
+  expect(() => openDatabase('postgres://postgres@localhost/unused?max=2')).toThrow(/at least three connections/);
+  const db = openDatabase('postgres://postgres@localhost/unused?max=3');
   await closeDatabase(db);
 });
 
@@ -70,7 +74,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the five tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the six tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (url) => {
       await withClient(url, async (sql) => {
         const listTables = async () =>

@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { BankAccount, FinTSTransport } from 'lib-fints';
 import { FinTSConfig, finTsAccountTypeToEnum } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, otherBankCode, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
-import { createIngReader, matchesCheckingAccount } from '../src/banking/fints/ing-reader';
+import { createIngReader, ingBankCode, matchesSupportedAccount } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { syncAccount } from '../src/banking/sync';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
@@ -165,6 +165,80 @@ test.each(['mt940', 'camt'] as const)(
     expect(initial.kind).toBe('complete');
     if (result.kind !== 'complete' || initial.kind !== 'complete') return;
     expect(json(result.bookings)).toBe(json(initial.bookings));
+  },
+);
+
+test.each(['mt940', 'camt'] as const)('%s: sends HKSPA once per read when ING repeats the UPD in every dialog', async (format) => {
+  const bank = fakeIngBank('sepa-refresh', format);
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  const dialogs = dialogsOf(bank.seen);
+  expect(dialogs.flat().filter((request) => request === 'HKSPA')).toEqual(['HKSPA']);
+  expect(dialogs.find((dialog) => dialog[0] === 'HKIDN')).toContain('HKSPA');
+});
+
+test.each(['mt940', 'camt'] as const)('%s: does not carry SEPA details to an entry whose IBAN changed', async (format) => {
+  const bank = fakeIngBank('sepa-refresh', format);
+  let userParameters = 0;
+  let rewritten = false;
+  const exchange: FinTSTransport = async (url, wire) => {
+    const reply = await bank.exchange(url, wire);
+    if (!reply.includes("'HIUPA:")) return reply;
+    userParameters++;
+    if (userParameters < 3) return reply;
+    const changed = reply.replace(`+${fakeIng.iban}+`, '+DE30500105170000000043+');
+    rewritten = changed !== reply;
+    return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+  };
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  const statementOrder = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+  expect(userParameters).toBe(3);
+  expect(rewritten).toBe(true);
+  expect(dialogsOf(bank.seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKSPA', statementOrder, `${statementOrder}:next`, 'HKEND'],
+    ['HKIDN', 'HKSPA', 'HKSAL', 'HKEND'],
+  ]);
+  expect(result.kind).toBe('complete');
+});
+
+test.each([
+  ['mt940', 'sub-account ID', `0000000042:7:280:${ingBankCode}+`, 'library'],
+  ['camt', 'sub-account ID', `0000000042:7:280:${ingBankCode}+`, 'library'],
+  ['mt940', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
+  ['camt', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
+  ['mt940', 'bank country', `0000000042::276:${ingBankCode}+`, 'reader'],
+  ['camt', 'bank country', `0000000042::276:${ingBankCode}+`, 'reader'],
+] as const)(
+  '%s: sends HKSPA again and stops the read when a repeated UPD changes the %s of the account',
+  async (format, _field, identity, source) => {
+    const bank = fakeIngBank('sepa-iban-only', format);
+    let userParameters = 0;
+    let rewritten = false;
+    const exchange: FinTSTransport = async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      if (!reply.includes("'HIUPA:")) return reply;
+      userParameters++;
+      if (userParameters < 4) return reply;
+      const changed = reply.replace(`:6+0000000042::280:${ingBankCode}+`, `:6+${identity}`);
+      rewritten = changed !== reply;
+      return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+    };
+    const stages: DiagnosticEvent[] = [];
+    const result = await createIngReader(fakeIng, exchange, fakeNow, (event) => {
+      if (event.kind === 'stage') stages.push(event);
+    })(fakeWindow);
+    const statementOrder = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+    expect(userParameters).toBe(4);
+    expect(rewritten).toBe(true);
+    expect(dialogsOf(bank.seen)).toEqual([
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA', 'HKEND'],
+      ['HKIDN', statementOrder, `${statementOrder}:next`, 'HKEND'],
+      ['HKIDN', 'HKSPA'],
+    ]);
+    expectSafeDiagnostic(result).toEqual({ kind: 'failed', authRejected: false, reason: 'unexpectedError' });
+    expect(stages).toEqual([{ kind: 'stage', phase: 'balance', source }]);
   },
 );
 
@@ -390,15 +464,31 @@ test('rejects a synchronization result referencing a different segment before en
   expect(bank.seen).toEqual(['HKSYN']);
 });
 
-test('does not place balance or statement orders for a savings product', async () => {
-  const bank = fakeIngBank('savings');
-  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
-    kind: 'failed',
-    authRejected: false,
-    reason: 'accountNotCheckingEur',
-  });
-  expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
+test.each(['mt940', 'camt'] as const)('%s: reads a savings account that lists statement and balance orders', async (format) => {
+  const bank = fakeIngBank('savings', format);
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  if (result.kind !== 'complete') return;
+  expect(result.bookings.map((booking) => booking.amountMinor)).toEqual([-1234n, -1234n]);
+  expect(result.balance.amountMinor).toBe(8000n);
+  const statement = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+  expect(bank.seen.filter((order) => /HKKAZ|HKCAZ|HKSAL/.test(order))).toEqual([statement, `${statement}:next`, 'HKSAL']);
 });
+
+test.each(['savings-without-orders', 'fixed-deposit'] as const)(
+  'does not place balance or statement orders for the %s account',
+  async (scenario) => {
+    for (const format of ['mt940', 'camt'] as const) {
+      const bank = fakeIngBank(scenario, format);
+      expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
+        kind: 'failed',
+        authRejected: false,
+        reason: 'accountNotSupported',
+      });
+      expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
+    }
+  },
+);
 
 test.each(['foreign-currency', 'other-bank'] as const)(
   'does not place balance or statement orders for the %s account',
@@ -407,7 +497,7 @@ test.each(['foreign-currency', 'other-bank'] as const)(
     expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
       kind: 'failed',
       authRejected: false,
-      reason: 'accountNotCheckingEur',
+      reason: 'accountNotSupported',
     });
     expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
   },
@@ -432,7 +522,7 @@ test.each(['type-other', 'type-absent-without-statements', 'type-absent-without-
       expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
         kind: 'failed',
         authRejected: false,
-        reason: 'accountNotCheckingEur',
+        reason: 'accountNotSupported',
       });
       expect(bank.seen).toEqual(['HKSYN', 'HKEND']);
     }
@@ -443,7 +533,7 @@ test.each(['mt940', 'camt'] as const)('%s: stops before the first order when the
   const bank = fakeIngBank('type-absent-withdrawn', format);
   expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual({
     kind: 'incomplete',
-    reason: 'accountNotCheckingEur',
+    reason: 'accountNotSupported',
   });
   expect(bank.seen).toEqual(['HKSYN', 'HKEND', 'HKIDN']);
 });
@@ -461,7 +551,7 @@ test.each(['mt940', 'camt'] as const)(
   },
 );
 
-describe('matchesCheckingAccount', () => {
+describe('matchesSupportedAccount', () => {
   const selected = { iban: fakeIng.iban, accountNumber: '0000000042', subAccountId: undefined };
   const permissions = (...orders: string[]) => orders.map((transId) => ({ transId, numSignatures: 1 }));
   const entry = (accountTypeCode: number | undefined, ...orders: string[]): BankAccount => ({
@@ -480,15 +570,32 @@ describe('matchesCheckingAccount', () => {
     config.bankingInformation.upd = { version: 1, usage: 0, bankAccounts: accounts };
     return config;
   };
-  const listed = (account: BankAccount) => matchesCheckingAccount(account, selected, configWith(account));
+  const listed = (account: BankAccount) => matchesSupportedAccount(account, selected, configWith(account));
 
   test.each([1, 9])('accepts the checking account type %d', (code) => {
     expect(listed(entry(code, 'HKSAL', 'HKKAZ'))).toBe(true);
     expect(listed(entry(code))).toBe(true);
   });
 
-  test.each([0, 10, 19, 50, 90, 99, 1.5, Number.NaN])('rejects the account type %d', (code) => {
+  test.each([0, 20, 29, 30, 50, 90, 99, 1.5, 10.5, Number.NaN])('rejects the account type %d', (code) => {
     expect(listed(entry(code, 'HKSAL', 'HKKAZ', 'HKCAZ'))).toBe(false);
+  });
+
+  test.each([
+    { code: 10, orders: ['HKKAZ'] },
+    { code: 10, orders: ['HKCAZ'] },
+    { code: 19, orders: ['HKKAZ', 'HKCAZ'] },
+  ])('accepts the savings account type $code when the account lists HKSAL and $orders', ({ code, orders }) => {
+    expect(listed(entry(code, 'HKSAL', ...orders))).toBe(true);
+  });
+
+  test.each([
+    { code: 10, orders: [] },
+    { code: 10, orders: ['HKSAL'] },
+    { code: 19, orders: ['HKKAZ', 'HKCAZ'] },
+    { code: 19, orders: ['HKSAL', 'HKSPA'] },
+  ])('rejects the savings account type $code when the account lists only $orders', ({ code, orders }) => {
+    expect(listed(entry(code, ...orders))).toBe(false);
   });
 
   test.each([{ orders: ['HKKAZ'] }, { orders: ['HKCAZ'] }, { orders: ['HKKAZ', 'HKCAZ'] }])(
@@ -587,6 +694,8 @@ test('reasons never carry private data', async () => {
     'sepa-iban-only': 'mt940',
     'sepa-iban-absent': 'mt940',
     savings: 'mt940',
+    'savings-without-orders': 'mt940',
+    'fixed-deposit': 'mt940',
     'foreign-currency': 'mt940',
     'other-bank': 'mt940',
     'type-absent': 'mt940',
@@ -595,6 +704,7 @@ test('reasons never carry private data', async () => {
     'type-absent-without-balance': 'mt940',
     'type-absent-withdrawn': 'mt940',
     'checking-without-statements': 'mt940',
+    'several-accounts': 'mt940',
   } satisfies Record<IngScenario, 'mt940' | 'camt'>;
   const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarios, name);
   for (const scenario of Object.keys(scenarios).filter(isScenario)) {
@@ -602,9 +712,18 @@ test('reasons never carry private data', async () => {
       const window = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow;
       const result = await createIngReader(fakeIng, fakeIngBank(scenario, format).exchange, fakeNow)(window);
       const completes =
-        ['initial', 'repeat', 'empty', 'redirect-bpd', 'sepa-refresh', 'sepa-iban-only', 'literal-message-ref', 'type-absent'].includes(
-          scenario,
-        ) ||
+        [
+          'initial',
+          'repeat',
+          'empty',
+          'redirect-bpd',
+          'sepa-refresh',
+          'sepa-iban-only',
+          'literal-message-ref',
+          'type-absent',
+          'savings',
+          'several-accounts',
+        ].includes(scenario) ||
         (scenario === 'bad-booking-date' && format === 'camt');
       expect(result.kind === 'complete').toBe(completes);
       if (result.kind !== 'complete') expectSafeDiagnostic(result);

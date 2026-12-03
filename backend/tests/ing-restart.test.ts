@@ -30,8 +30,8 @@ async function withStore<R>(url: string, run: (store: PostgresAccountStore) => P
 async function storedState(url: string): Promise<string> {
   const sql = new SQL(url);
   try {
-    const state = await sql`select auth_halted, encode(session_ciphertext, 'hex') as session, window_from::text, window_to::text,
-      through::text from sync_state`;
+    const state = await sql`select l.auth_halted, encode(l.session_ciphertext, 'hex') as session, s.window_from::text,
+      s.window_to::text, s.through::text from sync_state s join accounts a on a.id = s.account_id join bank_logins l on l.id = a.login_id`;
     const bookings = await sql`select id, description, bank_reference, last_seen_run::text from bookings order by id`;
     return JSON.stringify({ state, bookings });
   } finally {
@@ -171,7 +171,7 @@ describe.skipIf(!databaseAvailable)('ING across processes', () => {
       expect(runIng(directory, 'initial')).toMatchObject({ kind: 'complete', added: 2, synchronized: true });
       const unreadable = runIng(directory, 'init-garbage');
       const halted = runIng(directory, 'repeat');
-      const reset = await withStore(directory, (store) => store.resetAuth(fakeIng.accountKey));
+      const reset = await withStore(directory, (store) => store.resetAuth(ingBankCode));
       const next = runIng(directory, 'repeat');
       expect({ unreadable, halted, reset }).toEqual({
         unreadable: { kind: 'authHalted', reason: 'loginReplyUnreadable', calls: 3, synchronized: false },

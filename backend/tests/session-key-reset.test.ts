@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AccountState, AccountStore } from '../src/banking/account-store';
+import type { AccountState, BankStore } from '../src/banking/account-store';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
 import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import type { ReadAccount } from '../src/banking/fints/types';
@@ -12,7 +12,7 @@ import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
-type WithStore = <R>(key: string, run: (store: AccountStore) => Promise<R>) => Promise<R>;
+type WithStore = <R>(key: string, run: (store: BankStore) => Promise<R>) => Promise<R>;
 
 function bankReader(sessions: (string | undefined)[]): ReadAccount {
   const read = createIngReader(fakeIng, fakeIngBank('initial').exchange, fakeNow);
@@ -22,7 +22,7 @@ function bankReader(sessions: (string | undefined)[]): ReadAccount {
   };
 }
 
-async function savedState(store: AccountStore): Promise<AccountState> {
+async function savedState(store: BankStore): Promise<AccountState> {
   const state = await store.withAccount(fakeIng.accountKey, null, async ({ state }) => state);
   if ('kind' in state) throw new Error(`state unavailable: ${state.kind}`);
   return state;
@@ -39,7 +39,7 @@ async function lostKeyScenario(withStore: WithStore) {
   expectSafeDiagnostic(unreadable).toEqual({ kind: 'failed', reason: 'sessionUnreadable' });
   expect(refused).toEqual([]);
 
-  expect(await withStore('second', (store) => store.resetAuth(fakeIng.accountKey))).toEqual({ kind: 'reset' });
+  expect(await withStore('second', (store) => store.resetAuth(ingBankCode))).toEqual({ kind: 'reset' });
   expect(await withStore('second', savedState)).toEqual({ ...before, authHalted: false, session: null });
 
   const sessions: (string | undefined)[] = [];
@@ -49,13 +49,13 @@ async function lostKeyScenario(withStore: WithStore) {
   const after = await withStore('second', savedState);
   expect(after.committed).toEqual(before.committed);
   expect(after.session).not.toBeNull();
-  expect(await withStore('second', (store) => store.resetAuth(fakeIng.accountKey))).toEqual({ kind: 'reset' });
+  expect(await withStore('second', (store) => store.resetAuth(ingBankCode))).toEqual({ kind: 'reset' });
   expect((await withStore('second', savedState)).session).toBe(after.session);
 }
 
 describe('a lost session key', () => {
   test('memory store: resetAuth discards the unreadable session and keeps bookings and checkpoint', async () => {
-    const data = new MemoryAccountStore(account).data;
+    const data = new MemoryAccountStore(account).bank;
     await lostKeyScenario((key, run) => run(new MemoryAccountStore(account, data, key)));
   });
 

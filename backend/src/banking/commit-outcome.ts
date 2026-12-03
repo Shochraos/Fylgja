@@ -9,8 +9,8 @@ export type CommitOutcome<T> =
   | { readonly kind: 'none' }
   | { readonly kind: 'rejected' }
   | { readonly kind: 'committed'; readonly staged: T };
-export type Commit = (next: AccountState, delivery?: Delivery) => Promise<void>;
-type Attempt<T> = (next: AccountState, delivery?: Delivery) => Promise<CommitAttempt<T>>;
+export type Commit<N = AccountState, D = Delivery> = (next: N, delivery?: D) => Promise<void>;
+type Attempt<T, N, D> = (next: N, delivery?: D) => Promise<CommitAttempt<T>>;
 
 const lost = { kind: 'lost' } as const;
 
@@ -18,14 +18,14 @@ function writeFailed(): ValidationError {
   return new ValidationError('stateWriteFailed');
 }
 
-export async function runWithSingleCommit<R, T>(
-  op: (commit: Commit) => Promise<R>,
-  attempt: Attempt<T>,
+export async function runWithSingleCommit<R, T, N = AccountState, D = Delivery>(
+  op: (commit: Commit<N, D>) => Promise<R>,
+  attempt: Attempt<T, N, D>,
 ): Promise<{ readonly value: R; readonly outcome: CommitOutcome<T> }> {
   let active = true;
   let settled = false;
   let pending: Promise<CommitAttempt<T>> | undefined;
-  const commit: Commit = (next, delivery) => {
+  const commit: Commit<N, D> = (next, delivery) => {
     if (!active || pending) return Promise.reject(writeFailed());
     const current = attempt(next, delivery).catch(() => lost);
     pending = current;

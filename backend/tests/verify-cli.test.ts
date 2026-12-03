@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { type CheckSlot, checkOrder, reportLines } from '../scripts/verify-fints';
-import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeExtraAccounts, fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { databaseAvailable, testDatabaseServerUrl, withTestDatabase } from './fixtures/test-database';
 
 const command = fileURLToPath(new URL('../scripts/verify-fints.ts', import.meta.url));
@@ -26,7 +26,16 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
     expect(exitCode).toBe(0);
     expect(stderr.toString()).toBe('');
     const output = stdout.toString();
-    for (const sensitive of [fakeIng.pin, fakeIng.iban, fakeIng.userId, privateCanary]) expect(output.includes(sensitive)).toBe(false);
+    const sensitives = [
+      fakeIng.pin,
+      fakeIng.iban,
+      fakeIng.userId,
+      privateCanary,
+      fakeExtraAccounts.listed.iban,
+      fakeExtraAccounts.discovered.iban,
+      fakeExtraAccounts.depot.iban,
+    ];
+    for (const sensitive of sensitives) expect(output.includes(sensitive)).toBe(false);
     expect(output.trimEnd().split('\n')).toEqual([
       'Synthetic FinTS verification (no bank connection)',
       'Booking date | Value date | Signed minor units | Currency',
@@ -44,6 +53,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       'PASS  interrupted: incomplete (transportFailed), checkpoint unchanged',
       'PASS  malformed: incomplete (unexpectedError), checkpoint unchanged',
       'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
+      'PASS  Several accounts read with one login',
     ]);
   });
 
@@ -142,6 +152,7 @@ describe('report', () => {
       'FAIL  interrupted: not run',
       'FAIL  malformed: not run',
       'FAIL  rejected login: not run',
+      'FAIL  Several accounts read with one login: not run',
     ]);
   });
 });

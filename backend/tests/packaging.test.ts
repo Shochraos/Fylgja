@@ -195,8 +195,7 @@ describe('.env files', () => {
     expect([...entries.keys()].sort()).toEqual([
       'COMPOSE_PROFILES',
       'DATABASE_URL',
-      'FINANCE_TRACKER_ACCOUNT_KEY',
-      'FINANCE_TRACKER_IBAN',
+      'FINANCE_TRACKER_ACCOUNTS',
       'FINANCE_TRACKER_PRODUCT_ID',
       'FINANCE_TRACKER_SESSION_KEY',
       'POSTGRES_PASSWORD',
@@ -209,7 +208,8 @@ describe('.env files', () => {
   test('.env.example contains no real-looking secret or account', async () => {
     const entries = readEnvExample();
     expect(await parseSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
-    expect(readLiveConfig(Object.fromEntries(entries))).toBe('ibanInvalid');
+    expect(entries.get('FINANCE_TRACKER_ACCOUNTS')).toBe('my-giro=DE00500105170000000000');
+    expect(readLiveConfig(Object.fromEntries(entries), { requireAccounts: true })).toBe('accountsInvalid');
     for (const value of entries.values()) expect(value).not.toMatch(/[A-Za-z0-9+/]{32,}={0,2}/);
   });
 });
