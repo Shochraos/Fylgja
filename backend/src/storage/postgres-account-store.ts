@@ -9,7 +9,8 @@ import type {
   RecoveryResult,
   StoreFailure,
 } from '../banking/account-store';
-import { requireValid, ValidationError } from '../banking/fints/checks';
+import { type CommitAttempt, runWithSingleCommit } from '../banking/commit-outcome';
+import { requireValid } from '../banking/fints/checks';
 import type { FailureReason } from '../banking/fints/types';
 import { isAccountKey, isCurrency, isSession } from '../banking/state-values';
 import {
@@ -22,6 +23,7 @@ import {
   type StoreAccount,
   sameCommitted,
   sameState,
+  storeFailureReason,
 } from './account-store-checks';
 import type { Database } from './database';
 import { accounts, balanceSnapshots, bookings, syncRuns, syncState } from './schema';
@@ -29,18 +31,11 @@ import { openSession, sealSession } from './session-cipher';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Stage = { current: 'read' | 'write' };
-type Attempt = 'committed' | 'rejected' | 'lost';
 
-const thrownReasons: readonly FailureReason[] = ['stateUnreadable', 'stateWriteFailed', 'accountKeyMismatch'];
 const emptyState: AccountState = Object.freeze({ authHalted: false, session: null, committed: null });
 
 function failed(reason: FailureReason): StoreFailure {
   return { kind: 'failed', reason };
-}
-
-function reasonFor(error: unknown, stage: Stage): FailureReason {
-  if (error instanceof ValidationError && thrownReasons.includes(error.reason)) return error.reason;
-  return stage.current === 'read' ? 'stateUnreadable' : 'stateWriteFailed';
 }
 
 export class PostgresAccountStore implements AccountStore {
@@ -94,14 +89,14 @@ export class PostgresAccountStore implements AccountStore {
         requireValid(rows.length === 1, 'stateUnreadable');
         if (rows[0]?.locked !== true) return { kind: 'busy' } as const;
         await tx.execute(sql`set local idle_in_transaction_session_timeout = 0`);
-        await tx.execute(sql`set local transaction_timeout = 0`);
+        await tx.execute(sql`select set_config('transaction_timeout', '0', true) from pg_settings where name = 'transaction_timeout'`);
         const current = operation(tx, accountId, stage);
         running = current;
         return current;
       });
     } catch (error) {
       await running?.catch(() => {});
-      return failed(reasonFor(error, stage));
+      return failed(storeFailureReason(error, stage.current === 'read' ? 'stateUnreadable' : 'stateWriteFailed'));
     }
   }
 
@@ -201,14 +196,14 @@ export class PostgresAccountStore implements AccountStore {
     state: AccountState,
     next: AccountState,
     delivery?: Delivery,
-  ): Promise<Attempt> {
+  ): Promise<CommitAttempt<undefined>> {
     try {
       await tx.transaction((savepoint) => this.#commit(savepoint, accountId, runId, state, next, delivery));
-      return 'committed';
+      return { kind: 'committed', staged: undefined };
     } catch {
       return tx.execute(sql`select 1`).then(
-        () => 'rejected',
-        () => 'lost',
+        () => ({ kind: 'rejected' }) as const,
+        () => ({ kind: 'lost' }) as const,
       );
     }
   }
@@ -283,33 +278,13 @@ export class PostgresAccountStore implements AccountStore {
       stage.current = 'write';
       const runId = window === null ? null : await this.#startRun(accountId, window);
 
-      let active = true;
-      let settled = false;
-      let attempt: Promise<Attempt> | undefined;
-      const commit = (next: AccountState, delivery?: Delivery): Promise<void> => {
-        if (!active || attempt) return Promise.reject(new ValidationError('stateWriteFailed'));
-        const current = this.#attempt(tx, accountId, runId, state, next, delivery);
-        attempt = current;
-        void current.finally(() => {
-          settled = true;
-        });
-        return current.then((outcome) => {
-          if (outcome !== 'committed') throw new ValidationError('stateWriteFailed');
-        });
-      };
-      let result: { readonly value: R } | { readonly error: unknown };
-      try {
-        result = { value: await op(Object.freeze({ state, commit })) };
-      } catch (error) {
-        result = { error };
-      }
-      active = false;
-      const observed = settled;
-      const outcome = await attempt;
-      if ('error' in result) throw result.error;
-      if (outcome === 'lost' || (outcome === 'rejected' && !observed)) throw new ValidationError('stateWriteFailed');
-      if (outcome !== 'committed' && runId !== null) await this.#finishRun(tx, runId, outcome ?? 'noChange', null);
-      return result.value;
+      const { value, outcome } = await runWithSingleCommit(
+        (commit) => op(Object.freeze({ state, commit })),
+        (next, delivery) => this.#attempt(tx, accountId, runId, state, next, delivery),
+      );
+      if (outcome.kind !== 'committed' && runId !== null)
+        await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null);
+      return value;
     });
   }
 

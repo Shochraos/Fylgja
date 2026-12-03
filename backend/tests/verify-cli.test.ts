@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { type CheckSlot, checkOrder, reportLines } from '../scripts/verify-fints';
 import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { databaseAvailable, testDatabaseServerUrl, withTestDatabase } from './fixtures/test-database';
 
@@ -115,4 +116,32 @@ test('fails without diagnostics when neither DATABASE_URL nor the PostgreSQL too
   expect(exitCode).toBe(1);
   expect(stdout.toString()).toBe('');
   expect(stderr.toString()).toBe('Synthetic verification failed. No banking diagnostics were printed.\n');
+});
+
+describe('report', () => {
+  const allPassed = (): [CheckSlot, [string, boolean]][] => checkOrder.map((slot) => [slot, [`label ${slot}`, true]]);
+
+  test('lists the checks in a fixed order whatever order they were collected in', () => {
+    const forward = reportLines(new Map(allPassed()));
+    const backward = reportLines(new Map(allPassed().reverse()));
+    expect(backward).toEqual(forward);
+    expect(forward).toEqual(['Synthetic FinTS verification (no bank connection)', ...checkOrder.map((slot) => `PASS  label ${slot}`)]);
+  });
+
+  test('prints every check when the run stops early, marking the ones that did not run', () => {
+    const lines = reportLines(new Map([['initial', ['Both initial purchases retained: incomplete (transportFailed)', false]]]));
+    expect(lines).toEqual([
+      'Synthetic FinTS verification (no bank connection)',
+      'FAIL  Both initial purchases retained: incomplete (transportFailed)',
+      'FAIL  delivery: not run',
+      'FAIL  Overlapping read adds one booking: not run',
+      'FAIL  Replaying the same period adds none: not run',
+      'FAIL  Delivered bookings stored once by ID: not run',
+      'FAIL  Confirmed empty period: not run',
+      'FAIL  challenge: not run',
+      'FAIL  interrupted: not run',
+      'FAIL  malformed: not run',
+      'FAIL  rejected login: not run',
+    ]);
+  });
 });

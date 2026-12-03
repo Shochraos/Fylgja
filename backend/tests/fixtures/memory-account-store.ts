@@ -9,12 +9,24 @@ import type {
   StoredBooking,
   StoreFailure,
 } from '../../src/banking/account-store';
+import { type CommitAttempt, runWithSingleCommit } from '../../src/banking/commit-outcome';
 import { ValidationError } from '../../src/banking/fints/checks';
 import type { FailureReason } from '../../src/banking/fints/types';
 import { isAccountKey } from '../../src/banking/state-values';
-import { evidenceRows, isDelivery, isNextState, isWindow, sameCommitted, sameState } from '../../src/storage/account-store-checks';
+import {
+  evidenceRows,
+  isDelivery,
+  isNextState,
+  isProfile,
+  isWindow,
+  type StoreAccount,
+  sameCommitted,
+  sameState,
+  storeFailureReason,
+} from '../../src/storage/account-store-checks';
 
 export type CommitFailure = 'rejected' | 'lost';
+export type MemoryBooking = StoredBooking & { readonly firstSeenRun: number; readonly lastSeenRun: number };
 export type RunResult = 'complete' | 'stateUpdated' | 'noChange' | 'rejected' | 'interrupted';
 
 export interface MemoryRun {
@@ -33,7 +45,7 @@ export interface MemoryAccountData {
   authHalted: boolean;
   session: string | null;
   checkpoint: { readonly window: DateRange; readonly through: string } | null;
-  bookings: Map<string, StoredBooking>;
+  bookings: Map<string, MemoryBooking>;
   balances: MemoryBalance[];
   runs: MemoryRun[];
 }
@@ -43,10 +55,15 @@ interface Staged {
   readonly result: RunResult;
 }
 
-type Outcome = Staged | 'rejected';
+const defaultProfile = { bankCode: '50010517', iban: 'DE02500105170000000000', currency: 'EUR' } as const;
 
 export function emptyAccountData(): MemoryAccountData {
   return { held: false, authHalted: false, session: null, checkpoint: null, bookings: new Map(), balances: [], runs: [] };
+}
+
+function withoutText(booking: MemoryBooking): MemoryBooking {
+  const { description: _description, bankReference: _bankReference, ...rest } = booking;
+  return rest;
 }
 
 function failed(reason: FailureReason): StoreFailure {
@@ -85,14 +102,12 @@ export class MemoryAccountStore implements AccountStore {
   readonly data: MemoryAccountData;
   readonly attempts: Delivery[] = [];
   readonly deliveries: Delivery[] = [];
-  readonly #accountKey: string;
-  readonly #currency: string;
+  readonly #account: StoreAccount;
   readonly #failures: CommitFailure[] = [];
 
-  constructor(accountKey: string, data: MemoryAccountData = emptyAccountData(), currency = 'EUR') {
-    this.#accountKey = accountKey;
+  constructor(account: string | StoreAccount, data: MemoryAccountData = emptyAccountData()) {
+    this.#account = Object.freeze(typeof account === 'string' ? { accountKey: account, ...defaultProfile } : { ...account });
     this.data = data;
-    this.#currency = currency;
   }
 
   failNextCommit(failure: CommitFailure = 'rejected'): void {
@@ -100,7 +115,7 @@ export class MemoryAccountStore implements AccountStore {
   }
 
   reopen(): MemoryAccountStore {
-    return new MemoryAccountStore(this.#accountKey, this.data, this.#currency);
+    return new MemoryAccountStore(this.#account, this.data);
   }
 
   state(): AccountState {
@@ -109,7 +124,8 @@ export class MemoryAccountStore implements AccountStore {
 
   #precheck(accountKey: string): StoreFailure | undefined {
     if (!isAccountKey(accountKey)) return failed('invalidWindow');
-    if (accountKey !== this.#accountKey) return failed('accountKeyMismatch');
+    if (!isProfile(this.#account)) return failed('invalidProfile');
+    if (accountKey !== this.#account.accountKey) return failed('accountKeyMismatch');
     return undefined;
   }
 
@@ -123,27 +139,48 @@ export class MemoryAccountStore implements AccountStore {
     }
   }
 
-  async #stage(state: AccountState, next: AccountState, delivery: Delivery | undefined): Promise<Outcome> {
+  #upsert(bookings: Map<string, MemoryBooking>, delivery: Delivery, runId: number): boolean {
+    const taken = new Map([...bookings.values()].map((booking) => [`${booking.matchKey}/${booking.occurrence}`, booking.id]));
+    for (const booking of delivery.bookings) {
+      const previous = bookings.get(booking.id);
+      const { description, bankReference, textDigest, referenceDigest } = booking;
+      const stored: MemoryBooking = previous
+        ? Object.freeze({
+            ...withoutText(previous),
+            ...(description === undefined ? {} : { description }),
+            ...(bankReference === undefined ? {} : { bankReference }),
+            textDigest,
+            referenceDigest,
+            lastSeenRun: runId,
+          })
+        : Object.freeze({ ...booking, firstSeenRun: runId, lastSeenRun: runId });
+      const slot = `${stored.matchKey}/${stored.occurrence}`;
+      if ((taken.get(slot) ?? stored.id) !== stored.id) return false;
+      taken.set(slot, stored.id);
+      bookings.set(stored.id, stored);
+    }
+    return true;
+  }
+
+  async #stage(
+    state: AccountState,
+    runId: number | null,
+    next: AccountState,
+    delivery: Delivery | undefined,
+  ): Promise<CommitAttempt<Staged>> {
     await Promise.resolve();
     if (delivery !== undefined) this.attempts.push(delivery);
     const failure = this.#failures.shift();
-    if (failure === 'lost') throw new ValidationError('stateWriteFailed');
-    if (failure === 'rejected' || !isNextState(next)) return 'rejected';
+    if (failure === 'lost') return { kind: 'lost' };
+    const rejected = { kind: 'rejected' } as const;
+    if (failure === 'rejected' || !isNextState(next)) return rejected;
     const bookings = new Map(this.data.bookings);
     const balances = [...this.data.balances];
     if (delivery === undefined) {
-      if (!sameCommitted(next.committed, state.committed)) return 'rejected';
+      if (!sameCommitted(next.committed, state.committed)) return rejected;
     } else {
-      if (next.committed === null || !isDelivery(delivery, this.#currency)) return 'rejected';
-      const taken = new Map([...bookings.values()].map((booking) => [`${booking.matchKey}/${booking.occurrence}`, booking.id]));
-      for (const booking of delivery.bookings) {
-        const slot = `${booking.matchKey}/${booking.occurrence}`;
-        if ((taken.get(slot) ?? booking.id) !== booking.id) return 'rejected';
-        const previous = bookings.get(booking.id);
-        if (previous && (previous.matchKey !== booking.matchKey || previous.occurrence !== booking.occurrence)) return 'rejected';
-        taken.set(slot, booking.id);
-        bookings.set(booking.id, Object.freeze({ ...booking }));
-      }
+      if (runId === null || next.committed === null || !isDelivery(delivery, this.#account.currency)) return rejected;
+      if (!this.#upsert(bookings, delivery, runId)) return rejected;
       const { amountMinor, currency, observedAt } = delivery.balance;
       balances.push({ amountMinor, currency, observedAt: new Date(observedAt).toISOString() });
     }
@@ -156,12 +193,12 @@ export class MemoryAccountStore implements AccountStore {
       balances,
     };
     try {
-      if (!sameState(loadState(data), next)) return 'rejected';
+      if (!sameState(loadState(data), next)) return rejected;
     } catch {
-      return 'rejected';
+      return rejected;
     }
     if (delivery !== undefined) this.deliveries.push(delivery);
-    return { data, result: delivery === undefined ? 'stateUpdated' : 'complete' };
+    return { kind: 'committed', staged: { data, result: delivery === undefined ? 'stateUpdated' : 'complete' } };
   }
 
   async withAccount<R>(
@@ -181,39 +218,18 @@ export class MemoryAccountStore implements AccountStore {
       }
       const run: MemoryRun | undefined = window === null ? undefined : { window: { ...window }, result: null };
       if (run) this.data.runs.push(run);
-
-      let active = true;
-      let settled = false;
-      let attempt: Promise<Outcome> | undefined;
-      const commit = (next: AccountState, delivery?: Delivery): Promise<void> => {
-        if (!active || attempt) return Promise.reject(new ValidationError('stateWriteFailed'));
-        const current = this.#stage(state, next, delivery);
-        attempt = current;
-        current.then(
-          () => {
-            settled = true;
-          },
-          () => {
-            settled = true;
-          },
-        );
-        return current.then((outcome) => {
-          if (outcome === 'rejected') throw new ValidationError('stateWriteFailed');
-        });
-      };
-      let result: { readonly value: R } | undefined;
+      const runId = run ? this.data.runs.length : null;
       try {
-        result = { value: await op(Object.freeze({ state, commit })) };
-      } catch {
-        result = undefined;
+        const { value, outcome } = await runWithSingleCommit(
+          (commit) => op(Object.freeze({ state, commit })),
+          (next, delivery) => this.#stage(state, runId, next, delivery),
+        );
+        if (outcome.kind === 'committed') Object.assign(this.data, outcome.staged.data);
+        if (run) run.result = outcome.kind === 'none' ? 'noChange' : outcome.kind === 'rejected' ? 'rejected' : outcome.staged.result;
+        return value;
+      } catch (error) {
+        return failed(storeFailureReason(error, 'stateWriteFailed'));
       }
-      active = false;
-      const observed = settled;
-      const outcome = attempt === undefined ? undefined : await attempt.catch(() => 'lost' as const);
-      if (result === undefined || outcome === 'lost' || (outcome === 'rejected' && !observed)) return failed('stateWriteFailed');
-      if (outcome !== undefined && outcome !== 'rejected') Object.assign(this.data, outcome.data);
-      if (run) run.result = outcome === undefined ? 'noChange' : outcome === 'rejected' ? 'rejected' : outcome.result;
-      return result.value;
     });
   }
 

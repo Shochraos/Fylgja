@@ -10,7 +10,33 @@ import { parseSessionKey } from '../src/storage/session-cipher';
 import { type EphemeralPostgres, startEphemeralPostgres, withScratchDatabase } from './support/ephemeral-postgres';
 
 type Complete = Extract<SyncResult, { kind: 'complete' }>;
-type Checks = Map<string, boolean>;
+export const checkOrder = [
+  'initial',
+  'delivery',
+  'overlap',
+  'replay',
+  'stored',
+  'empty',
+  'challenge',
+  'interrupted',
+  'malformed',
+  'rejected',
+] as const;
+export type CheckSlot = (typeof checkOrder)[number];
+type Checks = Map<CheckSlot, [string, boolean]>;
+
+const checkNames: Readonly<Record<CheckSlot, string>> = {
+  initial: 'Both initial purchases retained',
+  delivery: 'delivery',
+  overlap: 'Overlapping read adds one booking',
+  replay: 'Replaying the same period adds none',
+  stored: 'Delivered bookings stored once by ID',
+  empty: 'Confirmed empty period',
+  challenge: 'challenge',
+  interrupted: 'interrupted',
+  malformed: 'malformed',
+  rejected: 'rejected login',
+};
 interface StoredRow {
   readonly id: string;
   readonly date: string;
@@ -121,11 +147,11 @@ async function rejectedRead(store: PostgresAccountStore, sql: SQL): Promise<[str
 async function verifyOverlap(store: PostgresAccountStore, sql: SQL, checks: Checks): Promise<Complete | undefined> {
   const initial = await syncAccount(store, fakeWindow, fixtureReader('initial'));
   if (initial.kind !== 'complete') {
-    console.error(`Initial read: ${describeOutcome(initial)}`);
+    checks.set('initial', [`${checkNames.initial}: ${describeOutcome(initial)}`, false]);
     return undefined;
   }
-  checks.set('Both initial purchases retained', initialHeld(initial));
-  checks.set(...(await rejectedRead(store, sql)));
+  checks.set('initial', [checkNames.initial, initialHeld(initial)]);
+  checks.set('delivery', await rejectedRead(store, sql));
   const repeat = await syncAccount(store, fakeWindow, fixtureReader('repeat'));
   const replay = await syncAccount(store, fakeWindow, fixtureReader('repeat'));
   const replayHeld =
@@ -134,12 +160,9 @@ async function verifyOverlap(store: PostgresAccountStore, sql: SQL, checks: Chec
     replay.bookings.length === 3 &&
     replay.newBookings.length === 0 &&
     Bun.deepEquals(bookingMap(replay), bookingMap(repeat));
-  checks.set(...completeCheck('Overlapping read adds one booking', repeat, overlapHeld(initial, repeat)));
-  checks.set(...completeCheck('Replaying the same period adds none', replay, replayHeld));
-  checks.set(
-    'Delivered bookings stored once by ID',
-    bookingMap(repeat).size === 3 && sameBookings(await storedBookings(sql), bookingMap(repeat)),
-  );
+  checks.set('overlap', completeCheck(checkNames.overlap, repeat, overlapHeld(initial, repeat)));
+  checks.set('replay', completeCheck(checkNames.replay, replay, replayHeld));
+  checks.set('stored', [checkNames.stored, bookingMap(repeat).size === 3 && sameBookings(await storedBookings(sql), bookingMap(repeat))]);
   return repeat.kind === 'complete' ? repeat : undefined;
 }
 
@@ -151,10 +174,10 @@ async function verifyStops(store: PostgresAccountStore, sql: SQL, checks: Checks
     ['malformed', 'incomplete', 'unexpectedError'],
   ] as const) {
     const result = await syncAccount(store, fakeWindow, fixtureReader(scenario));
-    checks.set(
+    checks.set(scenario, [
       `${scenario}: ${describeOutcome(result)}, checkpoint unchanged`,
       result.kind === expected && result.reason === reason && (await storedState(sql)) === checkpoint,
-    );
+    ]);
   }
   const rejected = await syncAccount(store, fakeWindow, fixtureReader('init-rejected'));
   const next = fixtureReader('repeat');
@@ -163,14 +186,14 @@ async function verifyStops(store: PostgresAccountStore, sql: SQL, checks: Checks
     attempted = true;
     return next(window, session);
   });
-  checks.set(
+  checks.set('rejected', [
     `rejected login: ${describeOutcome(rejected)}, blocks the next read`,
     rejected.kind === 'authHalted' &&
       rejected.reason === 'initializationRefused' &&
       halted.kind === 'authHalted' &&
       !('reason' in halted) &&
       !attempted,
-  );
+  ]);
 }
 
 async function withStore<R>(url: string, key: CryptoKey, run: (store: PostgresAccountStore, sql: SQL) => Promise<R>): Promise<R> {
@@ -184,12 +207,18 @@ async function withStore<R>(url: string, key: CryptoKey, run: (store: PostgresAc
   }
 }
 
-function report(repeat: Complete, checks: readonly [string, boolean][]): void {
-  console.log('Synthetic FinTS verification (no bank connection)');
-  console.log('Booking date | Value date | Signed minor units | Currency');
-  for (const row of repeat.bookings) console.log(`${row.bookingDate} | ${row.valueDate} | ${row.amountMinor} | ${row.currency}`);
-  console.log(`Booked balance: ${repeat.balance.amountMinor} minor units (${repeat.balance.currency})`);
-  for (const [label, passed] of checks) console.log(`${passed ? 'PASS' : 'FAIL'}  ${label}`);
+export function reportLines(checks: ReadonlyMap<CheckSlot, readonly [string, boolean]>, repeat?: Complete): string[] {
+  const lines = ['Synthetic FinTS verification (no bank connection)'];
+  if (repeat) {
+    lines.push('Booking date | Value date | Signed minor units | Currency');
+    for (const row of repeat.bookings) lines.push(`${row.bookingDate} | ${row.valueDate} | ${row.amountMinor} | ${row.currency}`);
+    lines.push(`Booked balance: ${repeat.balance.amountMinor} minor units (${repeat.balance.currency})`);
+  }
+  for (const slot of checkOrder) {
+    const [label, passed] = checks.get(slot) ?? [`${checkNames[slot]}: not run`, false];
+    lines.push(`${passed ? 'PASS' : 'FAIL'}  ${label}`);
+  }
+  return lines;
 }
 
 async function verify(serverUrl: string): Promise<boolean> {
@@ -203,14 +232,12 @@ async function verify(serverUrl: string): Promise<boolean> {
       return result;
     }),
   );
-  if (!repeat) return false;
   const empty = await withScratchDatabase(serverUrl, (url) =>
     withStore(url, key, (store) => syncAccount(store, fakeWindow, fixtureReader('empty'))),
   );
-  const ordered = [...checks];
-  ordered.splice(5, 0, completeCheck('Confirmed empty period', empty, empty.kind === 'complete' && empty.bookings.length === 0));
-  report(repeat, ordered);
-  return ordered.every(([, passed]) => passed);
+  checks.set('empty', completeCheck(checkNames.empty, empty, empty.kind === 'complete' && empty.bookings.length === 0));
+  for (const line of reportLines(checks, repeat)) console.log(line);
+  return checkOrder.every((slot) => checks.get(slot)?.[1] === true);
 }
 
 async function main(args: string[]): Promise<number> {

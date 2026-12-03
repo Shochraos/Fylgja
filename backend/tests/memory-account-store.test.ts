@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from 'bun:test';
 import type { AccountState } from '../src/banking/account-store';
+import { ValidationError } from '../src/banking/fints/checks';
 import type { ReadAccount } from '../src/banking/fints/types';
 import { syncAccount } from '../src/banking/sync';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
@@ -236,4 +237,55 @@ test('rejects an invalid account key or window before starting a run', async () 
     reason: 'invalidWindow',
   });
   expect(store.data.runs).toEqual([]);
+});
+
+test.each([
+  ['a plain error', () => new Error('private op text'), 'stateWriteFailed'],
+  ['accountKeyMismatch', () => new ValidationError('accountKeyMismatch'), 'accountKeyMismatch'],
+  ['stateUnreadable', () => new ValidationError('stateUnreadable'), 'stateUnreadable'],
+  ['another fixed reason', () => new ValidationError('transportFailed'), 'stateWriteFailed'],
+] as const)('an op that throws %s fails with the store reason and leaves the run open', async (_name, error, reason) => {
+  const result = await store.withAccount(window.accountKey, range, async () => {
+    throw error();
+  });
+  expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason });
+  expect(await store.resetAuth(window.accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+});
+
+test('an invalid profile is refused before the lock, after an invalid key', async () => {
+  const invalid = new MemoryAccountStore({ accountKey: window.accountKey, bankCode: '50010517', iban: 'not an iban', currency: 'EUR' });
+  expect(await invalid.withAccount(window.accountKey, range, async () => 'ran')).toEqual({ kind: 'failed', reason: 'invalidProfile' });
+  expect(await invalid.resetAuth(window.accountKey)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
+  expect(await invalid.recoverInterruptedRun(window.accountKey, acknowledge)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
+  expect(await invalid.withAccount(' ', range, async () => 'ran')).toEqual({ kind: 'failed', reason: 'invalidWindow' });
+  expect(invalid.data.runs).toEqual([]);
+});
+
+test('a delivered booking with a known ID updates only its text, digests and last-seen run', async () => {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  const delivery = store.deliveries[0];
+  const [booking] = delivery?.bookings ?? [];
+  if (!delivery || !booking) throw new Error('expected one delivered booking');
+  const before = store.state();
+  const changed = { ...booking, amountMinor: 1n, valueDate: '2026-01-20', description: 'edited text' };
+  const outcome = await store.withAccount(window.accountKey, range, ({ state, commit }) =>
+    commit(state, { ...delivery, bookings: [changed], added: 0 }).then(() => 'committed'),
+  );
+  expect(outcome).toBe('committed');
+  expect(store.state()).toEqual(before);
+  expect(store.data.bookings.get(booking.id)).toEqual({ ...booking, description: 'edited text', firstSeenRun: 1, lastSeenRun: 2 });
+});
+
+test('a delivery outside a run is rejected', async () => {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete' });
+  const delivery = store.deliveries[0];
+  if (!delivery) throw new Error('expected a delivery');
+  const outcome = await store.withAccount(window.accountKey, null, ({ state, commit }) =>
+    commit(state, delivery).then(
+      () => 'committed',
+      () => 'rejected',
+    ),
+  );
+  expect(outcome).toBe('rejected');
+  expect(store.data.balances).toHaveLength(1);
 });

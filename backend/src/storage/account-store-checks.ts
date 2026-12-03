@@ -7,7 +7,8 @@ import type {
   Delivery,
   StoredBooking,
 } from '../banking/account-store';
-import { isRecord, isUnknownArray } from '../banking/fints/checks';
+import { isRecord, isUnknownArray, ValidationError } from '../banking/fints/checks';
+import type { FailureReason } from '../banking/fints/types';
 import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from '../banking/state-values';
 
 export interface StoreAccount {
@@ -29,6 +30,11 @@ export type BookedStoredBooking = StoredBooking & { readonly entryStatus: 'booke
 export type CheckedDelivery = Omit<Delivery, 'bookings'> & { readonly bookings: readonly BookedStoredBooking[] };
 
 const digestPattern = /^[0-9a-f]{64}$/;
+const storeReasons: readonly FailureReason[] = ['stateUnreadable', 'stateWriteFailed', 'accountKeyMismatch'];
+
+export function storeFailureReason(error: unknown, fallback: FailureReason): FailureReason {
+  return error instanceof ValidationError && storeReasons.includes(error.reason) ? error.reason : fallback;
+}
 
 export function isDigest(value: unknown): value is string {
   return typeof value === 'string' && digestPattern.test(value);

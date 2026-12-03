@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { SQL } from 'bun';
 import { eq } from 'drizzle-orm';
 import type { AccountState, AccountTransaction, CommittedState, Delivery, StoredBooking } from '../src/banking/account-store';
+import { ValidationError } from '../src/banking/fints/checks';
 import type { BookedBalance } from '../src/banking/fints/types';
 import { stateDigest } from '../src/banking/state-values';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
@@ -142,6 +144,13 @@ async function crash(url: string, store: PostgresAccountStore) {
     return 'survived';
   });
 }
+
+test('the store sets transaction_timeout only where the server knows the setting', () => {
+  const source = readFileSync(new URL('../src/storage/postgres-account-store.ts', import.meta.url), 'utf8');
+  const guarded = "select set_config('transaction_timeout', '0', true) from pg_settings where name = 'transaction_timeout'";
+  expect(source).toContain(guarded);
+  expect(source.split(guarded).join('').replaceAll('idle_in_transaction_session_timeout', '')).not.toContain('transaction_timeout');
+});
 
 describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
   test('a commit writes bookings, a balance snapshot, the state and the finished run in one transaction', async () => {
@@ -608,6 +617,43 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       });
     },
   );
+
+  test.each([
+    ['a plain error', () => new Error('private op text'), 'stateWriteFailed'],
+    ['accountKeyMismatch', () => new ValidationError('accountKeyMismatch'), 'accountKeyMismatch'],
+    ['stateUnreadable', () => new ValidationError('stateUnreadable'), 'stateUnreadable'],
+    ['another fixed reason', () => new ValidationError('transportFailed'), 'stateWriteFailed'],
+  ] as const)('an op that throws %s fails with the store reason and leaves the run open', async (_name, error, reason) => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const result = await store.withAccount(accountKey, window, async () => {
+          throw error();
+        });
+        expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason });
+        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+      });
+    });
+  });
+
+  test('a delivered booking with a known ID updates only its text, digests and last-seen run', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        await commitInitial(store, [first]);
+        const changed = { ...first, amountMinor: 1n, valueDate: '2026-01-20', description: 'edited text' };
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit(committedState([first]), delivery([changed], 0));
+            return 'committed';
+          }),
+        ).toBe('committed');
+        await withClient(url, async (sql) => {
+          const rows = await sql`select amount_minor::text as amount, value_date::text as value, description, first_seen_run::text as first,
+            last_seen_run::text as last from bookings`;
+          expect(rows).toEqual([{ amount: '-155', value: '2026-01-11', description: 'edited text', first: '1', last: '2' }]);
+        });
+      });
+    });
+  });
 
   test('a missing accounts row during the lock query gives stateUnreadable, not busy', async () => {
     await withTestDatabase(async (url) => {
