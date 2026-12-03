@@ -3,7 +3,7 @@ import type { AccountState } from '../src/banking/account-store';
 import { ValidationError } from '../src/banking/fints/checks';
 import type { ReadAccount } from '../src/banking/fints/types';
 import { syncAccount } from '../src/banking/sync';
-import { MemoryAccountStore } from './fixtures/memory-account-store';
+import { emptyBankData, MemoryAccountStore } from './fixtures/memory-account-store';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const window = { accountKey: 'state-test-account', from: '2026-01-01', to: '2026-01-31' } as const;
@@ -517,7 +517,8 @@ test('constructor misuse gives invalidProfile for every operation', async () => 
   ];
   const invalid = { kind: 'failed', reason: 'invalidProfile' } as const;
   for (const [name, accounts, loginBankCode] of misuses) {
-    const misused = new MemoryAccountStore(accounts, undefined, undefined, loginBankCode);
+    const bank = emptyBankData();
+    const misused = new MemoryAccountStore(accounts, bank, undefined, loginBankCode);
     const outcomes = {
       account: await misused.withAccount(first.accountKey, range, async () => 'ran'),
       login: await misused.withLogin(loginKey, async () => 'ran'),
@@ -525,6 +526,7 @@ test('constructor misuse gives invalidProfile for every operation', async () => 
       recovery: await misused.recoverInterruptedRun(loginKey, acknowledge),
     };
     expect({ name, outcomes }).toEqual({ name, outcomes: { account: invalid, login: invalid, reset: invalid, recovery: invalid } });
+    expect({ name, logins: bank.logins.size, accounts: bank.accounts.size }).toEqual({ name, logins: 0, accounts: 0 });
   }
 });
 

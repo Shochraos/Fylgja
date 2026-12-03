@@ -188,6 +188,37 @@ describe.skipIf(!databaseAvailable)('the bank login migration', () => {
     });
   });
 
+  test('several bank codes get one login each, and one halted state row halts its whole login', async () => {
+    const otherLogin = '12030000';
+    const other = { accountKey: 'migrated-other', bankCode: otherLogin, iban: 'DE02120300000000202051', currency: 'EUR' };
+    await withDatabaseAtFirstMigration(async (url) => {
+      await withClient(url, async (sql) => {
+        for (const [profile, halted] of [
+          [account, false],
+          [second, true],
+        ] as const) {
+          const accountId = await insertAccount(sql, profile);
+          await sql`insert into sync_state (account_id, auth_halted, updated_at) values (${accountId}, ${halted}, now())`;
+        }
+        await insertAccount(sql, other);
+      });
+      await migrateFully(url);
+      await withClient(url, async (sql) => {
+        expect(await sql`select login_key, bank_code, auth_halted, run_started_at from bank_logins order by login_key`).toEqual([
+          { login_key: otherLogin, bank_code: otherLogin, auth_halted: false, run_started_at: null },
+          { login_key: loginKey, bank_code: loginKey, auth_halted: true, run_started_at: null },
+        ]);
+        expect(
+          await sql`select a.account_key, l.login_key from accounts a join bank_logins l on l.id = a.login_id order by a.account_key`,
+        ).toEqual([
+          { account_key: account.accountKey, login_key: loginKey },
+          { account_key: other.accountKey, login_key: otherLogin },
+          { account_key: second.accountKey, login_key: loginKey },
+        ]);
+      });
+    });
+  });
+
   test('an empty database migrates without login rows', async () => {
     await withDatabaseAtFirstMigration(async (url) => {
       await migrateFully(url);
