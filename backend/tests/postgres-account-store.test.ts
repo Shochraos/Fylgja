@@ -152,6 +152,12 @@ test('the store sets transaction_timeout only where the server knows the setting
   expect(source.split(guarded).join('').replaceAll('idle_in_transaction_session_timeout', '')).not.toContain('transaction_timeout');
 });
 
+test('the store bounds an idle held transaction at ten minutes instead of disabling the limit', () => {
+  const source = readFileSync(new URL('../src/storage/postgres-account-store.ts', import.meta.url), 'utf8');
+  const settings = source.match(/idle_in_transaction_session_timeout[^`]*/g);
+  expect(settings).toEqual(["idle_in_transaction_session_timeout = '10min'"]);
+});
+
 describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
   test('a commit writes bookings, a balance snapshot, the state and the finished run in one transaction', async () => {
     await withTestDatabase(async (url) => {
@@ -634,6 +640,35 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       }
     });
   });
+
+  test.each(['repeatable read', 'serializable'])(
+    'a database default of %s still commits a read and finishes its run',
+    async (isolation) => {
+      await withTestDatabase(async (url) => {
+        await withClient(url, (sql) =>
+          sql.unsafe(`alter database ${new URL(url).pathname.slice(1)} set default_transaction_isolation = '${isolation}'`),
+        );
+        await withStore(url, await newKey(), async (store) => {
+          await commitInitial(store, [first]);
+          expect(
+            await store.withAccount(accountKey, window, async (tx) => {
+              await tx.commit(committedState([first, third]), delivery([third], 1));
+              return 'second read committed';
+            }),
+          ).toBe('second read committed');
+          expect(await store.withAccount(accountKey, window, async () => 'no change')).toBe('no change');
+        });
+        await withClient(url, async (sql) => {
+          expect(await counts(sql)).toEqual({ bookings: 2, snapshots: 2, states: 1, runs: 3, open: 0 });
+          expect(await sql`select result from sync_runs order by id`).toEqual([
+            { result: 'complete' },
+            { result: 'complete' },
+            { result: 'noChange' },
+          ]);
+        });
+      });
+    },
+  );
 
   test.each(['idle_in_transaction_session_timeout', 'transaction_timeout'])(
     'a server %s does not end the held transaction',

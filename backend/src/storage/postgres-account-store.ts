@@ -9,10 +9,6 @@ import type {
   RecoveryResult,
   StoreFailure,
 } from '../banking/account-store';
-import { type CommitAttempt, runWithSingleCommit } from '../banking/commit-outcome';
-import { requireValid } from '../banking/fints/checks';
-import type { FailureReason } from '../banking/fints/types';
-import { isAccountKey, isCurrency, isSession } from '../banking/state-values';
 import {
   type CheckedDelivery,
   evidenceRows,
@@ -24,7 +20,11 @@ import {
   sameCommitted,
   sameState,
   storeFailureReason,
-} from './account-store-checks';
+} from '../banking/account-store-checks';
+import { type CommitAttempt, runWithSingleCommit } from '../banking/commit-outcome';
+import { requireValid } from '../banking/fints/checks';
+import type { FailureReason } from '../banking/fints/types';
+import { isAccountKey, isCurrency, isSession } from '../banking/state-values';
 import type { Database } from './database';
 import { accounts, balanceSnapshots, bookings, syncRuns, syncState } from './schema';
 import { openSession, sealSession } from './session-cipher';
@@ -81,19 +81,22 @@ export class PostgresAccountStore implements AccountStore {
     let running: Promise<unknown> | undefined;
     try {
       const accountId = await this.#ensureAccount();
-      return await this.#db.transaction(async (tx) => {
-        const rows = (await tx.execute(
-          sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker:' || account_key, 0)) as locked
+      return await this.#db.transaction(
+        async (tx) => {
+          const rows = (await tx.execute(
+            sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker:' || account_key, 0)) as locked
             from accounts where id = ${accountId}`,
-        )) as unknown as readonly { locked: unknown }[];
-        requireValid(rows.length === 1, 'stateUnreadable');
-        if (rows[0]?.locked !== true) return { kind: 'busy' } as const;
-        await tx.execute(sql`set local idle_in_transaction_session_timeout = 0`);
-        await tx.execute(sql`select set_config('transaction_timeout', '0', true) from pg_settings where name = 'transaction_timeout'`);
-        const current = operation(tx, accountId, stage);
-        running = current;
-        return current;
-      });
+          )) as unknown as readonly { locked: unknown }[];
+          requireValid(rows.length === 1, 'stateUnreadable');
+          if (rows[0]?.locked !== true) return { kind: 'busy' } as const;
+          await tx.execute(sql`set local idle_in_transaction_session_timeout = '10min'`);
+          await tx.execute(sql`select set_config('transaction_timeout', '0', true) from pg_settings where name = 'transaction_timeout'`);
+          const current = operation(tx, accountId, stage);
+          running = current;
+          return current;
+        },
+        { isolationLevel: 'read committed' },
+      );
     } catch (error) {
       await running?.catch(() => {});
       return failed(storeFailureReason(error, stage.current === 'read' ? 'stateUnreadable' : 'stateWriteFailed'));
@@ -181,7 +184,12 @@ export class PostgresAccountStore implements AccountStore {
   }
 
   async #finishRun(tx: Transaction, runId: number, result: string, added: number | null): Promise<void> {
-    await tx.update(syncRuns).set({ finishedAt: new Date(), result, added }).where(eq(syncRuns.id, runId));
+    const finished = await tx
+      .update(syncRuns)
+      .set({ finishedAt: new Date(), result, added })
+      .where(and(eq(syncRuns.id, runId), isNull(syncRuns.finishedAt)))
+      .returning({ id: syncRuns.id });
+    requireValid(finished.length === 1, 'stateWriteFailed');
   }
 
   async #commit(tx: Transaction, accountId: string, runId: number | null, state: AccountState, next: AccountState, delivery?: Delivery) {

@@ -163,8 +163,8 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
 | Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
-| Import | `importInvalid`, `importConflict` |
-| State and recovery | `stateUnreadable`, `stateVersionUnsupported`, `stateWriteFailed`, `interruptedRun`, `recoveryAcknowledgementRequired` |
+| Import | `importInvalid`, `importConflict`, `importRejected` |
+| State and recovery | `stateUnreadable`, `stateWriteFailed`, `interruptedRun`, `recoveryAcknowledgementRequired` |
 
 ## Architecture
 

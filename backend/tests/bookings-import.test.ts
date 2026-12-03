@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { SQL } from 'bun';
 import { asc } from 'drizzle-orm';
 import type { AccountState, AccountStore } from '../src/banking/account-store';
 import { bookingId, bookingMatchKey } from '../src/banking/booking-identity';
@@ -23,6 +24,7 @@ interface Harness {
   runs(): Promise<readonly { readonly result: string | null; readonly added: number | null }[]>;
   snapshots(): Promise<number>;
   stored(): Promise<string>;
+  rejectCommits(): Promise<void>;
 }
 
 function serialize(value: unknown): string {
@@ -103,6 +105,7 @@ async function withMemory(run: (harness: Harness) => Promise<void>): Promise<voi
       const { authHalted, session, checkpoint, balances } = store.data;
       return serialize({ bookings: [...store.data.bookings.values()], balances, authHalted, session, checkpoint });
     },
+    rejectCommits: async () => store.failNextCommit('rejected'),
   });
 }
 
@@ -124,12 +127,24 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
             balances: await db.select().from(balanceSnapshots).orderBy(asc(balanceSnapshots.id)),
             state: await db.select().from(syncState),
           }),
+        rejectCommits: async () => {
+          const client = new SQL(url);
+          try {
+            await client.unsafe(rejectBookings);
+          } finally {
+            await client.close();
+          }
+        },
       });
     } finally {
       await closeDatabase(db);
     }
   });
 }
+
+const rejectBookings = `create function test_reject_bookings() returns trigger language plpgsql as $$
+  begin raise exception 'synthetic storage failure'; end $$;
+  create trigger test_reject_bookings before insert or update on bookings for each row execute function test_reject_bookings();`;
 
 const stores = [
   ['MemoryAccountStore', withMemory, false],
@@ -261,6 +276,26 @@ for (const [name, withStore, skip] of stores) {
       });
     });
 
+    test('a commit the database rejects finishes the run rejected, writes nothing and needs no recovery', async () => {
+      await withStore(async ({ store, stored, runs, state, rejectCommits }) => {
+        const before = await stored();
+        await rejectCommits();
+        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'refused', reason: 'importRejected' });
+        expect(await stored()).toBe(before);
+        expect((await runs()).map((entry) => entry.result)).toEqual(['rejected']);
+        expect((await state()).committed).toBeNull();
+      });
+    });
+
+    test('imports amounts at the limits of a signed 64-bit integer', async () => {
+      await withStore(async ({ store, state }) => {
+        const highest = { ...coffee, amountMinor: 2n ** 63n - 1n };
+        const lowest = { ...salary, amountMinor: -(2n ** 63n) };
+        expect(await importBookings(store, file([row(highest, 1), row(lowest, 1)]))).toEqual({ kind: 'imported', added: 2, kept: 0 });
+        expect((await state()).committed?.rows.length).toBe(2);
+      });
+    });
+
     test('refuses bookings after an existing checkpoint', async () => {
       await withStore(async ({ store, state }) => {
         await importBookings(store, file(standardRows()));
@@ -271,6 +306,14 @@ for (const [name, withStore, skip] of stores) {
     });
   });
 }
+
+test('a commit whose outcome is lost fails the run and leaves it open for recovery', async () => {
+  const store = new MemoryAccountStore(account);
+  store.failNextCommit('lost');
+  expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+  expect(store.data.runs.map((entry) => entry.result)).toEqual([null]);
+  expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+});
 
 describe('importBookings refuses an invalid file', () => {
   const [first, second, third, fourth] = standardRows();
@@ -292,6 +335,14 @@ describe('importBookings refuses an invalid file', () => {
     ['an impossible date', file([changed(first, { bookingDate: '2026-02-30' }), second, third, fourth])],
     ['a balance without observedAt', file(standardRows(), { balance: { amountMinor: '1', currency: 'EUR' } })],
     ['an invalid account key', file(standardRows(), { accountKey: ' ' })],
+    ['a booking in another currency', file([row({ ...coffee, currency: 'USD' }, 1), second, third, fourth])],
+    ['a balance in another currency', file(standardRows(), { balance: { ...balance, currency: 'USD' } })],
+    ['an amount of 10^30', file([row({ ...coffee, amountMinor: 10n ** 30n }, 1), second, third, fourth])],
+    ['an amount just above the 64-bit range', file([row({ ...coffee, amountMinor: 2n ** 63n }, 1), second, third, fourth])],
+    ['an amount just below the 64-bit range', file([row({ ...coffee, amountMinor: -(2n ** 63n) - 1n }, 1), second, third, fourth])],
+    ['a balance outside the 64-bit range', file(standardRows(), { balance: { ...balance, amountMinor: (2n ** 63n).toString() } })],
+    ['a NUL character in a description', file([row({ ...coffee, description: 'Synthetic\u0000coffee' }, 1), second, third, fourth])],
+    ['a NUL character in a bank reference', file([row({ ...coffee, bankReference: 'SYNTHETIC\u0000REF' }, 1), second, third, fourth])],
   ];
 
   test.each(cases)('%s', async (_name, text) => {

@@ -9,10 +9,6 @@ import type {
   StoredBooking,
   StoreFailure,
 } from '../../src/banking/account-store';
-import { type CommitAttempt, runWithSingleCommit } from '../../src/banking/commit-outcome';
-import { ValidationError } from '../../src/banking/fints/checks';
-import type { FailureReason } from '../../src/banking/fints/types';
-import { isAccountKey } from '../../src/banking/state-values';
 import {
   evidenceRows,
   isDelivery,
@@ -23,7 +19,11 @@ import {
   sameCommitted,
   sameState,
   storeFailureReason,
-} from '../../src/storage/account-store-checks';
+} from '../../src/banking/account-store-checks';
+import { type CommitAttempt, runWithSingleCommit } from '../../src/banking/commit-outcome';
+import { ValidationError } from '../../src/banking/fints/checks';
+import type { FailureReason } from '../../src/banking/fints/types';
+import { isAccountKey } from '../../src/banking/state-values';
 
 export type CommitFailure = 'rejected' | 'lost';
 export type MemoryBooking = StoredBooking & { readonly firstSeenRun: number; readonly lastSeenRun: number };

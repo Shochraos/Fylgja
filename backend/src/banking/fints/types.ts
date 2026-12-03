@@ -29,7 +29,6 @@ export const failureReasons = Object.freeze([
   'readerThrew',
   'deliveryFailed',
   'stateUnreadable',
-  'stateVersionUnsupported',
   'stateWriteFailed',
   'unexpectedError',
   'committedBookingMissing',

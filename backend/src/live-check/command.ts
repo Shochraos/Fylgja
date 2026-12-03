@@ -47,6 +47,7 @@ const sessionKeyHint =
 const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
   importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
+  importRejected: 'The database refused the import. Nothing was imported.',
   accountKeyMismatch:
     'The file or the saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN. Nothing was imported.',
 };

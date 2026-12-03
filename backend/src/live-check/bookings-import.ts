@@ -10,10 +10,11 @@ import type {
 } from '../banking/account-store';
 import { bookingEvidence, bookingId, bookingMatchKey } from '../banking/booking-identity';
 import { isRecord, isUnknownArray } from '../banking/fints/checks';
+import { ingCurrency } from '../banking/fints/ing-reader';
 import type { BookedBalance, Booking } from '../banking/fints/types';
-import { isAccountKey, isCurrency, isDate, isObservationTime } from '../banking/state-values';
+import { isAccountKey, isDate, isObservationTime } from '../banking/state-values';
 
-export type ImportRefusal = 'importInvalid' | 'importConflict' | 'accountKeyMismatch';
+export type ImportRefusal = 'importInvalid' | 'importConflict' | 'importRejected' | 'accountKeyMismatch';
 
 export type ImportResult =
   | { readonly kind: 'imported'; readonly added: number; readonly kept: number }
@@ -34,7 +35,10 @@ type FileBooking = Booking & { readonly id: string };
 
 const invalid = { kind: 'refused', reason: 'importInvalid' } as const;
 const conflict = { kind: 'refused', reason: 'importConflict' } as const;
+const rejected = { kind: 'refused', reason: 'importRejected' } as const;
 const minorUnits = /^(?:0|-?[1-9][0-9]*)$/;
+const largestAmount = 2n ** 63n - 1n;
+const smallestAmount = -(2n ** 63n);
 const balanceKeys = ['amountMinor', 'currency', 'observedAt'];
 const bookingKeys = ['id', 'bookingDate', 'valueDate', 'amountMinor', 'currency', 'bankReference', 'description'];
 const requiredBookingKeys = ['id', 'bookingDate', 'valueDate', 'amountMinor', 'currency'];
@@ -45,14 +49,24 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[],
 }
 
 function readAmount(value: unknown): bigint | undefined {
-  return typeof value === 'string' && value.length <= 128 && minorUnits.test(value) ? BigInt(value) : undefined;
+  if (typeof value !== 'string' || value.length > 20 || !minorUnits.test(value)) return;
+  const amount = BigInt(value);
+  return amount >= smallestAmount && amount <= largestAmount ? amount : undefined;
+}
+
+function isImportCurrency(value: unknown): value is string {
+  return value === ingCurrency;
+}
+
+function isOptionalText(value: unknown): value is string | undefined {
+  return value === undefined || (typeof value === 'string' && !value.includes('\u0000'));
 }
 
 function readBalance(value: unknown): BookedBalance | undefined {
   if (!isRecord(value) || !hasOnlyKeys(value, balanceKeys, balanceKeys)) return;
   const { currency, observedAt } = value;
   const amountMinor = readAmount(value.amountMinor);
-  if (amountMinor === undefined || !isCurrency(currency) || !isObservationTime(observedAt)) return;
+  if (amountMinor === undefined || !isImportCurrency(currency) || !isObservationTime(observedAt)) return;
   return { kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt).toISOString() };
 }
 
@@ -60,9 +74,9 @@ function readBooking(value: unknown): FileBooking | undefined {
   if (!isRecord(value) || !hasOnlyKeys(value, bookingKeys, requiredBookingKeys)) return;
   const { id, bookingDate, valueDate, currency, bankReference, description } = value;
   const amountMinor = readAmount(value.amountMinor);
-  if (typeof id !== 'string' || !isDate(bookingDate) || !isDate(valueDate) || amountMinor === undefined || !isCurrency(currency)) return;
-  if ((bankReference !== undefined && typeof bankReference !== 'string') || (description !== undefined && typeof description !== 'string'))
+  if (typeof id !== 'string' || !isDate(bookingDate) || !isDate(valueDate) || amountMinor === undefined || !isImportCurrency(currency))
     return;
+  if (!isOptionalText(bankReference) || !isOptionalText(description)) return;
   return {
     id,
     bookingDate,
@@ -160,7 +174,11 @@ async function applyImport(file: BookingsFile, { state, commit }: AccountTransac
     added: plan.fresh.length,
     ...(balance.deliver === undefined ? {} : { balance: balance.deliver }),
   };
-  await commit({ ...state, committed }, delivery);
+  try {
+    await commit({ ...state, committed }, delivery);
+  } catch {
+    return rejected;
+  }
   return { kind: 'imported', added: plan.fresh.length, kept };
 }
 

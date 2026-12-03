@@ -213,7 +213,7 @@ describe('README.md', () => {
     const end = readme.indexOf('\n\n', start);
     expect(start).toBeGreaterThan(-1);
     const listed = [...readme.slice(start, end).matchAll(/`([A-Za-z]+)`/g)].map((match) => match[1]);
-    const importOnly: readonly ImportRefusal[] = ['importInvalid', 'importConflict', 'accountKeyMismatch'];
+    const importOnly: readonly ImportRefusal[] = ['importInvalid', 'importConflict', 'importRejected', 'accountKeyMismatch'];
     expect(new Set(listed).size).toBe(listed.length);
     expect(listed.sort()).toEqual([...new Set([...failureReasons, ...importOnly])].sort());
   });

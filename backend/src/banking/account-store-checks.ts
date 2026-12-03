@@ -1,15 +1,7 @@
-import type {
-  AccountState,
-  BookingEvidence,
-  BookingOccurrence,
-  CommittedState,
-  DateRange,
-  Delivery,
-  StoredBooking,
-} from '../banking/account-store';
-import { isRecord, isUnknownArray, ValidationError } from '../banking/fints/checks';
-import type { BookedBalance, FailureReason } from '../banking/fints/types';
-import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from '../banking/state-values';
+import type { AccountState, BookingEvidence, BookingOccurrence, CommittedState, DateRange, Delivery, StoredBooking } from './account-store';
+import { isRecord, isUnknownArray, ValidationError } from './fints/checks';
+import type { BookedBalance, FailureReason } from './fints/types';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-values';
 
 export interface StoreAccount {
   readonly accountKey: string;

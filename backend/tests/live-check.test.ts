@@ -75,14 +75,14 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   return { code, out, err, counts, terminal };
 }
 
-function validImportFile(): string {
-  const booking = { bookingDate: '2026-01-06', valueDate: '2026-01-06', amountMinor: 5n, currency: 'EUR', entryStatus: 'booked' } as const;
+function validImportFile(currency = 'EUR'): string {
+  const booking = { bookingDate: '2026-01-06', valueDate: '2026-01-06', amountMinor: 5n, currency, entryStatus: 'booked' } as const;
   const id = bookingId(fakeIng.accountKey, bookingMatchKey(booking), 1);
   return JSON.stringify({
     version: 1,
     accountKey: fakeIng.accountKey,
-    balance: { amountMinor: '5', currency: 'EUR', observedAt: '2026-02-01T00:00:00.000Z' },
-    bookings: [{ id, bookingDate: booking.bookingDate, valueDate: booking.valueDate, amountMinor: '5', currency: 'EUR' }],
+    balance: { amountMinor: '5', currency, observedAt: '2026-02-01T00:00:00.000Z' },
+    bookings: [{ id, bookingDate: booking.bookingDate, valueDate: booking.valueDate, amountMinor: '5', currency }],
   });
 }
 
@@ -856,6 +856,32 @@ describe.skipIf(!databaseAvailable)('import', () => {
     const missing = new URL(database?.url ?? unusedDatabase);
     missing.pathname = '/ft_missing_database';
     const path = await writeImportFile('{"version":1}');
+    const result = await run('initial', { args: ['import', `--file=${path}`], env: { DATABASE_URL: missing.toString() } });
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual(['refused (importInvalid)', invalidImport]);
+    expect(result.err).toEqual([]);
+  });
+
+  test('reports a commit the database rejects as a refusal that needs no recovery', async () => {
+    await run('initial');
+    const { text } = await exportBookingsFile();
+    await freshDatabase();
+    await withSql((sql) => sql.unsafe(rejectBookings));
+    const result = await importFile(text);
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual(['refused (importRejected)', 'The database refused the import. Nothing was imported.']);
+    expect(await bookingCount()).toBe(0);
+    await withSql((sql) => sql.unsafe('drop trigger test_reject_bookings on bookings'));
+    const again = await importFile(text);
+    expect(again.code).toBe(0);
+    expect(again.out).toEqual([importedLine(2, 0)]);
+  });
+
+  test('refuses a file in another currency before opening the database', async () => {
+    const text = validImportFile('USD');
+    const missing = new URL(database?.url ?? unusedDatabase);
+    missing.pathname = '/ft_missing_database';
+    const path = await writeImportFile(text);
     const result = await run('initial', { args: ['import', `--file=${path}`], env: { DATABASE_URL: missing.toString() } });
     expect(result.code).toBe(1);
     expect(result.out).toEqual(['refused (importInvalid)', invalidImport]);
