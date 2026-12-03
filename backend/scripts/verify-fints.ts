@@ -1,14 +1,33 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { SQL } from 'bun';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/fake-ing-bank';
-import { createIngReader } from '../src/banking/fints/ing-reader';
-import { LocalStateStore } from '../src/banking/state-store';
-import type { DeliverBatch, SyncBatch, SyncedBooking, SyncResult } from '../src/banking/sync';
+import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
+import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
+import { closeDatabase, openDatabase } from '../src/storage/database';
+import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { parseSessionKey } from '../src/storage/session-cipher';
+import { type EphemeralPostgres, startEphemeralPostgres, withScratchDatabase } from './support/ephemeral-postgres';
 
-const discard: DeliverBatch = () => {};
+type Complete = Extract<SyncResult, { kind: 'complete' }>;
+type Checks = Map<string, boolean>;
+interface StoredRow {
+  readonly id: string;
+  readonly date: string;
+  readonly value: string;
+  readonly amount: string;
+  readonly currency: string;
+  readonly description: string | null;
+  readonly reference: string | null;
+}
+
+const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
+const rejectBookings = `
+  create function verify_reject_bookings() returns trigger language plpgsql as $$
+  begin raise exception 'synthetic storage failure'; end $$;
+  create trigger verify_reject_bookings before insert or update on bookings
+    for each row execute function verify_reject_bookings();`;
+const acceptBookings = 'drop trigger verify_reject_bookings on bookings; drop function verify_reject_bookings();';
 
 function fixtureReader(scenario: IngScenario) {
   return createIngReader(fakeIng, fakeIngBank(scenario).exchange, fakeNow);
@@ -22,99 +41,128 @@ function completeCheck(label: string, result: SyncResult, passed: boolean): [str
   return result.kind === 'complete' ? [label, passed] : [`${label}: ${describeOutcome(result)}`, false];
 }
 
-function bookingMap(batch: SyncBatch | undefined): Map<string, SyncedBooking> {
-  return new Map(batch?.bookings.map((booking) => [booking.id, booking]));
+function bookingMap(result: SyncResult): Map<string, SyncedBooking> {
+  return new Map(result.kind === 'complete' ? result.bookings.map((booking) => [booking.id, booking]) : []);
 }
 
-async function verify(directory: string): Promise<boolean> {
-  const state = new LocalStateStore(join(directory, 'overlap'));
-  const stored = new Map<string, SyncedBooking>();
-  const batches: SyncBatch[] = [];
-  const upsert: DeliverBatch = (batch) => {
-    batches.push(batch);
-    for (const booking of batch.bookings) stored.set(booking.id, booking);
-  };
-  const initial = await syncAccount(state, fakeWindow, fixtureReader('initial'), upsert);
+async function storedState(sql: SQL): Promise<string> {
+  const state = await sql`select auth_halted, encode(session_ciphertext, 'hex') as session,
+    window_from::text, window_to::text, through::text from sync_state`;
+  const rows = await sql`select id, booking_date::text, value_date::text, amount_minor::text, currency, description,
+    bank_reference, match_key, occurrence, text_digest, reference_digest, last_seen_run::text from bookings order by id`;
+  const snapshots = await sql`select count(*)::int as count from balance_snapshots`;
+  return JSON.stringify({ state, rows, snapshots });
+}
+
+async function storedBookings(sql: SQL): Promise<Map<string, SyncedBooking>> {
+  const rows: StoredRow[] = await sql`select id, booking_date::text as date, value_date::text as value,
+    amount_minor::text as amount, currency, description, bank_reference as reference from bookings`;
+  return new Map(
+    rows.map((row): [string, SyncedBooking] => [
+      row.id,
+      {
+        bookingDate: row.date,
+        valueDate: row.value,
+        amountMinor: BigInt(row.amount),
+        currency: row.currency,
+        entryStatus: 'booked',
+        ...(row.reference === null ? {} : { bankReference: row.reference }),
+        ...(row.description === null ? {} : { description: row.description }),
+        id: row.id,
+      },
+    ]),
+  );
+}
+
+function sameBookings(a: Map<string, SyncedBooking>, b: Map<string, SyncedBooking>): boolean {
+  return a.size === b.size && [...a].every(([id, booking]) => Bun.deepEquals({ ...b.get(id) }, { ...booking }));
+}
+
+function overlapHeld(initial: Complete, repeat: SyncResult): boolean {
+  const before = bookingMap(initial);
+  const after = bookingMap(repeat);
+  if (repeat.kind !== 'complete') return false;
+  const refund = repeat.newBookings[0];
+  return (
+    repeat.added === 1 &&
+    repeat.bookings.length === 3 &&
+    repeat.newBookings.length === 1 &&
+    refund?.amountMinor === 1n &&
+    !before.has(refund.id) &&
+    after.size === 3 &&
+    Bun.deepEquals(after.get(refund.id), refund) &&
+    [...before].every(([id, purchase]) => Bun.deepEquals(after.get(id), purchase))
+  );
+}
+
+function initialHeld(initial: Complete): boolean {
+  return (
+    initial.added === 2 &&
+    initial.bookings.length === 2 &&
+    initial.bookings.every((booking) => booking.amountMinor === -1234n) &&
+    bookingMap(initial).size === 2 &&
+    Bun.deepEquals(initial.newBookings, initial.bookings)
+  );
+}
+
+async function rejectedRead(store: PostgresAccountStore, sql: SQL): Promise<[string, boolean]> {
+  const before = await storedState(sql);
+  await sql.unsafe(rejectBookings);
+  let undelivered: SyncResult;
+  try {
+    undelivered = await syncAccount(store, fakeWindow, fixtureReader('repeat'));
+  } finally {
+    await sql.unsafe(acceptBookings);
+  }
+  const held = undelivered.kind === 'deliveryFailed' && undelivered.reason === 'deliveryFailed' && (await storedState(sql)) === before;
+  return [`delivery: ${describeOutcome(undelivered)}, checkpoint and bookings unchanged`, held];
+}
+
+async function verifyOverlap(store: PostgresAccountStore, sql: SQL, checks: Checks): Promise<Complete | undefined> {
+  const initial = await syncAccount(store, fakeWindow, fixtureReader('initial'));
   if (initial.kind !== 'complete') {
     console.error(`Initial read: ${describeOutcome(initial)}`);
-    return false;
+    return undefined;
   }
-  const initialBatch = batches[0];
-  const initialBookings = bookingMap(initialBatch);
-  const initialRetained =
-    batches.length === 1 &&
-    initial.added === 2 &&
-    initialBatch?.bookings.length === 2 &&
-    initialBatch.bookings.every((booking) => booking.amountMinor === -1234n) &&
-    initialBookings.size === 2 &&
-    Bun.deepEquals(initialBatch.newBookings, initialBatch.bookings);
-  const checkpointPath = join(directory, 'overlap', 'state.json');
-  const afterInitial = await readFile(checkpointPath).catch(() => undefined);
-  if (!afterInitial) {
-    console.error(`Initial checkpoint unavailable after ${describeOutcome(initial)} read`);
-    return false;
-  }
-  const undelivered = await syncAccount(state, fakeWindow, fixtureReader('repeat'), () => {
-    throw new Error('Synthetic storage failure');
-  });
-  const deliveryHeld =
-    undelivered.kind === 'deliveryFailed' &&
-    undelivered.reason === 'deliveryFailed' &&
-    (await readFile(checkpointPath)).equals(afterInitial);
-  const repeat = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
-  const replay = await syncAccount(state, fakeWindow, fixtureReader('repeat'), upsert);
-  const [, repeatBatch, replayBatch] = batches;
-  const overlapBookings = bookingMap(repeatBatch);
-  const refund = repeatBatch?.newBookings[0];
-  const overlapHeld =
-    repeat.kind === 'complete' &&
-    repeat.added === 1 &&
-    repeatBatch?.bookings.length === 3 &&
-    repeatBatch.newBookings.length === 1 &&
-    refund?.amountMinor === 1n &&
-    !initialBookings.has(refund.id) &&
-    overlapBookings.size === 3 &&
-    Bun.deepEquals(overlapBookings.get(refund.id), refund) &&
-    [...initialBookings].every(([id, purchase]) => Bun.deepEquals(overlapBookings.get(id), purchase));
+  checks.set('Both initial purchases retained', initialHeld(initial));
+  checks.set(...(await rejectedRead(store, sql)));
+  const repeat = await syncAccount(store, fakeWindow, fixtureReader('repeat'));
+  const replay = await syncAccount(store, fakeWindow, fixtureReader('repeat'));
   const replayHeld =
     replay.kind === 'complete' &&
     replay.added === 0 &&
-    replayBatch?.bookings.length === 3 &&
-    replayBatch.newBookings.length === 0 &&
-    Bun.deepEquals(bookingMap(replayBatch), overlapBookings);
-  const empty = await syncAccount(new LocalStateStore(join(directory, 'empty')), fakeWindow, fixtureReader('empty'), discard);
-  const checks = new Map<string, boolean>([
-    ['Both initial purchases retained', initialRetained],
-    [`delivery: ${describeOutcome(undelivered)}, checkpoint unchanged`, deliveryHeld],
-    completeCheck('Overlapping read adds one booking', repeat, overlapHeld),
-    completeCheck('Replaying the same period adds none', replay, replayHeld),
-    ['Delivered bookings stored once by ID', batches.length === 3 && stored.size === 3 && Bun.deepEquals(stored, overlapBookings)],
-    completeCheck('Confirmed empty period', empty, empty.kind === 'complete' && empty.bookings.length === 0),
-  ]);
-  const checkpoint = await readFile(checkpointPath);
+    replay.bookings.length === 3 &&
+    replay.newBookings.length === 0 &&
+    Bun.deepEquals(bookingMap(replay), bookingMap(repeat));
+  checks.set(...completeCheck('Overlapping read adds one booking', repeat, overlapHeld(initial, repeat)));
+  checks.set(...completeCheck('Replaying the same period adds none', replay, replayHeld));
+  checks.set(
+    'Delivered bookings stored once by ID',
+    bookingMap(repeat).size === 3 && sameBookings(await storedBookings(sql), bookingMap(repeat)),
+  );
+  return repeat.kind === 'complete' ? repeat : undefined;
+}
+
+async function verifyStops(store: PostgresAccountStore, sql: SQL, checks: Checks): Promise<void> {
+  const checkpoint = await storedState(sql);
   for (const [scenario, expected, reason] of [
     ['challenge', 'actionRequired', 'approvalRequired'],
     ['interrupted', 'incomplete', 'transportFailed'],
     ['malformed', 'incomplete', 'unexpectedError'],
   ] as const) {
-    const result = await syncAccount(state, fakeWindow, fixtureReader(scenario), discard);
+    const result = await syncAccount(store, fakeWindow, fixtureReader(scenario));
     checks.set(
       `${scenario}: ${describeOutcome(result)}, checkpoint unchanged`,
-      result.kind === expected && result.reason === reason && (await readFile(checkpointPath)).equals(checkpoint),
+      result.kind === expected && result.reason === reason && (await storedState(sql)) === checkpoint,
     );
   }
-  const rejected = await syncAccount(state, fakeWindow, fixtureReader('init-rejected'), discard);
+  const rejected = await syncAccount(store, fakeWindow, fixtureReader('init-rejected'));
   const next = fixtureReader('repeat');
   let attempted = false;
-  const halted = await syncAccount(
-    state,
-    fakeWindow,
-    (window, session) => {
-      attempted = true;
-      return next(window, session);
-    },
-    discard,
-  );
+  const halted = await syncAccount(store, fakeWindow, (window, session) => {
+    attempted = true;
+    return next(window, session);
+  });
   checks.set(
     `rejected login: ${describeOutcome(rejected)}, blocks the next read`,
     rejected.kind === 'authHalted' &&
@@ -123,17 +171,46 @@ async function verify(directory: string): Promise<boolean> {
       !('reason' in halted) &&
       !attempted,
   );
+}
 
-  console.log('Synthetic FinTS verification (no bank connection)');
-  if (repeat.kind === 'complete' && repeatBatch) {
-    console.log('Booking date | Value date | Signed minor units | Currency');
-    for (const row of repeatBatch.bookings) {
-      console.log(`${row.bookingDate} | ${row.valueDate} | ${row.amountMinor} | ${row.currency}`);
-    }
-    console.log(`Booked balance: ${repeatBatch.balance.amountMinor} minor units (${repeatBatch.balance.currency})`);
+async function withStore<R>(url: string, key: CryptoKey, run: (store: PostgresAccountStore, sql: SQL) => Promise<R>): Promise<R> {
+  const db = openDatabase(url);
+  const sql = new SQL(url);
+  try {
+    return await run(new PostgresAccountStore(db, key, account), sql);
+  } finally {
+    await sql.close();
+    await closeDatabase(db);
   }
+}
+
+function report(repeat: Complete, checks: readonly [string, boolean][]): void {
+  console.log('Synthetic FinTS verification (no bank connection)');
+  console.log('Booking date | Value date | Signed minor units | Currency');
+  for (const row of repeat.bookings) console.log(`${row.bookingDate} | ${row.valueDate} | ${row.amountMinor} | ${row.currency}`);
+  console.log(`Booked balance: ${repeat.balance.amountMinor} minor units (${repeat.balance.currency})`);
   for (const [label, passed] of checks) console.log(`${passed ? 'PASS' : 'FAIL'}  ${label}`);
-  return [...checks.values()].every(Boolean);
+}
+
+async function verify(serverUrl: string): Promise<boolean> {
+  const key = await parseSessionKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
+  if (!key) return false;
+  const checks: Checks = new Map();
+  const repeat = await withScratchDatabase(serverUrl, (url) =>
+    withStore(url, key, async (store, sql) => {
+      const result = await verifyOverlap(store, sql, checks);
+      if (result) await verifyStops(store, sql, checks);
+      return result;
+    }),
+  );
+  if (!repeat) return false;
+  const empty = await withScratchDatabase(serverUrl, (url) =>
+    withStore(url, key, (store) => syncAccount(store, fakeWindow, fixtureReader('empty'))),
+  );
+  const ordered = [...checks];
+  ordered.splice(5, 0, completeCheck('Confirmed empty period', empty, empty.kind === 'complete' && empty.bookings.length === 0));
+  report(repeat, ordered);
+  return ordered.every(([, passed]) => passed);
 }
 
 async function main(args: string[]): Promise<number> {
@@ -141,11 +218,13 @@ async function main(args: string[]): Promise<number> {
     console.error('Usage: bun run verify:fints [--mode=synthetic]. Live access is not enabled.');
     return 2;
   }
-  const directory = await mkdtemp(join(tmpdir(), 'finance-tracker-fixture-'));
+  const configured = process.env.DATABASE_URL || undefined;
+  let server: EphemeralPostgres | undefined;
   try {
-    return (await verify(directory)) ? 0 : 1;
+    if (configured === undefined) server = startEphemeralPostgres();
+    return (await verify(configured ?? server?.url ?? '')) ? 0 : 1;
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    server?.stop();
   }
 }
 

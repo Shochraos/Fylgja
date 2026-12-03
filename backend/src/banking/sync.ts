@@ -1,8 +1,9 @@
+import type { AccountState, AccountStore, BookingEvidence, BookingOccurrence, Delivery, StoredBooking } from './account-store';
+import { bookingEvidence, bookingId, bookingMatchKey } from './booking-identity';
 import { isRecord, isUnknownArray } from './fints/checks';
 import type { BookedBalance, Booking, FailureReason, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 import { isFailureReason } from './fints/types';
-import type { BookingEvidence, BookingOccurrence } from './state-store';
-import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, type LocalStateStore, stateDigest } from './state-store';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isSession } from './state-values';
 
 export interface SyncedBooking extends Booking {
   readonly id: string;
@@ -24,14 +25,6 @@ export type SyncResult =
   | { readonly kind: 'deliveryFailed'; readonly reason: FailureReason }
   | { readonly kind: 'busy' }
   | { readonly kind: 'recoveryRequired'; readonly reason: FailureReason };
-
-export interface SyncBatch {
-  readonly bookings: readonly SyncedBooking[];
-  readonly newBookings: readonly SyncedBooking[];
-  readonly balance: BookedBalance;
-}
-
-export type DeliverBatch = (batch: SyncBatch) => Promise<void> | void;
 
 function isOptionalText(value: unknown): value is string | undefined {
   return value === undefined || typeof value === 'string';
@@ -70,11 +63,7 @@ function readBalance(input: unknown, end: string): BookedBalance | undefined {
   const { amountMinor, currency, observedAt } = input;
   if (!isAmount(amountMinor) || !isCurrency(currency)) return;
   if (!isObservationTime(observedAt) || end > observedAt.slice(0, 10)) return;
-  return Object.freeze({ kind: 'booked', amountMinor, currency, observedAt });
-}
-
-function bookingKey(row: Booking): string {
-  return stateDigest(['booking', row.bookingDate, row.valueDate, row.amountMinor.toString(), row.currency]);
+  return Object.freeze({ kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt).toISOString() });
 }
 
 interface CurrentOccurrence {
@@ -107,8 +96,11 @@ function assignOrdinals(committed: readonly BookingOccurrence[], current: readon
   }
 }
 
-interface Reconciliation extends Omit<SyncBatch, 'balance'> {
+interface Reconciliation {
   readonly rows: readonly BookingEvidence[];
+  readonly bookings: readonly SyncedBooking[];
+  readonly newBookings: readonly SyncedBooking[];
+  readonly stored: readonly StoredBooking[];
 }
 
 function reconcile(
@@ -118,20 +110,11 @@ function reconcile(
 ): Reconciliation | Extract<SyncResult, { kind: 'ambiguous' }> {
   const groups = new Map<string, { date: string; current: CurrentOccurrence[] }>();
   const current = bookings.map((booking): CurrentOccurrence => {
-    const { bookingDate, bankReference, description } = booking;
-    const key = bookingKey(booking);
-    const row = {
-      booking,
-      key,
-      ordinal: 0,
-      evidence: {
-        text: stateDigest(['text', bankReference ?? null, description ?? null]),
-        reference: bankReference ? stateDigest(['reference', bankReference]) : null,
-      },
-    };
+    const key = bookingMatchKey(booking);
+    const row = { booking, key, ordinal: 0, evidence: bookingEvidence(booking) };
     const group = groups.get(key);
     if (group) group.current.push(row);
-    else groups.set(key, { date: bookingDate, current: [row] });
+    else groups.set(key, { date: booking.bookingDate, current: [row] });
     return row;
   });
 
@@ -166,12 +149,22 @@ function reconcile(
 
   const identified: SyncedBooking[] = [];
   const newBookings: SyncedBooking[] = [];
-  for (const { booking, key, ordinal } of current) {
-    const identifiedBooking = Object.freeze({ ...booking, id: stateDigest(['booking-id', accountKey, key, ordinal]) });
+  const stored: StoredBooking[] = [];
+  for (const { booking, key, ordinal, evidence } of current) {
+    const identifiedBooking = Object.freeze({ ...booking, id: bookingId(accountKey, key, ordinal) });
     identified.push(identifiedBooking);
     if (ordinal > (overlap.get(key)?.length ?? 0)) newBookings.push(identifiedBooking);
+    stored.push(
+      Object.freeze({
+        ...identifiedBooking,
+        matchKey: key,
+        occurrence: ordinal,
+        textDigest: evidence.text,
+        referenceDigest: evidence.reference,
+      }),
+    );
   }
-  return { rows, bookings: Object.freeze(identified), newBookings: Object.freeze(newBookings) };
+  return { rows, bookings: Object.freeze(identified), newBookings: Object.freeze(newBookings), stored: Object.freeze(stored) };
 }
 
 type DecodedReadResult =
@@ -218,12 +211,28 @@ function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResu
   }
 }
 
-export async function syncAccount(
-  store: LocalStateStore,
-  window: ReadWindow,
-  reader: ReadAccount,
-  deliver: DeliverBatch,
-): Promise<SyncResult> {
+function nextState(
+  previous: AccountState,
+  request: ReadWindow,
+  session: string,
+  rows: readonly BookingEvidence[],
+  balance: BookedBalance,
+): AccountState {
+  const previousThrough = previous.committed?.through;
+  const { from, to } = request;
+  return {
+    authHalted: false,
+    session,
+    committed: {
+      window: { from, to },
+      through: previousThrough && previousThrough > to ? previousThrough : to,
+      rows,
+      balance: { amountMinor: balance.amountMinor.toString(), currency: balance.currency, observedAt: balance.observedAt },
+    },
+  };
+}
+
+export async function syncAccount(store: AccountStore, window: ReadWindow, reader: ReadAccount): Promise<SyncResult> {
   let request: ReadWindow;
   try {
     request = Object.freeze({ accountKey: window.accountKey, from: window.from, to: window.to });
@@ -233,7 +242,7 @@ export async function syncAccount(
   const validDates = isDate(request.from) && isDate(request.to) && request.from <= request.to;
   if (!isAccountKey(request.accountKey) || !validDates) return { kind: 'failed', reason: 'invalidWindow' };
 
-  return store.withAccount<SyncResult>(request.accountKey, async ({ state, commit }) => {
+  return store.withAccount<SyncResult>(request.accountKey, { from: request.from, to: request.to }, async ({ state, commit }) => {
     if (state.authHalted) return { kind: 'authHalted' };
     const previousThrough = state.committed?.through;
     if (previousThrough && request.from > previousThrough) return { kind: 'incomplete', reason: 'windowSkipsCheckpoint' };
@@ -253,25 +262,13 @@ export async function syncAccount(
 
     const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
     if ('kind' in reconciliation) return reconciliation;
-    const { bookings: identified, newBookings, rows } = reconciliation;
-    const { from, to } = request;
-    const { amountMinor, currency, observedAt } = balance;
-    const batch: SyncBatch = Object.freeze({ bookings: identified, newBookings, balance });
+    const { bookings: identified, newBookings, rows, stored } = reconciliation;
+    const delivery: Delivery = Object.freeze({ bookings: stored, balance, added: newBookings.length });
     try {
-      await deliver(batch);
+      await commit(nextState(state, request, session, rows, balance), delivery);
     } catch {
       return { kind: 'deliveryFailed', reason: 'deliveryFailed' };
     }
-    await commit({
-      authHalted: false,
-      session,
-      committed: {
-        window: { from, to },
-        through: previousThrough && previousThrough > to ? previousThrough : to,
-        rows,
-        balance: { amountMinor: amountMinor.toString(), currency, observedAt },
-      },
-    });
-    return { kind: 'complete', added: batch.newBookings.length, ...batch };
+    return { kind: 'complete', added: newBookings.length, bookings: identified, newBookings, balance };
   });
 }

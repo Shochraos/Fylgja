@@ -3,8 +3,10 @@ import { lstat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { accountDay, daysBefore, isIngDate, isRecord } from '../banking/fints/checks';
 import { isValidIngSettings } from '../banking/fints/ing-reader';
-import { isAccountKey, isTrustedAncestor } from '../banking/state-store';
+import { isAccountKey } from '../banking/state-values';
 import { readPrivateText } from './private-file';
+import type { StoreSettingsProblem } from './store-settings';
+import { isTrustedAncestor } from './trusted-path';
 
 export type LiveCommand =
   | { readonly kind: 'read'; readonly dir: string; readonly from: string; readonly to: string; readonly diagnose: boolean }
@@ -24,7 +26,9 @@ export type SetupProblem =
   | 'windowInvalid'
   | 'configMissing'
   | 'configUnsafe'
-  | 'configInvalid';
+  | 'configInvalid'
+  | StoreSettingsProblem
+  | 'databaseUnavailable';
 
 const configName = 'config.json';
 const configLimit = 4096;
@@ -41,6 +45,11 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   configMissing: 'Create config.json in the data directory first. See the README.',
   configUnsafe: 'The data directory and config.json must belong to you and be private (chmod 700 and 600).',
   configInvalid: 'config.json must contain only accountKey, iban and productId, all valid.',
+  databaseUrlMissing: 'Set DATABASE_URL to the PostgreSQL connection URL first.',
+  databaseUrlInvalid: 'DATABASE_URL must be a postgres:// or postgresql:// URL.',
+  sessionKeyMissing: 'Set FINANCE_TRACKER_SESSION_KEY first. Generate one with openssl rand -base64 32.',
+  sessionKeyInvalid: 'FINANCE_TRACKER_SESSION_KEY must be 32 bytes in base64. Generate one with openssl rand -base64 32.',
+  databaseUnavailable: 'Could not open or migrate the database at DATABASE_URL. Check that it is running and reachable.',
 };
 
 export function defaultDataDirectory(env: Readonly<Record<string, string | undefined>>, home: string): string {

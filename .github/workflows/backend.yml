@@ -51,4 +51,6 @@ jobs:
           FINANCE_TRACKER_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: bun test --no-env-file
       - name: Verify synthetic FinTS
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: bun run --no-env-file verify:fints --mode=synthetic </dev/null

@@ -11,9 +11,14 @@ import { expectNoCanaries } from './fixtures/canaries';
 const command = fileURLToPath(new URL('../scripts/live-check.ts', import.meta.url));
 const backend = fileURLToPath(new URL('../', import.meta.url));
 
-function liveCheck(args: string[], home: string) {
+const storeEnv = {
+  DATABASE_URL: 'postgres://postgres@localhost/unused',
+  FINANCE_TRACKER_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
+};
+
+function liveCheck(args: string[], home: string, env: Record<string, string> = storeEnv) {
   return Bun.spawnSync([process.execPath, '--no-env-file', command, ...args], {
-    env: { TMPDIR: tmpdir(), HOME: home },
+    env: { TMPDIR: tmpdir(), HOME: home, ...env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -46,7 +51,7 @@ test('the package command refuses unsupported arguments without echoing them', (
   expect(stderr.toString().includes('SYNTHETIC_ARGV_CANARY')).toBe(false);
 });
 
-test('refuses to prompt without a terminal', async () => {
+async function withConfiguredHome(run: (home: string, dir: string) => void): Promise<void> {
   const home = await mkdtemp(join(tmpdir(), 'finance-live-cli-'));
   try {
     await chmod(home, 0o700);
@@ -60,13 +65,34 @@ test('refuses to prompt without a terminal', async () => {
         mode: 0o600,
       },
     );
-    const yesterday = daysBefore(accountDay(new Date()), 1);
-    const { exitCode, stdout, stderr } = liveCheck(['read', `--from=${yesterday}`, `--to=${yesterday}`, `--dir=${dir}`], home);
+    run(home, dir);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+function readYesterday(dir: string): string[] {
+  const yesterday = daysBefore(accountDay(new Date()), 1);
+  return ['read', `--from=${yesterday}`, `--to=${yesterday}`, `--dir=${dir}`];
+}
+
+test('refuses to prompt without a terminal', async () => {
+  await withConfiguredHome((home, dir) => {
+    const { exitCode, stdout, stderr } = liveCheck(readYesterday(dir), home);
     expect(exitCode).toBe(2);
     expect(stdout.toString()).toBe('');
     expect(stderr.toString()).toBe('live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.\n');
     expectNoCanaries(stdout.toString(), stderr.toString());
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
+  });
+});
+
+test('names a missing DATABASE_URL before anything else happens', async () => {
+  await withConfiguredHome((home, dir) => {
+    const { exitCode, stdout, stderr } = liveCheck(readYesterday(dir), home, {
+      FINANCE_TRACKER_SESSION_KEY: storeEnv.FINANCE_TRACKER_SESSION_KEY,
+    });
+    expect(exitCode).toBe(2);
+    expect(stdout.toString()).toBe('');
+    expect(stderr.toString()).toBe(`${setupMessages.databaseUrlMissing}\n`);
+  });
 });

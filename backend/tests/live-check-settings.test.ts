@@ -435,8 +435,32 @@ describe('setupMessages', () => {
 
   test('covers every problem', () => {
     expect(Object.keys(setupMessages).sort()).toEqual(
-      ['configInvalid', 'configMissing', 'configUnsafe', 'directoryEmpty', 'directoryInsideRepository', 'usage', 'windowInvalid'].sort(),
+      [
+        'configInvalid',
+        'configMissing',
+        'configUnsafe',
+        'databaseUnavailable',
+        'databaseUrlInvalid',
+        'databaseUrlMissing',
+        'directoryEmpty',
+        'directoryInsideRepository',
+        'sessionKeyInvalid',
+        'sessionKeyMissing',
+        'usage',
+        'windowInvalid',
+      ].sort(),
     );
+  });
+
+  test.each([
+    ['databaseUrlMissing', 'DATABASE_URL'],
+    ['databaseUrlInvalid', 'DATABASE_URL'],
+    ['databaseUnavailable', 'DATABASE_URL'],
+    ['sessionKeyMissing', 'FINANCE_TRACKER_SESSION_KEY'],
+    ['sessionKeyInvalid', 'FINANCE_TRACKER_SESSION_KEY'],
+  ] as const)('%s names %s', (problem, variable) => {
+    expect(setupMessages[problem]).toContain(variable);
+    expectPrivateOutput(setupMessages[problem], '');
   });
 
   test('explains an empty --dir', () => {

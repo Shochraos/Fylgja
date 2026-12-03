@@ -38,6 +38,13 @@ describe('backend.yml PostgreSQL service', () => {
     expect(backend.services?.postgres?.options).toContain('pg_isready');
   });
 
+  test('gives the verifier the service as its database server', () => {
+    const verifyStep = backend.steps.find((step) => step.run === verifier) as { env?: Record<string, string> } | undefined;
+    const url = new URL(verifyStep?.env?.DATABASE_URL ?? 'invalid:');
+    expect(url.protocol).toBe('postgres:');
+    expect(`${url.hostname}:${url.port}`).toBe('127.0.0.1:5432');
+  });
+
   test('gives the test step the service as its test database', () => {
     const url = new URL(testStep?.env?.FINANCE_TRACKER_TEST_DATABASE_URL ?? 'invalid:');
     expect(url.protocol).toBe('postgres:');

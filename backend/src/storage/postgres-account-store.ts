@@ -29,6 +29,7 @@ import { openSession, sealSession } from './session-cipher';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Stage = { current: 'read' | 'write' };
+type Attempt = 'committed' | 'rejected' | 'lost';
 
 const thrownReasons: readonly FailureReason[] = ['stateUnreadable', 'stateWriteFailed', 'accountKeyMismatch'];
 const emptyState: AccountState = Object.freeze({ authHalted: false, session: null, committed: null });
@@ -82,6 +83,7 @@ export class PostgresAccountStore implements AccountStore {
 
   async #locked<R>(operation: (tx: Transaction, accountId: string, stage: Stage) => Promise<R>): Promise<R | StoreFailure> {
     const stage: Stage = { current: 'read' };
+    let running: Promise<unknown> | undefined;
     try {
       const accountId = await this.#ensureAccount();
       return await this.#db.transaction(async (tx) => {
@@ -92,9 +94,13 @@ export class PostgresAccountStore implements AccountStore {
         requireValid(rows.length === 1, 'stateUnreadable');
         if (rows[0]?.locked !== true) return { kind: 'busy' } as const;
         await tx.execute(sql`set local idle_in_transaction_session_timeout = 0`);
-        return operation(tx, accountId, stage);
+        await tx.execute(sql`set local transaction_timeout = 0`);
+        const current = operation(tx, accountId, stage);
+        running = current;
+        return current;
       });
     } catch (error) {
+      await running?.catch(() => {});
       return failed(reasonFor(error, stage));
     }
   }
@@ -188,6 +194,25 @@ export class PostgresAccountStore implements AccountStore {
     if (runId !== null) await this.#finishRun(tx, runId, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null);
   }
 
+  async #attempt(
+    tx: Transaction,
+    accountId: string,
+    runId: number | null,
+    state: AccountState,
+    next: AccountState,
+    delivery?: Delivery,
+  ): Promise<Attempt> {
+    try {
+      await tx.transaction((savepoint) => this.#commit(savepoint, accountId, runId, state, next, delivery));
+      return 'committed';
+    } catch {
+      return tx.execute(sql`select 1`).then(
+        () => 'rejected',
+        () => 'lost',
+      );
+    }
+  }
+
   async #writeDelivery(tx: Transaction, accountId: string, runId: number, delivery: CheckedDelivery): Promise<void> {
     const firstSeenAt = new Date();
     if (delivery.bookings.length > 0) {
@@ -259,24 +284,32 @@ export class PostgresAccountStore implements AccountStore {
       const runId = window === null ? null : await this.#startRun(accountId, window);
 
       let active = true;
-      let pending: Promise<void> | undefined;
+      let settled = false;
+      let attempt: Promise<Attempt> | undefined;
       const commit = (next: AccountState, delivery?: Delivery): Promise<void> => {
-        if (!active || pending) return Promise.reject(new ValidationError('stateWriteFailed'));
-        pending = this.#commit(tx, accountId, runId, state, next, delivery).catch(() => {
-          throw new ValidationError('stateWriteFailed');
+        if (!active || attempt) return Promise.reject(new ValidationError('stateWriteFailed'));
+        const current = this.#attempt(tx, accountId, runId, state, next, delivery);
+        attempt = current;
+        void current.finally(() => {
+          settled = true;
         });
-        void pending.catch(() => {});
-        return pending;
+        return current.then((outcome) => {
+          if (outcome !== 'committed') throw new ValidationError('stateWriteFailed');
+        });
       };
-      let result: R;
+      let result: { readonly value: R } | { readonly error: unknown };
       try {
-        result = await op(Object.freeze({ state, commit }));
-      } finally {
-        active = false;
-        await pending;
+        result = { value: await op(Object.freeze({ state, commit })) };
+      } catch (error) {
+        result = { error };
       }
-      if (!pending && runId !== null) await this.#finishRun(tx, runId, 'noChange', null);
-      return result;
+      active = false;
+      const observed = settled;
+      const outcome = await attempt;
+      if ('error' in result) throw result.error;
+      if (outcome === 'lost' || (outcome === 'rejected' && !observed)) throw new ValidationError('stateWriteFailed');
+      if (outcome !== 'committed' && runId !== null) await this.#finishRun(tx, runId, outcome ?? 'noChange', null);
+      return result.value;
     });
   }
 

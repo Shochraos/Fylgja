@@ -1,27 +1,36 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SQL } from 'bun';
 import type { FinTSTransport } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, foreignCurrency, otherBankCode } from '../src/banking/fints/fake-ing-bank';
+import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
-import { LocalStateStore } from '../src/banking/state-store';
 import { describeDiagnostic, describeTrace, type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
+import { closeDatabase, openDatabase } from '../src/storage/database';
+import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { parseSessionKey } from '../src/storage/session-cipher';
 import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
+import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
 
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
-const savedLine = 'Saved to bookings.json in the data directory.';
+const savedLine = 'Saved to the database.';
 const emptyDirectory = '--dir is empty. Set DIR first, or leave out --dir to use the default data directory.';
 const readArgs = (dir: string) => ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`, `--dir=${dir}`];
+
+const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+const unusedDatabase = 'postgres://postgres@localhost/unused';
 
 let scratch: string;
 let dir: string;
 let repoRoot: string;
+let database: ScratchDatabase | undefined;
 
 interface Overrides {
   readonly args?: readonly string[];
@@ -39,7 +48,7 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   const terminal = overrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
   const io: LiveCheckIo = {
     args: overrides.args ?? readArgs(dir),
-    env: overrides.env ?? {},
+    env: { DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
     home: scratch,
     cwd: scratch,
     repoRoot: overrides.repoRoot ?? repoRoot,
@@ -71,16 +80,43 @@ async function writeConfig(
   await chmod(join(target, 'config.json'), 0o600);
 }
 
-async function bookingCount(): Promise<number> {
-  return JSON.parse(await readFile(join(dir, 'bookings.json'), 'utf8')).bookings.length;
+async function withSql<R>(run: (sql: SQL) => Promise<R>): Promise<R> {
+  if (!database) throw new Error('no test database');
+  const sql = new SQL(database.url);
+  try {
+    return await run(sql);
+  } finally {
+    await sql.close();
+  }
 }
 
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
+async function bookingCount(): Promise<number> {
+  const [row]: { count: number }[] = await withSql((sql) => sql`select count(*)::int as count from bookings`);
+  return row?.count ?? -1;
 }
+
+async function checkpoints(): Promise<number> {
+  const [row]: { count: number }[] = await withSql((sql) => sql`select count(*)::int as count from sync_state where through is not null`);
+  return row?.count ?? -1;
+}
+
+async function withStore<R>(run: (store: PostgresAccountStore) => Promise<R>): Promise<R> {
+  const key = await parseSessionKey(sessionKey);
+  if (!database || !key) throw new Error('no test database');
+  const db = openDatabase(database.url);
+  try {
+    const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
+    return await run(new PostgresAccountStore(db, key, account));
+  } finally {
+    await closeDatabase(db);
+  }
+}
+
+const terminateHolder = (sql: SQL) => sql`select pg_terminate_backend(pid, 5000) from pg_locks
+  where locktype = 'advisory' and granted and database = (select oid from pg_database where datname = current_database())`;
+const rejectBookings = `create function test_reject_bookings() returns trigger language plpgsql as $$
+  begin raise exception 'synthetic storage failure'; end $$;
+  create trigger test_reject_bookings before insert or update on bookings for each row execute function test_reject_bookings();`;
 
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'finance-live-'));
@@ -90,13 +126,16 @@ beforeEach(async () => {
   await mkdir(dir, { mode: 0o700 });
   await chmod(dir, 0o700);
   await writeConfig(dir);
+  database = databaseAvailable ? await createTestDatabase() : undefined;
 });
 
 afterEach(async () => {
+  await database?.drop();
+  database = undefined;
   await rm(scratch, { recursive: true, force: true });
 });
 
-describe('read', () => {
+describe.skipIf(!databaseAvailable)('read', () => {
   test('reads, saves and reports counts', async () => {
     const result = await run('initial');
     expect(result.code).toBe(0);
@@ -120,7 +159,7 @@ describe('read', () => {
     const result = await run('challenge');
     expect(result.code).toBe(1);
     expect(result.out).toEqual(['actionRequired (approvalRequired)', 'ING asked for approval. Nothing was submitted. Stop here.']);
-    expect(await exists(join(dir, 'bookings.json'))).toBe(false);
+    expect(await bookingCount()).toBe(0);
   });
 
   test('halts on a refused login and resets on request', async () => {
@@ -143,22 +182,25 @@ describe('read', () => {
     expect(again.code).toBe(0);
   });
 
-  test('reports a failed save without moving the checkpoint', async () => {
-    await writeFile(join(dir, 'bookings.json'), 'not json', { mode: 0o600 });
+  test('reports a save the database rejects without moving the checkpoint, and the next read starts over', async () => {
+    await withSql((sql) => sql.unsafe(rejectBookings));
     const result = await run('initial');
     expect(result.code).toBe(1);
     expect(result.out).toEqual([
       'deliveryFailed (deliveryFailed)',
-      'Saving bookings failed. The checkpoint did not move. If bookings.json was moved or replaced, restore it or start with a new data directory.',
+      'Saving bookings failed. Nothing was saved and the checkpoint did not move.',
     ]);
-    expect(await exists(join(dir, 'state', 'state.json'))).toBe(false);
+    expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 0, checkpoints: 0 });
+    await withSql((sql) => sql.unsafe('drop trigger test_reject_bookings on bookings'));
+    const next = await run('initial');
+    expect(next.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
   });
 
   test('reports an interrupted read as incomplete', async () => {
     const result = await run('interrupted');
     expect(result.code).toBe(1);
     expect(result.out).toEqual(['incomplete (transportFailed)', unfinishedRead]);
-    expect(await exists(join(dir, 'bookings.json'))).toBe(false);
+    expect(await bookingCount()).toBe(0);
   });
 
   test('reports a failed login without a login in the output', async () => {
@@ -168,26 +210,22 @@ describe('read', () => {
     expect(result.counts.wire).toBe(0);
   });
 
-  test('reports another run holding the directory', async () => {
-    const store = new LocalStateStore(join(dir, 'state'));
-    const held = await store.withAccount(fakeIng.accountKey, () => run('initial'));
+  test('reports another run holding the account', async () => {
+    const held = await withStore((store) => store.withAccount(fakeIng.accountKey, null, () => run('initial')));
     if ('kind' in held) throw new Error('lock not acquired');
     expect(held.code).toBe(1);
-    expect(held.out).toEqual(['busy', 'Another live check is using this data directory.']);
+    expect(held.out).toEqual(['busy', 'Another live check is using this account.']);
     expect(held.counts.wire).toBe(0);
   });
 
   describe('with an interrupted previous run', () => {
     beforeEach(async () => {
-      const state = join(dir, 'state');
-      const marker = join(scratch, 'marker.json');
-      const copied = await new LocalStateStore(state).withAccount(fakeIng.accountKey, async () => {
-        await copyFile(join(state, 'interrupted-run.json'), marker);
-        return 'copied';
-      });
-      expect(copied).toBe('copied');
-      await copyFile(marker, join(state, 'interrupted-run.json'));
-      await chmod(join(state, 'interrupted-run.json'), 0o600);
+      const interrupted = await withStore((store) =>
+        store.withAccount(fakeIng.accountKey, fakeWindow, async () => {
+          throw new Error('synthetic interruption');
+        }),
+      );
+      expect(interrupted).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
     });
 
     test('a read asks for recovery', async () => {
@@ -212,7 +250,7 @@ describe('read', () => {
   });
 });
 
-describe('--diagnose', () => {
+describe.skipIf(!databaseAvailable)('--diagnose', () => {
   const header = /^#\d+ sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=ok$/;
   const noExchange = 'No messages were exchanged with ING.';
   const checkingLine = 'account type=CheckingAccount iban=ok currency=EUR bank=ok national=ok orders=ok';
@@ -350,7 +388,6 @@ describe('--diagnose', () => {
   ] as const)('%s: traces which account check failed after the exchanges before it', async (scenario, line) => {
     const plain = await run(scenario);
     expect(plain.out).toEqual(['failed (accountNotCheckingEur)', unfinishedRead]);
-    await rm(join(dir, 'state'), { recursive: true, force: true });
     const result = await diagnosed(scenario);
     expect(result.code).toBe(1);
     expect(result.counts.wire).toBe(plain.counts.wire);
@@ -396,7 +433,6 @@ describe('--diagnose', () => {
   test('names the failing stage and the MT940 frame position at the end after an unexpected error', async () => {
     const plain = await run('malformed');
     expect(plain.out).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
-    await rm(join(dir, 'state'), { recursive: true, force: true });
     const result = await diagnosed('malformed');
     expect(result.code).toBe(1);
     expect(result.counts.wire).toBe(plain.counts.wire);
@@ -468,28 +504,22 @@ describe('--diagnose', () => {
   });
 
   test('prints no stage line when a state failure replaces unexpectedError', async () => {
-    const state = join(dir, 'state');
-    const lockState =
+    const loseConnection =
       (exchange: FinTSTransport): FinTSTransport =>
       async (url, wire) => {
         const reply = await exchange(url, wire);
-        if (wire.includes('PAGE?+2')) await chmod(state, 0o500);
+        if (wire.includes('PAGE?+2')) await withSql(terminateHolder);
         return reply;
       };
-    try {
-      const result = await diagnosed('malformed', lockState);
-      expect(result.out.slice(0, 2)).toEqual(['failed (stateWriteFailed)', unfinishedRead]);
-      expect(result.out.filter((line) => line.startsWith('#'))).toHaveLength(result.counts.wire);
-      expect(result.out.some((line) => line.startsWith('failed stage:'))).toBe(false);
-      expect(result.out.some((line) => line.startsWith('mt940 '))).toBe(false);
-    } finally {
-      await chmod(state, 0o700);
-    }
+    const result = await diagnosed('malformed', loseConnection);
+    expect(result.out.slice(0, 2)).toEqual(['failed (stateWriteFailed)', unfinishedRead]);
+    expect(result.out.filter((line) => line.startsWith('#'))).toHaveLength(result.counts.wire);
+    expect(result.out.some((line) => line.startsWith('failed stage:'))).toBe(false);
+    expect(result.out.some((line) => line.startsWith('mt940 '))).toBe(false);
   });
 
   test('prints no stage line after other reasons', async () => {
     for (const scenario of ['uncorrelated', 'interrupted', 'bad-amount'] as const) {
-      await rm(join(dir, 'state'), { recursive: true, force: true });
       const result = await diagnosed(scenario);
       expect(result.out.some((line) => line.startsWith('failed stage:'))).toBe(false);
     }
@@ -640,8 +670,8 @@ describe('--diagnose', () => {
   });
 });
 
-describe('maintenance', () => {
-  test('recover on a clean directory', async () => {
+describe.skipIf(!databaseAvailable)('maintenance', () => {
+  test('recover on a clean database', async () => {
     const result = await run('initial', { args: ['recover', `--dir=${dir}`] });
     expect(result.code).toBe(0);
     expect(result.out).toEqual(['Nothing to recover.']);
@@ -649,25 +679,40 @@ describe('maintenance', () => {
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
   });
 
-  describe('with an unsafe state directory', () => {
+  describe('with an account row that belongs to another IBAN', () => {
     beforeEach(async () => {
-      await mkdir(join(dir, 'state'), { mode: 0o755 });
-      await chmod(join(dir, 'state'), 0o755);
+      await withSql(
+        (sql) => sql`insert into accounts (account_key, bank_code, iban, currency, created_at)
+          values (${fakeIng.accountKey}, ${ingBankCode}, 'DE89370400440532013000', ${ingCurrency}, now())`,
+      );
     });
 
     test('reset-auth reports that authentication was not reset', async () => {
       const result = await run('initial', { args: ['reset-auth', `--dir=${dir}`] });
       expect(result.code).toBe(1);
-      expect(result.out).toEqual(['failed (statePathUnsafe)', 'Authentication was not reset. Note the reason above.']);
+      expect(result.out).toEqual(['failed (accountKeyMismatch)', 'Authentication was not reset. Note the reason above.']);
       expect(result.counts).toEqual({ factory: 0, wire: 0 });
     });
 
     test('recover reports that recovery did not finish', async () => {
       const result = await run('initial', { args: ['recover', `--dir=${dir}`] });
       expect(result.code).toBe(1);
-      expect(result.out).toEqual(['failed (statePathUnsafe)', 'Recovery did not finish. Note the reason above.']);
+      expect(result.out).toEqual(['failed (accountKeyMismatch)', 'Recovery did not finish. Note the reason above.']);
       expect(result.counts).toEqual({ factory: 0, wire: 0 });
     });
+  });
+
+  test.each(['read', 'reset-auth', 'recover'])('%s refuses an unreachable database before any prompt', async (command) => {
+    const missing = new URL(database?.url ?? unusedDatabase);
+    missing.pathname = '/ft_missing_database';
+    const args = command === 'read' ? readArgs(dir) : [command, `--dir=${dir}`];
+    const result = await run('initial', { args, env: { DATABASE_URL: missing.toString() } });
+    expect(result.code).toBe(2);
+    expect(result.err).toEqual([`${setupMessages.databaseUnavailable}\n`]);
+    expect(result.out).toEqual([]);
+    expect(result.counts).toEqual({ factory: 0, wire: 0 });
+    expect(result.terminal.rawModes).toEqual([]);
+    expect(result.err.join('')).not.toContain('ft_missing_database');
   });
 
   test('reset-auth and recover refuse a directory inside the repository', async () => {
@@ -699,6 +744,25 @@ describe('refusals', () => {
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
     expect(terminal.rawModes).toEqual([]);
   }
+
+  test.each([
+    ['DATABASE_URL missing', { DATABASE_URL: undefined }, setupMessages.databaseUrlMissing],
+    ['DATABASE_URL empty', { DATABASE_URL: '' }, setupMessages.databaseUrlMissing],
+    ['DATABASE_URL not a URL', { DATABASE_URL: 'SYNTHETIC_URL_CANARY' }, setupMessages.databaseUrlInvalid],
+    ['DATABASE_URL another scheme', { DATABASE_URL: 'mysql://SYNTHETIC_URL_CANARY/db' }, setupMessages.databaseUrlInvalid],
+    ['session key missing', { FINANCE_TRACKER_SESSION_KEY: undefined }, setupMessages.sessionKeyMissing],
+    [
+      'session key too short',
+      { FINANCE_TRACKER_SESSION_KEY: Buffer.from('SYNTHETIC_KEY_CANARY').toString('base64') },
+      setupMessages.sessionKeyInvalid,
+    ],
+    ['session key not base64', { FINANCE_TRACKER_SESSION_KEY: 'SYNTHETIC_KEY_CANARY!' }, setupMessages.sessionKeyInvalid],
+  ] as const)('%s', async (_name, env, message) => {
+    for (const args of [readArgs(dir), ['reset-auth', `--dir=${dir}`], ['recover', `--dir=${dir}`]]) {
+      await refused({ args, env }, message);
+    }
+    expect(message).toContain(Object.keys(env)[0] ?? 'missing');
+  });
 
   test('not a TTY', async () => {
     await refused({ terminal: new FakeTerminal([], false) }, notInteractive);

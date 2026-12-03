@@ -77,7 +77,7 @@ export type Diagnostics = (event: DiagnosticEvent) => void;
 
 type SelectedAccount = Readonly<{ iban: string; accountNumber: string; subAccountId: string | undefined }>;
 
-const bankId = '50010517';
+export const ingBankCode = '50010517';
 const country = 280;
 const maxPages = 16;
 const maxWireSize = 4 * 1024 * 1024;
@@ -152,7 +152,7 @@ function matchesNational(identity: unknown, account: SelectedAccount): boolean {
 }
 
 function matchesBank(bank: unknown): boolean {
-  return isRecord(bank) && bank.bankId === bankId && bank.country === country;
+  return isRecord(bank) && bank.bankId === ingBankCode && bank.country === country;
 }
 
 function matchesIdentity(identity: unknown, account: SelectedAccount): boolean {
@@ -168,7 +168,7 @@ function matchesStatementIdentity(identity: string, account: SelectedAccount, or
   if (identity === account.iban) return true;
   if (order !== 'HKKAZ' || account.subAccountId) return false;
   const national = identity.match(/^(\d{8})\/(\d{1,10})$/);
-  return national?.[1] === bankId && sameAccountNumber(national[2], account.accountNumber);
+  return national?.[1] === ingBankCode && sameAccountNumber(national[2], account.accountNumber);
 }
 
 function decodedMessage(wire: unknown, reason: FailureReason, sdk: SdkCall) {
@@ -223,7 +223,7 @@ const untracked: SdkCall = (call) => call();
 
 function checkedBankParameters(config: FinTSConfig) {
   const { bpd } = config.bankingInformation;
-  requireValid(bpd && bpd.bankId === bankId && bpd.countryCode === country, 'replyMalformed');
+  requireValid(bpd && bpd.bankId === ingBankCode && bpd.countryCode === country, 'replyMalformed');
   requireValid(isUnknownArray(bpd.supportedHbciVersions) && bpd.supportedHbciVersions.includes(300), 'replyMalformed');
   return bpd;
 }
@@ -273,7 +273,7 @@ function getReadOrders(config: FinTSConfig, account: BankAccount, today: string,
 
 const accountTypes: readonly unknown[] = Object.values(AccountType);
 const isAccountType = (value: unknown): value is `${AccountType}` => accountTypes.includes(value);
-const euro = 'EUR';
+export const ingCurrency = 'EUR';
 
 function matchesIban(iban: unknown, account: SelectedAccount): boolean {
   return iban === account.iban;
@@ -314,7 +314,7 @@ export function matchesCheckingAccount(
   return (
     isRecord(candidate) &&
     matchesIban(candidate.iban, account) &&
-    candidate.currency === euro &&
+    candidate.currency === ingCurrency &&
     matchesIdentity(candidate, account) &&
     hasCheckingAccountType(config, candidate, sdk)
   );
@@ -332,7 +332,7 @@ export function summarizeAccount(
     kind: 'account',
     type: accountTypeSource(fields) !== 'unstated' && isAccountType(accountType) ? accountType : 'absent',
     iban: iban === undefined ? 'absent' : matchesIban(iban, account) ? 'ok' : 'mismatch',
-    currency: currency === undefined ? 'absent' : currency === euro ? euro : 'other',
+    currency: currency === undefined ? 'absent' : currency === ingCurrency ? ingCurrency : 'other',
     bank: bank === undefined ? 'absent' : matchesBank(bank) ? 'ok' : 'mismatch',
     national: matchesNational(candidate, account) ? 'ok' : 'mismatch',
     orders: isRecord(candidate) && listsReadOrders(config, candidate, sdk) ? 'ok' : 'missing',
@@ -749,7 +749,7 @@ export function createIngReader(
       };
 
       const created = await viaLibrary(() =>
-        FinTSConfig.forFirstTimeUse(profile.productId, '1', ingFinTsUrl, bankId, profile.userId, profile.pin),
+        FinTSConfig.forFirstTimeUse(profile.productId, '1', ingFinTsUrl, ingBankCode, profile.userId, profile.pin),
       );
       config = created;
       created.bankingInformation.systemId = restored;
