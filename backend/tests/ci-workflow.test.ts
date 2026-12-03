@@ -104,7 +104,7 @@ describe('backend.yml Docker job', () => {
       [...generate.matchAll(/echo "(FINANCE_TRACKER_(?:ACCOUNT_KEY|IBAN|PRODUCT_ID))=([^"$]+)"/g)].map((match) => [match[1], match[2]]),
     );
     expect(Object.keys(env).sort()).toEqual(['FINANCE_TRACKER_ACCOUNT_KEY', 'FINANCE_TRACKER_IBAN', 'FINANCE_TRACKER_PRODUCT_ID']);
-    expect(typeof readLiveConfig(env)).toBe('object');
+    expect(typeof readLiveConfig(env, { requireAccounts: true })).toBe('object');
   });
 
   test('generates a synthetic bookings file in the job, readable only by a non-default user', () => {

@@ -1,9 +1,11 @@
 import { resolve } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
 import type { AccountStore, BankStore } from '../banking/account-store';
-import { createIngReader, type DiagnosticEvent, type HeaderSummary, ingBankCode, type SegmentSummary } from '../banking/fints/ing-reader';
-import { type SyncResult, syncAccount } from '../banking/sync';
+import { createIngConnection, type IngConnection } from '../banking/fints/ing-connection';
+import { type DiagnosticEvent, type HeaderSummary, ingBankCode, type SegmentSummary } from '../banking/fints/ing-reader';
+import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../banking/login-sync';
 import { withAccountStore } from './account-database';
+import { describeAccount, listAccounts } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
 import { readImportFile } from './import-file';
 import { type HiddenTerminal, readHidden } from './prompt';
@@ -25,9 +27,14 @@ export interface LiveCheckIo {
 
 type Reported = { readonly kind: string; readonly reason?: string };
 type Job = (store: BankStore) => Promise<number>;
+type ReadCommand = Extract<LiveCommand, { kind: 'read' }>;
+type Interactive = ReadCommand | Extract<LiveCommand, { kind: 'accounts' }>;
 
 const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
-const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
+const notInteractive = (command: Interactive['kind']) =>
+  `live-check ${command} needs an interactive terminal. It never reads a login from pipes, files or CI.`;
+const savedLine = 'Saved to the database.';
+const sessionSaved = 'Saved the FinTS session.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const noExchange = 'No messages were exchanged with ING.';
 const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable FinTS reply)' } as const;
@@ -41,13 +48,15 @@ const hints: Readonly<Record<string, string>> = {
 };
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
 const unfinishedRead = 'The read did not finish. Note the reason above.';
+const unfinishedListing = 'The listing did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
 const sessionDiscarded = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
 type HintedReason = 'accountKeyMismatch' | 'sessionUnreadable' | 'sessionFormatUnknown' | 'stateUnreadable';
 const reasonHints: Readonly<Record<HintedReason, string>> = {
-  accountKeyMismatch: 'The saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN.',
+  accountKeyMismatch:
+    'The saved account does not match FINANCE_TRACKER_ACCOUNTS, or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN.',
   sessionUnreadable:
     'The saved FinTS session could not be decrypted. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.',
   sessionFormatUnknown:
@@ -59,7 +68,7 @@ const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
   importRejected: 'The database refused the import. Nothing was imported.',
   accountKeyMismatch:
-    'The file or the saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN. Nothing was imported.',
+    'The file or the saved account does not match FINANCE_TRACKER_ACCOUNTS, or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN. Nothing was imported.',
 };
 
 function refuse(io: LiveCheckIo, message: string): number {
@@ -71,8 +80,8 @@ function isHintedReason(reason: string | undefined): reason is HintedReason {
   return reason !== undefined && Object.hasOwn(reasonHints, reason);
 }
 
-function report(io: LiveCheckIo, result: Reported, unfinishedHint: string): number {
-  io.out(result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`);
+function report(io: LiveCheckIo, result: Reported, unfinishedHint: string, prefix = ''): number {
+  io.out(`${prefix}${result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`}`);
   const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
   if (hint !== undefined) io.out(hint);
   if (isHintedReason(result.reason)) io.out(reasonHints[result.reason]);
@@ -91,36 +100,56 @@ function isInteractive(io: LiveCheckIo): boolean {
   return io.terminal.isTTY && io.stdoutIsTty && io.env.CI === undefined;
 }
 
-async function readPeriod(
-  io: LiveCheckIo,
-  command: Extract<LiveCommand, { kind: 'read' }>,
-  config: LiveConfig,
-  store: AccountStore,
-): Promise<number> {
+async function connect(io: LiveCheckIo, config: LiveConfig, events?: DiagnosticEvent[]): Promise<IngConnection | undefined> {
   const userId = await ask(io, 'ING username: ');
   const pin = userId === undefined ? undefined : await ask(io, 'ING PIN: ');
-  if (userId === undefined || pin === undefined) return refuse(io, cancelled);
+  if (userId === undefined || pin === undefined) return undefined;
+  const profile = { productId: config.productId, userId, pin, accounts: config.accounts };
+  if (events === undefined) return createIngConnection(profile, io.exchange(), io.clock);
+  return createIngConnection(profile, io.exchange(), io.clock, (event) => {
+    events.push(event);
+  });
+}
+
+function hadUnexpectedError(result: LoginSyncResult): boolean {
+  if (result.kind !== 'synced') return 'reason' in result && result.reason === 'unexpectedError';
+  return result.accounts.some((outcome) => 'reason' in outcome.result && outcome.result.reason === 'unexpectedError');
+}
+
+async function readPeriod(io: LiveCheckIo, command: ReadCommand, config: LiveConfig, store: BankStore): Promise<number> {
   const events: DiagnosticEvent[] = [];
-  const reader = command.diagnose
-    ? createIngReader({ ...config, userId, pin }, io.exchange(), io.clock, (event) => {
-        events.push(event);
-      })
-    : createIngReader({ ...config, userId, pin }, io.exchange(), io.clock);
-  const result: SyncResult = await syncAccount(store, { accountKey: config.accountKey, from: command.from, to: command.to }, reader);
-  const code = result.kind === 'complete' ? reportComplete(io, command, result) : report(io, result, unfinishedRead);
-  const unexpected = 'reason' in result && result.reason === 'unexpectedError';
-  const traced = unexpected ? events : events.filter((event) => event.kind !== 'stage' && event.kind !== 'mt940Frame');
+  const connection = await connect(io, config, command.diagnose ? events : undefined);
+  if (connection === undefined) return refuse(io, cancelled);
+  const accountKeys = config.accounts.map((account) => account.accountKey);
+  const result = await syncLogin(store, ingBankCode, accountKeys, { from: command.from, to: command.to }, connection);
+  const code = result.kind === 'synced' ? reportAccounts(io, command, result.accounts) : report(io, result, unfinishedRead);
+  const traced = hadUnexpectedError(result) ? events : events.filter((event) => event.kind !== 'stage' && event.kind !== 'mt940Frame');
   if (command.diagnose) for (const line of describeTrace(traced)) io.out(line);
   return code;
 }
 
-function reportComplete(
-  io: LiveCheckIo,
-  command: Extract<LiveCommand, { kind: 'read' }>,
-  result: Extract<SyncResult, { kind: 'complete' }>,
-) {
-  io.out(`complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
-  io.out('Saved to the database.');
+function reportAccounts(io: LiveCheckIo, command: ReadCommand, outcomes: readonly AccountOutcome[]): number {
+  let completed = 0;
+  for (const { accountKey, result } of outcomes) {
+    const prefix = `${accountKey}: `;
+    if (result.kind === 'notRead') io.out(`${prefix}not read`);
+    else if (result.kind !== 'complete') report(io, result, unfinishedRead, prefix);
+    else {
+      completed += 1;
+      io.out(`${prefix}complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
+    }
+  }
+  if (completed > 0) io.out(savedLine);
+  return completed === outcomes.length ? 0 : 1;
+}
+
+async function listConfigured(io: LiveCheckIo, config: LiveConfig, store: BankStore): Promise<number> {
+  const connection = await connect(io, config);
+  if (connection === undefined) return refuse(io, cancelled);
+  const result = await listAccounts(store, connection);
+  if (result.kind !== 'listed') return report(io, result, unfinishedListing);
+  for (const labels of result.accounts) io.out(describeAccount(labels));
+  io.out(sessionSaved);
   return 0;
 }
 
@@ -207,6 +236,7 @@ export function describeDiagnostic(event: DiagnosticEvent): string {
 
 async function prepareJob(io: LiveCheckIo, command: LiveCommand, config: LiveConfig): Promise<Job | number> {
   if (command.kind === 'read') return (store) => readPeriod(io, command, config, store);
+  if (command.kind === 'accounts') return (store) => listConfigured(io, config, store);
   if (command.kind !== 'import') return (store) => maintain(io, command, store);
   const text = await readImportFile(resolve(io.cwd, command.file));
   if (text === undefined) return refuse(io, setupMessages.importFileUnreadable);
@@ -218,14 +248,14 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   const command = parseCommand(io.args);
   if (command === undefined) return refuse(io, setupMessages.usage);
   if (command.kind === 'read' && !checkWindow(command.from, command.to, io.clock())) return refuse(io, setupMessages.windowInvalid);
-  const config = readLiveConfig(io.env);
+  const config = readLiveConfig(io.env, { requireAccounts: command.kind !== 'accounts' });
   if (typeof config === 'string') return refuse(io, setupMessages[config]);
   const settings = await readStoreSettings(io.env);
   if (typeof settings === 'string') return refuse(io, setupMessages[settings]);
-  if (command.kind === 'read' && !isInteractive(io)) return refuse(io, notInteractive);
+  if ((command.kind === 'read' || command.kind === 'accounts') && !isInteractive(io)) return refuse(io, notInteractive(command.kind));
   const job = await prepareJob(io, command, config);
   if (typeof job === 'number') return job;
-  const code = await withAccountStore(settings, config, job, {
+  const code = await withAccountStore(settings, config.accounts, job, {
     clock: { now: () => io.clock().getTime(), sleep: io.sleep },
     onWaiting: () => io.err(`${waitingForDatabase}\n`),
   });

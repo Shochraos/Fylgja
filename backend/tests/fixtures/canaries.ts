@@ -7,6 +7,7 @@ export const canaries = [
   fakeIng.iban,
   fakeExtraAccounts.listed.iban,
   fakeExtraAccounts.discovered.iban,
+  fakeExtraAccounts.depot.iban,
   fakeIng.productId,
   privateCanary,
   '-1234',

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountDay, daysBefore } from '../src/banking/fints/checks';
-import { fakeIng } from '../src/banking/fints/fake-ing-bank';
+import { fakeExtraAccounts, fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { setupMessages } from '../src/live-check/settings';
 import { expectNoCanaries } from './fixtures/canaries';
 
@@ -65,6 +65,28 @@ test('refuses to prompt without a terminal', () => {
   expect(stdout.toString()).toBe('');
   expect(stderr.toString()).toBe('live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.\n');
   expectNoCanaries(stdout.toString(), stderr.toString());
+});
+
+test('accounts refuses to prompt without a terminal, even without configured accounts', () => {
+  const { FINANCE_TRACKER_ACCOUNT_KEY: _key, FINANCE_TRACKER_IBAN: _iban, ...env } = storeEnv;
+  const { exitCode, stdout, stderr } = liveCheck(['accounts'], tmpdir(), env);
+  expect(exitCode).toBe(2);
+  expect(stdout.toString()).toBe('');
+  expect(stderr.toString()).toBe('live-check accounts needs an interactive terminal. It never reads a login from pipes, files or CI.\n');
+  expectNoCanaries(stdout.toString(), stderr.toString());
+});
+
+test('refuses an invalid account list without echoing it', () => {
+  const { FINANCE_TRACKER_ACCOUNT_KEY: _key, FINANCE_TRACKER_IBAN: _iban, ...env } = storeEnv;
+  const list = `SYNTHETIC_NAME_CANARY=${fakeIng.iban},SYNTHETIC_NAME_CANARY=${fakeExtraAccounts.listed.iban}`;
+  for (const args of [readYesterday(), ['accounts'], ['reset-auth'], ['recover'], ['import', '--file=/nonexistent']]) {
+    const { exitCode, stdout, stderr } = liveCheck(args, tmpdir(), { ...env, FINANCE_TRACKER_ACCOUNTS: list });
+    expect(exitCode).toBe(2);
+    expect(stdout.toString()).toBe('');
+    expect(stderr.toString()).toBe(`${setupMessages.accountsInvalid}\n`);
+    expect(stderr.toString()).not.toContain('SYNTHETIC_NAME_CANARY');
+    expectNoCanaries(stdout.toString(), stderr.toString());
+  }
 });
 
 test('names a missing DATABASE_URL before anything else happens', () => {

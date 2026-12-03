@@ -6,7 +6,15 @@ import { SQL } from 'bun';
 import type { FinTSTransport } from 'lib-fints';
 import { bookingId, bookingMatchKey } from '../src/banking/booking-identity';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
-import { fakeIng, fakeIngBank, fakeNow, fakeWindow, foreignCurrency, otherBankCode } from '../src/banking/fints/fake-ing-bank';
+import {
+  fakeExtraAccounts,
+  fakeIng,
+  fakeIngBank,
+  fakeNow,
+  fakeWindow,
+  foreignCurrency,
+  otherBankCode,
+} from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { describeDiagnostic, describeTrace, type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
@@ -29,7 +37,8 @@ const sessionFormatUnknownHint =
   'The saved FinTS session was written by a newer version of this app or is damaged. Update the app; if it is already current, run reset-auth --discard-session. Nothing was changed.';
 const stateUnreadableHint = 'The saved sync state could not be read. If this repeats, restore the database from your latest backup.';
 const discardedLine = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
-const accountKeyMismatchHint = 'The saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN.';
+const accountKeyMismatchHint =
+  'The saved account does not match FINANCE_TRACKER_ACCOUNTS, or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN.';
 const readArgs = ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`];
 const invalidImport = 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.';
 const accountEnv = {
@@ -57,6 +66,7 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const counts = { factory: 0, wire: 0 };
+  const seen: string[][] = [];
   const terminal = overrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
   let slept = 0;
   const io: LiveCheckIo = {
@@ -69,7 +79,9 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
     err: (text) => err.push(text),
     exchange: () => {
       counts.factory += 1;
-      const fake = fakeIngBank(scenario).exchange;
+      const fixture = fakeIngBank(scenario);
+      seen.push(fixture.seen);
+      const fake = fixture.exchange;
       const bank = overrides.wrap ? overrides.wrap(fake) : fake;
       return (...parameters) => {
         counts.wire += 1;
@@ -84,15 +96,15 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   };
   const code = await runLiveCheck(io);
   expectNoCanaries(out.join('\n'), err.join(''));
-  return { code, out, err, counts, terminal };
+  return { code, out, err, counts, terminal, seen: seen.flat() };
 }
 
-function validImportFile(currency = 'EUR'): string {
+function validImportFile(currency = 'EUR', accountKey = fakeIng.accountKey): string {
   const booking = { bookingDate: '2026-01-06', valueDate: '2026-01-06', amountMinor: 5n, currency, entryStatus: 'booked' } as const;
-  const id = bookingId(fakeIng.accountKey, bookingMatchKey(booking), 1);
+  const id = bookingId(accountKey, bookingMatchKey(booking), 1);
   return JSON.stringify({
     version: 1,
-    accountKey: fakeIng.accountKey,
+    accountKey,
     balance: { amountMinor: '5', currency, observedAt: '2026-02-01T00:00:00.000Z' },
     bookings: [{ id, bookingDate: booking.bookingDate, valueDate: booking.valueDate, amountMinor: '5', currency }],
   });
@@ -124,13 +136,16 @@ async function checkpoints(): Promise<number> {
   return row?.count ?? -1;
 }
 
-async function withStore<R>(run: (store: PostgresAccountStore) => Promise<R>): Promise<R> {
+async function withStore<R>(
+  run: (store: PostgresAccountStore) => Promise<R>,
+  configured: readonly { readonly accountKey: string; readonly iban: string }[] = [fakeIng],
+): Promise<R> {
   const key = await parseSessionKey(sessionKey);
   if (!database || !key) throw new Error('no test database');
   const db = openDatabase(database.url);
   try {
-    const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
-    return await run(new PostgresAccountStore(db, key, account));
+    const accounts = configured.map(({ accountKey, iban }) => ({ accountKey, bankCode: ingBankCode, iban, currency: ingCurrency }));
+    return await run(new PostgresAccountStore(db, key, accounts, ingBankCode));
   } finally {
     await closeDatabase(db);
   }
@@ -158,7 +173,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
   test('reads, saves and reports counts', async () => {
     const result = await run('initial');
     expect(result.code).toBe(0);
-    expect(result.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
     expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n']);
     expect(result.counts.factory).toBe(1);
     expect(await bookingCount()).toBe(2);
@@ -170,14 +185,17 @@ describe.skipIf(!databaseAvailable)('read', () => {
     await run('initial');
     const result = await run('repeat');
     expect(result.code).toBe(0);
-    expect(result.out).toEqual(['complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
+    expect(result.out).toEqual(['ing-giro-fixture: complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
     expect(await bookingCount()).toBe(3);
   });
 
   test('stops on a challenge', async () => {
     const result = await run('challenge');
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['actionRequired (approvalRequired)', 'ING asked for approval. Nothing was submitted. Stop here.']);
+    expect(result.out).toEqual([
+      'ing-giro-fixture: actionRequired (approvalRequired)',
+      'ING asked for approval. Nothing was submitted. Stop here.',
+    ]);
     expect(await bookingCount()).toBe(0);
   });
 
@@ -185,7 +203,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     const refused = await run('init-rejected');
     expect(refused.code).toBe(1);
     expect(refused.out).toEqual([
-      'authHalted (initializationRefused)',
+      'ing-giro-fixture: authHalted (initializationRefused)',
       'Login halted. Check your login in online banking, then run reset-auth.',
     ]);
     const halted = await run('initial');
@@ -222,7 +240,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
     const again = await run('initial', { env });
     expect(again.code).toBe(0);
-    expect(again.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(again.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
     expect(again.counts.wire).toBeGreaterThan(0);
   });
 
@@ -260,7 +278,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
     const again = await run('initial');
     expect(again.code).toBe(0);
-    expect(again.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(again.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
   });
 
   test('unreadable stored evidence explains stateUnreadable for read and reset-auth', async () => {
@@ -268,7 +286,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     await withSql((sql) => sql`update balance_snapshots set currency = 'eur'`);
     const result = await run('initial');
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['failed (stateUnreadable)', unfinishedRead, stateUnreadableHint]);
+    expect(result.out).toEqual(['ing-giro-fixture: failed (stateUnreadable)', unfinishedRead, stateUnreadableHint]);
     expect(result.counts.wire).toBe(0);
     const reset = await run('initial', { args: ['reset-auth', '--discard-session'] });
     expect(reset.code).toBe(1);
@@ -280,26 +298,26 @@ describe.skipIf(!databaseAvailable)('read', () => {
     const result = await run('initial');
     expect(result.code).toBe(1);
     expect(result.out).toEqual([
-      'deliveryFailed (deliveryFailed)',
+      'ing-giro-fixture: deliveryFailed (deliveryFailed)',
       'Saving bookings failed. Nothing was saved and the checkpoint did not move.',
     ]);
     expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 0, checkpoints: 0 });
     await withSql((sql) => sql.unsafe('drop trigger test_reject_bookings on bookings'));
     const next = await run('initial');
-    expect(next.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(next.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
   });
 
   test('reports an interrupted read as incomplete', async () => {
     const result = await run('interrupted');
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['incomplete (transportFailed)', unfinishedRead]);
+    expect(result.out).toEqual(['ing-giro-fixture: incomplete (transportFailed)', unfinishedRead]);
     expect(await bookingCount()).toBe(0);
   });
 
   test('reports a failed login without a login in the output', async () => {
     const result = await run('initial', { terminal: new FakeTerminal([' \r', ' \r']) });
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['failed (invalidProfile)', unfinishedRead]);
+    expect(result.out).toEqual(['ing-giro-fixture: failed (invalidProfile)', unfinishedRead]);
     expect(result.counts.wire).toBe(0);
   });
 
@@ -375,7 +393,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   test('adds one line per exchange after a complete read', async () => {
     const result = await diagnosed('initial');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
     const trace = exchangeLines(result.out.slice(2));
     expect(trace.length).toBe(result.counts.wire);
     expect(trace.length).toBeGreaterThan(0);
@@ -392,7 +410,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   test('names the failed check last after an uncorrelated reply', async () => {
     const result = await diagnosed('uncorrelated');
     expect(result.code).toBe(1);
-    expect(result.out.slice(0, 2)).toEqual(['incomplete (replyUncorrelated)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: incomplete (replyUncorrelated)', unfinishedRead]);
     expect(result.out.at(-1)).toBe('failed check: orderReplyReference');
     const trace = exchangeLines(result.out.slice(2, -1));
     expect(trace.length).toBe(result.counts.wire);
@@ -451,7 +469,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
       };
     const result = await diagnosed('initial', otherDialog);
     expect(result.code).toBe(1);
-    expect(result.out.slice(0, 2)).toEqual(['failed (replyUncorrelated)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: failed (replyUncorrelated)', unfinishedRead]);
     expect(result.out.slice(2)).toHaveLength(2);
     expect(result.out[2]).toMatch(/^#1 sent .+ \| reply .+ \| header messageNumber=ok dialog=ok reference=mismatch\(dialog\)$/);
     expect(result.out.at(-1)).toBe('failed check: messageReference');
@@ -462,7 +480,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   test('leaves the output unchanged without --diagnose', async () => {
     const result = await run('initial');
     expectPrivateOutput(result.out.join('\n'), result.err.join(''));
-    expect(result.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
   });
 
   test.each([
@@ -474,11 +492,11 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     ['type-absent-without-statements', 'account type=absent typeRule=unsupported iban=ok currency=EUR bank=ok national=ok orders=missing'],
   ] as const)('%s: traces which account check failed after the exchanges before it', async (scenario, line) => {
     const plain = await run(scenario);
-    expect(plain.out).toEqual(['failed (accountNotSupported)', unfinishedRead]);
+    expect(plain.out).toEqual(['ing-giro-fixture: failed (accountNotSupported)', unfinishedRead]);
     const result = await diagnosed(scenario);
     expect(result.code).toBe(1);
     expect(result.counts.wire).toBe(plain.counts.wire);
-    expect(result.out.slice(0, 2)).toEqual(['failed (accountNotSupported)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: failed (accountNotSupported)', unfinishedRead]);
     expect(result.out.at(-1)).toBe(line);
     expect(
       line
@@ -498,7 +516,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   test('traces one account line after the synchronization dialog of a complete read', async () => {
     const result = await diagnosed('initial');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
     const position = result.out.indexOf(checkingLine);
     expect(result.out[position - 1]).toStartWith('#2 sent ');
     expect(result.out[position - 1]).toContain(' HKEND:');
@@ -511,7 +529,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     const line = 'account type=SavingsAccount typeRule=ok iban=ok currency=EUR bank=ok national=ok orders=ok';
     const result = await diagnosed('savings');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
     expect(result.out.filter((entry) => entry.startsWith('account '))).toEqual([line]);
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
@@ -520,7 +538,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     const line = 'account type=absent typeRule=ok iban=ok currency=EUR bank=ok national=ok orders=ok';
     const result = await diagnosed('type-absent');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
     expect(result.out.filter((entry) => entry.startsWith('account '))).toEqual([line]);
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
@@ -529,16 +547,16 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     const result = await diagnosed(scenario);
     expect(result.out.filter((line) => line.startsWith('failed stage:') || line.startsWith('mt940 '))).toEqual([]);
     expect(result.code).toBe(0);
-    expect(result.out[0]).toStartWith('complete: ');
+    expect(result.out[0]).toStartWith('ing-giro-fixture: complete: ');
   });
 
   test('names the failing stage and the MT940 frame position at the end after an unexpected error', async () => {
     const plain = await run('malformed');
-    expect(plain.out).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    expect(plain.out).toEqual(['ing-giro-fixture: incomplete (unexpectedError)', unfinishedRead]);
     const result = await diagnosed('malformed');
     expect(result.code).toBe(1);
     expect(result.counts.wire).toBe(plain.counts.wire);
-    expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: incomplete (unexpectedError)', unfinishedRead]);
     expect(result.out.slice(-2)).toEqual([
       'failed stage: statement mt940Frame',
       'mt940 statement=1 line=5 of=12 expected=opening kind=:67: previous=:28C: endings=crlf',
@@ -582,7 +600,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     ],
   ] as const)('prints the frame position after %s without its text', async (_name, change, line) => {
     const result = await diagnosed('initial', editMt940(change));
-    expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: incomplete (unexpectedError)', unfinishedRead]);
     expect(result.out.slice(-2)).toEqual(['failed stage: statement mt940Frame', line]);
   });
 
@@ -601,7 +619,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
         return resized.replace(/^(HNHBK:1:3\+)\d{12}/, (_match, head: string) => `${head}${String(resized.length).padStart(12, '0')}`);
       };
     const result = await diagnosed('initial', canaryEntry);
-    expect(result.out.slice(0, 2)).toEqual(['incomplete (unexpectedError)', unfinishedRead]);
+    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: incomplete (unexpectedError)', unfinishedRead]);
     expect(result.out.at(-1)).toBe('failed stage: statement mt940Entry');
   });
 
@@ -940,7 +958,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
 
     const read = await run('initial');
     expect(read.code).toBe(0);
-    expect(read.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(read.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
     expect(await bookingCount()).toBe(2);
   });
 
@@ -950,7 +968,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
     await freshDatabase();
     await importFile(text);
     const read = await run('repeat');
-    expect(read.out).toEqual(['complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
+    expect(read.out).toEqual(['ing-giro-fixture: complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
   });
 
   test('refuses a file of another account', async () => {
@@ -961,7 +979,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
     expect(result.code).toBe(1);
     expect(result.out).toEqual([
       'refused (accountKeyMismatch)',
-      'The file or the saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN. Nothing was imported.',
+      'The file or the saved account does not match FINANCE_TRACKER_ACCOUNTS, or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN. Nothing was imported.',
     ]);
     expect(await bookingCount()).toBe(0);
   });
@@ -1042,6 +1060,188 @@ describe.skipIf(!databaseAvailable)('import', () => {
   });
 });
 
+const authHint = 'Login halted. Check your login in online banking, then run reset-auth.';
+const recoveryHint = 'A previous run was interrupted. Run recover.';
+const threeAccounts = [fakeIng, fakeExtraAccounts.listed, fakeExtraAccounts.discovered];
+const listEnv = (accounts: readonly { readonly accountKey: string; readonly iban: string }[]) => ({
+  FINANCE_TRACKER_ACCOUNT_KEY: undefined,
+  FINANCE_TRACKER_IBAN: undefined,
+  FINANCE_TRACKER_ACCOUNTS: accounts.map(({ accountKey, iban }) => `${accountKey}=${iban}`).join(','),
+});
+const threeEnv = listEnv(threeAccounts);
+const noAccountsEnv = { FINANCE_TRACKER_ACCOUNT_KEY: undefined, FINANCE_TRACKER_IBAN: undefined };
+const listedLines = (giro: string, extraA: string, extraB: string) => [
+  'account 1: type=CheckingAccount currency=EUR iban=listed statements=yes balance=yes depot=no supported=yes configured=no',
+  `account 2: type=CheckingAccount currency=EUR iban=listed statements=yes balance=yes depot=no supported=yes configured=${giro}`,
+  `account 3: type=SavingsAccount currency=EUR iban=listed statements=yes balance=yes depot=no supported=yes configured=${extraA}`,
+  `account 4: type=SavingsAccount currency=EUR iban=sepa statements=yes balance=yes depot=no supported=yes configured=${extraB}`,
+  'account 5: type=SecuritiesAccount currency=EUR iban=absent statements=no balance=no depot=yes supported=no configured=no',
+];
+
+const refuseFirstContinuation = (exchange: FinTSTransport): FinTSTransport => {
+  let refused = false;
+  return async (url, wire) => {
+    const reply = await exchange(url, wire);
+    if (refused || !wire.includes('PAGE?+2')) return reply;
+    refused = true;
+    const changed = reply.replace(/HIRMS:3:2:(\d+)\+0020::Executed'HIKAZ:[\s\S]*'HNHBS:5:1/, "HIRMS:3:2:$1+9942::Refused'HNHBS:4:1");
+    if (changed === reply) throw new Error('fixture continuation not found');
+    return changed.replace(/^(HNHBK:1:3\+)\d{12}/, (_match, head: string) => `${head}${String(changed.length).padStart(12, '0')}`);
+  };
+};
+
+describe.skipIf(!databaseAvailable)('several accounts', () => {
+  test('reads every configured account with one login and prefixes each result', async () => {
+    const result = await run('several-accounts', { env: threeEnv });
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual([
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      savedLine,
+    ]);
+    expect(result.counts.factory).toBe(1);
+    expect(result.seen.filter((segment) => segment === 'HKSYN')).toHaveLength(1);
+    expect(result.seen.filter((segment) => segment === 'HKSPA')).toHaveLength(1);
+    expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 6, checkpoints: 3 });
+    const again = await run('several-accounts', { env: threeEnv });
+    expect(again.code).toBe(0);
+    expect(again.out).toEqual([
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.',
+      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.',
+      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.',
+      savedLine,
+    ]);
+    expect(again.seen).not.toContain('HKSYN');
+    expect(await bookingCount()).toBe(6);
+  });
+
+  test('prints one trace for the whole run after the result lines', async () => {
+    const result = await run('several-accounts', { env: threeEnv, args: [...readArgs, '--diagnose'] });
+    expectPrivateOutput(result.out.join('\n'), result.err.join(''));
+    expect(result.code).toBe(0);
+    expect(result.out.slice(0, 4)).toEqual([
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      savedLine,
+    ]);
+    const trace = result.out.slice(4);
+    const exchanges = trace.filter((line) => line.startsWith('#'));
+    expect(exchanges).toHaveLength(result.counts.wire);
+    expect(exchanges.map((line) => line.split(' ')[0])).toEqual(exchanges.map((_line, index) => `#${index + 1}`));
+    expect(trace.every((line) => line.startsWith('#') || line.startsWith('account type='))).toBe(true);
+  });
+
+  test('halts the login after a refusal on the first account and does not read the second', async () => {
+    const env = listEnv([fakeIng, fakeExtraAccounts.listed]);
+    const result = await run('several-accounts', { env, wrap: refuseFirstContinuation });
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual(['ing-giro-fixture: authHalted (loginRejected)', authHint, 'ing-extra-a-fixture: not read']);
+    expect(await withSql((sql) => sql`select auth_halted from bank_logins`)).toEqual([{ auth_halted: true }]);
+    expect(await checkpoints()).toBe(0);
+    const halted = await run('several-accounts', { env });
+    expect(halted.code).toBe(1);
+    expect(halted.out).toEqual(['authHalted', authHint]);
+    expect(halted.counts.wire).toBe(0);
+  });
+
+  test('an interrupted run on any account blocks the login until recover halts it', async () => {
+    const interrupted = await withStore(
+      (store) =>
+        store.withAccount(fakeExtraAccounts.discovered.accountKey, fakeWindow, async () => {
+          throw new Error('synthetic interruption');
+        }),
+      threeAccounts,
+    );
+    expect(interrupted).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+    const read = await run('several-accounts', { env: threeEnv });
+    expect(read.code).toBe(1);
+    expect(read.out).toEqual(['recoveryRequired (interruptedRun)', recoveryHint]);
+    expect(read.counts.wire).toBe(0);
+    const listed = await run('several-accounts', { env: threeEnv, args: ['accounts'] });
+    expect(listed.code).toBe(1);
+    expect(listed.out).toEqual(['recoveryRequired (interruptedRun)', recoveryHint]);
+    expect(listed.counts.wire).toBe(0);
+    const recovered = await run('several-accounts', { env: threeEnv, args: ['recover'] });
+    expect(recovered.out).toEqual(['Recovered. Authentication is halted; run reset-auth before the next read.']);
+    const halted = await run('several-accounts', { env: threeEnv });
+    expect(halted.out).toEqual(['authHalted', authHint]);
+    expect(halted.counts.wire).toBe(0);
+  });
+
+  test('imports a file for a configured second account and refuses one for an unconfigured account', async () => {
+    const env = listEnv([fakeIng, fakeExtraAccounts.listed]);
+    const second = await writeImportFile(validImportFile('EUR', fakeExtraAccounts.listed.accountKey), 'second.json');
+    const imported = await run('initial', { env, args: ['import', `--file=${second}`] });
+    expect(imported.code).toBe(0);
+    expect(imported.out).toEqual(['imported: 1 new, 0 already saved.', 'Start the next read on or before 2026-01-06.']);
+    const other = await writeImportFile(validImportFile('EUR', fakeExtraAccounts.discovered.accountKey), 'other.json');
+    const refusedImport = await run('initial', { env, args: ['import', `--file=${other}`] });
+    expect(refusedImport.code).toBe(1);
+    expect(refusedImport.out).toEqual([
+      'refused (accountKeyMismatch)',
+      'The file or the saved account does not match FINANCE_TRACKER_ACCOUNTS, or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN. Nothing was imported.',
+    ]);
+    expect(await bookingCount()).toBe(1);
+  });
+});
+
+describe.skipIf(!databaseAvailable)('accounts', () => {
+  test('lists every account of the login with labels only and saves the session', async () => {
+    const result = await run('several-accounts', { env: threeEnv, args: ['accounts'] });
+    expectPrivateOutput(result.out.join('\n'), result.err.join(''));
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual([
+      ...listedLines('ing-giro-fixture', 'ing-extra-a-fixture', 'ing-extra-b-fixture'),
+      'Saved the FinTS session.',
+    ]);
+    expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n']);
+    expect(result.seen.filter((segment) => segment === 'HKSPA')).toHaveLength(1);
+    expect(await bookingCount()).toBe(0);
+    const [login]: { session: boolean; halted: boolean; journal: boolean }[] = await withSql(
+      (sql) =>
+        sql`select session_ciphertext is not null as session, auth_halted as halted, run_started_at is not null as journal from bank_logins`,
+    );
+    expect(login).toEqual({ session: true, halted: false, journal: false });
+    const read = await run('several-accounts', { env: threeEnv });
+    expect(read.code).toBe(0);
+    expect(read.seen).not.toContain('HKSYN');
+  });
+
+  test('works without configured accounts and marks every entry as not configured', async () => {
+    const result = await run('several-accounts', { env: noAccountsEnv, args: ['accounts'] });
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual([...listedLines('no', 'no', 'no'), 'Saved the FinTS session.']);
+    expect(result.out.filter((line) => line.startsWith('account ')).every((line) => line.endsWith(' configured=no'))).toBe(true);
+  });
+
+  test('halts the login after a refused login, and a later read prints the auth hint', async () => {
+    const refusedLogin = await run('init-rejected', { args: ['accounts'] });
+    expect(refusedLogin.code).toBe(1);
+    expect(refusedLogin.out).toEqual(['authHalted (initializationRefused)', authHint]);
+    const [login]: { halted: boolean; journal: boolean }[] = await withSql(
+      (sql) => sql`select auth_halted as halted, run_started_at is not null as journal from bank_logins`,
+    );
+    expect(login).toEqual({ halted: true, journal: false });
+    const read = await run('initial');
+    expect(read.code).toBe(1);
+    expect(read.out).toEqual(['authHalted', authHint]);
+    expect(read.counts.wire).toBe(0);
+    const listed = await run('initial', { args: ['accounts'] });
+    expect(listed.out).toEqual(['authHalted', authHint]);
+    expect(listed.counts.wire).toBe(0);
+  });
+
+  test('reports another run holding the login', async () => {
+    const held = await withStore((store) => store.withAccount(fakeIng.accountKey, null, () => run('initial', { args: ['accounts'] })));
+    if ('kind' in held) throw new Error('lock not acquired');
+    expect(held.code).toBe(1);
+    expect(held.out).toEqual(['busy', 'Another live check is using this account.']);
+    expect(held.counts.wire).toBe(0);
+  });
+});
+
 describe('refusals', () => {
   async function refused(scenarioOverrides: Overrides, message: string) {
     const terminal = scenarioOverrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
@@ -1110,6 +1310,34 @@ describe('refusals', () => {
     await refused({ terminal: new FakeTerminal([], false) }, notInteractive);
   });
 
+  test('accounts without a TTY', async () => {
+    await refused(
+      { args: ['accounts'], terminal: new FakeTerminal([], false) },
+      'live-check accounts needs an interactive terminal. It never reads a login from pipes, files or CI.',
+    );
+  });
+
+  test.each([
+    [
+      'an invalid account list',
+      {
+        ...noAccountsEnv,
+        FINANCE_TRACKER_ACCOUNTS: `${fakeIng.accountKey}=${fakeIng.iban},${fakeIng.accountKey}=${fakeExtraAccounts.listed.iban}`,
+      },
+      setupMessages.accountsInvalid,
+    ],
+    ['both account forms', { FINANCE_TRACKER_ACCOUNTS: `${fakeIng.accountKey}=${fakeIng.iban}` }, setupMessages.accountsConflict],
+  ] as const)('%s', async (_name, env, message) => {
+    const importArgs = ['import', `--file=${await writeImportFile('{}')}`];
+    for (const args of [readArgs, ['accounts'], ['reset-auth'], ['recover'], importArgs]) {
+      await refused({ args, env }, message);
+    }
+  });
+
+  test('accounts still needs the product ID', async () => {
+    await refused({ args: ['accounts'], env: { ...noAccountsEnv, FINANCE_TRACKER_PRODUCT_ID: undefined } }, setupMessages.productIdMissing);
+  });
+
   test('stdout is not a TTY', async () => {
     await refused({ stdoutIsTty: false }, notInteractive);
   });
@@ -1145,6 +1373,16 @@ describe('refusals', () => {
     expect(result.out).toEqual([]);
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
     expect(terminal.rawModes).toEqual([true, false, true, false]);
+    expect(terminal.listenerCount).toBe(0);
+  });
+
+  test('Ctrl-C at the PIN on accounts', async () => {
+    const terminal = new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin.slice(0, 4)}\x03`]);
+    const result = await run('initial', { terminal, args: ['accounts'] });
+    expect(result.code).toBe(2);
+    expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n', `${cancelled}\n`]);
+    expect(result.out).toEqual([]);
+    expect(result.counts).toEqual({ factory: 0, wire: 0 });
     expect(terminal.listenerCount).toBe(0);
   });
 
