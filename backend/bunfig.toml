@@ -1,2 +1,5 @@
 [run]
 silent = true
+
+[test]
+preload = ["./tests/fixtures/test-database-preload.ts"]

@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["src/**", "scripts/**", "tests/**"]
+    "includes": ["src/**", "scripts/**", "tests/**", "drizzle.config.ts"]
   },
   "formatter": {
     "indentStyle": "space",
@@ -21,7 +21,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/banking/fints/ing-transport.ts", "src/banking/state-store.ts"],
+      "includes": ["src/banking/fints/ing-transport.ts", "src/banking/state-values.ts"],
       "linter": {
         "rules": {
           "suspicious": {

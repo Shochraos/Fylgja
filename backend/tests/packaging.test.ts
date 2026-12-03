@@ -1,0 +1,277 @@
+import { describe, expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { failureReasons } from '../src/banking/fints/types';
+import type { ImportRefusal } from '../src/live-check/bookings-import';
+import { readLiveConfig } from '../src/live-check/settings';
+import { parseSessionKey } from '../src/storage/session-cipher';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const read = (name: string) => readFileSync(`${root}${name}`, 'utf8');
+const pinnedPostgres = 'postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71';
+const pinnedBun = 'oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a';
+
+interface Service {
+  image?: string;
+  build?: unknown;
+  env_file?: unknown;
+  environment?: Record<string, string>;
+  depends_on?: Record<string, { condition?: string; required?: boolean }>;
+  profiles?: string[];
+  ports?: unknown;
+  expose?: unknown;
+  volumes?: string[];
+  healthcheck?: { test?: string[] };
+  stdin_open?: boolean;
+  tty?: boolean;
+  init?: boolean;
+  read_only?: boolean;
+  cap_drop?: string[];
+  security_opt?: string[];
+  tmpfs?: string[];
+}
+
+function readCompose(): { services: Record<string, Service>; volumes?: Record<string, unknown> } {
+  return Bun.YAML.parse(read('docker-compose.yml')) as { services: Record<string, Service>; volumes?: Record<string, unknown> };
+}
+
+function readEnvExample(): Map<string, string> {
+  const entries = new Map<string, string>();
+  for (const line of read('.env.example').split('\n')) {
+    if (line.trim() === '') continue;
+    const match = /^([A-Z_]+)=(.*)$/.exec(line);
+    expect(match).not.toBeNull();
+    entries.set(match?.[1] ?? '', match?.[2] ?? '');
+  }
+  return entries;
+}
+
+function dockerInstructions(): { keyword: string; args: string }[] {
+  return read('Dockerfile')
+    .replace(/\\\n/g, ' ')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'))
+    .map((line) => {
+      const [keyword = '', ...rest] = line.split(/\s+/);
+      return { keyword: keyword.toUpperCase(), args: rest.join(' ') };
+    });
+}
+
+function gitIgnores(path: string): boolean {
+  return Bun.spawnSync(['git', 'check-ignore', '--quiet', '--no-index', path], { cwd: root }).exitCode === 0;
+}
+
+describe('docker-compose.yml', () => {
+  test('runs the app from the local build with the .env file and a terminal', () => {
+    const app = readCompose().services.app;
+    expect(app?.build).toBe('.');
+    expect(app?.env_file).toBe('.env');
+    expect(app?.depends_on).toEqual({ postgres: { condition: 'service_healthy', required: false } });
+    expect(app?.stdin_open).toBe(true);
+    expect(app?.tty).toBe(true);
+  });
+
+  test('hardens the app container and forwards signals through an init process', () => {
+    const app = readCompose().services.app;
+    expect(app?.init).toBe(true);
+    expect(app?.read_only).toBe(true);
+    expect(app?.cap_drop).toEqual(['ALL']);
+    expect(app?.security_opt).toEqual(['no-new-privileges:true']);
+    expect(app?.tmpfs).toEqual(['/tmp']);
+  });
+
+  test('bundles postgres only in the bundled-db profile, pinned like CI', () => {
+    const postgres = readCompose().services.postgres;
+    expect(postgres?.image).toBe(pinnedPostgres);
+    expect(postgres?.profiles).toEqual(['bundled-db']);
+    expect(postgres?.environment?.POSTGRES_USER).toBe('finance');
+    expect(postgres?.environment?.POSTGRES_DB).toBe('finance');
+    expect(postgres?.environment?.POSTGRES_PASSWORD).toMatch(/^\$\{POSTGRES_PASSWORD[:?}]/);
+    expect(postgres?.healthcheck?.test).toContain('pg_isready');
+  });
+
+  test('keeps the database in a named volume', () => {
+    const compose = readCompose();
+    const [mount = ''] = compose.services.postgres?.volumes ?? [];
+    const [name = '', target] = mount.split(':');
+    expect(target).toBe('/var/lib/postgresql');
+    expect(Object.keys(compose.volumes ?? {})).toContain(name);
+  });
+
+  test('publishes no ports', () => {
+    for (const service of Object.values(readCompose().services)) {
+      expect(service.ports).toBeUndefined();
+      expect(service.expose).toBeUndefined();
+    }
+  });
+});
+
+describe('Dockerfile', () => {
+  const instructions = dockerInstructions();
+  const of = (keyword: string) => instructions.filter((item) => item.keyword === keyword).map((item) => item.args);
+
+  test('builds on the pinned Bun image', () => {
+    expect(of('FROM')).toEqual([pinnedBun]);
+  });
+
+  test('installs locked production dependencies after copying the patch', () => {
+    const install = instructions.findIndex((item) => item.keyword === 'RUN' && item.args.includes('bun install'));
+    const patches = instructions.findIndex((item) => item.keyword === 'COPY' && item.args.startsWith('backend/patches '));
+    expect(instructions[install]?.args).toContain('--frozen-lockfile');
+    expect(instructions[install]?.args).toContain('--production');
+    expect(patches).toBeGreaterThan(-1);
+    expect(patches).toBeLessThan(install);
+  });
+
+  test('copies the sources, scripts, migrations and patches', () => {
+    const sources = of('COPY').flatMap((args) => args.split(' ').slice(0, -1));
+    for (const path of [
+      'backend/package.json',
+      'backend/bun.lock',
+      'backend/patches',
+      'backend/src',
+      'backend/scripts',
+      'backend/drizzle',
+    ]) {
+      expect(sources).toContain(path);
+    }
+  });
+
+  test('runs the live check as a non-root user', () => {
+    const user = instructions.map((item) => item.keyword).lastIndexOf('USER');
+    const entry = instructions.findIndex((item) => item.keyword === 'ENTRYPOINT');
+    expect(instructions[user]?.args).not.toMatch(/^(root|0)(:|$)/);
+    expect(user).toBeGreaterThan(-1);
+    expect(user).toBeLessThan(entry);
+    expect(JSON.parse(instructions[entry]?.args ?? 'null')).toEqual(['bun', 'run', '--no-env-file', 'scripts/live-check.ts']);
+  });
+
+  test('makes the copied app files readable for any user while root keeps them', () => {
+    const lastCopy = instructions.map((item) => item.keyword).lastIndexOf('COPY');
+    const user = instructions.findIndex((item) => item.keyword === 'USER');
+    const chmod = instructions.findIndex((item) => item.keyword === 'RUN' && item.args === 'chmod -R a+rX /app');
+    expect(chmod).toBeGreaterThan(lastCopy);
+    expect(chmod).toBeLessThan(user);
+    expect(of('COPY').some((args) => args.includes('--chown'))).toBe(false);
+  });
+});
+
+describe('.dockerignore', () => {
+  const lines = read('.dockerignore')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+
+  test('excludes everything by default and adds back only what the image needs', () => {
+    expect(lines[0]).toBe('*');
+    expect(lines.filter((line) => line.startsWith('!')).sort()).toEqual([
+      '!backend/bun.lock',
+      '!backend/drizzle/',
+      '!backend/package.json',
+      '!backend/patches/',
+      '!backend/scripts/',
+      '!backend/src/',
+    ]);
+  });
+
+  test('still excludes secrets, agent notes and local state', () => {
+    for (const entry of ['.git', '.hermes', '.superpowers', '.env', 'node_modules', 'result', '**/.env', '**/.env.*', '**/node_modules']) {
+      expect(lines).toContain(entry);
+    }
+    expect(lines.lastIndexOf('**/.env')).toBeGreaterThan(lines.map((line) => line.startsWith('!')).lastIndexOf(true));
+  });
+});
+
+describe('.env files', () => {
+  test('.env is git-ignored and .env.example is not', () => {
+    expect(gitIgnores('.env')).toBe(true);
+    expect(gitIgnores('.env.example')).toBe(false);
+    expect(existsSync(`${root}.env.example`)).toBe(true);
+  });
+
+  test('.env.example names every setting with placeholders', () => {
+    const entries = readEnvExample();
+    expect([...entries.keys()].sort()).toEqual([
+      'COMPOSE_PROFILES',
+      'DATABASE_URL',
+      'FINANCE_TRACKER_ACCOUNT_KEY',
+      'FINANCE_TRACKER_IBAN',
+      'FINANCE_TRACKER_PRODUCT_ID',
+      'FINANCE_TRACKER_SESSION_KEY',
+      'POSTGRES_PASSWORD',
+    ]);
+    expect(entries.get('DATABASE_URL')).toBe('postgres://finance:CHANGE_ME@postgres:5432/finance');
+    expect(entries.get('POSTGRES_PASSWORD')).toBe('CHANGE_ME');
+    expect(entries.get('COMPOSE_PROFILES')).toBe('bundled-db');
+  });
+
+  test('.env.example contains no real-looking secret or account', async () => {
+    const entries = readEnvExample();
+    expect(await parseSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
+    expect(readLiveConfig(Object.fromEntries(entries))).toBe('ibanInvalid');
+    for (const value of entries.values()) expect(value).not.toMatch(/[A-Za-z0-9+/]{32,}={0,2}/);
+  });
+});
+
+describe('README.md', () => {
+  const readme = read('README.md');
+
+  test('the reason table lists exactly the failure reasons and the import refusals', () => {
+    const start = readme.indexOf('| Area | Reasons |');
+    const end = readme.indexOf('\n\n', start);
+    expect(start).toBeGreaterThan(-1);
+    const listed = [...readme.slice(start, end).matchAll(/`([A-Za-z]+)`/g)].map((match) => match[1]);
+    const importOnly: readonly ImportRefusal[] = ['importInvalid', 'importConflict', 'importRejected', 'accountKeyMismatch'];
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(listed.sort()).toEqual([...new Set([...failureReasons, ...importOnly])].sort());
+  });
+
+  test('explains the external database settings and password changes', () => {
+    expect(readme).toContain('remove the `COMPOSE_PROFILES` line');
+    expect(readme).toContain('keep `POSTGRES_PASSWORD` set to any non-empty value');
+    expect(readme).toContain('needs the `CREATE` privilege on the database itself');
+  });
+
+  test('changes the database password at an interactive prompt, never on the command line', () => {
+    const lines = readme.split('\n');
+    expect(readme).not.toContain('ALTER ROLE');
+    expect(lines).toContain('docker compose --profile bundled-db exec postgres psql -U finance -d finance');
+    expect(readme).toContain('`\\password finance`');
+  });
+
+  test('says what the import carries over and when the next read must start', () => {
+    expect(readme).not.toContain('checkpoint carries over');
+    expect(readme).toContain('Start the next read on or before YYYY-MM-DD.');
+    expect(readme).toContain('ING registers it as a new device');
+  });
+
+  test('describes a lost connection or failed COMMIT as stateWriteFailed followed by recoveryRequired', () => {
+    expect(readme).not.toContain('If that transaction fails, it returns `deliveryFailed`');
+    expect(readme).toContain('`failed (stateWriteFailed)`, and the next command returns `recoveryRequired`');
+  });
+
+  test('says reset-auth clears the session and any login halt, nothing else', () => {
+    expect(readme).toContain('`reset-auth` clears the stored session and any login halt, and nothing else.');
+    expect(readme).toContain('If the previous key cannot be restored');
+  });
+
+  test('describes no manual SQL for a lost session key', () => {
+    expect(readme).not.toContain('UPDATE sync_state');
+  });
+
+  test('imports an existing file through a read-only mount as the calling user', () => {
+    const command = readme.split('\n').find((line) => line.includes(' import --file='));
+    expect(command).toStartWith('test -f "$FILE" && docker compose run ');
+    expect(command).toContain(' --user "$(id -u):$(id -g)" ');
+    expect(command).toContain(' -v "$FILE:/import/bookings.json:ro" ');
+    expect(command).toEndWith(' app import --file=/import/bookings.json');
+  });
+
+  test('writes backups under a private umask in a subshell to a new file', () => {
+    const dump = readme.split('\n').find((line) => line.includes('pg_dump') && line.includes('> '));
+    expect(dump).toStartWith('(umask 077; docker compose ');
+    expect(dump).toEndWith(' > finance-backup.dump)');
+    expect(readme).toContain('Delete or move an older `finance-backup.dump` first');
+  });
+});

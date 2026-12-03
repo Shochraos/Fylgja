@@ -9,14 +9,17 @@
     "format": "biome format --write .",
     "test": "bun test",
     "verify:fints": "bun run --no-env-file scripts/verify-fints.ts",
-    "live-check": "bun run --no-env-file scripts/live-check.ts"
+    "live-check": "bun run --no-env-file scripts/live-check.ts",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "drizzle-orm": "0.45.4",
     "lib-fints": "1.5.3"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.5",
     "@types/bun": "1.4.4",
+    "drizzle-kit": "0.31.11",
     "typescript": "5.9.3"
   },
   "patchedDependencies": {

@@ -1,0 +1,90 @@
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SQL } from 'bun';
+import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { migrateDatabase } from '../../src/storage/migrate';
+
+export interface EphemeralPostgres {
+  readonly url: string;
+  stop(): void;
+}
+
+const initdb = Bun.which('initdb');
+const pgCtl = Bun.which('pg_ctl');
+
+export const ephemeralPostgresAvailable = initdb !== null && pgCtl !== null;
+
+function runTool(command: string, args: string[]): void {
+  const result = Bun.spawnSync([command, ...args], { stdout: 'ignore', stderr: 'pipe' });
+  if (!result.success) throw new Error(`${command} failed: ${result.stderr.toString().trim()}`);
+}
+
+export function startEphemeralPostgres(): EphemeralPostgres {
+  if (initdb === null || pgCtl === null) throw new Error('initdb and pg_ctl are not on PATH');
+  const root = mkdtempSync(join(tmpdir(), 'ft-pg-'));
+  const data = join(root, 'data');
+  let running = true;
+  const stop = () => {
+    if (!running) return;
+    running = false;
+    Bun.spawnSync([pgCtl, '-D', data, '-m', 'immediate', 'stop'], { stdout: 'ignore', stderr: 'ignore' });
+    rmSync(root, { recursive: true, force: true });
+  };
+  try {
+    runTool(initdb, ['-D', data, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--locale=C', '--no-sync', '--no-instructions']);
+    appendFileSync(join(data, 'postgresql.conf'), `listen_addresses = ''\nunix_socket_directories = '${root}'\nfsync = off\n`);
+    runTool(pgCtl, ['-D', data, '-l', join(root, 'server.log'), '-w', 'start']);
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return { url: `postgres://postgres@localhost/postgres?host=${encodeURIComponent(root)}`, stop };
+}
+
+function databaseUrl(base: string, name: string): string {
+  const url = new URL(base);
+  url.pathname = `/${name}`;
+  return url.toString();
+}
+
+export interface ScratchDatabase {
+  readonly url: string;
+  drop(): Promise<void>;
+}
+
+export async function createScratchDatabase(serverUrl: string): Promise<ScratchDatabase> {
+  const name = `ft_test_${randomBytes(8).toString('hex')}`;
+  const admin = new SQL(serverUrl);
+  const drop = async () => {
+    try {
+      await admin.unsafe(`drop database if exists ${name} with (force)`);
+    } finally {
+      await admin.close();
+    }
+  };
+  try {
+    await admin.unsafe(`create database ${name}`);
+    const url = databaseUrl(serverUrl, name);
+    const db = openDatabase(url);
+    try {
+      await migrateDatabase(db);
+    } finally {
+      await closeDatabase(db);
+    }
+    return { url, drop };
+  } catch (error) {
+    await drop();
+    throw error;
+  }
+}
+
+export async function withScratchDatabase<R>(serverUrl: string, run: (url: string) => Promise<R>): Promise<R> {
+  const database = await createScratchDatabase(serverUrl);
+  try {
+    return await run(database.url);
+  } finally {
+    await database.drop();
+  }
+}

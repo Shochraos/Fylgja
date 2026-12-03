@@ -1,0 +1,16 @@
+*
+!backend/package.json
+!backend/bun.lock
+!backend/patches/
+!backend/src/
+!backend/scripts/
+!backend/drizzle/
+.git
+.hermes
+.superpowers
+.env
+node_modules
+result
+**/.env
+**/.env.*
+**/node_modules

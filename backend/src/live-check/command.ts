@@ -1,18 +1,19 @@
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
+import type { AccountStore } from '../banking/account-store';
 import { createIngReader, type DiagnosticEvent, type HeaderSummary, type SegmentSummary } from '../banking/fints/ing-reader';
-import { LocalStateStore } from '../banking/state-store';
 import { type SyncResult, syncAccount } from '../banking/sync';
-import { createBookingsFile } from './bookings-file';
+import { withAccountStore } from './account-database';
+import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
+import { readImportFile } from './import-file';
 import { type HiddenTerminal, readHidden } from './prompt';
-import { checkWindow, isInsideDirectory, type LiveCommand, type LiveConfig, loadConfig, parseCommand, setupMessages } from './settings';
+import { checkWindow, type LiveCommand, type LiveConfig, parseCommand, readLiveConfig, setupMessages } from './settings';
+import { readStoreSettings } from './store-settings';
 
 export interface LiveCheckIo {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly home: string;
   readonly cwd: string;
-  readonly repoRoot: string;
   readonly terminal: HiddenTerminal;
   readonly stdoutIsTty: boolean;
   readonly out: (line: string) => void;
@@ -22,25 +23,34 @@ export interface LiveCheckIo {
 }
 
 type Reported = { readonly kind: string; readonly reason?: string };
+type Job = (store: AccountStore) => Promise<number>;
 
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
-const bookingsName = 'bookings.json';
 const noExchange = 'No messages were exchanged with ING.';
 const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable FinTS reply)' } as const;
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
-  authHalted: 'Login halted. Check your login in online banking, then run bun run live-check reset-auth with the same --dir.',
-  deliveryFailed:
-    'Saving bookings failed. The checkpoint did not move. If bookings.json was moved or replaced, restore it or start with a new data directory.',
-  busy: 'Another live check is using this data directory.',
-  recoveryRequired: 'A previous run was interrupted. Run bun run live-check recover with the same --dir as this read.',
+  authHalted: 'Login halted. Check your login in online banking, then run reset-auth.',
+  deliveryFailed: 'Saving bookings failed. Nothing was saved and the checkpoint did not move.',
+  busy: 'Another live check is using this account.',
+  recoveryRequired: 'A previous run was interrupted. Run recover.',
 };
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
+const notImported = 'The import did not finish. Note the reason above.';
+const sessionKeyHint =
+  'The saved state could not be read. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
+const importRefusals: Readonly<Record<ImportRefusal, string>> = {
+  importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
+  importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
+  importRejected: 'The database refused the import. Nothing was imported.',
+  accountKeyMismatch:
+    'The file or the saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN. Nothing was imported.',
+};
 
 function refuse(io: LiveCheckIo, message: string): number {
   io.err(`${message}\n`);
@@ -51,6 +61,7 @@ function report(io: LiveCheckIo, result: Reported, unfinishedHint: string): numb
   io.out(result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`);
   const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
   if (hint !== undefined) io.out(hint);
+  if (result.reason === 'stateUnreadable' && (unfinishedHint === unfinishedRead || unfinishedHint === notImported)) io.out(sessionKeyHint);
   return 1;
 }
 
@@ -62,8 +73,16 @@ async function ask(io: LiveCheckIo, label: string): Promise<string | undefined> 
   }
 }
 
-async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind: 'read' }>, config: LiveConfig): Promise<number> {
-  if (!(io.terminal.isTTY && io.stdoutIsTty && io.env.CI === undefined)) return refuse(io, notInteractive);
+function isInteractive(io: LiveCheckIo): boolean {
+  return io.terminal.isTTY && io.stdoutIsTty && io.env.CI === undefined;
+}
+
+async function readPeriod(
+  io: LiveCheckIo,
+  command: Extract<LiveCommand, { kind: 'read' }>,
+  config: LiveConfig,
+  store: AccountStore,
+): Promise<number> {
   const userId = await ask(io, 'ING username: ');
   const pin = userId === undefined ? undefined : await ask(io, 'ING PIN: ');
   if (userId === undefined || pin === undefined) return refuse(io, cancelled);
@@ -73,12 +92,7 @@ async function readPeriod(io: LiveCheckIo, command: Extract<LiveCommand, { kind:
         events.push(event);
       })
     : createIngReader({ ...config, userId, pin }, io.exchange(), io.clock);
-  const result: SyncResult = await syncAccount(
-    new LocalStateStore(join(command.dir, 'state')),
-    { accountKey: config.accountKey, from: command.from, to: command.to },
-    reader,
-    createBookingsFile(join(command.dir, bookingsName), config.accountKey),
-  );
+  const result: SyncResult = await syncAccount(store, { accountKey: config.accountKey, from: command.from, to: command.to }, reader);
   const code = result.kind === 'complete' ? reportComplete(io, command, result) : report(io, result, unfinishedRead);
   const unexpected = 'reason' in result && result.reason === 'unexpectedError';
   const traced = unexpected ? events : events.filter((event) => event.kind !== 'stage' && event.kind !== 'mt940Frame');
@@ -92,7 +106,7 @@ function reportComplete(
   result: Extract<SyncResult, { kind: 'complete' }>,
 ) {
   io.out(`complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
-  io.out(`Saved to ${bookingsName} in the data directory.`);
+  io.out('Saved to the database.');
   return 0;
 }
 
@@ -110,8 +124,28 @@ export function describeTrace(events: readonly DiagnosticEvent[]): readonly stri
   return lines;
 }
 
-async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: 'read' }>, config: LiveConfig): Promise<number> {
-  const store = new LocalStateStore(join(command.dir, 'state'));
+function refuseImport(io: LiveCheckIo, reason: ImportRefusal): number {
+  io.out(`refused (${reason})`);
+  io.out(importRefusals[reason]);
+  return 1;
+}
+
+async function importFile(io: LiveCheckIo, file: BookingsFile, store: AccountStore): Promise<number> {
+  const result = await importBookingsFile(store, file);
+  if (result.kind === 'imported') {
+    io.out(`imported: ${result.added} new, ${result.kept} already saved.`);
+    io.out(`Start the next read on or before ${result.through}.`);
+    return 0;
+  }
+  return result.kind === 'refused' ? refuseImport(io, result.reason) : report(io, result, notImported);
+}
+
+async function maintain(
+  io: LiveCheckIo,
+  command: Extract<LiveCommand, { kind: 'reset-auth' | 'recover' }>,
+  config: LiveConfig,
+  store: AccountStore,
+): Promise<number> {
   if (command.kind === 'reset-auth') {
     const result = await store.resetAuth(config.accountKey);
     if (result.kind !== 'reset') return report(io, result, notReset);
@@ -119,7 +153,7 @@ async function maintain(io: LiveCheckIo, command: Exclude<LiveCommand, { kind: '
     return 0;
   }
   const result = await store.recoverInterruptedRun(config.accountKey, { acknowledgeUnknownOutcome: true });
-  if (result.kind === 'recovered') io.out('Recovered. Authentication is halted; run reset-auth with the same --dir before the next read.');
+  if (result.kind === 'recovered') io.out('Recovered. Authentication is halted; run reset-auth before the next read.');
   else if (result.kind === 'notNeeded') io.out('Nothing to recover.');
   else return report(io, result, notRecovered);
   return 0;
@@ -158,13 +192,26 @@ export function describeDiagnostic(event: DiagnosticEvent): string {
   return `#${index} sent ${describeSegments(sent)} | reply ${unusable ?? describeSegments(reply)} | header ${unusable ? 'unavailable' : flags}`;
 }
 
+async function prepareJob(io: LiveCheckIo, command: LiveCommand, config: LiveConfig): Promise<Job | number> {
+  if (command.kind === 'read') return (store) => readPeriod(io, command, config, store);
+  if (command.kind !== 'import') return (store) => maintain(io, command, config, store);
+  const text = await readImportFile(resolve(io.cwd, command.file));
+  if (text === undefined) return refuse(io, setupMessages.importFileUnreadable);
+  const file = parseBookingsFile(text);
+  return file === undefined ? refuseImport(io, 'importInvalid') : (store) => importFile(io, file, store);
+}
+
 export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
-  if (io.args.includes('--dir=')) return refuse(io, setupMessages.directoryEmpty);
-  const command = parseCommand(io.args, io.env, io.home, io.cwd);
+  const command = parseCommand(io.args);
   if (command === undefined) return refuse(io, setupMessages.usage);
-  if (isInsideDirectory(command.dir, io.repoRoot)) return refuse(io, setupMessages.directoryInsideRepository);
   if (command.kind === 'read' && !checkWindow(command.from, command.to, io.clock())) return refuse(io, setupMessages.windowInvalid);
-  const config = await loadConfig(command.dir);
+  const config = readLiveConfig(io.env);
   if (typeof config === 'string') return refuse(io, setupMessages[config]);
-  return command.kind === 'read' ? readPeriod(io, command, config) : maintain(io, command, config);
+  const settings = await readStoreSettings(io.env);
+  if (typeof settings === 'string') return refuse(io, setupMessages[settings]);
+  if (command.kind === 'read' && !isInteractive(io)) return refuse(io, notInteractive);
+  const job = await prepareJob(io, command, config);
+  if (typeof job === 'number') return job;
+  const code = await withAccountStore(settings, config, job);
+  return code === 'databaseUnavailable' ? refuse(io, setupMessages.databaseUnavailable) : code;
 }

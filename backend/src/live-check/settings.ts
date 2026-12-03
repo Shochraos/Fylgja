@@ -1,15 +1,13 @@
-import { realpathSync } from 'node:fs';
-import { lstat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { accountDay, daysBefore, isIngDate, isRecord } from '../banking/fints/checks';
+import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
 import { isValidIngSettings } from '../banking/fints/ing-reader';
-import { isAccountKey, isTrustedAncestor } from '../banking/state-store';
-import { readPrivateText } from './private-file';
+import { isAccountKey } from '../banking/state-values';
+import type { StoreSettingsProblem } from './store-settings';
 
 export type LiveCommand =
-  | { readonly kind: 'read'; readonly dir: string; readonly from: string; readonly to: string; readonly diagnose: boolean }
-  | { readonly kind: 'reset-auth'; readonly dir: string }
-  | { readonly kind: 'recover'; readonly dir: string };
+  | { readonly kind: 'read'; readonly from: string; readonly to: string; readonly diagnose: boolean }
+  | { readonly kind: 'reset-auth' }
+  | { readonly kind: 'recover' }
+  | { readonly kind: 'import'; readonly file: string };
 
 export interface LiveConfig {
   readonly accountKey: string;
@@ -17,37 +15,43 @@ export interface LiveConfig {
   readonly productId: string;
 }
 
+export type ConfigProblem =
+  | 'accountKeyMissing'
+  | 'accountKeyInvalid'
+  | 'ibanMissing'
+  | 'ibanInvalid'
+  | 'productIdMissing'
+  | 'productIdInvalid';
+
 export type SetupProblem =
   | 'usage'
-  | 'directoryEmpty'
-  | 'directoryInsideRepository'
   | 'windowInvalid'
-  | 'configMissing'
-  | 'configUnsafe'
-  | 'configInvalid';
+  | ConfigProblem
+  | StoreSettingsProblem
+  | 'importFileUnreadable'
+  | 'databaseUnavailable';
 
-const configName = 'config.json';
-const configLimit = 4096;
-const configMode = 0o600;
 const windowDays = 90;
 const diagnoseFlag = '--diagnose';
+const maxAccountKeyLength = 256;
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
-  usage:
-    'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--dir=PATH] [--diagnose] | reset-auth [--dir=PATH] | recover [--dir=PATH]',
-  directoryEmpty: '--dir is empty. Set DIR first, or leave out --dir to use the default data directory.',
-  directoryInsideRepository: 'Choose a data directory outside the repository checkout.',
+  usage: 'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
-  configMissing: 'Create config.json in the data directory first. See the README.',
-  configUnsafe: 'The data directory and config.json must belong to you and be private (chmod 700 and 600).',
-  configInvalid: 'config.json must contain only accountKey, iban and productId, all valid.',
+  accountKeyMissing: 'Set FINANCE_TRACKER_ACCOUNT_KEY to the name under which this account is stored first.',
+  accountKeyInvalid: 'FINANCE_TRACKER_ACCOUNT_KEY must be 1 to 256 characters, not only spaces, and without control characters.',
+  ibanMissing: 'Set FINANCE_TRACKER_IBAN to the IBAN of the ING account first.',
+  ibanInvalid: 'FINANCE_TRACKER_IBAN must be a valid ING IBAN: DE, two check digits, 50010517 and ten digits.',
+  productIdMissing: 'Set FINANCE_TRACKER_PRODUCT_ID to your registered FinTS product ID first.',
+  productIdInvalid: 'FINANCE_TRACKER_PRODUCT_ID must be 1 to 25 letters, digits, - or _.',
+  databaseUrlMissing: 'Set DATABASE_URL to the PostgreSQL connection URL first.',
+  databaseUrlInvalid: 'DATABASE_URL must be a postgres:// or postgresql:// URL.',
+  sessionKeyMissing: 'Set FINANCE_TRACKER_SESSION_KEY first. Generate one with openssl rand -base64 32.',
+  sessionKeyInvalid: 'FINANCE_TRACKER_SESSION_KEY must be 32 bytes in base64. Generate one with openssl rand -base64 32.',
+  importFileUnreadable:
+    'Could not read the file given by --file. It must be a regular UTF-8 file of at most 16 MiB that the user running this command can read; in Docker, that is the container user.',
+  databaseUnavailable: 'Could not open or migrate the database at DATABASE_URL. Check that it is running and reachable.',
 };
-
-export function defaultDataDirectory(env: Readonly<Record<string, string | undefined>>, home: string): string {
-  const state = env.XDG_STATE_HOME;
-  const base = state !== undefined && isAbsolute(state) ? state : join(home, '.local', 'state');
-  return join(base, 'finance-tracker', 'ing-live');
-}
 
 function parseOptions(args: readonly string[], allowed: readonly string[]): Map<string, string> | undefined {
   const options = new Map<string, string>();
@@ -61,55 +65,27 @@ function parseOptions(args: readonly string[], allowed: readonly string[]): Map<
   return options;
 }
 
-export function parseCommand(
-  args: readonly string[],
-  env: Readonly<Record<string, string | undefined>>,
-  home: string,
-  cwd: string,
-): LiveCommand | undefined {
+function parseRead(rest: readonly string[]): LiveCommand | undefined {
+  const flags = rest.filter((arg) => arg === diagnoseFlag).length;
+  const options = parseOptions(
+    rest.filter((arg) => arg !== diagnoseFlag),
+    ['from', 'to'],
+  );
+  const from = options?.get('from');
+  const to = options?.get('to');
+  if (flags > 1 || from === undefined || to === undefined) return undefined;
+  return { kind: 'read', from, to, diagnose: flags === 1 };
+}
+
+export function parseCommand(args: readonly string[]): LiveCommand | undefined {
   const [command, ...rest] = args;
-  if (command === 'read') {
-    const flags = rest.filter((arg) => arg === diagnoseFlag).length;
-    const options = parseOptions(
-      rest.filter((arg) => arg !== diagnoseFlag),
-      ['from', 'to', 'dir'],
-    );
-    const from = options?.get('from');
-    const to = options?.get('to');
-    if (flags > 1 || options === undefined || from === undefined || to === undefined) return undefined;
-    const dir = resolve(cwd, options.get('dir') ?? defaultDataDirectory(env, home));
-    return { kind: 'read', dir, from, to, diagnose: flags === 1 };
-  }
-  if (command === 'reset-auth' || command === 'recover') {
-    const options = parseOptions(rest, ['dir']);
-    if (options === undefined) return undefined;
-    return { kind: command, dir: resolve(cwd, options.get('dir') ?? defaultDataDirectory(env, home)) };
+  if (command === 'read') return parseRead(rest);
+  if (command === 'reset-auth' || command === 'recover') return rest.length === 0 ? { kind: command } : undefined;
+  if (command === 'import') {
+    const file = parseOptions(rest, ['file'])?.get('file');
+    return file === undefined ? undefined : { kind: 'import', file };
   }
   return undefined;
-}
-
-function contains(path: string, root: string): boolean {
-  const difference = relative(root, path);
-  return difference === '' || (difference !== '..' && !difference.startsWith(`..${sep}`) && !isAbsolute(difference));
-}
-
-function realLocation(path: string): string {
-  const pending: string[] = [];
-  let current = resolve(path);
-  for (;;) {
-    try {
-      return join(realpathSync(current), ...pending.reverse());
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return resolve(path);
-      pending.push(basename(current));
-      current = parent;
-    }
-  }
-}
-
-export function isInsideDirectory(path: string, root: string): boolean {
-  return contains(resolve(path), resolve(root)) || contains(realLocation(path), realLocation(root));
 }
 
 export function checkWindow(from: string, to: string, now: Date): boolean {
@@ -118,55 +94,16 @@ export function checkWindow(from: string, to: string, now: Date): boolean {
   return to < today && from >= daysBefore(today, windowDays);
 }
 
-function errorCode(error: unknown): unknown {
-  return isRecord(error) ? error.code : undefined;
-}
-
-function parseConfig(text: string): LiveConfig | 'configInvalid' {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return 'configInvalid';
-  }
-  if (!isRecord(value) || Array.isArray(value)) return 'configInvalid';
-  const keys = Object.keys(value).sort();
-  if (keys.join() !== 'accountKey,iban,productId') return 'configInvalid';
-  const { accountKey, iban, productId } = value;
-  if (!isAccountKey(accountKey)) return 'configInvalid';
-  if (typeof iban !== 'string' || !/^DE\d{20}$/.test(iban)) return 'configInvalid';
-  if (typeof productId !== 'string' || !/^[A-Za-z0-9_-]{1,25}$/.test(productId)) return 'configInvalid';
-  if (!isValidIngSettings({ accountKey, iban, productId })) return 'configInvalid';
+export function readLiveConfig(env: Readonly<Record<string, string | undefined>>): LiveConfig | ConfigProblem {
+  const accountKey = env.FINANCE_TRACKER_ACCOUNT_KEY;
+  if (!accountKey) return 'accountKeyMissing';
+  if (!isAccountKey(accountKey) || accountKey.length > maxAccountKeyLength) return 'accountKeyInvalid';
+  const iban = env.FINANCE_TRACKER_IBAN;
+  if (!iban) return 'ibanMissing';
+  if (!/^DE\d{20}$/.test(iban)) return 'ibanInvalid';
+  const productId = env.FINANCE_TRACKER_PRODUCT_ID;
+  if (!productId) return 'productIdMissing';
+  if (!/^[A-Za-z0-9_-]{1,25}$/.test(productId)) return 'productIdInvalid';
+  if (!isValidIngSettings({ accountKey, iban, productId })) return 'ibanInvalid';
   return { accountKey, iban, productId };
-}
-
-async function checkPath(dir: string, owner: number): Promise<SetupProblem | undefined> {
-  const ancestors: string[] = [];
-  for (let current = dirname(dir); current !== dirname(current); current = dirname(current)) ancestors.unshift(current);
-  ancestors.unshift(parse(dir).root);
-  for (const ancestor of ancestors) {
-    try {
-      if (!isTrustedAncestor(await lstat(ancestor), owner)) return 'configUnsafe';
-    } catch (error) {
-      return errorCode(error) === 'ENOENT' ? 'configMissing' : 'configUnsafe';
-    }
-  }
-  try {
-    const directory = await lstat(dir);
-    if (!directory.isDirectory() || directory.uid !== owner || (directory.mode & 0o077) !== 0) return 'configUnsafe';
-  } catch (error) {
-    return errorCode(error) === 'ENOENT' ? 'configMissing' : 'configUnsafe';
-  }
-  return undefined;
-}
-
-export async function loadConfig(dir: string): Promise<LiveConfig | SetupProblem> {
-  const owner = process.geteuid?.();
-  if (owner === undefined) return 'configUnsafe';
-  const path = resolve(dir);
-  const problem = await checkPath(path, owner);
-  if (problem !== undefined) return problem;
-  const file = await readPrivateText(join(path, configName), configLimit, { mode: configMode });
-  if (file.kind === 'text') return parseConfig(file.text);
-  return file.kind === 'missing' ? 'configMissing' : file.kind === 'unsafe' ? 'configUnsafe' : 'configInvalid';
 }

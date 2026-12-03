@@ -1,7 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { BankAccount, FinTSTransport } from 'lib-fints';
 import { FinTSConfig, finTsAccountTypeToEnum } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
@@ -9,8 +6,8 @@ import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary
 import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
 import { createIngReader, matchesCheckingAccount } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
-import { LocalStateStore } from '../src/banking/state-store';
 import { syncAccount } from '../src/banking/sync';
+import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 import { dialogsOf, orderInSynchronizationDialog } from './fixtures/sync-dialog';
 
@@ -329,43 +326,33 @@ test.each(['mt940', 'camt'] as const)(
 );
 
 test('a synchronization-dialog abort fails the read without halting authentication', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'finance-sync-abort-'));
-  try {
-    const { reply: abort } = await orderInSynchronizationDialog('HKSPA');
-    const failures: DiagnosticEvent[] = [];
-    const abortingReader = () => {
-      const bank = fakeIngBank('initial');
-      let calls = 0;
-      return createIngReader(
-        fakeIng,
-        async (url, wire) => {
-          const reply = await bank.exchange(url, wire);
-          return ++calls === 2 ? abort : reply;
-        },
-        fakeNow,
-        (event) => {
-          if (event.kind === 'failure') failures.push(event);
-        },
-      );
-    };
-    const discard = () => {};
-    const aborted = await abortingReader()(fakeWindow);
-    expectSafeDiagnostic(aborted).toEqual({ kind: 'failed', authRejected: false, reason: 'replyUncorrelated' });
-    expect(failures).toEqual([{ kind: 'failure', reason: 'replyUncorrelated', detail: 'messageNumber' }]);
-    const failed = await syncAccount(new LocalStateStore(directory), fakeWindow, abortingReader(), discard);
-    const nextBank = fakeIngBank('initial');
-    const next = await syncAccount(
-      new LocalStateStore(directory),
-      fakeWindow,
-      createIngReader(fakeIng, nextBank.exchange, fakeNow),
-      discard,
+  const store = new MemoryAccountStore(fakeWindow.accountKey);
+  const { reply: abort } = await orderInSynchronizationDialog('HKSPA');
+  const failures: DiagnosticEvent[] = [];
+  const abortingReader = () => {
+    const bank = fakeIngBank('initial');
+    let calls = 0;
+    return createIngReader(
+      fakeIng,
+      async (url, wire) => {
+        const reply = await bank.exchange(url, wire);
+        return ++calls === 2 ? abort : reply;
+      },
+      fakeNow,
+      (event) => {
+        if (event.kind === 'failure') failures.push(event);
+      },
     );
-    expectSafeDiagnostic(failed).toEqual({ kind: 'failed', reason: 'replyUncorrelated' });
-    expect(next.kind).toBe('complete');
-    expect(dialogsOf(nextBank.seen)[0]).toEqual(['HKSYN', 'HKEND']);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  };
+  const aborted = await abortingReader()(fakeWindow);
+  expectSafeDiagnostic(aborted).toEqual({ kind: 'failed', authRejected: false, reason: 'replyUncorrelated' });
+  expect(failures).toEqual([{ kind: 'failure', reason: 'replyUncorrelated', detail: 'messageNumber' }]);
+  const failed = await syncAccount(store, fakeWindow, abortingReader());
+  const nextBank = fakeIngBank('initial');
+  const next = await syncAccount(store.reopen(), fakeWindow, createIngReader(fakeIng, nextBank.exchange, fakeNow));
+  expectSafeDiagnostic(failed).toEqual({ kind: 'failed', reason: 'replyUncorrelated' });
+  expect(next.kind).toBe('complete');
+  expect(dialogsOf(nextBank.seen)[0]).toEqual(['HKSYN', 'HKEND']);
 });
 
 test.each(['mt940', 'camt'] as const)('%s: accepts a dialog-start reply that refers to the literal dialog ID 0', async (format) => {
@@ -704,38 +691,28 @@ test.each([
   ['9010', 'initializationRefused'],
   ['9942', 'loginRejected'],
 ] as const)('persists auth halt for correlated %s alongside malformed feedback', async (code, reason) => {
-  const directory = await mkdtemp(join(tmpdir(), 'finance-mixed-feedback-'));
-  try {
-    const bank = fakeIngBank('init-rejected');
-    const read = createIngReader(
-      fakeIng,
-      async (url, wire) => {
-        const reply = await bank.exchange(url, wire);
-        const changed = reply.replace('9800::Stopped+9010::', `BADX::Stopped+${code}::`);
-        return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
-      },
-      fakeNow,
-    );
-    const discard = () => {};
-    const refused = await syncAccount(new LocalStateStore(directory), fakeWindow, read, discard);
-    const nextBank = fakeIngBank('initial');
-    const next = await syncAccount(
-      new LocalStateStore(directory),
-      fakeWindow,
-      createIngReader(fakeIng, nextBank.exchange, fakeNow),
-      discard,
-    );
-    expectSafeDiagnostic(refused);
-    expect({ refused, nextKind: next.kind, nextExchanges: nextBank.seen.length }).toEqual({
-      refused: { kind: 'authHalted', reason },
-      nextKind: 'authHalted',
-      nextExchanges: 0,
-    });
-    expectSafeDiagnostic(next).toEqual({ kind: 'authHalted' });
-    expect(bank.seen).toEqual(['HKSYN']);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const store = new MemoryAccountStore(fakeWindow.accountKey);
+  const bank = fakeIngBank('init-rejected');
+  const read = createIngReader(
+    fakeIng,
+    async (url, wire) => {
+      const reply = await bank.exchange(url, wire);
+      const changed = reply.replace('9800::Stopped+9010::', `BADX::Stopped+${code}::`);
+      return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+    },
+    fakeNow,
+  );
+  const refused = await syncAccount(store, fakeWindow, read);
+  const nextBank = fakeIngBank('initial');
+  const next = await syncAccount(store.reopen(), fakeWindow, createIngReader(fakeIng, nextBank.exchange, fakeNow));
+  expectSafeDiagnostic(refused);
+  expect({ refused, nextKind: next.kind, nextExchanges: nextBank.seen.length }).toEqual({
+    refused: { kind: 'authHalted', reason },
+    nextKind: 'authHalted',
+    nextExchanges: 0,
+  });
+  expectSafeDiagnostic(next).toEqual({ kind: 'authHalted' });
+  expect(bank.seen).toEqual(['HKSYN']);
 });
 
 test('malformed feedback without a correlated refusal still fails closed', async () => {

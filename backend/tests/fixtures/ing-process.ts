@@ -1,14 +1,17 @@
 import type { IngScenario } from '../../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../../src/banking/fints/fake-ing-bank';
-import { createIngReader } from '../../src/banking/fints/ing-reader';
+import { createIngReader, ingBankCode, ingCurrency } from '../../src/banking/fints/ing-reader';
 import { createIngTransport } from '../../src/banking/fints/ing-transport';
-import { LocalStateStore } from '../../src/banking/state-store';
 import { syncAccount } from '../../src/banking/sync';
+import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
+import { parseSessionKey } from '../../src/storage/session-cipher';
 
-const directory = process.argv[2];
+const databaseUrl = process.argv[2];
 const scenario = process.argv[3] as IngScenario | undefined;
 const invalidBodyFor = process.argv[4];
-if (!directory || !scenario) throw new Error('Missing test fixture options');
+const sessionKey = await parseSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY ?? '');
+if (!databaseUrl || !scenario || !sessionKey) throw new Error('Missing test fixture options');
 
 globalThis.fetch = new Proxy(globalThis.fetch, {
   apply() {
@@ -24,7 +27,14 @@ const transport = createIngTransport(async (url, request) => {
   if (invalidBodyFor && bank.seen.at(-1) === invalidBodyFor) return new Response('Q!Q=');
   return new Response(Buffer.from(reply, 'latin1').toString('base64'));
 });
-const result = await syncAccount(new LocalStateStore(directory), fakeWindow, createIngReader(fakeIng, transport, fakeNow), () => {});
+const db = openDatabase(databaseUrl);
+const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
+const result = await syncAccount(
+  new PostgresAccountStore(db, sessionKey, account),
+  fakeWindow,
+  createIngReader(fakeIng, transport, fakeNow),
+);
+await closeDatabase(db);
 console.log(
   JSON.stringify({
     kind: result.kind,
