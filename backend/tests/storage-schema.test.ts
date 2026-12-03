@@ -47,6 +47,12 @@ test('the schema exports the five tables', () => {
   expect([accounts, bookings, balanceSnapshots, syncState, syncRuns].every(Boolean)).toBe(true);
 });
 
+test('openDatabase refuses a pool smaller than two connections', async () => {
+  expect(() => openDatabase('postgres://postgres@localhost/unused?max=1')).toThrow(/at least two connections/);
+  const db = openDatabase('postgres://postgres@localhost/unused?max=2');
+  await closeDatabase(db);
+});
+
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   test('migrating an empty database creates the five tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (url) => {

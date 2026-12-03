@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { eq } from 'drizzle-orm';
-import type { AccountState, AccountTransaction, Delivery, StoredBooking } from '../src/banking/account-store';
+import type { AccountState, AccountTransaction, CommittedState, Delivery, StoredBooking } from '../src/banking/account-store';
 import type { BookedBalance } from '../src/banking/fints/types';
 import { stateDigest } from '../src/banking/state-values';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
@@ -57,6 +57,13 @@ function evidence(rows: readonly StoredBooking[]) {
   return [...groups.values()].sort((a, b) => (a.date === b.date ? (a.key < b.key ? -1 : 1) : a.date < b.date ? -1 : 1));
 }
 
+const balanceEvidence = { amountMinor: balance.amountMinor.toString(), currency: balance.currency, observedAt: balance.observedAt };
+
+function withCommitted(state: AccountState, patch: Partial<CommittedState>): AccountState {
+  if (!state.committed) throw new Error('no committed state');
+  return { ...state, committed: { ...state.committed, ...patch } };
+}
+
 function committedState(rows: readonly StoredBooking[], session = 'fixture-session'): AccountState {
   return {
     authHalted: false,
@@ -65,7 +72,7 @@ function committedState(rows: readonly StoredBooking[], session = 'fixture-sessi
       window,
       through: window.to,
       rows: evidence(rows),
-      balance: { amountMinor: balance.amountMinor.toString(), currency: balance.currency, observedAt: balance.observedAt },
+      balance: balanceEvidence,
     },
   };
 }
@@ -93,6 +100,15 @@ async function withClient<R>(url: string, run: (sql: SQL) => Promise<R>): Promis
     return await run(sql);
   } finally {
     await sql.close();
+  }
+}
+
+async function rejectionOf(promise: Promise<void>): Promise<unknown> {
+  try {
+    await promise;
+    return 'resolved';
+  } catch (error) {
+    return error instanceof Error ? { reason: (error as { reason?: unknown }).reason, message: error.message } : error;
   }
 }
 
@@ -236,26 +252,24 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
-  test('an invalid booking rolls the whole commit back, commit rejects, and the run stays unfinished', async () => {
+  test('a booking the database rejects rolls the whole commit back, commit rejects, and the run stays unfinished', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
       await withStore(url, key, async (store) => {
-        await commitInitial(store, [first]);
-        const invalid = booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }, 'EURO');
+        await commitInitial(store, [first, second]);
+        const clash = { ...booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }), matchKey: first.matchKey };
         let rejection: unknown;
         const result = await store.withAccount(accountKey, window, async (tx) => {
-          const next = { ...committedState([first, third, invalid], 'fixture-session-new'), authHalted: false };
-          rejection = await tx.commit(next, delivery([first, third, invalid])).then(
-            () => undefined,
-            (error: unknown) => error,
+          rejection = await rejectionOf(
+            tx.commit(committedState([first, second, third, clash], 'fixture-session-new'), delivery([third, clash])),
           );
           return 'returned';
         });
         expect(rejection).toMatchObject({ reason: 'stateWriteFailed', message: '' });
         expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
         await withClient(url, async (sql) => {
-          expect(await counts(sql)).toEqual({ bookings: 1, snapshots: 1, states: 1, runs: 2, open: 1 });
-          expect(await sql`select id from bookings`).toEqual([{ id: first.id }]);
+          expect(await counts(sql)).toEqual({ bookings: 2, snapshots: 1, states: 1, runs: 2, open: 1 });
+          expect(await sql`select id from bookings order by occurrence`).toEqual([{ id: first.id }, { id: second.id }]);
         });
       });
       await withStore(url, key, async (store) => {
@@ -263,6 +277,106 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
           kind: 'recoveryRequired',
           reason: 'interruptedRun',
         });
+      });
+    });
+  });
+
+  test('invalid delivered bookings are rejected before anything is written', async () => {
+    const cases: [string, StoredBooking][] = [
+      ['currency EURO', booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }, 'EURO')],
+      ['another currency', booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }, 'USD')],
+      ['pending', { ...third, entryStatus: 'pending' }],
+      ['bad booking date', { ...third, bookingDate: '2026-02-30' }],
+      ['bad value date', { ...third, valueDate: '20260105' }],
+      ['occurrence 0', { ...third, occurrence: 0 }],
+      ['fractional occurrence', { ...third, occurrence: 1.5 }],
+      ['bad id', { ...third, id: 'x' }],
+      ['bad match key', { ...third, matchKey: 'x' }],
+      ['bad text digest', { ...third, textDigest: 'X'.repeat(64) }],
+      ['bad reference digest', { ...third, referenceDigest: '' }],
+      ['number amount', { ...third, amountMinor: 5 as unknown as bigint }],
+    ];
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        for (const [, invalid] of cases) {
+          const rejection = await store.withAccount(accountKey, window, (tx) =>
+            rejectionOf(tx.commit(committedState([invalid]), delivery([invalid]))),
+          );
+          expect(rejection).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+          await withClient(url, async (sql) => {
+            expect(await counts(sql)).toMatchObject({ bookings: 0, snapshots: 0, states: 0 });
+            await sql`update sync_runs set finished_at = now(), result = 'test' where finished_at is null`;
+          });
+        }
+      });
+    });
+  });
+
+  test('a commit that does not match what the store reads back is rejected and leaves the account usable', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      const fourth = booking({ bookingDate: '2026-01-21', amountMinor: 7n, occurrence: 1 });
+      const otherBalance = { ...balance, amountMinor: 1n };
+      const mismatches: [string, (state: AccountState) => [AccountState, Delivery?]][] = [
+        ['committed without delivery on a fresh account', () => [committedState([first])]],
+        ['empty rows with a delivery', () => [committedState([]), delivery([first])]],
+        ['rows naming an undelivered booking', () => [committedState([first, fourth]), delivery([first])]],
+        ['rows missing a delivered booking', () => [committedState([first]), delivery([first, fourth])]],
+        ['wrong occurrence digest', () => [committedState([{ ...first, textDigest: third.textDigest }]), delivery([first])]],
+        ['balance not the delivered one', () => [committedState([first]), { ...delivery([first]), balance: otherBalance }]],
+        [
+          'date-only balance time',
+          () => [
+            withCommitted(committedState([first]), { balance: { ...balanceEvidence, observedAt: '2026-01-31' } }),
+            { ...delivery([first]), balance: { ...balance, observedAt: '2026-01-31' } },
+          ],
+        ],
+      ];
+      await withStore(url, key, async (store) => {
+        for (const [, build] of mismatches) {
+          const outcome = await store.withAccount(accountKey, window, (tx) => {
+            const [next, sent] = build(tx.state);
+            return rejectionOf(tx.commit(next, sent));
+          });
+          expect(outcome).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+          await withClient(url, async (sql) => {
+            expect(await counts(sql)).toMatchObject({ bookings: 0, snapshots: 0, states: 0 });
+            await sql`update sync_runs set finished_at = now(), result = 'test' where finished_at is null`;
+          });
+        }
+        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual({
+          authHalted: false,
+          session: null,
+          committed: null,
+        });
+        await commitInitial(store, [first]);
+        const changed = await store.withAccount(accountKey, window, (tx) =>
+          rejectionOf(tx.commit(withCommitted(committedState([first]), { through: '2026-02-28' }))),
+        );
+        expect(changed).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+        await withClient(url, (sql) => sql`update sync_runs set finished_at = now(), result = 'test' where finished_at is null`);
+        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual(committedState([first]));
+        const halted = await store.withAccount(accountKey, window, async (tx) => {
+          await tx.commit({ ...tx.state, authHalted: true });
+          return tx.state;
+        });
+        expect(halted).toEqual(committedState([first]));
+        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+      });
+    });
+  });
+
+  test('a commit with rows in another order than the store reads them is accepted', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const state = committedState([first, second, third]);
+        const reversed = withCommitted(state, { rows: [...(state.committed?.rows ?? [])].reverse() });
+        const result = await store.withAccount(accountKey, window, async (tx) => {
+          await tx.commit(reversed, delivery([second, third, first]));
+          return 'ok';
+        });
+        expect(result).toBe('ok');
+        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual(state);
       });
     });
   });
@@ -379,6 +493,143 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
       } finally {
         await closeDatabase(db);
       }
+    });
+  });
+
+  test('stored evidence that breaks the committed rules gives stateUnreadable', async () => {
+    const corruptions = [
+      `update bookings set occurrence = 3 where occurrence = 2`,
+      `update bookings set occurrence = 0 where occurrence = 1 and booking_date = '2026-01-05'`,
+      `update bookings set text_digest = 'not a digest' where occurrence = 2`,
+      `update bookings set reference_digest = upper(reference_digest) where reference_digest is not null`,
+      `update bookings set match_key = 'short' where booking_date = '2026-01-05'`,
+      `update bookings set booking_date = '2026-02-15' where booking_date = '2026-01-05'`,
+      `update bookings set booking_date = '2026-01-12' where occurrence = 2`,
+      `update balance_snapshots set currency = 'eur'`,
+    ];
+    for (const corruption of corruptions) {
+      await withTestDatabase(async (url) => {
+        const key = await newKey();
+        await withStore(url, key, (store) => commitInitial(store));
+        await withClient(url, (sql) => sql.unsafe(corruption));
+        await withStore(url, key, async (store) => {
+          let called = false;
+          const result = await store.withAccount(accountKey, window, async () => {
+            called = true;
+          });
+          expect({ corruption, result }).toEqual({ corruption, result: { kind: 'failed', reason: 'stateUnreadable' } });
+          expect(called).toBe(false);
+        });
+      });
+    }
+  });
+
+  test('a session ciphertext moved to another account gives stateUnreadable', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      const otherKey = 'other-store-account';
+      const db = openDatabase(url);
+      try {
+        const own = new PostgresAccountStore(db, key, account);
+        const other = new PostgresAccountStore(db, key, { ...account, accountKey: otherKey, iban: 'DE89370400440532013000' });
+        await commitInitial(own, [first]);
+        const otherFirst = { ...first, id: stateDigest(['booking-id', otherKey, first.matchKey, 1]) };
+        expect(
+          await other.withAccount(otherKey, window, (tx) =>
+            tx.commit(committedState([otherFirst], 'other-session'), delivery([otherFirst])),
+          ),
+        ).toBeUndefined();
+        expect(await other.withAccount(otherKey, window, async (tx) => tx.state.session)).toBe('other-session');
+        await withClient(
+          url,
+          (sql) => sql`update sync_state set session_ciphertext = (select s.session_ciphertext from sync_state s
+            join accounts a on a.id = s.account_id where a.account_key = ${accountKey})
+            where account_id = (select id from accounts where account_key = ${otherKey})`,
+        );
+        expect(await other.withAccount(otherKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(await own.withAccount(accountKey, window, async (tx) => tx.state.session)).toBe('fixture-session');
+      } finally {
+        await closeDatabase(db);
+      }
+    });
+  });
+
+  test('a server idle-in-transaction timeout does not end the held transaction', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, (sql) =>
+        sql.unsafe(`alter database ${new URL(url).pathname.slice(1)} set idle_in_transaction_session_timeout = '200ms'`),
+      );
+      await withStore(url, await newKey(), async (store) => {
+        const result = await store.withAccount(accountKey, window, async (tx) => {
+          await Bun.sleep(600);
+          await tx.commit(committedState([first]), delivery([first]));
+          return 'slow read committed';
+        });
+        expect(result).toBe('slow read committed');
+      });
+    });
+  });
+
+  test('a missing accounts row during the lock query gives stateUnreadable, not busy', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        expect(await store.resetAuth(accountKey)).toEqual({ kind: 'reset' });
+        await withClient(url, (sql) => sql`delete from accounts`);
+        expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        expect(await store.recoverInterruptedRun(accountKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+      });
+    });
+  });
+
+  test('an op that throws rolls back its commit and leaves recoveryRequired', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withStore(url, key, async (store) => {
+        const result = await store.withAccount(accountKey, window, async (tx) => {
+          await tx.commit(committedState([first]), delivery([first]));
+          throw new Error('op failed with private text');
+        });
+        expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+        await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 0, snapshots: 0, states: 0, runs: 1, open: 1 }));
+      });
+      await withStore(url, key, async (store) => {
+        expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({
+          kind: 'recoveryRequired',
+          reason: 'interruptedRun',
+        });
+      });
+    });
+  });
+
+  test('a second commit is rejected and the first one stands', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const result = await store.withAccount(accountKey, window, async (tx) => {
+          await tx.commit(committedState([first]), delivery([first]));
+          return rejectionOf(tx.commit(committedState([first, third]), delivery([first, third])));
+        });
+        expect(result).toEqual({ reason: 'stateWriteFailed', message: '' });
+        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual(committedState([first]));
+      });
+    });
+  });
+
+  test('a commit after the op returned is rejected and the run finishes as noChange', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        let late: AccountTransaction['commit'] = async () => {};
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            late = tx.commit;
+            return 'returned';
+          }),
+        ).toBe('returned');
+        expect(await rejectionOf(late(committedState([first]), delivery([first])))).toEqual({ reason: 'stateWriteFailed', message: '' });
+        await withClient(url, async (sql) => {
+          expect(await counts(sql)).toEqual({ bookings: 0, snapshots: 0, states: 0, runs: 1, open: 0 });
+          expect(await sql`select result from sync_runs`).toEqual([{ result: 'noChange' }]);
+        });
+      });
     });
   });
 

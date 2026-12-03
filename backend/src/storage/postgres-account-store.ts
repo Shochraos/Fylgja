@@ -4,29 +4,31 @@ import type {
   AccountState,
   AccountStore,
   AccountTransaction,
-  BookingEvidence,
-  BookingOccurrence,
   DateRange,
   Delivery,
   RecoveryResult,
   StoreFailure,
 } from '../banking/account-store';
-import { isRecord, isUnknownArray, requireValid, ValidationError } from '../banking/fints/checks';
+import { requireValid, ValidationError } from '../banking/fints/checks';
 import type { FailureReason } from '../banking/fints/types';
-import { isAccountKey, isCurrency, isDate, isObservationTime, isSession } from '../banking/state-values';
+import { isAccountKey, isCurrency, isSession } from '../banking/state-values';
+import {
+  type CheckedDelivery,
+  evidenceRows,
+  isDelivery,
+  isNextState,
+  isProfile,
+  isWindow,
+  type StoreAccount,
+  sameCommitted,
+  sameState,
+} from './account-store-checks';
 import type { Database } from './database';
 import { accounts, balanceSnapshots, bookings, syncRuns, syncState } from './schema';
 import { openSession, sealSession } from './session-cipher';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Stage = { current: 'read' | 'write' };
-
-interface StoreAccount {
-  readonly accountKey: string;
-  readonly bankCode: string;
-  readonly iban: string;
-  readonly currency: string;
-}
 
 const thrownReasons: readonly FailureReason[] = ['stateUnreadable', 'stateWriteFailed', 'accountKeyMismatch'];
 const emptyState: AccountState = Object.freeze({ authHalted: false, session: null, committed: null });
@@ -38,37 +40,6 @@ function failed(reason: FailureReason): StoreFailure {
 function reasonFor(error: unknown, stage: Stage): FailureReason {
   if (error instanceof ValidationError && thrownReasons.includes(error.reason)) return error.reason;
   return stage.current === 'read' ? 'stateUnreadable' : 'stateWriteFailed';
-}
-
-function isWindow(window: DateRange | null): boolean {
-  return window === null || (isRecord(window) && isDate(window.from) && isDate(window.to) && window.from <= window.to);
-}
-
-function isProfile({ accountKey, bankCode, iban, currency }: StoreAccount): boolean {
-  return isAccountKey(accountKey) && /^\d{8}$/.test(bankCode) && /^[A-Z]{2}\d{2}[A-Z0-9]{1,30}$/.test(iban) && isCurrency(currency);
-}
-
-function isNextState(next: AccountState): boolean {
-  if (!isRecord(next) || typeof next.authHalted !== 'boolean') return false;
-  if (next.session !== null && !isSession(next.session)) return false;
-  const committed = next.committed;
-  if (committed === null) return next.session === null;
-  if (!isRecord(committed) || !isRecord(committed.window)) return false;
-  const { window, through } = committed;
-  return isDate(window.from) && isDate(window.to) && isDate(through) && window.from <= window.to && window.to <= through;
-}
-
-function isDelivery(delivery: Delivery): boolean {
-  return (
-    isRecord(delivery) &&
-    isUnknownArray(delivery.bookings) &&
-    Number.isSafeInteger(delivery.added) &&
-    delivery.added >= 0 &&
-    delivery.added <= delivery.bookings.length &&
-    isRecord(delivery.balance) &&
-    typeof delivery.balance.amountMinor === 'bigint' &&
-    isObservationTime(delivery.balance.observedAt)
-  );
 }
 
 export class PostgresAccountStore implements AccountStore {
@@ -118,7 +89,9 @@ export class PostgresAccountStore implements AccountStore {
           sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker:' || account_key, 0)) as locked
             from accounts where id = ${accountId}`,
         )) as unknown as readonly { locked: unknown }[];
+        requireValid(rows.length === 1, 'stateUnreadable');
         if (rows[0]?.locked !== true) return { kind: 'busy' } as const;
+        await tx.execute(sql`set local idle_in_transaction_session_timeout = 0`);
         return operation(tx, accountId, stage);
       });
     } catch (error) {
@@ -140,7 +113,7 @@ export class PostgresAccountStore implements AccountStore {
     if (!row) return emptyState;
     let session: string | null = null;
     if (row.sessionCiphertext !== null) {
-      const opened = await openSession(this.#key, row.sessionCiphertext);
+      const opened = await openSession(this.#key, this.#account.accountKey, row.sessionCiphertext);
       requireValid(isSession(opened), 'stateUnreadable');
       session = opened;
     }
@@ -157,13 +130,15 @@ export class PostgresAccountStore implements AccountStore {
       .orderBy(desc(balanceSnapshots.id))
       .limit(1);
     requireValid(snapshot && isCurrency(snapshot.currency), 'stateUnreadable');
+    const rows = evidenceRows(await this.#loadEvidence(tx, accountId), through);
+    requireValid(rows, 'stateUnreadable');
     return {
       authHalted: row.authHalted,
       session,
       committed: {
         window: { from: windowFrom, to: windowTo },
         through,
-        rows: await this.#loadRows(tx, accountId),
+        rows,
         balance: {
           amountMinor: snapshot.amountMinor.toString(),
           currency: snapshot.currency,
@@ -173,28 +148,18 @@ export class PostgresAccountStore implements AccountStore {
     };
   }
 
-  async #loadRows(tx: Transaction, accountId: string): Promise<BookingEvidence[]> {
-    const stored = await tx
+  #loadEvidence(tx: Transaction, accountId: string) {
+    return tx
       .select({
         date: bookings.bookingDate,
         key: bookings.matchKey,
+        occurrence: bookings.occurrence,
         text: bookings.textDigest,
         reference: bookings.referenceDigest,
       })
       .from(bookings)
       .where(eq(bookings.accountId, accountId))
-      .orderBy(asc(bookings.bookingDate), asc(bookings.matchKey), asc(bookings.occurrence));
-    const rows: { date: string; key: string; occurrences: BookingOccurrence[] }[] = [];
-    for (const { date, key, text, reference } of stored) {
-      let row = rows.at(-1);
-      if (row?.key !== key) {
-        requireValid(!rows.some((existing) => existing.key === key), 'stateUnreadable');
-        row = { date, key, occurrences: [] };
-        rows.push(row);
-      }
-      row.occurrences.push({ text, reference });
-    }
-    return rows;
+      .orderBy(asc(bookings.matchKey), asc(bookings.occurrence));
   }
 
   async #startRun(accountId: string, window: DateRange): Promise<number> {
@@ -210,63 +175,74 @@ export class PostgresAccountStore implements AccountStore {
     await tx.update(syncRuns).set({ finishedAt: new Date(), result, added }).where(eq(syncRuns.id, runId));
   }
 
-  async #commit(tx: Transaction, accountId: string, runId: number | null, next: AccountState, delivery?: Delivery): Promise<void> {
+  async #commit(tx: Transaction, accountId: string, runId: number | null, state: AccountState, next: AccountState, delivery?: Delivery) {
     requireValid(isNextState(next), 'stateWriteFailed');
-    const now = new Date();
-    if (delivery !== undefined) {
-      requireValid(runId !== null && next.committed !== null && isDelivery(delivery), 'stateWriteFailed');
-      if (delivery.bookings.length > 0) {
-        await tx
-          .insert(bookings)
-          .values(
-            delivery.bookings.map((booking) => ({
-              id: booking.id,
-              accountId,
-              bookingDate: booking.bookingDate,
-              valueDate: booking.valueDate,
-              amountMinor: booking.amountMinor,
-              currency: booking.currency,
-              entryStatus: booking.entryStatus as 'booked',
-              description: booking.description ?? null,
-              bankReference: booking.bankReference ?? null,
-              matchKey: booking.matchKey,
-              occurrence: booking.occurrence,
-              textDigest: booking.textDigest,
-              referenceDigest: booking.referenceDigest,
-              firstSeenRun: runId,
-              lastSeenRun: runId,
-              firstSeenAt: now,
-            })),
-          )
-          .onConflictDoUpdate({
-            target: bookings.id,
-            set: {
-              description: sql`excluded.description`,
-              bankReference: sql`excluded.bank_reference`,
-              textDigest: sql`excluded.text_digest`,
-              referenceDigest: sql`excluded.reference_digest`,
-              lastSeenRun: sql`excluded.last_seen_run`,
-            },
-          });
-      }
-      const { amountMinor, currency, observedAt } = delivery.balance;
-      await tx
-        .insert(balanceSnapshots)
-        .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
+    if (delivery === undefined) {
+      requireValid(sameCommitted(next.committed, state.committed), 'stateWriteFailed');
+    } else {
+      requireValid(runId !== null && next.committed !== null && isDelivery(delivery, this.#account.currency), 'stateWriteFailed');
+      await this.#writeDelivery(tx, accountId, runId, delivery);
     }
+    await this.#writeState(tx, accountId, next);
+    requireValid(sameState(await this.#load(tx, accountId), next), 'stateWriteFailed');
+    if (runId !== null) await this.#finishRun(tx, runId, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null);
+  }
+
+  async #writeDelivery(tx: Transaction, accountId: string, runId: number, delivery: CheckedDelivery): Promise<void> {
+    const firstSeenAt = new Date();
+    if (delivery.bookings.length > 0) {
+      await tx
+        .insert(bookings)
+        .values(
+          delivery.bookings.map((booking) => ({
+            id: booking.id,
+            accountId,
+            bookingDate: booking.bookingDate,
+            valueDate: booking.valueDate,
+            amountMinor: booking.amountMinor,
+            currency: booking.currency,
+            entryStatus: booking.entryStatus,
+            description: booking.description ?? null,
+            bankReference: booking.bankReference ?? null,
+            matchKey: booking.matchKey,
+            occurrence: booking.occurrence,
+            textDigest: booking.textDigest,
+            referenceDigest: booking.referenceDigest,
+            firstSeenRun: runId,
+            lastSeenRun: runId,
+            firstSeenAt,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: bookings.id,
+          set: {
+            description: sql`excluded.description`,
+            bankReference: sql`excluded.bank_reference`,
+            textDigest: sql`excluded.text_digest`,
+            referenceDigest: sql`excluded.reference_digest`,
+            lastSeenRun: sql`excluded.last_seen_run`,
+          },
+        });
+    }
+    const { amountMinor, currency, observedAt } = delivery.balance;
+    await tx
+      .insert(balanceSnapshots)
+      .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
+  }
+
+  async #writeState(tx: Transaction, accountId: string, next: AccountState): Promise<void> {
     const state = {
       authHalted: next.authHalted,
-      sessionCiphertext: next.session === null ? null : await sealSession(this.#key, next.session),
+      sessionCiphertext: next.session === null ? null : await sealSession(this.#key, this.#account.accountKey, next.session),
       windowFrom: next.committed?.window.from ?? null,
       windowTo: next.committed?.window.to ?? null,
       through: next.committed?.through ?? null,
-      updatedAt: now,
+      updatedAt: new Date(),
     };
     await tx
       .insert(syncState)
       .values({ accountId, ...state })
       .onConflictDoUpdate({ target: syncState.accountId, set: state });
-    if (runId !== null) await this.#finishRun(tx, runId, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null);
   }
 
   async withAccount<R>(
@@ -286,7 +262,7 @@ export class PostgresAccountStore implements AccountStore {
       let pending: Promise<void> | undefined;
       const commit = (next: AccountState, delivery?: Delivery): Promise<void> => {
         if (!active || pending) return Promise.reject(new ValidationError('stateWriteFailed'));
-        pending = this.#commit(tx, accountId, runId, next, delivery).catch(() => {
+        pending = this.#commit(tx, accountId, runId, state, next, delivery).catch(() => {
           throw new ValidationError('stateWriteFailed');
         });
         void pending.catch(() => {});
