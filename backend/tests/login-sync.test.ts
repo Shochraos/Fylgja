@@ -203,15 +203,20 @@ test('actionRequired on the first account stops the run and leaves the others un
   expect(store.login).toMatchObject({ authHalted: false, session: null });
 });
 
-test('a login, transport or dialogue failure stops the run', async () => {
+test.each([
+  ['login', 'invalidSession'],
+  ['transport', 'transportFailed'],
+  ['dialogue', 'replyUncorrelated'],
+] as const)('a %s failure (%s) stops the run', async (_source, reason) => {
   const store = threeAccounts();
-  const reader = scriptedReader({ [giro.accountKey]: { kind: 'failed', authRejected: false, reason: 'transportFailed' } });
+  const reader = scriptedReader({ [giro.accountKey]: { kind: 'failed', authRejected: false, reason } });
   const result = await syncLogin(store, loginKey, keys, range, reader);
   expect(synced(result)).toEqual([
-    [giro.accountKey, 'failed', 'transportFailed'],
+    [giro.accountKey, 'failed', reason],
     [extra.accountKey, 'notRead', null],
     [savings.accountKey, 'notRead', null],
   ]);
+  expect(reader.calls.map((call) => call.accountKey)).toEqual([giro.accountKey]);
   expect(store.login.session).toBe(session);
 });
 

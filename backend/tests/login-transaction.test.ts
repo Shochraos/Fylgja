@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import type { BankStore, DateRange, LoginState, LoginTransaction } from '../src/banking/account-store';
+import { ValidationError } from '../src/banking/fints/checks';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { parseSessionKey } from '../src/storage/session-cipher';
@@ -45,6 +46,13 @@ function outcome(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(
     () => 'resolved',
     () => 'rejected',
+  );
+}
+
+function rejectionReason(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => 'resolved',
+    (error: unknown) => (error instanceof ValidationError ? error.reason : 'rejected without a reason'),
   );
 }
 
@@ -352,17 +360,30 @@ describe.each([
     });
   });
 
-  test.each(['commit', 'saveSession', 'openJournal'] as const)(
-    'while the login is interrupted, %s is refused, changes nothing and recovery still halts',
-    async (method) => {
+  test.each([
+    ['commit', 'an open journal'],
+    ['saveSession', 'an open journal'],
+    ['openJournal', 'an open journal'],
+    ['commit', 'a crashed account run'],
+    ['saveSession', 'a crashed account run'],
+    ['openJournal', 'a crashed account run'],
+  ] as const)(
+    'while the login is interrupted, %s is refused with stateWriteFailed after %s, changes nothing and recovery still halts',
+    async (method, source) => {
       if (skip) return;
       await withHarness(async ({ store, row, login }) => {
         const holder = store();
         expect(await holder.withLogin(loginKey, (tx) => tx.saveSession('kept-session'))).toBe('saved');
-        await holder.withLogin(loginKey, async (tx) => {
-          await tx.openJournal();
-          throw new Error('bank call crashed');
-        });
+        if (source === 'an open journal') {
+          await holder.withLogin(loginKey, async (tx) => {
+            await tx.openJournal();
+            throw new Error('bank call crashed');
+          });
+        } else {
+          await holder.withAccount(first.accountKey, window, async () => {
+            throw new Error('crash after the bank call');
+          });
+        }
         const before = await row();
         const refused = await holder.withLogin(loginKey, async (tx) => {
           const call = {
@@ -370,9 +391,9 @@ describe.each([
             saveSession: () => tx.saveSession('fresh-session'),
             openJournal: () => tx.openJournal(),
           }[method];
-          return { interrupted: tx.interrupted, outcome: await outcome(call()) };
+          return { interrupted: tx.interrupted, outcome: await rejectionReason(call()) };
         });
-        expect(refused).toEqual({ interrupted: true, outcome: 'rejected' });
+        expect(refused).toEqual({ interrupted: true, outcome: 'stateWriteFailed' });
         expect(await row()).toEqual(before);
         expect(await holder.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
         expect(await login()).toEqual({ authHalted: true, session: 'kept-session', interrupted: false });
