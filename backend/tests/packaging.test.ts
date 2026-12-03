@@ -291,4 +291,10 @@ describe('README.md', () => {
     expect(dump).toEndWith(' > finance-backup.dump)');
     expect(readme).toContain('Delete or move an older `finance-backup.dump` first');
   });
+
+  test('tells users to restore a backup recent enough for the next read', () => {
+    expect(readme).toContain(
+      'restore the database from your latest backup, as described in [Backups](#backups). The next read must start on or before the restored checkpoint, so use a backup from the last 90 days.',
+    );
+  });
 });

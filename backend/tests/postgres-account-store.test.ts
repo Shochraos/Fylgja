@@ -740,6 +740,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
         expect(called).toBe(false);
         expect(await store.resetAuth(accountKey)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+        expect(await store.resetAuth(accountKey, { discardSession: true })).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
       });
       await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 1, states: 1, runs: 2, open: 1 }));
     });

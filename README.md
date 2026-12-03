@@ -131,7 +131,7 @@ If a read fails and the reason does not explain why, do not retry right away. A 
 
 `busy` means another live check is using the same account. If a read stopped without finishing, for example because the container was killed, the next command returns `recoveryRequired` with `interruptedRun`. Run `recover`. `Recovered.` means the unfinished run was closed, the previous checkpoint still applies and authentication is halted. Then run `reset-auth` before the next read. Do not delete rows from the database to force a retry.
 
-`failed (stateUnreadable)` means the saved bookings or checkpoint could not be read. Nothing was changed. If it repeats, restore the database from your latest backup, as described in [Backups](#backups).
+`failed (stateUnreadable)` means the saved bookings or checkpoint could not be read. Nothing was changed. If it repeats, restore the database from your latest backup, as described in [Backups](#backups). The next read must start on or before the restored checkpoint, so use a backup from the last 90 days.
 
 ### Backups
 
