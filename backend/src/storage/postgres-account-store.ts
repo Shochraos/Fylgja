@@ -119,10 +119,19 @@ export class PostgresAccountStore implements BankStore {
 
   async #upsertAccount(account: StoreAccount, loginId: string): Promise<string> {
     const { accountKey, bankCode, iban, currency } = account;
-    await this.#db
-      .insert(accounts)
-      .values({ accountKey, bankCode, iban, currency, loginId, createdAt: new Date() })
-      .onConflictDoNothing({ target: accounts.accountKey });
+    const [stored] = await this.#db.select({ id: accounts.id }).from(accounts).where(eq(accounts.accountKey, accountKey));
+    if (!stored) {
+      const sameIban = await this.#db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(and(eq(accounts.loginId, loginId), eq(accounts.iban, iban)))
+        .limit(1);
+      requireValid(sameIban.length === 0, 'accountKeyMismatch');
+      await this.#db
+        .insert(accounts)
+        .values({ accountKey, bankCode, iban, currency, loginId, createdAt: new Date() })
+        .onConflictDoNothing({ target: accounts.accountKey });
+    }
     const [row] = await this.#db.select().from(accounts).where(eq(accounts.accountKey, accountKey));
     requireValid(
       row && row.bankCode === bankCode && row.iban === iban && row.currency === currency && row.loginId === loginId,
@@ -366,11 +375,17 @@ export class PostgresAccountStore implements BankStore {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
     if (rejected) return Promise.resolve(rejected);
     const account = this.#account(accountKey) as StoreAccount;
-    return this.#scopes.account((insideLogin) =>
-      this.#locked<R | AccountFailure>({ loginLock: !insideLogin, account }, (tx, ids, stage) =>
-        this.#runAccount(tx, ids, stage, account, window, op),
-      ),
-    );
+    return this.#scopes.account(async (loginAlive) => {
+      if (loginAlive && !(await loginAlive())) return failed('stateWriteFailed');
+      const insideLogin = loginAlive !== undefined;
+      return this.#locked<R | AccountFailure>({ loginLock: !insideLogin, account }, (tx, ids, stage) =>
+        this.#runAccount(tx, ids, stage, account, window, op, insideLogin),
+      );
+    });
+  }
+
+  #interrupted(tx: Transaction, ids: Ids, insideLogin: boolean): Promise<boolean> {
+    return insideLogin ? this.#hasUnfinishedRun(tx, ids.accountId) : this.#rows.interrupted(tx, ids.loginId);
   }
 
   async #runAccount<R>(
@@ -380,8 +395,9 @@ export class PostgresAccountStore implements BankStore {
     account: StoreAccount,
     window: DateRange | null,
     op: (tx: AccountTransaction) => Promise<R>,
+    insideLogin: boolean,
   ): Promise<R | AccountFailure> {
-    if (await this.#hasUnfinishedRun(tx, ids.accountId)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
+    if (await this.#interrupted(tx, ids, insideLogin)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
     const loaded = await this.#load(tx, ids, account);
     const { state } = loaded;
     stage.current = 'write';
@@ -422,29 +438,35 @@ export class PostgresAccountStore implements BankStore {
       let saved: Saved = 'saved';
       const { value } = await runWithSingleCommit<R, Saved, LoginWrite, never>(
         (write) =>
-          this.#scopes.run((scope) =>
-            op(
-              Object.freeze({
-                state,
-                interrupted,
-                openJournal: async () => {
-                  requireValid(!interrupted && mayOpenJournal(scope), 'stateWriteFailed');
-                  await this.#rows.openJournal(this.#db, loginId).catch(() => {
-                    throw new ValidationError('stateWriteFailed');
-                  });
-                },
-                commit: (next: LoginState) =>
-                  !interrupted && startLoginWrite(scope)
-                    ? write({ kind: 'state', next })
-                    : Promise.reject(new ValidationError('stateWriteFailed')),
-                saveSession: async (session: string) => {
-                  requireValid(!interrupted && startLoginWrite(scope), 'stateWriteFailed');
-                  await write({ kind: 'session', session });
-                  return saved;
-                },
-              }),
-              sessionDiscarded,
-            ),
+          this.#scopes.run(
+            () =>
+              tx.execute(sql`select 1`).then(
+                () => true,
+                () => false,
+              ),
+            (scope) =>
+              op(
+                Object.freeze({
+                  state,
+                  interrupted,
+                  openJournal: async () => {
+                    requireValid(!interrupted && mayOpenJournal(scope), 'stateWriteFailed');
+                    await this.#rows.openJournal(this.#db, loginId).catch(() => {
+                      throw new ValidationError('stateWriteFailed');
+                    });
+                  },
+                  commit: (next: LoginState) =>
+                    !interrupted && startLoginWrite(scope)
+                      ? write({ kind: 'state', next })
+                      : Promise.reject(new ValidationError('stateWriteFailed')),
+                  saveSession: async (session: string) => {
+                    requireValid(!interrupted && startLoginWrite(scope), 'stateWriteFailed');
+                    await write({ kind: 'session', session });
+                    return saved;
+                  },
+                }),
+                sessionDiscarded,
+              ),
           ),
         async (write) => {
           const attempt = await this.#savepoint(tx, (savepoint) =>

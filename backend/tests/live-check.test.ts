@@ -1170,6 +1170,17 @@ describe.skipIf(!databaseAvailable)('several accounts', () => {
     expect(halted.counts.wire).toBe(0);
   });
 
+  test('refuses a new name for an IBAN that was read under the legacy key and stores nothing twice', async () => {
+    expect((await run('initial')).code).toBe(0);
+    const renamed = await run('initial', { env: listEnv([{ accountKey: 'ing-main-fixture', iban: fakeIng.iban }]) });
+    expect(renamed.code).toBe(1);
+    expect(renamed.out).toEqual(['failed (accountKeyMismatch)', unfinishedRead, accountKeyMismatchHint]);
+    expect(renamed.counts.wire).toBe(0);
+    expect(await bookingCount()).toBe(2);
+    expect(await withSql((sql) => sql`select account_key from accounts`)).toEqual([{ account_key: fakeIng.accountKey }]);
+    expect(await withSql((sql) => sql`select count(*)::int as runs from sync_runs`)).toEqual([{ runs: 1 }]);
+  });
+
   test('imports a file for a configured second account and refuses one for an unconfigured account', async () => {
     const env = listEnv([fakeIng, fakeExtraAccounts.listed]);
     const second = await writeImportFile(validImportFile('EUR', fakeExtraAccounts.listed.accountKey), 'second.json');

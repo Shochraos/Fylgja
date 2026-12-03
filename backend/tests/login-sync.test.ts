@@ -215,6 +215,26 @@ test('a login, transport or dialogue failure stops the run', async () => {
   expect(store.login.session).toBe(session);
 });
 
+test('a lost login transaction before the second account stops the run and keeps the first checkpoint', async () => {
+  const store = threeAccounts();
+  const reader = scriptedReader({});
+  const result = await syncLogin(store, loginKey, keys, range, {
+    readAccount: (accountKey, window, previousSession) => {
+      if (accountKey === giro.accountKey) store.failNextLoginProbe();
+      return reader.readAccount(accountKey, window, previousSession);
+    },
+    session: () => reader.session(),
+  });
+  expect(synced(result)).toEqual([
+    [giro.accountKey, 'complete', null],
+    [extra.accountKey, 'failed', 'stateWriteFailed'],
+    [savings.accountKey, 'notRead', null],
+  ]);
+  expect(reader.calls.map((call) => call.accountKey)).toEqual([giro.accountKey]);
+  expect(store.state(giro.accountKey).committed?.through).toBe(range.to);
+  expect(store.account(extra.accountKey).runs).toEqual([]);
+});
+
 test('an unfinished run on a stored account outside the configuration requires recovery before any read', async () => {
   const all = new MemoryAccountStore([giro, extra, savings, stale]);
   const crashed = await all.withAccount(stale.accountKey, range, async () => {

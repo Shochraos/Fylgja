@@ -459,11 +459,10 @@ test('a login commit is single-use, checked and rolled back when the op throws',
 test('recoverInterruptedRun closes the unfinished runs of every account of the login and halts the login', async () => {
   const login = new MemoryAccountStore([first, second]);
   expect(await syncAccount(login, window, read)).toMatchObject({ kind: 'complete' });
-  for (const accountKey of [first.accountKey, second.accountKey]) {
-    await login.withAccount(accountKey, range, async () => {
-      throw new Error('Synthetic crash');
-    });
-  }
+  await login.withAccount(first.accountKey, range, async () => {
+    throw new Error('Synthetic crash');
+  });
+  login.account(second.accountKey).runs.push({ window: range, result: null });
   expect(await login.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
   expect(await login.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
   expect(login.account(first.accountKey).runs.map((run) => run.result)).toEqual(['complete', 'interrupted']);
@@ -550,4 +549,54 @@ test('a stored account that belongs to another login gives accountKeyMismatch', 
   const login = new MemoryAccountStore([first], other.bank);
   expect(await login.withAccount(first.accountKey, range, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
   expect(login.account(first.accountKey).runs).toEqual([]);
+});
+
+test('a new account key for an IBAN another account of the login already has gives accountKeyMismatch and writes nothing', async () => {
+  const login = new MemoryAccountStore([first]);
+  expect(await syncAccount(login, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  const renamed = new MemoryAccountStore([{ ...first, accountKey: 'state-test-renamed' }], login.bank);
+  let called = false;
+  const outcomes = {
+    account: await renamed.withAccount('state-test-renamed', range, async () => {
+      called = true;
+    }),
+    login: await renamed.withLogin(loginKey, async () => {
+      called = true;
+    }),
+  };
+  const mismatch = { kind: 'failed', reason: 'accountKeyMismatch' } as const;
+  expect({ outcomes, called }).toEqual({ outcomes: { account: mismatch, login: mismatch }, called: false });
+  expect([...login.bank.accounts.keys()]).toEqual([first.accountKey]);
+  expect(login.account(first.accountKey).runs.map((run) => run.result)).toEqual(['complete']);
+  expect(login.account(first.accountKey).bookings.size).toBe(1);
+});
+
+test.each([
+  [
+    'an open login journal',
+    async (login: MemoryAccountStore) => {
+      await login.withLogin(loginKey, async (tx) => {
+        await tx.openJournal();
+        throw new Error('Synthetic crash after the bank call');
+      });
+    },
+  ],
+  [
+    'an unfinished run of another account',
+    async (login: MemoryAccountStore) => {
+      await login.withAccount(second.accountKey, range, async () => {
+        throw new Error('Synthetic crash after the reader started');
+      });
+    },
+  ],
+] as const)('withAccount outside a login op returns recoveryRequired after %s without calling the op', async (_name, interrupt) => {
+  const login = new MemoryAccountStore([first, second]);
+  await interrupt(login);
+  let called = false;
+  const result = await login.withAccount(first.accountKey, range, async () => {
+    called = true;
+  });
+  expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expect({ called, runs: login.account(first.accountKey).runs }).toEqual({ called: false, runs: [] });
+  expect(await syncAccount(login.reopen(), window, noRead)).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
 });

@@ -58,6 +58,7 @@ export interface MemoryLoginData {
 export interface MemoryAccountData {
   held: boolean;
   readonly login: MemoryLoginData;
+  readonly iban: string;
   checkpoint: { readonly window: DateRange; readonly through: string } | null;
   bookings: Map<string, MemoryBooking>;
   balances: MemoryBalance[];
@@ -160,6 +161,7 @@ export class MemoryAccountStore implements BankStore {
   readonly #sessionKey: string;
   readonly #failures: CommitFailure[] = [];
   readonly #scopes = new LoginScopes();
+  #loginProbeFails = false;
 
   constructor(
     accounts: string | StoreAccount | readonly StoreAccount[],
@@ -176,9 +178,17 @@ export class MemoryAccountStore implements BankStore {
     const { loginKey } = this.#profile;
     if (!data.logins.has(loginKey))
       data.logins.set(loginKey, { loginKey, held: false, authHalted: false, session: null, sessionKey: null, journalOpen: false });
-    for (const { accountKey } of this.#profile.accounts) {
-      if (data.accounts.has(accountKey)) continue;
-      data.accounts.set(accountKey, { held: false, login: this.login, checkpoint: null, bookings: new Map(), balances: [], runs: [] });
+    for (const { accountKey, iban } of this.#profile.accounts) {
+      if (data.accounts.has(accountKey) || this.#loginAccounts().some((account) => account.iban === iban)) continue;
+      data.accounts.set(accountKey, {
+        held: false,
+        login: this.login,
+        iban,
+        checkpoint: null,
+        bookings: new Map(),
+        balances: [],
+        runs: [],
+      });
     }
   }
 
@@ -200,6 +210,17 @@ export class MemoryAccountStore implements BankStore {
 
   failNextCommit(failure: CommitFailure = 'rejected'): void {
     this.#failures.push(failure);
+  }
+
+  failNextLoginProbe(): void {
+    this.#loginProbeFails = true;
+  }
+
+  async #loginAlive(): Promise<boolean> {
+    await Promise.resolve();
+    const alive = !this.#loginProbeFails;
+    this.#loginProbeFails = false;
+    return alive;
   }
 
   reopen(): MemoryAccountStore {
@@ -320,11 +341,22 @@ export class MemoryAccountStore implements BankStore {
     if (rejected) return rejected;
     const target = this.account(accountKey);
     const currency = this.#profile.accounts.find((account) => account.accountKey === accountKey)?.currency ?? '';
-    return this.#scopes.account((insideLogin) =>
-      this.#locked<R | AccountFailure>(insideLogin ? [target] : [target.login, target], () =>
-        this.#runAccount(target, currency, window, op),
-      ),
-    );
+    return this.#scopes.account(async (loginAlive) => {
+      if (loginAlive && !(await loginAlive())) return failed('stateWriteFailed');
+      const insideLogin = loginAlive !== undefined;
+      return this.#locked<R | AccountFailure>(insideLogin ? [target] : [target.login, target], () =>
+        this.#runAccount(target, currency, window, op, insideLogin),
+      );
+    });
+  }
+
+  #interrupted(target: MemoryAccountData, insideLogin: boolean): boolean {
+    if (insideLogin) return target.runs.some((run) => run.result === null);
+    return this.#loginInterrupted();
+  }
+
+  #loginInterrupted(): boolean {
+    return this.login.journalOpen || this.#loginAccounts().some((account) => account.runs.some((run) => run.result === null));
   }
 
   async #runAccount<R>(
@@ -332,8 +364,9 @@ export class MemoryAccountStore implements BankStore {
     currency: string,
     window: DateRange | null,
     op: (tx: AccountTransaction) => Promise<R>,
+    insideLogin: boolean,
   ): Promise<R | AccountFailure> {
-    if (target.runs.some((run) => run.result === null)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
+    if (this.#interrupted(target, insideLogin)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
     let state: AccountState;
     const loaded = loginFields(target.login);
     try {
@@ -399,7 +432,7 @@ export class MemoryAccountStore implements BankStore {
     if (rejected) return rejected;
     const login = this.login;
     return this.#locked<R | StoreFailure>([login], async () => {
-      const interrupted = login.journalOpen || this.#loginAccounts().some((account) => account.runs.some((run) => run.result === null));
+      const interrupted = this.#loginInterrupted();
       if (interrupted && whenInterrupted !== undefined) return whenInterrupted;
       const loaded = loginFields(login);
       let state: LoginState;
@@ -415,28 +448,30 @@ export class MemoryAccountStore implements BankStore {
       try {
         const { value, outcome } = await runWithSingleCommit<R, StagedLogin, LoginWrite, never>(
           (write) =>
-            this.#scopes.run((scope) =>
-              op(
-                Object.freeze({
-                  state: Object.freeze(state),
-                  interrupted,
-                  openJournal: async () => {
-                    await Promise.resolve();
-                    if (interrupted || !mayOpenJournal(scope)) throw new ValidationError('stateWriteFailed');
-                    login.journalOpen = true;
-                  },
-                  commit: (next: LoginState) =>
-                    !interrupted && startLoginWrite(scope)
-                      ? write({ kind: 'state', next })
-                      : Promise.reject(new ValidationError('stateWriteFailed')),
-                  saveSession: async (session: string) => {
-                    if (interrupted || !startLoginWrite(scope)) throw new ValidationError('stateWriteFailed');
-                    await write({ kind: 'session', session });
-                    return saved;
-                  },
-                }),
-                sessionDiscarded,
-              ),
+            this.#scopes.run(
+              () => this.#loginAlive(),
+              (scope) =>
+                op(
+                  Object.freeze({
+                    state: Object.freeze(state),
+                    interrupted,
+                    openJournal: async () => {
+                      await Promise.resolve();
+                      if (interrupted || !mayOpenJournal(scope)) throw new ValidationError('stateWriteFailed');
+                      login.journalOpen = true;
+                    },
+                    commit: (next: LoginState) =>
+                      !interrupted && startLoginWrite(scope)
+                        ? write({ kind: 'state', next })
+                        : Promise.reject(new ValidationError('stateWriteFailed')),
+                    saveSession: async (session: string) => {
+                      if (interrupted || !startLoginWrite(scope)) throw new ValidationError('stateWriteFailed');
+                      await write({ kind: 'session', session });
+                      return saved;
+                    },
+                  }),
+                  sessionDiscarded,
+                ),
             ),
           async (write) => {
             const attempt = await this.#stageLogin(write, loaded);

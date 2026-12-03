@@ -1206,12 +1206,15 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
       await withLoginStore(url, key, async (store) => {
+        expect(await store.withLogin(loginKey, async () => 'accounts stored')).toBe('accounts stored');
         await commitInitial(store, [first]);
         await crash(url, store, accountKey);
       });
-      await withLoginStore(url, key, async (store) => {
-        await crash(url, store, secondKey);
-      });
+      await withClient(
+        url,
+        (sql) => sql`insert into sync_runs (account_id, started_at, window_from, window_to)
+          select id, now(), ${window.from}, ${window.to} from accounts where account_key = ${secondKey}`,
+      );
       await withLoginStore(url, key, async (store) => {
         expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
         expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'notNeeded' });
@@ -1370,6 +1373,95 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
         },
         [account],
       );
+    });
+  });
+
+  test('a new account key for an IBAN another account of the login already has gives accountKeyMismatch and writes nothing', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, (store) => commitInitial(store, [first]), [account]);
+      const renamed = { ...account, accountKey: 'store-test-renamed' };
+      let called = false;
+      await withLoginStore(
+        url,
+        key,
+        async (store) => {
+          const outcomes = {
+            account: await store.withAccount(renamed.accountKey, window, async () => {
+              called = true;
+            }),
+            login: await store.withLogin(loginKey, async () => {
+              called = true;
+            }),
+          };
+          const mismatch = { kind: 'failed', reason: 'accountKeyMismatch' } as const;
+          expect(outcomes).toEqual({ account: mismatch, login: mismatch });
+        },
+        [renamed],
+      );
+      expect(called).toBe(false);
+      await withClient(url, async (sql) => {
+        expect(await sql`select account_key from accounts`).toEqual([{ account_key: accountKey }]);
+        expect(await counts(sql)).toEqual({ bookings: 1, snapshots: 1, states: 1, runs: 1, open: 0 });
+      });
+    });
+  });
+
+  test.each([
+    [
+      'an open login journal',
+      async (_url: string, store: PostgresAccountStore) => {
+        await store.withLogin(loginKey, async (tx) => {
+          await tx.openJournal();
+          throw new Error('synthetic crash after the bank call');
+        });
+      },
+    ],
+    ['an unfinished run of another account', (url: string, store: PostgresAccountStore) => crash(url, store, secondKey).then(() => {})],
+  ] as const)('withAccount outside a login op returns recoveryRequired after %s without calling the op', async (_name, interrupt) => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, (store) => interrupt(url, store));
+      await withLoginStore(url, key, async (store) => {
+        let called = false;
+        const result = await store.withAccount(accountKey, window, async () => {
+          called = true;
+        });
+        expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+        expect(called).toBe(false);
+      });
+      await withClient(url, async (sql) => {
+        const runs: { account_key: string }[] = await sql`select account_key from sync_runs join accounts on accounts.id = account_id`;
+        expect(runs.filter((run) => run.account_key === accountKey)).toEqual([]);
+      });
+    });
+  });
+
+  test('a lost login transaction stops the next account before its transaction and keeps the first checkpoint', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(url, await newKey(), async (store) => {
+        let called = false;
+        let next: unknown = 'not started';
+        await store.withLogin(loginKey, async () => {
+          await commitInitial(store, [first]);
+          await withClient(
+            url,
+            (sql) => sql`select pg_terminate_backend(pid, 5000) from pg_locks
+              where locktype = 'advisory' and granted and database = (select oid from pg_database where datname = current_database())`,
+          );
+          next = await store.withAccount(secondKey, window, async () => {
+            called = true;
+            return 'read';
+          });
+        });
+        expect({ next, called }).toEqual({ next: { kind: 'failed', reason: 'stateWriteFailed' }, called: false });
+      });
+      await withClient(url, async (sql) => {
+        expect(await counts(sql)).toEqual({ bookings: 1, snapshots: 1, states: 1, runs: 1, open: 0 });
+        expect(await sql`select account_key, through::text from sync_state join accounts on accounts.id = account_id`).toEqual([
+          { account_key: accountKey, through: window.to },
+        ]);
+      });
     });
   });
 });
