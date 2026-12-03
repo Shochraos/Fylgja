@@ -9,6 +9,7 @@ import { databaseAvailable } from './fixtures/test-database';
 
 const loginKey = '50010517';
 const account = { accountKey: 'migrated-account', bankCode: loginKey, iban: 'DE02500105170000000000', currency: 'EUR' };
+const second = { accountKey: 'migrated-second', bankCode: loginKey, iban: 'DE89370400440532013000', currency: 'EUR' };
 const window = { from: '2026-01-01', to: '2026-01-31' } as const;
 const loginMigration = '0001_white_namorita';
 
@@ -39,6 +40,13 @@ async function seedLoginVersion(sql: SQL): Promise<void> {
   await sql`
     insert into sync_state (account_id, window_from, window_to, through, updated_at)
     values (${row.id}, ${window.from}, ${window.to}, ${window.to}, now())`;
+  const [other]: { id: string }[] = await sql`
+    insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
+    values (${second.accountKey}, ${second.bankCode}, ${second.iban}, ${second.currency}, now(), ${login.id}) returning id`;
+  if (!other) throw new Error('no account');
+  await sql`
+    insert into sync_runs (account_id, started_at, window_from, window_to)
+    values (${other.id}, now(), ${window.from}, ${window.to})`;
 }
 
 function kept(sql: SQL) {
@@ -53,7 +61,7 @@ function kept(sql: SQL) {
 }
 
 describe.skipIf(!databaseAvailable)('the pending bookings migration', () => {
-  test('keeps bookings, the checkpoint and a halted login unchanged and adds an empty pending_bookings table', async () => {
+  test('keeps bookings, the checkpoint, a halted login and an unfinished run unchanged and adds an empty pending_bookings table', async () => {
     await withDatabaseAtMigration(loginMigration, async (url) => {
       const before = await withClient(url, async (sql) => {
         await seedLoginVersion(sql);
@@ -78,7 +86,11 @@ describe.skipIf(!databaseAvailable)('the pending bookings migration', () => {
       });
       const db = openDatabase(url);
       try {
-        const store = new PostgresAccountStore(db, await newKey(), account);
+        const store = new PostgresAccountStore(db, await newKey(), [account, second]);
+        const interrupted = { kind: 'recoveryRequired', reason: 'interruptedRun' } as const;
+        expect(await store.withAccount(second.accountKey, window, async () => 'ran')).toEqual(interrupted);
+        expect(await store.withAccount(account.accountKey, null, async () => 'ran')).toEqual(interrupted);
+        expect(await store.recoverInterruptedRun(loginKey, { acknowledgeUnknownOutcome: true })).toEqual({ kind: 'recovered' });
         expect(await store.withAccount(account.accountKey, null, async (tx) => tx.state)).toMatchObject({
           authHalted: true,
           session: null,

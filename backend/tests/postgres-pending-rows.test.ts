@@ -7,6 +7,8 @@ import type { PostgresAccountStore } from '../src/storage/postgres-account-store
 import { pendingBookings } from '../src/storage/schema';
 import {
   accountKey,
+  balance,
+  balanceEvidence,
   big,
   booking,
   committedState,
@@ -267,8 +269,38 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
         for (const [, pending] of cases) {
           expect(await attemptPending(store, pending as readonly PendingEntry[])).toEqual({ reason: 'stateWriteFailed', message: '' });
           expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1)]);
-          await withClient(url, async (sql) => expect(await counts(sql)).toMatchObject({ bookings: 3, snapshots: 1, open: 0 }));
+          await withClient(url, async (sql) => {
+            expect(await counts(sql)).toMatchObject({ bookings: 3, snapshots: 1, open: 0 });
+            expect(await sql`select result from sync_runs order by id desc limit 1`).toEqual([{ result: 'rejected' }]);
+          });
         }
+      });
+    });
+  });
+
+  test('extra fields on a pending entry are dropped', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store, db) => {
+        const extra = { ...reserved, entryStatus: 'pending', note: 'fixture extra field' } as PendingEntry;
+        await commitPending(store, [extra, undated]);
+        expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1), pendingRow(undated, 2, 1)]);
+      });
+    });
+  });
+
+  test('a commit whose state does not read back leaves the pending rows', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store, db) => {
+        await commitPending(store, [reserved]);
+        const rows = [first, second, third];
+        const outcome = await store.withAccount(accountKey, window, (tx) =>
+          rejectionOf(tx.commit(committedState([first, second]), pendingDelivery(rows, [undated, blank]))),
+        );
+        expect(outcome).toEqual({ reason: 'stateWriteFailed', message: '' });
+        expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1)]);
+        await withClient(url, async (sql) => {
+          expect(await sql`select result from sync_runs order by id`).toEqual([{ result: 'complete' }, { result: 'rejected' }]);
+        });
       });
     });
   });
@@ -278,11 +310,24 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
       await withStore(url, await newKey(), async (store, db) => {
         const huge = { ...undated, amountMinor: big };
         const negative = { ...reserved, amountMinor: -big };
-        await commitPending(store, [huge, negative, reserved, undated], [first, second]);
-        const rows = await storedPending(db);
-        expect(rows.map((row) => row.amountMinor)).toEqual([big, -big, -1999n, -424_242n]);
-        expect(rows[0]?.amountMinor).toBe(big);
-        expect(rows[1]?.amountMinor).toBe(-big);
+        const rows = [first, second];
+        const state = committedState(rows);
+        const small = { ...balance, amountMinor: 123n };
+        const next = state.committed && {
+          ...state,
+          committed: { ...state.committed, balance: { ...balanceEvidence, amountMinor: '123' } },
+        };
+        if (!next) throw new Error('no committed state');
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit(next, { bookings: rows, balance: small, added: 2, pending: [huge, negative, reserved, undated] });
+            return 'committed';
+          }),
+        ).toBe('committed');
+        const stored = await storedPending(db);
+        expect(stored.map((row) => row.amountMinor)).toEqual([big, -big, -1999n, -424_242n]);
+        expect(stored[0]?.amountMinor).toBe(big);
+        expect(stored[1]?.amountMinor).toBe(-big);
         await withClient(url, async (sql) => {
           expect(await sql`select amount_minor::text as amount from pending_bookings order by position`).toEqual([
             { amount: '9007199254740993' },
@@ -292,11 +337,11 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
           ]);
           expect(await counts(sql)).toEqual({ bookings: 2, snapshots: 1, states: 1, runs: 1, open: 0 });
           expect(
-            await sql`select (select count(*)::int from bookings where amount_minor in (-1999, -424242, -9007199254740993)) as bookings,
-              (select count(*)::int from balance_snapshots where amount_minor <> 9007199254740993) as snapshots`,
+            await sql`select (select count(*)::int from bookings where amount_minor not in (-155)) as bookings,
+              (select count(*)::int from balance_snapshots where amount_minor <> 123) as snapshots`,
           ).toEqual([{ bookings: 0, snapshots: 0 }]);
         });
-        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual(committedState([first, second]));
+        expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual(next);
       });
     });
   });
