@@ -98,7 +98,7 @@ The reader requests closed booking dates within the period the bank advertises. 
 
 The live check has four commands: `read`, `import`, `reset-auth` and `recover`. Its messages name only the command. With Docker, run a command as `docker compose run --rm -it app <command>`. In the development shell, run it from `backend/` as `bun run live-check <command>`; it reads the same variables from your environment as Docker reads from `.env`.
 
-The live check reads one closed period from your own ING account and saves the bookings and the booked balance to the database. Run it by hand in a terminal on your own machine. `read` asks for your ING username and PIN at hidden prompts, so it needs an interactive terminal: always pass `-it` to `docker compose run`. It refuses to read from pipes, files or CI, or whenever the `CI` variable is set. `import`, `reset-auth` and `recover` never prompt or contact ING. CI never runs the live check.
+The live check reads one closed period from your own ING account and saves the bookings and the booked balance to the database. Run it by hand in a terminal on your own machine. `read` asks for your ING username and PIN at hidden prompts, so it needs an interactive terminal: always pass `-it` to `docker compose run`. It refuses to read from pipes, files or CI, or whenever the `CI` variable is set. `import`, `reset-auth` and `recover` never prompt or contact ING. CI never runs `read`; it only imports a synthetic file.
 
 If you used the earlier file-based version, import its `bookings.json` once before your first read in the database, so that the saved bookings keep their IDs. The import sets the checkpoint to the date of the last booking in the file, not to the end of your last read. The earlier FinTS session is not imported: the first read in Docker logs in as a new installation, and ING registers it as a new device. Mount the file read-only into the container and pass its path inside the container:
 
@@ -149,7 +149,7 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
 
-If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (stateUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. `reset-auth` clears the stored session and any login halt, and nothing else. The next read logs in as a new installation, and ING registers it as a new device.
+If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (stateUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
 
 ### Sync diagnostics
 
