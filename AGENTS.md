@@ -34,6 +34,7 @@ From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --n
 - Keep agent-only notes, evidence and handoffs under the ignored `.hermes/` directory. Verify they stay untracked and excluded from packages. Preserve `.hermes/IDEA.md` and unconsumed handoffs.
 - Work on a task branch, not `main`. Keep follow-up fixes on that branch while its PR is open. Preserve unrelated changes and review the exact diff before delivery. Do not merge or rewrite history without explicit authorization.
 - Keep `README.md` user-facing and current. Preserve `UNLICENSE` and third-party notices.
+- Temporary development workarounds, such as the command-line live check, are listed in issue #43. Add each new one there when you introduce it, and remove them only as that issue describes.
 
 ## Issue-driven development
 
