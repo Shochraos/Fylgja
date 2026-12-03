@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { Statement } from 'lib-fints';
-import { FinTSClient, FinTSConfig, Mt940Parser } from 'lib-fints';
+import type { FinTSTransport, NotedStatement, Segment } from 'lib-fints';
+import { FinTSClient, FinTSConfig, Message, Mt940Parser } from 'lib-fints';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakePending, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { ingFinTsUrl } from '../src/banking/fints/ing-transport';
@@ -113,10 +113,52 @@ describe('strict MT942 parser', () => {
     expect(statement?.transactions[0]).toMatchObject({ additionalInformation: '/OCMT/EUR5,00/', purpose: 'Fixture pending' });
   });
 
-  test('accepts a statement-level :86: without attaching it to the last entry', () => {
-    const [statement] = pending(swap(standard, '-', ':86:Statement information', 'continued', '-'));
+  const noSummaries = without(without(standard, ':90D:1EUR5,00'), ':90C:0EUR0,');
+  const statementInformation = [':86:999?00Statement info?20SVWZ+STATEMENT LEVEL', 'continued', '-'];
+  const fixtureEntry = { purpose: 'Fixture pending', bookingText: 'Kartenzahlung', transactionCode: '106' };
+
+  test('keeps the terminator out of the last description in a frame without summaries', () => {
+    const [statement] = pending(noSummaries);
     expect(statement?.transactions).toHaveLength(1);
-    expect(statement?.transactions[0]?.purpose).toBe('Fixture pending');
+    expect(statement?.transactions[0]).toMatchObject(fixtureEntry);
+  });
+
+  test('keeps the terminator out of every last description in two frames without summaries', () => {
+    const body = noSummaries.slice(1, -1);
+    const statements = pending([
+      '',
+      ...body,
+      '',
+      ...swap(body, ':86:106?00Kartenzahlung?20SVWZ+Fixture pending', ':86:106?00Kartenzahlung?20SVWZ+Second'),
+      '',
+    ]);
+    expect(statements.map((statement) => statement.transactions[0]?.purpose)).toEqual(['Fixture pending', 'Second']);
+  });
+
+  test('keeps the terminator out of the supplementary line of an entry without :86:', () => {
+    const [statement] = pending(without(noSummaries, ':86:106?00Kartenzahlung?20SVWZ+Fixture pending'));
+    expect(statement?.transactions).toHaveLength(1);
+    expect(statement?.transactions[0]?.additionalInformation).toBe('');
+    expect(statement?.transactions[0]?.purpose).toBeUndefined();
+  });
+
+  test('keeps a statement-level :86: off the last entry in a frame without summaries', () => {
+    const [statement] = pending(swap(noSummaries, '-', ...statementInformation));
+    expect(statement?.transactions).toHaveLength(1);
+    expect(statement?.transactions[0]).toMatchObject(fixtureEntry);
+  });
+
+  test('keeps a statement-level :86: off the last entry in a frame with summaries', () => {
+    const [statement] = pending(swap(standard, '-', ...statementInformation));
+    expect(statement?.transactions).toHaveLength(1);
+    expect(statement?.transactions[0]).toMatchObject(fixtureEntry);
+  });
+
+  test('attributes a lone :86: after an entry to that entry, like the frame counter', () => {
+    const lines = without(noSummaries, ':86:106?00Kartenzahlung?20SVWZ+Fixture pending');
+    const [statement] = pending(swap(lines, '-', ...statementInformation));
+    expect(statement?.transactions).toHaveLength(1);
+    expect(statement?.transactions[0]).toMatchObject({ bookingText: 'Statement info', transactionCode: '999' });
   });
 
   test('rejects a missing :34F:', () => {
@@ -179,11 +221,11 @@ const wrapper: Record<Format, string> = {
   camt: 'CAMT pending parsing failed',
 };
 
-async function readPending(scenario: IngScenario, format: Format) {
+async function readPending(scenario: IngScenario, format: Format, exchange?: (bank: FinTSTransport) => FinTSTransport) {
   const bank = fakeIngBank(scenario, format);
   const client = new FinTSClient(
     FinTSConfig.forFirstTimeUse(fakeIng.productId, '1', ingFinTsUrl, '50010517', fakeIng.userId, fakeIng.pin),
-    bank.exchange,
+    exchange ? exchange(bank.exchange) : bank.exchange,
   );
   await client.synchronize();
   return client.getAccountStatements('0000000042', new Date(fakeWindow.from), new Date(fakeWindow.to), format === 'camt');
@@ -199,10 +241,54 @@ async function failedRead(scenario: IngScenario, format: Format) {
   return failure;
 }
 
-const noted = (response: { notedStatements?: Statement[] }) => {
+const noted = (response: { notedStatements?: NotedStatement[] }) => {
   if (!response.notedStatements) throw new Error('Pending statements are missing');
   return response.notedStatements;
 };
+
+const statementSegment: Record<Format, string> = { mt940: 'HIKAZ', camt: 'HICAZ' };
+const trailer = "'HNHBS:";
+
+function withLength(wire: string): string {
+  return wire.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(wire.length).padStart(12, '0')}`);
+}
+
+function editStatementReply(format: Format, edit: (wire: string) => string, edited: string[]) {
+  return (bank: FinTSTransport): FinTSTransport =>
+    async (url, request) => {
+      const response = await bank(url, request);
+      if (!request.includes('PAGE?+2') || !response.includes(`'${statementSegment[format]}:`)) return response;
+      const changed = withLength(edit(response));
+      if (changed === response) throw new Error('Fixture mutation did not change data');
+      edited.push(changed);
+      return changed;
+    };
+}
+
+function appendEmptyPending(wire: string): string {
+  const end = wire.lastIndexOf(trailer);
+  if (end < 0) throw new Error('Fixture reply has no trailer');
+  return `${wire.slice(0, end)}+@0@${wire.slice(end)}`;
+}
+
+function editPendingPart(change: (part: string) => string) {
+  return (wire: string) => {
+    const end = wire.lastIndexOf(trailer);
+    const prefix = [...wire.matchAll(/@(\d+)@/g)].find((match) => match.index + match[0].length + Number(match[1]) === end);
+    if (!prefix) throw new Error('Fixture reply has no pending part');
+    const start = prefix.index + prefix[0].length;
+    const part = change(wire.slice(start, end));
+    return `${wire.slice(0, prefix.index)}@${part.length}@${part}${wire.slice(end)}`;
+  };
+}
+
+function replaceOnce(part: string, search: string, replacement: string): string {
+  if (part.split(search).length !== 2) throw new Error('Fixture text is not unique');
+  return part.replace(search, replacement);
+}
+
+const decodedNoted = (wire: string, format: Format) =>
+  Message.decode(wire).findSegment<Segment & { notedTransactions?: unknown }>(statementSegment[format])?.notedTransactions;
 
 describe('pending part of the simulated ING statement answer', () => {
   test('MT940 answer yields the pending fixture', async () => {
@@ -232,7 +318,8 @@ describe('pending part of the simulated ING statement answer', () => {
     const [statement, ...rest] = noted(response);
     expect(rest).toHaveLength(0);
     expect(statement).toMatchObject({ account: fakeIng.iban, accountCurrency: 'EUR' });
-    expect(statement?.openingBalance).toBeUndefined();
+    expect(Object.hasOwn(statement ?? {}, 'openingBalance')).toBe(false);
+    expect(Object.hasOwn(statement ?? {}, 'closingBalance')).toBe(false);
     expect(statement?.transactions).toHaveLength(1);
     expect(statement?.transactions[0]).toMatchObject({
       amountText: '-5.00',
@@ -289,5 +376,42 @@ describe('pending part of the simulated ING statement answer', () => {
     expect(floor[0]?.transactions).toHaveLength(1);
     expect((await failedRead('pending-sum', 'camt')).message).toBe(wrapper.camt);
     expect((await failedRead('pending-bad-date', 'camt')).message).toBe(wrapper.camt);
+  });
+
+  test.each([
+    ['mt940', ''],
+    ['camt', ['']],
+  ] as const)('%s answer with an empty pending element yields no pending statements', async (format, shape) => {
+    const edited: string[] = [];
+    const response = await readPending('no-pending', format, editStatementReply(format, appendEmptyPending, edited));
+    expect(edited).toHaveLength(1);
+    expect(decodedNoted(edited[0] ?? '', format)).toEqual(shape);
+    expect(response.statements.length).toBeGreaterThan(0);
+    expect(response.notedStatements).toEqual([]);
+  });
+
+  const pendingDates = '<BookgDt><Dt>2026-02-01</Dt></BookgDt><ValDt><Dt>2026-02-02</Dt></ValDt>';
+  test.each([
+    ['only a booking date', pendingDates, '<BookgDt><Dt>2026-02-01</Dt></BookgDt>', '2026-02-01', undefined],
+    ['only a value date', pendingDates, '<ValDt><Dt>2026-02-02</Dt></ValDt>', undefined, '2026-02-02'],
+    ['no entry count', '<TxsSummry><TtlNtries><NbOfNtries>1</NbOfNtries></TtlNtries></TxsSummry>', '', '2026-02-01', '2026-02-02'],
+  ] as const)('CAMT pending entry with %s is accepted', async (_name, search, replacement, bookingDate, valueDate) => {
+    const edited: string[] = [];
+    const response = await readPending(
+      'initial',
+      'camt',
+      editStatementReply(
+        'camt',
+        editPendingPart((part) => replaceOnce(part, search, replacement)),
+        edited,
+      ),
+    );
+    expect(edited).toHaveLength(1);
+    const [statement, ...rest] = noted(response);
+    expect(rest).toHaveLength(0);
+    expect(statement?.transactions).toHaveLength(1);
+    expect(statement?.transactions[0]?.amountText).toBe('-5.00');
+    expect(statement?.transactions[0]?.bookingDateText).toBe(bookingDate);
+    expect(statement?.transactions[0]?.valueDateText).toBe(valueDate);
   });
 });
