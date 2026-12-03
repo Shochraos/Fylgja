@@ -25,6 +25,7 @@ Open `.env` in a text editor and replace every placeholder, so that your values 
 - `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session stored in the database. Generate it with `openssl rand -base64 32` and paste the output. Read [the session key](#the-session-key) before you lose or change it.
 - `POSTGRES_PASSWORD` is the password of the bundled database. Generate it with `openssl rand -hex 24`. Hexadecimal characters keep the connection URL valid.
 - `DATABASE_URL` tells the live check where its database is. For the bundled database, keep `postgres://finance:CHANGE_ME@postgres:5432/finance` and replace `CHANGE_ME` with the same password as `POSTGRES_PASSWORD`.
+- `COMPOSE_PROFILES=bundled-db` makes every `docker compose` command include the bundled database, so `docker compose run` starts it and waits until it is ready.
 
 Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read.
 
@@ -36,11 +37,21 @@ docker compose --profile bundled-db up -d postgres
 
 It runs in its own container and keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port, so only the other containers of this project can reach it, under the name `postgres`. `docker compose --profile bundled-db down` stops it and keeps the volume. Adding `--volumes` to that command deletes all saved bookings.
 
+PostgreSQL reads `POSTGRES_PASSWORD` only when it creates the volume for the first time. Changing the value in `.env` later does not change the password. To change it, set the new password in the database first, then put it into both `POSTGRES_PASSWORD` and `DATABASE_URL`:
+
+```sh
+docker compose --profile bundled-db exec postgres psql -U finance -d finance -c "ALTER ROLE finance PASSWORD 'NEW_PASSWORD'"
+```
+
+Replace `NEW_PASSWORD` with the new value, for example from `openssl rand -hex 24`.
+
+The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. Ctrl-C and `docker stop` reach the command through a small init process.
+
 Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, and the database migrations. Every start applies pending migrations before the command runs.
 
 ### External database
 
-You can use your own PostgreSQL server instead of the bundled one. Set `DATABASE_URL` in `.env` to a database on that server and do not start the `bundled-db` profile. `POSTGRES_PASSWORD` is then unused. The role in the URL must be allowed to create tables in that database, because each start applies the migrations. Inside the container, `localhost` is the container itself, so use a host name or address that the container can reach.
+You can use your own PostgreSQL server instead of the bundled one. Set `DATABASE_URL` in `.env` to a database on that server, remove the `COMPOSE_PROFILES` line and do not start the `bundled-db` profile. Compose still reads the whole file, so keep `POSTGRES_PASSWORD` set to any non-empty value; it is otherwise unused. The role in the URL must be allowed to create tables in that database, because each start applies the migrations. Inside the container, `localhost` is the container itself, so use a host name or address that the container can reach.
 
 ### Development
 
@@ -85,15 +96,18 @@ The reader requests closed booking dates within the period the bank advertises. 
 
 ### Live check on your own machine
 
+The live check has four commands: `read`, `import`, `reset-auth` and `recover`. Its messages name only the command. With Docker, run a command as `docker compose run --rm -it app <command>`. In the development shell, run it from `backend/` as `bun run live-check <command>`; it reads the same variables from your environment as Docker reads from `.env`.
+
 The live check reads one closed period from your own ING account and saves the bookings and the booked balance to the database. Run it by hand in a terminal on your own machine. `read` asks for your ING username and PIN at hidden prompts, so it needs an interactive terminal: always pass `-it` to `docker compose run`. It refuses to read from pipes, files or CI, or whenever the `CI` variable is set. `import`, `reset-auth` and `recover` never prompt or contact ING. CI never runs the live check.
 
 If you used the earlier file-based version, import its `bookings.json` once before your first read in the database, so that the saved bookings keep their IDs and the checkpoint carries over. Mount the file read-only into the container and pass its path inside the container:
 
 ```sh
-docker compose run --rm -it -v "$HOME/.local/state/finance-tracker/ing-live/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json
+FILE="$HOME/.local/state/finance-tracker/ing-live/bookings.json"
+test -f "$FILE" && docker compose run --rm -it --user "$(id -u):$(id -g)" -v "$FILE:/import/bookings.json:ro" app import --file=/import/bookings.json
 ```
 
-Replace the path before the colon with the location of your file. The command prints how many bookings were new and how many were already saved. It refuses a file that belongs to another account key or IBAN, that has bookings after the saved checkpoint, or that disagrees with bookings already saved, and then imports nothing. Running the same import again adds nothing.
+Set `FILE` to the absolute path of your file. The earlier version saved the file readable only by you, so `--user` runs the import as your own user instead of the image's user. `test -f` stops before Docker runs if the path is wrong; otherwise Docker would create an empty directory in its place. The command prints how many bookings were new and how many were already saved. It refuses a file that belongs to another account key or IBAN, that has bookings after the saved checkpoint, or that disagrees with bookings already saved, and then imports nothing. Running the same import again adds nothing.
 
 Run the first-run safety step with a closed window within the last 90 days, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
 
@@ -105,19 +119,20 @@ Then run the same command again and enter both real values. It saves the booking
 
 To check an overlapping read, wait for a new booking and for its booking day to close. Then read a window that overlaps the previous one and ends on or after that day. It should report 1 new. Run the same window again. It should report 0 new.
 
-If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `docker compose run --rm -it app reset-auth`. Neither `reset-auth` nor `recover` contacts ING.
+If ING asks for approval, the command stops without submitting anything. If the login is refused, it halts authentication. Check your login in online banking, then run `reset-auth`. Neither `reset-auth` nor `recover` contacts ING.
 
 If a read fails and the reason does not explain why, do not retry right away. A login refusal that the command cannot match to its request can end as `failed (replyUncorrelated)` without halting authentication, so the next run logs in again. First confirm in online banking that your account is not locked and that your username and PIN are correct. Then run the same `read` command once more with `--diagnose` added after the dates. This is a real login attempt. After the usual result it prints one line per exchange with ING and, if a reply-correlation check failed, the name of that check. When the command checks the selected account, it also prints an `account` line: the account type as a category (for example `CheckingAccount`, or `absent` if ING does not state one), whether the IBAN, currency, bank and account number matched, and whether ING lists the balance and statement orders for the account. If the result is `unexpectedError`, the trace ends with a `failed stage:` line, followed by an `mt940` line when ING's statement layout was not accepted. The `failed stage:` line names the last step the read had started (`synchronization`, `discovery`, `statement` or `balance`) and a fixed label for where the error came from, for example `mt940Frame` when ING's statement layout was not accepted, `library` for the banking library or `reader` for this program. After `mt940Frame` it prints one more line starting with `mt940`: the statement and line number in ING's statement data where the layout check stopped, the total line count, the rule that failed, the kind of that line and of the line before it (a field tag such as `:86:`, or `blank`, `dash`, `dashText`, `colonText`, `text` or `none`) and the kind of line endings. If a text line itself starts like a field tag, that prefix of up to 5 characters can appear, but never values, amounts or other text; a value it cannot confirm is shown as `unknown`. Apart from the check names, the `account` line, the `failed stage:` line and the `mt940` line, which use only fixed labels, tag-like prefixes and line counts, the trace shows only the message structure and numeric ING codes. It never shows your login, IBAN, account number, amounts, booking text, ING's answer texts or error messages. Use it for one run, not routinely.
 
 ### Interrupted runs
 
-`busy` means another live check is using the same account. If a read stopped without finishing, for example because the container was killed, the next command returns `recoveryRequired` with `interruptedRun`. Run `docker compose run --rm -it app recover`. `Recovered.` means the unfinished run was closed, the previous checkpoint still applies and authentication is halted. Then run `docker compose run --rm -it app reset-auth` before the next read. Do not delete rows from the database to force a retry.
+`busy` means another live check is using the same account. If a read stopped without finishing, for example because the container was killed, the next command returns `recoveryRequired` with `interruptedRun`. Run `recover`. `Recovered.` means the unfinished run was closed, the previous checkpoint still applies and authentication is halted. Then run `reset-auth` before the next read. Do not delete rows from the database to force a retry.
 
 ### Backups
 
 The bookings, balances and checkpoints exist only in the database. Back it up with `pg_dump`. For the bundled database:
 
 ```sh
+umask 077
 docker compose --profile bundled-db exec -T postgres pg_dump -U finance -d finance --format=custom > finance-backup.dump
 ```
 
@@ -133,13 +148,7 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
 
-If the key is lost or changed after a read, the stored session can no longer be decrypted. `read`, `import` and `reset-auth` then end with `failed (stateUnreadable)`. Your bookings and checkpoint are not encrypted and stay intact. To continue, set a new key in `.env` and discard the stored sessions of all accounts in this database:
-
-```sh
-docker compose --profile bundled-db exec postgres psql -U finance -d finance -c "UPDATE sync_state SET session_ciphertext = NULL"
-```
-
-The next read then logs in as a new installation, and ING registers it as a new device.
+If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (stateUnreadable)` and tell you to run `reset-auth`. Your bookings, balances and checkpoint are not encrypted and stay intact. To continue, put a new key into `.env` and run `reset-auth`. It discards the stored session it cannot decrypt and changes nothing else. The next read logs in as a new installation, and ING registers it as a new device.
 
 ### Sync diagnostics
 
@@ -154,7 +163,8 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
 | Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
-| State and recovery | `platformUnsupported`, `statePathUnsafe`, `stateUnreadable`, `stateVersionUnsupported`, `stateWriteFailed`, `interruptedRun`, `recoveryAcknowledgementRequired` |
+| Import | `importInvalid`, `importConflict` |
+| State and recovery | `stateUnreadable`, `stateVersionUnsupported`, `stateWriteFailed`, `interruptedRun`, `recoveryAcknowledgementRequired` |
 
 ## Architecture
 

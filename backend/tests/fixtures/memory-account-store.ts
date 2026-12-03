@@ -44,6 +44,7 @@ export interface MemoryAccountData {
   held: boolean;
   authHalted: boolean;
   session: string | null;
+  sessionKey: string | null;
   checkpoint: { readonly window: DateRange; readonly through: string } | null;
   bookings: Map<string, MemoryBooking>;
   balances: MemoryBalance[];
@@ -56,9 +57,10 @@ interface Staged {
 }
 
 const defaultProfile = { bankCode: '50010517', iban: 'DE02500105170000000000', currency: 'EUR' } as const;
+const defaultSessionKey = 'memory-session-key';
 
 export function emptyAccountData(): MemoryAccountData {
-  return { held: false, authHalted: false, session: null, checkpoint: null, bookings: new Map(), balances: [], runs: [] };
+  return { held: false, authHalted: false, session: null, sessionKey: null, checkpoint: null, bookings: new Map(), balances: [], runs: [] };
 }
 
 function withoutText(booking: MemoryBooking): MemoryBooking {
@@ -70,8 +72,11 @@ function failed(reason: FailureReason): StoreFailure {
   return { kind: 'failed', reason };
 }
 
-function loadState(data: Staged['data']): AccountState {
-  if (data.checkpoint === null) return { authHalted: data.authHalted, session: data.session, committed: null };
+function loadState(data: Staged['data'], sessionKey: string, discardUnreadableSession = false): AccountState {
+  const readable = data.session === null || data.sessionKey === sessionKey;
+  if (!readable && !discardUnreadableSession) throw new ValidationError('stateUnreadable');
+  const session = readable ? data.session : null;
+  if (data.checkpoint === null) return { authHalted: data.authHalted, session, committed: null };
   const latest = data.balances.at(-1);
   const rows = evidenceRows(
     [...data.bookings.values()]
@@ -88,7 +93,7 @@ function loadState(data: Staged['data']): AccountState {
   if (!latest || !rows) throw new ValidationError('stateUnreadable');
   return {
     authHalted: data.authHalted,
-    session: data.session,
+    session,
     committed: {
       window: { ...data.checkpoint.window },
       through: data.checkpoint.through,
@@ -103,11 +108,13 @@ export class MemoryAccountStore implements AccountStore {
   readonly attempts: Delivery[] = [];
   readonly deliveries: Delivery[] = [];
   readonly #account: StoreAccount;
+  readonly #sessionKey: string;
   readonly #failures: CommitFailure[] = [];
 
-  constructor(account: string | StoreAccount, data: MemoryAccountData = emptyAccountData()) {
+  constructor(account: string | StoreAccount, data: MemoryAccountData = emptyAccountData(), sessionKey = defaultSessionKey) {
     this.#account = Object.freeze(typeof account === 'string' ? { accountKey: account, ...defaultProfile } : { ...account });
     this.data = data;
+    this.#sessionKey = sessionKey;
   }
 
   failNextCommit(failure: CommitFailure = 'rejected'): void {
@@ -115,11 +122,11 @@ export class MemoryAccountStore implements AccountStore {
   }
 
   reopen(): MemoryAccountStore {
-    return new MemoryAccountStore(this.#account, this.data);
+    return new MemoryAccountStore(this.#account, this.data, this.#sessionKey);
   }
 
   state(): AccountState {
-    return loadState(this.data);
+    return loadState(this.data, this.#sessionKey);
   }
 
   #precheck(accountKey: string): StoreFailure | undefined {
@@ -190,12 +197,13 @@ export class MemoryAccountStore implements AccountStore {
     const data = {
       authHalted: next.authHalted,
       session: next.session,
+      sessionKey: next.session === null ? null : this.#sessionKey,
       checkpoint: committed === null ? null : { window: { ...committed.window }, through: committed.through },
       bookings,
       balances,
     };
     try {
-      if (!sameState(loadState(data), next)) return rejected;
+      if (!sameState(loadState(data, this.#sessionKey), next)) return rejected;
     } catch {
       return rejected;
     }
@@ -203,10 +211,15 @@ export class MemoryAccountStore implements AccountStore {
     return { kind: 'committed', staged: { data, result: delivery === undefined ? 'stateUpdated' : 'complete' } };
   }
 
-  async withAccount<R>(
+  withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure> {
+    return this.#withAccount(accountKey, window, false, (tx) => op(tx));
+  }
+
+  async #withAccount<R>(
     accountKey: string,
     window: DateRange | null,
-    op: (tx: AccountTransaction) => Promise<R>,
+    discardUnreadableSession: boolean,
+    op: (tx: AccountTransaction, sessionDiscarded: boolean) => Promise<R>,
   ): Promise<R | AccountFailure> {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
     if (rejected) return rejected;
@@ -214,7 +227,7 @@ export class MemoryAccountStore implements AccountStore {
       if (this.data.runs.some((run) => run.result === null)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
       let state: AccountState;
       try {
-        state = loadState(this.data);
+        state = loadState(this.data, this.#sessionKey, discardUnreadableSession);
       } catch {
         return failed('stateUnreadable');
       }
@@ -223,7 +236,7 @@ export class MemoryAccountStore implements AccountStore {
       const runId = run ? this.data.runs.length : null;
       try {
         const { value, outcome } = await runWithSingleCommit(
-          (commit) => op(Object.freeze({ state, commit })),
+          (commit) => op(Object.freeze({ state, commit }), state.session === null && this.data.session !== null),
           (next, delivery) => this.#stage(state, runId, next, delivery),
         );
         if (outcome.kind === 'committed') Object.assign(this.data, outcome.staged.data);
@@ -250,8 +263,8 @@ export class MemoryAccountStore implements AccountStore {
   }
 
   async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | AccountFailure> {
-    return this.withAccount<{ readonly kind: 'reset' }>(accountKey, null, async ({ state, commit }) => {
-      if (state.authHalted) await commit({ ...state, authHalted: false, session: null });
+    return this.#withAccount<{ readonly kind: 'reset' }>(accountKey, null, true, async ({ state, commit }, sessionDiscarded) => {
+      if (state.authHalted || sessionDiscarded) await commit({ ...state, authHalted: false, session: null });
       return { kind: 'reset' };
     });
   }

@@ -22,6 +22,8 @@ const notInteractive = 'live-check read needs an interactive terminal. It never 
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const savedLine = 'Saved to the database.';
+const sessionKeyHint =
+  'The saved state could not be read. If FINANCE_TRACKER_SESSION_KEY was lost or changed, run reset-auth, then try again.';
 const readArgs = ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`];
 const invalidImport = 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.';
 const accountEnv = {
@@ -172,7 +174,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect(refused.code).toBe(1);
     expect(refused.out).toEqual([
       'authHalted (initializationRefused)',
-      'Login halted. Check your login in online banking, then run bun run live-check reset-auth.',
+      'Login halted. Check your login in online banking, then run reset-auth.',
     ]);
     const halted = await run('initial');
     expect(halted.code).toBe(1);
@@ -185,6 +187,27 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect(reset.terminal.rawModes).toEqual([]);
     const again = await run('initial');
     expect(again.code).toBe(0);
+  });
+
+  test('a changed session key refuses read and import until reset-auth, which keeps the bookings', async () => {
+    expect((await run('initial')).code).toBe(0);
+    const env = { FINANCE_TRACKER_SESSION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') };
+    const refused = await run('initial', { env });
+    expect(refused.code).toBe(1);
+    expect(refused.out).toEqual(['failed (stateUnreadable)', unfinishedRead, sessionKeyHint]);
+    expect(refused.counts.wire).toBe(0);
+    const file = await writeImportFile(validImportFile());
+    const imported = await run('initial', { env, args: ['import', `--file=${file}`] });
+    expect(imported.code).toBe(1);
+    expect(imported.out).toEqual(['failed (stateUnreadable)', 'The import did not finish. Note the reason above.', sessionKeyHint]);
+    const reset = await run('initial', { env, args: ['reset-auth'] });
+    expect(reset.code).toBe(0);
+    expect(reset.out).toEqual(['Authentication reset. The next read logs in again.']);
+    expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
+    const again = await run('initial', { env });
+    expect(again.code).toBe(0);
+    expect(again.out).toEqual(['complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(again.counts.wire).toBeGreaterThan(0);
   });
 
   test('reports a save the database rejects without moving the checkpoint, and the next read starts over', async () => {
@@ -236,7 +259,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     test('a read asks for recovery', async () => {
       const result = await run('initial');
       expect(result.code).toBe(1);
-      expect(result.out).toEqual(['recoveryRequired (interruptedRun)', 'A previous run was interrupted. Run bun run live-check recover.']);
+      expect(result.out).toEqual(['recoveryRequired (interruptedRun)', 'A previous run was interrupted. Run recover.']);
       expect(result.counts.wire).toBe(0);
     });
 
@@ -316,11 +339,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     await run('init-rejected');
     const result = await diagnosed('initial');
     expect(result.code).toBe(1);
-    expect(result.out).toEqual([
-      'authHalted',
-      'Login halted. Check your login in online banking, then run bun run live-check reset-auth.',
-      noExchange,
-    ]);
+    expect(result.out).toEqual(['authHalted', 'Login halted. Check your login in online banking, then run reset-auth.', noExchange]);
     expect(result.counts.wire).toBe(0);
   });
 
@@ -854,7 +873,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
     );
     const result = await importFile(text);
     expect(result.code).toBe(1);
-    expect(result.out).toEqual(['recoveryRequired (interruptedRun)', 'A previous run was interrupted. Run bun run live-check recover.']);
+    expect(result.out).toEqual(['recoveryRequired (interruptedRun)', 'A previous run was interrupted. Run recover.']);
     expect(await bookingCount()).toBe(0);
   });
 });

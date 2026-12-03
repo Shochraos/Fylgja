@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { failureReasons } from '../src/banking/fints/types';
+import type { ImportRefusal } from '../src/live-check/bookings-import';
 import { readLiveConfig } from '../src/live-check/settings';
 import { parseSessionKey } from '../src/storage/session-cipher';
 
@@ -22,6 +24,11 @@ interface Service {
   healthcheck?: { test?: string[] };
   stdin_open?: boolean;
   tty?: boolean;
+  init?: boolean;
+  read_only?: boolean;
+  cap_drop?: string[];
+  security_opt?: string[];
+  tmpfs?: string[];
 }
 
 function readCompose(): { services: Record<string, Service>; volumes?: Record<string, unknown> } {
@@ -63,6 +70,15 @@ describe('docker-compose.yml', () => {
     expect(app?.depends_on).toEqual({ postgres: { condition: 'service_healthy', required: false } });
     expect(app?.stdin_open).toBe(true);
     expect(app?.tty).toBe(true);
+  });
+
+  test('hardens the app container and forwards signals through an init process', () => {
+    const app = readCompose().services.app;
+    expect(app?.init).toBe(true);
+    expect(app?.read_only).toBe(true);
+    expect(app?.cap_drop).toEqual(['ALL']);
+    expect(app?.security_opt).toEqual(['no-new-privileges:true']);
+    expect(app?.tmpfs).toEqual(['/tmp']);
   });
 
   test('bundles postgres only in the bundled-db profile, pinned like CI', () => {
@@ -168,6 +184,7 @@ describe('.env files', () => {
   test('.env.example names every setting with placeholders', () => {
     const entries = readEnvExample();
     expect([...entries.keys()].sort()).toEqual([
+      'COMPOSE_PROFILES',
       'DATABASE_URL',
       'FINANCE_TRACKER_ACCOUNT_KEY',
       'FINANCE_TRACKER_IBAN',
@@ -177,6 +194,7 @@ describe('.env files', () => {
     ]);
     expect(entries.get('DATABASE_URL')).toBe('postgres://finance:CHANGE_ME@postgres:5432/finance');
     expect(entries.get('POSTGRES_PASSWORD')).toBe('CHANGE_ME');
+    expect(entries.get('COMPOSE_PROFILES')).toBe('bundled-db');
   });
 
   test('.env.example contains no real-looking secret or account', async () => {
@@ -184,5 +202,45 @@ describe('.env files', () => {
     expect(await parseSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
     expect(readLiveConfig(Object.fromEntries(entries))).toBe('ibanInvalid');
     for (const value of entries.values()) expect(value).not.toMatch(/[A-Za-z0-9+/]{32,}={0,2}/);
+  });
+});
+
+describe('README.md', () => {
+  const readme = read('README.md');
+
+  test('the reason table lists exactly the failure reasons and the import refusals', () => {
+    const start = readme.indexOf('| Area | Reasons |');
+    const end = readme.indexOf('\n\n', start);
+    expect(start).toBeGreaterThan(-1);
+    const listed = [...readme.slice(start, end).matchAll(/`([A-Za-z]+)`/g)].map((match) => match[1]);
+    const importOnly: readonly ImportRefusal[] = ['importInvalid', 'importConflict', 'accountKeyMismatch'];
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(listed.sort()).toEqual([...new Set([...failureReasons, ...importOnly])].sort());
+  });
+
+  test('explains the external database settings and password changes', () => {
+    expect(readme).toContain('remove the `COMPOSE_PROFILES` line');
+    expect(readme).toContain('keep `POSTGRES_PASSWORD` set to any non-empty value');
+    expect(readme).toContain('ALTER ROLE finance PASSWORD');
+  });
+
+  test('describes no manual SQL for a lost session key', () => {
+    expect(readme).not.toContain('UPDATE sync_state');
+  });
+
+  test('imports an existing file through a read-only mount as the calling user', () => {
+    const command = readme.split('\n').find((line) => line.includes(' import --file='));
+    expect(command).toStartWith('test -f "$FILE" && docker compose run ');
+    expect(command).toContain(' --user "$(id -u):$(id -g)" ');
+    expect(command).toContain(' -v "$FILE:/import/bookings.json:ro" ');
+    expect(command).toEndWith(' app import --file=/import/bookings.json');
+  });
+
+  test('writes backups under a private umask', () => {
+    const lines = readme.split('\n');
+    const dump = lines.findIndex((line) => line.includes('pg_dump') && line.includes('> '));
+    const fence = lines.lastIndexOf('```sh', dump);
+    expect(fence).toBeGreaterThan(-1);
+    expect(lines.slice(fence, dump)).toContain('umask 077');
   });
 });

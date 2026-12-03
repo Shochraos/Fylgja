@@ -36,7 +36,7 @@ const diagnoseFlag = '--diagnose';
 const maxAccountKeyLength = 256;
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
-  usage: 'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
+  usage: 'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
   accountKeyMissing: 'Set FINANCE_TRACKER_ACCOUNT_KEY to the name under which this account is stored first.',
   accountKeyInvalid: 'FINANCE_TRACKER_ACCOUNT_KEY must be 1 to 256 characters, not only spaces, and without control characters.',
@@ -48,7 +48,8 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   databaseUrlInvalid: 'DATABASE_URL must be a postgres:// or postgresql:// URL.',
   sessionKeyMissing: 'Set FINANCE_TRACKER_SESSION_KEY first. Generate one with openssl rand -base64 32.',
   sessionKeyInvalid: 'FINANCE_TRACKER_SESSION_KEY must be 32 bytes in base64. Generate one with openssl rand -base64 32.',
-  importFileUnreadable: 'Could not read the file given by --file. It must be a regular UTF-8 file of at most 16 MiB.',
+  importFileUnreadable:
+    'Could not read the file given by --file. It must be a regular UTF-8 file of at most 16 MiB that the user running this command can read; in Docker, that is the container user.',
   databaseUnavailable: 'Could not open or migrate the database at DATABASE_URL. Check that it is running and reachable.',
 };
 

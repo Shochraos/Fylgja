@@ -32,16 +32,18 @@ const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable Fin
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
-  authHalted: 'Login halted. Check your login in online banking, then run bun run live-check reset-auth.',
+  authHalted: 'Login halted. Check your login in online banking, then run reset-auth.',
   deliveryFailed: 'Saving bookings failed. Nothing was saved and the checkpoint did not move.',
   busy: 'Another live check is using this account.',
-  recoveryRequired: 'A previous run was interrupted. Run bun run live-check recover.',
+  recoveryRequired: 'A previous run was interrupted. Run recover.',
 };
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
+const sessionKeyHint =
+  'The saved state could not be read. If FINANCE_TRACKER_SESSION_KEY was lost or changed, run reset-auth, then try again.';
 const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
   importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
@@ -58,6 +60,7 @@ function report(io: LiveCheckIo, result: Reported, unfinishedHint: string): numb
   io.out(result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`);
   const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
   if (hint !== undefined) io.out(hint);
+  if (result.reason === 'stateUnreadable' && (unfinishedHint === unfinishedRead || unfinishedHint === notImported)) io.out(sessionKeyHint);
   return 1;
 }
 

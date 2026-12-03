@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type {
   AccountFailure,
   AccountState,
@@ -109,14 +109,22 @@ export class PostgresAccountStore implements AccountStore {
     return rows.length > 0;
   }
 
-  async #load(tx: Transaction, accountId: string): Promise<AccountState> {
+  async #hasSession(tx: Transaction, accountId: string): Promise<boolean> {
+    const [row] = await tx
+      .select({ id: syncState.accountId })
+      .from(syncState)
+      .where(and(eq(syncState.accountId, accountId), isNotNull(syncState.sessionCiphertext)));
+    return row !== undefined;
+  }
+
+  async #load(tx: Transaction, accountId: string, discardUnreadableSession = false): Promise<AccountState> {
     const [row] = await tx.select().from(syncState).where(eq(syncState.accountId, accountId));
     if (!row) return emptyState;
     let session: string | null = null;
     if (row.sessionCiphertext !== null) {
       const opened = await openSession(this.#key, this.#account.accountKey, row.sessionCiphertext);
-      requireValid(isSession(opened), 'stateUnreadable');
-      session = opened;
+      requireValid(isSession(opened) || discardUnreadableSession, 'stateUnreadable');
+      session = isSession(opened) ? opened : null;
     }
     const { windowFrom, windowTo, through } = row;
     if (through === null) {
@@ -266,21 +274,27 @@ export class PostgresAccountStore implements AccountStore {
       .onConflictDoUpdate({ target: syncState.accountId, set: state });
   }
 
-  async withAccount<R>(
+  withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure> {
+    return this.#withAccount(accountKey, window, false, (tx) => op(tx));
+  }
+
+  async #withAccount<R>(
     accountKey: string,
     window: DateRange | null,
-    op: (tx: AccountTransaction) => Promise<R>,
+    discardUnreadableSession: boolean,
+    op: (tx: AccountTransaction, sessionDiscarded: boolean) => Promise<R>,
   ): Promise<R | AccountFailure> {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
     if (rejected) return rejected;
     return this.#locked<R | AccountFailure>(async (tx, accountId, stage) => {
       if (await this.#hasUnfinishedRun(tx, accountId)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
-      const state = await this.#load(tx, accountId);
+      const state = await this.#load(tx, accountId, discardUnreadableSession);
+      const sessionDiscarded = discardUnreadableSession && state.session === null && (await this.#hasSession(tx, accountId));
       stage.current = 'write';
       const runId = window === null ? null : await this.#startRun(accountId, window);
 
       const { value, outcome } = await runWithSingleCommit(
-        (commit) => op(Object.freeze({ state, commit })),
+        (commit) => op(Object.freeze({ state, commit }), sessionDiscarded),
         (next, delivery) => this.#attempt(tx, accountId, runId, state, next, delivery),
       );
       if (outcome.kind !== 'committed' && runId !== null)
@@ -312,8 +326,8 @@ export class PostgresAccountStore implements AccountStore {
   }
 
   async resetAuth(accountKey: string): Promise<{ readonly kind: 'reset' } | AccountFailure> {
-    return this.withAccount<{ readonly kind: 'reset' }>(accountKey, null, async ({ state, commit }) => {
-      if (state.authHalted) await commit({ ...state, authHalted: false, session: null });
+    return this.#withAccount<{ readonly kind: 'reset' }>(accountKey, null, true, async ({ state, commit }, sessionDiscarded) => {
+      if (state.authHalted || sessionDiscarded) await commit({ ...state, authHalted: false, session: null });
       return { kind: 'reset' };
     });
   }

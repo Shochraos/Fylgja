@@ -53,7 +53,7 @@ describe('parseCommand', () => {
 
   test('names every command in the usage message', () => {
     expect(setupMessages.usage).toBe(
-      'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
+      'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
     );
     expectPrivateOutput(setupMessages.usage, '');
   });
@@ -216,6 +216,16 @@ describe('setupMessages', () => {
   ] as const)('%s names %s', (problem, variable) => {
     expect(setupMessages[problem]).toContain(variable);
     expectPrivateOutput(setupMessages[problem], '');
+  });
+
+  test('importFileUnreadable says the file must be readable by the user running the command', () => {
+    expect(setupMessages.importFileUnreadable).toBe(
+      'Could not read the file given by --file. It must be a regular UTF-8 file of at most 16 MiB that the user running this command can read; in Docker, that is the container user.',
+    );
+  });
+
+  test('messages name commands without a launcher, so they fit Docker and Bun alike', () => {
+    for (const message of Object.values(setupMessages)) expect(message).not.toContain('bun run');
   });
 
   test('accountKeyInvalid also covers a key of only spaces', () => {
