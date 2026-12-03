@@ -172,6 +172,23 @@ describe('readLiveConfig', () => {
     expect(readLiveConfig(listEnv(list), required)).toEqual({ productId, accounts: [giro, extraA, extraB] });
   });
 
+  test('trims the name and the IBAN of each entry', () => {
+    const list = `${giro.accountKey}=${giro.iban}, ${extraA.accountKey}=${extraA.iban} , ${extraB.accountKey} = ${extraB.iban}`;
+    expect(readLiveConfig(listEnv(list), required)).toEqual({ productId, accounts: [giro, extraA, extraB] });
+    expect(readLiveConfig(listEnv(`a=${giro.iban}, b=${extraA.iban}`), required)).toEqual({
+      productId,
+      accounts: [
+        { accountKey: 'a', iban: giro.iban },
+        { accountKey: 'b', iban: extraA.iban },
+      ],
+    });
+  });
+
+  test('refuses a name that is empty after trimming', () => {
+    expect(readLiveConfig(listEnv(` =${giro.iban}`), required)).toBe('accountsInvalid');
+    expect(readLiveConfig(listEnv(`${entry(giro)}, \t=${extraA.iban}`), optional)).toBe('accountsInvalid');
+  });
+
   test('accepts one and ten entries', () => {
     expect(readLiveConfig(listEnv(entry(giro)), required)).toEqual(validConfig);
     const ten = Array.from({ length: 10 }, (_, index) => ({ accountKey: `account-${index}`, iban: extraIban(index + 100) }));

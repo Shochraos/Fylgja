@@ -118,7 +118,7 @@ function isConfiguredKey(accountKey: string): boolean {
 }
 
 function parseEntry(text: string): IngAccount | undefined {
-  const parts = text.split('=');
+  const parts = text.split('=').map((part) => part.trim());
   const [accountKey, iban] = parts;
   if (parts.length !== 2 || accountKey === undefined || iban === undefined) return undefined;
   if (!isConfiguredKey(accountKey) || !/^DE\d{20}$/.test(iban)) return undefined;

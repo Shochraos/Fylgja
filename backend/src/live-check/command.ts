@@ -3,9 +3,10 @@ import type { FinTSTransport } from 'lib-fints';
 import type { AccountStore, BankStore } from '../banking/account-store';
 import { createIngConnection, type IngConnection } from '../banking/fints/ing-connection';
 import { type DiagnosticEvent, type HeaderSummary, ingBankCode, type SegmentSummary } from '../banking/fints/ing-reader';
+import { listLogin } from '../banking/login-listing';
 import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../banking/login-sync';
 import { withAccountStore } from './account-database';
-import { describeAccount, listAccounts } from './account-listing';
+import { describeAccount } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
 import { readImportFile } from './import-file';
 import { type HiddenTerminal, readHidden } from './prompt';
@@ -43,7 +44,7 @@ const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
   authHalted: 'Login halted. Check your login in online banking, then run reset-auth.',
   deliveryFailed: 'Saving bookings failed. Nothing was saved and the checkpoint did not move.',
-  busy: 'Another live check is using this account.',
+  busy: 'Another live check is using this login.',
   recoveryRequired: 'A previous run was interrupted. Run recover.',
 };
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
@@ -146,7 +147,7 @@ function reportAccounts(io: LiveCheckIo, command: ReadCommand, outcomes: readonl
 async function listConfigured(io: LiveCheckIo, config: LiveConfig, store: BankStore): Promise<number> {
   const connection = await connect(io, config);
   if (connection === undefined) return refuse(io, cancelled);
-  const result = await listAccounts(store, connection);
+  const result = await listLogin(store, ingBankCode, connection);
   if (result.kind !== 'listed') return report(io, result, unfinishedListing);
   for (const labels of result.accounts) io.out(describeAccount(labels));
   io.out(sessionSaved);

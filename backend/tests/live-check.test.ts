@@ -325,7 +325,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     const held = await withStore((store) => store.withAccount(fakeIng.accountKey, null, () => run('initial')));
     if ('kind' in held) throw new Error('lock not acquired');
     expect(held.code).toBe(1);
-    expect(held.out).toEqual(['busy', 'Another live check is using this account.']);
+    expect(held.out).toEqual(['busy', 'Another live check is using this login.']);
     expect(held.counts.wire).toBe(0);
   });
 
@@ -1233,11 +1233,30 @@ describe.skipIf(!databaseAvailable)('accounts', () => {
     expect(listed.counts.wire).toBe(0);
   });
 
+  test('closes the journal and keeps the halt unchanged after a failed listing', async () => {
+    const failing =
+      (_exchange: FinTSTransport): FinTSTransport =>
+      async () => {
+        throw new Error(fakeIng.pin);
+      };
+    const result = await run('initial', { args: ['accounts'], wrap: failing });
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual(['failed (transportFailed)', 'The listing did not finish. Note the reason above.']);
+    expect(result.counts.wire).toBe(1);
+    const [login]: { halted: boolean; journal: boolean }[] = await withSql(
+      (sql) => sql`select auth_halted as halted, run_started_at is not null as journal from bank_logins`,
+    );
+    expect(login).toEqual({ halted: false, journal: false });
+    const read = await run('initial');
+    expect(read.code).toBe(0);
+    expect(read.out[0]).toStartWith('ing-giro-fixture: complete: ');
+  });
+
   test('reports another run holding the login', async () => {
     const held = await withStore((store) => store.withAccount(fakeIng.accountKey, null, () => run('initial', { args: ['accounts'] })));
     if ('kind' in held) throw new Error('lock not acquired');
     expect(held.code).toBe(1);
-    expect(held.out).toEqual(['busy', 'Another live check is using this account.']);
+    expect(held.out).toEqual(['busy', 'Another live check is using this login.']);
     expect(held.counts.wire).toBe(0);
   });
 });
