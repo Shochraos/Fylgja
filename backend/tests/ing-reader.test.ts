@@ -208,7 +208,7 @@ test.each([
   ['mt940', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
   ['camt', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
 ] as const)(
-  '%s: discovers SEPA details again when a repeated UPD changes the %s of the account',
+  '%s: sends HKSPA again and stops the read when a repeated UPD changes the %s of the account',
   async (format, _field, identity, source) => {
     const bank = fakeIngBank('sepa-iban-only', format);
     let userParameters = 0;

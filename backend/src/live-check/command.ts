@@ -199,7 +199,7 @@ export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'mt940Frame')
     return `mt940 statement=${event.statement} line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
   if (event.kind === 'account')
-    return `account type=${event.type} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
+    return `account type=${event.type} typeRule=${event.typeRule} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
   const { index, sent, reply, header } = event;
   const unusable = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : undefined;
   const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${referenceFlag(header.reference)}`;

@@ -778,6 +778,7 @@ const accountEvents = (events: readonly DiagnosticEvent[]) => events.flatMap((ev
 const checking = {
   kind: 'account',
   type: 'CheckingAccount',
+  typeRule: 'ok',
   iban: 'ok',
   currency: 'EUR',
   bank: 'ok',
@@ -786,12 +787,8 @@ const checking = {
 } as const;
 const untyped = { ...checking, type: 'absent' } as const;
 const savings = { ...checking, type: 'SavingsAccount' } as const;
-const needsOrders: readonly AccountSummary['type'][] = ['absent', 'SavingsAccount'];
-const failedFields = ({ kind: _kind, type, orders, ...fields }: AccountSummary) => [
-  ...(type === 'CheckingAccount' || needsOrders.includes(type) ? [] : [type]),
-  ...(needsOrders.includes(type) && orders === 'missing' ? [orders] : []),
-  ...Object.values(fields).filter((value) => value !== 'ok' && value !== 'EUR'),
-];
+const failedFields = ({ kind: _kind, type: _type, orders: _orders, ...fields }: AccountSummary) =>
+  Object.values(fields).filter((value) => value !== 'ok' && value !== 'EUR');
 const acceptedSummary = (scenario: IngScenario) => {
   if (scenario.startsWith('type-absent')) return untyped;
   if (scenario.startsWith('savings')) return savings;
@@ -822,13 +819,28 @@ const configListing = (...accounts: unknown[]) => {
 };
 
 test.each([
-  ['savings-without-orders', { type: 'SavingsAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
-  ['fixed-deposit', { type: 'FixedDepositAccount', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
-  ['foreign-currency', { type: 'CheckingAccount', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok', orders: 'ok' }],
-  ['other-bank', { type: 'CheckingAccount', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok', orders: 'ok' }],
-  ['type-other', { type: 'Miscellaneous', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
-  ['type-absent-without-statements', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
-  ['type-absent-without-balance', { type: 'absent', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' }],
+  [
+    'savings-without-orders',
+    { type: 'SavingsAccount', typeRule: 'unsupported', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' },
+  ],
+  [
+    'fixed-deposit',
+    { type: 'FixedDepositAccount', typeRule: 'unsupported', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' },
+  ],
+  [
+    'foreign-currency',
+    { type: 'CheckingAccount', typeRule: 'ok', iban: 'ok', currency: 'other', bank: 'ok', national: 'ok', orders: 'ok' },
+  ],
+  ['other-bank', { type: 'CheckingAccount', typeRule: 'ok', iban: 'ok', currency: 'EUR', bank: 'mismatch', national: 'ok', orders: 'ok' }],
+  ['type-other', { type: 'Miscellaneous', typeRule: 'unsupported', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'ok' }],
+  [
+    'type-absent-without-statements',
+    { type: 'absent', typeRule: 'unsupported', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' },
+  ],
+  [
+    'type-absent-without-balance',
+    { type: 'absent', typeRule: 'unsupported', iban: 'ok', currency: 'EUR', bank: 'ok', national: 'ok', orders: 'missing' },
+  ],
 ] as const)('%s: summarizes the rejected account with labels only', async (scenario, summary) => {
   for (const format of ['mt940', 'camt'] as const) {
     const { result, events } = await trace(scenario, format);
@@ -880,7 +892,7 @@ test.each(['mt940', 'camt'] as const)('%s: summarizes a savings account with its
 test.each(['mt940', 'camt'] as const)('%s: summarizes the account again before the order it stops', async (format) => {
   const { result, events } = await trace('type-absent-withdrawn', format);
   expect(result).toEqual({ kind: 'incomplete', reason: 'accountNotSupported' });
-  const withdrawn = { ...untyped, orders: 'missing' } as const;
+  const withdrawn = { ...untyped, typeRule: 'unsupported', orders: 'missing' } as const;
   expect(accountEvents(events)).toEqual([untyped, withdrawn]);
   expect(events.at(-1)).toEqual(withdrawn);
   expect(events.some((event) => event.kind === 'failure')).toBe(false);
@@ -895,14 +907,15 @@ test.each(['mt940', 'camt'] as const)('%s: reports missing orders without failin
 });
 
 test.each([
-  ['savings', 10, 'SavingsAccount'],
-  ['other', 90, 'Miscellaneous'],
-  ['unstated', undefined, 'Miscellaneous'],
-] as const)('summarizes an account without the type code property by its %s type label', (_name, code, type) => {
+  ['savings', 10, 'SavingsAccount', 'unsupported'],
+  ['other', 90, 'Miscellaneous', 'unsupported'],
+  ['unstated', undefined, 'Miscellaneous', 'unsupported'],
+  ['checking', 1, 'CheckingAccount', 'ok'],
+] as const)('summarizes an account without the type code property by its %s type label', (_name, code, type, typeRule) => {
   const candidate = { ...listed, accountType: finTsAccountTypeToEnum(code ?? 0) };
   Reflect.deleteProperty(candidate, 'accountTypeCode');
   expect(Object.hasOwn(candidate, 'accountTypeCode')).toBe(false);
-  expect(summarizeAccount(candidate, selected, configListing(candidate))).toEqual({ ...checking, type });
+  expect(summarizeAccount(candidate, selected, configListing(candidate))).toEqual({ ...checking, type, typeRule });
 });
 
 test('summarizes the account before a later failure event', async () => {
@@ -950,7 +963,21 @@ test.each([
     { ...listed, accountType: 'Miscellaneous', accountTypeCode: undefined },
     { ...checking, type: 'absent' },
   ],
-  ['an other type code', { ...listed, accountType: 'Miscellaneous', accountTypeCode: 93 }, { ...checking, type: 'Miscellaneous' }],
+  [
+    'an other type code',
+    { ...listed, accountType: 'Miscellaneous', accountTypeCode: 93 },
+    { ...checking, type: 'Miscellaneous', typeRule: 'unsupported' },
+  ],
+  [
+    'a savings type code with read orders',
+    { ...listed, accountType: 'SavingsAccount', accountTypeCode: 10 },
+    { ...checking, type: 'SavingsAccount', typeRule: 'ok' },
+  ],
+  [
+    'a savings type code without statement orders',
+    { ...listed, accountType: 'SavingsAccount', accountTypeCode: 10, allowedTransactions: permissions('HKSAL') },
+    { ...checking, type: 'SavingsAccount', typeRule: 'unsupported', orders: 'missing' },
+  ],
   ['the miscellaneous type', { ...listed, accountType: 'Miscellaneous' }, { ...checking, type: 'Miscellaneous' }],
   ['a savings type', { ...listed, accountType: 'SavingsAccount' }, { ...checking, type: 'SavingsAccount' }],
   ['another currency', { ...listed, currency: foreignCurrency }, { ...checking, currency: 'other' }],
@@ -978,7 +1005,16 @@ test.each([
   [
     'no record',
     privateCanary,
-    { kind: 'account', type: 'absent', iban: 'absent', currency: 'absent', bank: 'absent', national: 'mismatch', orders: 'missing' },
+    {
+      kind: 'account',
+      type: 'absent',
+      typeRule: 'unsupported',
+      iban: 'absent',
+      currency: 'absent',
+      bank: 'absent',
+      national: 'mismatch',
+      orders: 'missing',
+    },
   ],
 ] as const)('summarizes %s with labels only', (_name, candidate, expected) => {
   const summary = summarizeAccount(candidate, selected, configListing(...(typeof candidate === 'object' ? [candidate] : [])));

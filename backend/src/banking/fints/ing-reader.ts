@@ -66,6 +66,7 @@ export type DiagnosticEvent =
 export interface AccountSummary {
   readonly kind: 'account';
   readonly type: `${AccountType}` | 'absent';
+  readonly typeRule: 'ok' | 'unsupported';
   readonly iban: 'ok' | 'mismatch' | 'absent';
   readonly currency: 'EUR' | 'other' | 'absent';
   readonly bank: 'ok' | 'mismatch' | 'absent';
@@ -337,6 +338,7 @@ export function summarizeAccount(
   return Object.freeze({
     kind: 'account',
     type: accountTypeSource(fields) !== 'unstated' && isAccountType(accountType) ? accountType : 'absent',
+    typeRule: hasSupportedAccountType(config, fields, sdk) ? 'ok' : 'unsupported',
     iban: iban === undefined ? 'absent' : matchesIban(iban, account) ? 'ok' : 'mismatch',
     currency: currency === undefined ? 'absent' : currency === ingCurrency ? ingCurrency : 'other',
     bank: bank === undefined ? 'absent' : matchesBank(bank) ? 'ok' : 'mismatch',
