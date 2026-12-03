@@ -17,6 +17,7 @@ const busy = { kind: 'busy' } as const;
 interface Harness {
   store(sessionKey?: 'first' | 'second'): BankStore;
   runs(): Promise<number>;
+  row(): Promise<unknown>;
   login(): Promise<LoginState & { readonly interrupted: boolean }>;
 }
 
@@ -58,6 +59,10 @@ const withMemory: WithHarness = async (run) => {
   await run({
     store,
     runs: async () => [...origin.bank.accounts.values()].reduce((count, account) => count + account.runs.length, 0),
+    row: async () => {
+      const { authHalted, session, sessionKey, journalOpen } = origin.login;
+      return { authHalted, session, sessionKey, journalOpen };
+    },
     login: async () => {
       const state = await snapshot(store());
       if ('kind' in state) throw new Error('login unreadable');
@@ -76,6 +81,7 @@ const withPostgres: WithHarness = async (run) => {
       await run({
         store,
         runs: async () => ((await sql`select count(*)::int as n from sync_runs`) as { n: number }[])[0]?.n ?? -1,
+        row: () => sql`select auth_halted, encode(session_ciphertext, 'hex') as session, run_started_at from bank_logins`,
         login: async () => {
           const state = await snapshot(store());
           if ('kind' in state) throw new Error('login unreadable');
@@ -345,4 +351,32 @@ describe.each([
       });
     });
   });
+
+  test.each(['commit', 'saveSession', 'openJournal'] as const)(
+    'while the login is interrupted, %s is refused, changes nothing and recovery still halts',
+    async (method) => {
+      if (skip) return;
+      await withHarness(async ({ store, row, login }) => {
+        const holder = store();
+        expect(await holder.withLogin(loginKey, (tx) => tx.saveSession('kept-session'))).toBe('saved');
+        await holder.withLogin(loginKey, async (tx) => {
+          await tx.openJournal();
+          throw new Error('bank call crashed');
+        });
+        const before = await row();
+        const refused = await holder.withLogin(loginKey, async (tx) => {
+          const call = {
+            commit: () => tx.commit(tx.state),
+            saveSession: () => tx.saveSession('fresh-session'),
+            openJournal: () => tx.openJournal(),
+          }[method];
+          return { interrupted: tx.interrupted, outcome: await outcome(call()) };
+        });
+        expect(refused).toEqual({ interrupted: true, outcome: 'rejected' });
+        expect(await row()).toEqual(before);
+        expect(await holder.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'recovered' });
+        expect(await login()).toEqual({ authHalted: true, session: 'kept-session', interrupted: false });
+      });
+    },
+  );
 });

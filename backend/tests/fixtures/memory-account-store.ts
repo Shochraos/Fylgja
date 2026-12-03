@@ -422,13 +422,15 @@ export class MemoryAccountStore implements BankStore {
                   interrupted,
                   openJournal: async () => {
                     await Promise.resolve();
-                    if (!mayOpenJournal(scope)) throw new ValidationError('stateWriteFailed');
+                    if (interrupted || !mayOpenJournal(scope)) throw new ValidationError('stateWriteFailed');
                     login.journalOpen = true;
                   },
                   commit: (next: LoginState) =>
-                    startLoginWrite(scope) ? write({ kind: 'state', next }) : Promise.reject(new ValidationError('stateWriteFailed')),
+                    !interrupted && startLoginWrite(scope)
+                      ? write({ kind: 'state', next })
+                      : Promise.reject(new ValidationError('stateWriteFailed')),
                   saveSession: async (session: string) => {
-                    if (!startLoginWrite(scope)) throw new ValidationError('stateWriteFailed');
+                    if (interrupted || !startLoginWrite(scope)) throw new ValidationError('stateWriteFailed');
                     await write({ kind: 'session', session });
                     return saved;
                   },

@@ -428,15 +428,17 @@ export class PostgresAccountStore implements BankStore {
                 state,
                 interrupted,
                 openJournal: async () => {
-                  requireValid(mayOpenJournal(scope), 'stateWriteFailed');
+                  requireValid(!interrupted && mayOpenJournal(scope), 'stateWriteFailed');
                   await this.#rows.openJournal(this.#db, loginId).catch(() => {
                     throw new ValidationError('stateWriteFailed');
                   });
                 },
                 commit: (next: LoginState) =>
-                  startLoginWrite(scope) ? write({ kind: 'state', next }) : Promise.reject(new ValidationError('stateWriteFailed')),
+                  !interrupted && startLoginWrite(scope)
+                    ? write({ kind: 'state', next })
+                    : Promise.reject(new ValidationError('stateWriteFailed')),
                 saveSession: async (session: string) => {
-                  requireValid(startLoginWrite(scope), 'stateWriteFailed');
+                  requireValid(!interrupted && startLoginWrite(scope), 'stateWriteFailed');
                   await write({ kind: 'session', session });
                   return saved;
                 },
