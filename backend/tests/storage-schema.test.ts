@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { migrateDatabase } from '../src/storage/migrate';
-import { accounts, balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from '../src/storage/schema';
+import { accounts, balanceSnapshots, bankLogins, bookings, pendingBookings, syncRuns, syncState } from '../src/storage/schema';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
-const tables = ['accounts', 'balance_snapshots', 'bank_logins', 'bookings', 'sync_runs', 'sync_state'];
+const tables = ['accounts', 'balance_snapshots', 'bank_logins', 'bookings', 'pending_bookings', 'sync_runs', 'sync_state'];
 
 async function withClient(url: string, run: (sql: SQL) => Promise<void>): Promise<void> {
   const sql = new SQL(url);
@@ -46,8 +46,19 @@ function insertBooking(sql: SQL, ids: { accountId: string; runId: string }, id: 
       'digest', ${ids.runId}, ${ids.runId}, now())`;
 }
 
-test('the schema exports the six tables', () => {
-  expect([accounts, bankLogins, bookings, balanceSnapshots, syncState, syncRuns].every(Boolean)).toBe(true);
+function insertPending(
+  sql: SQL,
+  ids: { accountId: string; runId: string },
+  position: number,
+  dates: { bookingDate: string | null; valueDate: string | null } = { bookingDate: '2026-01-30', valueDate: null },
+) {
+  return sql`
+    insert into pending_bookings (account_id, sync_run_id, position, booking_date, value_date, amount_minor, currency)
+    values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
+}
+
+test('the schema exports the seven tables', () => {
+  expect([accounts, bankLogins, bookings, balanceSnapshots, pendingBookings, syncState, syncRuns].every(Boolean)).toBe(true);
 });
 
 test('openDatabase refuses a pool smaller than three connections', async () => {
@@ -74,7 +85,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the six tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the seven tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (url) => {
       await withClient(url, async (sql) => {
         const listTables = async () =>
@@ -140,6 +151,59 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
           values (${ids.accountId}, ${kind}, 1, 'EUR', now(), ${ids.runId})`;
         await insertSnapshot('booked');
         await expect(insertSnapshot('pending')).rejects.toThrow(/balance_snapshots_kind_check/);
+      });
+    });
+  });
+
+  test('pending_bookings.amount_minor is bigint and keeps exact values, and either date may be missing', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        expect(await columnType(sql, 'pending_bookings', 'amount_minor')).toBe('bigint');
+        expect(await columnType(sql, 'pending_bookings', 'booking_date')).toBe('date');
+        expect(await columnType(sql, 'pending_bookings', 'value_date')).toBe('date');
+        expect(await columnType(sql, 'pending_bookings', 'currency')).toBe('character');
+        const ids = await seedRun(sql);
+        await insertPending(sql, ids, 1, { bookingDate: '2026-01-30', valueDate: null });
+        await insertPending(sql, ids, 2, { bookingDate: null, valueDate: '2026-02-02' });
+        const rows: { amount: string }[] = await sql`select amount_minor::text as amount from pending_bookings order by position`;
+        expect(rows).toEqual([{ amount: '9007199254740993' }, { amount: '9007199254740993' }]);
+      });
+    });
+  });
+
+  test('pending_bookings needs at least one date', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        const ids = await seedRun(sql);
+        await expect(insertPending(sql, ids, 1, { bookingDate: null, valueDate: null })).rejects.toThrow(/pending_bookings_date_check/);
+      });
+    });
+  });
+
+  test('pending_bookings positions start at one', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        const ids = await seedRun(sql);
+        await insertPending(sql, ids, 1);
+        await expect(insertPending(sql, ids, 0)).rejects.toThrow(/pending_bookings_position_check/);
+        await expect(insertPending(sql, ids, -1)).rejects.toThrow(/pending_bookings_position_check/);
+      });
+    });
+  });
+
+  test('(account_id, position) of pending_bookings is unique per account', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        const ids = await seedRun(sql);
+        await insertPending(sql, ids, 1);
+        await expect(insertPending(sql, ids, 1)).rejects.toThrow(/pending_bookings_account_position_unique/);
+        const [login]: { id: string }[] = await sql`select login_id as id from accounts`;
+        const [other]: { id: string }[] = await sql`
+          insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
+          values ('other', '50010517', 'DE00000000000000000001', 'EUR', now(), ${login?.id}) returning id`;
+        if (!other) throw new Error('no account');
+        await insertPending(sql, { ...ids, accountId: other.id }, 1);
+        expect(await sql`select count(*)::int as n from pending_bookings`).toEqual([{ n: 2 }]);
       });
     });
   });

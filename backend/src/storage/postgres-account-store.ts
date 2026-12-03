@@ -29,12 +29,12 @@ import {
 } from '../banking/account-store-checks';
 import { type CommitAttempt, runWithSingleCommit } from '../banking/commit-outcome';
 import { requireValid, ValidationError } from '../banking/fints/checks';
-import type { FailureReason } from '../banking/fints/types';
+import type { FailureReason, PendingEntry } from '../banking/fints/types';
 import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-scope';
 import { isAccountKey, isCurrency } from '../banking/state-values';
 import type { Database } from './database';
 import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy, type Transaction } from './postgres-login-rows';
-import { accounts, balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from './schema';
+import { accounts, balanceSnapshots, bankLogins, bookings, pendingBookings, syncRuns, syncState } from './schema';
 
 type Stage = { current: 'read' | 'write' };
 type LoginWrite = { readonly kind: 'state'; readonly next: LoginState } | { readonly kind: 'session'; readonly session: string };
@@ -49,6 +49,27 @@ interface Ids {
 
 function failed(reason: FailureReason): StoreFailure {
   return { kind: 'failed', reason };
+}
+
+type PendingRow = Omit<typeof pendingBookings.$inferSelect, 'id' | 'accountId' | 'syncRunId'>;
+
+function samePending(rows: readonly PendingRow[], pending: readonly PendingEntry[]): boolean {
+  return (
+    rows.length === pending.length &&
+    pending.every((entry, index) => {
+      const row = rows[index];
+      return (
+        row !== undefined &&
+        row.position === index + 1 &&
+        row.amountMinor === entry.amountMinor &&
+        row.currency === entry.currency &&
+        row.bookingDate === (entry.bookingDate ?? null) &&
+        row.valueDate === (entry.valueDate ?? null) &&
+        row.description === (entry.description ?? null) &&
+        row.bankReference === (entry.bankReference ?? null)
+      );
+    })
+  );
 }
 
 export class PostgresAccountStore implements BankStore {
@@ -351,11 +372,46 @@ export class PostgresAccountStore implements BankStore {
           },
         });
     }
-    if (delivery.balance === undefined) return;
-    const { amountMinor, currency, observedAt } = delivery.balance;
-    await tx
-      .insert(balanceSnapshots)
-      .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
+    if (delivery.balance !== undefined) {
+      const { amountMinor, currency, observedAt } = delivery.balance;
+      await tx
+        .insert(balanceSnapshots)
+        .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
+    }
+    if (delivery.pending !== undefined) await this.#replacePending(tx, accountId, runId, delivery.pending);
+  }
+
+  async #replacePending(tx: Transaction, accountId: string, runId: number, pending: readonly PendingEntry[]): Promise<void> {
+    await tx.delete(pendingBookings).where(eq(pendingBookings.accountId, accountId));
+    if (pending.length > 0) {
+      await tx.insert(pendingBookings).values(
+        pending.map((entry, index) => ({
+          accountId,
+          syncRunId: runId,
+          position: index + 1,
+          bookingDate: entry.bookingDate ?? null,
+          valueDate: entry.valueDate ?? null,
+          amountMinor: entry.amountMinor,
+          currency: entry.currency,
+          description: entry.description ?? null,
+          bankReference: entry.bankReference ?? null,
+        })),
+      );
+    }
+    const stored = await tx
+      .select({
+        position: pendingBookings.position,
+        bookingDate: pendingBookings.bookingDate,
+        valueDate: pendingBookings.valueDate,
+        amountMinor: pendingBookings.amountMinor,
+        currency: pendingBookings.currency,
+        description: pendingBookings.description,
+        bankReference: pendingBookings.bankReference,
+      })
+      .from(pendingBookings)
+      .where(eq(pendingBookings.accountId, accountId))
+      .orderBy(asc(pendingBookings.position));
+    requireValid(samePending(stored, pending), 'stateWriteFailed');
   }
 
   async #writeState(tx: Transaction, accountId: string, next: AccountState): Promise<void> {
