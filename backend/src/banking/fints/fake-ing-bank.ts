@@ -113,6 +113,11 @@ export function fakeIngBank(
   ];
   const giro = (orders: readonly string[]) =>
     `${scenario === 'other-bank' ? `0000000042::280:${otherBankCode}` : national}+${ibanOnlyInDiscovery ? '' : fakeIng.iban}+${fakeIng.userId}+${accountType}+${scenario === 'foreign-currency' ? foreignCurrency : 'EUR'}+${privateCanary}++++${permissions(orders)}`;
+  const userParameters = (first: number) => [
+    `HIUPA:${first}:4+${fakeIng.userId}+11+0`,
+    `HIUPD:${first + 1}:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
+    `HIUPD:${first + 2}:6+${giro(accountOrders)}`,
+  ];
   const parameters = (version: number, sepa: boolean) => [
     `HIBPA:4:3+${version}+280:${bankId}+Fixture ING+1+1+300`,
     `HIPINS:5:1+1+1+0+4:30:8:::${statementId}:N:HKSAL:N${sepa ? ':HKSPA:N' : ''}`,
@@ -168,6 +173,7 @@ export function fakeIngBank(
             'HIRMG:2:2+0020::Accepted+3920::One step:999',
             ...(scenario === 'unrequested-system-id' ? ['HISYN:3:4+UNREQUESTED-FIXTURE-ID'] : []),
             ...(sepaRefresh && version.bpdVersion === 7 ? [...parameters(8, true), sepaParameters(8)] : []),
+            ...(sepaRefresh ? userParameters(version.bpdVersion === 7 ? 9 : 3) : []),
             ...(scenario === 'type-absent-withdrawn' ? [`HIUPA:3:4+${fakeIng.userId}+12+0`, `HIUPD:4:6+${giro([statementId])}`] : []),
           ],
           undefined,
@@ -181,9 +187,7 @@ export function fakeIngBank(
           'HIRMG:2:2+0020::Accepted+3920::One step:999',
           ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
           ...parameters(7, sepaRefresh),
-          `HIUPA:8:4+${fakeIng.userId}+11+0`,
-          `HIUPD:9:6+0000000041::280:${bankId}+DE43500105170000000041+${fakeIng.userId}+1+EUR+Other fixture++++${statementId}:1+HKSAL:1`,
-          `HIUPD:10:6+${giro(accountOrders)}`,
+          ...userParameters(8),
           `HIKIM:11:2+Private+${privateCanary}`,
           ...(sepaRefresh ? [sepaParameters(12)] : []),
           ...(scenario === 'redirect-bpd' ? ['HIKOM:12:4+280:50010517+1+3:https?:?/?/synthetic.invalid'] : []),

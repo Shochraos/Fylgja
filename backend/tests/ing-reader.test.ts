@@ -168,6 +168,36 @@ test.each(['mt940', 'camt'] as const)(
   },
 );
 
+test.each(['mt940', 'camt'] as const)('%s: sends HKSPA once per read when ING repeats the UPD in every dialog', async (format) => {
+  const bank = fakeIngBank('sepa-refresh', format);
+  const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  const dialogs = dialogsOf(bank.seen);
+  expect(dialogs.flat().filter((request) => request === 'HKSPA')).toEqual(['HKSPA']);
+  expect(dialogs.find((dialog) => dialog[0] === 'HKIDN')).toContain('HKSPA');
+});
+
+test.each(['mt940', 'camt'] as const)('%s: does not carry SEPA details to an entry whose IBAN changed', async (format) => {
+  const bank = fakeIngBank('sepa-refresh', format);
+  let userParameters = 0;
+  const exchange: FinTSTransport = async (url, wire) => {
+    const reply = await bank.exchange(url, wire);
+    if (!reply.includes("'HIUPA:") || ++userParameters < 3) return reply;
+    const changed = reply.replace(`+${fakeIng.iban}+`, '+DE30500105170000000043+');
+    expect(changed).not.toBe(reply);
+    return changed.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(changed.length).padStart(12, '0')}`);
+  };
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  const statementOrder = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
+  expect(userParameters).toBe(3);
+  expect(dialogsOf(bank.seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKSPA', statementOrder, `${statementOrder}:next`, 'HKEND'],
+    ['HKIDN', 'HKSPA', 'HKSAL', 'HKEND'],
+  ]);
+  expect(result.kind).toBe('complete');
+});
+
 test('sends SEPA discovery in the statement dialog when a saved session skips synchronization', async () => {
   const first = await createIngReader(fakeIng, fakeIngBank('initial').exchange, fakeNow)(fakeWindow);
   expect(first.kind).toBe('complete');

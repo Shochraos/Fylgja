@@ -346,7 +346,7 @@ index 0d87f59aa8a0cec564a8d062d7c0327701e00192..4e1039f1210d535c8b7f761ec38974a9
      }
  }
 diff --git a/dist/interactions/initDialogInteraction.js b/dist/interactions/initDialogInteraction.js
-index fb1b0de93b76d1d60357678c89e28a8c332bba1c..f4bba33a7c206b4ec5184092ddbd941e1c799f2b 100644
+index fb1b0de93b76d1d60357678c89e28a8c332bba1c..93d2af745a3349c322cae84a2d395bc5274ba405 100644
 --- a/dist/interactions/initDialogInteraction.js
 +++ b/dist/interactions/initDialogInteraction.js
 @@ -153,6 +153,7 @@ export class InitDialogInteraction extends CustomerInteraction {
@@ -357,7 +357,30 @@ index fb1b0de93b76d1d60357678c89e28a8c332bba1c..f4bba33a7c206b4ec5184092ddbd941e
                      currency: upd.currency,
                      holder1: upd.accountHolder1,
                      holder2: upd.accountHolder2,
-@@ -175,6 +176,9 @@ export class InitDialogInteraction extends CustomerInteraction {
+@@ -161,6 +162,22 @@ export class InitDialogInteraction extends CustomerInteraction {
+                     allowedTransactions: upd.allowedTransactions?.filter((t) => !!t),
+                 };
+             });
++            const previousAccounts = this.config.bankingInformation.upd?.bankAccounts ?? [];
++            accounts.forEach((account) => {
++                const previous = previousAccounts.filter((candidate) => candidate.accountNumber === account.accountNumber &&
++                    candidate.subAccountId === account.subAccountId &&
++                    candidate.bank?.bankId === account.bank?.bankId &&
++                    candidate.bank?.country === account.bank?.country);
++                if (previous.length !== 1 || previous[0].isSepaAccount === undefined) {
++                    return;
++                }
++                if (account.iban && account.iban !== previous[0].iban) {
++                    return;
++                }
++                account.isSepaAccount = previous[0].isSepaAccount;
++                account.iban = previous[0].iban;
++                account.bic = previous[0].bic;
++            });
+             const upd = {
+                 version: hiupa.updVersion,
+                 usage: hiupa.updUsage,
+@@ -175,6 +192,9 @@ export class InitDialogInteraction extends CustomerInteraction {
          }));
          this.config.bankingInformation.bankMessages = bankMessages;
          clientResponse.bankingInformation = this.config.bankingInformation;
