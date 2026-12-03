@@ -42,7 +42,7 @@ test.each([
   ['a repeated IBAN', { ...profile, accounts: [giro, { ...fakeExtraAccounts.listed, iban: giro.iban }] }],
   [
     'eleven accounts',
-    { ...profile, accounts: Array.from({ length: 11 }, (_, index) => ({ accountKey: `fixture-${index}`, iban: giro.iban })) },
+    { ...profile, accounts: Array.from({ length: 11 }, (_, index) => ({ accountKey: `fixture-${index}`, iban: ingIban(index + 1) })) },
   ],
   ['a product ID with a space', { ...profile, productId: 'SYNTHETIC PRODUCT' }],
   ['an empty user', { ...profile, userId: '' }],

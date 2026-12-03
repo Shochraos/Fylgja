@@ -207,6 +207,8 @@ test.each([
   ['camt', 'sub-account ID', `0000000042:7:280:${ingBankCode}+`, 'library'],
   ['mt940', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
   ['camt', 'bank code', `0000000042::280:${otherBankCode}+`, 'reader'],
+  ['mt940', 'bank country', `0000000042::276:${ingBankCode}+`, 'reader'],
+  ['camt', 'bank country', `0000000042::276:${ingBankCode}+`, 'reader'],
 ] as const)(
   '%s: sends HKSPA again and stops the read when a repeated UPD changes the %s of the account',
   async (format, _field, identity, source) => {
