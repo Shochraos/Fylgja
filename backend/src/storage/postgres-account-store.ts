@@ -195,6 +195,12 @@ export class PostgresAccountStore implements AccountStore {
     requireValid(finished.length === 1, 'stateWriteFailed');
   }
 
+  async #recordReason(tx: Transaction, runId: number, reason: FailureReason | null): Promise<void> {
+    if (reason === null) return;
+    const recorded = await tx.update(syncRuns).set({ reason }).where(eq(syncRuns.id, runId)).returning({ id: syncRuns.id });
+    requireValid(recorded.length === 1, 'stateWriteFailed');
+  }
+
   async #commit(tx: Transaction, accountId: string, runId: number | null, state: AccountState, next: AccountState, delivery?: Delivery) {
     requireValid(isNextState(next), 'stateWriteFailed');
     if (delivery === undefined) {
@@ -215,10 +221,10 @@ export class PostgresAccountStore implements AccountStore {
     state: AccountState,
     next: AccountState,
     delivery?: Delivery,
-  ): Promise<CommitAttempt<undefined>> {
+  ): Promise<CommitAttempt<{ readonly stateOnly: boolean }>> {
     try {
       await tx.transaction((savepoint) => this.#commit(savepoint, accountId, runId, state, next, delivery));
-      return { kind: 'committed', staged: undefined };
+      return { kind: 'committed', staged: { stateOnly: delivery === undefined } };
     } catch {
       return tx.execute(sql`select 1`).then(
         () => ({ kind: 'rejected' }) as const,
@@ -308,8 +314,10 @@ export class PostgresAccountStore implements AccountStore {
         (commit) => op(Object.freeze({ state, commit }), sessionDiscarded),
         (next, delivery) => this.#attempt(tx, accountId, runId, state, next, delivery),
       );
-      if (outcome.kind !== 'committed' && runId !== null)
+      if (runId === null) return value;
+      if (outcome.kind !== 'committed')
         await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null, resultReason(value));
+      else if (outcome.staged.stateOnly) await this.#recordReason(tx, runId, resultReason(value));
       return value;
     });
   }

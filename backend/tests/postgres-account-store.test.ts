@@ -256,6 +256,39 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
+  test('a run that commits only state stores the fixed reason the op returned', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const value = { kind: 'authHalted', reason: 'loginRejected' } as const;
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit({ ...tx.state, authHalted: true });
+            return value;
+          }),
+        ).toEqual(value);
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: 'loginRejected' }]);
+        });
+      });
+    });
+  });
+
+  test('a run that commits only state without a reason stores no reason', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        expect(
+          await store.withAccount(accountKey, window, async (tx) => {
+            await tx.commit({ ...tx.state, authHalted: true });
+            return { kind: 'authHalted' } as const;
+          }),
+        ).toEqual({ kind: 'authHalted' });
+        await withClient(url, async (sql) => {
+          expect(await sql`select result, reason from sync_runs`).toEqual([{ result: 'stateUpdated', reason: null }]);
+        });
+      });
+    });
+  });
+
   test('a newest balance snapshot in another currency than the account gives stateUnreadable without starting a run', async () => {
     await withTestDatabase(async (url) => {
       const key = await newKey();
