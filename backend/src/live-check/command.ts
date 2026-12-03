@@ -20,11 +20,13 @@ export interface LiveCheckIo {
   readonly err: (text: string) => void;
   readonly exchange: () => FinTSTransport;
   readonly clock: () => Date;
+  readonly sleep: (ms: number) => Promise<void>;
 }
 
 type Reported = { readonly kind: string; readonly reason?: string };
 type Job = (store: AccountStore) => Promise<number>;
 
+const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const noExchange = 'No messages were exchanged with ING.';
@@ -212,6 +214,9 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   if (command.kind === 'read' && !isInteractive(io)) return refuse(io, notInteractive);
   const job = await prepareJob(io, command, config);
   if (typeof job === 'number') return job;
-  const code = await withAccountStore(settings, config, job);
+  const code = await withAccountStore(settings, config, job, {
+    clock: { now: () => io.clock().getTime(), sleep: io.sleep },
+    onWaiting: () => io.err(`${waitingForDatabase}\n`),
+  });
   return code === 'databaseUnavailable' ? refuse(io, setupMessages.databaseUnavailable) : code;
 }

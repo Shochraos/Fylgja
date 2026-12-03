@@ -18,6 +18,7 @@ import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
 
+const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
@@ -44,6 +45,7 @@ interface Overrides {
   readonly terminal?: FakeTerminal;
   readonly stdoutIsTty?: boolean;
   readonly wrap?: (exchange: FinTSTransport) => FinTSTransport;
+  readonly onSleep?: () => Promise<void>;
 }
 
 async function run(scenario: IngScenario, overrides: Overrides = {}) {
@@ -51,6 +53,7 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   const err: string[] = [];
   const counts = { factory: 0, wire: 0 };
   const terminal = overrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
+  let slept = 0;
   const io: LiveCheckIo = {
     args: overrides.args ?? readArgs,
     env: { ...accountEnv, DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
@@ -68,7 +71,11 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
         return bank(...parameters);
       };
     },
-    clock: fakeNow,
+    clock: () => new Date(fakeNow().getTime() + slept),
+    sleep: async (ms) => {
+      slept += ms;
+      await overrides.onSleep?.();
+    },
   };
   const code = await runLiveCheck(io);
   expectNoCanaries(out.join('\n'), err.join(''));
@@ -730,11 +737,35 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
       command === 'read' ? readArgs : command === 'import' ? ['import', `--file=${await writeImportFile(validImportFile())}`] : [command];
     const result = await run('initial', { args, env: { DATABASE_URL: missing.toString() } });
     expect(result.code).toBe(2);
-    expect(result.err).toEqual([`${setupMessages.databaseUnavailable}\n`]);
+    expect(result.err).toEqual([`${waitingForDatabase}\n`, `${setupMessages.databaseUnavailable}\n`]);
     expect(result.out).toEqual([]);
     expect(result.counts).toEqual({ factory: 0, wire: 0 });
     expect(result.terminal.rawModes).toEqual([]);
     expect(result.err.join('')).not.toContain('ft_missing_database');
+  });
+
+  test('reset-auth waits for a database that appears after the first attempt', async () => {
+    const late = new URL(database?.url ?? unusedDatabase);
+    const name = `ft_test_late_${crypto.randomUUID().replaceAll('-', '')}`;
+    late.pathname = `/${name}`;
+    let created = false;
+    try {
+      const result = await run('initial', {
+        args: ['reset-auth'],
+        env: { DATABASE_URL: late.toString() },
+        onSleep: async () => {
+          if (created) return;
+          created = true;
+          await withSql((sql) => sql.unsafe(`create database ${name}`));
+        },
+      });
+      expect(result.code).toBe(0);
+      expect(result.out).toEqual(['Authentication reset. The next read logs in again.']);
+      expect(result.err).toEqual([`${waitingForDatabase}\n`]);
+      expect(result.counts).toEqual({ factory: 0, wire: 0 });
+    } finally {
+      await withSql((sql) => sql.unsafe(`drop database if exists ${name} with (force)`));
+    }
   });
 });
 
