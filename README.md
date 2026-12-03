@@ -8,7 +8,7 @@ A personal financial planner for ING Deutschland accounts. The backend has a rea
 
 ### Docker
 
-The live check runs in Docker. You need Docker with Compose 2.20 or later. All commands below run from the repository root.
+The live check runs in a container. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
 
 Create your private configuration file from the template. `.env` is ignored by Git and must stay on your machine:
 
@@ -25,7 +25,7 @@ Open `.env` in a text editor and replace every placeholder, so that your values 
 - `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session stored in the database. Generate it with `openssl rand -base64 32` and paste the output. Read [the session key](#the-session-key) before you lose or change it.
 - `POSTGRES_PASSWORD` is the password of the bundled database. Generate it with `openssl rand -hex 24`. Hexadecimal characters keep the connection URL valid.
 - `DATABASE_URL` tells the live check where its database is. For the bundled database, keep `postgres://finance:CHANGE_ME@postgres:5432/finance` and replace `CHANGE_ME` with the same password as `POSTGRES_PASSWORD`.
-- `COMPOSE_PROFILES=bundled-db` makes every `docker compose` command include the bundled database, so `docker compose run` starts it and waits until it is ready.
+- `COMPOSE_PROFILES=bundled-db` makes every `docker compose` command include the bundled database, so `docker compose run` starts it. The live check waits up to 30 seconds for the database before it reports that the database is unavailable.
 
 Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read.
 
@@ -104,10 +104,12 @@ If you used the earlier file-based version, import its `bookings.json` once befo
 
 ```sh
 FILE="$HOME/.local/state/finance-tracker/ing-live/bookings.json"
-test -f "$FILE" && docker compose run --rm -it --user "$(id -u):$(id -g)" -v "$FILE:/import/bookings.json:ro" app import --file=/import/bookings.json
+COPY="$(mktemp -d)"
+install -m 644 "$FILE" "$COPY/bookings.json" && docker compose run --rm -it -v "$COPY/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json
+rm -r "$COPY"
 ```
 
-Set `FILE` to the absolute path of your file. The earlier version saved the file readable only by you, so `--user` runs the import as your own user instead of the image's user. `test -f` stops before Docker runs if the path is wrong; otherwise Docker would create an empty directory in its place. The command prints how many bookings were new and how many were already saved, followed by `Start the next read on or before YYYY-MM-DD.` with the checkpoint date. Start your next `read` with `--from` on or before that date; a later start returns `incomplete` with `windowSkipsCheckpoint`. It refuses a file that belongs to another account key or IBAN, that has bookings after the saved checkpoint, or that disagrees with bookings already saved, and then imports nothing. Running the same import again adds nothing.
+Set `FILE` to the absolute path of your file. The earlier version saved the file readable only by you, so the commands copy it into a new private temporary directory and make the copy readable. The container's own user can then read it on rootful Docker, rootless Docker and Podman, while the private directory keeps it from other users of this machine. `install` stops with an error if the path is wrong, before the container starts. `rm -r` removes the copy afterwards. The command prints how many bookings were new and how many were already saved, followed by `Start the next read on or before YYYY-MM-DD.` with the checkpoint date. Start your next `read` with `--from` on or before that date; a later start returns `incomplete` with `windowSkipsCheckpoint`. It refuses a file that belongs to another account key or IBAN, that has bookings after the saved checkpoint, or that disagrees with bookings already saved, and then imports nothing. Running the same import again adds nothing.
 
 Run the first-run safety step with a closed window within the last 90 days, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
 

@@ -67,7 +67,7 @@ describe('docker-compose.yml', () => {
     const app = readCompose().services.app;
     expect(app?.build).toBe('.');
     expect(app?.env_file).toBe('.env');
-    expect(app?.depends_on).toEqual({ postgres: { condition: 'service_healthy', required: false } });
+    expect(app?.depends_on).toEqual({ postgres: { condition: 'service_started', required: false } });
     expect(app?.stdin_open).toBe(true);
     expect(app?.tty).toBe(true);
   });
@@ -260,12 +260,26 @@ describe('README.md', () => {
     expect(readme).not.toContain('UPDATE sync_state');
   });
 
-  test('imports an existing file through a read-only mount as the calling user', () => {
-    const command = readme.split('\n').find((line) => line.includes(' import --file='));
-    expect(command).toStartWith('test -f "$FILE" && docker compose run ');
-    expect(command).toContain(' --user "$(id -u):$(id -g)" ');
-    expect(command).toContain(' -v "$FILE:/import/bookings.json:ro" ');
+  test('imports a private readable copy of an existing file through a read-only mount', () => {
+    const lines = readme.split('\n');
+    const index = lines.findIndex((line) => line.includes(' import --file='));
+    const block = lines.slice(index - 2, index + 2).join('\n');
+    const command = lines[index] ?? '';
+    expect(lines[index - 1]).toBe('COPY="$(mktemp -d)"');
+    expect(command).toStartWith('install -m 644 "$FILE" "$COPY/bookings.json" && docker compose run ');
+    expect(command).toContain(' -v "$COPY/bookings.json:/import/bookings.json:ro" ');
     expect(command).toEndWith(' app import --file=/import/bookings.json');
+    expect(lines[index + 1]).toBe('rm -r "$COPY"');
+    expect(block).toContain('install -m 644 "$FILE"');
+    expect(block).toContain('mktemp -d');
+    expect(block).toContain('rm -r');
+    expect(readme).not.toContain('test -f "$FILE" &&');
+    expect(readme).not.toContain('--user "$(id -u)');
+  });
+
+  test('says the live check waits for the database and Podman works too', () => {
+    expect(readme).toContain('waits up to 30 seconds for the database');
+    expect(readme).toContain('podman compose');
   });
 
   test('writes backups under a private umask in a subshell to a new file', () => {
