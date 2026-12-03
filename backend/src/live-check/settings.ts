@@ -39,7 +39,7 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   usage: 'Usage: bun run live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | reset-auth | recover | import --file=PATH',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
   accountKeyMissing: 'Set FINANCE_TRACKER_ACCOUNT_KEY to the name under which this account is stored first.',
-  accountKeyInvalid: 'FINANCE_TRACKER_ACCOUNT_KEY must be 1 to 256 characters without control characters.',
+  accountKeyInvalid: 'FINANCE_TRACKER_ACCOUNT_KEY must be 1 to 256 characters, not only spaces, and without control characters.',
   ibanMissing: 'Set FINANCE_TRACKER_IBAN to the IBAN of the ING account first.',
   ibanInvalid: 'FINANCE_TRACKER_IBAN must be a valid ING IBAN: DE, two check digits, 50010517 and ten digits.',
   productIdMissing: 'Set FINANCE_TRACKER_PRODUCT_ID to your registered FinTS product ID first.',

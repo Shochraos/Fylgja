@@ -4,7 +4,7 @@ import type { AccountStore } from '../banking/account-store';
 import { createIngReader, type DiagnosticEvent, type HeaderSummary, type SegmentSummary } from '../banking/fints/ing-reader';
 import { type SyncResult, syncAccount } from '../banking/sync';
 import { withAccountStore } from './account-database';
-import { importBookings } from './bookings-import';
+import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
 import { readImportFile } from './import-file';
 import { type HiddenTerminal, readHidden } from './prompt';
 import { checkWindow, type LiveCommand, type LiveConfig, parseCommand, readLiveConfig, setupMessages } from './settings';
@@ -42,10 +42,12 @@ const unfinishedRead = 'The read did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
-const importRefusals = {
-  importInvalid: 'The file is not a bookings.json from an earlier live check. Nothing was imported.',
-  accountKeyMismatch: 'The file belongs to another account than FINANCE_TRACKER_ACCOUNT_KEY. Nothing was imported.',
-} as const;
+const importRefusals: Readonly<Record<ImportRefusal, string>> = {
+  importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
+  importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
+  accountKeyMismatch:
+    'The file or the saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN. Nothing was imported.',
+};
 
 function refuse(io: LiveCheckIo, message: string): number {
   io.err(`${message}\n`);
@@ -118,16 +120,19 @@ export function describeTrace(events: readonly DiagnosticEvent[]): readonly stri
   return lines;
 }
 
-async function importFile(io: LiveCheckIo, text: string, store: AccountStore): Promise<number> {
-  const result = await importBookings(store, text);
+function refuseImport(io: LiveCheckIo, reason: ImportRefusal): number {
+  io.out(`refused (${reason})`);
+  io.out(importRefusals[reason]);
+  return 1;
+}
+
+async function importFile(io: LiveCheckIo, file: BookingsFile, store: AccountStore): Promise<number> {
+  const result = await importBookingsFile(store, file);
   if (result.kind === 'imported') {
     io.out(`imported: ${result.added} new, ${result.kept} already saved.`);
     return 0;
   }
-  if (result.kind !== 'refused') return report(io, result, notImported);
-  io.out(`refused (${result.reason})`);
-  io.out(importRefusals[result.reason]);
-  return 1;
+  return result.kind === 'refused' ? refuseImport(io, result.reason) : report(io, result, notImported);
 }
 
 async function maintain(
@@ -182,11 +187,13 @@ export function describeDiagnostic(event: DiagnosticEvent): string {
   return `#${index} sent ${describeSegments(sent)} | reply ${unusable ?? describeSegments(reply)} | header ${unusable ? 'unavailable' : flags}`;
 }
 
-async function prepareJob(io: LiveCheckIo, command: LiveCommand, config: LiveConfig): Promise<Job | undefined> {
+async function prepareJob(io: LiveCheckIo, command: LiveCommand, config: LiveConfig): Promise<Job | number> {
   if (command.kind === 'read') return (store) => readPeriod(io, command, config, store);
   if (command.kind !== 'import') return (store) => maintain(io, command, config, store);
   const text = await readImportFile(resolve(io.cwd, command.file));
-  return text === undefined ? undefined : (store) => importFile(io, text, store);
+  if (text === undefined) return refuse(io, setupMessages.importFileUnreadable);
+  const file = parseBookingsFile(text);
+  return file === undefined ? refuseImport(io, 'importInvalid') : (store) => importFile(io, file, store);
 }
 
 export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
@@ -199,7 +206,7 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   if (typeof settings === 'string') return refuse(io, setupMessages[settings]);
   if (command.kind === 'read' && !isInteractive(io)) return refuse(io, notInteractive);
   const job = await prepareJob(io, command, config);
-  if (job === undefined) return refuse(io, setupMessages.importFileUnreadable);
+  if (typeof job === 'number') return job;
   const code = await withAccountStore(settings, config, job);
   return code === 'databaseUnavailable' ? refuse(io, setupMessages.databaseUnavailable) : code;
 }

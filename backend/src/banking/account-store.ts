@@ -39,7 +39,7 @@ export interface StoredBooking extends Booking {
 
 export interface Delivery {
   readonly bookings: readonly StoredBooking[];
-  readonly balance: BookedBalance;
+  readonly balance?: BookedBalance;
   readonly added: number;
 }
 

@@ -1,10 +1,11 @@
 import type {
   AccountFailure,
-  AccountState,
   AccountStore,
+  AccountTransaction,
   BookingEvidence,
   BookingOccurrence,
   CommittedState,
+  DateRange,
   StoredBooking,
 } from '../banking/account-store';
 import { bookingEvidence, bookingId, bookingMatchKey } from '../banking/booking-identity';
@@ -12,11 +13,18 @@ import { isRecord, isUnknownArray } from '../banking/fints/checks';
 import type { BookedBalance, Booking } from '../banking/fints/types';
 import { isAccountKey, isCurrency, isDate, isObservationTime } from '../banking/state-values';
 
+export type ImportRefusal = 'importInvalid' | 'importConflict' | 'accountKeyMismatch';
+
 export type ImportResult =
   | { readonly kind: 'imported'; readonly added: number; readonly kept: number }
-  | { readonly kind: 'refused'; readonly reason: 'importInvalid' | 'accountKeyMismatch' };
+  | { readonly kind: 'refused'; readonly reason: ImportRefusal };
 
-interface ImportFile {
+interface RowPlan {
+  readonly rows: BookingEvidence[];
+  readonly fresh: readonly StoredBooking[];
+}
+
+export interface BookingsFile {
   readonly accountKey: string;
   readonly balance: BookedBalance;
   readonly bookings: readonly StoredBooking[];
@@ -25,6 +33,7 @@ interface ImportFile {
 type FileBooking = Booking & { readonly id: string };
 
 const invalid = { kind: 'refused', reason: 'importInvalid' } as const;
+const conflict = { kind: 'refused', reason: 'importConflict' } as const;
 const minorUnits = /^(?:0|-?[1-9][0-9]*)$/;
 const balanceKeys = ['amountMinor', 'currency', 'observedAt'];
 const bookingKeys = ['id', 'bookingDate', 'valueDate', 'amountMinor', 'currency', 'bankReference', 'description'];
@@ -81,7 +90,7 @@ function identify(accountKey: string, rows: readonly FileBooking[]): StoredBooki
   return stored;
 }
 
-function parseImportFile(text: string): ImportFile | undefined {
+export function parseBookingsFile(text: string): BookingsFile | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -98,11 +107,16 @@ function parseImportFile(text: string): ImportFile | undefined {
   return bookings === undefined ? undefined : { accountKey, balance, bookings };
 }
 
-function mergeRows(previous: readonly BookingEvidence[], bookings: readonly StoredBooking[]): { rows: BookingEvidence[]; added: number } {
-  const known = new Map(previous.map((row) => [row.key, row.occurrences.length]));
+function planRows(previous: readonly BookingEvidence[], bookings: readonly StoredBooking[]): RowPlan | 'importConflict' {
+  const known = new Map(previous.map((row) => [row.key, row.occurrences]));
   const groups = new Map(previous.map((row) => [row.key, { date: row.date, key: row.key, occurrences: [...row.occurrences] }]));
-  let added = 0;
+  const fresh: StoredBooking[] = [];
   for (const booking of bookings) {
+    const saved = known.get(booking.matchKey)?.[booking.occurrence - 1];
+    if (saved !== undefined) {
+      if (saved.text !== booking.textDigest || saved.reference !== booking.referenceDigest) return 'importConflict';
+      continue;
+    }
     const group = groups.get(booking.matchKey) ?? {
       date: booking.bookingDate,
       key: booking.matchKey,
@@ -110,39 +124,53 @@ function mergeRows(previous: readonly BookingEvidence[], bookings: readonly Stor
     };
     groups.set(booking.matchKey, group);
     group.occurrences[booking.occurrence - 1] = { text: booking.textDigest, reference: booking.referenceDigest };
-    if (booking.occurrence > (known.get(booking.matchKey) ?? 0)) added += 1;
+    fresh.push(booking);
   }
-  return { rows: [...groups.values()], added };
+  return { rows: [...groups.values()], fresh };
 }
 
-function bookingRange(bookings: readonly StoredBooking[]): { from: string; to: string } {
+function bookingRange(bookings: readonly StoredBooking[]): DateRange {
   const dates = bookings.map((booking) => booking.bookingDate).sort();
   return { from: dates[0] ?? '', to: dates.at(-1) ?? '' };
 }
 
-function nextCommitted(state: AccountState, file: ImportFile, rows: BookingEvidence[]): CommittedState | undefined {
+interface BalanceChoice {
+  readonly evidence: CommittedState['balance'];
+  readonly deliver?: BookedBalance;
+}
+
+function chooseBalance(current: CommittedState | null, balance: BookedBalance): BalanceChoice {
+  if (current !== null && balance.observedAt <= current.balance.observedAt) return { evidence: current.balance };
+  const { amountMinor, currency, observedAt } = balance;
+  return { evidence: { amountMinor: amountMinor.toString(), currency, observedAt }, deliver: balance };
+}
+
+async function applyImport(file: BookingsFile, { state, commit }: AccountTransaction): Promise<ImportResult> {
   const range = bookingRange(file.bookings);
   const current = state.committed;
-  if (current !== null && range.to > current.through) return;
-  const { amountMinor, currency, observedAt } = file.balance;
-  return {
-    window: current?.window ?? range,
-    through: current?.through ?? range.to,
-    rows,
-    balance: { amountMinor: amountMinor.toString(), currency, observedAt },
+  if (current !== null && range.to > current.through) return invalid;
+  const plan = planRows(current?.rows ?? [], file.bookings);
+  if (plan === 'importConflict') return conflict;
+  const balance = chooseBalance(current, file.balance);
+  const kept = file.bookings.length - plan.fresh.length;
+  if (plan.fresh.length === 0 && balance.deliver === undefined) return { kind: 'imported', added: 0, kept };
+  const committed = { window: current?.window ?? range, through: current?.through ?? range.to, rows: plan.rows, balance: balance.evidence };
+  const delivery = {
+    bookings: plan.fresh,
+    added: plan.fresh.length,
+    ...(balance.deliver === undefined ? {} : { balance: balance.deliver }),
   };
+  await commit({ ...state, committed }, delivery);
+  return { kind: 'imported', added: plan.fresh.length, kept };
+}
+
+export async function importBookingsFile(store: AccountStore, file: BookingsFile): Promise<ImportResult | AccountFailure> {
+  const result = await store.withAccount<ImportResult>(file.accountKey, bookingRange(file.bookings), (tx) => applyImport(file, tx));
+  if (result.kind === 'failed' && result.reason === 'accountKeyMismatch') return { kind: 'refused', reason: 'accountKeyMismatch' };
+  return result;
 }
 
 export async function importBookings(store: AccountStore, text: string): Promise<ImportResult | AccountFailure> {
-  const file = parseImportFile(text);
-  if (file === undefined) return invalid;
-  const result = await store.withAccount<ImportResult>(file.accountKey, bookingRange(file.bookings), async ({ state, commit }) => {
-    const { rows, added } = mergeRows(state.committed?.rows ?? [], file.bookings);
-    const committed = nextCommitted(state, file, rows);
-    if (committed === undefined) return invalid;
-    await commit({ ...state, committed }, { bookings: file.bookings, balance: file.balance, added });
-    return { kind: 'imported', added, kept: file.bookings.length - added };
-  });
-  if (result.kind === 'failed' && result.reason === 'accountKeyMismatch') return { kind: 'refused', reason: 'accountKeyMismatch' };
-  return result;
+  const file = parseBookingsFile(text);
+  return file === undefined ? invalid : importBookingsFile(store, file);
 }

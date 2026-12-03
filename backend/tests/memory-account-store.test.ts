@@ -188,13 +188,14 @@ test('a commit must equal what the store reads back', async () => {
   if (!committed || !delivery) throw new Error('expected a committed state');
   const [row] = committed.rows;
   const [booking] = delivery.bookings;
-  if (!row || !booking) throw new Error('expected one row');
+  const delivered = delivery.balance;
+  if (!row || !booking || !delivered) throw new Error('expected one row and a balance');
   const cases: [AccountState, typeof delivery | undefined][] = [
     [{ ...before, committed: { ...committed, through: '2026-02-28' } }, undefined],
     [{ ...before, committed: { ...committed, rows: [] } }, delivery],
     [
       { ...before, committed: { ...committed, balance: { ...committed.balance, observedAt: '2026-01-31' } } },
-      { ...delivery, balance: { ...delivery.balance, observedAt: '2026-01-31' } },
+      { ...delivery, balance: { ...delivered, observedAt: '2026-01-31' } },
     ],
     [{ ...before, committed: { ...committed, balance: { ...committed.balance, amountMinor: '1' } } }, delivery],
     [before, { ...delivery, bookings: [{ ...booking, occurrence: 2, id: booking.id.replace(/^./, '0') }] }],
@@ -288,4 +289,42 @@ test('a delivery outside a run is rejected', async () => {
   );
   expect(outcome).toBe('rejected');
   expect(store.data.balances).toHaveLength(1);
+});
+
+test('a delivery without a balance keeps the latest snapshot and adds none', async () => {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
+  const before = store.state();
+  const delivery = store.deliveries[0];
+  const [booking] = delivery?.bookings ?? [];
+  if (!before.committed || !booking) throw new Error('expected a committed booking');
+  const outcome = await store.withAccount(window.accountKey, range, ({ state, commit }) =>
+    commit(state, { bookings: [booking], added: 0 }).then(() => 'committed'),
+  );
+  expect(outcome).toBe('committed');
+  expect(store.state()).toEqual(before);
+  expect(store.data.balances).toHaveLength(1);
+});
+
+test('a delivery without a balance is rejected while no balance is saved', async () => {
+  const outcome = await store.withAccount(window.accountKey, range, ({ commit }) =>
+    commit(
+      {
+        authHalted: false,
+        session: null,
+        committed: {
+          window: range,
+          through: range.to,
+          rows: [],
+          balance: { amountMinor: '0', currency: 'EUR', observedAt: '2026-01-31T00:00:00.000Z' },
+        },
+      },
+      { bookings: [], added: 0 },
+    ).then(
+      () => 'committed',
+      () => 'rejected',
+    ),
+  );
+  expect(outcome).toBe('rejected');
+  expect(store.data.balances).toHaveLength(0);
+  expect(store.data.checkpoint).toBeNull();
 });

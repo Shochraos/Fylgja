@@ -218,6 +218,13 @@ describe('setupMessages', () => {
     expectPrivateOutput(setupMessages[problem], '');
   });
 
+  test('accountKeyInvalid also covers a key of only spaces', () => {
+    expect(readLiveConfig({ ...validEnv, FINANCE_TRACKER_ACCOUNT_KEY: '   ' })).toBe('accountKeyInvalid');
+    expect(setupMessages.accountKeyInvalid).toBe(
+      'FINANCE_TRACKER_ACCOUNT_KEY must be 1 to 256 characters, not only spaces, and without control characters.',
+    );
+  });
+
   test('no longer mentions a data directory or config.json', () => {
     for (const message of Object.values(setupMessages)) {
       expect(message).not.toContain('--dir');

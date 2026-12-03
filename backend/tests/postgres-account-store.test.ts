@@ -213,6 +213,40 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
+  test('a delivery without a balance keeps the latest snapshot and adds none', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        await commitInitial(store, [first, third]);
+        const outcome = await store.withAccount(accountKey, window, async (tx) => {
+          await tx.commit(committedState([first, second, third]), { bookings: [second], added: 1 });
+          return 'committed';
+        });
+        expect(outcome).toBe('committed');
+        expect(await store.withAccount(accountKey, null, async ({ state }) => state)).toEqual(committedState([first, second, third]));
+        await withClient(url, async (sql) => {
+          expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 1, states: 1, runs: 2, open: 0 });
+        });
+      });
+    });
+  });
+
+  test('a delivery without a balance is rejected while no balance is saved', async () => {
+    await withTestDatabase(async (url) => {
+      await withStore(url, await newKey(), async (store) => {
+        const outcome = await store.withAccount(accountKey, window, (tx) =>
+          tx.commit(committedState([first]), { bookings: [first], added: 1 }).then(
+            () => 'committed',
+            () => 'rejected',
+          ),
+        );
+        expect(outcome).toBe('rejected');
+        await withClient(url, async (sql) => {
+          expect(await counts(sql)).toEqual({ bookings: 0, snapshots: 0, states: 0, runs: 1, open: 0 });
+        });
+      });
+    });
+  });
+
   test('amount 9007199254740993n round-trips exactly through the store', async () => {
     await withTestDatabase(async (url) => {
       await withStore(url, await newKey(), async (store, db) => {

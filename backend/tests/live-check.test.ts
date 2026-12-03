@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 import type { FinTSTransport } from 'lib-fints';
-import { bookingId } from '../src/banking/booking-identity';
+import { bookingId, bookingMatchKey } from '../src/banking/booking-identity';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import { fakeIng, fakeIngBank, fakeNow, fakeWindow, foreignCurrency, otherBankCode } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
@@ -23,6 +23,7 @@ const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const savedLine = 'Saved to the database.';
 const readArgs = ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`];
+const invalidImport = 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.';
 const accountEnv = {
   FINANCE_TRACKER_ACCOUNT_KEY: fakeIng.accountKey,
   FINANCE_TRACKER_IBAN: fakeIng.iban,
@@ -70,6 +71,17 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   const code = await runLiveCheck(io);
   expectNoCanaries(out.join('\n'), err.join(''));
   return { code, out, err, counts, terminal };
+}
+
+function validImportFile(): string {
+  const booking = { bookingDate: '2026-01-06', valueDate: '2026-01-06', amountMinor: 5n, currency: 'EUR', entryStatus: 'booked' } as const;
+  const id = bookingId(fakeIng.accountKey, bookingMatchKey(booking), 1);
+  return JSON.stringify({
+    version: 1,
+    accountKey: fakeIng.accountKey,
+    balance: { amountMinor: '5', currency: 'EUR', observedAt: '2026-02-01T00:00:00.000Z' },
+    bookings: [{ id, bookingDate: booking.bookingDate, valueDate: booking.valueDate, amountMinor: '5', currency: 'EUR' }],
+  });
 }
 
 async function writeImportFile(text: string, name = 'bookings.json'): Promise<string> {
@@ -695,7 +707,8 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
   test.each(['read', 'reset-auth', 'recover', 'import'])('%s refuses an unreachable database before any prompt', async (command) => {
     const missing = new URL(database?.url ?? unusedDatabase);
     missing.pathname = '/ft_missing_database';
-    const args = command === 'read' ? readArgs : command === 'import' ? ['import', `--file=${await writeImportFile('{}')}`] : [command];
+    const args =
+      command === 'read' ? readArgs : command === 'import' ? ['import', `--file=${await writeImportFile(validImportFile())}`] : [command];
     const result = await run('initial', { args, env: { DATABASE_URL: missing.toString() } });
     expect(result.code).toBe(2);
     expect(result.err).toEqual([`${setupMessages.databaseUnavailable}\n`]);
@@ -791,7 +804,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
     expect(result.code).toBe(1);
     expect(result.out).toEqual([
       'refused (accountKeyMismatch)',
-      'The file belongs to another account than FINANCE_TRACKER_ACCOUNT_KEY. Nothing was imported.',
+      'The file or the saved account does not match FINANCE_TRACKER_ACCOUNT_KEY and FINANCE_TRACKER_IBAN. Nothing was imported.',
     ]);
     expect(await bookingCount()).toBe(0);
   });
@@ -802,11 +815,32 @@ describe.skipIf(!databaseAvailable)('import', () => {
     await freshDatabase();
     const result = await importFile(text.replace(/"amountMinor": "-1234"/, '"amountMinor": "-1235"'));
     expect(result.code).toBe(1);
-    expect(result.out).toEqual([
-      'refused (importInvalid)',
-      'The file is not a bookings.json from an earlier live check. Nothing was imported.',
-    ]);
+    expect(result.out).toEqual(['refused (importInvalid)', invalidImport]);
     expect(await bookingCount()).toBe(0);
+  });
+
+  test('refuses a file that disagrees with saved bookings', async () => {
+    await run('initial');
+    const { text, descriptions } = await exportBookingsFile();
+    const [description] = descriptions;
+    if (description === undefined) throw new Error('no description');
+    const result = await importFile(text.replace(JSON.stringify(description), JSON.stringify(`${description} edited`)));
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([
+      'refused (importConflict)',
+      'The file disagrees with bookings already saved for this account. Nothing was imported.',
+    ]);
+    expect(await bookingCount()).toBe(2);
+  });
+
+  test('refuses an invalid file before opening the database', async () => {
+    const missing = new URL(database?.url ?? unusedDatabase);
+    missing.pathname = '/ft_missing_database';
+    const path = await writeImportFile('{"version":1}');
+    const result = await run('initial', { args: ['import', `--file=${path}`], env: { DATABASE_URL: missing.toString() } });
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual(['refused (importInvalid)', invalidImport]);
+    expect(result.err).toEqual([]);
   });
 
   test('reports an interrupted earlier run instead of importing', async () => {

@@ -8,7 +8,7 @@ import type {
   StoredBooking,
 } from '../banking/account-store';
 import { isRecord, isUnknownArray, ValidationError } from '../banking/fints/checks';
-import type { FailureReason } from '../banking/fints/types';
+import type { BookedBalance, FailureReason } from '../banking/fints/types';
 import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from '../banking/state-values';
 
 export interface StoreAccount {
@@ -82,18 +82,25 @@ function isStoredBooking(booking: StoredBooking, currency: string): booking is B
   );
 }
 
+function isBalance(balance: BookedBalance, currency: string): boolean {
+  return (
+    isRecord(balance) &&
+    balance.kind === 'booked' &&
+    typeof balance.amountMinor === 'bigint' &&
+    balance.currency === currency &&
+    isObservationTime(balance.observedAt)
+  );
+}
+
 export function isDelivery(delivery: Delivery, currency: string): delivery is CheckedDelivery {
-  if (!isRecord(delivery) || !isUnknownArray(delivery.bookings) || !isRecord(delivery.balance)) return false;
+  if (!isRecord(delivery) || !isUnknownArray(delivery.bookings)) return false;
   const { bookings, balance, added } = delivery;
   return (
     Number.isSafeInteger(added) &&
     added >= 0 &&
     added <= bookings.length &&
     bookings.every((booking) => isStoredBooking(booking, currency)) &&
-    balance.kind === 'booked' &&
-    typeof balance.amountMinor === 'bigint' &&
-    balance.currency === currency &&
-    isObservationTime(balance.observedAt)
+    (balance === undefined || isBalance(balance, currency))
   );
 }
 

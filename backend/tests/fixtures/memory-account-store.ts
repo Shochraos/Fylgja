@@ -181,8 +181,10 @@ export class MemoryAccountStore implements AccountStore {
     } else {
       if (runId === null || next.committed === null || !isDelivery(delivery, this.#account.currency)) return rejected;
       if (!this.#upsert(bookings, delivery, runId)) return rejected;
-      const { amountMinor, currency, observedAt } = delivery.balance;
-      balances.push({ amountMinor, currency, observedAt: new Date(observedAt).toISOString() });
+      if (delivery.balance !== undefined) {
+        const { amountMinor, currency, observedAt } = delivery.balance;
+        balances.push({ amountMinor, currency, observedAt: new Date(observedAt).toISOString() });
+      }
     }
     const committed = next.committed;
     const data = {

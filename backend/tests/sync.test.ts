@@ -340,7 +340,7 @@ test.each([
 ] as const)('commits and returns %s balance observation as canonical ISO time', async (_name, observedAt, canonical) => {
   const result = await syncAccount(store, january, reader([purchase], undefined, observedAt));
   expect(result).toMatchObject({ kind: 'complete', added: 1, balance: { ...balance, observedAt: canonical } });
-  expect(store.deliveries[0]?.balance.observedAt).toBe(canonical);
+  expect(store.deliveries[0]?.balance?.observedAt).toBe(canonical);
   expect(store.state().committed?.balance).toEqual({ amountMinor: balance.amountMinor.toString(), currency: 'EUR', observedAt: canonical });
 });
 

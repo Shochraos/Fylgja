@@ -244,6 +244,7 @@ export class PostgresAccountStore implements AccountStore {
           },
         });
     }
+    if (delivery.balance === undefined) return;
     const { amountMinor, currency, observedAt } = delivery.balance;
     await tx
       .insert(balanceSnapshots)

@@ -7,7 +7,7 @@ import { syncAccount } from '../src/banking/sync';
 import { importBookings } from '../src/live-check/bookings-import';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
-import { syncRuns } from '../src/storage/schema';
+import { balanceSnapshots, bookings, syncRuns, syncState } from '../src/storage/schema';
 import { parseSessionKey } from '../src/storage/session-cipher';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -21,6 +21,12 @@ interface Harness {
   readonly store: AccountStore;
   state(): Promise<AccountState>;
   runs(): Promise<readonly { readonly result: string | null; readonly added: number | null }[]>;
+  snapshots(): Promise<number>;
+  stored(): Promise<string>;
+}
+
+function serialize(value: unknown): string {
+  return JSON.stringify(value, (_key, entry) => (typeof entry === 'bigint' ? `${entry}n` : entry));
 }
 
 const coffee: Booking = {
@@ -92,6 +98,11 @@ async function withMemory(run: (harness: Harness) => Promise<void>): Promise<voi
     store,
     state: () => readState(store),
     runs: async () => store.data.runs.map((entry) => ({ result: entry.result, added: null })),
+    snapshots: async () => store.data.balances.length,
+    stored: async () => {
+      const { authHalted, session, checkpoint, balances } = store.data;
+      return serialize({ bookings: [...store.data.bookings.values()], balances, authHalted, session, checkpoint });
+    },
   });
 }
 
@@ -106,6 +117,13 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
         store,
         state: () => readState(store),
         runs: () => db.select({ result: syncRuns.result, added: syncRuns.added }).from(syncRuns).orderBy(asc(syncRuns.id)),
+        snapshots: async () => (await db.select().from(balanceSnapshots)).length,
+        stored: async () =>
+          serialize({
+            bookings: await db.select().from(bookings).orderBy(asc(bookings.id)),
+            balances: await db.select().from(balanceSnapshots).orderBy(asc(balanceSnapshots.id)),
+            state: await db.select().from(syncState),
+          }),
       });
     } finally {
       await closeDatabase(db);
@@ -184,8 +202,8 @@ for (const [name, withStore, skip] of stores) {
       });
     });
 
-    test('keeps an existing checkpoint and adds the bookings', async () => {
-      await withStore(async ({ store, state }) => {
+    test('keeps an existing checkpoint, adds the bookings and keeps the newer saved balance', async () => {
+      await withStore(async ({ store, state, snapshots }) => {
         const read = await syncAccount(store, { accountKey, from: '2026-01-01', to: '2026-01-31' }, reader([coffee]));
         expect(read.kind).toBe('complete');
         expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 3, kept: 1 });
@@ -194,7 +212,52 @@ for (const [name, withStore, skip] of stores) {
         expect(committed?.window).toEqual({ from: '2026-01-01', to: '2026-01-31' });
         expect(committed?.through).toBe('2026-01-31');
         expect(committed?.rows.reduce((count, entry) => count + entry.occurrences.length, 0)).toBe(4);
-        expect(committed?.balance.amountMinor).toBe('123456');
+        expect(committed?.balance).toEqual({ amountMinor: '1', currency: 'EUR', observedAt: '2026-02-01T00:00:00.000Z' });
+        expect(await snapshots()).toBe(1);
+      });
+    });
+
+    test('saves the file balance when it is newer than the saved one', async () => {
+      await withStore(async ({ store, state, snapshots }) => {
+        await syncAccount(store, { accountKey, from: '2026-01-01', to: '2026-01-31' }, reader([coffee]));
+        const newer = { amountMinor: '777', currency: 'EUR', observedAt: '2026-03-01T00:00:00Z' };
+        expect(await importBookings(store, file(standardRows(), { balance: newer }))).toEqual({ kind: 'imported', added: 3, kept: 1 });
+        expect((await state()).committed?.balance).toEqual({ amountMinor: '777', currency: 'EUR', observedAt: '2026-03-01T00:00:00.000Z' });
+        expect(await snapshots()).toBe(2);
+      });
+    });
+
+    test('a re-import of the same file writes nothing and adds no snapshot', async () => {
+      await withStore(async ({ store, stored, snapshots, runs }) => {
+        await importBookings(store, file(standardRows()));
+        const before = await stored();
+        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 0, kept: 4 });
+        expect(await stored()).toBe(before);
+        expect(await snapshots()).toBe(1);
+        expect((await runs()).map((entry) => entry.result)).toEqual(['complete', 'noChange']);
+      });
+    });
+
+    test('refuses a file that swaps what saved twin ids refer to and writes nothing', async () => {
+      await withStore(async ({ store, stored, runs }) => {
+        const read = await syncAccount(store, { accountKey, from: '2026-01-01', to: '2026-01-31' }, reader([twinTwo, twinOne]));
+        expect(read.kind === 'complete' && read.added).toBe(2);
+        const before = await stored();
+        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'refused', reason: 'importConflict' });
+        expect(await stored()).toBe(before);
+        const last = (await runs()).at(-1)?.result;
+        expect(last === 'noChange' || last === 'rejected').toBe(true);
+      });
+    });
+
+    test('refuses a file that changes the text behind a saved id and writes nothing', async () => {
+      await withStore(async ({ store, stored }) => {
+        await importBookings(store, file(standardRows()));
+        const before = await stored();
+        const [first, ...rest] = standardRows();
+        const edited = file([{ ...first, description: 'Synthetic coffee edited' }, ...rest]);
+        expect(await importBookings(store, edited)).toEqual({ kind: 'refused', reason: 'importConflict' });
+        expect(await stored()).toBe(before);
       });
     });
 

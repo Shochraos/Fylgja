@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountDay, daysBefore } from '../src/banking/fints/checks';
 import { fakeIng } from '../src/banking/fints/fake-ing-bank';
@@ -95,4 +97,21 @@ test('refuses an invalid session key before any prompt without echoing it', () =
   expect(stdout.toString()).toBe('');
   expect(stderr.toString()).toBe(`${setupMessages.sessionKeyInvalid}\n`);
   expect(stderr.toString()).not.toContain(canary);
+});
+
+test('refuses an invalid import file before opening the database', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'finance-import-cli-'));
+  try {
+    const path = join(directory, 'bookings.json');
+    writeFileSync(path, '{"version":1}', { mode: 0o600 });
+    const env = { ...storeEnv, DATABASE_URL: `postgres://postgres@localhost/unused?host=${encodeURIComponent(directory)}` };
+    const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${path}`], tmpdir(), env);
+    expect(exitCode).toBe(1);
+    expect(stdout.toString()).toBe(
+      'refused (importInvalid)\nThe file is invalid or has bookings after the saved checkpoint. Nothing was imported.\n',
+    );
+    expect(stderr.toString()).toBe('');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
