@@ -225,14 +225,14 @@ async function withStore<R>(
 }
 
 function severalOutcome(result: LoginSyncResult): string | undefined {
-  if (result.kind !== 'synced') return result.kind;
+  if (result.kind !== 'synced') return 'reason' in result ? `${result.kind} (${result.reason})` : result.kind;
   const failed = result.accounts.find(({ result: outcome }) => outcome.kind !== 'complete');
   return failed ? describeOutcome(failed.result) : undefined;
 }
 
 async function severalStored(sql: SQL): Promise<boolean> {
   const [state]: { total: number; through: number }[] =
-    await sql`select count(*)::int as total, count(through)::int as through from sync_state`;
+    await sql`select count(*)::int as total, count(*) filter (where through = ${fakeWindow.to})::int as through from sync_state`;
   const logins: { halted: boolean; session: boolean }[] =
     await sql`select auth_halted as halted, session_ciphertext is not null as session from bank_logins`;
   const [login] = logins;
@@ -248,7 +248,8 @@ async function severalRead(store: PostgresAccountStore, sql: SQL): Promise<[stri
   const failure = severalOutcome(result);
   if (failure !== undefined) return [`${checkNames.several}: ${failure}`, false];
   const once = (segment: string) => bank.seen.filter((request) => request === segment).length === 1;
-  const completed = result.kind === 'synced' && result.accounts.length === 3;
+  const outcomeKeys = result.kind === 'synced' ? result.accounts.map(({ accountKey }) => accountKey) : [];
+  const completed = outcomeKeys.length === keys.length && outcomeKeys.every((accountKey, index) => accountKey === keys[index]);
   return [checkNames.several, completed && once('HKSYN') && once('HKSPA') && (await severalStored(sql))];
 }
 
