@@ -76,6 +76,12 @@ const scenarioNames = {
   'type-absent-withdrawn': true,
   'checking-without-statements': true,
   'several-accounts': true,
+  'no-pending': true,
+  'pending-wrong-account': true,
+  'pending-floor': true,
+  'pending-sum': true,
+  'pending-frame': true,
+  'pending-bad-date': true,
 } satisfies Record<IngScenario, true>;
 const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarioNames, name);
 const scenarios = Object.keys(scenarioNames).filter(isScenario);

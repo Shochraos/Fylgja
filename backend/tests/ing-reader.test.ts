@@ -705,6 +705,12 @@ test('reasons never carry private data', async () => {
     'type-absent-withdrawn': 'mt940',
     'checking-without-statements': 'mt940',
     'several-accounts': 'mt940',
+    'no-pending': 'mt940',
+    'pending-wrong-account': 'mt940',
+    'pending-floor': 'mt940',
+    'pending-sum': 'mt940',
+    'pending-frame': 'mt940',
+    'pending-bad-date': 'mt940',
   } satisfies Record<IngScenario, 'mt940' | 'camt'>;
   const isScenario = (name: string): name is IngScenario => Object.hasOwn(scenarios, name);
   for (const scenario of Object.keys(scenarios).filter(isScenario)) {
@@ -723,7 +729,11 @@ test('reasons never carry private data', async () => {
           'type-absent',
           'savings',
           'several-accounts',
+          'no-pending',
+          'pending-wrong-account',
+          'pending-floor',
         ].includes(scenario) ||
+        (scenario === 'pending-sum' && format === 'mt940') ||
         (scenario === 'bad-booking-date' && format === 'camt');
       expect(result.kind === 'complete').toBe(completes);
       if (result.kind !== 'complete') expectSafeDiagnostic(result);
