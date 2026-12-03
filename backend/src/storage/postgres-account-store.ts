@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type {
   AccountFailure,
   AccountState,
@@ -17,7 +17,6 @@ import {
   type CheckedDelivery,
   evidenceRows,
   isDelivery,
-  isLoginState,
   isNextState,
   isWindow,
   type LoginProfile,
@@ -25,23 +24,20 @@ import {
   resultReason,
   type StoreAccount,
   sameCommitted,
-  sameLoginState,
   sameState,
   storeFailureReason,
 } from '../banking/account-store-checks';
 import { type CommitAttempt, runWithSingleCommit } from '../banking/commit-outcome';
-import { requireValid } from '../banking/fints/checks';
+import { requireValid, ValidationError } from '../banking/fints/checks';
 import type { FailureReason } from '../banking/fints/types';
-import { isAccountKey, isCurrency, isSession } from '../banking/state-values';
+import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-scope';
+import { isAccountKey, isCurrency } from '../banking/state-values';
 import type { Database } from './database';
+import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy, type Transaction } from './postgres-login-rows';
 import { accounts, balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from './schema';
-import { openSession, sealSession } from './session-cipher';
 
-type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Stage = { current: 'read' | 'write' };
-type SessionPolicy = 'open' | 'discardUnreadable' | 'discard';
 type LoginWrite = { readonly kind: 'state'; readonly next: LoginState } | { readonly kind: 'session'; readonly session: string };
-type Saved = 'saved' | 'halted';
 interface Target {
   readonly loginLock: boolean;
   readonly account?: StoreAccount;
@@ -57,16 +53,16 @@ function failed(reason: FailureReason): StoreFailure {
 
 export class PostgresAccountStore implements BankStore {
   readonly #db: Database;
-  readonly #key: CryptoKey;
   readonly #profile: LoginProfile;
   readonly #accountIds = new Map<string, Promise<string>>();
+  readonly #rows: LoginRows;
+  readonly #scopes = new LoginScopes();
   #loginId: Promise<string> | undefined;
-  #loginDepth = 0;
 
   constructor(db: Database, sessionKey: CryptoKey, accounts: StoreAccount | readonly StoreAccount[], loginBankCode?: string) {
     this.#db = db;
-    this.#key = sessionKey;
     this.#profile = loginProfile(accounts, loginBankCode);
+    this.#rows = new LoginRows(sessionKey, this.#profile.loginKey);
   }
 
   #precheck(accountKey: string): StoreFailure | undefined {
@@ -179,39 +175,10 @@ export class PostgresAccountStore implements BankStore {
     return rows.length > 0;
   }
 
-  #loginAccounts(tx: Transaction, loginId: string) {
-    return tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.loginId, loginId));
-  }
-
-  async #hasUnfinishedLoginRun(tx: Transaction, loginId: string): Promise<boolean> {
-    const rows = await tx
-      .select({ id: syncRuns.id })
-      .from(syncRuns)
-      .where(and(inArray(syncRuns.accountId, this.#loginAccounts(tx, loginId)), isNull(syncRuns.finishedAt)))
-      .limit(1);
-    return rows.length > 0;
-  }
-
-  async #loadLogin(tx: Transaction, loginId: string, policy: SessionPolicy = 'open'): Promise<LoginState & { readonly stored: boolean }> {
-    const [row] = await tx
-      .select({ authHalted: bankLogins.authHalted, sessionCiphertext: bankLogins.sessionCiphertext })
-      .from(bankLogins)
-      .where(eq(bankLogins.id, loginId));
-    requireValid(row, 'stateUnreadable');
-    let session: string | null = null;
-    if (row.sessionCiphertext !== null && policy !== 'discard') {
-      const opened = await openSession(this.#key, this.#profile.loginKey, row.sessionCiphertext);
-      requireValid(opened.kind !== 'unknownFormat', 'sessionFormatUnknown');
-      const readable = opened.kind === 'opened' && isSession(opened.session);
-      requireValid(readable || policy === 'discardUnreadable', 'sessionUnreadable');
-      session = readable ? opened.session : null;
-    }
-    return { authHalted: row.authHalted, session, stored: row.sessionCiphertext !== null };
-  }
-
-  async #load(tx: Transaction, ids: Ids, account: StoreAccount): Promise<AccountState> {
-    const { authHalted, session } = await this.#loadLogin(tx, ids.loginId);
-    return { authHalted, session, committed: await this.#loadCommitted(tx, ids.accountId, account) };
+  async #load(tx: Transaction, ids: Ids, account: StoreAccount): Promise<{ readonly state: AccountState; readonly login: LoadedLogin }> {
+    const login = await this.#rows.load(tx, ids.loginId);
+    const committed = await this.#loadCommitted(tx, ids.accountId, account);
+    return { state: { authHalted: login.authHalted, session: login.session, committed }, login };
   }
 
   async #loadCommitted(tx: Transaction, accountId: string, account: StoreAccount): Promise<CommittedState | null> {
@@ -295,10 +262,11 @@ export class PostgresAccountStore implements BankStore {
     ids: Ids,
     account: StoreAccount,
     runId: number | null,
-    state: AccountState,
+    loaded: { readonly state: AccountState; readonly login: LoadedLogin },
     next: AccountState,
     delivery?: Delivery,
   ) {
+    const { state } = loaded;
     requireValid(isNextState(next), 'stateWriteFailed');
     if (delivery === undefined) {
       requireValid(sameCommitted(next.committed, state.committed), 'stateWriteFailed');
@@ -306,9 +274,9 @@ export class PostgresAccountStore implements BankStore {
       requireValid(runId !== null && next.committed !== null && isDelivery(delivery, account.currency), 'stateWriteFailed');
       await this.#writeDelivery(tx, ids.accountId, runId, delivery);
     }
-    await this.#writeLogin(tx, ids.loginId, next);
+    await this.#rows.write(tx, ids.loginId, loaded.login, next, false);
     await this.#writeState(tx, ids.accountId, next);
-    requireValid(sameState(await this.#load(tx, ids, account), next), 'stateWriteFailed');
+    requireValid(sameState((await this.#load(tx, ids, account)).state, next), 'stateWriteFailed');
     if (runId !== null) await this.#finishRun(tx, runId, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null, null);
   }
 
@@ -328,12 +296,12 @@ export class PostgresAccountStore implements BankStore {
     ids: Ids,
     account: StoreAccount,
     runId: number | null,
-    state: AccountState,
+    loaded: { readonly state: AccountState; readonly login: LoadedLogin },
     next: AccountState,
     delivery?: Delivery,
   ): Promise<CommitAttempt<{ readonly stateOnly: boolean }>> {
     return this.#savepoint(tx, async (savepoint) => {
-      await this.#commit(savepoint, ids, account, runId, state, next, delivery);
+      await this.#commit(savepoint, ids, account, runId, loaded, next, delivery);
       return { stateOnly: delivery === undefined };
     });
   }
@@ -381,16 +349,6 @@ export class PostgresAccountStore implements BankStore {
       .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
   }
 
-  async #writeLogin(tx: Transaction, loginId: string, next: LoginState): Promise<void> {
-    const sessionCiphertext = next.session === null ? null : await sealSession(this.#key, this.#profile.loginKey, next.session);
-    const written = await tx
-      .update(bankLogins)
-      .set({ authHalted: next.authHalted, sessionCiphertext, updatedAt: new Date() })
-      .where(eq(bankLogins.id, loginId))
-      .returning({ id: bankLogins.id });
-    requireValid(written.length === 1, 'stateWriteFailed');
-  }
-
   async #writeState(tx: Transaction, accountId: string, next: AccountState): Promise<void> {
     const state = {
       windowFrom: next.committed?.window.from ?? null,
@@ -404,48 +362,41 @@ export class PostgresAccountStore implements BankStore {
       .onConflictDoUpdate({ target: syncState.accountId, set: state });
   }
 
-  async #writeSession(tx: Transaction, loginId: string, session: string): Promise<Saved> {
-    requireValid(isSession(session), 'stateWriteFailed');
-    const [row] = await tx.select({ authHalted: bankLogins.authHalted }).from(bankLogins).where(eq(bankLogins.id, loginId)).for('update');
-    requireValid(row, 'stateWriteFailed');
-    if (row.authHalted) return 'halted';
-    const sessionCiphertext = await sealSession(this.#key, this.#profile.loginKey, session);
-    await tx.update(bankLogins).set({ sessionCiphertext, updatedAt: new Date() }).where(eq(bankLogins.id, loginId));
-    requireValid(sameLoginState(await this.#loadLogin(tx, loginId), { authHalted: false, session }), 'stateWriteFailed');
-    return 'saved';
-  }
-
-  #attemptLogin(tx: Transaction, loginId: string, write: LoginWrite): Promise<CommitAttempt<Saved>> {
-    return this.#savepoint(tx, async (savepoint) => {
-      if (write.kind === 'session') return this.#writeSession(savepoint, loginId, write.session);
-      requireValid(isLoginState(write.next), 'stateWriteFailed');
-      await this.#writeLogin(savepoint, loginId, write.next);
-      requireValid(sameLoginState(await this.#loadLogin(savepoint, loginId), write.next), 'stateWriteFailed');
-      return 'saved';
-    });
-  }
-
   withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure> {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
     if (rejected) return Promise.resolve(rejected);
     const account = this.#account(accountKey) as StoreAccount;
-    return this.#locked<R | AccountFailure>({ loginLock: this.#loginDepth === 0, account }, async (tx, ids, stage) => {
-      if (await this.#hasUnfinishedRun(tx, ids.accountId)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
-      const state = await this.#load(tx, ids, account);
-      stage.current = 'write';
-      const runId = window === null ? null : await this.#startRun(ids.accountId, window);
+    return this.#scopes.account((insideLogin) =>
+      this.#locked<R | AccountFailure>({ loginLock: !insideLogin, account }, (tx, ids, stage) =>
+        this.#runAccount(tx, ids, stage, account, window, op),
+      ),
+    );
+  }
 
-      const { value, outcome } = await runWithSingleCommit(
-        (commit) => op(Object.freeze({ state, commit })),
-        (next, delivery) => this.#attempt(tx, ids, account, runId, state, next, delivery),
-      );
-      if (runId === null) return value;
-      if (outcome.kind !== 'committed')
-        await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null, resultReason(value));
-      else if (outcome.staged.stateOnly)
-        await tx.transaction((savepoint) => this.#recordReason(savepoint, runId, resultReason(value))).catch(() => {});
-      return value;
-    });
+  async #runAccount<R>(
+    tx: Transaction,
+    ids: Ids,
+    stage: Stage,
+    account: StoreAccount,
+    window: DateRange | null,
+    op: (tx: AccountTransaction) => Promise<R>,
+  ): Promise<R | AccountFailure> {
+    if (await this.#hasUnfinishedRun(tx, ids.accountId)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
+    const loaded = await this.#load(tx, ids, account);
+    const { state } = loaded;
+    stage.current = 'write';
+    const runId = window === null ? null : await this.#startRun(ids.accountId, window);
+
+    const { value, outcome } = await runWithSingleCommit(
+      (commit) => op(Object.freeze({ state, commit })),
+      (next, delivery) => this.#attempt(tx, ids, account, runId, loaded, next, delivery),
+    );
+    if (runId === null) return value;
+    if (outcome.kind !== 'committed')
+      await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null, resultReason(value));
+    else if (outcome.staged.stateOnly)
+      await tx.transaction((savepoint) => this.#recordReason(savepoint, runId, resultReason(value))).catch(() => {});
+    return value;
   }
 
   withLogin<R>(loginKey: string, op: (tx: LoginTransaction) => Promise<R>): Promise<R | StoreFailure> {
@@ -461,39 +412,49 @@ export class PostgresAccountStore implements BankStore {
     const rejected = this.#loginPrecheck(loginKey);
     if (rejected) return rejected;
     return this.#locked<R>({ loginLock: true }, async (tx, { loginId }, stage) => {
-      const interrupted = await this.#hasUnfinishedLoginRun(tx, loginId);
+      const interrupted = await this.#rows.interrupted(tx, loginId);
       if (interrupted && whenInterrupted !== undefined) return whenInterrupted;
-      const { stored, ...state } = await this.#loadLogin(tx, loginId, policy);
+      const loaded = await this.#rows.load(tx, loginId, interrupted && policy === 'open' ? 'unopened' : policy);
       if (policy !== 'open') await this.#checkEvidence(tx);
-      const sessionDiscarded = stored && state.session === null;
+      const state: LoginState = Object.freeze({ authHalted: loaded.authHalted, session: loaded.session });
+      const sessionDiscarded = loaded.ciphertext !== null && loaded.session === null;
       stage.current = 'write';
       let saved: Saved = 'saved';
-      this.#loginDepth += 1;
-      try {
-        const { value } = await runWithSingleCommit<R, Saved, LoginWrite, never>(
-          (write) =>
+      const { value } = await runWithSingleCommit<R, Saved, LoginWrite, never>(
+        (write) =>
+          this.#scopes.run((scope) =>
             op(
               Object.freeze({
-                state: Object.freeze(state),
+                state,
                 interrupted,
-                commit: (next: LoginState) => write({ kind: 'state', next }),
+                openJournal: async () => {
+                  requireValid(mayOpenJournal(scope), 'stateWriteFailed');
+                  await this.#rows.openJournal(this.#db, loginId).catch(() => {
+                    throw new ValidationError('stateWriteFailed');
+                  });
+                },
+                commit: (next: LoginState) =>
+                  startLoginWrite(scope) ? write({ kind: 'state', next }) : Promise.reject(new ValidationError('stateWriteFailed')),
                 saveSession: async (session: string) => {
+                  requireValid(startLoginWrite(scope), 'stateWriteFailed');
                   await write({ kind: 'session', session });
                   return saved;
                 },
               }),
               sessionDiscarded,
             ),
-          async (write) => {
-            const attempt = await this.#attemptLogin(tx, loginId, write);
-            if (attempt.kind === 'committed') saved = attempt.staged;
-            return attempt;
-          },
-        );
-        return value;
-      } finally {
-        this.#loginDepth -= 1;
-      }
+          ),
+        async (write) => {
+          const attempt = await this.#savepoint(tx, (savepoint) =>
+            write.kind === 'session'
+              ? this.#rows.saveSession(savepoint, loginId, write.session)
+              : this.#rows.commit(savepoint, loginId, loaded, write.next).then(() => 'saved' as const),
+          );
+          if (attempt.kind === 'committed') saved = attempt.staged;
+          return attempt;
+        },
+      );
+      return value;
     });
   }
 
@@ -504,20 +465,7 @@ export class PostgresAccountStore implements BankStore {
     if (rejected) return rejected;
     return this.#locked<RecoveryResult>({ loginLock: true }, async (tx, { loginId }, stage) => {
       stage.current = 'write';
-      const now = new Date();
-      const interrupted = await tx
-        .update(syncRuns)
-        .set({ finishedAt: now, result: 'interrupted', reason: 'interruptedRun' })
-        .where(and(inArray(syncRuns.accountId, this.#loginAccounts(tx, loginId)), isNull(syncRuns.finishedAt)))
-        .returning({ id: syncRuns.id });
-      if (interrupted.length === 0) return { kind: 'notNeeded' };
-      const halted = await tx
-        .update(bankLogins)
-        .set({ authHalted: true, updatedAt: now })
-        .where(eq(bankLogins.id, loginId))
-        .returning({ id: bankLogins.id });
-      requireValid(halted.length === 1, 'stateWriteFailed');
-      return { kind: 'recovered' };
+      return (await this.#rows.recover(tx, loginId)) ? { kind: 'recovered' } : { kind: 'notNeeded' };
     });
   }
 

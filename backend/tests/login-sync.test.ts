@@ -87,6 +87,7 @@ function recorded(store: BankStore, beforeSave: () => void = () => {}): { readon
         op({
           state: tx.state,
           interrupted: tx.interrupted,
+          openJournal: () => tx.openJournal(),
           commit: (next) => {
             calls.push('commit');
             return tx.commit(next);

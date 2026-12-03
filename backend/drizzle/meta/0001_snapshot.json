@@ -1,5 +1,5 @@
 {
-  "id": "0c5149cc-44ee-4ec2-820c-23b8bcb6a705",
+  "id": "8047923d-2abd-4a74-8289-03790b8a75f9",
   "prevId": "d940f4e7-4188-4d33-9dc0-81354052c820",
   "version": "7",
   "dialect": "postgresql",
@@ -213,6 +213,12 @@
         "session_ciphertext": {
           "name": "session_ciphertext",
           "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "run_started_at": {
+          "name": "run_started_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

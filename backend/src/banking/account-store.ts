@@ -61,6 +61,7 @@ export interface LoginState {
 export interface LoginTransaction {
   readonly state: LoginState;
   readonly interrupted: boolean;
+  openJournal(): Promise<void>;
   commit(next: LoginState): Promise<void>;
   saveSession(session: string): Promise<'saved' | 'halted'>;
 }

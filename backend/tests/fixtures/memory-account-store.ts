@@ -28,6 +28,7 @@ import {
 import { type CommitAttempt, runWithSingleCommit } from '../../src/banking/commit-outcome';
 import { ValidationError } from '../../src/banking/fints/checks';
 import type { FailureReason } from '../../src/banking/fints/types';
+import { LoginScopes, mayOpenJournal, startLoginWrite } from '../../src/banking/login-scope';
 import { isAccountKey, isSession } from '../../src/banking/state-values';
 
 export type CommitFailure = 'rejected' | 'lost';
@@ -51,6 +52,7 @@ export interface MemoryLoginData {
   authHalted: boolean;
   session: string | null;
   sessionKey: string | null;
+  journalOpen: boolean;
 }
 
 export interface MemoryAccountData {
@@ -79,7 +81,7 @@ interface Staged {
 }
 
 interface StagedLogin {
-  readonly login: LoginFields | null;
+  readonly login: (LoginFields & { readonly journalOpen?: false }) | null;
   readonly saved: Saved;
 }
 
@@ -136,6 +138,14 @@ function loadState(login: LoginFields, account: AccountFields, sessionKey: strin
   };
 }
 
+function loginFields(login: LoginFields): LoginFields {
+  return { authHalted: login.authHalted, session: login.session, sessionKey: login.sessionKey };
+}
+
+function sameLoginFields(a: LoginFields, b: LoginFields): boolean {
+  return a.authHalted === b.authHalted && a.session === b.session && a.sessionKey === b.sessionKey;
+}
+
 function configuredAccounts(accounts: string | StoreAccount | readonly StoreAccount[]): StoreAccount | readonly StoreAccount[] {
   return typeof accounts === 'string' ? { accountKey: accounts, ...defaultProfile } : accounts;
 }
@@ -149,7 +159,7 @@ export class MemoryAccountStore implements BankStore {
   readonly #profile: LoginProfile;
   readonly #sessionKey: string;
   readonly #failures: CommitFailure[] = [];
-  #loginDepth = 0;
+  readonly #scopes = new LoginScopes();
 
   constructor(
     accounts: string | StoreAccount | readonly StoreAccount[],
@@ -162,9 +172,10 @@ export class MemoryAccountStore implements BankStore {
     this.#profile = loginProfile(this.#configured, loginBankCode);
     this.bank = data;
     this.#sessionKey = sessionKey;
+    if (!this.#profile.valid) return;
     const { loginKey } = this.#profile;
     if (!data.logins.has(loginKey))
-      data.logins.set(loginKey, { loginKey, held: false, authHalted: false, session: null, sessionKey: null });
+      data.logins.set(loginKey, { loginKey, held: false, authHalted: false, session: null, sessionKey: null, journalOpen: false });
     for (const { accountKey } of this.#profile.accounts) {
       if (data.accounts.has(accountKey)) continue;
       data.accounts.set(accountKey, { held: false, login: this.login, checkpoint: null, bookings: new Map(), balances: [], runs: [] });
@@ -260,6 +271,7 @@ export class MemoryAccountStore implements BankStore {
   async #stage(
     target: MemoryAccountData,
     currency: string,
+    loaded: LoginFields,
     state: AccountState,
     runId: number | null,
     next: AccountState,
@@ -270,7 +282,7 @@ export class MemoryAccountStore implements BankStore {
     const failure = await this.#failure();
     if (failure) return failure;
     const rejected = { kind: 'rejected' } as const;
-    if (!isNextState(next)) return rejected;
+    if (!isNextState(next) || !sameLoginFields(target.login, loaded)) return rejected;
     const bookings = new Map(target.bookings);
     const balances = [...target.balances];
     if (delivery === undefined) {
@@ -308,33 +320,44 @@ export class MemoryAccountStore implements BankStore {
     if (rejected) return rejected;
     const target = this.account(accountKey);
     const currency = this.#profile.accounts.find((account) => account.accountKey === accountKey)?.currency ?? '';
-    const locks = this.#loginDepth === 0 ? [target.login, target] : [target];
-    return this.#locked<R | AccountFailure>(locks, async () => {
-      if (target.runs.some((run) => run.result === null)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
-      let state: AccountState;
-      try {
-        state = loadState(target.login, target, this.#sessionKey);
-      } catch (error) {
-        return failed(storeFailureReason(error, 'stateUnreadable'));
+    return this.#scopes.account((insideLogin) =>
+      this.#locked<R | AccountFailure>(insideLogin ? [target] : [target.login, target], () =>
+        this.#runAccount(target, currency, window, op),
+      ),
+    );
+  }
+
+  async #runAccount<R>(
+    target: MemoryAccountData,
+    currency: string,
+    window: DateRange | null,
+    op: (tx: AccountTransaction) => Promise<R>,
+  ): Promise<R | AccountFailure> {
+    if (target.runs.some((run) => run.result === null)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
+    let state: AccountState;
+    const loaded = loginFields(target.login);
+    try {
+      state = loadState(target.login, target, this.#sessionKey);
+    } catch (error) {
+      return failed(storeFailureReason(error, 'stateUnreadable'));
+    }
+    const run: MemoryRun | undefined = window === null ? undefined : { window: { ...window }, result: null };
+    if (run) target.runs.push(run);
+    const runId = run ? target.runs.length : null;
+    try {
+      const { value, outcome } = await runWithSingleCommit(
+        (commit) => op(Object.freeze({ state, commit })),
+        (next, delivery) => this.#stage(target, currency, loaded, state, runId, next, delivery),
+      );
+      if (outcome.kind === 'committed') {
+        Object.assign(target.login, outcome.staged.login);
+        Object.assign(target, outcome.staged.account);
       }
-      const run: MemoryRun | undefined = window === null ? undefined : { window: { ...window }, result: null };
-      if (run) target.runs.push(run);
-      const runId = run ? target.runs.length : null;
-      try {
-        const { value, outcome } = await runWithSingleCommit(
-          (commit) => op(Object.freeze({ state, commit })),
-          (next, delivery) => this.#stage(target, currency, state, runId, next, delivery),
-        );
-        if (outcome.kind === 'committed') {
-          Object.assign(target.login, outcome.staged.login);
-          Object.assign(target, outcome.staged.account);
-        }
-        if (run) run.result = outcome.kind === 'none' ? 'noChange' : outcome.kind === 'rejected' ? 'rejected' : outcome.staged.result;
-        return value;
-      } catch (error) {
-        return failed(storeFailureReason(error, 'stateWriteFailed'));
-      }
-    });
+      if (run) run.result = outcome.kind === 'none' ? 'noChange' : outcome.kind === 'rejected' ? 'rejected' : outcome.staged.result;
+      return value;
+    } catch (error) {
+      return failed(storeFailureReason(error, 'stateWriteFailed'));
+    }
   }
 
   #checkEvidence(accountKey: string): void {
@@ -346,7 +369,7 @@ export class MemoryAccountStore implements BankStore {
     return [...this.bank.accounts.values()].filter((account) => account.login === login);
   }
 
-  async #stageLogin(write: LoginWrite): Promise<CommitAttempt<StagedLogin>> {
+  async #stageLogin(write: LoginWrite, loaded: LoginFields): Promise<CommitAttempt<StagedLogin>> {
     const failure = await this.#failure();
     if (failure) return failure;
     const rejected = { kind: 'rejected' } as const;
@@ -356,12 +379,10 @@ export class MemoryAccountStore implements BankStore {
       const login = { authHalted: false, session: write.session, sessionKey: this.#sessionKey };
       return { kind: 'committed', staged: { login, saved: 'saved' } };
     }
-    if (!isLoginState(write.next)) return rejected;
+    if (!isLoginState(write.next) || !sameLoginFields(this.login, loaded)) return rejected;
     const { authHalted, session } = write.next;
-    return {
-      kind: 'committed',
-      staged: { login: { authHalted, session, sessionKey: session === null ? null : this.#sessionKey }, saved: 'saved' },
-    };
+    const login = { authHalted, session, sessionKey: session === null ? null : this.#sessionKey, journalOpen: false as const };
+    return { kind: 'committed', staged: { login, saved: 'saved' } };
   }
 
   withLogin<R>(loginKey: string, op: (tx: LoginTransaction) => Promise<R>): Promise<R | StoreFailure> {
@@ -378,35 +399,45 @@ export class MemoryAccountStore implements BankStore {
     if (rejected) return rejected;
     const login = this.login;
     return this.#locked<R | StoreFailure>([login], async () => {
-      const interrupted = this.#loginAccounts().some((account) => account.runs.some((run) => run.result === null));
+      const interrupted = login.journalOpen || this.#loginAccounts().some((account) => account.runs.some((run) => run.result === null));
       if (interrupted && whenInterrupted !== undefined) return whenInterrupted;
+      const loaded = loginFields(login);
       let state: LoginState;
       try {
-        state = loadLogin(login, this.#sessionKey, policy);
+        state =
+          interrupted && policy === 'open' ? { authHalted: login.authHalted, session: null } : loadLogin(login, this.#sessionKey, policy);
         if (policy !== 'open') for (const { accountKey } of this.#profile.accounts) this.#checkEvidence(accountKey);
       } catch (error) {
         return failed(storeFailureReason(error, 'stateUnreadable'));
       }
       const sessionDiscarded = login.session !== null && state.session === null;
       let saved: Saved = 'saved';
-      this.#loginDepth += 1;
       try {
         const { value, outcome } = await runWithSingleCommit<R, StagedLogin, LoginWrite, never>(
           (write) =>
-            op(
-              Object.freeze({
-                state: Object.freeze(state),
-                interrupted,
-                commit: (next: LoginState) => write({ kind: 'state', next }),
-                saveSession: async (session: string) => {
-                  await write({ kind: 'session', session });
-                  return saved;
-                },
-              }),
-              sessionDiscarded,
+            this.#scopes.run((scope) =>
+              op(
+                Object.freeze({
+                  state: Object.freeze(state),
+                  interrupted,
+                  openJournal: async () => {
+                    await Promise.resolve();
+                    if (!mayOpenJournal(scope)) throw new ValidationError('stateWriteFailed');
+                    login.journalOpen = true;
+                  },
+                  commit: (next: LoginState) =>
+                    startLoginWrite(scope) ? write({ kind: 'state', next }) : Promise.reject(new ValidationError('stateWriteFailed')),
+                  saveSession: async (session: string) => {
+                    if (!startLoginWrite(scope)) throw new ValidationError('stateWriteFailed');
+                    await write({ kind: 'session', session });
+                    return saved;
+                  },
+                }),
+                sessionDiscarded,
+              ),
             ),
           async (write) => {
-            const attempt = await this.#stageLogin(write);
+            const attempt = await this.#stageLogin(write, loaded);
             if (attempt.kind === 'committed') saved = attempt.staged.saved;
             return attempt;
           },
@@ -415,8 +446,6 @@ export class MemoryAccountStore implements BankStore {
         return value;
       } catch (error) {
         return failed(storeFailureReason(error, 'stateWriteFailed'));
-      } finally {
-        this.#loginDepth -= 1;
       }
     });
   }
@@ -429,9 +458,10 @@ export class MemoryAccountStore implements BankStore {
     const login = this.login;
     return this.#locked<RecoveryResult>([login], async () => {
       const open = this.#loginAccounts().flatMap((account) => account.runs.filter((run) => run.result === null));
-      if (open.length === 0) return { kind: 'notNeeded' };
+      if (open.length === 0 && !login.journalOpen) return { kind: 'notNeeded' };
       for (const run of open) run.result = 'interrupted';
       login.authHalted = true;
+      login.journalOpen = false;
       return { kind: 'recovered' };
     });
   }

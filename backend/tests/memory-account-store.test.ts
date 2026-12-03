@@ -271,7 +271,7 @@ test('an invalid profile is refused before the lock, after an invalid key', asyn
   expect(await invalid.resetAuth(loginKey)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
   expect(await invalid.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'failed', reason: 'invalidProfile' });
   expect(await invalid.withAccount(' ', range, async () => 'ran')).toEqual({ kind: 'failed', reason: 'invalidWindow' });
-  expect(invalid.data.runs).toEqual([]);
+  expect({ logins: invalid.bank.logins.size, accounts: invalid.bank.accounts.size }).toEqual({ logins: 0, accounts: 0 });
 });
 
 test('a delivered booking with a known ID updates only its text, digests and last-seen run', async () => {

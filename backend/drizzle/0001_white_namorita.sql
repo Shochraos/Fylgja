@@ -4,6 +4,7 @@ CREATE TABLE "bank_logins" (
 	"bank_code" char(8) NOT NULL,
 	"auth_halted" boolean DEFAULT false NOT NULL,
 	"session_ciphertext" "bytea",
+	"run_started_at" timestamp with time zone,
 	"updated_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "bank_logins_login_key_unique" UNIQUE("login_key")
 );

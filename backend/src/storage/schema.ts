@@ -29,6 +29,7 @@ export const bankLogins = pgTable('bank_logins', {
   bankCode: char('bank_code', { length: 8 }).notNull(),
   authHalted: boolean('auth_halted').notNull().default(false),
   sessionCiphertext: bytea('session_ciphertext'),
+  runStartedAt: timestamptz('run_started_at'),
   updatedAt: timestamptz('updated_at').notNull(),
 });
 
