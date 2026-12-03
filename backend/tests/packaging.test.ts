@@ -146,6 +146,15 @@ describe('Dockerfile', () => {
     expect(user).toBeLessThan(entry);
     expect(JSON.parse(instructions[entry]?.args ?? 'null')).toEqual(['bun', 'run', '--no-env-file', 'scripts/live-check.ts']);
   });
+
+  test('makes the copied app files readable for any user while root keeps them', () => {
+    const lastCopy = instructions.map((item) => item.keyword).lastIndexOf('COPY');
+    const user = instructions.findIndex((item) => item.keyword === 'USER');
+    const chmod = instructions.findIndex((item) => item.keyword === 'RUN' && item.args === 'chmod -R a+rX /app');
+    expect(chmod).toBeGreaterThan(lastCopy);
+    expect(chmod).toBeLessThan(user);
+    expect(of('COPY').some((args) => args.includes('--chown'))).toBe(false);
+  });
 });
 
 describe('.dockerignore', () => {
@@ -221,7 +230,30 @@ describe('README.md', () => {
   test('explains the external database settings and password changes', () => {
     expect(readme).toContain('remove the `COMPOSE_PROFILES` line');
     expect(readme).toContain('keep `POSTGRES_PASSWORD` set to any non-empty value');
-    expect(readme).toContain('ALTER ROLE finance PASSWORD');
+    expect(readme).toContain('needs the `CREATE` privilege on the database itself');
+  });
+
+  test('changes the database password at an interactive prompt, never on the command line', () => {
+    const lines = readme.split('\n');
+    expect(readme).not.toContain('ALTER ROLE');
+    expect(lines).toContain('docker compose --profile bundled-db exec postgres psql -U finance -d finance');
+    expect(readme).toContain('`\\password finance`');
+  });
+
+  test('says what the import carries over and when the next read must start', () => {
+    expect(readme).not.toContain('checkpoint carries over');
+    expect(readme).toContain('Start the next read on or before YYYY-MM-DD.');
+    expect(readme).toContain('ING registers it as a new device');
+  });
+
+  test('describes a lost connection or failed COMMIT as stateWriteFailed followed by recoveryRequired', () => {
+    expect(readme).not.toContain('If that transaction fails, it returns `deliveryFailed`');
+    expect(readme).toContain('`failed (stateWriteFailed)`, and the next command returns `recoveryRequired`');
+  });
+
+  test('says reset-auth clears the session and any login halt, nothing else', () => {
+    expect(readme).toContain('`reset-auth` clears the stored session and any login halt, and nothing else.');
+    expect(readme).toContain('If the previous key cannot be restored');
   });
 
   test('describes no manual SQL for a lost session key', () => {
@@ -236,11 +268,10 @@ describe('README.md', () => {
     expect(command).toEndWith(' app import --file=/import/bookings.json');
   });
 
-  test('writes backups under a private umask', () => {
-    const lines = readme.split('\n');
-    const dump = lines.findIndex((line) => line.includes('pg_dump') && line.includes('> '));
-    const fence = lines.lastIndexOf('```sh', dump);
-    expect(fence).toBeGreaterThan(-1);
-    expect(lines.slice(fence, dump)).toContain('umask 077');
+  test('writes backups under a private umask in a subshell to a new file', () => {
+    const dump = readme.split('\n').find((line) => line.includes('pg_dump') && line.includes('> '));
+    expect(dump).toStartWith('(umask 077; docker compose ');
+    expect(dump).toEndWith(' > finance-backup.dump)');
+    expect(readme).toContain('Delete or move an older `finance-backup.dump` first');
   });
 });

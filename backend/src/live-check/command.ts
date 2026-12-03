@@ -43,7 +43,7 @@ const notReset = 'Authentication was not reset. Note the reason above.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
 const sessionKeyHint =
-  'The saved state could not be read. If FINANCE_TRACKER_SESSION_KEY was lost or changed, run reset-auth, then try again.';
+  'The saved state could not be read. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
 const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
   importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
@@ -134,6 +134,7 @@ async function importFile(io: LiveCheckIo, file: BookingsFile, store: AccountSto
   const result = await importBookingsFile(store, file);
   if (result.kind === 'imported') {
     io.out(`imported: ${result.added} new, ${result.kept} already saved.`);
+    io.out(`Start the next read on or before ${result.through}.`);
     return 0;
   }
   return result.kind === 'refused' ? refuseImport(io, result.reason) : report(io, result, notImported);

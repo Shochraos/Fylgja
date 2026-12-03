@@ -78,6 +78,9 @@ jobs:
             echo "POSTGRES_PASSWORD=$password"
             echo "DATABASE_URL=postgres://finance:$password@postgres:5432/finance"
             echo "FINANCE_TRACKER_SESSION_KEY=$key"
+            echo "FINANCE_TRACKER_ACCOUNT_KEY=ci-synthetic-account"
+            echo "FINANCE_TRACKER_IBAN=DE57500105170000000042"
+            echo "FINANCE_TRACKER_PRODUCT_ID=SYNTHETIC-CI-PRODUCT"
           } > .env
       - name: Build the image
         run: docker compose build app
@@ -85,6 +88,18 @@ jobs:
         run: docker compose --profile bundled-db up --detach --wait postgres
       - name: Verify synthetic FinTS in the image
         run: docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null
+      - name: Generate a synthetic bookings file
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/import"
+          docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"
+          sudo chown 4321:4321 "$RUNNER_TEMP/import/bookings.json"
+      - name: Import the synthetic file as another user from a read-only mount
+        run: |
+          out="$(docker compose --profile bundled-db run --rm -T --user 4321:4321 -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
+          printf '%s\n' "$out"
+          grep -Fx 'imported: 2 new, 0 already saved.' <<<"$out"
+          grep -Fx 'Start the next read on or before 2026-01-20.' <<<"$out"
       - name: Remove the bundled database
         if: always()
         run: docker compose --profile bundled-db down --volumes

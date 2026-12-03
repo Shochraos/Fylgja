@@ -37,13 +37,13 @@ docker compose --profile bundled-db up -d postgres
 
 It runs in its own container and keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port, so only the other containers of this project can reach it, under the name `postgres`. `docker compose --profile bundled-db down` stops it and keeps the volume. Adding `--volumes` to that command deletes all saved bookings.
 
-PostgreSQL reads `POSTGRES_PASSWORD` only when it creates the volume for the first time. Changing the value in `.env` later does not change the password. To change it, set the new password in the database first, then put it into both `POSTGRES_PASSWORD` and `DATABASE_URL`:
+PostgreSQL reads `POSTGRES_PASSWORD` only when it creates the volume for the first time. Changing the value in `.env` later does not change the password. To change it, set the new password in the database first, then put it into both `POSTGRES_PASSWORD` and `DATABASE_URL`. Open an interactive `psql` session:
 
 ```sh
-docker compose --profile bundled-db exec postgres psql -U finance -d finance -c "ALTER ROLE finance PASSWORD 'NEW_PASSWORD'"
+docker compose --profile bundled-db exec postgres psql -U finance -d finance
 ```
 
-Replace `NEW_PASSWORD` with the new value, for example from `openssl rand -hex 24`.
+At the `finance=#` prompt, type `\password finance`, enter the new value twice at the hidden prompts, for example from `openssl rand -hex 24`, then type `\q`. The password never appears on a command line or in your shell history.
 
 The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. Ctrl-C and `docker stop` reach the command through a small init process.
 
@@ -51,7 +51,7 @@ Build the image with `docker compose build app`. Rebuild it after every `git pul
 
 ### External database
 
-You can use your own PostgreSQL server instead of the bundled one. Set `DATABASE_URL` in `.env` to a database on that server, remove the `COMPOSE_PROFILES` line and do not start the `bundled-db` profile. Compose still reads the whole file, so keep `POSTGRES_PASSWORD` set to any non-empty value; it is otherwise unused. The role in the URL must be allowed to create tables in that database, because each start applies the migrations. Inside the container, `localhost` is the container itself, so use a host name or address that the container can reach.
+You can use your own PostgreSQL server instead of the bundled one. Set `DATABASE_URL` in `.env` to a database on that server, remove the `COMPOSE_PROFILES` line and do not start the `bundled-db` profile. Compose still reads the whole file, so keep `POSTGRES_PASSWORD` set to any non-empty value; it is otherwise unused. Each start applies the migrations, and the migration tool first runs `CREATE SCHEMA IF NOT EXISTS "drizzle"`. The role in the URL therefore needs the `CREATE` privilege on the database itself, not only on a schema, on every start, and must be allowed to create tables in that database. Inside the container, `localhost` is the container itself, so use a host name or address that the container can reach.
 
 ### Development
 
@@ -84,7 +84,7 @@ Without `DATABASE_URL`, the verifier starts its own throwaway PostgreSQL cluster
 
 The verifier never contacts ING. For a separately authorized owner-local integration, compose `createIngReader(profile, createIngTransport())` with `syncAccount` and a `PostgresAccountStore`. The profile takes a local account key, one ING Girokonto IBAN, the application's registered FinTS product ID, and the online-banking username and password. Provide login inputs from your own local secret storage, not from command-line arguments, Git, or a shared `.env` file.
 
-`syncAccount` saves the bookings in the window, the booked balance and the new checkpoint in one database transaction. If that transaction fails, it returns `deliveryFailed`, and neither the bookings nor the checkpoint change. Bookings are stored as an insert-or-update by `id`.
+`syncAccount` saves the bookings in the window, the booked balance and the new checkpoint in one database transaction. If the database refuses those writes, it returns `deliveryFailed`, and neither the bookings nor the checkpoint change. If the connection is lost or the final COMMIT fails, the outcome is unknown: the command reports `failed (stateWriteFailed)`, and the next command returns `recoveryRequired` with `interruptedRun`. Follow the [recovery steps](#interrupted-runs). Bookings are stored as an insert-or-update by `id`.
 
 Sync matches bookings by booking date, value date, amount and currency. It updates changed descriptions or bank references under the matched ID. Bookings with the same key get distinct IDs. Sync matches unchanged text first, then assigns the remaining IDs in read order. If two same-key bookings both change text, their IDs can swap. If a different booking replaces one with the same key, sync can treat that as a text edit. IDs also depend on the account key: use a stable key that no other account in the same database uses.
 
@@ -100,14 +100,14 @@ The live check has four commands: `read`, `import`, `reset-auth` and `recover`. 
 
 The live check reads one closed period from your own ING account and saves the bookings and the booked balance to the database. Run it by hand in a terminal on your own machine. `read` asks for your ING username and PIN at hidden prompts, so it needs an interactive terminal: always pass `-it` to `docker compose run`. It refuses to read from pipes, files or CI, or whenever the `CI` variable is set. `import`, `reset-auth` and `recover` never prompt or contact ING. CI never runs the live check.
 
-If you used the earlier file-based version, import its `bookings.json` once before your first read in the database, so that the saved bookings keep their IDs and the checkpoint carries over. Mount the file read-only into the container and pass its path inside the container:
+If you used the earlier file-based version, import its `bookings.json` once before your first read in the database, so that the saved bookings keep their IDs. The import sets the checkpoint to the date of the last booking in the file, not to the end of your last read. The earlier FinTS session is not imported: the first read in Docker logs in as a new installation, and ING registers it as a new device. Mount the file read-only into the container and pass its path inside the container:
 
 ```sh
 FILE="$HOME/.local/state/finance-tracker/ing-live/bookings.json"
 test -f "$FILE" && docker compose run --rm -it --user "$(id -u):$(id -g)" -v "$FILE:/import/bookings.json:ro" app import --file=/import/bookings.json
 ```
 
-Set `FILE` to the absolute path of your file. The earlier version saved the file readable only by you, so `--user` runs the import as your own user instead of the image's user. `test -f` stops before Docker runs if the path is wrong; otherwise Docker would create an empty directory in its place. The command prints how many bookings were new and how many were already saved. It refuses a file that belongs to another account key or IBAN, that has bookings after the saved checkpoint, or that disagrees with bookings already saved, and then imports nothing. Running the same import again adds nothing.
+Set `FILE` to the absolute path of your file. The earlier version saved the file readable only by you, so `--user` runs the import as your own user instead of the image's user. `test -f` stops before Docker runs if the path is wrong; otherwise Docker would create an empty directory in its place. The command prints how many bookings were new and how many were already saved, followed by `Start the next read on or before YYYY-MM-DD.` with the checkpoint date. Start your next `read` with `--from` on or before that date; a later start returns `incomplete` with `windowSkipsCheckpoint`. It refuses a file that belongs to another account key or IBAN, that has bookings after the saved checkpoint, or that disagrees with bookings already saved, and then imports nothing. Running the same import again adds nothing.
 
 Run the first-run safety step with a closed window within the last 90 days, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
 
@@ -132,9 +132,10 @@ If a read fails and the reason does not explain why, do not retry right away. A 
 The bookings, balances and checkpoints exist only in the database. Back it up with `pg_dump`. For the bundled database:
 
 ```sh
-umask 077
-docker compose --profile bundled-db exec -T postgres pg_dump -U finance -d finance --format=custom > finance-backup.dump
+(umask 077; docker compose --profile bundled-db exec -T postgres pg_dump -U finance -d finance --format=custom > finance-backup.dump)
 ```
+
+Delete or move an older `finance-backup.dump` first: the shell writes into an existing file without changing its permissions, so only a new file gets the private permissions.
 
 Store the dump privately: it contains your bookings in plain text and the encrypted FinTS session. To restore it into the bundled database, stop any running live check first:
 
@@ -148,7 +149,7 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
 
-If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (stateUnreadable)` and tell you to run `reset-auth`. Your bookings, balances and checkpoint are not encrypted and stay intact. To continue, put a new key into `.env` and run `reset-auth`. It discards the stored session it cannot decrypt and changes nothing else. The next read logs in as a new installation, and ING registers it as a new device.
+If the key is lost or changed after a read, the stored session can no longer be decrypted. `read` and `import` then end with `failed (stateUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. `reset-auth` clears the stored session and any login halt, and nothing else. The next read logs in as a new installation, and ING registers it as a new device.
 
 ### Sync diagnostics
 

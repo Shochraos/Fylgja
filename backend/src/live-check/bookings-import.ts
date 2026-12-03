@@ -17,7 +17,7 @@ import { isAccountKey, isDate, isObservationTime } from '../banking/state-values
 export type ImportRefusal = 'importInvalid' | 'importConflict' | 'importRejected' | 'accountKeyMismatch';
 
 export type ImportResult =
-  | { readonly kind: 'imported'; readonly added: number; readonly kept: number }
+  | { readonly kind: 'imported'; readonly added: number; readonly kept: number; readonly through: string }
   | { readonly kind: 'refused'; readonly reason: ImportRefusal };
 
 interface RowPlan {
@@ -167,8 +167,9 @@ async function applyImport(file: BookingsFile, { state, commit }: AccountTransac
   if (plan === 'importConflict') return conflict;
   const balance = chooseBalance(current, file.balance);
   const kept = file.bookings.length - plan.fresh.length;
-  if (plan.fresh.length === 0 && balance.deliver === undefined) return { kind: 'imported', added: 0, kept };
-  const committed = { window: current?.window ?? range, through: current?.through ?? range.to, rows: plan.rows, balance: balance.evidence };
+  const through = current?.through ?? range.to;
+  if (plan.fresh.length === 0 && balance.deliver === undefined) return { kind: 'imported', added: 0, kept, through };
+  const committed = { window: current?.window ?? range, through, rows: plan.rows, balance: balance.evidence };
   const delivery = {
     bookings: plan.fresh,
     added: plan.fresh.length,
@@ -179,7 +180,7 @@ async function applyImport(file: BookingsFile, { state, commit }: AccountTransac
   } catch {
     return rejected;
   }
-  return { kind: 'imported', added: plan.fresh.length, kept };
+  return { kind: 'imported', added: plan.fresh.length, kept, through };
 }
 
 export async function importBookingsFile(store: AccountStore, file: BookingsFile): Promise<ImportResult | AccountFailure> {

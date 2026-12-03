@@ -9,6 +9,7 @@ RUN bun install --no-env-file --frozen-lockfile --production --ignore-scripts
 COPY backend/src ./src
 COPY backend/scripts ./scripts
 COPY backend/drizzle ./drizzle
+RUN chmod -R a+rX /app
 
 USER bun
 

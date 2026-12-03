@@ -23,7 +23,7 @@ const cancelled = 'Cancelled. Nothing was sent to ING.';
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const savedLine = 'Saved to the database.';
 const sessionKeyHint =
-  'The saved state could not be read. If FINANCE_TRACKER_SESSION_KEY was lost or changed, run reset-auth, then try again.';
+  'The saved state could not be read. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.';
 const readArgs = ['read', `--from=${fakeWindow.from}`, `--to=${fakeWindow.to}`];
 const invalidImport = 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.';
 const accountEnv = {
@@ -750,7 +750,10 @@ interface StoredRow {
 }
 
 describe.skipIf(!databaseAvailable)('import', () => {
-  const importedLine = (added: number, kept: number) => `imported: ${added} new, ${kept} already saved.`;
+  const importedLines = (added: number, kept: number) => [
+    `imported: ${added} new, ${kept} already saved.`,
+    'Start the next read on or before 2026-01-06.',
+  ];
 
   async function exportBookingsFile(accountKey: string = fakeIng.accountKey): Promise<{ text: string; descriptions: string[] }> {
     const stored: StoredRow[] = await withSql(
@@ -790,7 +793,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
 
     const first = await importFile(text);
     expect(first.code).toBe(0);
-    expect(first.out).toEqual([importedLine(2, 0)]);
+    expect(first.out).toEqual(importedLines(2, 0));
     expect(first.err).toEqual([]);
     expect(first.counts).toEqual({ factory: 0, wire: 0 });
     expect(first.terminal.rawModes).toEqual([]);
@@ -798,7 +801,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
     expect(await bookingCount()).toBe(2);
 
     const second = await importFile(text);
-    expect(second.out).toEqual([importedLine(0, 2)]);
+    expect(second.out).toEqual(importedLines(0, 2));
 
     const read = await run('initial');
     expect(read.code).toBe(0);
@@ -874,7 +877,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
     await withSql((sql) => sql.unsafe('drop trigger test_reject_bookings on bookings'));
     const again = await importFile(text);
     expect(again.code).toBe(0);
-    expect(again.out).toEqual([importedLine(2, 0)]);
+    expect(again.out).toEqual(importedLines(2, 0));
   });
 
   test('refuses a file in another currency before opening the database', async () => {

@@ -155,7 +155,7 @@ for (const [name, withStore, skip] of stores) {
   describe.skipIf(skip)(`importBookings into ${name}`, () => {
     test('imports every booking, establishes the checkpoint and saves the balance', async () => {
       await withStore(async ({ store, state, runs }) => {
-        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 4, kept: 0 });
+        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 4, kept: 0, through: '2026-01-20' });
         const { committed, authHalted, session } = await state();
         expect({ authHalted, session }).toEqual({ authHalted: false, session: null });
         expect(committed?.window).toEqual({ from: '2026-01-05', to: '2026-01-20' });
@@ -174,7 +174,7 @@ for (const [name, withStore, skip] of stores) {
       await withStore(async ({ store, state }) => {
         await importBookings(store, file(standardRows()));
         const before = await state();
-        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 0, kept: 4 });
+        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 0, kept: 4, through: '2026-01-20' });
         expect((await state()).committed?.rows).toEqual(before.committed?.rows ?? []);
       });
     });
@@ -182,7 +182,12 @@ for (const [name, withStore, skip] of stores) {
     test('takes each occurrence from its stored id, whatever the file order', async () => {
       await withStore(async ({ store }) => {
         const [first, second, third, fourth] = standardRows();
-        expect(await importBookings(store, file([fourth, third, second, first]))).toEqual({ kind: 'imported', added: 4, kept: 0 });
+        expect(await importBookings(store, file([fourth, third, second, first]))).toEqual({
+          kind: 'imported',
+          added: 4,
+          kept: 0,
+          through: '2026-01-20',
+        });
         const result = await syncAccount(
           store,
           { accountKey, from: '2026-01-05', to: '2026-01-20' },
@@ -221,7 +226,7 @@ for (const [name, withStore, skip] of stores) {
       await withStore(async ({ store, state, snapshots }) => {
         const read = await syncAccount(store, { accountKey, from: '2026-01-01', to: '2026-01-31' }, reader([coffee]));
         expect(read.kind).toBe('complete');
-        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 3, kept: 1 });
+        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 3, kept: 1, through: '2026-01-31' });
         const { committed, session } = await state();
         expect(session).toBe('fixture-session');
         expect(committed?.window).toEqual({ from: '2026-01-01', to: '2026-01-31' });
@@ -236,7 +241,12 @@ for (const [name, withStore, skip] of stores) {
       await withStore(async ({ store, state, snapshots }) => {
         await syncAccount(store, { accountKey, from: '2026-01-01', to: '2026-01-31' }, reader([coffee]));
         const newer = { amountMinor: '777', currency: 'EUR', observedAt: '2026-03-01T00:00:00Z' };
-        expect(await importBookings(store, file(standardRows(), { balance: newer }))).toEqual({ kind: 'imported', added: 3, kept: 1 });
+        expect(await importBookings(store, file(standardRows(), { balance: newer }))).toEqual({
+          kind: 'imported',
+          added: 3,
+          kept: 1,
+          through: '2026-01-31',
+        });
         expect((await state()).committed?.balance).toEqual({ amountMinor: '777', currency: 'EUR', observedAt: '2026-03-01T00:00:00.000Z' });
         expect(await snapshots()).toBe(2);
       });
@@ -246,7 +256,7 @@ for (const [name, withStore, skip] of stores) {
       await withStore(async ({ store, stored, snapshots, runs }) => {
         await importBookings(store, file(standardRows()));
         const before = await stored();
-        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 0, kept: 4 });
+        expect(await importBookings(store, file(standardRows()))).toEqual({ kind: 'imported', added: 0, kept: 4, through: '2026-01-20' });
         expect(await stored()).toBe(before);
         expect(await snapshots()).toBe(1);
         expect((await runs()).map((entry) => entry.result)).toEqual(['complete', 'noChange']);
@@ -291,7 +301,12 @@ for (const [name, withStore, skip] of stores) {
       await withStore(async ({ store, state }) => {
         const highest = { ...coffee, amountMinor: 2n ** 63n - 1n };
         const lowest = { ...salary, amountMinor: -(2n ** 63n) };
-        expect(await importBookings(store, file([row(highest, 1), row(lowest, 1)]))).toEqual({ kind: 'imported', added: 2, kept: 0 });
+        expect(await importBookings(store, file([row(highest, 1), row(lowest, 1)]))).toEqual({
+          kind: 'imported',
+          added: 2,
+          kept: 0,
+          through: '2026-01-20',
+        });
         expect((await state()).committed?.rows.length).toBe(2);
       });
     });

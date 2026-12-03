@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readLiveConfig } from '../src/live-check/settings';
 import { forbiddenWorkflowText, runsSyntheticVerifier } from './fixtures/workflow-guard';
 
 const workflows = fileURLToPath(new URL('../../.github/workflows/', import.meta.url));
@@ -85,6 +86,38 @@ describe('backend.yml Docker job', () => {
     expect(build).toBeGreaterThan(-1);
     expect(start).toBeGreaterThan(build);
     expect(verify).toBeGreaterThan(start);
+  });
+
+  test('configures a synthetic account that the live check accepts', () => {
+    const generate = runs[position(/> \.env$/m)] ?? '';
+    const env = Object.fromEntries(
+      [...generate.matchAll(/echo "(FINANCE_TRACKER_(?:ACCOUNT_KEY|IBAN|PRODUCT_ID))=([^"$]+)"/g)].map((match) => [match[1], match[2]]),
+    );
+    expect(Object.keys(env).sort()).toEqual(['FINANCE_TRACKER_ACCOUNT_KEY', 'FINANCE_TRACKER_IBAN', 'FINANCE_TRACKER_PRODUCT_ID']);
+    expect(typeof readLiveConfig(env)).toBe('object');
+  });
+
+  test('generates a synthetic bookings file in the job, readable only by a non-default user', () => {
+    const generate = runs[position(/scripts\/synthetic-bookings-file\.ts/)] ?? '';
+    expect(generate).toContain('umask 077');
+    expect(generate).toContain(
+      'docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"',
+    );
+    expect(generate).toContain('sudo chown 4321:4321 "$RUNNER_TEMP/import/bookings.json"');
+  });
+
+  test('imports the synthetic file through the real entrypoint as another user from a read-only mount', () => {
+    const index = position(/ app import --file=\/import\/bookings\.json/);
+    const step = runs[index] ?? '';
+    const command = step.split('\n').find((line) => line.includes(' app import ')) ?? '';
+    expect(command).toContain('docker compose --profile bundled-db run --rm -T --user 4321:4321 ');
+    expect(command).toContain(' -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" ');
+    expect(command).not.toContain('--entrypoint');
+    expect(step).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
+    expect(step).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
+    expect(index).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
+    expect(index).toBeGreaterThan(position(/^docker compose --profile bundled-db up --detach --wait postgres$/));
+    expect(index).toBeLessThan(runs.length - 1);
   });
 
   test('always removes the bundled database afterwards', () => {
