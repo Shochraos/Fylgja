@@ -31,6 +31,7 @@ export function createAuthRoutes(context: AppContext) {
       '/options',
       describeRoute({
         summary: 'List the sign-in options',
+        security: [],
         responses: { 200: describedJson('Sign-in options', authOptionsResponse) },
       }),
       async (c) => {
@@ -42,6 +43,7 @@ export function createAuthRoutes(context: AppContext) {
       '/login',
       describeRoute({
         summary: 'Sign in with username and password',
+        security: [],
         responses: {
           200: describedJson('Signed in', signedInResponse),
           ...failureResponses('invalidRequest', 'credentialsRejected', 'originRejected', 'accountDisabled', 'tooManyAttempts'),
@@ -63,6 +65,7 @@ export function createAuthRoutes(context: AppContext) {
       '/register',
       describeRoute({
         summary: 'Register a local member while registration is open',
+        security: [],
         responses: {
           201: describedJson('Registered and signed in', signedInResponse),
           ...failureResponses(

@@ -1,6 +1,7 @@
 {
   "name": "@finance-tracker/backend",
   "private": true,
+  "version": "0.1.0",
   "type": "module",
   "packageManager": "bun@1.4.4",
   "scripts": {
@@ -10,7 +11,8 @@
     "test": "bun test",
     "verify:fints": "bun run --no-env-file scripts/verify-fints.ts",
     "live-check": "bun run --no-env-file scripts/live-check.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "openapi:generate": "bun run --no-env-file scripts/openapi-generate.ts"
   },
   "dependencies": {
     "@hono/bun": "1.0.1",

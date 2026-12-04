@@ -7,7 +7,11 @@ import { describedJson } from './openapi-responses';
 export function createHealthRoutes() {
   return new Hono<ApiEnv>().get(
     '/',
-    describeRoute({ summary: 'Report that the server is up', responses: { 200: describedJson('Server is up', healthResponse) } }),
+    describeRoute({
+      summary: 'Report that the server is up',
+      security: [],
+      responses: { 200: describedJson('Server is up', healthResponse) },
+    }),
     (c) => c.json({ ok: true as const }, 200),
   );
 }

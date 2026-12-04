@@ -22,6 +22,7 @@ export function createSetupRoutes(context: AppContext) {
       '/',
       describeRoute({
         summary: 'Report whether the first admin still has to be created',
+        security: [],
         responses: { 200: describedJson('Setup state', setupStateResponse) },
       }),
       async (c) => c.json({ needed: await context.setup.isNeeded() }, 200),
@@ -30,6 +31,7 @@ export function createSetupRoutes(context: AppContext) {
       '/',
       describeRoute({
         summary: 'Create the first admin and sign in',
+        security: [],
         responses: {
           201: describedJson('First admin created and signed in', signedInResponse),
           ...failureResponses(

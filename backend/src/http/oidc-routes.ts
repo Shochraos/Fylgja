@@ -117,6 +117,7 @@ export function createOidcRoutes(context: AppContext) {
       '/start',
       describeRoute({
         summary: 'Start an OIDC sign-in in the browser',
+        security: [],
         responses: redirectResponses('Redirect to the provider, or to /?error=<reason>'),
       }),
       async (c) => {
@@ -134,6 +135,7 @@ export function createOidcRoutes(context: AppContext) {
       '/callback',
       describeRoute({
         summary: 'Finish an OIDC sign-in or link at the provider redirect',
+        security: [],
         parameters: callbackParameters,
         responses: redirectResponses('Redirect to / when signed in or linked, or to /?error=<reason>'),
       }),
