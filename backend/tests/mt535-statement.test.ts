@@ -257,7 +257,7 @@ describe('accepted layouts', () => {
     expect(statement.total).toBeUndefined();
   });
 
-  test('reads a FIN wrapped in SUBSAFE and ignores plain SUBSAFE tags', () => {
+  test('reads a FIN wrapped in a SUBSAFE that names the statement depot', () => {
     const statement = parsed(crlf([...genl(), ':16R:SUBSAFE', safe, ...bondFin, ':16S:SUBSAFE', ...addinfo('EUR9850,')]));
     expect(statement.holdings.map((holding) => holding.isin)).toEqual(['DE0001102580']);
     expect(statement.total).toEqual({ currency: 'EUR', value: '9850' });
