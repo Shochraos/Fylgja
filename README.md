@@ -333,7 +333,21 @@ It names the line number where the check stopped, the total line count, the rule
 
 ## Architecture
 
-The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and, optionally, PostgreSQL in another. A mobile-first Next.js frontend and a separate Python ML component are planned.
+The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and, optionally, PostgreSQL in another. A mobile-first TanStack Start frontend will join the API in that container. A separate Python ML component is an option, not a plan yet.
+
+### Tech stack
+
+| Part | Used now | Planned |
+| --- | --- | --- |
+| Runtime and language | Bun, TypeScript (strict) | |
+| HTTP API | Hono with zod validation | |
+| Sign-in | Local accounts with argon2id (`Bun.password`), OIDC through `oauth4webapi`, sessions in PostgreSQL | |
+| Banking | `lib-fints` with a local patch, FinTS/HBCI read access to ING | Further banks through the same connector |
+| Database | PostgreSQL 18, Drizzle ORM and generated SQL migrations | |
+| Frontend | | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) |
+| Tooling | Biome (format and lint), `bun test`, Nix flake with direnv | |
+| Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions | |
+| Machine learning | | Separate Python service, not decided |
 
 ## License
 
