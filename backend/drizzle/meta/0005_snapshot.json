@@ -1,5 +1,5 @@
 {
-  "id": "80d39a07-b24b-443f-9d4f-1ced558dfa27",
+  "id": "77933ff5-374a-4471-a120-ae4644fae3f7",
   "prevId": "bfa027d9-7d5c-49fa-b571-a5c2fa75d50e",
   "version": "7",
   "dialect": "postgresql",
@@ -553,6 +553,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         }
       },
       "indexes": {

@@ -78,7 +78,7 @@ function selectLogins(db: Database, userId: string, loginId?: string) {
     .select(loginColumns)
     .from(bankLogins)
     .where(loginId === undefined ? held : and(held, eq(bankLogins.id, loginId)))
-    .orderBy(asc(bankLogins.label), asc(bankLogins.id));
+    .orderBy(asc(bankLogins.createdAt), asc(bankLogins.id));
 }
 
 function isLoginId(loginId: string): boolean {

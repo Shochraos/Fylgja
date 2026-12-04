@@ -25,6 +25,7 @@ ALTER TABLE "bank_logins" ADD COLUMN "last_run_started_at" timestamp with time z
 ALTER TABLE "bank_logins" ADD COLUMN "last_run_finished_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "bank_logins" ADD COLUMN "last_run_result" text;--> statement-breakpoint
 ALTER TABLE "bank_logins" ADD COLUMN "last_run_reason" text;--> statement-breakpoint
+ALTER TABLE "bank_logins" ADD COLUMN "created_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "depots" ADD COLUMN "display_name" text;--> statement-breakpoint
 ALTER TABLE "depots" ADD COLUMN "last_run_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "depots" ADD COLUMN "last_result" text;--> statement-breakpoint

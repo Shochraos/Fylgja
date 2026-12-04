@@ -113,6 +113,7 @@ export const bankLogins = pgTable(
     lastRunFinishedAt: timestamptz('last_run_finished_at'),
     lastRunResult: text('last_run_result'),
     lastRunReason: text('last_run_reason'),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
   },
   (table) => [
     check('bank_logins_last_run_kind_check', sql`${table.lastRunKind} in ('listing', 'sync')`),

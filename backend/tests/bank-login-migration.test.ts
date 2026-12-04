@@ -108,6 +108,7 @@ describe.skipIf(!databaseAvailable)('the bank login configuration migration', ()
           { depot_key: 'owner-depot', display_name: null, last_run_at: null, last_result: null, last_reason: null },
         ]);
         expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: 0 }]);
+        expect(await sql`select created_at is not null as created from bank_logins`).toEqual([{ created: true }]);
         expect(await sql`select indexname from pg_indexes where indexname = 'bank_logins_user_id_idx'`).toEqual([
           { indexname: 'bank_logins_user_id_idx' },
         ]);

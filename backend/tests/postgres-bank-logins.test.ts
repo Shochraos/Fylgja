@@ -149,16 +149,19 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
     });
   }, 15000);
 
-  test('list only the user own logins in label order', async () => {
+  test('list only the user own logins, oldest first', async () => {
     await withLogins(async ({ sql, logins }) => {
       const alice = await seedBareUser(sql, 'alice');
       const bob = await seedBareUser(sql, 'bob');
-      const second = await created(logins, alice, 'Zweitbank', other);
-      const first = await created(logins, alice, 'Hauptbank');
+      const first = await created(logins, alice, 'Zweitbank', other);
+      const second = await created(logins, alice, 'Hauptbank');
+      const third = await created(logins, alice, 'Aaa', { username: `${fakeIng.userId}-third`, pin: fakeIng.pin });
       await created(logins, bob, 'Bob');
+      await sql`update bank_logins set created_at = '2026-01-01T00:00:00Z' where id = ${third}`;
       expect((await logins.list(alice)).map((state) => [state.id, state.label])).toEqual([
-        [first, 'Hauptbank'],
-        [second, 'Zweitbank'],
+        [third, 'Aaa'],
+        [first, 'Zweitbank'],
+        [second, 'Hauptbank'],
       ]);
       expect(await logins.list(await seedBareUser(sql, 'carol'))).toEqual([]);
       for (const id of notUuids) expect(await logins.list(id)).toEqual([]);
