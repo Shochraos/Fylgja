@@ -21,7 +21,6 @@ export interface UserStore {
   findById(id: string): Promise<UserRecord | undefined>;
   create(input: NewUser, now: Date): Promise<UserRecord | 'usernameTaken'>;
   setPassword(id: string, hash: string, mustChange: boolean, now: Date): Promise<void>;
-  countActiveAdmins(): Promise<number>;
 }
 
 export interface AdminUserView {

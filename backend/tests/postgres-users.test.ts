@@ -107,18 +107,6 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
     });
   });
 
-  test('counts enabled admins only', async () => {
-    await withUsers(async (store, sql) => {
-      expect(await store.countActiveAdmins()).toBe(0);
-      await created(store, 'admin1', true);
-      await created(store, 'admin2', true);
-      await created(store, 'member');
-      expect(await store.countActiveAdmins()).toBe(2);
-      await sql`update users set disabled_at = now() where username = 'admin2'`;
-      expect(await store.countActiveAdmins()).toBe(1);
-    });
-  });
-
   test('insertUser writes through a transaction and rolls back with it', async () => {
     await withTestDatabase(async (url) => {
       const db = openDatabase(url);

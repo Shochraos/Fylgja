@@ -41,6 +41,11 @@ async function addSession(sql: SQL, userId: string, token: string): Promise<void
     values (${Buffer.from(token)}, ${userId}, now(), now(), now() + interval '1 day')`;
 }
 
+async function activeAdminCount(sql: SQL): Promise<number> {
+  const [row]: { n: number }[] = await sql`select count(*)::int as n from users where is_admin and disabled_at is null`;
+  return row?.n ?? -1;
+}
+
 async function sessionCount(sql: SQL, userId: string): Promise<number> {
   const [row]: { n: number }[] = await sql`select count(*)::int as n from sessions where user_id = ${userId}`;
   return row?.n ?? -1;
@@ -106,14 +111,14 @@ describe.skipIf(!databaseAvailable)('PostgresUserAdminStore', () => {
   });
 
   test('demotes one of two admins and promotes a user', async () => {
-    await withStores(async ({ admin, users }) => {
+    await withStores(async ({ admin, users, sql }) => {
       const alice = await created(users, 'alice', true);
       const bob = await created(users, 'bob', true);
       const carol = await created(users, 'carol', false);
       expect(await admin.setAdmin(bob.id, false, later)).toBe('done');
       expect(await admin.setAdmin(alice.id, false, later)).toBe('lastAdmin');
       expect(await admin.setAdmin(carol.id, true, later)).toBe('done');
-      expect(await users.countActiveAdmins()).toBe(2);
+      expect(await activeAdminCount(sql)).toBe(2);
       expect(await users.findById(bob.id)).toMatchObject({ isAdmin: false });
     });
   });
@@ -128,13 +133,15 @@ describe.skipIf(!databaseAvailable)('PostgresUserAdminStore', () => {
         const bob = await created(users, 'bob', true);
         const viaFirst = new PostgresUserAdminStore(first);
         const viaSecond = new PostgresUserAdminStore(second);
-        for (let round = 0; round < 5; round += 1) {
-          const results = await Promise.all([viaFirst.setAdmin(bob.id, false, now), viaSecond.setAdmin(alice.id, false, now)]);
-          expect([...results].sort()).toEqual(['done', 'lastAdmin']);
-          expect(await users.countActiveAdmins()).toBe(1);
-          await viaFirst.setAdmin(alice.id, true, now);
-          await viaFirst.setAdmin(bob.id, true, now);
-        }
+        await withClient(url, async (sql) => {
+          for (let round = 0; round < 5; round += 1) {
+            const results = await Promise.all([viaFirst.setAdmin(bob.id, false, now), viaSecond.setAdmin(alice.id, false, now)]);
+            expect([...results].sort()).toEqual(['done', 'lastAdmin']);
+            expect(await activeAdminCount(sql)).toBe(1);
+            await viaFirst.setAdmin(alice.id, true, now);
+            await viaFirst.setAdmin(bob.id, true, now);
+          }
+        });
       } finally {
         await closeDatabase(first);
         await closeDatabase(second);

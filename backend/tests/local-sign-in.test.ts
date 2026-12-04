@@ -34,7 +34,6 @@ function usersWith(...records: UserRecord[]): UserStore {
     findById: async (id: string) => records.find((record) => record.id === id),
     create: async (_input: NewUser) => 'usernameTaken',
     setPassword: async () => undefined,
-    countActiveAdmins: async () => 0,
   };
 }
 

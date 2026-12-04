@@ -1,4 +1,4 @@
-import { and, count, eq, isNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { NewUser, UserRecord, UserStore } from '../auth/auth-store';
 import type { Database, Transaction } from './database';
 import { users } from './schema';
@@ -59,13 +59,5 @@ export class PostgresUserStore implements UserStore {
   async setPassword(id: string, hash: string, mustChange: boolean, now: Date): Promise<void> {
     if (!isUuid(id)) return;
     await this.#db.update(users).set({ passwordHash: hash, mustChangePassword: mustChange, updatedAt: now }).where(eq(users.id, id));
-  }
-
-  async countActiveAdmins(): Promise<number> {
-    const [row] = await this.#db
-      .select({ admins: count() })
-      .from(users)
-      .where(and(eq(users.isAdmin, true), isNull(users.disabledAt)));
-    return row?.admins ?? 0;
   }
 }
