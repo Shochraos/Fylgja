@@ -71,9 +71,49 @@ describe('parseCommand', () => {
 
   test('names every command in the usage message', () => {
     expect(setupMessages.usage).toBe(
-      'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | depot [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH',
+      'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | depot [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH [--owner=USERNAME]',
     );
     expectPrivateOutput(setupMessages.usage, '');
+  });
+
+  test('parses --owner before and after flags', () => {
+    expect(parse(['import', '--owner=Admin', '--file=/f'])).toEqual({ kind: 'import', file: '/f', owner: 'admin' });
+    expect(parse(['import', '--file=/f', '--owner=admin'])).toEqual({ kind: 'import', file: '/f', owner: 'admin' });
+    expect(parse(['read', '--owner=a.b_c-1', '--from=2026-01-01', '--diagnose', '--to=2026-01-31'])).toEqual({
+      kind: 'read',
+      from: '2026-01-01',
+      to: '2026-01-31',
+      diagnose: true,
+      owner: 'a.b_c-1',
+    });
+    expect(parse(['depot', '--diagnose', '--owner=admin'])).toEqual({ kind: 'depot', diagnose: true, owner: 'admin' });
+    expect(parse(['reset-auth', '--owner=admin', '--discard-session'])).toEqual({
+      kind: 'reset-auth',
+      discardSession: true,
+      owner: 'admin',
+    });
+    expect(parse(['recover', '--owner=admin'])).toEqual({ kind: 'recover', owner: 'admin' });
+    expect(parse(['accounts', '--owner=admin'])).toEqual({ kind: 'accounts', owner: 'admin' });
+    expect(parse(['recover'])).not.toHaveProperty('owner');
+    expect(parse(['import', '--file=/f', '--owner= Admin '])).toEqual({ kind: 'import', file: '/f', owner: 'admin' });
+  });
+
+  test.each([
+    [['import', '--file=/f', '--owner=']],
+    [['import', '--file=/f', '--owner']],
+    [['import', '--file=/f', '--owner=ab']],
+    [['import', '--file=/f', `--owner=${'a'.repeat(65)}`]],
+    [['import', '--file=/f', '--owner=a b c']],
+    [['import', '--file=/f', '--owner=adm!n']],
+    [['import', '--file=/f', '--owner=admin', '--owner=admin']],
+    [['recover', '--owner=']],
+  ] as const)('rejects --owner= and an invalid username as usage in %p', (args) => {
+    expect(parse(args)).toBeUndefined();
+  });
+
+  test('accepts an owner of 3 and 64 characters', () => {
+    expect(parse(['recover', '--owner=abc'])).toEqual({ kind: 'recover', owner: 'abc' });
+    expect(parse(['recover', `--owner=${'a'.repeat(64)}`])).toEqual({ kind: 'recover', owner: 'a'.repeat(64) });
   });
 
   test('accepts reset-auth and recover', () => {
@@ -383,6 +423,8 @@ describe('setupMessages', () => {
         'ibanInvalid',
         'ibanMissing',
         'importFileUnreadable',
+        'loginUnowned',
+        'ownerUnknown',
         'productIdInvalid',
         'productIdMissing',
         'sessionKeyInvalid',
@@ -435,6 +477,13 @@ describe('setupMessages', () => {
     expect(setupMessages.depotsMissing).toBe(
       'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The ING app shows the depot number with your depot.',
     );
+  });
+
+  test('names the owner problems verbatim', () => {
+    expect(setupMessages.loginUnowned).toBe(
+      'This bank login has no owner yet. Run the command again with --owner=<username> to make that user its owner.',
+    );
+    expect(setupMessages.ownerUnknown).toBe('--owner must name an existing, enabled user. Nothing was saved.');
   });
 
   test('importFileUnreadable says the file must be readable by the user running the command', () => {

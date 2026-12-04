@@ -1,0 +1,122 @@
+import { describe, expect, test } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { serverMessages } from '../src/http/server-messages';
+import { waitingForDatabase } from '../src/live-check/database-wait';
+import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+
+const script = fileURLToPath(new URL('../scripts/serve.ts', import.meta.url));
+const sessionKey = Buffer.alloc(32, 7).toString('base64');
+
+function freePort(): number {
+  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
+  const { port } = probe;
+  probe.stop(true);
+  if (port === undefined) throw new Error('no port');
+  return port;
+}
+
+function spawnServe(env: Record<string, string>) {
+  return Bun.spawn([process.execPath, '--no-env-file', script], {
+    env: { TMPDIR: tmpdir(), HOME: tmpdir(), ...env },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+}
+
+async function waitForHealth(url: string): Promise<Response> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      return await fetch(url);
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await Bun.sleep(100);
+    }
+  }
+}
+
+async function readUntil(reader: ReadableStreamDefaultReader<Uint8Array>, expected: string, timeoutMs: number): Promise<string> {
+  const decoder = new TextDecoder();
+  const deadline = Bun.sleep(timeoutMs).then(() => 'timeout' as const);
+  let text = '';
+  while (!text.includes(expected)) {
+    const chunk = await Promise.race([reader.read(), deadline]);
+    if (chunk === 'timeout' || chunk.done) return text;
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  return text;
+}
+
+async function readRest(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) return text + decoder.decode();
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+}
+
+test('refuses an invalid public URL with a fixed message and exit 2', async () => {
+  const child = spawnServe({
+    DATABASE_URL: 'postgres://postgres@localhost/unused',
+    FINANCE_TRACKER_SESSION_KEY: sessionKey,
+    FINANCE_TRACKER_PUBLIC_URL: 'http://SERVE_CANARY.example/path',
+  });
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await new Response(child.stderr).text()).toBe(`${serverMessages.publicUrlInvalid}\n`);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('refuses a missing database URL with the live check text', async () => {
+  const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: sessionKey });
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stderr).text()).toBe(`${serverMessages.databaseUrlMissing}\n`);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('stops promptly with exit 0 when signalled during the database wait', async () => {
+  const port = freePort();
+  const child = spawnServe({ DATABASE_URL: `postgres://postgres@127.0.0.1:${port}/unreachable`, FINANCE_TRACKER_SESSION_KEY: sessionKey });
+  const stderr = child.stderr.getReader();
+  try {
+    const waiting = await readUntil(stderr, `${waitingForDatabase}\n`, 5_000);
+    expect(waiting).toBe(`${waitingForDatabase}\n`);
+    child.kill('SIGTERM');
+    const code = await Promise.race([child.exited, Bun.sleep(5_000).then(() => 'timeout' as const)]);
+    expect(code).toBe(0);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await readRest(stderr)).toBe('');
+  } finally {
+    child.kill('SIGKILL');
+  }
+}, 15_000);
+
+describe.skipIf(!databaseAvailable)('serve', () => {
+  test('starts, answers /api/health and stops on SIGTERM with exit 0', async () => {
+    await withTestDatabase(async (url) => {
+      const port = freePort();
+      const child = spawnServe({ DATABASE_URL: url, FINANCE_TRACKER_SESSION_KEY: sessionKey, FINANCE_TRACKER_PORT: String(port) });
+      try {
+        const response = await waitForHealth(`http://127.0.0.1:${port}/api/health`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ ok: true });
+        child.kill('SIGTERM');
+        expect(await child.exited).toBe(0);
+        expect(await new Response(child.stdout).text()).toBe(`Listening on port ${port}.\n`);
+        expect(await new Response(child.stderr).text()).toBe('');
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
+  }, 60_000);
+});

@@ -1,0 +1,103 @@
+import { asc, eq, exists, isNotNull, sql } from 'drizzle-orm';
+import type { AdminChange, AdminUserView, UserAdminStore, UserDeletion } from '../auth/auth-store';
+import { type AdminState, leavesNoActiveAdmin } from '../auth/user-administration';
+import type { Database, Transaction } from './database';
+import { deleteUserWithData } from './postgres-user-deletion';
+import { sessions, userIdentities, users } from './schema';
+import { isUuid } from './uuid-text';
+
+interface Target extends AdminState {
+  readonly disabledAt: Date | null;
+}
+
+interface LockedAdmins {
+  readonly admins: readonly AdminState[];
+  readonly target: Target;
+}
+
+const stateColumns = { id: users.id, isAdmin: users.isAdmin, disabledAt: users.disabledAt };
+
+function stateOf(row: { readonly id: string; readonly isAdmin: boolean; readonly disabledAt: Date | null }): Target {
+  return { id: row.id, isAdmin: row.isAdmin, active: row.disabledAt === null, disabledAt: row.disabledAt };
+}
+
+async function lockTarget(tx: Transaction, id: string): Promise<LockedAdmins | undefined> {
+  const admins = await tx.select(stateColumns).from(users).where(eq(users.isAdmin, true)).orderBy(asc(users.id)).for('update');
+  const [row] = await tx.select(stateColumns).from(users).where(eq(users.id, id)).for('update');
+  return row === undefined ? undefined : { admins: admins.map(stateOf), target: stateOf(row) };
+}
+
+export class PostgresUserAdminStore implements UserAdminStore {
+  readonly #db: Database;
+
+  constructor(db: Database) {
+    this.#db = db;
+  }
+
+  async list(): Promise<readonly AdminUserView[]> {
+    const identity = this.#db.select({ id: userIdentities.id }).from(userIdentities).where(eq(userIdentities.userId, users.id));
+    const rows = await this.#db
+      .select({
+        id: users.id,
+        username: users.username,
+        displayName: users.displayName,
+        isAdmin: users.isAdmin,
+        disabledAt: users.disabledAt,
+        hasPassword: sql<boolean>`${isNotNull(users.passwordHash)}`,
+        hasIdentity: sql<boolean>`${exists(identity)}`,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .orderBy(asc(users.createdAt), asc(users.username));
+    return rows.map(({ disabledAt, ...row }) => ({ ...row, disabled: disabledAt !== null }));
+  }
+
+  setAdmin(id: string, admin: boolean, now: Date): Promise<AdminChange> {
+    return this.#change(id, { isAdmin: admin }, async (tx, target) => {
+      await tx.update(users).set({ isAdmin: admin, updatedAt: now }).where(eq(users.id, target.id));
+    });
+  }
+
+  setDisabled(id: string, disabled: boolean, now: Date): Promise<AdminChange> {
+    return this.#change(id, { active: !disabled }, async (tx, target) => {
+      const disabledAt = disabled ? (target.disabledAt ?? now) : null;
+      await tx.update(users).set({ disabledAt, updatedAt: now }).where(eq(users.id, target.id));
+      if (disabled) await tx.delete(sessions).where(eq(sessions.userId, target.id));
+    });
+  }
+
+  async resetPassword(id: string, hash: string, now: Date): Promise<'done' | 'notFound'> {
+    if (!isUuid(id)) return 'notFound';
+    return this.#db.transaction(async (tx) => {
+      const rows = await tx
+        .update(users)
+        .set({ passwordHash: hash, mustChangePassword: true, updatedAt: now })
+        .where(eq(users.id, id))
+        .returning({ id: users.id });
+      if (rows.length === 0) return 'notFound';
+      await tx.delete(sessions).where(eq(sessions.userId, id));
+      return 'done';
+    });
+  }
+
+  async deleteUser(id: string): Promise<UserDeletion> {
+    if (!isUuid(id)) return 'notFound';
+    return this.#db.transaction(async (tx) => {
+      const locked = await lockTarget(tx, id);
+      if (locked === undefined) return 'notFound';
+      if (leavesNoActiveAdmin(locked.admins, locked.target, null)) return 'lastAdmin';
+      return deleteUserWithData(tx, id);
+    });
+  }
+
+  async #change(id: string, change: Partial<AdminState>, write: (tx: Transaction, target: Target) => Promise<void>): Promise<AdminChange> {
+    if (!isUuid(id)) return 'notFound';
+    return this.#db.transaction(async (tx) => {
+      const locked = await lockTarget(tx, id);
+      if (locked === undefined) return 'notFound';
+      if (leavesNoActiveAdmin(locked.admins, locked.target, { ...locked.target, ...change })) return 'lastAdmin';
+      await write(tx, locked.target);
+      return 'done';
+    });
+  }
+}

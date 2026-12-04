@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import type { PendingEntry } from '../banking/fints/types';
-import type { Transaction } from './postgres-login-rows';
+import type { Transaction } from './database';
 import { pendingBookings } from './schema';
 
 type PendingRow = Omit<typeof pendingBookings.$inferSelect, 'id' | 'accountId' | 'syncRunId'>;

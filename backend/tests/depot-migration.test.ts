@@ -43,7 +43,7 @@ async function seedPendingVersion(sql: SQL): Promise<void> {
 
 function kept(sql: SQL) {
   return Promise.all([
-    sql`select * from bank_logins order by id`,
+    sql`select id, login_key, bank_code, auth_halted, session_ciphertext, run_started_at, updated_at from bank_logins order by id`,
     sql`select * from accounts order by id`,
     sql`select * from bookings order by id`,
     sql`select * from balance_snapshots order by id`,
@@ -73,7 +73,7 @@ describe.skipIf(!databaseAvailable)('the depot migration', () => {
           await sql`select (select count(*)::int from depots) as depots, (select count(*)::int from depot_statements) as statements,
             (select count(*)::int from depot_holdings) as holdings`,
         ).toEqual([{ depots: 0, statements: 0, holdings: 0 }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 4 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 5 }]);
         expect(await constraints(sql, 'depots')).toEqual([
           { conname: 'depots_depot_key_unique' },
           { conname: 'depots_login_id_bank_logins_id_fk' },

@@ -3,14 +3,14 @@ import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../../src/banking/fin
 import { createIngReader, ingBankCode, ingCurrency } from '../../src/banking/fints/ing-reader';
 import { createIngTransport } from '../../src/banking/fints/ing-transport';
 import { syncAccount } from '../../src/banking/sync';
+import { parseSecretKey } from '../../src/crypto/sealed-text';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
-import { parseSessionKey } from '../../src/storage/session-cipher';
 
 const databaseUrl = process.argv[2];
 const scenario = process.argv[3] as IngScenario | undefined;
 const invalidBodyFor = process.argv[4];
-const sessionKey = await parseSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY ?? '');
+const sessionKey = await parseSecretKey(process.env.FINANCE_TRACKER_SESSION_KEY ?? '');
 if (!databaseUrl || !scenario || !sessionKey) throw new Error('Missing test fixture options');
 
 globalThis.fetch = new Proxy(globalThis.fetch, {

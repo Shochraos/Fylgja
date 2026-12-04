@@ -3,11 +3,10 @@ import type { LoginState } from '../banking/account-store';
 import { isLoginState, sameLoginState } from '../banking/account-store-checks';
 import { requireValid } from '../banking/fints/checks';
 import { isSession } from '../banking/state-values';
-import type { Database } from './database';
+import { openText, sealText } from '../crypto/sealed-text';
+import type { Database, Transaction } from './database';
 import { accounts, bankLogins, syncRuns } from './schema';
-import { openSession, sealSession } from './session-cipher';
 
-export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 export type SessionPolicy = 'open' | 'unopened' | 'discardUnreadable' | 'discard';
 export type Saved = 'saved' | 'halted';
 
@@ -37,11 +36,11 @@ export class LoginRows {
     requireValid(row, 'stateUnreadable');
     let session: string | null = null;
     if (row.ciphertext !== null && policy !== 'discard' && policy !== 'unopened') {
-      const opened = await openSession(this.#key, this.#loginKey, row.ciphertext);
+      const opened = await openText(this.#key, this.#loginKey, row.ciphertext);
       requireValid(opened.kind !== 'unknownFormat', 'sessionFormatUnknown');
-      const readable = opened.kind === 'opened' && isSession(opened.session);
+      const readable = opened.kind === 'opened' && isSession(opened.text);
       requireValid(readable || policy === 'discardUnreadable', 'sessionUnreadable');
-      session = readable ? opened.session : null;
+      session = readable ? opened.text : null;
     }
     return { authHalted: row.authHalted, session, ciphertext: row.ciphertext };
   }
@@ -72,7 +71,7 @@ export class LoginRows {
       .where(eq(bankLogins.id, loginId))
       .for('update');
     requireValid(row && row.authHalted === expected.authHalted && sameBytes(row.ciphertext, expected.ciphertext), 'stateWriteFailed');
-    const sessionCiphertext = next.session === null ? null : await sealSession(this.#key, this.#loginKey, next.session);
+    const sessionCiphertext = next.session === null ? null : await sealText(this.#key, this.#loginKey, next.session);
     const set = { authHalted: next.authHalted, sessionCiphertext, updatedAt: new Date() };
     const written = await tx
       .update(bankLogins)
@@ -92,7 +91,7 @@ export class LoginRows {
     const [row] = await tx.select({ authHalted: bankLogins.authHalted }).from(bankLogins).where(eq(bankLogins.id, loginId)).for('update');
     requireValid(row, 'stateWriteFailed');
     if (row.authHalted) return 'halted';
-    const sessionCiphertext = await sealSession(this.#key, this.#loginKey, session);
+    const sessionCiphertext = await sealText(this.#key, this.#loginKey, session);
     await tx.update(bankLogins).set({ sessionCiphertext, updatedAt: new Date() }).where(eq(bankLogins.id, loginId));
     requireValid(sameLoginState(await this.load(tx, loginId), { authHalted: false, session }), 'stateWriteFailed');
     return 'saved';

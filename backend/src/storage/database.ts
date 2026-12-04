@@ -3,6 +3,7 @@ import { type BunSQLDatabase, drizzle } from 'drizzle-orm/bun-sql';
 import * as schema from './schema';
 
 export type Database = BunSQLDatabase<typeof schema>;
+export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 const minimumConnections = 3;
 const clients = new WeakMap<Database, SQL>();

@@ -1,16 +1,19 @@
+import { normalizeUsername } from '../auth/username-policy';
 import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { isValidIngSettings } from '../banking/fints/ing-reader';
 import { isAccountKey } from '../banking/state-values';
 import type { StoreSettingsProblem } from './store-settings';
 
-export type LiveCommand =
+type BareCommand =
   | { readonly kind: 'read'; readonly from: string; readonly to: string; readonly diagnose: boolean }
   | { readonly kind: 'accounts' }
   | { readonly kind: 'depot'; readonly diagnose: boolean }
   | { readonly kind: 'reset-auth'; readonly discardSession: boolean }
   | { readonly kind: 'recover' }
   | { readonly kind: 'import'; readonly file: string };
+
+export type LiveCommand = BareCommand & { readonly owner?: string };
 
 export interface LiveConfig {
   readonly productId: string;
@@ -41,7 +44,9 @@ export type SetupProblem =
   | ConfigProblem
   | StoreSettingsProblem
   | 'importFileUnreadable'
-  | 'databaseUnavailable';
+  | 'databaseUnavailable'
+  | 'loginUnowned'
+  | 'ownerUnknown';
 
 const windowDays = 90;
 const diagnoseFlag = '--diagnose';
@@ -49,10 +54,11 @@ const discardSessionFlag = '--discard-session';
 const maxAccountKeyLength = 256;
 const maxAccounts = 10;
 const maxDepots = 10;
+const ownerPrefix = '--owner=';
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   usage:
-    'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | depot [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH',
+    'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | depot [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH [--owner=USERNAME]',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
   accountsInvalid:
     'FINANCE_TRACKER_ACCOUNTS must list 1 to 10 entries as name=IBAN, separated by commas, with unique names and valid ING IBANs.',
@@ -74,6 +80,8 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   importFileUnreadable:
     'Could not read the file given by --file. It must be a regular UTF-8 file of at most 16 MiB that the user running this command can read; in Docker, that is the container user.',
   databaseUnavailable: 'Could not open or migrate the database at DATABASE_URL. Check that it is running and reachable.',
+  loginUnowned: 'This bank login has no owner yet. Run the command again with --owner=<username> to make that user its owner.',
+  ownerUnknown: '--owner must name an existing, enabled user. Nothing was saved.',
 };
 
 function parseOptions(args: readonly string[], allowed: readonly string[]): Map<string, string> | undefined {
@@ -88,7 +96,7 @@ function parseOptions(args: readonly string[], allowed: readonly string[]): Map<
   return options;
 }
 
-function parseRead(rest: readonly string[]): LiveCommand | undefined {
+function parseRead(rest: readonly string[]): BareCommand | undefined {
   const flags = rest.filter((arg) => arg === diagnoseFlag).length;
   const options = parseOptions(
     rest.filter((arg) => arg !== diagnoseFlag),
@@ -100,17 +108,17 @@ function parseRead(rest: readonly string[]): LiveCommand | undefined {
   return { kind: 'read', from, to, diagnose: flags === 1 };
 }
 
-function parseResetAuth(rest: readonly string[]): LiveCommand | undefined {
+function parseResetAuth(rest: readonly string[]): BareCommand | undefined {
   if (rest.length === 0) return { kind: 'reset-auth', discardSession: false };
   return rest.length === 1 && rest[0] === discardSessionFlag ? { kind: 'reset-auth', discardSession: true } : undefined;
 }
 
-function parseDepot(rest: readonly string[]): LiveCommand | undefined {
+function parseDepot(rest: readonly string[]): BareCommand | undefined {
   if (rest.length === 0) return { kind: 'depot', diagnose: false };
   return rest.length === 1 && rest[0] === diagnoseFlag ? { kind: 'depot', diagnose: true } : undefined;
 }
 
-export function parseCommand(args: readonly string[]): LiveCommand | undefined {
+function parseBareCommand(args: readonly string[]): BareCommand | undefined {
   const [command, ...rest] = args;
   if (command === 'read') return parseRead(rest);
   if (command === 'depot') return parseDepot(rest);
@@ -121,6 +129,20 @@ export function parseCommand(args: readonly string[]): LiveCommand | undefined {
     return file === undefined ? undefined : { kind: 'import', file };
   }
   return undefined;
+}
+
+function isOwnerOption(arg: string): boolean {
+  return arg.startsWith(ownerPrefix);
+}
+
+export function parseCommand(args: readonly string[]): LiveCommand | undefined {
+  const owners = args.filter(isOwnerOption);
+  const command = parseBareCommand(args.filter((arg) => !isOwnerOption(arg)));
+  const [option] = owners;
+  if (command === undefined || owners.length > 1) return undefined;
+  if (option === undefined) return command;
+  const owner = normalizeUsername(option.slice(ownerPrefix.length));
+  return owner === undefined ? undefined : { ...command, owner };
 }
 
 export function checkWindow(from: string, to: string, now: Date): boolean {

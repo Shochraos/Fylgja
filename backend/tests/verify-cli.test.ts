@@ -93,9 +93,9 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
         import { createIngReader, ingBankCode, ingCurrency } from './src/banking/fints/ing-reader';
         import { closeDatabase, openDatabase } from './src/storage/database';
         import { PostgresAccountStore } from './src/storage/postgres-account-store';
-        import { parseSessionKey } from './src/storage/session-cipher';
+        import { parseSecretKey } from './src/crypto/sealed-text';
         const db = openDatabase(process.env.DATABASE_URL);
-        const key = await parseSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY);
+        const key = await parseSecretKey(process.env.FINANCE_TRACKER_SESSION_KEY);
         const store = new PostgresAccountStore(db, key, { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency });
         const reader = createIngReader(fakeIng, fakeIngBank('${scenario}').exchange, fakeNow);
         const result = await syncAccount(store, fakeWindow, reader);

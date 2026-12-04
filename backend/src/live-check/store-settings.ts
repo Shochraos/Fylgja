@@ -1,4 +1,4 @@
-import { parseSessionKey } from '../storage/session-cipher';
+import { parseSecretKey } from '../crypto/sealed-text';
 
 export interface StoreSettings {
   readonly databaseUrl: string;
@@ -22,7 +22,7 @@ export async function readStoreSettings(env: Readonly<Record<string, string | un
   if (!isDatabaseUrl(databaseUrl)) return 'databaseUrlInvalid';
   const encodedKey = env.FINANCE_TRACKER_SESSION_KEY;
   if (!encodedKey) return 'sessionKeyMissing';
-  const sessionKey = await parseSessionKey(encodedKey);
+  const sessionKey = await parseSecretKey(encodedKey);
   if (sessionKey === undefined) return 'sessionKeyInvalid';
   return { databaseUrl, sessionKey };
 }

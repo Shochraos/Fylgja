@@ -32,10 +32,12 @@ import { requireValid, ValidationError } from '../banking/fints/checks';
 import type { FailureReason } from '../banking/fints/types';
 import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-scope';
 import { isAccountKey, isCurrency } from '../banking/state-values';
-import type { Database } from './database';
-import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy, type Transaction } from './postgres-login-rows';
+import type { Database, Transaction } from './database';
+import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy } from './postgres-login-rows';
+import { grantHolderOwnership } from './postgres-ownership-rows';
 import { replacePendingRows } from './postgres-pending-rows';
 import { accounts, balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from './schema';
+import { accountLockQuery, loginLockQuery, tryAdvisoryXactLock } from './sync-locks';
 
 type Stage = { current: 'read' | 'write' };
 type LoginWrite = { readonly kind: 'state'; readonly next: LoginState } | { readonly kind: 'session'; readonly session: string };
@@ -138,13 +140,8 @@ export class PostgresAccountStore implements BankStore {
       row && row.bankCode === bankCode && row.iban === iban && row.currency === currency && row.loginId === loginId,
       'accountKeyMismatch',
     );
+    await grantHolderOwnership(this.#db, { kind: 'account', id: row.id }, loginId);
     return row.id;
-  }
-
-  async #tryLock(tx: Transaction, query: ReturnType<typeof sql>): Promise<boolean> {
-    const rows = (await tx.execute(query)) as unknown as readonly { locked: unknown }[];
-    requireValid(rows.length === 1, 'stateUnreadable');
-    return rows[0]?.locked === true;
   }
 
   async #locked<R>(target: Target, operation: (tx: Transaction, ids: Ids, stage: Stage) => Promise<R>): Promise<R | StoreFailure> {
@@ -156,12 +153,8 @@ export class PostgresAccountStore implements BankStore {
       const accountId = target.account ? await this.#ensureAccount(target.account, loginId) : '';
       return await this.#db.transaction(
         async (tx) => {
-          const loginLock = () => sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker-login:' || login_key, 0)) as locked
-            from bank_logins where id = ${loginId}`;
-          if (target.loginLock && !(await this.#tryLock(tx, loginLock()))) return { kind: 'busy' } as const;
-          const accountLock = () => sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker:' || account_key, 0)) as locked
-            from accounts where id = ${accountId}`;
-          if (target.account && !(await this.#tryLock(tx, accountLock()))) return { kind: 'busy' } as const;
+          if (target.loginLock && !(await tryAdvisoryXactLock(tx, loginLockQuery(loginId)))) return { kind: 'busy' } as const;
+          if (target.account && !(await tryAdvisoryXactLock(tx, accountLockQuery(accountId)))) return { kind: 'busy' } as const;
           await tx.execute(sql`set local idle_in_transaction_session_timeout = '10min'`);
           await tx.execute(sql`select set_config('transaction_timeout', '0', true) from pg_settings where name = 'transaction_timeout'`);
           const current = operation(tx, { loginId, accountId }, stage);

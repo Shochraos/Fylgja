@@ -10,6 +10,7 @@ import { type AccountOutcome, syncLogin } from '../banking/login-sync';
 import { withBankStores } from './account-database';
 import { describeAccount } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
+import { waitingForDatabase } from './database-wait';
 import { reportDepots, savedLine } from './depot-report';
 import { diagnosticTrace } from './diagnostic-trace';
 import { readImportFile } from './import-file';
@@ -37,7 +38,6 @@ type ReadCommand = Extract<LiveCommand, { kind: 'read' }>;
 type DepotCommand = Extract<LiveCommand, { kind: 'depot' }>;
 type Interactive = ReadCommand | DepotCommand | Extract<LiveCommand, { kind: 'accounts' }>;
 
-const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = (command: Interactive['kind']) =>
   `live-check ${command} needs an interactive terminal. It never reads a login from pipes, files or CI.`;
 const sessionSaved = 'Saved the FinTS session.';
@@ -230,9 +230,10 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   if (needsTerminal(command) && !isInteractive(io)) return refuse(io, notInteractive(command.kind));
   const job = await prepareJob(io, command, config);
   if (typeof job === 'number') return job;
-  const code = await withBankStores(settings, config.accounts, config.depots, job, {
+  const scope = { accounts: config.accounts, depots: config.depots, owner: command.owner };
+  const code = await withBankStores(settings, scope, job, {
     clock: { now: () => io.clock().getTime(), sleep: io.sleep },
     onWaiting: () => io.err(`${waitingForDatabase}\n`),
   });
-  return code === 'databaseUnavailable' ? refuse(io, setupMessages.databaseUnavailable) : code;
+  return typeof code === 'string' ? refuse(io, setupMessages[code]) : code;
 }

@@ -6,9 +6,9 @@ import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/
 import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../src/banking/login-sync';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
+import { parseSecretKey } from '../src/crypto/sealed-text';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
-import { parseSessionKey } from '../src/storage/session-cipher';
 import { depotHoldingsCheck } from './support/depot-check';
 import { type EphemeralPostgres, startEphemeralPostgres, withScratchDatabase } from './support/ephemeral-postgres';
 
@@ -307,7 +307,7 @@ export function reportLines(checks: ReadonlyMap<CheckSlot, readonly [string, boo
 }
 
 async function verify(serverUrl: string): Promise<boolean> {
-  const key = await parseSessionKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
+  const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
   if (!key) return false;
   const checks: Checks = new Map();
   const repeat = await withScratchDatabase(serverUrl, (url) =>

@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { failureReasons } from '../src/banking/fints/types';
+import { parseSecretKey } from '../src/crypto/sealed-text';
 import type { ImportRefusal } from '../src/live-check/bookings-import';
-import { readLiveConfig } from '../src/live-check/settings';
-import { parseSessionKey } from '../src/storage/session-cipher';
+import { waitingForDatabase } from '../src/live-check/database-wait';
+import { readLiveConfig, setupMessages } from '../src/live-check/settings';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (name: string) => readFileSync(`${root}${name}`, 'utf8');
@@ -63,13 +64,13 @@ function gitIgnores(path: string): boolean {
 }
 
 describe('docker-compose.yml', () => {
-  test('runs the app from the local build with the .env file and a terminal', () => {
+  test('runs the app from the local build with the .env file and no terminal of its own', () => {
     const app = readCompose().services.app;
     expect(app?.build).toBe('.');
     expect(app?.env_file).toBe('.env');
     expect(app?.depends_on).toEqual({ postgres: { condition: 'service_started', required: false } });
-    expect(app?.stdin_open).toBe(true);
-    expect(app?.tty).toBe(true);
+    expect(app?.stdin_open).toBeUndefined();
+    expect(app?.tty).toBeUndefined();
   });
 
   test('hardens the app container and forwards signals through an init process', () => {
@@ -99,11 +100,11 @@ describe('docker-compose.yml', () => {
     expect(Object.keys(compose.volumes ?? {})).toContain(name);
   });
 
-  test('publishes no ports', () => {
-    for (const service of Object.values(readCompose().services)) {
-      expect(service.ports).toBeUndefined();
-      expect(service.expose).toBeUndefined();
-    }
+  test('publishes only the API port of the app, on the loopback address', () => {
+    const services = readCompose().services;
+    expect(services.app?.ports).toEqual(['127.0.0.1:8080:8080']);
+    expect(services.postgres?.ports).toBeUndefined();
+    for (const service of Object.values(services)) expect(service.expose).toBeUndefined();
   });
 });
 
@@ -138,13 +139,23 @@ describe('Dockerfile', () => {
     }
   });
 
-  test('runs the live check as a non-root user', () => {
+  test('runs the API server as the bun user on port 8080', () => {
     const user = instructions.map((item) => item.keyword).lastIndexOf('USER');
     const entry = instructions.findIndex((item) => item.keyword === 'ENTRYPOINT');
-    expect(instructions[user]?.args).not.toMatch(/^(root|0)(:|$)/);
-    expect(user).toBeGreaterThan(-1);
+    expect(of('USER')).toEqual(['bun']);
     expect(user).toBeLessThan(entry);
-    expect(JSON.parse(instructions[entry]?.args ?? 'null')).toEqual(['bun', 'run', '--no-env-file', 'scripts/live-check.ts']);
+    expect(JSON.parse(instructions[entry]?.args ?? 'null')).toEqual(['bun', 'run', '--no-env-file', 'scripts/serve.ts']);
+    expect(of('EXPOSE')).toEqual(['8080']);
+  });
+
+  test('installs the live-check command as root-owned and executable before switching user', () => {
+    const install = instructions.findIndex(
+      (item) => item.keyword === 'RUN' && item.args === 'install -o root -g root -m 0755 scripts/live-check.sh /usr/local/bin/live-check',
+    );
+    const scripts = instructions.findIndex((item) => item.keyword === 'COPY' && item.args.startsWith('backend/scripts '));
+    const user = instructions.findIndex((item) => item.keyword === 'USER');
+    expect(install).toBeGreaterThan(scripts);
+    expect(install).toBeLessThan(user);
   });
 
   test('makes the copied app files readable for any user while root keeps them', () => {
@@ -154,6 +165,12 @@ describe('Dockerfile', () => {
     expect(chmod).toBeGreaterThan(lastCopy);
     expect(chmod).toBeLessThan(user);
     expect(of('COPY').some((args) => args.includes('--chown'))).toBe(false);
+  });
+});
+
+describe('live-check wrapper', () => {
+  test('runs the live check with POSIX sh and passes every argument through', () => {
+    expect(read('backend/scripts/live-check.sh')).toBe('#!/bin/sh\nexec bun run --no-env-file /app/scripts/live-check.ts "$@"\n');
   });
 });
 
@@ -198,9 +215,13 @@ describe('.env files', () => {
       'FINANCE_TRACKER_ACCOUNTS',
       'FINANCE_TRACKER_DEPOTS',
       'FINANCE_TRACKER_PRODUCT_ID',
+      'FINANCE_TRACKER_PUBLIC_URL',
       'FINANCE_TRACKER_SESSION_KEY',
+      'FINANCE_TRACKER_TRUSTED_PROXY',
       'POSTGRES_PASSWORD',
     ]);
+    expect(entries.get('FINANCE_TRACKER_PUBLIC_URL')).toBe('https://finance.example.internal');
+    expect(entries.get('FINANCE_TRACKER_TRUSTED_PROXY')).toBe('172.17.0.1');
     expect(entries.get('DATABASE_URL')).toBe('postgres://finance:CHANGE_ME@postgres:5432/finance');
     expect(entries.get('POSTGRES_PASSWORD')).toBe('CHANGE_ME');
     expect(entries.get('COMPOSE_PROFILES')).toBe('bundled-db');
@@ -208,7 +229,7 @@ describe('.env files', () => {
 
   test('.env.example contains no real-looking secret or account', async () => {
     const entries = readEnvExample();
-    expect(await parseSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
+    expect(await parseSecretKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
     expect(entries.get('FINANCE_TRACKER_ACCOUNTS')).toBe('my-giro=DE00500105170000000000');
     expect(entries.get('FINANCE_TRACKER_DEPOTS')).toBe('my-depot=0000000000');
     expect(readLiveConfig(Object.fromEntries(entries), { requireAccounts: true })).toBe('accountsInvalid');
@@ -268,7 +289,7 @@ describe('README.md', () => {
     const block = lines.slice(index - 2, index + 2).join('\n');
     const command = lines[index] ?? '';
     expect(lines[index - 1]).toBe('COPY="$(mktemp -d)"');
-    expect(command).toStartWith('install -m 644 "$FILE" "$COPY/bookings.json" && docker compose run ');
+    expect(command).toStartWith('install -m 644 "$FILE" "$COPY/bookings.json" && docker compose run --rm -it --entrypoint live-check ');
     expect(command).toContain(' -v "$COPY/bookings.json:/import/bookings.json:ro" ');
     expect(command).toEndWith(' app import --file=/import/bookings.json');
     expect(lines[index + 1]).toBe('rm -r "$COPY"');
@@ -317,7 +338,8 @@ describe('README.md', () => {
   test('documents the depot command, its setting and its diagnostic line', () => {
     expect(readme).toContain('The live check has six commands: `read`, `accounts`, `depot`, `import`, `reset-auth` and `recover`.');
     expect(readme).toContain('`FINANCE_TRACKER_DEPOTS`');
-    expect(readme).toContain('docker compose run --rm -it app depot');
+    expect(readme).toContain('docker compose exec -it app live-check depot');
+    expect(readme).not.toContain('docker compose run --rm -it app ');
     expect(readme).toContain('`my-depot: complete: 4 holdings on 2026-01-30.`');
     expect(readme).toContain('It never prints your login, depot number, securities, quantities, prices or amounts.');
     expect(readme).toContain('`mt535 line=<n> of=<n> expected=<rule> kind=<line kind> previous=<line kind> endings=<endings>`');
@@ -346,6 +368,20 @@ describe('README.md', () => {
     expect(readme).toContain(
       'An invalid depot list stops every command, not only `depot`, until you fix it, like an invalid account list.',
     );
+  });
+
+  test('documents the owner flag of the live check and its two messages', () => {
+    expect(readme).toContain('--owner=USERNAME');
+    expect(readme).toContain(setupMessages.loginUnowned);
+    expect(readme).toContain(setupMessages.ownerUnknown);
+    expect(readme).toContain('docker compose run --rm -it --entrypoint live-check app <command>');
+  });
+
+  test('documents the start messages of the server', () => {
+    expect(readme).toContain(waitingForDatabase);
+    expect(readme).toContain('`Listening on port 8080.`');
+    expect(readme).toContain('docker compose up -d');
+    expect(readme).toContain('docker compose logs app');
   });
 
   test('tells users to restore a backup recent enough for the next read', () => {

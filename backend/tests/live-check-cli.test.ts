@@ -1,12 +1,15 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { syntheticBookingsFile } from '../scripts/synthetic-bookings-file';
 import { accountDay, daysBefore } from '../src/banking/fints/checks';
 import { fakeExtraAccounts, fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { setupMessages } from '../src/live-check/settings';
 import { expectNoCanaries } from './fixtures/canaries';
+import { withClient } from './fixtures/postgres-store';
+import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const command = fileURLToPath(new URL('../scripts/live-check.ts', import.meta.url));
 const backend = fileURLToPath(new URL('../', import.meta.url));
@@ -154,4 +157,67 @@ test('refuses an invalid import file before opening the database', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+describe.skipIf(!databaseAvailable)('owner', () => {
+  async function withImport(run: (url: string, file: string, adminId: string) => Promise<void>): Promise<void> {
+    const directory = mkdtempSync(join(tmpdir(), 'finance-owner-cli-'));
+    try {
+      const file = join(directory, 'bookings.json');
+      writeFileSync(file, syntheticBookingsFile(fakeIng.accountKey), { mode: 0o600 });
+      await withTestDatabase(async (url) => {
+        const [admin]: { id: string }[] = await withClient(
+          url,
+          (sql) => sql`insert into users (username, display_name, is_admin, created_at, updated_at)
+            values ('admin', 'Admin', true, now(), now()) returning id`,
+        );
+        if (!admin) throw new Error('no admin');
+        await run(url, file, admin.id);
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+
+  test('import with users present and no holder prints the loginUnowned message and exits 2', async () => {
+    await withImport(async (url, file) => {
+      const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${file}`], tmpdir(), { ...storeEnv, DATABASE_URL: url });
+      expect(exitCode).toBe(2);
+      expect(stdout.toString()).toBe('');
+      expect(stderr.toString()).toBe(`${setupMessages.loginUnowned}\n`);
+      const counts = await withClient(
+        url,
+        (sql) => sql`select (select count(*)::int from bank_logins) as logins, (select count(*)::int from accounts) as accounts,
+          (select count(*)::int from bookings) as bookings`,
+      );
+      expect(counts).toEqual([{ logins: 0, accounts: 0, bookings: 0 }]);
+    });
+  });
+
+  test('import with an unknown owner prints the ownerUnknown message and exits 2', async () => {
+    await withImport(async (url, file) => {
+      const args = ['import', '--owner=nobody', `--file=${file}`];
+      const { exitCode, stdout, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, DATABASE_URL: url });
+      expect(exitCode).toBe(2);
+      expect(stdout.toString()).toBe('');
+      expect(stderr.toString()).toBe(`${setupMessages.ownerUnknown}\n`);
+      expect(stderr.toString()).not.toContain('nobody');
+    });
+  });
+
+  test('import --owner=<admin> saves and the admin owns the account', async () => {
+    await withImport(async (url, file, adminId) => {
+      const args = ['import', `--file=${file}`, '--owner=Admin'];
+      const { exitCode, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, DATABASE_URL: url });
+      expect(stderr.toString()).toBe('');
+      expect(exitCode).toBe(0);
+      await withClient(url, async (sql) => {
+        expect(await sql`select user_id from bank_logins`).toEqual([{ user_id: adminId }]);
+        expect(await sql`select a.account_key, x.user_id, x.role from account_access x join accounts a on a.id = x.account_id`).toEqual([
+          { account_key: fakeIng.accountKey, user_id: adminId, role: 'owner' },
+        ]);
+        expect(await sql`select count(*)::int as bookings from bookings`).toEqual([{ bookings: 2 }]);
+      });
+    });
+  });
 });

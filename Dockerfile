@@ -10,7 +10,10 @@ COPY backend/src ./src
 COPY backend/scripts ./scripts
 COPY backend/drizzle ./drizzle
 RUN chmod -R a+rX /app
+RUN install -o root -g root -m 0755 scripts/live-check.sh /usr/local/bin/live-check
 
 USER bun
 
-ENTRYPOINT ["bun", "run", "--no-env-file", "scripts/live-check.ts"]
+EXPOSE 8080
+
+ENTRYPOINT ["bun", "run", "--no-env-file", "scripts/serve.ts"]
