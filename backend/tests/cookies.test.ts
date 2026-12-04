@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { clearedSessionCookie, clearSessionCookie, readCookie, sessionCookie } from '../src/http/cookies';
-import { cookieParts } from './fixtures/api-server';
+import { cookieParts } from './fixtures/cookie-parts';
 
 test('builds the session cookie', () => {
   expect(cookieParts(sessionCookie('abc'))).toEqual(['ft_session=abc', 'HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Lax', 'Secure']);
@@ -31,4 +31,9 @@ test('reads a cookie by exact name', () => {
 test('takes the first of repeated cookies', () => {
   const request = new Request('http://localhost/', { headers: { cookie: 'ft_session=one; ft_session=two' } });
   expect(readCookie(request, 'ft_session')).toBe('one');
+});
+
+test('skips a malformed quoted value and takes the next cookie of the same name', () => {
+  const request = new Request('http://localhost/', { headers: { cookie: 'ft_session=bad"; ft_session=good' } });
+  expect(readCookie(request, 'ft_session')).toBe('good');
 });

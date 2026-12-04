@@ -5,7 +5,7 @@ import type { AppContext } from '../src/http/app-context';
 import { createServerApp } from '../src/http/server-app';
 import { sessionGuard } from '../src/http/session-guard';
 import { writeGuards } from '../src/http/write-guards';
-import { withServer } from './fixtures/api-server';
+import { withAppContext } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -38,7 +38,7 @@ interface Served {
 }
 
 function withApp(run: (served: Served) => Promise<void>): Promise<void> {
-  return withServer(async ({ app }) => {
+  return withAppContext(async (app) => {
     const lines: string[] = [];
     const server = createServerApp(app, { testRoutes: testRoutes(app), accessLog: (line) => lines.push(line) });
     await run({
@@ -93,6 +93,27 @@ describe.skipIf(!databaseAvailable)('createServerApp', () => {
           expectGlobalHeaders(response);
         }
       });
+    });
+  });
+
+  test('a failing access-log writer still gets the global headers', async () => {
+    await withAppContext(async (app) => {
+      const failing = () => {
+        throw new Error(canary);
+      };
+      const server = createServerApp(app, { testRoutes: testRoutes(app), accessLog: failing });
+      const responses: Response[] = [];
+      const stderr = await capturedStderr(async () => {
+        for (const path of ['/api/test/ok', '/api/nothing', '/api/test/session']) {
+          responses.push(await server.request(path, { headers: { host: 'localhost:8080' } }));
+        }
+      });
+      expect(responses.length).toBe(3);
+      for (const response of responses) {
+        expectGlobalHeaders(response);
+        expect(await response.json()).toEqual({ error: 'internalError' });
+      }
+      expect(stderr.includes(canary)).toBe(false);
     });
   });
 

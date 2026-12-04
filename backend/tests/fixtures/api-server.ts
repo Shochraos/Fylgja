@@ -10,6 +10,8 @@ import { closeDatabase, openDatabase } from '../../src/storage/database';
 import { newKey, withClient } from './postgres-store';
 import { withTestDatabase } from './test-database';
 
+export { cookieParts } from './cookie-parts';
+
 export const apiServerStart = new Date('2026-12-04T10:00:00.000Z');
 
 export type WriteMethod = 'POST' | 'PUT' | 'DELETE';
@@ -37,12 +39,6 @@ export function sessionCookieOf(response: Response): string {
   return (response.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
 }
 
-export function cookieParts(header: string | null | undefined): readonly string[] {
-  if (header === null || header === undefined) return [];
-  const [pair = '', ...attributes] = header.split(';').map((part) => part.trim());
-  return [pair, ...attributes.sort()];
-}
-
 function clients(base: string, origin: string, texts: string[]): Pick<ApiServer, 'get' | 'post' | 'send'> {
   const recorded = async (response: Response): Promise<Response> => {
     texts.push(await response.clone().text());
@@ -59,7 +55,9 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-export async function withServer(run: (server: ApiServer) => Promise<void>, options: ApiServerOptions = {}): Promise<void> {
+export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'oidcClient'>;
+
+async function withContext(options: AppContextOptions, run: (app: AppContext, url: string) => Promise<void>): Promise<void> {
   await withTestDatabase(async (url) => {
     const db = openDatabase(url);
     const settings: ServerSettings = {
@@ -70,7 +68,20 @@ export async function withServer(run: (server: ApiServer) => Promise<void>, opti
       port: 0,
       ...options.settings,
     };
-    const app = createAppContext(db, settings, options.clock ?? (() => apiServerStart), options.oidcClient);
+    try {
+      await run(createAppContext(db, settings, options.clock ?? (() => apiServerStart), options.oidcClient), url);
+    } finally {
+      await closeDatabase(db);
+    }
+  });
+}
+
+export function withAppContext(run: (app: AppContext) => Promise<void>, options: AppContextOptions = {}): Promise<void> {
+  return withContext(options, (app) => run(app));
+}
+
+export function withServer(run: (server: ApiServer) => Promise<void>, options: ApiServerOptions = {}): Promise<void> {
+  return withContext(options, async (app, url) => {
     const server = startServer(app, {
       port: 0,
       hostname: '127.0.0.1',
@@ -78,13 +89,12 @@ export async function withServer(run: (server: ApiServer) => Promise<void>, opti
       ...(options.testRoutes === undefined ? {} : { testRoutes: options.testRoutes(app) }),
     });
     const base = `http://127.0.0.1:${server.port}`;
-    const origin = settings.publicUrl?.origin ?? base;
+    const origin = app.settings.publicUrl?.origin ?? base;
     const texts: string[] = [];
     try {
       await withClient(url, (sql) => run({ app, sql, base, origin, texts, ...clients(base, origin, texts) }));
     } finally {
       await server.stop(true);
-      await closeDatabase(db);
     }
   });
 }

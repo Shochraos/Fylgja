@@ -6,7 +6,7 @@ import { readJsonBody } from '../src/http/request-body';
 import type { RouteSpec } from '../src/http/route-spec';
 import { createRouteSpecRoutes } from '../src/http/route-spec-adapter';
 import { createServerApp } from '../src/http/server-app';
-import { type ApiServer, withServer } from './fixtures/api-server';
+import { withAppContext } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
 
 const start = new Date('2026-12-01T00:00:00.000Z');
@@ -37,16 +37,16 @@ const specs: readonly RouteSpec[] = [
 ];
 
 interface Adapted {
-  readonly server: ApiServer;
+  readonly context: AppContext;
   readonly request: (path: string, init?: RequestInit) => Promise<Response>;
 }
 
 function withAdapter(run: (adapted: Adapted) => Promise<void>): Promise<void> {
-  return withServer(
-    async (server) => {
-      const app = createServerApp(server.app, { testRoutes: createRouteSpecRoutes(server.app, specs), accessLog: () => undefined });
+  return withAppContext(
+    async (context) => {
+      const app = createServerApp(context, { testRoutes: createRouteSpecRoutes(context, specs), accessLog: () => undefined });
       const host = 'localhost:8080';
-      await run({ server, request: async (path, init) => app.request(path, { ...init, headers: { host, ...init?.headers } }) });
+      await run({ context, request: async (path, init) => app.request(path, { ...init, headers: { host, ...init?.headers } }) });
     },
     { clock: () => start },
   );
@@ -117,21 +117,21 @@ describe.skipIf(!databaseAvailable)('createRouteSpecRoutes', () => {
   });
 
   test('duringPasswordChange and admin access pass through to the guards', async () => {
-    await withAdapter(async ({ server, request }) => {
-      const changing = await cookieFor(server.app, 'alice', false, true);
+    await withAdapter(async ({ context, request }) => {
+      const changing = await cookieFor(context, 'alice', false, true);
       await expectFailure(await request('/api/test/spec/session', { headers: { cookie: changing } }), 403, 'passwordChangeRequired');
       const allowed = await request('/api/test/spec/session', { method: 'POST', body: '{}', headers: { ...json, cookie: changing } });
       expect(await allowed.json()).toEqual({ user: 'alice', session: true });
-      const member = await cookieFor(server.app, 'bob');
+      const member = await cookieFor(context, 'bob');
       await expectFailure(await request('/api/test/spec/admin', { headers: { cookie: member } }), 403, 'adminRequired');
-      const admin = await cookieFor(server.app, 'root', true);
+      const admin = await cookieFor(context, 'root', true);
       expect(await (await request('/api/test/spec/admin', { headers: { cookie: admin } })).json()).toEqual({ admin: true });
     });
   });
 
   test('the production route table is mounted', async () => {
-    await withAdapter(async ({ server }) => {
-      const app = createServerApp(server.app, { accessLog: () => undefined });
+    await withAdapter(async ({ context }) => {
+      const app = createServerApp(context, { accessLog: () => undefined });
       expect(await (await app.request('/api/health')).json()).toEqual({ ok: true });
       const response = await app.request('/api/auth/me', { headers: { host: 'localhost:8080' } });
       expect(response.status).toBe(401);

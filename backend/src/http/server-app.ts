@@ -24,9 +24,9 @@ const standardOutput: LogWriter = (line) => {
 export function createServerApp(context: AppContext, options: ServerAppOptions = {}): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>()
     .use(requestId({ headerName: '' }))
-    .use(accessLog(options.accessLog ?? standardOutput))
     .use(responseHeaders)
     .use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] }, xFrameOptions: 'DENY' }))
+    .use(accessLog(options.accessLog ?? standardOutput))
     .use(clientAddress(context.settings.trustedProxies));
   if (options.testRoutes !== undefined) app.route('/api/test', options.testRoutes);
   app.route('/', createApi(context));
