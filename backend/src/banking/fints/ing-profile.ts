@@ -36,7 +36,7 @@ export function isValidIngSettings({ accountKey, iban, productId }: { accountKey
   );
 }
 
-function isValidCredential(value: unknown, maxLength: number): boolean {
+export function isValidCredential(value: unknown, maxLength: number): boolean {
   return typeof value === 'string' && new RegExp(`^[\\x20-\\x7e\\xa0-\\xff]{1,${maxLength}}$`).test(value) && value.trim().length > 0;
 }
 
