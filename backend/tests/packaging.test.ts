@@ -321,6 +321,18 @@ describe('README.md', () => {
     expect(readme).toContain('`my-depot: complete: 4 holdings on 2026-01-30.`');
     expect(readme).toContain('It never prints your login, depot number, securities, quantities, prices or amounts.');
     expect(readme).toContain('`mt535 line=<n> of=<n> expected=<rule> kind=<line kind> previous=<line kind> endings=<endings>`');
+    expect(readme).not.toContain('the trace ends with one line in this form');
+    expect(readme).not.toContain('Compare the saved holdings with online banking.');
+    expect(readme).toContain(
+      "Its trace has an `mt535` line for that depot only when the layout check of ING's statement stopped. If the trace has no `mt535` line, the layout was fine and the numbers or dates did not add up",
+    );
+    expect(readme).toContain(
+      "The line follows that depot's exchanges with ING, so with several depots it can stand in the middle of the trace",
+    );
+    expect(readme).toContain('If you have no depot, delete the `FINANCE_TRACKER_DEPOTS` line from `.env`.');
+    expect(readme).toContain(
+      'An invalid depot list stops every command, not only `depot`, until you fix it, like an invalid account list.',
+    );
   });
 
   test('tells users to restore a backup recent enough for the next read', () => {
