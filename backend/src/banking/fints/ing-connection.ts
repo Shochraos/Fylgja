@@ -2,7 +2,7 @@ import type { FinTSTransport } from 'lib-fints';
 import { Dialog, FinTSClient, FinTSConfig } from 'lib-fints';
 import type { ListedEntry } from '../listed-entry';
 import { accountDay, daysBefore, failureReason, isIngDate, isRecord, isUnknownArray, requireValid, ValidationError } from './checks';
-import { ibansBeforeDiscovery, type ListedIbans } from './ing-account-labels';
+import { type AccountLabels, ibansBeforeDiscovery, type ListedIbans } from './ing-account-labels';
 import { ingBankCode } from './ing-account-match';
 import { checkSdkSuccess, type LoggedInBank, readAccountOver } from './ing-account-read';
 import { awaitsSepaDiscovery, bankPermission, checkedBankParameters, listingAwaitsSepaDiscovery } from './ing-bank-parameters';
@@ -20,7 +20,7 @@ import type { DepotReadResult, ReadResult, ReadWindow } from './types';
 export type { IngAccount, IngDepot, IngLoginProfile } from './ing-profile';
 
 export type AccountListResult =
-  | { readonly kind: 'listed'; readonly session: string; readonly accounts: readonly ListedEntry[] }
+  | { readonly kind: 'listed'; readonly session: string; readonly accounts: readonly ListedEntry<AccountLabels>[] }
   | LoginFailure;
 
 export interface IngConnection {

@@ -44,7 +44,7 @@ const entry = (position: number, labels: Partial<AccountLabels>): AccountLabels 
   ...labels,
 });
 
-const labelsOf = (entries: readonly ListedEntry[]) => entries.map((listed) => listed.labels);
+const labelsOf = (entries: readonly ListedEntry<AccountLabels>[]) => entries.map((listed) => listed.labels);
 
 const expectedLabels = (configured: (key: string) => string | undefined) => [
   entry(1, {}),
@@ -203,7 +203,7 @@ test('lists an entry as unsupported when SEPA discovery contradicts it, as the r
   expect(result.accounts[1]).toMatchObject({ iban: fakeIng.iban, supported: true });
 });
 
-const account = (iban: string, bankKind: ListedEntry['bankKind']): Omit<ListedEntry, 'labels'> => ({
+const account = (iban: string, bankKind: ListedEntry<AccountLabels>['bankKind']): Omit<ListedEntry<AccountLabels>, 'labels'> => ({
   entryKind: 'account',
   iban,
   depotNumber: null,
@@ -212,23 +212,26 @@ const account = (iban: string, bankKind: ListedEntry['bankKind']): Omit<ListedEn
   supported: true,
 });
 
-const identities = (entries: readonly ListedEntry[]) => entries.map(({ labels: _labels, ...identity }) => identity);
+const identities = (entries: readonly ListedEntry<AccountLabels>[]) => entries.map(({ labels: _labels, ...identity }) => identity);
 
-test.each(['mt940', 'camt'] as const)('%s: lists the identity of every entry without configured accounts or depots', async (format) => {
-  const bank = fakeIngBank('several-accounts', format);
-  const result = await createIngConnection({ ...login, accounts: [], depots: [] }, bank.exchange, fakeNow).listAccounts();
-  expect(result.kind).toBe('listed');
-  if (result.kind !== 'listed') return;
-  expect(identities(result.accounts)).toEqual([
-    account('DE43500105170000000041', 'checking'),
-    account(fakeIng.iban, 'checking'),
-    account(fakeExtraAccounts.listed.iban, 'savings'),
-    account(fakeExtraAccounts.discovered.iban, 'savings'),
-    { entryKind: 'depot', iban: null, depotNumber: fakeDepot.depotNumber, currency: 'EUR', bankKind: 'depot', supported: true },
-  ]);
-  expect(result.accounts.every((listed) => listed.labels.configured === undefined)).toBe(true);
-  const text = JSON.stringify(result.accounts);
-  for (const value of [privateCanary, fakeIng.pin, fakeIng.userId, fakeIng.productId, 'Other fixture', 'INGFAKE', 'FAKE-ING-SYSTEM']) {
-    expect(text).not.toContain(value);
-  }
-});
+test.each(['mt940', 'camt'] as const)(
+  '%s: lists the identity of every entry and the depot as unsupported without the depot order in the bank parameters',
+  async (format) => {
+    const bank = fakeIngBank('several-accounts', format);
+    const result = await createIngConnection({ ...login, accounts: [], depots: [] }, bank.exchange, fakeNow).listAccounts();
+    expect(result.kind).toBe('listed');
+    if (result.kind !== 'listed') return;
+    expect(identities(result.accounts)).toEqual([
+      account('DE43500105170000000041', 'checking'),
+      account(fakeIng.iban, 'checking'),
+      account(fakeExtraAccounts.listed.iban, 'savings'),
+      account(fakeExtraAccounts.discovered.iban, 'savings'),
+      { entryKind: 'depot', iban: null, depotNumber: fakeDepot.depotNumber, currency: 'EUR', bankKind: 'depot', supported: false },
+    ]);
+    expect(result.accounts.every((listed) => listed.labels.configured === undefined)).toBe(true);
+    const text = JSON.stringify(result.accounts);
+    for (const value of [privateCanary, fakeIng.pin, fakeIng.userId, fakeIng.productId, 'Other fixture', 'INGFAKE', 'FAKE-ING-SYSTEM']) {
+      expect(text).not.toContain(value);
+    }
+  },
+);

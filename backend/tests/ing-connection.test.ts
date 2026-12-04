@@ -305,3 +305,20 @@ test('a depot entry without the depot order is an unsupported account without IB
     supported: false,
   });
 });
+
+test.each(['depot-tan', 'depot-no-order'] as const)(
+  '%s: lists the depot as unsupported because its read would not be sent',
+  async (scenario) => {
+    const bank = fakeIngBank(scenario);
+    const result = await createIngConnection(emptyProfile, bank.exchange, fakeNow).listAccounts();
+    expect(result.kind).toBe('listed');
+    if (result.kind !== 'listed') return;
+    expect(result.accounts[2]).toMatchObject({
+      entryKind: 'depot',
+      depotNumber: fakeDepot.depotNumber,
+      bankKind: 'depot',
+      supported: false,
+    });
+    expect(bank.seen).not.toContain('HKWPD');
+  },
+);

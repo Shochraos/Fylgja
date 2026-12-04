@@ -2,7 +2,7 @@ import type { FinTSConfig, Segment } from 'lib-fints';
 import { bankKindOf, type ListedEntry } from '../listed-entry';
 import { isRecord } from './checks';
 import { type AccountLabels, type ConfiguredNames, type ListedIbans, labelAccounts, userEntries } from './ing-account-labels';
-import { selectDepot } from './ing-depot-match';
+import { sendableDepot } from './ing-depot-read';
 import type { SdkCall } from './library-calls';
 
 function listedIban(iban: unknown): string | null {
@@ -17,22 +17,21 @@ function listedDepotNumber(accountNumber: unknown): string | null {
   return typeof accountNumber === 'string' && /^\d{1,10}$/.test(accountNumber) ? accountNumber.padStart(10, '0') : null;
 }
 
-function isSelectableDepot(entry: unknown, entries: readonly unknown[], depotNumber: string, config: FinTSConfig, sdk: SdkCall): boolean {
+function isSendableDepot(entry: unknown, depotNumber: string, config: FinTSConfig, sdk: SdkCall): boolean {
   try {
-    const selection = selectDepot(entries, depotNumber, config, sdk);
-    return selection.kind === 'selected' && selection.entry === entry;
+    return sendableDepot(config, depotNumber, sdk).entry === entry;
   } catch {
     return false;
   }
 }
 
-function identify(entry: unknown, labels: AccountLabels, entries: readonly unknown[], config: FinTSConfig, sdk: SdkCall): ListedEntry {
+function identify(entry: unknown, labels: AccountLabels, config: FinTSConfig, sdk: SdkCall): ListedEntry<AccountLabels> {
   const fields: Record<string, unknown> = isRecord(entry) ? entry : {};
   const code = typeof fields.accountTypeCode === 'number' ? fields.accountTypeCode : undefined;
   const shared = { labels, currency: listedCurrency(fields.currency), bankKind: bankKindOf(code) };
   if (labels.depot) {
     const depotNumber = listedDepotNumber(fields.accountNumber);
-    const supported = depotNumber !== null && isSelectableDepot(entry, entries, depotNumber, config, sdk);
+    const supported = depotNumber !== null && isSendableDepot(entry, depotNumber, config, sdk);
     return Object.freeze({ ...shared, entryKind: 'depot', iban: null, depotNumber, supported });
   }
   const iban = listedIban(fields.iban);
@@ -45,8 +44,8 @@ export function listEntries(
   listed: ListedIbans,
   discoveries: readonly Segment[],
   sdk: SdkCall,
-): readonly ListedEntry[] {
+): readonly ListedEntry<AccountLabels>[] {
   const entries = userEntries(config);
   const labels = labelAccounts(config, configured, listed, discoveries, sdk);
-  return Object.freeze(labels.map((entryLabels, index) => identify(entries[index], entryLabels, entries, config, sdk)));
+  return Object.freeze(labels.map((entryLabels, index) => identify(entries[index], entryLabels, config, sdk)));
 }

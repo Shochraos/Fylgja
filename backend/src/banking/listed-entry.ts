@@ -1,9 +1,7 @@
-import type { AccountLabels } from './fints/ing-account-labels';
-
 export type BankKind = 'checking' | 'savings' | 'depot' | 'creditCard';
 
-export interface ListedEntry {
-  readonly labels: AccountLabels;
+export interface ListedEntry<Labels> {
+  readonly labels: Labels;
   readonly entryKind: 'account' | 'depot';
   readonly iban: string | null;
   readonly depotNumber: string | null;
