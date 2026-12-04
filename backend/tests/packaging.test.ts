@@ -324,7 +324,20 @@ describe('README.md', () => {
     expect(readme).not.toContain('the trace ends with one line in this form');
     expect(readme).not.toContain('Compare the saved holdings with online banking.');
     expect(readme).toContain(
-      "Its trace has an `mt535` line for that depot only when the layout check of ING's statement stopped. If the trace has no `mt535` line, the layout was fine and the numbers or dates did not add up",
+      "Its trace has an `mt535` line for that depot only when the layout check of ING's statement stopped. If the trace has no `mt535` line, the layout was fine and the numbers, dates or currencies did not fit, for example a total that differs from the sum of the holdings, a value in a currency other than euro, or a statement date in the future.",
+    );
+    expect(readme).toContain(
+      'such as a total that does not add up, a value in a currency other than euro or a statement date in the future, gets no `mt535` line.',
+    );
+    expect(readme).toContain(
+      'If one depot fails for a reason that concerns only that depot, such as a depot that ING does not list for your login or a statement that fails the checks, nothing is saved for that depot and the command continues with the next one.',
+    );
+    expect(readme).not.toContain('If the answer for one depot is not accepted');
+    expect(readme).toContain(
+      'If the login is already halted, busy or waiting for `recover`, `depot` prints one line without depot names and reads nothing.',
+    );
+    expect(readme).toContain(
+      '- `FINANCE_TRACKER_DEPOTS` lists the ING securities depots for the [`depot` command](#live-check-on-your-own-machine) as `name=depot number` entries. Delete the line if you have no depot; the other commands do not need it.',
     );
     expect(readme).toContain(
       "The line follows that depot's exchanges with ING, so with several depots it can stand in the middle of the trace",
