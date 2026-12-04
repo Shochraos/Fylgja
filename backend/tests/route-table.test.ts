@@ -1,81 +1,78 @@
 import { describe, expect, test } from 'bun:test';
-import { createApi } from '../src/http/api';
-import { createAppContext } from '../src/http/app-context';
-import { routeSpecs } from '../src/http/route-table';
-import { startServer } from '../src/http/server';
-import { closeDatabase, openDatabase } from '../src/storage/database';
-import { publicRoutes, routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
-import { newKey } from './fixtures/postgres-store';
-import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { newSessionToken } from '../src/auth/session-token';
+import { publicRoutes, servedRoutes } from './fixtures/api-routes';
+import { type ApiServer, apiServerStart, withServer } from './fixtures/api-server';
+import { databaseAvailable } from './fixtures/test-database';
 
 const sampleId = '00000000-0000-4000-8000-000000000001';
+
+function call(server: ApiServer, route: string, cookie?: string): Promise<Response> {
+  const [method = '', template = ''] = route.split(' ');
+  const path = template.replaceAll(/:[A-Za-z]+/g, sampleId);
+  const headers: Record<string, string> = method === 'GET' ? {} : { origin: server.origin, 'content-type': 'application/json' };
+  if (cookie !== undefined) headers.cookie = cookie;
+  return fetch(`${server.base}${path}`, { method, redirect: 'manual', headers, ...(method === 'GET' ? {} : { body: '{}' }) });
+}
+
+async function freshSession(server: ApiServer, userId: string): Promise<string> {
+  const { token, hash } = newSessionToken();
+  await server.app.sessions.create(userId, hash, apiServerStart);
+  return `ft_session=${token}`;
+}
 
 test('every R19 public route is served', async () => {
   const served = await servedRoutes();
   expect(publicRoutes.filter((route) => !served.includes(route))).toEqual([]);
 });
 
-test('every production route is native and none is left for the RouteSpec adapter', async () => {
-  const native = await withOfflineContext((context) => routeKeys(createApi(context)));
-  expect(native.length).toBeGreaterThan(0);
-  expect(routeSpecs()).toEqual([]);
-});
-
 describe.skipIf(!databaseAvailable)('route table', () => {
   test('without a cookie, exactly the routes outside the R19 list answer 401 signInRequired', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
-      const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
-      const server = startServer(
-        createAppContext(db, settings, () => new Date()),
-        { port: 0, hostname: '127.0.0.1' },
-      );
-      const base = `http://127.0.0.1:${server.port}`;
-      try {
-        const served = await servedRoutes();
-        expect(served.length).toBeGreaterThan(publicRoutes.length);
-        for (const route of served) {
-          const [method = '', template = ''] = route.split(' ');
-          const path = template.replaceAll(/:[A-Za-z]+/g, sampleId);
-          const init = method === 'GET' ? {} : { body: '{}', headers: { origin: base, 'content-type': 'application/json' } };
-          const response = await fetch(`${base}${path}`, { method, redirect: 'manual', ...init });
-          const text = await response.text();
-          if (publicRoutes.includes(route)) {
-            expect(`${route} ${text}`).not.toBe(`${route} {"error":"signInRequired"}`);
-          } else {
-            expect(`${route} ${response.status}`).toBe(`${route} 401`);
-            expect(JSON.parse(text)).toEqual({ error: 'signInRequired' });
-          }
+    await withServer(async (server) => {
+      const served = await servedRoutes();
+      expect(served.length).toBeGreaterThan(publicRoutes.length);
+      for (const route of served) {
+        const response = await call(server, route);
+        const text = await response.text();
+        if (publicRoutes.includes(route)) {
+          expect(`${route} ${text}`).not.toBe(`${route} {"error":"signInRequired"}`);
+        } else {
+          expect(`${route} ${response.status}`).toBe(`${route} 401`);
+          expect(JSON.parse(text)).toEqual({ error: 'signInRequired' });
         }
-      } finally {
-        await server.stop(true);
-        await closeDatabase(db);
       }
     });
   });
 
-  test('GET /api/health answers ok with no-store', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
-      const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
-      const server = startServer(
-        createAppContext(db, settings, () => new Date()),
-        { port: 0, hostname: '127.0.0.1' },
+  test('a signed-in member gets 403 adminRequired exactly on the routes under /api/admin', async () => {
+    await withServer(async (server) => {
+      const member = await server.app.users.create(
+        { username: 'bob', displayName: 'bob', passwordHash: null, isAdmin: false },
+        apiServerStart,
       );
-      const base = `http://127.0.0.1:${server.port}`;
-      try {
-        const response = await fetch(`${base}/api/health`);
-        expect(response.status).toBe(200);
-        expect(response.headers.get('cache-control')).toBe('no-store');
-        expect(await response.json()).toEqual({ ok: true });
-        const deleted = await fetch(`${base}/api/health`, { method: 'DELETE', headers: { origin: base } });
-        expect(deleted.status).toBe(405);
-        expect(deleted.headers.get('cache-control')).toBe('no-store');
-        expect(await deleted.json()).toEqual({ error: 'methodNotAllowed' });
-      } finally {
-        await server.stop(true);
-        await closeDatabase(db);
+      if (member === 'usernameTaken') throw new Error('taken');
+      const served = await servedRoutes();
+      const refused: string[] = [];
+      for (const route of served.filter((candidate) => !publicRoutes.includes(candidate))) {
+        const response = await call(server, route, await freshSession(server, member.id));
+        const text = await response.text();
+        if (text === '{"error":"adminRequired"}') refused.push(`${route} ${response.status}`);
       }
+      const admin = served.filter((route) => route.split(' ')[1]?.startsWith('/api/admin/'));
+      expect(admin.length).toBeGreaterThanOrEqual(8);
+      expect(refused).toEqual(admin.map((route) => `${route} 403`));
+    });
+  });
+
+  test('GET /api/health answers ok with no-store', async () => {
+    await withServer(async ({ base, get }) => {
+      const response = await get('/api/health');
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(await response.json()).toEqual({ ok: true });
+      const deleted = await fetch(`${base}/api/health`, { method: 'DELETE', headers: { origin: base } });
+      expect(deleted.status).toBe(405);
+      expect(deleted.headers.get('cache-control')).toBe('no-store');
+      expect(await deleted.json()).toEqual({ error: 'methodNotAllowed' });
     });
   });
 });

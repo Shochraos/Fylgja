@@ -10,7 +10,6 @@ import type { AppContext } from './app-context';
 import { clientAddress } from './client-address';
 import { notFoundOrMethodNotAllowed } from './method-not-allowed';
 import { responseHeaders } from './response-headers';
-import { createRouteSpecRoutes } from './route-spec-adapter';
 
 export interface ServerAppOptions {
   readonly testRoutes?: Hono<ApiEnv>;
@@ -30,7 +29,6 @@ export function createServerApp(context: AppContext, options: ServerAppOptions =
     .use(clientAddress(context.settings.trustedProxies));
   if (options.testRoutes !== undefined) app.route('/api/test', options.testRoutes);
   app.route('/', createApi(context));
-  app.route('/', createRouteSpecRoutes(context));
   app.notFound(notFoundOrMethodNotAllowed(app));
   app.onError((_error, c) => {
     process.stderr.write(`Request failed: ${loggedMethod(c)} ${routePath(c)} ${c.var.requestId}\n`);
