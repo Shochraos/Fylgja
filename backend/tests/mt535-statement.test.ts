@@ -277,6 +277,12 @@ describe('accepted layouts', () => {
     expect(statement.total).toEqual({ currency: 'EUR', value: '12694.02' });
   });
 
+  test('accepts a single message marked 1/LAST like 1/ONLY', () => {
+    const statement = parsed(crlf(swap(ingLines, ':28E:1/ONLY', ':28E:1/LAST')));
+    expect(statement).toEqual(parsed(crlf(ingLines)));
+    expect(statement.pages).toBe(1);
+  });
+
   test('accepts LF-only and CR-only line endings and a missing final line ending', () => {
     const expected = parsed(crlf(ingLines));
     expect(parsed(ingLines.join('\n'))).toEqual(expected);
@@ -417,6 +423,7 @@ const faults: readonly Fault[] = [
   ['whitespace-only line', after(ingLines, 'ISHSVII-CORE S+P500 DLACC', '   '), 'text'],
   ['colon line that is not a tag', after(ingLines, ':23G:NEWM', ':2X:NEWM'), 'text'],
   ['continuation after 16R', after(ingLines, ':16R:FIN', 'ORPHAN'), 'text'],
+  ['indented tag after 94B', after(ingLines, ':94B::PRIC//LMAR/XGAT', ' :19A::HOLD//EUR5,'), 'text'],
   ['continuation at the start', ['ORPHAN', ...ingLines], 'text'],
   ['continuation after an empty line', ['', 'ORPHAN', ...ingLines], 'text'],
   ['empty line inside a sequence', after(ingLines, ':16S:SUBBAL', ''), 'text'],

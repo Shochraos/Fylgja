@@ -44,3 +44,14 @@ test('stops at the first broken line after emitting the open tag', () => {
   ]);
   expect(mt535Lines('').items).toEqual([]);
 });
+
+test('breaks an indented tag line instead of joining it to the open field', () => {
+  expect(mt535Lines(':94B::PRIC//LMAR/XETR\n :19A::HOLD//EUR5,\n\t:16S:FIN').items).toEqual([
+    { kind: 'field', line: 1, tag: '94B', value: ':PRIC//LMAR/XETR' },
+    { kind: 'broken', line: 2 },
+  ]);
+  expect(mt535Lines(':94B::PRIC//LMAR/XETR\n\t:16S:FIN').items).toEqual([
+    { kind: 'field', line: 1, tag: '94B', value: ':PRIC//LMAR/XETR' },
+    { kind: 'broken', line: 2 },
+  ]);
+});

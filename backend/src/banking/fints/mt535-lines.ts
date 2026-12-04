@@ -62,7 +62,7 @@ function tokenize(lines: readonly string[]): Mt535Item[] {
     } else if (text === '' || text === '-') {
       close();
       items.push({ kind: 'gap', line });
-    } else if (open && text.trim() !== '' && !text.startsWith(':')) {
+    } else if (open && text.trim() !== '' && !text.trimStart().startsWith(':')) {
       open.parts.push(text);
     } else {
       close();
