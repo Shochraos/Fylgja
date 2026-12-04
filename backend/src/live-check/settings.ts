@@ -64,7 +64,7 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   depotsInvalid:
     'FINANCE_TRACKER_DEPOTS must list 1 to 10 entries as name=depot number, separated by commas, with names that no other account or depot uses and different depot numbers of 1 to 10 digits.',
   depotsMissing:
-    'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The depot number is shown in online banking.',
+    'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The ING app shows the depot number with your depot.',
   productIdMissing: 'Set FINANCE_TRACKER_PRODUCT_ID to your registered FinTS product ID first.',
   productIdInvalid: 'FINANCE_TRACKER_PRODUCT_ID must be 1 to 25 letters, digits, - or _.',
   databaseUrlMissing: 'Set DATABASE_URL to the PostgreSQL connection URL first.',

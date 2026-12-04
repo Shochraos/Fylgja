@@ -433,7 +433,7 @@ describe('setupMessages', () => {
       'FINANCE_TRACKER_DEPOTS must list 1 to 10 entries as name=depot number, separated by commas, with names that no other account or depot uses and different depot numbers of 1 to 10 digits.',
     );
     expect(setupMessages.depotsMissing).toBe(
-      'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The depot number is shown in online banking.',
+      'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The ING app shows the depot number with your depot.',
     );
   });
 
