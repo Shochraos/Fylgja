@@ -118,6 +118,30 @@ describe.skipIf(!databaseAvailable)('PostgresUserAdminStore', () => {
     });
   });
 
+  test('two admins demoting each other on two connections leave exactly one admin', async () => {
+    await withTestDatabase(async (url) => {
+      const first = openDatabase(url);
+      const second = openDatabase(url);
+      try {
+        const users = new PostgresUserStore(first);
+        const alice = await created(users, 'alice', true);
+        const bob = await created(users, 'bob', true);
+        const viaFirst = new PostgresUserAdminStore(first);
+        const viaSecond = new PostgresUserAdminStore(second);
+        for (let round = 0; round < 5; round += 1) {
+          const results = await Promise.all([viaFirst.setAdmin(bob.id, false, now), viaSecond.setAdmin(alice.id, false, now)]);
+          expect([...results].sort()).toEqual(['done', 'lastAdmin']);
+          expect(await users.countActiveAdmins()).toBe(1);
+          await viaFirst.setAdmin(alice.id, true, now);
+          await viaFirst.setAdmin(bob.id, true, now);
+        }
+      } finally {
+        await closeDatabase(first);
+        await closeDatabase(second);
+      }
+    });
+  });
+
   test('disables a user, ends their sessions only, and enables them again', async () => {
     await withStores(async ({ admin, users, sql }) => {
       const alice = await created(users, 'alice', true);

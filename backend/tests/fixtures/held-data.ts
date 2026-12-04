@@ -45,7 +45,7 @@ export async function rowCounts(sql: SQL): Promise<RowCounts> {
   return counts as RowCounts;
 }
 
-export function seedUser(sql: SQL, username: string): Promise<string> {
+export function seedBareUser(sql: SQL, username: string): Promise<string> {
   return one(sql`
     insert into users (username, display_name, password_hash, created_at, updated_at)
     values (${username}, ${username}, null, now(), now()) returning id`);

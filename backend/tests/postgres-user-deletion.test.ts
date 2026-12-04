@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
-import { eachTable, rowCounts, seedHeldData, seedUser, withHeldLock } from './fixtures/held-data';
+import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -30,8 +30,8 @@ async function userIds(sql: SQL): Promise<string[]> {
 describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
   test('deletes the user, their login and everything on it and keeps the other user data', async () => {
     await withDeletion(async (db, sql) => {
-      const alice = await seedUser(sql, 'alice');
-      const bob = await seedUser(sql, 'bob');
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
       await seedHeldData(sql, alice, 'alice-login');
       const kept = await seedHeldData(sql, bob, 'bob-login');
       await sql`insert into account_access (account_id, user_id, role) values (${kept.accountId}, ${alice}, 'viewer')`;
@@ -50,7 +50,7 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
 
   test('deletes a user who holds no login', async () => {
     await withDeletion(async (db, sql) => {
-      const alice = await seedUser(sql, 'alice');
+      const alice = await seedBareUser(sql, 'alice');
       expect(await remove(db, alice)).toBe('done');
       expect(await userIds(sql)).toEqual([]);
     });
@@ -58,7 +58,7 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
 
   test('refuses with syncRunning and deletes nothing while the login lock is held', async () => {
     await withDeletion(async (db, sql) => {
-      const alice = await seedUser(sql, 'alice');
+      const alice = await seedBareUser(sql, 'alice');
       const held = await seedHeldData(sql, alice, 'alice-login');
       await withHeldLock(sql, `finance-tracker-login:${held.loginKey}`, async () => {
         expect(await remove(db, alice)).toBe('syncRunning');
@@ -70,7 +70,7 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
 
   test('refuses with syncRunning and deletes nothing while an account lock is held', async () => {
     await withDeletion(async (db, sql) => {
-      const alice = await seedUser(sql, 'alice');
+      const alice = await seedBareUser(sql, 'alice');
       const held = await seedHeldData(sql, alice, 'alice-login');
       await withHeldLock(sql, `finance-tracker:${held.accountKey}`, async () => {
         expect(await remove(db, alice)).toBe('syncRunning');
@@ -82,7 +82,7 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
 
   test('deletes despite an interrupted journal when no lock is held', async () => {
     await withDeletion(async (db, sql) => {
-      const alice = await seedUser(sql, 'alice');
+      const alice = await seedBareUser(sql, 'alice');
       const held = await seedHeldData(sql, alice, 'alice-login');
       await sql`update bank_logins set run_started_at = now() where id = ${held.loginId}`;
       await sql`

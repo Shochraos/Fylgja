@@ -1,5 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm';
-import { requireValid } from '../banking/fints/checks';
+import { eq, inArray, type SQL } from 'drizzle-orm';
 import type { Transaction } from './postgres-login-rows';
 import {
   accountAccess,
@@ -16,28 +15,10 @@ import {
   syncState,
   users,
 } from './schema';
+import { accountLockQuery, loginLockQuery, tryAdvisoryXactLock } from './sync-locks';
 
-async function tryLock(tx: Transaction, query: ReturnType<typeof sql>): Promise<boolean> {
-  const rows = (await tx.execute(query)) as unknown as readonly { locked: unknown }[];
-  requireValid(rows.length === 1, 'stateUnreadable');
-  return rows[0]?.locked === true;
-}
-
-async function lockLogins(tx: Transaction, loginIds: readonly string[]): Promise<boolean> {
-  for (const loginId of loginIds) {
-    const query = sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker-login:' || login_key, 0)) as locked
-      from bank_logins where id = ${loginId}`;
-    if (!(await tryLock(tx, query))) return false;
-  }
-  return true;
-}
-
-async function lockAccounts(tx: Transaction, accountIds: readonly string[]): Promise<boolean> {
-  for (const accountId of accountIds) {
-    const query = sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker:' || account_key, 0)) as locked
-      from accounts where id = ${accountId}`;
-    if (!(await tryLock(tx, query))) return false;
-  }
+async function lockAll(tx: Transaction, ids: readonly string[], query: (id: string) => SQL): Promise<boolean> {
+  for (const id of ids) if (!(await tryAdvisoryXactLock(tx, query(id)))) return false;
   return true;
 }
 
@@ -85,14 +66,15 @@ async function depotIdsOn(tx: Transaction, loginIds: readonly string[]): Promise
 }
 
 export async function deleteUserWithData(tx: Transaction, userId: string): Promise<'done' | 'syncRunning'> {
+  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
   const loginIds = await heldLoginIds(tx, userId);
-  if (!(await lockLogins(tx, loginIds))) return 'syncRunning';
+  if (!(await lockAll(tx, loginIds, loginLockQuery))) return 'syncRunning';
   await lockLoginRows(tx, loginIds);
   const accountIds = await accountIdsOn(tx, loginIds);
-  if (!(await lockAccounts(tx, accountIds))) return 'syncRunning';
+  if (!(await lockAll(tx, accountIds, accountLockQuery))) return 'syncRunning';
   await deleteDepots(tx, await depotIdsOn(tx, loginIds));
   await deleteAccounts(tx, accountIds);
-  await tx.delete(bankLogins).where(eq(bankLogins.userId, userId));
+  if (loginIds.length > 0) await tx.delete(bankLogins).where(inArray(bankLogins.id, loginIds));
   await tx.delete(users).where(eq(users.id, userId));
   return 'done';
 }

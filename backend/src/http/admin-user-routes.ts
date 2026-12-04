@@ -6,7 +6,7 @@ import type { RouteContext, RouteSpec } from './route-spec';
 
 type Handler = (ctx: RouteContext, actor: UserRecord, deps: AdminDeps, targetId: string) => Promise<Response>;
 
-function asAdmin(handler: Handler): (ctx: RouteContext) => Promise<Response> {
+function withActor(handler: Handler): (ctx: RouteContext) => Promise<Response> {
   return (ctx) => {
     if (ctx.user === undefined) return Promise.resolve(failure('signInRequired'));
     const deps = { store: ctx.app.userAdmin, now: ctx.app.clock() };
@@ -41,9 +41,9 @@ const remove: Handler = async (_ctx, actor, deps, targetId) => outcome(await del
 
 export const adminUserRoutes: readonly RouteSpec[] = [
   { method: 'GET', path: '/api/admin/users', access: 'admin', handler: list },
-  { method: 'POST', path: '/api/admin/users/:id/admin', access: 'admin', handler: asAdmin(promote) },
-  { method: 'POST', path: '/api/admin/users/:id/disable', access: 'admin', handler: asAdmin(disable) },
-  { method: 'POST', path: '/api/admin/users/:id/enable', access: 'admin', handler: asAdmin(enable) },
-  { method: 'POST', path: '/api/admin/users/:id/password-reset', access: 'admin', handler: asAdmin(reset) },
-  { method: 'DELETE', path: '/api/admin/users/:id', access: 'admin', handler: asAdmin(remove) },
+  { method: 'POST', path: '/api/admin/users/:id/admin', access: 'admin', handler: withActor(promote) },
+  { method: 'POST', path: '/api/admin/users/:id/disable', access: 'admin', handler: withActor(disable) },
+  { method: 'POST', path: '/api/admin/users/:id/enable', access: 'admin', handler: withActor(enable) },
+  { method: 'POST', path: '/api/admin/users/:id/password-reset', access: 'admin', handler: withActor(reset) },
+  { method: 'DELETE', path: '/api/admin/users/:id', access: 'admin', handler: withActor(remove) },
 ];
