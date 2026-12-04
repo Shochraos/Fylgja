@@ -1,3 +1,4 @@
+import { normalizeUsername } from '../auth/username-policy';
 import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { isValidIngSettings } from '../banking/fints/ing-reader';
@@ -54,7 +55,6 @@ const maxAccountKeyLength = 256;
 const maxAccounts = 10;
 const maxDepots = 10;
 const ownerPrefix = '--owner=';
-const usernamePattern = /^[a-z0-9._-]{3,64}$/;
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   usage:
@@ -141,8 +141,8 @@ export function parseCommand(args: readonly string[]): LiveCommand | undefined {
   const [option] = owners;
   if (command === undefined || owners.length > 1) return undefined;
   if (option === undefined) return command;
-  const owner = option.slice(ownerPrefix.length).toLowerCase();
-  return usernamePattern.test(owner) ? { ...command, owner } : undefined;
+  const owner = normalizeUsername(option.slice(ownerPrefix.length));
+  return owner === undefined ? undefined : { ...command, owner };
 }
 
 export function checkWindow(from: string, to: string, now: Date): boolean {
