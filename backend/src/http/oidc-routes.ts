@@ -2,14 +2,15 @@ import type { OidcFlowPurpose, OidcFlowRecord, UserRecord } from '../auth/auth-s
 import type { OidcClaims, OidcClientConfig, OidcProvider } from '../auth/oidc-client';
 import { oidcRedirectUri, openClientSecret } from '../auth/oidc-settings';
 import { beginOidcFlow, linkMayProceed, signInWithOidc } from '../auth/oidc-sign-in';
-import { hashSessionToken, newSessionToken } from '../auth/session-token';
+import { hashSessionToken } from '../auth/session-token';
 import type { ApiReason } from './api-reasons';
 import type { AppContext } from './app-context';
-import { readCookie, sessionCookie } from './cookies';
+import { readCookie } from './cookies';
 import { failure, jsonResponse, noContent } from './json-response';
 import { resolveSession } from './request-auth';
 import { readJsonBody } from './request-body';
 import type { RouteContext, RouteSpec } from './route-spec';
+import { issueSessionCookie } from './session-start';
 
 export const oidcCookieName = 'ft_oidc';
 const oidcCookieAttributes = 'Path=/api/auth/oidc; HttpOnly; Secure; SameSite=Lax';
@@ -83,14 +84,13 @@ async function consumeFlow(app: AppContext, request: Request, state: string | nu
 }
 
 async function signedInRedirect(app: AppContext, user: UserRecord): Promise<Response> {
-  const { token, hash } = newSessionToken();
-  await app.sessions.create(user.id, hash, app.clock());
-  return redirect('/', [sessionCookie(token), clearedOidcCookie()]);
+  return redirect('/', [await issueSessionCookie(app, user), clearedOidcCookie()]);
 }
 
 async function finishFlow(app: AppContext, flow: OidcFlowRecord, claims: OidcClaims): Promise<Response> {
   const now = app.clock();
-  if (flow.purpose === 'link' && flow.userId !== null) {
+  if (flow.purpose === 'link') {
+    if (flow.userId === null) return failedNavigation('oidcFlowInvalid');
     const linked = await app.identities.link(flow.userId, claims.issuer, claims.subject, now);
     return linked === 'linked' ? redirect('/', [clearedOidcCookie()]) : failedNavigation(linked);
   }

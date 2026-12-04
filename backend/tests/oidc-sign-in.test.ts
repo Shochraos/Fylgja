@@ -121,6 +121,20 @@ describe.skipIf(!databaseAvailable)('signInWithOidc', () => {
     });
   });
 
+  test('two concurrent first sign-ins of one identity end as the same single user', async () => {
+    await withStores(async ({ identities, settings, sql }) => {
+      await settings.setRegistrationOpen(true, now);
+      const results = await Promise.all([
+        signInWithOidc({ identities, settings, now }, claims('s1', 'alice')),
+        signInWithOidc({ identities, settings, now }, claims('s1', 'alice')),
+      ]);
+      const [first, second] = results.map(asUser);
+      expect(second?.id).toBe(first?.id ?? '');
+      const [row]: { n: number }[] = await sql`select count(*)::int as n from users`;
+      expect(row?.n).toBe(1);
+    });
+  });
+
   test('suffixes a taken username', async () => {
     await withStores(async ({ identities, settings, users }) => {
       await settings.setRegistrationOpen(true, now);

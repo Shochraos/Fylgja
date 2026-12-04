@@ -5,8 +5,12 @@ import { sessionCookie } from './cookies';
 import { jsonResponse } from './json-response';
 import { userJson } from './user-json';
 
-export async function startSession(app: AppContext, user: UserRecord, status: number): Promise<Response> {
+export async function issueSessionCookie(app: AppContext, user: UserRecord): Promise<string> {
   const { token, hash } = newSessionToken();
   await app.sessions.create(user.id, hash, app.clock());
-  return jsonResponse({ user: userJson(user) }, status, { 'set-cookie': sessionCookie(token) });
+  return sessionCookie(token);
+}
+
+export async function startSession(app: AppContext, user: UserRecord, status: number): Promise<Response> {
+  return jsonResponse({ user: userJson(user) }, status, { 'set-cookie': await issueSessionCookie(app, user) });
 }

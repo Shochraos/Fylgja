@@ -1,6 +1,7 @@
 import { and, count, eq, isNull } from 'drizzle-orm';
 import type { NewUser, UserRecord, UserStore } from '../auth/auth-store';
 import type { Database } from './database';
+import type { Transaction } from './postgres-login-rows';
 import { users } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -21,6 +22,19 @@ export function toRecord({ disabledAt, ...row }: UserRow): UserRecord {
   return { ...row, disabled: disabledAt !== null };
 }
 
+export async function insertUser(
+  executor: Database | Transaction,
+  { username, displayName, passwordHash, isAdmin }: NewUser,
+  now: Date,
+): Promise<UserRecord | 'usernameTaken'> {
+  const [row] = await executor
+    .insert(users)
+    .values({ username: username.toLowerCase(), displayName, passwordHash, isAdmin, createdAt: now, updatedAt: now })
+    .onConflictDoNothing({ target: users.username })
+    .returning(userColumns);
+  return row === undefined ? 'usernameTaken' : toRecord(row);
+}
+
 export class PostgresUserStore implements UserStore {
   readonly #db: Database;
 
@@ -39,13 +53,8 @@ export class PostgresUserStore implements UserStore {
     return row === undefined ? undefined : toRecord(row);
   }
 
-  async create({ username, displayName, passwordHash, isAdmin }: NewUser, now: Date): Promise<UserRecord | 'usernameTaken'> {
-    const [row] = await this.#db
-      .insert(users)
-      .values({ username: username.toLowerCase(), displayName, passwordHash, isAdmin, createdAt: now, updatedAt: now })
-      .onConflictDoNothing({ target: users.username })
-      .returning(userColumns);
-    return row === undefined ? 'usernameTaken' : toRecord(row);
+  create(input: NewUser, now: Date): Promise<UserRecord | 'usernameTaken'> {
+    return insertUser(this.#db, input, now);
   }
 
   async setPassword(id: string, hash: string, mustChange: boolean, now: Date): Promise<void> {

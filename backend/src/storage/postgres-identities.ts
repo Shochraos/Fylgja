@@ -2,7 +2,7 @@ import { and, eq, TransactionRollbackError } from 'drizzle-orm';
 import type { IdentityStore, NewUser, OidcSubject, UserRecord } from '../auth/auth-store';
 import type { Database } from './database';
 import type { Transaction } from './postgres-login-rows';
-import { toRecord, userColumns } from './postgres-users';
+import { insertUser, toRecord, userColumns } from './postgres-users';
 import { userIdentities, users } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -34,14 +34,10 @@ export class PostgresIdentityStore implements IdentityStore {
   async createUser(input: NewUser, identity: OidcSubject, now: Date): Promise<UserRecord | 'usernameTaken' | 'identityInUse'> {
     try {
       return await this.#db.transaction(async (tx) => {
-        const [row] = await tx
-          .insert(users)
-          .values({ ...input, username: input.username.toLowerCase(), createdAt: now, updatedAt: now })
-          .onConflictDoNothing({ target: users.username })
-          .returning(userColumns);
-        if (row === undefined) return 'usernameTaken';
-        if (!(await insertIdentity(tx, row.id, identity, now))) tx.rollback();
-        return toRecord(row);
+        const user = await insertUser(tx, input, now);
+        if (user === 'usernameTaken') return user;
+        if (!(await insertIdentity(tx, user.id, identity, now))) tx.rollback();
+        return user;
       });
     } catch (error) {
       if (error instanceof TransactionRollbackError) return 'identityInUse';

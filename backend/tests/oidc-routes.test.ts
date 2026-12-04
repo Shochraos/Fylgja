@@ -3,6 +3,7 @@ import type { UserRecord } from '../src/auth/auth-store';
 import { OidcClient } from '../src/auth/oidc-client';
 import { saveOidcSettings } from '../src/auth/oidc-settings';
 import { hashPassword } from '../src/auth/password-hashing';
+import { newSessionToken } from '../src/auth/session-token';
 import { oidcRoutes } from '../src/http/oidc-routes';
 import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { type FakeOidcOptions, type FakeOidcProvider, startFakeOidcProvider } from './fixtures/fake-oidc-provider';
@@ -233,6 +234,25 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       }
       expect(ctx.provider.tokenRequests()).toBe(0);
       expect((await navigate(ctx.server, callback, started.oidcCookie)).headers.get('location')).toBe('/');
+    });
+  });
+
+  test('a link flow without a user is refused', async () => {
+    await withOidc(async (ctx) => {
+      const { cookie } = await localUser(ctx.server, 'judy');
+      const state = newSessionToken();
+      const binding = newSessionToken();
+      await ctx.server.sql`
+        insert into oidc_flows (state_hash, browser_binding_hash, nonce, code_verifier, purpose, user_id, expires_at)
+        values (${state.hash}, ${binding.hash}, 'n', 'v', 'link', null, ${new Date('2026-12-04T10:05:00.000Z')})`;
+      const response = await navigate(
+        ctx.server,
+        `/api/auth/oidc/callback?code=x&state=${state.token}`,
+        `ft_oidc=${binding.token}; ${cookie}`,
+      );
+      expect(response.headers.get('location')).toBe('/?error=oidcFlowInvalid');
+      expect(await rowCount(ctx.server, 'user_identities')).toBe(0);
+      expect(ctx.provider.tokenRequests()).toBe(0);
     });
   });
 

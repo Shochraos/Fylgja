@@ -54,6 +54,17 @@ test('parseOidcUpdate accepts a complete configuration and null', () => {
   });
 });
 
+test('parseOidcUpdate accepts plain HTTP only for loopback issuers', () => {
+  const body = { clientId: 'app', label: 'Company' };
+  expect(parseOidcUpdate({ ...body, issuer: 'http://127.0.0.1:8081' })).toEqual({ ...body, issuer: new URL('http://127.0.0.1:8081/') });
+  expect(parseOidcUpdate({ ...body, issuer: 'http://localhost:8081/realm' })).toEqual({
+    ...body,
+    issuer: new URL('http://localhost:8081/realm'),
+  });
+  expect(parseOidcUpdate({ ...body, issuer: 'http://id.example.test' })).toBe('invalidRequest');
+  expect(parseOidcUpdate({ ...body, issuer: 'http://10.0.0.1' })).toBe('invalidRequest');
+});
+
 test('parseOidcUpdate refuses malformed configurations', () => {
   const valid = { issuer: 'https://id.example.test', clientId: 'app', clientSecret: 'secret', label: 'Company' };
   for (const value of [
@@ -104,8 +115,24 @@ test('keeps the stored secret when the update omits it, and requires one when no
     registrationOpen: false,
     oidc: { issuer: issuer.href, clientId: 'old', clientSecretCiphertext: sealed, label: 'Old' },
   };
-  expect(await saveOidcSettings(d, { issuer, clientId: 'new', label: 'New' })).toBe('saved');
-  expect(d.settings.current.oidc).toEqual({ issuer: issuer.href, clientId: 'new', clientSecretCiphertext: sealed, label: 'New' });
+  expect(await saveOidcSettings(d, { issuer, clientId: 'old', label: 'New' })).toBe('saved');
+  expect(d.settings.current.oidc).toEqual({ issuer: issuer.href, clientId: 'old', clientSecretCiphertext: sealed, label: 'New' });
+});
+
+test('requires the secret again when the issuer or client changes', async () => {
+  const d = await deps();
+  const sealed = await sealSession(d.sessionKey, 'oidc-client-secret', 'kept');
+  const stored = { issuer: issuer.href, clientId: 'old', clientSecretCiphertext: sealed, label: 'Old' };
+  d.settings.current = { registrationOpen: false, oidc: stored };
+  const otherIssuer = new URL('https://other.example.test/');
+  expect(await saveOidcSettings(d, { issuer: otherIssuer, clientId: 'old', label: 'Old' })).toBe('invalidRequest');
+  expect(await saveOidcSettings(d, { issuer, clientId: 'new', label: 'Old' })).toBe('invalidRequest');
+  expect(d.settings.writes).toBe(0);
+  expect(d.settings.current.oidc).toEqual(stored);
+  expect(await saveOidcSettings(d, { issuer: otherIssuer, clientId: 'new', clientSecret: 'fresh', label: 'New' })).toBe('saved');
+  const saved = d.settings.current.oidc;
+  if (saved === null) throw new Error('not saved');
+  expect(await openClientSecret(d.sessionKey, saved)).toBe('fresh');
 });
 
 test('refuses without a public URL and saves nothing', async () => {

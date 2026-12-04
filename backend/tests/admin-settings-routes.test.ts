@@ -143,6 +143,28 @@ describe.skipIf(!databaseAvailable)('admin OIDC settings', () => {
     });
   });
 
+  test('changing the issuer or client ID without a new secret is refused and changes nothing', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      expect((await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie)).status).toBe(204);
+      const before = await server.app.appSettings.read();
+      const other = await startFakeOidcProvider();
+      try {
+        const changes = [
+          { issuer: other.issuer.href, clientId: provider.clientId, label: 'Company' },
+          { issuer: provider.issuer.href, clientId: 'another-client', label: 'Company' },
+        ];
+        for (const oidc of changes) {
+          const response = await server.send('PUT', '/api/admin/settings', { oidc }, cookie);
+          expect(response.status).toBe(400);
+          expect(await response.json()).toEqual({ error: 'invalidRequest' });
+          expect(await server.app.appSettings.read()).toEqual(before);
+        }
+      } finally {
+        other.stop();
+      }
+    });
+  });
+
   test('an unreachable issuer answers oidcDiscoveryFailed and stores nothing', async () => {
     await withProvider(async (server, provider, cookie) => {
       const body = { registrationOpen: true, oidc: oidcBody(provider, { issuer: 'http://127.0.0.1:1/' }) };

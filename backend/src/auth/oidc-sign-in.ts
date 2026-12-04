@@ -45,12 +45,18 @@ function displayNameOf(name: unknown, username: string): string {
   return trimmed.length === 0 ? username : trimmed;
 }
 
+async function knownUser(identities: IdentityStore, claims: OidcClaims): Promise<UserRecord | 'accountDisabled' | undefined> {
+  const known = await identities.findUser(claims.issuer, claims.subject);
+  return known?.disabled === true ? 'accountDisabled' : known;
+}
+
 async function registerOidcUser(identities: IdentityStore, claims: OidcClaims, now: Date): Promise<OidcSignIn> {
   const base = usernameFromClaim(claims.preferredUsername);
   for (let attempt = 1; attempt <= maximumUsernameAttempts; attempt += 1) {
     const username = candidateUsername(base, attempt);
     const user = { username, displayName: displayNameOf(claims.name, username), passwordHash: null, isAdmin: false };
     const created = await identities.createUser(user, { issuer: claims.issuer, subject: claims.subject }, now);
+    if (created === 'identityInUse') return (await knownUser(identities, claims)) ?? created;
     if (created !== 'usernameTaken') return created;
   }
   return 'usernameTaken';
@@ -60,8 +66,8 @@ export async function signInWithOidc(
   deps: { readonly identities: IdentityStore; readonly settings: SettingsStore; readonly now: Date },
   claims: OidcClaims,
 ): Promise<OidcSignIn> {
-  const known = await deps.identities.findUser(claims.issuer, claims.subject);
-  if (known !== undefined) return known.disabled ? 'accountDisabled' : known;
+  const known = await knownUser(deps.identities, claims);
+  if (known !== undefined) return known;
   if (!(await deps.settings.read()).registrationOpen) return 'registrationClosed';
   return registerOidcUser(deps.identities, claims, deps.now);
 }

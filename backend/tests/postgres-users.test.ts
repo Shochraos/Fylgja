@@ -3,7 +3,7 @@ import type { SQL } from 'bun';
 import type { UserRecord } from '../src/auth/auth-store';
 import { normalizeUsername } from '../src/auth/username-policy';
 import { closeDatabase, openDatabase } from '../src/storage/database';
-import { PostgresUserStore } from '../src/storage/postgres-users';
+import { insertUser, PostgresUserStore } from '../src/storage/postgres-users';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -115,6 +115,25 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
       expect(await store.countActiveAdmins()).toBe(2);
       await sql`update users set disabled_at = now() where username = 'admin2'`;
       expect(await store.countActiveAdmins()).toBe(1);
+    });
+  });
+
+  test('insertUser writes through a transaction and rolls back with it', async () => {
+    await withTestDatabase(async (url) => {
+      const db = openDatabase(url);
+      try {
+        const input = { username: 'Frank', displayName: 'Frank', passwordHash: null, isAdmin: false };
+        const rolledBack = db.transaction(async (tx) => {
+          expect(await insertUser(tx, input, now)).toMatchObject({ username: 'frank' });
+          expect(await insertUser(tx, input, now)).toBe('usernameTaken');
+          tx.rollback();
+        });
+        await expect(rolledBack).rejects.toThrow();
+        expect(await new PostgresUserStore(db).findByUsername('frank')).toBeUndefined();
+        expect(await insertUser(db, input, now)).toMatchObject({ username: 'frank', passwordHash: null });
+      } finally {
+        await closeDatabase(db);
+      }
     });
   });
 });

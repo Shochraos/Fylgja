@@ -33,12 +33,18 @@ function boundedText(value: unknown, maximum: number): string | undefined {
   return length >= 1 && length <= maximum ? trimmed : undefined;
 }
 
+const loopbackHosts = ['localhost', '127.0.0.1'];
+
+function allowedScheme(url: URL): boolean {
+  return url.protocol === 'https:' || (url.protocol === 'http:' && loopbackHosts.includes(url.hostname));
+}
+
 function issuerUrl(value: unknown): URL | undefined {
   const text = boundedText(value, issuerMaximum);
   if (text === undefined || !URL.canParse(text)) return undefined;
   const url = new URL(text);
   const plain = url.username === '' && url.password === '' && url.search === '' && url.hash === '';
-  return plain && (url.protocol === 'https:' || url.protocol === 'http:') ? url : undefined;
+  return plain && allowedScheme(url) ? url : undefined;
 }
 
 export function parseOidcUpdate(value: unknown): OidcUpdate | null | 'invalidRequest' {
@@ -65,9 +71,14 @@ export async function openClientSecret(key: CryptoKey, oidc: OidcSettings): Prom
   return opened.kind === 'opened' ? opened.session : undefined;
 }
 
+function sameProvider(stored: OidcSettings | null, update: OidcUpdate): stored is OidcSettings {
+  return stored !== null && stored.issuer === update.issuer.href && stored.clientId === update.clientId;
+}
+
 async function secretCiphertext(deps: OidcSaveDeps, update: OidcUpdate): Promise<Uint8Array | undefined> {
   if (update.clientSecret !== undefined) return sealSession(deps.sessionKey, secretAssociatedData, update.clientSecret);
-  return (await deps.settings.read()).oidc?.clientSecretCiphertext;
+  const stored = (await deps.settings.read()).oidc;
+  return sameProvider(stored, update) ? stored.clientSecretCiphertext : undefined;
 }
 
 export async function saveOidcSettings(deps: OidcSaveDeps, update: OidcUpdate | null): Promise<OidcSave> {
