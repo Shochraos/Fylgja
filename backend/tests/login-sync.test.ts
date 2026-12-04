@@ -15,6 +15,7 @@ const extra = { ...giro, accountKey: 'login-sync-extra', iban: 'DE89370400440532
 const savings = { ...giro, accountKey: 'login-sync-savings', iban: 'DE02500105170000000001' };
 const stale = { ...giro, accountKey: 'login-sync-stale', iban: 'DE02500105170000000002' };
 const keys = [giro.accountKey, extra.accountKey, savings.accountKey];
+const reads = keys.map((accountKey) => ({ accountKey, ...range }));
 const session = 'fixture-session';
 
 const expectedScoped: readonly FailureReason[] = [
@@ -121,7 +122,7 @@ test('reads every account under one login, commits three checkpoints and saves t
   const store = threeAccounts();
   const recorder = recorded(store);
   const reader = scriptedReader({});
-  const result = await syncLogin(recorder.store, loginKey, keys, range, reader);
+  const result = await syncLogin(recorder.store, loginKey, reads, reader);
   expect(synced(result)).toEqual(keys.map((key) => [key, 'complete', null]));
   expect(recorder.calls).toEqual([...keys.map((key) => `withAccount ${key}`), 'saveSession']);
   expect(reader.calls).toEqual([
@@ -132,6 +133,20 @@ test('reads every account under one login, commits three checkpoints and saves t
   for (const key of keys) expect(store.state(key).committed?.through).toBe(range.to);
   expect(store.login).toMatchObject({ authHalted: false, session, held: false });
   expect([...store.bank.logins.keys()]).toEqual([loginKey]);
+});
+
+test('each account is read with its own window', async () => {
+  const store = threeAccounts();
+  const reader = scriptedReader({});
+  const ownWindows = [
+    { accountKey: giro.accountKey, from: '2026-01-01', to: '2026-01-31' },
+    { accountKey: extra.accountKey, from: '2026-01-10', to: '2026-01-31' },
+  ];
+  const result = await syncLogin(store, loginKey, ownWindows, reader);
+  expect(synced(result)).toEqual(ownWindows.map(({ accountKey }) => [accountKey, 'complete', null]));
+  expect(reader.calls.map(({ accountKey, window }) => ({ accountKey, window }))).toEqual(
+    ownWindows.map((read) => ({ accountKey: read.accountKey, window: read })),
+  );
 });
 
 test.each([
@@ -145,7 +160,7 @@ test.each([
 ] as const)('a session save that %s keeps every account result and saves no session', async (_case, failSave) => {
   const store = threeAccounts();
   const recorder = recorded(store, () => failSave(store));
-  const result = await syncLogin(recorder.store, loginKey, keys, range, scriptedReader({}, 'fresh-session'));
+  const result = await syncLogin(recorder.store, loginKey, reads, scriptedReader({}, 'fresh-session'));
   expect(synced(result)).toEqual(keys.map((key) => [key, 'complete', null]));
   expect(recorder.calls).toEqual([...keys.map((key) => `withAccount ${key}`), 'saveSession']);
   for (const key of keys) expect(store.state(key).committed?.through).toBe(range.to);
@@ -155,7 +170,7 @@ test.each([
 test('a session save lost by the store makes withLogin fail while the checkpoints stay committed', async () => {
   const store = threeAccounts();
   const recorder = recorded(store, () => store.failNextCommit('lost'));
-  const result = await syncLogin(recorder.store, loginKey, keys, range, scriptedReader({}, 'fresh-session'));
+  const result = await syncLogin(recorder.store, loginKey, reads, scriptedReader({}, 'fresh-session'));
   expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
   for (const key of keys) expect(store.state(key).committed?.through).toBe(range.to);
   expect(store.login).toMatchObject({ authHalted: false, session, held: false });
@@ -164,7 +179,7 @@ test('a session save lost by the store makes withLogin fail while the checkpoint
 test('an account-scoped failure on the second account still reads the third and keeps the second checkpoint', async () => {
   const store = threeAccounts();
   const reader = scriptedReader({ [extra.accountKey]: { kind: 'incomplete', reason: 'statementEndNotCovered' } });
-  const result = await syncLogin(store, loginKey, keys, range, reader);
+  const result = await syncLogin(store, loginKey, reads, reader);
   expect(synced(result)).toEqual([
     [giro.accountKey, 'complete', null],
     [extra.accountKey, 'incomplete', 'statementEndNotCovered'],
@@ -179,7 +194,7 @@ test('a login refusal on the second account stores the halt, skips the third and
   const store = threeAccounts();
   const recorder = recorded(store);
   const reader = scriptedReader({ [extra.accountKey]: { kind: 'failed', authRejected: true, reason: 'loginRejected' } }, 'fresh-session');
-  const result = await syncLogin(recorder.store, loginKey, keys, range, reader);
+  const result = await syncLogin(recorder.store, loginKey, reads, reader);
   expect(recorder.calls).toEqual([`withAccount ${giro.accountKey}`, `withAccount ${extra.accountKey}`]);
   expect(synced(result)).toEqual([
     [giro.accountKey, 'complete', null],
@@ -195,7 +210,7 @@ test('actionRequired on the first account stops the run and leaves the others un
   const store = threeAccounts();
   const recorder = recorded(store);
   const reader = scriptedReader({ [giro.accountKey]: { kind: 'actionRequired', reason: 'approvalRequired' } }, null);
-  const result = await syncLogin(recorder.store, loginKey, keys, range, reader);
+  const result = await syncLogin(recorder.store, loginKey, reads, reader);
   expect(recorder.calls).toEqual([`withAccount ${giro.accountKey}`]);
   expect(synced(result)).toEqual([
     [giro.accountKey, 'actionRequired', 'approvalRequired'],
@@ -213,7 +228,7 @@ test.each([
 ] as const)('a %s failure (%s) stops the run', async (_source, reason) => {
   const store = threeAccounts();
   const reader = scriptedReader({ [giro.accountKey]: { kind: 'failed', authRejected: false, reason } });
-  const result = await syncLogin(store, loginKey, keys, range, reader);
+  const result = await syncLogin(store, loginKey, reads, reader);
   expect(synced(result)).toEqual([
     [giro.accountKey, 'failed', reason],
     [extra.accountKey, 'notRead', null],
@@ -226,7 +241,7 @@ test.each([
 test('a lost login transaction before the second account stops the run and keeps the first checkpoint', async () => {
   const store = threeAccounts();
   const reader = scriptedReader({});
-  const result = await syncLogin(store, loginKey, keys, range, {
+  const result = await syncLogin(store, loginKey, reads, {
     readAccount: (accountKey, window, previousSession) => {
       if (accountKey === giro.accountKey) store.failNextLoginProbe();
       return reader.readAccount(accountKey, window, previousSession);
@@ -252,7 +267,7 @@ test('an unfinished run on a stored account outside the configuration requires r
   const store = new MemoryAccountStore([giro, extra, savings], all.bank);
   let sessionAsked = false;
   const reader = scriptedReader({});
-  const result = await syncLogin(store, loginKey, keys, range, {
+  const result = await syncLogin(store, loginKey, reads, {
     readAccount: (accountKey, window, previousSession) => reader.readAccount(accountKey, window, previousSession),
     session: () => {
       sessionAsked = true;
@@ -270,7 +285,7 @@ test('a halted login answers authHalted without reading', async () => {
   const store = threeAccounts();
   store.login.authHalted = true;
   const reader = scriptedReader({});
-  const result = await syncLogin(store, loginKey, keys, range, reader);
+  const result = await syncLogin(store, loginKey, reads, reader);
   expectSafeDiagnostic(result).toEqual({ kind: 'authHalted' });
   expect(reader.calls).toEqual([]);
   for (const key of keys) expect(store.account(key).runs).toEqual([]);
@@ -280,7 +295,7 @@ test('a halted login answers authHalted without reading', async () => {
 test('saves the fresh session when every account failed account-scoped', async () => {
   const store = threeAccounts();
   const answers = Object.fromEntries(keys.map((key) => [key, { kind: 'incomplete', reason: 'accountNotFound' } as const]));
-  const result = await syncLogin(store, loginKey, keys, range, scriptedReader(answers, 'fresh-session'));
+  const result = await syncLogin(store, loginKey, reads, scriptedReader(answers, 'fresh-session'));
   expect(synced(result)).toEqual(keys.map((key) => [key, 'incomplete', 'accountNotFound']));
   expect(store.login).toMatchObject({ authHalted: false, session: 'fresh-session' });
   for (const key of keys) expect(store.state(key).committed).toBeNull();
@@ -290,7 +305,7 @@ test('a busy login reads nothing', async () => {
   const store = threeAccounts();
   const other = store.reopen();
   const reader = scriptedReader({});
-  const result = await store.withLogin(loginKey, () => syncLogin(other, loginKey, keys, range, reader));
+  const result = await store.withLogin(loginKey, () => syncLogin(other, loginKey, reads, reader));
   expectSafeDiagnostic(result as { kind: string }).toEqual({ kind: 'busy' });
   expect(reader.calls).toEqual([]);
 });
@@ -298,7 +313,7 @@ test('a busy login reads nothing', async () => {
 test('a store refusal of the login passes through without a read', async () => {
   const store = threeAccounts();
   const reader = scriptedReader({});
-  const result = await syncLogin(store, '12030000', keys, range, reader);
+  const result = await syncLogin(store, '12030000', reads, reader);
   expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
   expect(reader.calls).toEqual([]);
 });
@@ -311,7 +326,7 @@ test('accountScopedReasons holds exactly the account-scoped reasons', () => {
 test.each([...expectedScoped])('%s on the second account still reads the third account', async (reason) => {
   const store = threeAccounts();
   const reader = scriptedReader({ [extra.accountKey]: { kind: 'incomplete', reason } });
-  const result = await syncLogin(store, loginKey, keys, range, reader);
+  const result = await syncLogin(store, loginKey, reads, reader);
   expect(synced(result)).toEqual([
     [giro.accountKey, 'complete', null],
     [extra.accountKey, 'incomplete', reason],
@@ -370,7 +385,12 @@ test('syncs the several-accounts fake through one ING connection with one synchr
     fakeNow,
   );
   const ingKeys = ingAccounts.map((account) => account.accountKey);
-  const result = await syncLogin(store, loginKey, ingKeys, { from: fakeWindow.from, to: fakeWindow.to }, connection);
+  const result = await syncLogin(
+    store,
+    loginKey,
+    ingKeys.map((accountKey) => ({ accountKey, from: fakeWindow.from, to: fakeWindow.to })),
+    connection,
+  );
   expect(synced(result)).toEqual(ingKeys.map((key) => [key, 'complete', null]));
   if (result.kind !== 'synced') return;
   expect(result.accounts.map(({ result: outcome }) => (outcome.kind === 'complete' ? outcome.balance.amountMinor : null))).toEqual([

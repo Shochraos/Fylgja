@@ -1,10 +1,16 @@
-import type { BankStore, DateRange, LoginTransaction } from './account-store';
+import type { BankStore, LoginTransaction } from './account-store';
 import type { FailureReason, ReadResult, ReadWindow } from './fints/types';
 import { type SyncResult, syncAccount } from './sync';
 
 export interface LoginReader {
   readAccount(accountKey: string, window: ReadWindow, previousSession?: string): Promise<ReadResult>;
   session(): string | undefined;
+}
+
+export interface AccountRead {
+  readonly accountKey: string;
+  readonly from: string;
+  readonly to: string;
 }
 
 export type AccountOutcome =
@@ -54,15 +60,10 @@ export function continuesAfter(result: SyncResult): boolean {
   }
 }
 
-async function syncAccounts(
-  store: BankStore,
-  accountKeys: readonly string[],
-  { from, to }: DateRange,
-  reader: LoginReader,
-): Promise<AccountOutcome[]> {
+async function syncAccounts(store: BankStore, reads: readonly AccountRead[], reader: LoginReader): Promise<AccountOutcome[]> {
   const outcomes: AccountOutcome[] = [];
   let reading = true;
-  for (const accountKey of accountKeys) {
+  for (const { accountKey, from, to } of reads) {
     if (!reading) {
       outcomes.push({ accountKey, result: { kind: 'notRead' } });
       continue;
@@ -77,13 +78,12 @@ async function syncAccounts(
 async function syncUnderLogin(
   store: BankStore,
   tx: LoginTransaction,
-  accountKeys: readonly string[],
-  range: DateRange,
+  reads: readonly AccountRead[],
   reader: LoginReader,
 ): Promise<LoginSyncResult> {
   if (tx.interrupted) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
   if (tx.state.authHalted) return { kind: 'authHalted' };
-  const accounts = await syncAccounts(store, accountKeys, range, reader);
+  const accounts = await syncAccounts(store, reads, reader);
   const session = reader.session();
   if (session !== undefined && !accounts.some(({ result }) => result.kind === 'authHalted')) {
     try {
@@ -96,9 +96,8 @@ async function syncUnderLogin(
 export function syncLogin(
   store: BankStore,
   loginKey: string,
-  accountKeys: readonly string[],
-  range: DateRange,
+  reads: readonly AccountRead[],
   reader: LoginReader,
 ): Promise<LoginSyncResult> {
-  return store.withLogin<LoginSyncResult>(loginKey, (tx) => syncUnderLogin(store, tx, accountKeys, range, reader));
+  return store.withLogin<LoginSyncResult>(loginKey, (tx) => syncUnderLogin(store, tx, reads, reader));
 }

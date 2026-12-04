@@ -19,6 +19,7 @@ import {
   isDelivery,
   isNextState,
   isWindow,
+  type LoginIdentity,
   type LoginProfile,
   loginProfile,
   resultReason,
@@ -62,9 +63,9 @@ export class PostgresAccountStore implements BankStore {
   readonly #scopes = new LoginScopes();
   #loginId: Promise<string> | undefined;
 
-  constructor(db: Database, sessionKey: CryptoKey, accounts: StoreAccount | readonly StoreAccount[], loginBankCode?: string) {
+  constructor(db: Database, sessionKey: CryptoKey, accounts: StoreAccount | readonly StoreAccount[], login?: LoginIdentity) {
     this.#db = db;
-    this.#profile = loginProfile(accounts, loginBankCode);
+    this.#profile = loginProfile(accounts, login);
     this.#rows = new LoginRows(sessionKey, this.#profile.loginKey);
   }
 
@@ -95,16 +96,16 @@ export class PostgresAccountStore implements BankStore {
   }
 
   async #upsertLogin(): Promise<string> {
-    const { loginKey } = this.#profile;
+    const { loginKey, bankCode } = this.#profile;
     await this.#db
       .insert(bankLogins)
-      .values({ loginKey, bankCode: loginKey, updatedAt: new Date() })
+      .values({ loginKey, bankCode, updatedAt: new Date() })
       .onConflictDoNothing({ target: bankLogins.loginKey });
     const [row] = await this.#db
       .select({ id: bankLogins.id, bankCode: bankLogins.bankCode })
       .from(bankLogins)
       .where(eq(bankLogins.loginKey, loginKey));
-    requireValid(row && row.bankCode === loginKey, 'accountKeyMismatch');
+    requireValid(row && row.bankCode === bankCode, 'accountKeyMismatch');
     return row.id;
   }
 

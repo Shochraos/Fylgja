@@ -53,7 +53,7 @@ async function withDepotRun(accounts: readonly StoreAccount[], run: (context: Ru
     try {
       await withClient(url, async (sql) => {
         const journal: boolean[] = [];
-        const logins = new PostgresAccountStore(db, key, accounts, loginKey);
+        const logins = new PostgresAccountStore(db, key, accounts, { loginKey, bankCode: loginKey });
         const depots = new PostgresDepotStore(db, loginKey, configured);
         const sync = () => syncDepots(logins, depots, loginKey, depotKeys, scriptedReader(sql, journal));
         await run({ db, sql, sync, journal });

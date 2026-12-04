@@ -249,7 +249,8 @@ async function severalRead(store: PostgresAccountStore, sql: SQL): Promise<[stri
   const profile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: severalAccounts };
   const connection = createIngConnection(profile, bank.exchange, fakeNow);
   const keys = severalAccounts.map(({ accountKey }) => accountKey);
-  const result = await syncLogin(store, ingBankCode, keys, { from: fakeWindow.from, to: fakeWindow.to }, connection);
+  const reads = keys.map((accountKey) => ({ accountKey, from: fakeWindow.from, to: fakeWindow.to }));
+  const result = await syncLogin(store, ingBankCode, reads, connection);
   const failure = severalOutcome(result);
   if (failure !== undefined) return [`${checkNames.several}: ${failure}`, false];
   const once = (segment: string) => bank.seen.filter((request) => request === segment).length === 1;
@@ -322,7 +323,12 @@ async function verify(serverUrl: string): Promise<boolean> {
   );
   checks.set('empty', completeCheck(checkNames.empty, empty, empty.kind === 'complete' && empty.bookings.length === 0));
   const several = await withScratchDatabase(serverUrl, (url) =>
-    withStore(url, key, severalRead, (db) => new PostgresAccountStore(db, key, severalAccounts.map(storeAccount), ingBankCode)),
+    withStore(
+      url,
+      key,
+      severalRead,
+      (db) => new PostgresAccountStore(db, key, severalAccounts.map(storeAccount), { loginKey: ingBankCode, bankCode: ingBankCode }),
+    ),
   );
   checks.set('several', several);
   checks.set('pending', await withScratchDatabase(serverUrl, (url) => withStore(url, key, pendingRead)));

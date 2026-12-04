@@ -63,26 +63,33 @@ export function isProfile({ accountKey, bankCode, iban, currency }: StoreAccount
   return isAccountKey(accountKey) && /^\d{8}$/.test(bankCode) && /^[A-Z]{2}\d{2}[A-Z0-9]{1,30}$/.test(iban) && isCurrency(currency);
 }
 
+export interface LoginIdentity {
+  readonly loginKey: string;
+  readonly bankCode: string;
+}
+
 export interface LoginProfile {
   readonly valid: boolean;
   readonly loginKey: string;
+  readonly bankCode: string;
   readonly accounts: readonly StoreAccount[];
 }
 
 const bankCodePattern = /^\d{8}$/;
 
-export function loginProfile(configured: StoreAccount | readonly StoreAccount[], loginBankCode?: string): LoginProfile {
+export function loginProfile(configured: StoreAccount | readonly StoreAccount[], login?: LoginIdentity): LoginProfile {
   const list: readonly StoreAccount[] = Array.isArray(configured) ? configured : [configured as StoreAccount];
   const accounts = Object.freeze(list.map((account) => Object.freeze({ ...account })));
-  const bankCodes = new Set(accounts.map((account) => account.bankCode));
-  const loginKey = loginBankCode ?? accounts[0]?.bankCode ?? '';
+  const defaultCode = accounts[0]?.bankCode ?? '';
+  const loginKey = login?.loginKey ?? defaultCode;
+  const bankCode = login?.bankCode ?? defaultCode;
   const valid =
-    bankCodePattern.test(loginKey) &&
+    isAccountKey(loginKey) &&
+    bankCodePattern.test(bankCode) &&
     accounts.every(isProfile) &&
     new Set(accounts.map((account) => account.accountKey)).size === accounts.length &&
-    bankCodes.size <= 1 &&
-    (bankCodes.size === 0 || bankCodes.has(loginKey));
-  return Object.freeze({ valid, loginKey, accounts });
+    accounts.every((account) => account.bankCode === bankCode);
+  return Object.freeze({ valid, loginKey, bankCode, accounts });
 }
 
 export function isLoginState(next: LoginState): boolean {

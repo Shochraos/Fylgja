@@ -66,7 +66,7 @@ function expectedHoldings(statement: DepotStatement): HoldingRow[] {
 function depotRun(db: Database, key: CryptoKey, scenario: DepotScenario): Promise<DepotSyncResult> {
   const profile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: [], depots: [fakeDepot] };
   const connection = createIngConnection(profile, fakeIngBank(scenario).exchange, fakeNow);
-  const logins = new PostgresAccountStore(db, key, [], ingBankCode);
+  const logins = new PostgresAccountStore(db, key, [], { loginKey: ingBankCode, bankCode: ingBankCode });
   const depots = new PostgresDepotStore(db, ingBankCode, [{ ...fakeDepot, bankCode: ingBankCode }]);
   return syncDepots(logins, depots, ingBankCode, [fakeDepot.depotKey], connection);
 }
