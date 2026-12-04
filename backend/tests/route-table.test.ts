@@ -43,7 +43,9 @@ describe.skipIf(!databaseAvailable)('route table', () => {
       );
       const base = `http://127.0.0.1:${server.port}`;
       try {
-        for (const spec of routeSpecs().filter((route) => route.access !== 'public')) {
+        const guarded = routeSpecs().filter((route) => route.access !== 'public');
+        expect(guarded.length).toBeGreaterThan(0);
+        for (const spec of guarded) {
           const path = spec.path.replaceAll(/:[A-Za-z]+/g, sampleId);
           const init = spec.method === 'GET' ? {} : { body: '{}', headers: { origin: base, 'content-type': 'application/json' } };
           const response = await fetch(`${base}${path}`, { method: spec.method, ...init });
