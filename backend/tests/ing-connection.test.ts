@@ -322,3 +322,39 @@ test.each(['depot-tan', 'depot-no-order'] as const)(
     expect(bank.seen).not.toContain('HKWPD');
   },
 );
+
+const editedBank = (edit: (reply: string) => string) => {
+  const bank = fakeIngBank('several-accounts');
+  const exchange: FinTSTransport = async (url, wire) => {
+    const reply = edit(await bank.exchange(url, wire));
+    return reply.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(reply.length).padStart(12, '0')}`);
+  };
+  return { bank, exchange };
+};
+
+test.each([
+  ['the bank parameters lack the balance order', (reply: string) => reply.replace("HISALS:6:6+1+1+0'", ''), 'failed'],
+  ['the statement order needs a TAN', (reply: string) => reply.replaceAll(':HKKAZ:N:', ':HKKAZ:J:'), 'actionRequired'],
+] as const)('lists every account as unsupported when %s, as the read stops before sending', async (_case, edit, readKind) => {
+  const listing = editedBank(edit);
+  const result = await createIngConnection(emptyProfile, listing.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts.map((listed) => listed.supported)).toEqual([false, false, false, false, false]);
+  expect(result.accounts.map((listed) => listed.labels.supported)).toEqual([true, true, true, true, false]);
+  expect(result.accounts.map((listed) => listed.iban)).toEqual([
+    'DE43500105170000000041',
+    fakeIng.iban,
+    fakeExtraAccounts.listed.iban,
+    fakeExtraAccounts.discovered.iban,
+    null,
+  ]);
+  const reading = editedBank(edit);
+  const read = await createIngConnection(severalProfile, reading.exchange, fakeNow).readAccount(
+    giro.accountKey,
+    windowFor(giro.accountKey),
+  );
+  expect(read.kind).toBe(readKind);
+  expect(reading.bank.seen).not.toContain('HKKAZ');
+  expect(reading.bank.seen).not.toContain('HKSAL');
+});

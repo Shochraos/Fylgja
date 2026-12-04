@@ -2,6 +2,8 @@ import type { FinTSConfig, Segment } from 'lib-fints';
 import { bankKindOf, type ListedEntry } from '../listed-entry';
 import { isRecord } from './checks';
 import { type AccountLabels, type ConfiguredNames, type ListedIbans, labelAccounts, userEntries } from './ing-account-labels';
+import { selectByIban } from './ing-account-match';
+import { availableReadOrders } from './ing-bank-parameters';
 import { sendableDepot } from './ing-depot-read';
 import type { SdkCall } from './library-calls';
 
@@ -25,6 +27,15 @@ function isSendableDepot(entry: unknown, depotNumber: string, config: FinTSConfi
   }
 }
 
+function hasSendableOrders(entry: unknown, iban: string, config: FinTSConfig, sdk: SdkCall): boolean {
+  try {
+    const selection = selectByIban(config.bankingInformation.upd?.bankAccounts, iban);
+    return selection.kind === 'selected' && selection.entry === entry && !availableReadOrders(config, selection.entry, sdk).tanRequired;
+  } catch {
+    return false;
+  }
+}
+
 function identify(entry: unknown, labels: AccountLabels, config: FinTSConfig, sdk: SdkCall): ListedEntry<AccountLabels> {
   const fields: Record<string, unknown> = isRecord(entry) ? entry : {};
   const code = typeof fields.accountTypeCode === 'number' ? fields.accountTypeCode : undefined;
@@ -35,7 +46,13 @@ function identify(entry: unknown, labels: AccountLabels, config: FinTSConfig, sd
     return Object.freeze({ ...shared, entryKind: 'depot', iban: null, depotNumber, supported });
   }
   const iban = listedIban(fields.iban);
-  return Object.freeze({ ...shared, entryKind: 'account', iban, depotNumber: null, supported: iban !== null && labels.supported });
+  return Object.freeze({
+    ...shared,
+    entryKind: 'account',
+    iban,
+    depotNumber: null,
+    supported: iban !== null && labels.supported && hasSendableOrders(entry, iban, config, sdk),
+  });
 }
 
 export function listEntries(

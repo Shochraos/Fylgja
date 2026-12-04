@@ -46,9 +46,8 @@ export function listingAwaitsSepaDiscovery(config: FinTSConfig, sdk: SdkCall): b
   return !!permission && !permission.tanRequired;
 }
 
-export function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string, sdk: SdkCall) {
-  const { bpd } = config.bankingInformation;
-  const transactions = bpd?.allowedTransactions;
+export function availableReadOrders(config: FinTSConfig, account: BankAccount, sdk: SdkCall) {
+  const transactions = config.bankingInformation.bpd?.allowedTransactions;
   requireValid(isUnknownArray(transactions), 'ordersUnavailable');
   const permission = (id: string) => bankPermission(config, id, sdk, account);
   const balance = permission('HKSAL');
@@ -61,9 +60,14 @@ export function getReadOrders(config: FinTSConfig, account: BankAccount, today: 
   const selected = useCamt ? camt : mt940;
   requireValid(balance && selected, 'ordersUnavailable');
   const statementOrder: StatementOrder = useCamt ? 'HKCAZ' : 'HKKAZ';
+  return { statementOrder, selected, tanRequired: balance.tanRequired || selected.tanRequired };
+}
+
+export function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string, sdk: SdkCall) {
+  const { statementOrder, selected, tanRequired } = availableReadOrders(config, account, sdk);
   const limits: unknown = selected.params;
   const limit = isRecord(limits) ? limits.maxDays : undefined;
   requireValid(typeof limit === 'number' && Number.isInteger(limit) && limit > 0, 'ordersUnavailable');
   requireValid(from >= daysBefore(today, Math.min(limit, 90)), 'lookbackExceeded');
-  return { statementOrder, tanRequired: balance.tanRequired || selected.tanRequired };
+  return { statementOrder, tanRequired };
 }
