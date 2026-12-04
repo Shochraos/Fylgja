@@ -34,6 +34,15 @@ function isSupportedDepot(entry: BankAccount, config: FinTSConfig, sdk: SdkCall)
   );
 }
 
+export function namesDepot(candidate: unknown, depotNumber: string): boolean {
+  return (
+    isRecord(candidate) &&
+    sameAccountNumber(candidate.accountNumber, depotNumber) &&
+    candidate.subAccountId === undefined &&
+    matchesBank(candidate.bank)
+  );
+}
+
 export function selectDepot(entries: unknown, depotNumber: string, config: FinTSConfig, sdk: SdkCall): DepotSelection {
   if (!isUnknownArray(entries)) return refused('accountNotFound');
   const matches = entries.filter(

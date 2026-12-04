@@ -1,6 +1,7 @@
 import type { AccountType, FinTSConfig, Segment } from 'lib-fints';
 import { isRecord, isUnknownArray } from './checks';
 import { accountTypeLabel, currencyLabel, isReadableEntry, listsOwnOrder } from './ing-account-match';
+import { namesDepot } from './ing-depot-match';
 import type { SdkCall } from './library-calls';
 
 export interface AccountLabels {
@@ -18,6 +19,16 @@ export interface AccountLabels {
 export interface ConfiguredIban {
   readonly accountKey: string;
   readonly iban: string;
+}
+
+export interface ConfiguredDepot {
+  readonly depotKey: string;
+  readonly depotNumber: string;
+}
+
+export interface ConfiguredNames {
+  readonly accounts: readonly ConfiguredIban[];
+  readonly depots: readonly ConfiguredDepot[];
 }
 
 export type ListedIbans = ReadonlyMap<string, unknown>;
@@ -45,17 +56,25 @@ function ibanLabel(entry: Record<string, unknown>, listed: ListedIbans): Account
   return listed.get(entryKey(entry)) === entry.iban ? 'listed' : 'sepa';
 }
 
+function configuredName(entry: Record<string, unknown>, configured: ConfiguredNames): string | undefined {
+  const iban = entry.iban;
+  if (typeof iban === 'string' && iban) {
+    const account = configured.accounts.find((candidate) => candidate.iban === iban);
+    if (account) return account.accountKey;
+  }
+  return configured.depots.find((depot) => namesDepot(entry, depot.depotNumber))?.depotKey;
+}
+
 function labelEntry(
   entry: unknown,
   position: number,
   config: FinTSConfig,
-  configured: readonly ConfiguredIban[],
+  configured: ConfiguredNames,
   listed: ListedIbans,
   discoveries: readonly Segment[],
   sdk: SdkCall,
 ): AccountLabels {
   const fields: Record<string, unknown> = isRecord(entry) ? entry : {};
-  const iban = fields.iban;
   return Object.freeze({
     position,
     type: accountTypeLabel(fields),
@@ -65,13 +84,13 @@ function labelEntry(
     balance: listsOwnOrder(fields, 'HKSAL'),
     depot: listsOwnOrder(fields, 'HKWPD'),
     supported: isReadableEntry(entry, config, discoveries, sdk),
-    configured: typeof iban === 'string' && iban ? configured.find((account) => account.iban === iban)?.accountKey : undefined,
+    configured: configuredName(fields, configured),
   });
 }
 
 export function labelAccounts(
   config: FinTSConfig,
-  configured: readonly ConfiguredIban[],
+  configured: ConfiguredNames,
   listed: ListedIbans,
   discoveries: readonly Segment[],
   sdk: SdkCall,

@@ -241,10 +241,10 @@ export function createIngConnection(
   const listAccounts = (previousSession?: string): Promise<AccountListResult> =>
     guarded<AccountListResult>(
       async (progress) => {
-        const { accounts } = checkedProfile();
+        const { accounts, depots = [] } = checkedProfile();
         checkSession(previousSession);
         const current = await loggedIn(previousSession, 'list', progress);
-        const labels = labelAccounts(current.config, accounts, current.listed, context.discoveries, context.calls.sdk);
+        const labels = labelAccounts(current.config, { accounts, depots }, current.listed, context.discoveries, context.calls.sdk);
         return { kind: 'listed', session: sessionToken(owner(), current.systemId), accounts: labels };
       },
       (result) => result,

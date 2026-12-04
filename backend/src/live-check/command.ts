@@ -162,7 +162,7 @@ function reportAccounts(io: LiveCheckIo, command: ReadCommand, outcomes: readonl
 }
 
 async function listConfigured(io: LiveCheckIo, config: LiveConfig, store: BankStore): Promise<number> {
-  const connection = await connect(io, config);
+  const connection = await connect(io, config, undefined, config.depots);
   if (connection === undefined) return refuse(io, cancelled);
   const result = await listLogin(store, ingBankCode, connection);
   if (result.kind !== 'listed') return report(io, result, unfinishedListing);

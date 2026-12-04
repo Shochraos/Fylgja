@@ -7,6 +7,7 @@ import type { FinTSTransport } from 'lib-fints';
 import { bookingId, bookingMatchKey } from '../src/banking/booking-identity';
 import type { IngScenario } from '../src/banking/fints/fake-ing-bank';
 import {
+  fakeDepot,
   fakeExtraAccounts,
   fakeIng,
   fakeIngBank,
@@ -1111,6 +1112,20 @@ describe.skipIf(!databaseAvailable)('accounts', () => {
     const read = await run('several-accounts', { env: threeEnv });
     expect(read.code).toBe(0);
     expect(read.seen).not.toContain('HKSYN');
+  });
+
+  test('marks a configured depot with its name and never prints its number', async () => {
+    const result = await run('several-accounts', {
+      env: { ...noAccountsEnv, FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}` },
+      args: ['accounts'],
+    });
+    expectPrivateOutput(result.out.join('\n'), result.err.join(''));
+    expect(result.code).toBe(0);
+    const lines = listedLines('no', 'no', 'no').map((line) =>
+      line.startsWith('account 5: ') ? line.replace(/configured=no$/, `configured=${fakeDepot.depotKey}`) : line,
+    );
+    expect(result.out).toEqual([...lines, 'Saved the FinTS session.']);
+    expect(result.out.join('\n')).not.toContain(fakeDepot.depotNumber);
   });
 
   test('works without configured accounts and marks every entry as not configured', async () => {
