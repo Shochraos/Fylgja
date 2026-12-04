@@ -249,25 +249,38 @@ test.each(['stateWriteFailed', 'deliveryFailed', 'accountKeyMismatch'] as const)
   },
 );
 
-test('a statement the store refuses as invalid is a delivery failure without private text', async () => {
+test('a statement with private text in a control character ends that depot before the store and stops the run', async () => {
   const forged = { ...fakeDepotStatement, holdings: [{ ...fakeDepotStatement.holdings[0], name: `${privateCanary}\n` }] } as DepotStatement;
-  const { depots, run } = setup({
+  const { calls, depots, run } = setup({
     'first-depot': complete(forged),
     'second-depot': complete(second),
     'unknown-depot': complete(),
   });
   const result = await run(['first-depot', 'second-depot', 'unknown-depot']);
+  expect(result).toEqual({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: { kind: 'incomplete', reason: 'readResultInvalid' } },
+      { depotKey: 'second-depot', result: { kind: 'notRead' } },
+      { depotKey: 'unknown-depot', result: { kind: 'notRead' } },
+    ],
+  });
+  expect(calls.filter((call) => call.startsWith('save'))).toEqual([]);
+  expect(depots.saved('first-depot')).toEqual([]);
+  expectNoCanaries(json(result), '');
+});
+
+test('a depot key the store does not know is a delivery failure and the run continues', async () => {
+  const { depots, run } = setup({ 'unknown-depot': complete(), 'second-depot': complete(second) });
+  const result = await run(['unknown-depot', 'second-depot']);
   expect(result).toMatchObject({
     kind: 'synced',
     depots: [
-      { depotKey: 'first-depot', result: { kind: 'deliveryFailed', reason: 'readResultInvalid' } },
-      { depotKey: 'second-depot', result: { kind: 'saved' } },
       { depotKey: 'unknown-depot', result: { kind: 'deliveryFailed', reason: 'accountKeyMismatch' } },
+      { depotKey: 'second-depot', result: { kind: 'saved' } },
     ],
   });
-  expect(depots.saved('first-depot')).toEqual([]);
-  const failures = result.kind === 'synced' ? result.depots.filter(({ result }) => result.kind !== 'saved') : [];
-  expectNoCanaries(json(failures), '');
+  expect(depots.saved('second-depot')).toEqual([second]);
 });
 
 test('a reader that throws ends the run as the store maps it, and the next run requires recovery', async () => {
@@ -310,6 +323,34 @@ test.each([
   ['a complete read without session', { kind: 'complete', statement: fakeDepotStatement }],
   ['a complete read with an empty session', { kind: 'complete', statement: fakeDepotStatement, session: '' }],
   ['a complete read with a spaced session', { kind: 'complete', statement: fakeDepotStatement, session: 'a b' }],
+  ['a complete read without statement', { kind: 'complete', session: newSession }],
+  ['a statement that is no object', { kind: 'complete', statement: 'statement', session: newSession }],
+  ['a statement with a text date', { kind: 'complete', statement: { ...second, statementDate: '31.01.2026' }, session: newSession }],
+  ['a statement with unknown fields', { kind: 'complete', statement: { ...second, detail: privateCanary }, session: newSession }],
+  ['a statement with holdings that are no list', { kind: 'complete', statement: { ...second, holdings: {} }, session: newSession }],
+  [
+    'a statement with a holding value in another currency',
+    {
+      kind: 'complete',
+      statement: {
+        ...fakeDepotStatement,
+        holdings: [{ ...fakeDepotStatement.holdings[0], value: { amountMinor: 447500n, currency: 'USD' } }],
+      },
+      session: newSession,
+    },
+  ],
+  [
+    'a statement with a decimal written with a comma',
+    {
+      kind: 'complete',
+      statement: { ...fakeDepotStatement, holdings: [{ ...fakeDepotStatement.holdings[0], quantity: '50,0' }] },
+      session: newSession,
+    },
+  ],
+  [
+    'a statement with a total as number',
+    { kind: 'complete', statement: { ...second, total: { amountMinor: 1, currency: 'EUR' } }, session: newSession },
+  ],
 ] as const)('a malformed read result (%s) ends that depot as readResultInvalid and stops the run', async (_name, malformed) => {
   const { calls, login, depots, run } = setup({ 'first-depot': complete(), 'second-depot': malformed, 'third-depot': complete() }, null);
   const result = await run();
@@ -323,6 +364,7 @@ test.each([
   });
   expectNoCanaries(json(result), '');
   expect(calls.filter((call) => call.startsWith('read'))).toEqual(reads('first-depot', 'second-depot'));
+  expect(calls).not.toContain('save second-depot');
   expect(calls.at(-1)).toBe(`commit {false,${oldSession}}`);
   expect(depots.saved('second-depot')).toEqual([]);
   expect(loginRow(login)).toEqual({ authHalted: false, session: oldSession, journalOpen: false });

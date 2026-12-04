@@ -1,7 +1,8 @@
 import type { LoginState, LoginStore, LoginTransaction, StoreFailure } from './account-store';
-import type { DepotStore } from './depot-store';
+import { haltsAuthentication } from './auth-halt-reasons';
+import { type DepotStore, depotValueCurrency } from './depot-store';
+import { isDepotStatement } from './depot-store-checks';
 import { isRecord } from './fints/checks';
-import { haltsConnection, loginScopedResult } from './fints/ing-read-result';
 import { type DepotReadResult, type DepotStatement, type FailureReason, isFailureReason } from './fints/types';
 import { isSession } from './state-values';
 
@@ -55,7 +56,7 @@ function decodeFailure(result: Record<string, unknown>): DepotReadResult {
   if (kind !== 'failed') return invalidRead;
   const { authRejected } = result;
   if (typeof authRejected !== 'boolean') return invalidRead;
-  if (authRejected && !haltsConnection(loginScopedResult(reason))) return invalidRead;
+  if (authRejected && !haltsAuthentication(reason)) return invalidRead;
   return { kind, authRejected, reason };
 }
 
@@ -64,8 +65,8 @@ function decodeRead(result: unknown): DepotReadResult {
     if (!isRecord(result)) return invalidRead;
     if (result.kind !== 'complete') return decodeFailure(result);
     const { statement, session } = result;
-    if (!isSession(session)) return invalidRead;
-    return { kind: 'complete', statement: statement as DepotStatement, session };
+    if (!isSession(session) || !isDepotStatement(statement, depotValueCurrency)) return invalidRead;
+    return { kind: 'complete', statement, session };
   } catch {
     return invalidRead;
   }

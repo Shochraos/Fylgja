@@ -733,6 +733,15 @@ test('does not propagate a malformed reader result or a forged reason', async ()
   }
 });
 
+test.each(['transportFailed', 'approvalRequired', 'unexpectedError'] as const)(
+  'refuses a rejected login with the non-halting reason %p without halting',
+  async (reason) => {
+    const result = await syncAccount(store, january, async () => ({ kind: 'failed', authRejected: true, reason }));
+    expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'readResultInvalid' });
+    expect(store.state()).toEqual({ authHalted: false, session: null, committed: null });
+  },
+);
+
 test('validates and returns the same reason even if a reader exposes a getter', async () => {
   let reads = 0;
   const result = await syncAccount(store, january, async () => ({
