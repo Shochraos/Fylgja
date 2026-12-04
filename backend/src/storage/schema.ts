@@ -10,6 +10,7 @@ import {
   integer,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -24,6 +25,75 @@ const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode
 const day = (name: string) => date(name, { mode: 'string' });
 const runId = (name: string) => bigint(name, { mode: 'number' });
 
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  username: text('username').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  passwordHash: text('password_hash'),
+  isAdmin: boolean('is_admin').notNull().default(false),
+  disabledAt: timestamptz('disabled_at'),
+  mustChangePassword: boolean('must_change_password').notNull().default(false),
+  createdAt: timestamptz('created_at').notNull(),
+  updatedAt: timestamptz('updated_at').notNull(),
+});
+
+export const userIdentities = pgTable(
+  'user_identities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [unique('user_identities_issuer_subject_unique').on(table.issuer, table.subject)],
+);
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tokenHash: bytea('token_hash').notNull().unique(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamptz('created_at').notNull(),
+    lastSeenAt: timestamptz('last_seen_at').notNull(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (table) => [index('sessions_user_id_idx').on(table.userId)],
+);
+
+export const oidcFlows = pgTable(
+  'oidc_flows',
+  {
+    stateHash: bytea('state_hash').primaryKey(),
+    browserBindingHash: bytea('browser_binding_hash').notNull(),
+    nonce: text('nonce').notNull(),
+    codeVerifier: text('code_verifier').notNull(),
+    purpose: text('purpose', { enum: ['signIn', 'link'] }).notNull(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (table) => [check('oidc_flows_purpose_check', sql`${table.purpose} in ('signIn', 'link')`)],
+);
+
+export const appSettings = pgTable(
+  'app_settings',
+  {
+    id: integer('id').primaryKey(),
+    registrationOpen: boolean('registration_open').notNull().default(false),
+    oidcIssuer: text('oidc_issuer'),
+    oidcClientId: text('oidc_client_id'),
+    oidcClientSecretCiphertext: bytea('oidc_client_secret_ciphertext'),
+    oidcLabel: text('oidc_label'),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [check('app_settings_id_check', sql`${table.id} = 1`)],
+);
+
 export const bankLogins = pgTable('bank_logins', {
   id: uuid('id').primaryKey().defaultRandom(),
   loginKey: text('login_key').notNull().unique(),
@@ -32,6 +102,7 @@ export const bankLogins = pgTable('bank_logins', {
   sessionCiphertext: bytea('session_ciphertext'),
   runStartedAt: timestamptz('run_started_at'),
   updatedAt: timestamptz('updated_at').notNull(),
+  userId: uuid('user_id').references(() => users.id),
 });
 
 export const accounts = pgTable('accounts', {
@@ -156,6 +227,42 @@ export const depots = pgTable('depots', {
     .notNull()
     .references(() => bankLogins.id),
 });
+
+export const accountAccess = pgTable(
+  'account_access',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['owner', 'viewer'] }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.accountId, table.userId] }),
+    check('account_access_role_check', sql`${table.role} in ('owner', 'viewer')`),
+    index('account_access_user_id_idx').on(table.userId),
+  ],
+);
+
+export const depotAccess = pgTable(
+  'depot_access',
+  {
+    depotId: uuid('depot_id')
+      .notNull()
+      .references(() => depots.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['owner', 'viewer'] }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.depotId, table.userId] }),
+    check('depot_access_role_check', sql`${table.role} in ('owner', 'viewer')`),
+    index('depot_access_user_id_idx').on(table.userId),
+  ],
+);
 
 export const depotStatements = pgTable(
   'depot_statements',

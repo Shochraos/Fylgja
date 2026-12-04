@@ -3,30 +3,44 @@ import { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { migrateDatabase } from '../src/storage/migrate';
 import {
+  accountAccess,
   accounts,
+  appSettings,
   balanceSnapshots,
   bankLogins,
   bookings,
+  depotAccess,
   depotHoldings,
   depotStatements,
   depots,
+  oidcFlows,
   pendingBookings,
+  sessions,
   syncRuns,
   syncState,
+  userIdentities,
+  users,
 } from '../src/storage/schema';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const tables = [
+  'account_access',
   'accounts',
+  'app_settings',
   'balance_snapshots',
   'bank_logins',
   'bookings',
+  'depot_access',
   'depot_holdings',
   'depot_statements',
   'depots',
+  'oidc_flows',
   'pending_bookings',
+  'sessions',
   'sync_runs',
   'sync_state',
+  'user_identities',
+  'users',
 ];
 
 async function withClient(url: string, run: (sql: SQL) => Promise<void>): Promise<void> {
@@ -130,11 +144,27 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the ten tables', () => {
+test('the schema exports the seventeen tables', () => {
   expect(
-    [accounts, bankLogins, bookings, balanceSnapshots, pendingBookings, syncState, syncRuns, depots, depotStatements, depotHoldings].every(
-      Boolean,
-    ),
+    [
+      accounts,
+      bankLogins,
+      bookings,
+      balanceSnapshots,
+      pendingBookings,
+      syncState,
+      syncRuns,
+      depots,
+      depotStatements,
+      depotHoldings,
+      users,
+      userIdentities,
+      sessions,
+      oidcFlows,
+      appSettings,
+      accountAccess,
+      depotAccess,
+    ].every(Boolean),
   ).toBe(true);
 });
 
@@ -162,7 +192,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the ten tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the seventeen tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (url) => {
       await withClient(url, async (sql) => {
         const listTables = async () =>

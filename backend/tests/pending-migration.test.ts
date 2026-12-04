@@ -51,7 +51,7 @@ async function seedLoginVersion(sql: SQL): Promise<void> {
 
 function kept(sql: SQL) {
   return Promise.all([
-    sql`select * from bank_logins order by id`,
+    sql`select id, login_key, bank_code, auth_halted, session_ciphertext, run_started_at, updated_at from bank_logins order by id`,
     sql`select * from accounts order by id`,
     sql`select * from bookings order by id`,
     sql`select * from balance_snapshots order by id`,
@@ -72,7 +72,7 @@ describe.skipIf(!databaseAvailable)('the pending bookings migration', () => {
       await withClient(url, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select count(*)::int as n from pending_bookings`).toEqual([{ n: 0 }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 4 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 5 }]);
         expect(
           await sql`select conname from pg_constraint where conrelid = 'public.pending_bookings'::regclass and contype <> 'n' order by conname`,
         ).toEqual([

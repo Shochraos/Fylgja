@@ -29,6 +29,13 @@
       "when": 1796352269319,
       "tag": "0003_harsh_jetstream",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796396167446,
+      "tag": "0004_rich_red_ghost",
+      "breakpoints": true
     }
   ]
 }
