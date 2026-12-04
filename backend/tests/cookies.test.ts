@@ -1,10 +1,33 @@
 import { expect, test } from 'bun:test';
 import { Hono } from 'hono';
-import { clearOidcCookie, clearSessionCookie, readCookie, readOidcCookie, sessionCookie, setOidcCookie } from '../src/http/cookies';
+import { clearOidcCookie, clearSessionCookie, readCookie, readOidcCookie, setOidcCookie, setSessionCookie } from '../src/http/cookies';
 import { cookieParts } from './fixtures/cookie-parts';
 
-test('builds the session cookie', () => {
-  expect(cookieParts(sessionCookie('abc'))).toEqual(['ft_session=abc', 'HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Lax', 'Secure']);
+test('sets the session cookie on a response', async () => {
+  const app = new Hono().get('/', (c) => {
+    setSessionCookie(c, 'abc');
+    return c.body(null, 204);
+  });
+  const response = await app.request('/');
+  expect(response.headers.getSetCookie().length).toBe(1);
+  expect(cookieParts(response.headers.get('set-cookie'))).toEqual([
+    'ft_session=abc',
+    'HttpOnly',
+    'Max-Age=2592000',
+    'Path=/',
+    'SameSite=Lax',
+    'Secure',
+  ]);
+});
+
+test('setting the session cookie keeps an earlier Set-Cookie', async () => {
+  const app = new Hono().get('/', (c) => {
+    setOidcCookie(c, 'binding');
+    setSessionCookie(c, 'abc');
+    return c.body(null, 204);
+  });
+  const cookies = (await app.request('/')).headers.getSetCookie();
+  expect(cookies.map((cookie) => cookie.split(';')[0])).toEqual(['ft_oidc=binding', 'ft_session=abc']);
 });
 
 test('clears the session cookie on a response', async () => {

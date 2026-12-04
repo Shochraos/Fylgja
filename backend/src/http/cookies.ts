@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import { deleteCookie, generateCookie, getCookie, setCookie } from 'hono/cookie';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { type CookieOptions, parse } from 'hono/utils/cookie';
 
 export const sessionCookieName = 'ft_session';
@@ -10,8 +10,8 @@ const oidcCookieName = 'ft_oidc';
 const oidcMaxAgeSeconds = 600;
 const oidcAttributes: CookieOptions = { path: '/api/auth/oidc', httpOnly: true, secure: true, sameSite: 'Lax' };
 
-export function sessionCookie(token: string): string {
-  return generateCookie(sessionCookieName, token, { ...sessionAttributes, maxAge: sessionMaxAgeSeconds });
+export function setSessionCookie(c: Context, token: string): void {
+  setCookie(c, sessionCookieName, token, { ...sessionAttributes, maxAge: sessionMaxAgeSeconds });
 }
 
 export function clearSessionCookie(c: Context): void {
