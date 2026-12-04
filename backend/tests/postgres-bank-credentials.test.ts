@@ -7,7 +7,7 @@ import { closeDatabase, type Database, openDatabase } from '../src/storage/datab
 import { credentialsAssociatedData, PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { seedBareUser, withHeldLock } from './fixtures/held-data';
 import { newKey, withClient } from './fixtures/postgres-store';
-import { withStatementHook } from './fixtures/statement-hook';
+import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const ing = '50010517';
@@ -268,16 +268,19 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
   test('answer notFound when the login disappears before its lock is taken', async () => {
     await withCredentials(async ({ db, sql, key }) => {
       const loginId = await seedLogin(sql, { loginKey: 'gone', userId: await seedBareUser(sql, 'alice') });
+      let lockQueries = 0;
       let deletions = 0;
       const hooked = new PostgresBankCredentials(
-        withStatementHook(db, async (index) => {
-          if (index !== 1) return;
-          deletions += 1;
-          await sql`delete from bank_logins where id = ${loginId}`;
+        withStatementHook(db, async (statement) => {
+          if (!isLoginLockFor(statement, loginId)) return;
+          lockQueries += 1;
+          const deleted = await sql`delete from bank_logins where id = ${loginId} returning id`;
+          deletions += deleted.length;
         }),
         key,
       );
       expect(await hooked.save(loginId, login)).toBe('notFound');
+      expect(lockQueries).toBe(1);
       expect(deletions).toBe(1);
       expect(await sql`select id from bank_logins`).toEqual([]);
     });

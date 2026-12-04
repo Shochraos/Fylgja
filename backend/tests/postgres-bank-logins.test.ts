@@ -6,7 +6,7 @@ import { PostgresBankCredentials } from '../src/storage/postgres-bank-credential
 import { PostgresBankLogins } from '../src/storage/postgres-bank-logins';
 import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { newKey, withClient } from './fixtures/postgres-store';
-import { withStatementHook } from './fixtures/statement-hook';
+import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const ing = '50010517';
@@ -347,14 +347,17 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
       const [row]: { id: string }[] = await sql`
         insert into bank_logins (login_key, bank_code, updated_at, user_id) values ('gone', ${ing}, now(), ${alice}) returning id`;
       const loginId = row?.id ?? '';
+      let lockQueries = 0;
       let deletions = 0;
-      const hooked = withStatementHook(db, async (index) => {
-        if (index !== 0) return;
-        deletions += 1;
-        await sql`delete from bank_logins where id = ${loginId}`;
+      const hooked = withStatementHook(db, async (statement) => {
+        if (!isLoginLockFor(statement, loginId)) return;
+        lockQueries += 1;
+        const deleted = await sql`delete from bank_logins where id = ${loginId} returning id`;
+        deletions += deleted.length;
       });
       const logins = new PostgresBankLogins(hooked, new PostgresBankCredentials(hooked, key));
       expect(await logins.remove(alice, loginId)).toBe('notFound');
+      expect(lockQueries).toBe(1);
       expect(deletions).toBe(1);
       expect(await loginCount(sql)).toBe(0);
     });
