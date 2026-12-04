@@ -1,0 +1,82 @@
+import { describe, expect, test } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { serverMessages } from '../src/http/server-messages';
+import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+
+const script = fileURLToPath(new URL('../scripts/serve.ts', import.meta.url));
+const sessionKey = Buffer.alloc(32, 7).toString('base64');
+
+function freePort(): number {
+  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
+  const { port } = probe;
+  probe.stop(true);
+  if (port === undefined) throw new Error('no port');
+  return port;
+}
+
+function spawnServe(env: Record<string, string>) {
+  return Bun.spawn([process.execPath, '--no-env-file', script], {
+    env: { TMPDIR: tmpdir(), HOME: tmpdir(), ...env },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+}
+
+async function waitForHealth(url: string): Promise<Response> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      return await fetch(url);
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await Bun.sleep(100);
+    }
+  }
+}
+
+test('refuses an invalid public URL with a fixed message and exit 2', async () => {
+  const child = spawnServe({
+    DATABASE_URL: 'postgres://postgres@localhost/unused',
+    FINANCE_TRACKER_SESSION_KEY: sessionKey,
+    FINANCE_TRACKER_PUBLIC_URL: 'http://SERVE_CANARY.example/path',
+  });
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await new Response(child.stderr).text()).toBe(`${serverMessages.publicUrlInvalid}\n`);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('refuses a missing database URL with the live check text', async () => {
+  const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: sessionKey });
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stderr).text()).toBe(`${serverMessages.databaseUrlMissing}\n`);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+describe.skipIf(!databaseAvailable)('serve', () => {
+  test('starts, answers /api/health and stops on SIGTERM with exit 0', async () => {
+    await withTestDatabase(async (url) => {
+      const port = freePort();
+      const child = spawnServe({ DATABASE_URL: url, FINANCE_TRACKER_SESSION_KEY: sessionKey, FINANCE_TRACKER_PORT: String(port) });
+      try {
+        const response = await waitForHealth(`http://127.0.0.1:${port}/api/health`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ ok: true });
+        child.kill('SIGTERM');
+        expect(await child.exited).toBe(0);
+        expect(await new Response(child.stdout).text()).toBe(`Listening on port ${port}.\n`);
+        expect(await new Response(child.stderr).text()).toBe('');
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
+  }, 60_000);
+});

@@ -1,0 +1,89 @@
+import { expect, test } from 'bun:test';
+import { readServerSettings } from '../src/http/server-settings';
+
+const base = {
+  DATABASE_URL: 'postgres://postgres@localhost/finance',
+  FINANCE_TRACKER_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
+};
+
+async function settingsFor(extra: Record<string, string>) {
+  return readServerSettings({ ...base, ...extra });
+}
+
+test('reads the defaults with only the store settings', async () => {
+  const settings = await readServerSettings(base);
+  if (typeof settings === 'string') throw new Error(settings);
+  expect(settings.databaseUrl).toBe(base.DATABASE_URL);
+  expect(settings.publicUrl).toBeUndefined();
+  expect(settings.trustedProxies).toEqual([]);
+  expect(settings.port).toBe(8080);
+});
+
+test('passes store settings problems through', async () => {
+  expect(await readServerSettings({})).toBe('databaseUrlMissing');
+  expect(await readServerSettings({ DATABASE_URL: base.DATABASE_URL })).toBe('sessionKeyMissing');
+});
+
+test('treats empty optional values as unset', async () => {
+  const settings = await settingsFor({ FINANCE_TRACKER_PUBLIC_URL: '', FINANCE_TRACKER_TRUSTED_PROXY: '', FINANCE_TRACKER_PORT: '' });
+  if (typeof settings === 'string') throw new Error(settings);
+  expect(settings.publicUrl).toBeUndefined();
+  expect(settings.trustedProxies).toEqual([]);
+  expect(settings.port).toBe(8080);
+});
+
+test('accepts an https origin and a local http origin', async () => {
+  for (const [value, origin] of [
+    ['https://money.example.org', 'https://money.example.org'],
+    ['https://money.example.org/', 'https://money.example.org'],
+    ['https://money.example.org:8443', 'https://money.example.org:8443'],
+    ['http://localhost:8080', 'http://localhost:8080'],
+    ['http://127.0.0.1:3000/', 'http://127.0.0.1:3000'],
+  ] as const) {
+    const settings = await settingsFor({ FINANCE_TRACKER_PUBLIC_URL: value });
+    if (typeof settings === 'string') throw new Error(`${value}: ${settings}`);
+    expect(settings.publicUrl?.origin).toBe(origin);
+  }
+});
+
+test('refuses a public URL that is not a bare https origin', async () => {
+  for (const value of [
+    'http://money.example.org',
+    'https://money.example.org/app',
+    'https://money.example.org/?a=1',
+    'https://money.example.org/#x',
+    'https://user:secret@money.example.org',
+    'ftp://money.example.org',
+    'money.example.org',
+    'http://localhost.example.org',
+  ]) {
+    expect(await settingsFor({ FINANCE_TRACKER_PUBLIC_URL: value })).toBe('publicUrlInvalid');
+  }
+});
+
+test('reads trusted proxies as addresses and CIDRs', async () => {
+  const settings = await settingsFor({ FINANCE_TRACKER_TRUSTED_PROXY: '172.18.0.0/16, 10.0.0.1,fd00::/8, ::1' });
+  if (typeof settings === 'string') throw new Error(settings);
+  expect(settings.trustedProxies).toHaveLength(4);
+});
+
+test('refuses invalid trusted proxies', async () => {
+  for (const value of ['172.18.0.0/33', 'proxy', '10.0.0.1,,10.0.0.2', '10.0.0.256', 'fd00::/129', '10.0.0.1/']) {
+    expect(await settingsFor({ FINANCE_TRACKER_TRUSTED_PROXY: value })).toBe('trustedProxyInvalid');
+  }
+});
+
+test('reads FINANCE_TRACKER_PORT and ignores PORT', async () => {
+  const settings = await settingsFor({ FINANCE_TRACKER_PORT: '9000', PORT: '1234' });
+  if (typeof settings === 'string') throw new Error(settings);
+  expect(settings.port).toBe(9000);
+  const fallback = await settingsFor({ PORT: '1234' });
+  if (typeof fallback === 'string') throw new Error(fallback);
+  expect(fallback.port).toBe(8080);
+});
+
+test('refuses ports outside 1 to 65535', async () => {
+  for (const value of ['0', '65536', '-1', '80a', '8080.5', ' 80']) {
+    expect(await settingsFor({ FINANCE_TRACKER_PORT: value })).toBe('portInvalid');
+  }
+});
