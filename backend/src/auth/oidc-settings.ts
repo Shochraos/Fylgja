@@ -78,7 +78,9 @@ function sameProvider(stored: OidcSettings | null, update: OidcUpdate): stored i
 async function secretCiphertext(deps: OidcSaveDeps, update: OidcUpdate): Promise<Uint8Array | undefined> {
   if (update.clientSecret !== undefined) return sealText(deps.sessionKey, secretAssociatedData, update.clientSecret);
   const stored = (await deps.settings.read()).oidc;
-  return sameProvider(stored, update) ? stored.clientSecretCiphertext : undefined;
+  if (!sameProvider(stored, update)) return undefined;
+  const readable = (await openClientSecret(deps.sessionKey, stored)) !== undefined;
+  return readable ? stored.clientSecretCiphertext : undefined;
 }
 
 export async function saveOidcSettings(deps: OidcSaveDeps, update: OidcUpdate | null): Promise<OidcSave> {

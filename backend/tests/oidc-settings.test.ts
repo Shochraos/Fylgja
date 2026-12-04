@@ -119,6 +119,23 @@ test('keeps the stored secret when the update omits it, and requires one when no
   expect(d.settings.current.oidc).toEqual({ issuer: issuer.href, clientId: 'old', clientSecretCiphertext: sealed, label: 'New' });
 });
 
+test('requires the secret again when the stored one does not open with the current key', async () => {
+  const d = await deps();
+  const foreign = await sealText(await newKey(), 'oidc-client-secret', 'sealed elsewhere');
+  const unknownFormat = Uint8Array.of(2, ...foreign.slice(1));
+  for (const clientSecretCiphertext of [foreign, unknownFormat]) {
+    const stored = { issuer: issuer.href, clientId: 'app', clientSecretCiphertext, label: 'Old' };
+    d.settings.current = { registrationOpen: false, oidc: stored };
+    expect(await saveOidcSettings(d, { issuer, clientId: 'app', label: 'New' })).toBe('invalidRequest');
+    expect(d.settings.writes).toBe(0);
+    expect(d.settings.current.oidc).toEqual(stored);
+  }
+  expect(await saveOidcSettings(d, { issuer, clientId: 'app', clientSecret: 'fresh', label: 'New' })).toBe('saved');
+  const saved = d.settings.current.oidc;
+  if (saved === null) throw new Error('not saved');
+  expect(await openClientSecret(d.sessionKey, saved)).toBe('fresh');
+});
+
 test('requires the secret again when the issuer or client changes', async () => {
   const d = await deps();
   const sealed = await sealText(d.sessionKey, 'oidc-client-secret', 'kept');

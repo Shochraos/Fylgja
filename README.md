@@ -177,7 +177,7 @@ These routes need a session:
 
 These routes need an admin session:
 
-- `GET /api/admin/settings` and `PUT /api/admin/settings` show and change registration and the OIDC settings. The change takes `{ "registrationOpen"?, "oidc"? }`, where `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }` or `null` to switch OIDC off. `clientSecret` is required on the first save and whenever the issuer or the client ID changes; without it, the saved secret is kept.
+- `GET /api/admin/settings` and `PUT /api/admin/settings` show and change registration and the OIDC settings. The change takes `{ "registrationOpen"?, "oidc"? }`, where `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }` or `null` to switch OIDC off. `clientSecret` is required on the first save and whenever the issuer or the client ID changes, and after a change of the [session key](#the-session-key); otherwise, without it, the saved secret is kept.
 - `GET /api/admin/users` lists the users.
 - `POST /api/admin/users/:id/admin`, `POST /api/admin/users/:id/disable`, `POST /api/admin/users/:id/enable`, `POST /api/admin/users/:id/password-reset` and `DELETE /api/admin/users/:id` carry out the admin actions above. The admin role change takes `{ "admin": true }` or `{ "admin": false }`.
 
@@ -301,7 +301,7 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
 
-The key also encrypts the OIDC client secret. After a key change, the server can no longer decrypt the saved secret: `GET /api/auth/oidc/start` then sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`, although the sign-in options still offer the OIDC button. An admin fixes this by saving the OIDC settings again with `PUT /api/admin/settings` and the client secret. A save without `clientSecret` for the same issuer and client ID keeps the unreadable secret, so OIDC stays off.
+The key also encrypts the OIDC client secret. After a key change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
 
 If the key is lost or changed after a read, the stored session can no longer be decrypted. `read`, `accounts` and `import` then end with `failed (sessionUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
 

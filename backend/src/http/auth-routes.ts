@@ -1,7 +1,9 @@
 import type { AppSettings, SessionRecord, UserRecord } from '../auth/auth-store';
 import { signInLocally } from '../auth/local-sign-in';
+import { openClientSecret } from '../auth/oidc-settings';
 import { changePassword } from '../auth/password-change';
 import { registerLocalUser } from '../auth/registration';
+import type { AppContext } from './app-context';
 import { clearedSessionCookie } from './cookies';
 import { failure, jsonResponse, noContent } from './json-response';
 import { readJsonBody } from './request-body';
@@ -22,13 +24,15 @@ function signedIn({ user, session }: RouteContext): SignedIn | undefined {
   return user === undefined || session === undefined ? undefined : { user, session };
 }
 
-function oidcOption(settings: AppSettings, publicUrl: URL | undefined): OidcOption | null {
-  return settings.oidc === null || publicUrl === undefined ? null : { label: settings.oidc.label };
+async function oidcOption(app: AppContext, settings: AppSettings): Promise<OidcOption | null> {
+  const { oidc } = settings;
+  if (oidc === null || app.settings.publicUrl === undefined) return null;
+  return (await openClientSecret(app.sessionKey, oidc)) === undefined ? null : { label: oidc.label };
 }
 
 async function options({ app }: RouteContext): Promise<Response> {
   const settings = await app.appSettings.read();
-  return jsonResponse({ registration: settings.registrationOpen, oidc: oidcOption(settings, app.settings.publicUrl) });
+  return jsonResponse({ registration: settings.registrationOpen, oidc: await oidcOption(app, settings) });
 }
 
 async function login({ app, request, clientIp }: RouteContext): Promise<Response> {

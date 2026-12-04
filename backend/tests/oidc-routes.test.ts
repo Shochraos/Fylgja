@@ -4,9 +4,11 @@ import { OidcClient } from '../src/auth/oidc-client';
 import { saveOidcSettings } from '../src/auth/oidc-settings';
 import { hashPassword } from '../src/auth/password-hashing';
 import { newSessionToken } from '../src/auth/session-token';
+import { sealText } from '../src/crypto/sealed-text';
 import { oidcRoutes } from '../src/http/oidc-routes';
 import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { type FakeOidcOptions, type FakeOidcProvider, startFakeOidcProvider } from './fixtures/fake-oidc-provider';
+import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable } from './fixtures/test-database';
 
 const publicUrl = new URL('https://finance.example.test');
@@ -355,6 +357,27 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       expect(Object.keys(await link.json())).toEqual(['url']);
       const unlink = await fetch(`${server.base}/api/auth/oidc/link`, { method: 'DELETE', headers });
       expect(unlink.status).toBe(204);
+    });
+  });
+  test('a secret sealed under another key hides OIDC until an admin enters the secret again', async () => {
+    await withOidc(async ({ server, provider }) => {
+      const foreign = await sealText(await newKey(), 'oidc-client-secret', provider.clientSecret);
+      await server.sql`update app_settings set oidc_client_secret_ciphertext = ${foreign}`;
+      expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: null });
+      const start = await navigate(server, '/api/auth/oidc/start');
+      expect(start.status).toBe(302);
+      expect(start.headers.get('location')).toBe('/?error=oidcNotConfigured');
+      const update = { issuer: provider.issuer, clientId: provider.clientId, clientSecret: provider.clientSecret, label: 'Company' };
+      const deps = {
+        settings: server.app.appSettings,
+        discover: (issuer: URL) => server.app.oidc.discover(issuer),
+        sessionKey: server.app.sessionKey,
+        publicUrl,
+        now: apiServerStart,
+      };
+      expect(await saveOidcSettings(deps, update)).toBe('saved');
+      expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: { label: 'Company' } });
+      expect((await navigate(server, '/api/auth/oidc/start')).headers.get('location')).toStartWith(`${provider.issuer.origin}/authorize`);
     });
   });
 });
