@@ -3,7 +3,7 @@ import { type BankCredentials, parseBankCredentials } from '../banking/bank-cred
 import { openText, sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
 import { bankLogins, users } from './schema';
-import { loginLockQuery, tryAdvisoryXactLock } from './sync-locks';
+import { loginLockQuery } from './sync-locks';
 import { isUuid } from './uuid-text';
 
 export type OpenedCredentials =
@@ -58,6 +58,12 @@ async function sealedHoldsUsername(key: CryptoKey, storedLoginId: string, sealed
   return opened.kind === 'opened' && opened.credentials.username === username;
 }
 
+async function tryLoginLock(tx: Transaction, loginId: string): Promise<'locked' | 'busy' | 'missing'> {
+  const rows = (await tx.execute(loginLockQuery(loginId))) as unknown as readonly { locked: unknown }[];
+  if (rows.length === 0) return 'missing';
+  return rows[0]?.locked === true ? 'locked' : 'busy';
+}
+
 async function lockLoginRow(tx: Transaction, loginId: string): Promise<LockedLogin | undefined> {
   const [login] = await tx
     .select({
@@ -104,7 +110,9 @@ export class PostgresBankCredentials {
     if (!isStoredLoginId(loginId)) return 'notFound';
     const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
     if (present === undefined) return 'notFound';
-    if (!(await tryAdvisoryXactLock(tx, loginLockQuery(present.id)))) return 'syncRunning';
+    const lock = await tryLoginLock(tx, present.id);
+    if (lock === 'missing') return 'notFound';
+    if (lock === 'busy') return 'syncRunning';
     const login = await lockLoginRow(tx, present.id);
     if (login === undefined) return 'notFound';
     if (login.userId !== null) await tx.select({ id: users.id }).from(users).where(eq(users.id, login.userId)).for('no key update');

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { sealText } from '../src/crypto/sealed-text';
-import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import { closeDatabase, type Database, openDatabase, type Transaction } from '../src/storage/database';
 import { credentialsAssociatedData, PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { seedBareUser, withHeldLock } from './fixtures/held-data';
 import { newKey, withClient } from './fixtures/postgres-store';
@@ -91,6 +91,32 @@ async function waitForLockWaiters(sql: SQL, count: number): Promise<void> {
     await Bun.sleep(20);
   }
   throw new Error('lock waiters missing');
+}
+
+function withStatementHook(db: Database, beforeExecute: () => Promise<void>): Database {
+  const wrapTransaction = (tx: Transaction): Transaction =>
+    new Proxy(tx, {
+      get(target, property) {
+        if (property === 'execute') {
+          return async (...args: Parameters<Transaction['execute']>) => {
+            await beforeExecute();
+            return target.execute(...args);
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === 'transaction') {
+        return (run: (tx: Transaction) => Promise<unknown>, config?: Parameters<Database['transaction']>[1]) =>
+          target.transaction((tx) => run(wrapTransaction(tx)), config);
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 function within<T>(promise: Promise<T>, milliseconds: number): Promise<T | 'timedOut'> {
@@ -263,6 +289,23 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     });
   });
 
+  test('answer notFound when the login disappears before its lock is taken', async () => {
+    await withCredentials(async ({ db, sql, key }) => {
+      const loginId = await seedLogin(sql, { loginKey: 'gone', userId: await seedBareUser(sql, 'alice') });
+      let deletions = 0;
+      const hooked = new PostgresBankCredentials(
+        withStatementHook(db, async () => {
+          deletions += 1;
+          await sql`delete from bank_logins where id = ${loginId}`;
+        }),
+        key,
+      );
+      expect(await hooked.save(loginId, login)).toBe('notFound');
+      expect(deletions).toBe(1);
+      expect(await sql`select id from bank_logins`).toEqual([]);
+    });
+  });
+
   test('accept only the stored form of a login id', async () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first' });
@@ -316,16 +359,21 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
       const first = await seedLogin(sql, { loginKey: 'first', userId: alice });
       const second = await seedLogin(sql, { loginKey: 'second', userId: alice });
       let saves: Promise<string>[] = [];
-      await withHeldTransaction(
-        sql,
-        async (connection) => {
-          await connection`select id from users where id = ${alice} for update`;
-        },
-        async () => {
-          saves = [store.save(first, login), store.save(second, login)];
-          await waitForLockWaiters(sql, 2);
-        },
-      );
+      try {
+        await withHeldTransaction(
+          sql,
+          async (connection) => {
+            await connection`select id from users where id = ${alice} for update`;
+          },
+          async () => {
+            saves = [store.save(first, login), store.save(second, login)];
+            await waitForLockWaiters(sql, 2);
+          },
+        );
+      } catch (error) {
+        await Promise.allSettled(saves);
+        throw error;
+      }
       expect((await Promise.all(saves)).sort()).toEqual(['loginDuplicate', 'saved']);
     }, 'repeatable read');
   }, 15000);
