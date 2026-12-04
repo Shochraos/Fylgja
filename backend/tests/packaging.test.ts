@@ -297,7 +297,7 @@ describe('README.md', () => {
     expect(readme).toContain('Each complete read replaces the saved pending entries of that account, also when ING sends none.');
     expect(readme).toContain('never count toward the bookings or the booked balance');
     expect(readme).toContain('`import` leaves saved pending entries untouched');
-    expect(readme).toContain('nothing was saved and the checkpoint did not move');
+    expect(readme).toContain('Nothing was saved for that account and its checkpoint did not move.');
     for (const label of ['mt942Frame', 'mt942Statement', 'mt942Field', 'mt942Other', 'camtPending'])
       expect(readme).toContain(`\`${label}\``);
     expect(readme).toContain('amounts or text of pending entries');
