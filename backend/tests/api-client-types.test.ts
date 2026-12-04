@@ -30,6 +30,34 @@ export async function oidcUnlinkFailure(client: ApiClient): Promise<'lastSignInM
   return undefined;
 }
 
+export async function itemLabels(client: ApiClient): Promise<readonly string[] | undefined> {
+  const response = await client.api.accounts.$get();
+  if (response.status === 200) return (await response.json()).items.map((item) => `${item.kind} ${item.id} ${item.role}`);
+  return undefined;
+}
+
+export async function newestBookingAmount(client: ApiClient, id: string): Promise<string | null | undefined> {
+  const response = await client.api.accounts[':id'].bookings.$get({ param: { id }, query: { from: '2026-01-01', limit: '10' } });
+  if (response.status === 200) {
+    const page = await response.json();
+    return page.nextCursor ?? page.bookings[0]?.amountMinor;
+  }
+  return undefined;
+}
+
+export async function latestHoldingValue(client: ApiClient, id: string): Promise<string | null | undefined> {
+  const response = await client.api.depots[':id'].latest.$get({ param: { id } });
+  if (response.status === 200) return (await response.json()).holdings[0]?.value?.amountMinor ?? null;
+  return undefined;
+}
+
+export async function statementTotal(client: ApiClient, id: string, statementId: string): Promise<string | undefined> {
+  const response = await client.api.depots[':id'].statements[':statementId'].$get({ param: { id, statementId } });
+  if (response.status === 200) return (await response.json()).statement?.total?.amountMinor;
+  if (response.status === 404) return (await response.json()).error;
+  return undefined;
+}
+
 test('the typed client narrows the health body by status', async () => {
   await withOfflineContext(async (context) => {
     const api = createApi(context);

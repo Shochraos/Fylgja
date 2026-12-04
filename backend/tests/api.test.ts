@@ -25,7 +25,22 @@ const nativeRoutes = [
   'DELETE /api/admin/users/:id',
   'GET /api/admin/settings',
   'PUT /api/admin/settings',
+  'GET /api/accounts',
+  'GET /api/accounts/:id/bookings',
+  'GET /api/accounts/:id/pending',
+  'GET /api/accounts/:id/balances',
+  'GET /api/accounts/:id/runs',
+  'GET /api/depots/:id/statements',
+  'GET /api/depots/:id/statements/:statementId',
+  'GET /api/depots/:id/latest',
 ];
+
+const queryParameters: Record<string, readonly string[]> = {
+  'GET /api/accounts/:id/bookings': ['from', 'to', 'cursor', 'limit'],
+  'GET /api/accounts/:id/balances': ['from', 'to'],
+  'GET /api/accounts/:id/runs': ['limit'],
+  'GET /api/depots/:id/statements': ['limit'],
+};
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];
 
@@ -40,7 +55,7 @@ interface Operation {
   readonly responses?: Record<string, DescribedResponse>;
 }
 
-test('mounts the health, setup, auth, OIDC and admin sub-apps under /api', async () => {
+test('mounts the health, setup, auth, OIDC, admin and read sub-apps under /api', async () => {
   await withOfflineContext((context) => {
     expect([...routeKeys(createApi(context))].sort()).toEqual([...nativeRoutes].sort());
   });
@@ -52,7 +67,11 @@ test('describes every route with a summary and its success and failure responses
     const [method = '', path = ''] = route.split(' ');
     const operation = (specs.paths[path.replaceAll(/:(\w+)/g, '{$1}')] as Record<string, Operation> | undefined)?.[method.toLowerCase()];
     expect(`${route} ${typeof operation?.summary}`).toBe(`${route} string`);
-    if (path.includes(':id')) expect(operation?.parameters?.map((parameter) => `${parameter.in} ${parameter.name}`)).toEqual(['path id']);
+    const located = (where: string) =>
+      (operation?.parameters ?? []).filter((parameter) => parameter.in === where).map((parameter) => parameter.name);
+    expect(`${route} ${located('path').join(' ')}`).toBe(`${route} ${[...path.matchAll(/:(\w+)/g)].map((match) => match[1]).join(' ')}`);
+    if (route !== 'GET /api/auth/oidc/callback')
+      expect(`${route} ${located('query').join(' ')}`).toBe(`${route} ${(queryParameters[route] ?? []).join(' ')}`);
     const statuses = Object.keys(operation?.responses ?? {});
     if (redirectRoutes.includes(route)) {
       expect(statuses).toEqual(['302']);

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { accountReadRoutes } from '../src/http/account-read-routes';
+import { createAccountReadRoutes } from '../src/http/account-read-routes';
 import { encodeBookingCursor } from '../src/read-api/booking-cursor';
+import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { withServer } from './fixtures/api-server';
 import { body, expectFailure, type SeededBooking, seedAccount, seedBookings, seedDepot, seedReader } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
@@ -17,14 +18,16 @@ function spread(count: number, perDay: number): SeededBooking[] {
   }));
 }
 
-test('declares the account read routes as session GET routes', () => {
-  expect(accountReadRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
-    'session GET /api/accounts',
-    'session GET /api/accounts/:id/bookings',
-    'session GET /api/accounts/:id/pending',
-    'session GET /api/accounts/:id/balances',
-    'session GET /api/accounts/:id/runs',
-  ]);
+test('serves the account read routes as GET routes', async () => {
+  await withOfflineContext((context) => {
+    expect(routeKeys(createAccountReadRoutes(context))).toEqual([
+      'GET /',
+      'GET /:id/bookings',
+      'GET /:id/pending',
+      'GET /:id/balances',
+      'GET /:id/runs',
+    ]);
+  });
 });
 
 describe.skipIf(!databaseAvailable)('account read routes', () => {
@@ -187,6 +190,27 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
       await expectFailure(server, `${path}/balances?from=2026-02-01&to=2026-01-01`, alice, 400, 'invalidRequest');
       await expectFailure(server, `${path}/runs?limit=101`, alice, 400, 'invalidRequest');
       await expectFailure(server, `${path}/runs?limit=0`, alice, 400, 'invalidRequest');
+    });
+  });
+
+  test('a repeated query key counts with its first value', async () => {
+    await withServer(async (server) => {
+      const alice = await seedReader(server.app, server.sql, 'alice');
+      const path = `/api/accounts/${alice.held.accountId}`;
+      expect(await body(server, `${path}/runs?limit=1&limit=0`, alice)).toMatchObject({ runs: [{ result: 'complete' }] });
+      await expectFailure(server, `${path}/runs?limit=0&limit=1`, alice, 400, 'invalidRequest');
+      expect(await body(server, `${path}/balances?to=2026-01-30&to=2026-02-01`, alice)).toEqual({ balances: [] });
+    });
+  });
+
+  test('checks access before the query, so a foreign account with a bad query still answers 404', async () => {
+    await withServer(async (server) => {
+      const alice = await seedReader(server.app, server.sql, 'alice');
+      const bob = await seedReader(server.app, server.sql, 'bob');
+      for (const route of ['bookings?limit=0', 'balances?from=x', 'runs?limit=0']) {
+        await expectFailure(server, `/api/accounts/${bob.held.accountId}/${route}`, alice, 404, 'notFound');
+      }
+      await expectFailure(server, `/api/depots/${bob.held.depotId}/statements?limit=0`, alice, 404, 'notFound');
     });
   });
 

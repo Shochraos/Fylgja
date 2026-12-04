@@ -15,17 +15,10 @@ test('every R19 public route is served', async () => {
   expect(publicRoutes.filter((route) => !served.includes(route))).toEqual([]);
 });
 
-test('every route is unique', () => {
-  const keys = routeSpecs().map((spec) => `${spec.method} ${spec.path}`);
-  expect(new Set(keys).size).toBe(keys.length);
-});
-
-test('no route is served both natively and through the RouteSpec adapter', async () => {
+test('every production route is native and none is left for the RouteSpec adapter', async () => {
   const native = await withOfflineContext((context) => routeKeys(createApi(context)));
   expect(native.length).toBeGreaterThan(0);
-  const adapted = routeSpecs().map((spec) => `${spec.method} ${spec.path}`);
-  expect(adapted.length).toBeGreaterThan(0);
-  expect(adapted.filter((route) => native.includes(route))).toEqual([]);
+  expect(routeSpecs()).toEqual([]);
 });
 
 describe.skipIf(!databaseAvailable)('route table', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { depotReadRoutes } from '../src/http/depot-read-routes';
+import { createDepotReadRoutes } from '../src/http/depot-read-routes';
+import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, withServer } from './fixtures/api-server';
 import { body, expectFailure, seedDepot, seedReader, seedStatement } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
@@ -49,12 +50,14 @@ const detail = {
   ],
 };
 
-test('declares the depot read routes as session GET routes', () => {
-  expect(depotReadRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
-    'session GET /api/depots/:id/statements',
-    'session GET /api/depots/:id/statements/:statementId',
-    'session GET /api/depots/:id/latest',
-  ]);
+test('serves the depot read routes as GET routes', async () => {
+  await withOfflineContext((context) => {
+    expect(routeKeys(createDepotReadRoutes(context))).toEqual([
+      'GET /:id/statements',
+      'GET /:id/statements/:statementId',
+      'GET /:id/latest',
+    ]);
+  });
 });
 
 describe.skipIf(!databaseAvailable)('depot read routes', () => {
