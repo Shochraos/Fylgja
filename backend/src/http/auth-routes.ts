@@ -49,7 +49,7 @@ async function register({ app, request }: RouteContext): Promise<Response> {
 
 async function logout(ctx: RouteContext): Promise<Response> {
   const current = signedIn(ctx);
-  if (current === undefined) return failure('signInRequired', { 'set-cookie': clearedSessionCookie() });
+  if (current === undefined) return failure('signInRequired');
   await ctx.app.sessions.remove(current.session.id);
   return noContent({ 'set-cookie': clearedSessionCookie() });
 }

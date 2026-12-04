@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { routeSpecs } from '../src/http/route-table';
 import { setupRoutes } from '../src/http/setup-routes';
-import { sessionCookieOf, withServer } from './fixtures/api-server';
+import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
 
 let hashSpy: ReturnType<typeof spyOn<typeof Bun.password, 'hash'>> | undefined;
@@ -81,7 +81,7 @@ describe.skipIf(!databaseAvailable)('setup routes', () => {
   test('a closed instance answers setupClosed before validating or hashing', async () => {
     await withServer(async ({ app, post }) => {
       expect(
-        await app.users.create({ username: 'someone', displayName: 'someone', passwordHash: null, isAdmin: false }, new Date()),
+        await app.users.create({ username: 'someone', displayName: 'someone', passwordHash: null, isAdmin: false }, apiServerStart),
       ).not.toBe('usernameTaken');
       hashSpy = spyOn(Bun.password, 'hash');
       for (const body of [{ username: 'x', password: 'short' }, { username: 'root', password }, {}]) {

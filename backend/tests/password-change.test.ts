@@ -185,6 +185,19 @@ describe.skipIf(!databaseAvailable)('changePassword', () => {
       if (calling === undefined) throw new Error('no session');
       for (let attempt = 0; attempt < 5; attempt += 1) fixture.throttle.recordFailure('alice', ip);
       expect(await changePassword(deps(fixture), caller(alice, calling), { next })).toBe('changed');
+      expect(fixture.throttle.isBlocked('alice', ip)).toBe(true);
+    });
+  });
+
+  test('a user without a password sets one despite a blocked key and the key stays blocked', async () => {
+    await withStores(async (fixture) => {
+      const carol = await seedUser(fixture.users, 'carol', null);
+      const [calling] = await sessionIds(fixture, carol.id, 1);
+      if (calling === undefined) throw new Error('no session');
+      for (let attempt = 0; attempt < 5; attempt += 1) fixture.throttle.recordFailure('carol', ip);
+      expect(await changePassword(deps(fixture), caller(carol, calling), { next })).toBe('changed');
+      expect(fixture.throttle.isBlocked('carol', ip)).toBe(true);
+      expect(await verifyPassword(next, await storedHash(fixture.users, carol.id))).toBe(true);
     });
   });
 });
