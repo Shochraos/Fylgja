@@ -94,6 +94,32 @@ describe.skipIf(!databaseAvailable)('grantHolderOwnership for accounts', () => {
   });
 });
 
+describe.skipIf(!databaseAvailable)('grantHolderOwnership on a repeat ensure', () => {
+  test('grants the owner on an existing account once its login gains a holder', async () => {
+    await withOwnershipDatabase(async (url, _db, sql) => {
+      const loginId = await seedLogin(sql, null);
+      await createAccount(url);
+      expect(await accountAccess(sql)).toEqual([]);
+      const holder = await seedUser(sql, 'holder');
+      await sql`update bank_logins set user_id = ${holder} where id = ${loginId}`;
+      await createAccount(url);
+      expect(await accountAccess(sql)).toEqual([{ account_key: accountKey, user_id: holder, role: 'owner' }]);
+    });
+  });
+
+  test('grants the owner on an existing depot once its login gains a holder', async () => {
+    await withOwnershipDatabase(async (_url, db, sql) => {
+      const loginId = await seedLogin(sql, null);
+      await createDepot(db);
+      expect(await depotAccess(sql)).toEqual([]);
+      const holder = await seedUser(sql, 'holder');
+      await sql`update bank_logins set user_id = ${holder} where id = ${loginId}`;
+      await createDepot(db);
+      expect(await depotAccess(sql)).toEqual([{ depot_key: depot.depotKey, user_id: holder, role: 'owner' }]);
+    });
+  });
+});
+
 describe.skipIf(!databaseAvailable)('grantHolderOwnership for depots', () => {
   test('grants the login holder owner on a new depot', async () => {
     await withOwnershipDatabase(async (_url, db, sql) => {

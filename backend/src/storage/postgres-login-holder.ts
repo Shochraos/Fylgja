@@ -12,7 +12,6 @@ export interface HeldLogin {
 }
 
 interface HolderFacts {
-  readonly held: boolean;
   readonly anyUser: boolean;
   readonly owner: string | undefined;
   readonly ownerId: string | undefined;
@@ -20,8 +19,7 @@ interface HolderFacts {
 
 type HolderDecision = { readonly kind: 'keep'; readonly result: HolderResult } | { readonly kind: 'assign'; readonly userId: string };
 
-function decideHolder({ held, anyUser, owner, ownerId }: HolderFacts): HolderDecision {
-  if (held) return { kind: 'keep', result: 'ready' };
+function decideHolder({ anyUser, owner, ownerId }: HolderFacts): HolderDecision {
   if (!anyUser) return { kind: 'keep', result: owner === undefined ? 'ready' : 'ownerUnknown' };
   if (ownerId !== undefined) return { kind: 'assign', userId: ownerId };
   return { kind: 'keep', result: owner === undefined ? 'loginUnowned' : 'ownerUnknown' };
@@ -39,12 +37,13 @@ class HolderRefused extends Error {
 async function lockLogin(tx: Transaction, { loginKey, bankCode }: HeldLogin): Promise<{ id: string; userId: string | null }> {
   await tx.insert(bankLogins).values({ loginKey, bankCode, updatedAt: new Date() }).onConflictDoNothing({ target: bankLogins.loginKey });
   const [row] = await tx
-    .select({ id: bankLogins.id, userId: bankLogins.userId })
+    .select({ id: bankLogins.id, bankCode: bankLogins.bankCode, userId: bankLogins.userId })
     .from(bankLogins)
     .where(eq(bankLogins.loginKey, loginKey))
     .for('update');
   requireValid(row, 'stateUnreadable');
-  return row;
+  requireValid(row.bankCode === bankCode, 'accountKeyMismatch');
+  return { id: row.id, userId: row.userId };
 }
 
 async function enabledUserId(tx: Transaction, username: string | undefined): Promise<string | undefined> {
@@ -56,10 +55,9 @@ async function enabledUserId(tx: Transaction, username: string | undefined): Pro
   return row?.id;
 }
 
-async function readFacts(tx: Transaction, held: boolean, owner: string | undefined): Promise<HolderFacts> {
-  if (held) return { held, anyUser: true, owner, ownerId: undefined };
+async function readFacts(tx: Transaction, owner: string | undefined): Promise<HolderFacts> {
   const anyUser = (await tx.select({ id: users.id }).from(users).limit(1)).length > 0;
-  return { held, anyUser, owner, ownerId: anyUser ? await enabledUserId(tx, owner) : undefined };
+  return { anyUser, owner, ownerId: anyUser ? await enabledUserId(tx, owner) : undefined };
 }
 
 export async function prepareLoginHolder(db: Database, login: HeldLogin, owner: string | undefined): Promise<HolderResult> {
@@ -67,7 +65,8 @@ export async function prepareLoginHolder(db: Database, login: HeldLogin, owner: 
   try {
     await db.transaction(async (tx) => {
       const row = await lockLogin(tx, login);
-      const decision = decideHolder(await readFacts(tx, row.userId !== null, username));
+      if (row.userId !== null) return;
+      const decision = decideHolder(await readFacts(tx, username));
       if (decision.kind === 'assign') {
         await tx.update(bankLogins).set({ userId: decision.userId, updatedAt: new Date() }).where(eq(bankLogins.id, row.id));
       } else if (decision.result !== 'ready') {

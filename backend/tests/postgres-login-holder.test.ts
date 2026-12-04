@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { prepareLoginHolder } from '../src/storage/postgres-login-holder';
-import { withClient } from './fixtures/postgres-store';
+import { rejectionOf, withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const login = { loginKey: '50010517', bankCode: '50010517' } as const;
@@ -50,12 +50,22 @@ describe.skipIf(!databaseAvailable)('prepareLoginHolder', () => {
     });
   });
 
-  test('loginUnowned when users exist and no owner is given, and creates no account', async () => {
+  test('loginUnowned when users exist and no owner is given, and creates no login', async () => {
     await withHolderDatabase(async (db, sql) => {
       await seedUser(sql, 'admin');
       expect(await prepareLoginHolder(db, login, undefined)).toBe('loginUnowned');
       expect(await logins(sql)).toEqual([]);
-      expect(await sql`select id from accounts`).toEqual([]);
+    });
+  });
+
+  test('refuses a login row with another bank code and sets no holder', async () => {
+    await withHolderDatabase(async (db, sql) => {
+      await seedUser(sql, 'holder');
+      await sql`insert into bank_logins (login_key, bank_code, updated_at) values (${login.loginKey}, '12345678', now())`;
+      expect(await rejectionOf(prepareLoginHolder(db, login, 'holder').then(() => undefined))).toMatchObject({
+        reason: 'accountKeyMismatch',
+      });
+      expect(await logins(sql)).toEqual([{ login_key: login.loginKey, bank_code: '12345678', user_id: null }]);
     });
   });
 
