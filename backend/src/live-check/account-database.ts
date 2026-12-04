@@ -1,30 +1,12 @@
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { ingBankCode, ingCurrency } from '../banking/fints/ing-reader';
-import { closeDatabase, type Database, openDatabase } from '../storage/database';
-import { migrateDatabase } from '../storage/migrate';
+import { closeDatabase, type Database } from '../storage/database';
+import { openMigratedDatabase } from '../storage/migrated-database';
 import { PostgresAccountStore } from '../storage/postgres-account-store';
 import { PostgresDepotStore } from '../storage/postgres-depot-store';
 import { prepareLoginHolder } from '../storage/postgres-login-holder';
 import { retryUntilReady, type WaitClock } from './database-wait';
 import type { StoreSettings } from './store-settings';
-
-const connectionTimeoutSeconds = 5;
-
-async function prepare(databaseUrl: string): Promise<Database | undefined> {
-  let db: Database;
-  try {
-    db = openDatabase(databaseUrl, { connectionTimeoutSeconds });
-  } catch {
-    return undefined;
-  }
-  try {
-    await migrateDatabase(db);
-    return db;
-  } catch {
-    await closeDatabase(db).catch(() => {});
-    return undefined;
-  }
-}
 
 async function holderProblem(db: Database, owner: string | undefined): Promise<BankStoresProblem | undefined> {
   try {
@@ -49,7 +31,7 @@ export async function withBankStores<R>(
   run: (store: PostgresAccountStore, depots: PostgresDepotStore) => Promise<R>,
   wait: { readonly clock: WaitClock; readonly onWaiting: () => void },
 ): Promise<R | BankStoresProblem> {
-  const db = await retryUntilReady(() => prepare(settings.databaseUrl), wait.clock, wait.onWaiting);
+  const db = await retryUntilReady(() => openMigratedDatabase(settings.databaseUrl), wait.clock, wait.onWaiting);
   if (db === undefined) return 'databaseUnavailable';
   try {
     const problem = await holderProblem(db, scope.owner);

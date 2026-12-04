@@ -89,12 +89,14 @@ describe.skipIf(!databaseAvailable)('resolveSession', () => {
     });
   });
 
-  test('refuses the session of a disabled user', async () => {
-    await withHarness(async ({ app, sql }) => {
+  test('refuses the session of a disabled user without touching it', async () => {
+    await withHarness(async ({ app, sql, setNow }) => {
       const user = await seedUser(app, 'alice');
       const token = await signIn(app, user.id);
       await sql`update users set disabled_at = now() where id = ${user.id}`;
+      setNow(60_000);
       expect(await resolveSession(app, withCookie(`ft_session=${token}`))).toBeUndefined();
+      expect(await lastSeen(sql)).toEqual([start]);
     });
   });
 

@@ -2,7 +2,7 @@ import type { SessionRecord, UserRecord } from '../auth/auth-store';
 import { isSessionLive, sessionLifetime } from '../auth/session-lifetime';
 import { hashSessionToken } from '../auth/session-token';
 import type { AppContext } from './app-context';
-import { readCookie } from './cookies';
+import { readCookie, sessionCookieName } from './cookies';
 
 export interface ResolvedSession {
   readonly user: UserRecord;
@@ -10,7 +10,7 @@ export interface ResolvedSession {
 }
 
 async function liveSession(app: AppContext, request: Request, now: Date): Promise<SessionRecord | undefined> {
-  const token = readCookie(request, 'ft_session');
+  const token = readCookie(request, sessionCookieName);
   const hash = token === undefined ? undefined : hashSessionToken(token);
   const session = hash === undefined ? undefined : await app.sessions.findByHash(hash);
   if (session === undefined || isSessionLive(session, now)) return session;

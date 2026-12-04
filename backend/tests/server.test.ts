@@ -44,7 +44,32 @@ const syntheticRoutes: readonly RouteSpec[] = [
       throw new Error('SYNTHETIC_HANDLER_CANARY');
     },
   },
+  {
+    method: 'POST',
+    path: '/api/test/throws',
+    access: 'public',
+    handler: async (ctx) => {
+      throw new Error(`SYNTHETIC_HANDLER_CANARY ${await ctx.request.text()}`);
+    },
+  },
+  { method: 'DELETE', path: '/api/test/empty', access: 'public', handler: async () => new Response(null, { status: 204 }) },
+  { method: 'GET', path: '/api/test/empty', access: 'public', handler: async () => new Response(null, { status: 204 }) },
 ];
+
+async function capturedStderr(run: () => Promise<void>): Promise<string> {
+  const original = process.stderr.write;
+  let captured = '';
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    captured += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    await run();
+  } finally {
+    process.stderr.write = original;
+  }
+  return captured;
+}
 
 interface Harness {
   readonly app: AppContext;
@@ -139,7 +164,10 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
       await app.users.setPassword(user.id, 'hash', true, start);
       const cookie = await cookieFor(app, user);
       await expectFailure(await fetch(`${base}/api/test/session`, { headers: { cookie } }), 403, 'passwordChangeRequired');
-      const allowed = await fetch(`${base}/api/test/session`, { method: 'POST', headers: { cookie, origin } });
+      const allowed = await fetch(`${base}/api/test/session`, {
+        method: 'POST',
+        headers: { cookie, origin, 'content-type': 'application/json' },
+      });
       expect(allowed.status).toBe(200);
       expect(await allowed.json()).toEqual({ user: 'alice' });
     });
@@ -151,6 +179,44 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
       await expectFailure(await fetch(`${base}/api/test/admin`, { headers: { cookie: member } }), 403, 'adminRequired');
       const admin = await cookieFor(app, await seedUser(app, 'root', true));
       expect((await fetch(`${base}/api/test/admin`, { headers: { cookie: admin } })).status).toBe(200);
+    });
+  });
+
+  test('a thrown handler logs only the route, never request data', async () => {
+    await withServer(async ({ base, origin }) => {
+      const canary = 'SYNTHETIC_REQUEST_CANARY';
+      const stderr = await capturedStderr(async () => {
+        const headers = { origin, 'content-type': 'application/json', cookie: `ft_session=${canary}`, 'x-note': canary };
+        const posted = await fetch(`${base}/api/test/throws?q=${canary}`, { method: 'POST', body: `{"p":"${canary}"}`, headers });
+        await expectFailure(posted, 500, 'internalError');
+        const got = await fetch(`${base}/api/test/throws?q=${canary}`, { headers: { cookie: `ft_session=${canary}`, 'x-note': canary } });
+        await expectFailure(got, 500, 'internalError');
+      });
+      expect(stderr).toBe('Request failed: POST /api/test/throws\nRequest failed: GET /api/test/throws\n');
+      expect(stderr.includes(canary)).toBe(false);
+      expect(stderr.includes('SYNTHETIC_HANDLER_CANARY')).toBe(false);
+    });
+  });
+
+  test('every write needs a JSON content type, even without a body', async () => {
+    await withServer(async ({ base, origin }) => {
+      await expectFailure(await fetch(`${base}/api/test/empty`, { method: 'DELETE', headers: { origin } }), 400, 'invalidRequest');
+      const plain = { origin, 'content-type': 'text/plain' };
+      await expectFailure(await fetch(`${base}/api/test/empty`, { method: 'DELETE', headers: plain }), 400, 'invalidRequest');
+      const json = { origin, 'content-type': 'application/json' };
+      const reached = await fetch(`${base}/api/test/empty`, { method: 'DELETE', headers: json });
+      expect(reached.status).toBe(204);
+    });
+  });
+
+  test('handler responses get cache-control no-store', async () => {
+    await withServer(async ({ base, origin }) => {
+      const got = await fetch(`${base}/api/test/empty`);
+      expect(got.status).toBe(204);
+      expect(got.headers.get('cache-control')).toBe('no-store');
+      const deleted = await fetch(`${base}/api/test/empty`, { method: 'DELETE', headers: { origin, 'content-type': 'application/json' } });
+      expect(deleted.status).toBe(204);
+      expect(deleted.headers.get('cache-control')).toBe('no-store');
     });
   });
 
@@ -240,6 +306,11 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
       await expectFailure(await fetch(`${base}/api/test/public`, { method: 'DELETE', headers: { origin } }), 405, 'methodNotAllowed');
       await expectFailure(await fetch(`${base}/api/test/public`, { method: 'PATCH', headers: { origin } }), 405, 'methodNotAllowed');
       await expectFailure(await fetch(`${base}/api/test/admin`, { method: 'PUT', headers: { origin } }), 405, 'methodNotAllowed');
+      await expectFailure(await fetch(`${base}/api/test/public`, { method: 'OPTIONS', headers: { origin } }), 405, 'methodNotAllowed');
+      const head = await fetch(`${base}/api/test/public`, { method: 'HEAD' });
+      expect(head.status).toBe(405);
+      expect(head.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      expect(head.headers.get('cache-control')).toBe('no-store');
     });
   });
 });

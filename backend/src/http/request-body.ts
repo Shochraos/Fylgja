@@ -1,6 +1,6 @@
 const maxBodyBytes = 65_536;
 
-function isJsonContentType(value: string | null): boolean {
+export function isJsonContentType(value: string | null): boolean {
   return value?.split(';')[0]?.trim().toLowerCase() === 'application/json';
 }
 

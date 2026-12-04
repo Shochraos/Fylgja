@@ -3,6 +3,7 @@ import type { AppContext } from './app-context';
 import { failure } from './json-response';
 import { isAllowedOrigin } from './origin-check';
 import { resolveSession } from './request-auth';
+import { isJsonContentType } from './request-body';
 import type { RouteSpec } from './route-spec';
 import { routeSpecs } from './route-table';
 import { clientAddress } from './trusted-proxy';
@@ -23,8 +24,15 @@ function originAllowed(app: AppContext, request: Request): boolean {
   return isAllowedOrigin({ origin, host }, app.settings.publicUrl);
 }
 
+function noStore(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set('cache-control', 'no-store');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 async function guarded(app: AppContext, spec: RouteSpec, request: BunRequest, clientIp: string): Promise<Response> {
   if (spec.method !== 'GET' && !originAllowed(app, request)) return failure('originRejected');
+  if (spec.method !== 'GET' && !isJsonContentType(request.headers.get('content-type'))) return failure('invalidRequest');
   const params: Readonly<Record<string, string>> = request.params;
   if (spec.access === 'public') return spec.handler({ request, params, app, clientIp, user: undefined, session: undefined });
   const resolved = await resolveSession(app, request);
@@ -39,7 +47,7 @@ async function runRoute(app: AppContext, spec: RouteSpec, request: BunRequest, s
   try {
     const peer = server.requestIP(request)?.address ?? unknownPeer;
     const clientIp = clientAddress(peer, request.headers.get('x-forwarded-for'), app.settings.trustedProxies);
-    return await guarded(app, spec, request, clientIp);
+    return noStore(await guarded(app, spec, request, clientIp));
   } catch {
     process.stderr.write(`Request failed: ${spec.method} ${spec.path}\n`);
     return failure('internalError');

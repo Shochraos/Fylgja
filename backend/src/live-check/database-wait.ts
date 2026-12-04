@@ -5,6 +5,8 @@ export interface WaitClock {
 
 export const databaseWait = { timeoutMs: 30_000, intervalMs: 1_000 } as const;
 
+export const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
+
 export async function retryUntilReady<T>(
   attempt: () => Promise<T | undefined>,
   clock: WaitClock,

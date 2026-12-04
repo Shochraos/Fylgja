@@ -1,4 +1,4 @@
-const sessionCookieName = 'ft_session';
+export const sessionCookieName = 'ft_session';
 const sessionMaxAgeSeconds = 2_592_000;
 const sessionAttributes = 'Path=/; HttpOnly; Secure; SameSite=Lax';
 

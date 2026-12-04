@@ -2,47 +2,36 @@ import { createAppContext } from '../src/http/app-context';
 import { startServer } from '../src/http/server';
 import { type ServerProblem, serverMessages } from '../src/http/server-messages';
 import { readServerSettings, type ServerSettings } from '../src/http/server-settings';
-import { retryUntilReady } from '../src/live-check/database-wait';
-import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
-import { migrateDatabase } from '../src/storage/migrate';
+import { retryUntilReady, waitingForDatabase } from '../src/live-check/database-wait';
+import { closeDatabase, type Database } from '../src/storage/database';
+import { openMigratedDatabase } from '../src/storage/migrated-database';
 
-const connectionTimeoutSeconds = 5;
-const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
+interface StopSignal {
+  readonly stopped: Promise<void>;
+  readonly requested: () => boolean;
+}
 
 function report(problem: ServerProblem): void {
   process.stderr.write(`${serverMessages[problem]}\n`);
 }
 
-async function prepare(databaseUrl: string): Promise<Database | undefined> {
-  let db: Database;
-  try {
-    db = openDatabase(databaseUrl, { connectionTimeoutSeconds });
-  } catch {
-    return undefined;
-  }
-  try {
-    await migrateDatabase(db);
-    return db;
-  } catch {
-    await closeDatabase(db).catch(() => {});
-    return undefined;
-  }
-}
-
-function stopSignal(): Promise<void> {
-  return new Promise((resolve) => {
+function listenForStop(): StopSignal {
+  let requested = false;
+  const stopped = new Promise<void>((resolve) => {
     const stop = () => {
       process.off('SIGTERM', stop);
       process.off('SIGINT', stop);
+      requested = true;
       resolve();
     };
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
   });
+  return { stopped, requested: () => requested };
 }
 
-async function serve(db: Database, settings: ServerSettings): Promise<number> {
-  const stopped = stopSignal();
+async function serve(db: Database, settings: ServerSettings, signal: StopSignal): Promise<number> {
+  if (signal.requested()) return 0;
   let server: ReturnType<typeof startServer>;
   try {
     server = startServer(
@@ -54,7 +43,7 @@ async function serve(db: Database, settings: ServerSettings): Promise<number> {
     return 1;
   }
   process.stdout.write(`Listening on port ${settings.port}.\n`);
-  await stopped;
+  await signal.stopped;
   await server.stop();
   return 0;
 }
@@ -65,9 +54,10 @@ async function main(): Promise<number> {
     report(settings);
     return 2;
   }
+  const signal = listenForStop();
   const clock = { now: () => Date.now(), sleep: (ms: number) => Bun.sleep(ms) };
   const db = await retryUntilReady(
-    () => prepare(settings.databaseUrl),
+    () => openMigratedDatabase(settings.databaseUrl),
     clock,
     () => process.stderr.write(`${waitingForDatabase}\n`),
   );
@@ -76,7 +66,7 @@ async function main(): Promise<number> {
     return 1;
   }
   try {
-    return await serve(db, settings);
+    return await serve(db, settings, signal);
   } finally {
     await closeDatabase(db);
   }
