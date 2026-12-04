@@ -6,6 +6,7 @@ export const fakeDepot = { depotKey: 'fixture-depot', depotNumber: '0000000045' 
 export const depotScenarios = [
   'depot',
   'depot-pages',
+  'depot-repeated-mark',
   'depot-wrong-account',
   'depot-total',
   'depot-frame',
@@ -22,7 +23,7 @@ export type DepotOrder = Segment & {
   currency?: unknown;
   priceQuality?: unknown;
   maxEntries?: unknown;
-  paginationMarker?: string;
+  continuationMark?: string;
 };
 
 export interface DepotAnswer {
@@ -152,16 +153,17 @@ function statementText(scenario: DepotScenario, part: 'only' | 'first' | 'second
 }
 
 export function fakeDepotAnswer(scenario: DepotScenario, order: DepotOrder, canary: string): DepotAnswer {
-  const { depot, paginationMarker } = order;
+  const { depot, continuationMark } = order;
   fixtureAssert(depot?.accountNumber?.padStart(10, '0') === fakeDepot.depotNumber && depot.bank?.bankId === bankId);
   fixtureAssert(depot.subAccountId === undefined && order.currency === undefined);
   fixtureAssert(order.priceQuality === undefined && order.maxEntries === undefined);
-  const paged = scenario === 'depot-pages';
-  fixtureAssert(paginationMarker === undefined || (paged && paginationMarker === nextPage));
-  const continued = paginationMarker !== undefined;
+  const paged = scenario === 'depot-pages' || scenario === 'depot-repeated-mark';
+  fixtureAssert(continuationMark === undefined || (paged && continuationMark === nextPage));
+  const continued = continuationMark !== undefined;
   const ref = order.header.segNr;
   const part = paged ? (continued ? 'second' : 'first') : 'only';
-  const feedback = part === 'first' ? '3040::More:PAGE?+2' : '0020::Executed';
+  const marked = part === 'first' || scenario === 'depot-repeated-mark';
+  const feedback = marked ? '3040::More:PAGE?+2' : '0020::Executed';
   return {
     request: continued ? 'HKWPD:next' : 'HKWPD',
     segments: [

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, type Mock, spyOn, test } from 'bun:test';
-import type { FinTSTransport } from 'lib-fints';
+import type { FinTSTransport, Segment } from 'lib-fints';
+import { Message } from 'lib-fints';
 import { mt535FrameSummary } from '../src/banking/fints/failure-stage';
 import {
   fakeDepot,
@@ -80,11 +81,45 @@ test('reads the depot digit for digit over one login', async () => {
   ]);
 });
 
-test('a depot answer paged with 3040 stops after one HKWPD because lib-fints sends no continuation', async () => {
-  const { result, seen, events } = await readDepot('depot-pages');
+test('reads a depot answer paged over two HKWPD exchanges', async () => {
+  const marks: (string | undefined)[] = [];
+  const recordMarks =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      const order = Message.decode(wire).findSegment<Segment & { continuationMark?: string }>('HKWPD');
+      if (order) marks.push(order.continuationMark);
+      return exchange(url, wire);
+    };
+  const { result, seen, events, connection } = await readDepot('depot-pages', recordMarks);
+  expect(result).toEqual({ kind: 'complete', statement: fakeDepotStatement, session: connection.session() ?? '' });
+  expect(dialogsOf(seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKWPD', 'HKWPD:next', 'HKEND'],
+  ]);
+  expect(marks).toEqual([undefined, 'PAGE+2']);
+  expect(frameEvents(events)).toEqual([]);
+});
+
+test('a repeated mark on the last depot page ends incomplete like statements', async () => {
+  const { result, seen } = await readDepot('depot-repeated-mark');
   expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'statementSequenceBroken' });
-  expect(seen.filter((request) => request.startsWith('HKWPD'))).toEqual(['HKWPD']);
-  expect(events.filter((event) => event.kind === 'stage' || event.kind === 'mt535Frame')).toEqual([]);
+  expect(seen.filter((request) => request.startsWith('HKWPD'))).toEqual(['HKWPD', 'HKWPD:next']);
+});
+
+test('a fresh mark on the last depot page is caught by the MT535 page order', async () => {
+  const freshMark =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      if (wire.includes('PAGE?+3')) return exchange(url, wire.replace('PAGE?+3', 'PAGE?+2'));
+      const reply = await exchange(url, wire);
+      if (!wire.includes("'HKWPD:") || !wire.includes('PAGE?+2')) return reply;
+      const marked = reply.replace('0020::Executed', '3040::More:PAGE?+3');
+      return marked.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(marked.length).padStart(12, '0')}`);
+    };
+  const { result, seen, events } = await readDepot('depot-pages', freshMark);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'depotIncomplete' });
+  expect(seen.filter((request) => request.startsWith('HKWPD'))).toEqual(['HKWPD', 'HKWPD:next', 'HKWPD:next']);
+  expect(frameEvents(events)).toMatchObject([{ kind: 'mt535Frame', expected: 'page' }]);
 });
 
 test('reads an inactive depot as zero holdings without a total', async () => {

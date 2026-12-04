@@ -404,6 +404,19 @@ index fb1b0de93b76d1d60357678c89e28a8c332bba1c..93d2af745a3349c322cae84a2d395bc5
          if (this.config.selectedTanMethod &&
              this.config.selectedTanMethod.tanMediaRequirement > TanMediaRequirement.NotAllowed &&
              this.config.isTransactionSupported(HKTAB.Id)) {
+diff --git a/dist/interactions/portfolioInteraction.js b/dist/interactions/portfolioInteraction.js
+index ad209fd6853501c871e03ed9a3d9e3dc67ff27ca..1ff37a00608cf0ce75648b45384d89ab9a24a1ff 100644
+--- a/dist/interactions/portfolioInteraction.js
++++ b/dist/interactions/portfolioInteraction.js
+@@ -37,7 +37,7 @@ export class PortfolioInteraction extends CustomerOrderInteraction {
+             currency: this.currency,
+             priceQuality: this.priceQuality,
+             maxEntries: this.maxEntries,
+-            paginationMarker: this.paginationMarker,
++            continuationMark: this.paginationMarker,
+         };
+         return [hkwpd];
+     }
 diff --git a/dist/interactions/statementInteractionCAMT.js b/dist/interactions/statementInteractionCAMT.js
 index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..c43cbce40142cca3700d95f242f3e9b211999970 100644
 --- a/dist/interactions/statementInteractionCAMT.js
@@ -889,6 +902,18 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b1
  export class Mt940Tokenizer {
      input;
      position = 0;
+diff --git a/dist/segments/HKWPD.js b/dist/segments/HKWPD.js
+index 640fef71352660dfb0599738e85c3b18ef7cba21..5ad5564c285b64dbf28b149a593e9b9af04b7198 100644
+--- a/dist/segments/HKWPD.js
++++ b/dist/segments/HKWPD.js
+@@ -18,6 +18,6 @@ export class HKWPD extends SegmentDefinition {
+         new AlphaNumeric('currency', 0, 1, 3),
+         new AlphaNumeric('priceQuality', 0, 1, 1),
+         new Numeric('maxEntries', 0, 1, 4),
+-        new AlphaNumeric('paginationMarker', 0, 1, 35),
++        new AlphaNumeric('continuationMark', 0, 1, 35),
+     ];
+ }
 diff --git a/dist/types/bankAccount.d.ts b/dist/types/bankAccount.d.ts
 index 5b447dc8f4d45702f71894d51faa107afb423545..2c00c012e1b2b4814010a14b28b66d6183592507 100644
 --- a/dist/types/bankAccount.d.ts
@@ -1013,6 +1038,19 @@ index 88e41b5780e6df9a424f3fcf40b22824956284a6..26b00a6fb848374907a2a4bba2513de7
      parse(): Statement[];
      parseInfoToAccountOwner(infoToAccountOwner: string): void;
      parsePurpose(transaction: Transaction): void;
+diff --git a/dist/types/segments/HKWPD.d.ts b/dist/types/segments/HKWPD.d.ts
+index d47bc406e50d811228f91cebff5ea38b39e43da4..6a33163f8ad5fb67abc47d098a2a010ce2980f2b 100644
+--- a/dist/types/segments/HKWPD.d.ts
++++ b/dist/types/segments/HKWPD.d.ts
+@@ -27,7 +27,7 @@ export type HKWPDSegment = {
+      * Pagination marker
+      * Optional: If a pagination marker was previously returned
+      */
+-    paginationMarker?: string;
++    continuationMark?: string;
+ };
+ /**
+  * Geschäftsvorfälle: C.4.3.1 Depotaufstellung
 diff --git a/dist/types/statement.d.ts b/dist/types/statement.d.ts
 index 02aa9af276ed00a8be02941f78eea192989d54c2..75c5af960f13c0a5235729c87770142a6d603659 100644
 --- a/dist/types/statement.d.ts

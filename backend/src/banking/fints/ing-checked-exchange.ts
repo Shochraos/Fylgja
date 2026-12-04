@@ -77,12 +77,12 @@ function checkAccountOrder(order: Segment, orderId: string, context: ExchangeCon
 function checkDepotOrder(order: Segment, context: ExchangeContext) {
   const { depot: read } = context;
   requireValid(read && read.phase === 'depot' && !read.statementFinished, 'unexpectedError');
-  const { depot, currency, priceQuality, maxEntries, paginationMarker } = segmentFields(order, 'unexpectedError');
+  const { depot, currency, priceQuality, maxEntries, continuationMark } = segmentFields(order, 'unexpectedError');
   const named = segmentFields(depot, 'unexpectedError');
   const sameDepot = sameAccountNumber(named.accountNumber, read.depot.accountNumber) && named.subAccountId === undefined;
   requireValid(sameDepot && matchesBank(named.bank), 'unexpectedError');
   requireValid(currency === undefined && priceQuality === undefined && maxEntries === undefined, 'unexpectedError');
-  requireValid((paginationMarker || undefined) === read.continuationMark, 'unexpectedError');
+  requireValid((continuationMark || undefined) === read.continuationMark, 'unexpectedError');
 }
 
 function checkedRequest(wire: string, context: ExchangeContext, diagnostics: Diagnostics | undefined) {
