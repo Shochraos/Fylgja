@@ -1,7 +1,7 @@
 import type { AccountType, FinTSConfig, Segment } from 'lib-fints';
 import { isRecord, isUnknownArray } from './checks';
 import { accountTypeLabel, currencyLabel, isReadableEntry, listsOwnOrder } from './ing-account-match';
-import { namesDepot } from './ing-depot-match';
+import { identifiedDepot } from './ing-depot-match';
 import type { SdkCall } from './library-calls';
 
 export interface AccountLabels {
@@ -56,18 +56,19 @@ function ibanLabel(entry: Record<string, unknown>, listed: ListedIbans): Account
   return listed.get(entryKey(entry)) === entry.iban ? 'listed' : 'sepa';
 }
 
-function configuredName(entry: Record<string, unknown>, configured: ConfiguredNames): string | undefined {
-  const iban = entry.iban;
+function configuredName(entry: unknown, entries: readonly unknown[], configured: ConfiguredNames): string | undefined {
+  const iban = isRecord(entry) ? entry.iban : undefined;
   if (typeof iban === 'string' && iban) {
     const account = configured.accounts.find((candidate) => candidate.iban === iban);
     if (account) return account.accountKey;
   }
-  return configured.depots.find((depot) => namesDepot(entry, depot.depotNumber))?.depotKey;
+  return configured.depots.find((depot) => identifiedDepot(entries, depot.depotNumber) === entry)?.depotKey;
 }
 
 function labelEntry(
   entry: unknown,
   position: number,
+  entries: readonly unknown[],
   config: FinTSConfig,
   configured: ConfiguredNames,
   listed: ListedIbans,
@@ -84,7 +85,7 @@ function labelEntry(
     balance: listsOwnOrder(fields, 'HKSAL'),
     depot: listsOwnOrder(fields, 'HKWPD'),
     supported: isReadableEntry(entry, config, discoveries, sdk),
-    configured: configuredName(fields, configured),
+    configured: configuredName(entry, entries, configured),
   });
 }
 
@@ -95,7 +96,6 @@ export function labelAccounts(
   discoveries: readonly Segment[],
   sdk: SdkCall,
 ): readonly AccountLabels[] {
-  return Object.freeze(
-    userEntries(config).map((entry, index) => labelEntry(entry, index + 1, config, configured, listed, discoveries, sdk)),
-  );
+  const entries = userEntries(config);
+  return Object.freeze(entries.map((entry, index) => labelEntry(entry, index + 1, entries, config, configured, listed, discoveries, sdk)));
 }

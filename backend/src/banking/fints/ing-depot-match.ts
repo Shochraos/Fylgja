@@ -43,16 +43,27 @@ export function namesDepot(candidate: unknown, depotNumber: string): boolean {
   );
 }
 
-export function selectDepot(entries: unknown, depotNumber: string, config: FinTSConfig, sdk: SdkCall): DepotSelection {
-  if (!isUnknownArray(entries)) return refused('accountNotFound');
-  const matches = entries.filter(
+function numbered(entries: readonly unknown[], depotNumber: string): BankAccount[] {
+  return entries.filter(
     (candidate): candidate is BankAccount => isRecord(candidate) && sameAccountNumber(candidate.accountNumber, depotNumber),
   );
+}
+
+export function identifiedDepot(entries: unknown, depotNumber: string): unknown {
+  if (!isUnknownArray(entries)) return undefined;
+  const matches = numbered(entries, depotNumber);
+  const entry = matches[0];
+  return matches.length === 1 && namesDepot(entry, depotNumber) ? entry : undefined;
+}
+
+export function selectDepot(entries: unknown, depotNumber: string, config: FinTSConfig, sdk: SdkCall): DepotSelection {
+  if (!isUnknownArray(entries)) return refused('accountNotFound');
+  const matches = numbered(entries, depotNumber);
   const entry = matches[0];
   if (matches.length !== 1 || !entry) return refused('accountNotFound');
   const subAccountId: unknown = entry.subAccountId;
   if (subAccountId !== undefined && typeof subAccountId !== 'string') return refused('replyMalformed');
-  if (subAccountId !== undefined || !matchesBank(entry.bank)) return refused('accountNotFound');
+  if (!namesDepot(entry, depotNumber)) return refused('accountNotFound');
   if (!isSupportedDepot(entry, config, sdk)) return refused('accountNotSupported');
   return { kind: 'selected', entry, depot: Object.freeze({ accountNumber: entry.accountNumber }) };
 }

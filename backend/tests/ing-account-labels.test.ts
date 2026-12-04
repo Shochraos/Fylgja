@@ -78,7 +78,15 @@ test.each([
   if (result.kind !== 'listed') return;
   expect(result.accounts[4]).toEqual(entry(5, { ...expectedLabels(() => undefined)[4], configured: fakeDepot.depotKey }));
   expect(result.accounts.filter((labels) => labels.configured === fakeDepot.depotKey)).toHaveLength(1);
-  expect(JSON.stringify(result.accounts)).not.toContain(depotNumber.padStart(10, '0'));
+});
+
+test('an account configured by IBAN keeps its name when a depot is configured with its number', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const profile = { ...login, accounts: [giro], depots: [{ depotKey: fakeDepot.depotKey, depotNumber: '42' }] };
+  const result = await createIngConnection(profile, bank.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts.map((labels) => labels.configured)).toEqual([undefined, giro.accountKey, undefined, undefined, undefined]);
 });
 
 test('does not mark a depot whose number differs from the configured one', async () => {

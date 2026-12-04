@@ -3,7 +3,7 @@ import type { BankAccount } from 'lib-fints';
 import { FinTSClient, FinTSConfig } from 'lib-fints';
 import { fakeDepot, fakeIng, fakeIngBank, otherBankCode } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode } from '../src/banking/fints/ing-account-match';
-import { selectDepot } from '../src/banking/fints/ing-depot-match';
+import { identifiedDepot, namesDepot, selectDepot } from '../src/banking/fints/ing-depot-match';
 import { ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { untracked } from '../src/banking/fints/library-calls';
 
@@ -85,6 +85,38 @@ test.each(refusals)('refuses %s', async (_name, change, reason) => {
 
 test('refuses a depot number the UPD does not list', async () => {
   expect(await selectWith((depot) => depot, '46')).toEqual({ kind: 'refused', reason: 'accountNotFound' });
+});
+
+const changedEntries = async (change: Change) => {
+  const { entries, depot } = await depotConfig();
+  const changed = change({ ...depot });
+  return [...entries.filter((entry) => entry !== depot), ...(Array.isArray(changed) ? changed : [changed])];
+};
+
+test.each([...accepted.map(([name, change]) => [name, change, 'selected'] as const), ...refusals])(
+  'the listing identifies the depot exactly when the read finds it: %s',
+  async (_name, change, outcome) => {
+    const entries = await changedEntries(change);
+    const { config } = await depotConfig();
+    const identified = identifiedDepot(entries, fakeDepot.depotNumber);
+    const selection = selectDepot(entries, fakeDepot.depotNumber, config, untracked);
+    const found = outcome !== 'accountNotFound' && outcome !== 'replyMalformed';
+    expect(identified !== undefined).toBe(found);
+    if (selection.kind === 'selected') expect(identified).toBe(selection.entry);
+  },
+);
+
+test('names a depot only by its number at ING without a sub-account', async () => {
+  const { depot } = await depotConfig();
+  expect(namesDepot(depot, fakeDepot.depotNumber)).toBe(true);
+  expect(namesDepot(depot, '45')).toBe(true);
+  expect(namesDepot(depot, '46')).toBe(false);
+  expect(namesDepot({ ...depot, subAccountId: '1' }, fakeDepot.depotNumber)).toBe(false);
+  expect(namesDepot({ ...depot, bank: { country: 280, bankId: otherBankCode } }, fakeDepot.depotNumber)).toBe(false);
+  expect(namesDepot({ ...depot, bank: { country: 276, bankId: ingBankCode } }, fakeDepot.depotNumber)).toBe(false);
+  expect(namesDepot({ ...depot, accountNumber: 45 }, fakeDepot.depotNumber)).toBe(false);
+  expect(namesDepot(undefined, fakeDepot.depotNumber)).toBe(false);
+  expect(identifiedDepot(undefined, fakeDepot.depotNumber)).toBeUndefined();
 });
 
 test('refuses a UPD that is not a list', async () => {
