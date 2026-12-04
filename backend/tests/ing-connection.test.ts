@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { FinTSTransport } from 'lib-fints';
-import { fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngConnection, type IngLoginProfile } from '../src/banking/fints/ing-connection';
 import type { ReadResult } from '../src/banking/fints/types';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
@@ -269,4 +269,39 @@ test('checks a balance reply against the account being read, not the giro', asyn
   expect(amountsOf(giroResult ?? { kind: 'failed', authRejected: false, reason: 'unexpectedError' })).toEqual([-1234n, -1234n, 8000n]);
   expectSafeDiagnostic(savings ?? { kind: 'complete' }).toEqual({ kind: 'failed', authRejected: false, reason: 'balanceInvalid' });
   expect(amountsOf(discovered ?? { kind: 'failed', authRejected: false, reason: 'unexpectedError' })).toEqual([-750n, -750n, 4400n]);
+});
+
+const emptyProfile: IngLoginProfile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: [], depots: [] };
+const giroEntry = { entryKind: 'account', iban: fakeIng.iban, depotNumber: null, currency: 'EUR', bankKind: 'checking', supported: true };
+const otherEntry = { ...giroEntry, iban: 'DE43500105170000000041' };
+
+test('the depot scenario lists the depot by its number as supported', async () => {
+  const bank = fakeIngBank('depot');
+  const connection = createIngConnection(emptyProfile, bank.exchange, fakeNow);
+  const result = await connection.listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts).toMatchObject([
+    otherEntry,
+    giroEntry,
+    { entryKind: 'depot', iban: null, depotNumber: fakeDepot.depotNumber, currency: 'EUR', bankKind: 'depot', supported: true },
+  ]);
+  expect(result.accounts.map((listed) => listed.labels.configured)).toEqual([undefined, undefined, undefined]);
+  expect(result.accounts[2]?.labels).toMatchObject({ depot: true, supported: false });
+  expect(JSON.stringify(result.accounts)).not.toContain(privateCanary);
+  expect(bank.seen).not.toContain('HKWPD');
+});
+
+test('a depot entry without the depot order is an unsupported account without IBAN', async () => {
+  const result = await createIngConnection(emptyProfile, fakeIngBank('depot-unsupported').exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts[2]).toMatchObject({
+    entryKind: 'account',
+    iban: null,
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: 'depot',
+    supported: false,
+  });
 });

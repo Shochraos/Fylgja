@@ -3,6 +3,7 @@ import type { FinTSTransport } from 'lib-fints';
 import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { AccountLabels } from '../src/banking/fints/ing-account-labels';
 import { createIngConnection, type IngLoginProfile } from '../src/banking/fints/ing-connection';
+import type { ListedEntry } from '../src/banking/listed-entry';
 import { dialogsOf } from './fixtures/sync-dialog';
 
 const giro = { accountKey: fakeIng.accountKey, iban: fakeIng.iban };
@@ -43,6 +44,8 @@ const entry = (position: number, labels: Partial<AccountLabels>): AccountLabels 
   ...labels,
 });
 
+const labelsOf = (entries: readonly ListedEntry[]) => entries.map((listed) => listed.labels);
+
 const expectedLabels = (configured: (key: string) => string | undefined) => [
   entry(1, {}),
   entry(2, { configured: configured(giro.accountKey) }),
@@ -57,13 +60,13 @@ test.each(['mt940', 'camt'] as const)('%s: lists every UPD entry in order with l
   const result = await connection.listAccounts();
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
-  expect(result.accounts).toEqual(expectedLabels((key) => key));
+  expect(labelsOf(result.accounts)).toEqual(expectedLabels((key) => key));
   expect(result.session).toBe(connection.session() ?? '');
   expect(dialogsOf(bank.seen)).toEqual([
     ['HKSYN', 'HKEND'],
     ['HKIDN', 'HKSPA', 'HKEND'],
   ]);
-  const text = JSON.stringify(result.accounts);
+  const text = JSON.stringify(labelsOf(result.accounts));
   for (const value of privateValues) expect(text).not.toContain(value);
 });
 
@@ -76,8 +79,8 @@ test.each([
   const result = await createIngConnection(profile, bank.exchange, fakeNow).listAccounts();
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
-  expect(result.accounts[4]).toEqual(entry(5, { ...expectedLabels(() => undefined)[4], configured: fakeDepot.depotKey }));
-  expect(result.accounts.filter((labels) => labels.configured === fakeDepot.depotKey)).toHaveLength(1);
+  expect(result.accounts[4]?.labels).toEqual(entry(5, { ...expectedLabels(() => undefined)[4], configured: fakeDepot.depotKey }));
+  expect(result.accounts.filter((listed) => listed.labels.configured === fakeDepot.depotKey)).toHaveLength(1);
 });
 
 test('an account configured by IBAN keeps its name when a depot is configured with its number', async () => {
@@ -86,7 +89,7 @@ test('an account configured by IBAN keeps its name when a depot is configured wi
   const result = await createIngConnection(profile, bank.exchange, fakeNow).listAccounts();
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
-  expect(result.accounts.map((labels) => labels.configured)).toEqual([undefined, giro.accountKey, undefined, undefined, undefined]);
+  expect(result.accounts.map((listed) => listed.labels.configured)).toEqual([undefined, giro.accountKey, undefined, undefined, undefined]);
 });
 
 test('does not mark a depot whose number differs from the configured one', async () => {
@@ -95,13 +98,15 @@ test('does not mark a depot whose number differs from the configured one', async
   const result = await createIngConnection(profile, bank.exchange, fakeNow).listAccounts();
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
-  expect(result.accounts.map((labels) => labels.configured)).toEqual([undefined, giro.accountKey, undefined, undefined, undefined]);
+  expect(result.accounts.map((listed) => listed.labels.configured)).toEqual([undefined, giro.accountKey, undefined, undefined, undefined]);
 });
 
 test('lists without configured accounts and marks none as configured', async () => {
   const bank = fakeIngBank('several-accounts');
-  const result = await createIngConnection({ ...login, accounts: [] }, bank.exchange, fakeNow).listAccounts();
-  expect(result).toMatchObject({ kind: 'listed', accounts: expectedLabels(() => undefined) });
+  const result = await createIngConnection({ ...login, accounts: [], depots: [] }, bank.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(labelsOf(result.accounts)).toEqual(expectedLabels(() => undefined));
   expect(bank.seen.filter((request) => request === 'HKSPA')).toEqual(['HKSPA']);
 });
 
@@ -110,10 +115,9 @@ test('lists after a read over the same login without another discovery', async (
   const connection = createIngConnection({ ...login, accounts: [giro] }, bank.exchange, fakeNow);
   expect((await connection.readAccount(giro.accountKey, fakeWindow)).kind).toBe('complete');
   const result = await connection.listAccounts(connection.session());
-  expect(result).toMatchObject({
-    kind: 'listed',
-    accounts: expectedLabels((key) => (key === giro.accountKey ? key : undefined)),
-  });
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(labelsOf(result.accounts)).toEqual(expectedLabels((key) => (key === giro.accountKey ? key : undefined)));
   expect(bank.seen.filter((request) => request === 'HKSYN')).toEqual(['HKSYN']);
   expect(bank.seen.filter((request) => request === 'HKSPA')).toEqual(['HKSPA']);
 });
@@ -124,7 +128,9 @@ test('lists with a saved session without synchronization', async () => {
   expect(listed.kind).toBe('listed');
   const bank = fakeIngBank('several-accounts');
   const result = await createIngConnection(configuredProfile, bank.exchange, fakeNow).listAccounts(first.session());
-  expect(result).toMatchObject({ kind: 'listed', session: first.session(), accounts: expectedLabels((key) => key) });
+  expect(result).toMatchObject({ kind: 'listed', session: first.session() });
+  if (result.kind !== 'listed') return;
+  expect(labelsOf(result.accounts)).toEqual(expectedLabels((key) => key));
   expect(bank.seen).not.toContain('HKSYN');
 });
 
@@ -137,7 +143,8 @@ test('lists without SEPA discovery when the bank requires a TAN for it', async (
   const result = await createIngConnection(configuredProfile, exchange, fakeNow).listAccounts();
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
-  expect(result.accounts[3]).toMatchObject({ position: 4, iban: 'absent', supported: false, configured: undefined });
+  expect(result.accounts[3]?.labels).toMatchObject({ position: 4, iban: 'absent', supported: false, configured: undefined });
+  expect(result.accounts[3]).toMatchObject({ entryKind: 'account', iban: null, bankKind: 'savings', supported: false });
   expect(bank.seen).not.toContain('HKSPA');
 });
 
@@ -165,7 +172,8 @@ test('lists an entry as unsupported when its IBAN does not end in its account nu
   const result = await createIngConnection(configuredProfile, edited().exchange, fakeNow).listAccounts();
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
-  expect(result.accounts[2]).toEqual(entry(3, { type: 'SavingsAccount', supported: false, configured: key }));
+  expect(result.accounts[2]?.labels).toEqual(entry(3, { type: 'SavingsAccount', supported: false, configured: key }));
+  expect(result.accounts[2]).toMatchObject({ iban: fakeExtraAccounts.listed.iban, supported: false });
 });
 
 test('lists an entry as unsupported when SEPA discovery contradicts it, as the read refuses it', async () => {
@@ -189,6 +197,38 @@ test('lists an entry as unsupported when SEPA discovery contradicts it, as the r
   const result = await createIngConnection(configuredProfile, edited().exchange, fakeNow).listAccounts();
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
-  expect(result.accounts[2]).toMatchObject({ position: 3, supported: false, configured: key });
-  expect(result.accounts[1]).toMatchObject({ position: 2, supported: true });
+  expect(result.accounts[2]?.labels).toMatchObject({ position: 3, supported: false, configured: key });
+  expect(result.accounts[2]).toMatchObject({ iban: fakeExtraAccounts.listed.iban, supported: false });
+  expect(result.accounts[1]?.labels).toMatchObject({ position: 2, supported: true });
+  expect(result.accounts[1]).toMatchObject({ iban: fakeIng.iban, supported: true });
+});
+
+const account = (iban: string, bankKind: ListedEntry['bankKind']): Omit<ListedEntry, 'labels'> => ({
+  entryKind: 'account',
+  iban,
+  depotNumber: null,
+  currency: 'EUR',
+  bankKind,
+  supported: true,
+});
+
+const identities = (entries: readonly ListedEntry[]) => entries.map(({ labels: _labels, ...identity }) => identity);
+
+test.each(['mt940', 'camt'] as const)('%s: lists the identity of every entry without configured accounts or depots', async (format) => {
+  const bank = fakeIngBank('several-accounts', format);
+  const result = await createIngConnection({ ...login, accounts: [], depots: [] }, bank.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(identities(result.accounts)).toEqual([
+    account('DE43500105170000000041', 'checking'),
+    account(fakeIng.iban, 'checking'),
+    account(fakeExtraAccounts.listed.iban, 'savings'),
+    account(fakeExtraAccounts.discovered.iban, 'savings'),
+    { entryKind: 'depot', iban: null, depotNumber: fakeDepot.depotNumber, currency: 'EUR', bankKind: 'depot', supported: true },
+  ]);
+  expect(result.accounts.every((listed) => listed.labels.configured === undefined)).toBe(true);
+  const text = JSON.stringify(result.accounts);
+  for (const value of [privateCanary, fakeIng.pin, fakeIng.userId, fakeIng.productId, 'Other fixture', 'INGFAKE', 'FAKE-ING-SYSTEM']) {
+    expect(text).not.toContain(value);
+  }
 });

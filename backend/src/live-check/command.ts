@@ -166,7 +166,7 @@ async function listConfigured(io: LiveCheckIo, config: LiveConfig, store: BankSt
   if (connection === undefined) return refuse(io, cancelled);
   const result = await listLogin(store, ingBankCode, connection);
   if (result.kind !== 'listed') return report(io, result, unfinishedListing);
-  for (const labels of result.accounts) io.out(describeAccount(labels));
+  for (const entry of result.accounts) io.out(describeAccount(entry.labels));
   io.out(sessionSaved);
   return 0;
 }

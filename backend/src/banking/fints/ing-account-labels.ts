@@ -38,7 +38,7 @@ function entryKey(entry: Record<string, unknown>): string {
   return JSON.stringify([entry.accountNumber, entry.subAccountId ?? '', bank.bankId, bank.country]);
 }
 
-function userEntries(config: FinTSConfig): readonly unknown[] {
+export function userEntries(config: FinTSConfig): readonly unknown[] {
   const accounts: unknown = config.bankingInformation.upd?.bankAccounts;
   return isUnknownArray(accounts) ? accounts : [];
 }
