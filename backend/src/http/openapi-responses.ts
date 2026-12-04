@@ -11,6 +11,10 @@ export function describedJson(description: string, schema: z.ZodType): Described
   return { description, content: { 'application/json': { schema: resolver(schema) } } };
 }
 
+export function redirectResponses(description: string) {
+  return { 302: { description, headers: { Location: { description: 'Redirect target', schema: { type: 'string' as const } } } } };
+}
+
 export function failureResponses(...reasons: readonly ApiReason[]): Record<string, DescribedResponse> {
   const byStatus = new Map<string, ApiReason[]>();
   for (const reason of reasons) {

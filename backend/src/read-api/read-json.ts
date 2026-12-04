@@ -25,7 +25,7 @@ export function balanceJson({ amountMinor, currency, observedAt }: BalanceRecord
 export function accountJson(account: AccountSummary) {
   const { lastRun } = account;
   return {
-    kind: 'account',
+    kind: 'account' as const,
     id: account.id,
     role: account.role,
     bankCode: account.bankCode,
@@ -80,7 +80,7 @@ export function statementJson(statement: StatementRecord) {
 export function depotJson(depot: DepotSummary) {
   const { latest } = depot;
   return {
-    kind: 'depot',
+    kind: 'depot' as const,
     id: depot.id,
     role: depot.role,
     bankCode: depot.bankCode,

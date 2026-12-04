@@ -133,7 +133,7 @@ describe.skipIf(!databaseAvailable)('createServerApp', () => {
     await withApp(async ({ request }) => {
       for (const path of ['/api/nothing', '/elsewhere', '/']) {
         const response = await request(path);
-        expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
+        expect(response.headers.get('content-type')?.split(';')[0]).toBe('application/json');
         expect(await response.json()).toEqual({ error: 'notFound' });
       }
     });

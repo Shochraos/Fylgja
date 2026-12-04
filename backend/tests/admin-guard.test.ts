@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import type { UserRecord } from '../src/auth/auth-store';
-import { adminGuard } from '../src/http/admin-guard';
+import { adminFailures, adminGuard } from '../src/http/admin-guard';
 import type { SignedInEnv } from '../src/http/api-env';
 
 const createdAt = new Date('2026-12-01T00:00:00.000Z');
@@ -36,4 +36,10 @@ test('an admin reaches the handler', async () => {
   const response = await signedInAs(true).request('/admin');
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ admin: 'alice' });
+});
+
+test('the admin failures are the session and admin guard reasons', async () => {
+  const refused = (await (await signedInAs(false).request('/admin')).json()) as { error: string };
+  expect([...adminFailures] as string[]).toContain(refused.error);
+  expect([...adminFailures]).toEqual(['signInRequired', 'passwordChangeRequired', 'adminRequired']);
 });

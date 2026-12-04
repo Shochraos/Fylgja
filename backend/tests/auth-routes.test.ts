@@ -6,7 +6,8 @@ import type { AppContext } from '../src/http/app-context';
 import { createAuthRoutes } from '../src/http/auth-routes';
 import { userJson } from '../src/http/user-json';
 import { publicRoutes, routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
-import { apiServerStart, cookieParts, sessionCookieOf, withServer } from './fixtures/api-server';
+import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { cookieParts } from './fixtures/cookie-parts';
 import { databaseAvailable } from './fixtures/test-database';
 
 const start = apiServerStart;

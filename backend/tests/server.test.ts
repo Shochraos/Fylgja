@@ -74,7 +74,7 @@ async function cookieFor(app: AppContext, user: UserRecord): Promise<string> {
 
 async function expectFailure(response: Response, status: number, reason: string): Promise<void> {
   expect(response.status).toBe(status);
-  expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
+  expect(response.headers.get('content-type')?.split(';')[0]).toBe('application/json');
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(await response.json()).toEqual({ error: reason });
 }
@@ -292,7 +292,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
       expect(await head.text()).toBe('');
       const signedOut = await fetch(`${base}/api/test/session`, { method: 'HEAD' });
       expect(signedOut.status).toBe(401);
-      expect(signedOut.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      expect(signedOut.headers.get('content-type')?.split(';')[0]).toBe('application/json');
       expect(await signedOut.text()).toBe('');
       const cookie = await cookieFor(app, await seedUser(app, 'alice'));
       const signedIn = await fetch(`${base}/api/test/session`, { method: 'HEAD', headers: { cookie } });

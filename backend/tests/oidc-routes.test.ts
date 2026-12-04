@@ -7,7 +7,8 @@ import { newSessionToken } from '../src/auth/session-token';
 import { sealText } from '../src/crypto/sealed-text';
 import { createOidcRoutes } from '../src/http/oidc-routes';
 import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
-import { type ApiServer, apiServerStart, cookieParts, sessionCookieOf, withServer } from './fixtures/api-server';
+import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { cookieParts } from './fixtures/cookie-parts';
 import { type FakeOidcOptions, type FakeOidcProvider, startFakeOidcProvider } from './fixtures/fake-oidc-provider';
 import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable } from './fixtures/test-database';
@@ -153,6 +154,7 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       const first = await signInAs(ctx, 'subject-1', { preferred_username: 'Alice.Smith', name: 'Alice Smith' });
       expect(first.status).toBe(302);
       expect(first.headers.get('location')).toBe('/');
+      expect(first.headers.get('cache-control')).toBe('no-store');
       expect(cookieParts(cookieNamed(first, 'ft_oidc'))).toEqual(clearedOidcCookie);
       const [sessionPair, ...sessionAttributes] = cookieParts(cookieNamed(first, 'ft_session'));
       expect(sessionPair).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
@@ -177,6 +179,7 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       const response = await signInAs(ctx, 'subject-1');
       expect(response.status).toBe(302);
       expect(response.headers.get('location')).toBe('/?error=registrationClosed');
+      expect(response.headers.get('cache-control')).toBe('no-store');
       expect(cookieNamed(response, 'ft_session')).toBeUndefined();
       expect(cookieParts(cookieNamed(response, 'ft_oidc'))).toEqual(clearedOidcCookie);
       expect(await rowCount(ctx.server, 'users')).toBe(0);

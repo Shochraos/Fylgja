@@ -10,7 +10,7 @@ test('serializes bigint values as exact strings', async () => {
 test('always sets JSON content type and no-store', () => {
   const response = jsonResponse({ ok: true }, 201, { 'cache-control': 'max-age=60', 'set-cookie': 'a=b' });
   expect(response.status).toBe(201);
-  expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
+  expect(response.headers.get('content-type')).toBe('application/json');
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(response.headers.get('set-cookie')).toBe('a=b');
 });

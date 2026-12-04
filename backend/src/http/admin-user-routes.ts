@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describeRoute, validator } from 'hono-openapi';
 import { deleteUser, resetPassword, setAdmin, setDisabled } from '../auth/user-administration';
-import { adminGuard } from './admin-guard';
+import { adminFailures, adminGuard } from './admin-guard';
 import { adminFlagBody, adminUsersResponse, temporaryPasswordResponse, userIdParam } from './admin-schemas';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
@@ -10,8 +10,6 @@ import { jsonBody, jsonObject } from './json-body';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
 import { writeGuards } from './write-guards';
-
-const adminFailures = ['signInRequired', 'passwordChangeRequired', 'adminRequired'] as const;
 
 const writeFailures = ['invalidRequest', 'originRejected', 'notFound', ...adminFailures] as const;
 

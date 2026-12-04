@@ -10,8 +10,6 @@ import { closeDatabase, openDatabase } from '../../src/storage/database';
 import { newKey, withClient } from './postgres-store';
 import { withTestDatabase } from './test-database';
 
-export { cookieParts } from './cookie-parts';
-
 export const apiServerStart = new Date('2026-12-04T10:00:00.000Z');
 
 export type WriteMethod = 'POST' | 'PUT' | 'DELETE';

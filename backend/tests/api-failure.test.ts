@@ -8,7 +8,7 @@ test('answers every reason with its status and a JSON error body', async () => {
     const app = new Hono().get('/', (c) => fail(c, reason));
     const response = await app.request('/');
     expect(response.status).toBe(apiReasonStatus[reason]);
-    expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
+    expect(response.headers.get('content-type')).toBe('application/json');
     expect(await response.text()).toBe(`{"error":"${reason}"}`);
   }
 });

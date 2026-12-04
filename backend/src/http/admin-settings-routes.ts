@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
 import type { OidcSettings } from '../auth/auth-store';
 import { type OidcUpdate, openClientSecret, parseOidcUpdate, saveOidcSettings } from '../auth/oidc-settings';
-import { adminGuard } from './admin-guard';
+import { adminFailures, adminGuard } from './admin-guard';
 import { adminSettingsResponse, settingsBody } from './admin-schemas';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
@@ -18,8 +18,6 @@ interface SettingsUpdate {
 }
 
 const updatableKeys = new Set(['registrationOpen', 'oidc']);
-
-const adminFailures = ['signInRequired', 'passwordChangeRequired', 'adminRequired'] as const;
 
 export function parseSettingsUpdate(body: Readonly<Record<string, unknown>>): SettingsUpdate | 'invalidRequest' {
   if (Object.keys(body).some((key) => !updatableKeys.has(key))) return 'invalidRequest';
