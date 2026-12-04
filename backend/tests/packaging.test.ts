@@ -302,6 +302,13 @@ describe('README.md', () => {
       expect(readme).toContain(`\`${label}\``);
     expect(readme).toContain('amounts or text of pending entries');
     expect(readme).toContain('and after `mt942Frame` one starting with `mt942`');
+    expect(readme).toContain("the new checkpoint and the account's pending entries in one database transaction");
+    expect(readme).toContain('If ING sends them with the statement, the result line counts them as `pending`.');
+    expect(readme).not.toContain('ING sends them with the statement, and');
+    expect(readme).toContain(
+      "If the banking library itself cannot read ING's list of pending entries, the account ends with `unexpectedError` instead. Nothing is saved for that account, the command stops, and every remaining account prints `not read`.",
+    );
+    expect(readme).not.toContain('damaged or in an unexpected format');
     expect(readme).toContain('the `mt940` and `mt942` lines, which use only fixed labels');
   });
 
