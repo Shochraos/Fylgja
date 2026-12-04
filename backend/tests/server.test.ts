@@ -34,6 +34,9 @@ function syntheticRoutes(app: AppContext): Hono<ApiEnv> {
     .post('/throws', writes, async (c) => {
       throw new Error(`SYNTHETIC_HANDLER_CANARY ${await c.req.text()}`);
     })
+    .get('/throws-value', () => {
+      throw 'SYNTHETIC_VALUE_CANARY';
+    })
     .delete('/empty', writes, () => new Response(null, { status: 204 }))
     .get('/empty', () => new Response(null, { status: 204 }));
 }
@@ -185,6 +188,21 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
       expect(response.status).toBe(500);
       expect(text).toBe('{"error":"internalError"}');
       expect(response.headers.get('cache-control')).toBe('no-store');
+    });
+  });
+
+  test('a thrown non-Error value gets the fallback 500 with the static app headers and no request ID', async () => {
+    await withGuardServer(async ({ base }) => {
+      const health = await fetch(`${base}/api/health`);
+      const response = await fetch(`${base}/api/test/throws-value`);
+      expect(response.status).toBe(500);
+      expect(await response.text()).toBe('{"error":"internalError"}');
+      const varying = ['x-request-id', 'date', 'content-length'];
+      const fixed = (answer: Response): Record<string, unknown> =>
+        Object.fromEntries(Object.entries(answer.headers.toJSON()).filter(([name]) => !varying.includes(name)));
+      expect(Object.keys(fixed(health)).length).toBeGreaterThanOrEqual(13);
+      expect(fixed(response)).toEqual(fixed(health));
+      expect(response.headers.get('x-request-id')).toBeNull();
     });
   });
 

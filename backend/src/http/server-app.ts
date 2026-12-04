@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { requestId } from 'hono/request-id';
 import { routePath } from 'hono/route';
-import { secureHeaders } from 'hono/secure-headers';
 import { accessLog, type LogWriter, loggedMethod } from './access-log';
 import { createApi } from './api';
 import type { ApiEnv } from './api-env';
@@ -10,6 +9,7 @@ import type { AppContext } from './app-context';
 import { clientAddress } from './client-address';
 import { notFoundOrMethodNotAllowed } from './method-not-allowed';
 import { responseHeaders } from './response-headers';
+import { securityHeaders } from './security-headers';
 
 export interface ServerAppOptions {
   readonly testRoutes?: Hono<ApiEnv>;
@@ -24,7 +24,7 @@ export function createServerApp(context: AppContext, options: ServerAppOptions =
   const app = new Hono<ApiEnv>()
     .use(requestId({ headerName: '' }))
     .use(responseHeaders)
-    .use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] }, xFrameOptions: 'DENY' }))
+    .use(securityHeaders)
     .use(accessLog(options.accessLog ?? standardOutput))
     .use(clientAddress(context.settings.trustedProxies));
   if (options.testRoutes !== undefined) app.route('/api/test', options.testRoutes);
