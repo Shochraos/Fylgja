@@ -48,4 +48,19 @@ export class PostgresAppSettingsStore implements SettingsStore {
       .returning({ id: appSettings.id });
     requireValid(rows.length === 1, 'stateWriteFailed');
   }
+
+  async setOidc(oidc: OidcSettings | null, now: Date): Promise<void> {
+    const rows = await this.#db
+      .update(appSettings)
+      .set({
+        oidcIssuer: oidc?.issuer ?? null,
+        oidcClientId: oidc?.clientId ?? null,
+        oidcClientSecretCiphertext: oidc?.clientSecretCiphertext ?? null,
+        oidcLabel: oidc?.label ?? null,
+        updatedAt: now,
+      })
+      .where(eq(appSettings.id, settingsId))
+      .returning({ id: appSettings.id });
+    requireValid(rows.length === 1, 'stateWriteFailed');
+  }
 }

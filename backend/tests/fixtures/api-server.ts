@@ -1,4 +1,5 @@
 import type { SQL } from 'bun';
+import type { OidcClient } from '../../src/auth/oidc-client';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
 import type { RouteSpec } from '../../src/http/route-spec';
 import { startServer } from '../../src/http/server';
@@ -15,6 +16,7 @@ export interface ApiServerOptions {
   readonly routes?: readonly RouteSpec[];
   readonly clock?: () => Date;
   readonly settings?: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>>;
+  readonly oidcClient?: OidcClient;
 }
 
 export interface ApiServer {
@@ -59,7 +61,7 @@ export async function withServer(run: (server: ApiServer) => Promise<void>, opti
       port: 0,
       ...options.settings,
     };
-    const app = createAppContext(db, settings, options.clock ?? (() => apiServerStart));
+    const app = createAppContext(db, settings, options.clock ?? (() => apiServerStart), options.oidcClient);
     const server = startServer(app, {
       port: 0,
       hostname: '127.0.0.1',

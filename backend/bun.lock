@@ -7,6 +7,7 @@
       "dependencies": {
         "drizzle-orm": "0.45.4",
         "lib-fints": "1.5.3",
+        "oauth4webapi": "3.8.9",
       },
       "devDependencies": {
         "@biomejs/biome": "2.6.5",
@@ -129,6 +130,8 @@
     "is-unsafe": ["is-unsafe@2.0.3", "", {}, "sha512-ZBllczCCO267vgdFb6Tq3pv+LhHaCiGMdr+ZsuL+OopruAg7S+3ZDs1vD0RPC0uSrkjzbraxaGjtX1YBxjPeFQ=="],
 
     "lib-fints": ["lib-fints@1.5.3", "", { "dependencies": { "fast-xml-parser": "^5.8.0" } }, "sha512-KokpujO3nhnWFSvIyqUFs3DGadHfvEUEAwUkEXXlSmjZCqqB2e262KofKQWc3NlJIguAPyfht8g7iDt2simcgg=="],
+
+    "oauth4webapi": ["oauth4webapi@3.8.9", "", {}, "sha512-gyn4jpaxyYFm1epl3mwqc1sFShLjT9eq/63JW+Nvk286Lz6FC72pVv/SyhJHxo+sQiHEcjIHs4TtFKX/+Md07A=="],
 
     "path-expression-matcher": ["path-expression-matcher@1.6.2", "", {}, "sha512-enSlaiat05iasnzmgNxRj8reFdj3puY2QpNgP1aPIaVfT6nn9ICuPoFlKHk8EN22HcwewshO+mN2DGbkCEOtqQ=="],
 

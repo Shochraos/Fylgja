@@ -85,6 +85,36 @@ export interface AppSettings {
 export interface SettingsStore {
   read(): Promise<AppSettings>;
   setRegistrationOpen(open: boolean, now: Date): Promise<void>;
+  setOidc(oidc: OidcSettings | null, now: Date): Promise<void>;
+}
+
+export type OidcFlowPurpose = 'signIn' | 'link';
+
+export interface OidcFlowRecord {
+  readonly stateHash: Uint8Array;
+  readonly bindingHash: Uint8Array;
+  readonly nonce: string;
+  readonly codeVerifier: string;
+  readonly purpose: OidcFlowPurpose;
+  readonly userId: string | null;
+  readonly expiresAt: Date;
+}
+
+export interface OidcFlowStore {
+  create(flow: OidcFlowRecord, now: Date): Promise<void>;
+  consume(stateHash: Uint8Array, bindingHash: Uint8Array, now: Date): Promise<OidcFlowRecord | undefined>;
+}
+
+export interface OidcSubject {
+  readonly issuer: string;
+  readonly subject: string;
+}
+
+export interface IdentityStore {
+  findUser(issuer: string, subject: string): Promise<UserRecord | undefined>;
+  createUser(input: NewUser, identity: OidcSubject, now: Date): Promise<UserRecord | 'usernameTaken' | 'identityInUse'>;
+  link(userId: string, issuer: string, subject: string, now: Date): Promise<'linked' | 'identityInUse'>;
+  unlink(userId: string): Promise<'unlinked' | 'lastSignInMethod'>;
 }
 
 export interface SessionRecord {

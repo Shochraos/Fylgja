@@ -4,6 +4,7 @@ import { adminUserRoutes } from './admin-user-routes';
 import { authRoutes } from './auth-routes';
 import { depotReadRoutes } from './depot-read-routes';
 import { healthRoutes } from './health-routes';
+import { oidcRoutes } from './oidc-routes';
 import type { RouteSpec } from './route-spec';
 import { setupRoutes } from './setup-routes';
 
@@ -12,6 +13,7 @@ export function routeSpecs(): readonly RouteSpec[] {
     ...healthRoutes,
     ...setupRoutes,
     ...authRoutes,
+    ...oidcRoutes,
     ...adminUserRoutes,
     ...adminSettingsRoutes,
     ...accountReadRoutes,

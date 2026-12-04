@@ -1,4 +1,4 @@
-import type { SessionRecord, UserRecord } from '../auth/auth-store';
+import type { AppSettings, SessionRecord, UserRecord } from '../auth/auth-store';
 import { signInLocally } from '../auth/local-sign-in';
 import { changePassword } from '../auth/password-change';
 import { registerLocalUser } from '../auth/registration';
@@ -22,13 +22,13 @@ function signedIn({ user, session }: RouteContext): SignedIn | undefined {
   return user === undefined || session === undefined ? undefined : { user, session };
 }
 
-function oidcOption(): OidcOption | null {
-  return null;
+function oidcOption(settings: AppSettings, publicUrl: URL | undefined): OidcOption | null {
+  return settings.oidc === null || publicUrl === undefined ? null : { label: settings.oidc.label };
 }
 
 async function options({ app }: RouteContext): Promise<Response> {
   const settings = await app.appSettings.read();
-  return jsonResponse({ registration: settings.registrationOpen, oidc: oidcOption() });
+  return jsonResponse({ registration: settings.registrationOpen, oidc: oidcOption(settings, app.settings.publicUrl) });
 }
 
 async function login({ app, request, clientIp }: RouteContext): Promise<Response> {

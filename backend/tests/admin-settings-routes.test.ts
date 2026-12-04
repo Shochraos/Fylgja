@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { OidcClient } from '../src/auth/oidc-client';
 import { hashPassword } from '../src/auth/password-hashing';
 import { adminSettingsRoutes, parseSettingsUpdate } from '../src/http/admin-settings-routes';
 import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { type FakeOidcProvider, startFakeOidcProvider } from './fixtures/fake-oidc-provider';
 import { databaseAvailable } from './fixtures/test-database';
 
 const password = 'a long enough passphrase';
@@ -22,13 +24,18 @@ test('declares the admin settings routes', () => {
   ]);
 });
 
-test('parseSettingsUpdate accepts only an optional boolean registrationOpen', () => {
+test('parseSettingsUpdate accepts an optional boolean registrationOpen and an optional oidc', () => {
   expect(parseSettingsUpdate({})).toEqual({});
   expect(parseSettingsUpdate({ registrationOpen: true })).toEqual({ registrationOpen: true });
   expect(parseSettingsUpdate({ registrationOpen: false })).toEqual({ registrationOpen: false });
   expect(parseSettingsUpdate({ registrationOpen: 'true' })).toBe('invalidRequest');
   expect(parseSettingsUpdate({ registrationOpen: null })).toBe('invalidRequest');
-  expect(parseSettingsUpdate({ registrationOpen: true, oidc: null })).toBe('invalidRequest');
+  expect(parseSettingsUpdate({ registrationOpen: true, oidc: null })).toEqual({ registrationOpen: true, oidc: null });
+  expect(parseSettingsUpdate({ oidc: { issuer: 'https://id.example.test', clientId: 'a', label: 'L' } })).toEqual({
+    oidc: { issuer: new URL('https://id.example.test/'), clientId: 'a', label: 'L' },
+  });
+  expect(parseSettingsUpdate({ oidc: { issuer: 'https://id.example.test' } })).toBe('invalidRequest');
+  expect(parseSettingsUpdate({ oidc: 'on' })).toBe('invalidRequest');
   expect(parseSettingsUpdate({ publicUrl: 'https://x.test' })).toBe('invalidRequest');
 });
 
@@ -74,12 +81,93 @@ describe.skipIf(!databaseAvailable)('admin settings routes', () => {
   test('refuses unknown keys and non-boolean values and changes nothing', async () => {
     await withServer(async (server) => {
       const cookie = await signedInAdmin(server);
-      for (const body of [{ registrationOpen: 'yes' }, { registrationOpen: true, extra: 1 }, { oidc: null }]) {
+      for (const body of [{ registrationOpen: 'yes' }, { registrationOpen: true, extra: 1 }, { oidc: {} }, { oidc: [] }]) {
         const response = await server.send('PUT', '/api/admin/settings', body, cookie);
         expect(response.status).toBe(400);
         expect(await response.json()).toEqual({ error: 'invalidRequest' });
       }
       expect((await server.app.appSettings.read()).registrationOpen).toBe(false);
+    });
+  });
+});
+
+const publicUrl = new URL('https://finance.example.test');
+
+async function withProvider(run: (server: ApiServer, provider: FakeOidcProvider, cookie: string) => Promise<void>, withPublicUrl = true) {
+  const provider = await startFakeOidcProvider();
+  try {
+    await withServer(async (server) => run(server, provider, await signedInAdmin(server)), {
+      settings: withPublicUrl ? { publicUrl } : {},
+      oidcClient: new OidcClient({ allowInsecureRequests: true }),
+    });
+  } finally {
+    provider.stop();
+  }
+}
+
+function oidcBody(provider: FakeOidcProvider, overrides: Record<string, unknown> = {}) {
+  return { issuer: provider.issuer.href, clientId: provider.clientId, clientSecret: provider.clientSecret, label: 'Company', ...overrides };
+}
+
+describe.skipIf(!databaseAvailable)('admin OIDC settings', () => {
+  test('saves a discovered provider and never returns the secret', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      const saved = await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie);
+      expect(saved.status).toBe(204);
+      const read = await server.get('/api/admin/settings', cookie);
+      expect(await read.json()).toEqual({
+        registrationOpen: false,
+        oidc: { issuer: provider.issuer.href, clientId: provider.clientId, label: 'Company', clientSecretSet: true },
+        publicUrl: 'https://finance.example.test',
+      });
+      expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: { label: 'Company' } });
+      for (const text of server.texts) expect(text).not.toContain(provider.clientSecret);
+      const [row]: { secret: Uint8Array }[] = await server.sql`select oidc_client_secret_ciphertext as secret from app_settings`;
+      expect(Buffer.from(row?.secret ?? []).includes(Buffer.from(provider.clientSecret))).toBe(false);
+    });
+  });
+
+  test('keeps the stored secret when an update omits it, and requires one at first', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      const withoutSecret = { issuer: provider.issuer.href, clientId: provider.clientId, label: 'Renamed' };
+      const first = await server.send('PUT', '/api/admin/settings', { oidc: withoutSecret }, cookie);
+      expect(first.status).toBe(400);
+      expect(await first.json()).toEqual({ error: 'invalidRequest' });
+      expect((await server.app.appSettings.read()).oidc).toBeNull();
+      expect((await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie)).status).toBe(204);
+      const before = (await server.app.appSettings.read()).oidc?.clientSecretCiphertext;
+      expect((await server.send('PUT', '/api/admin/settings', { oidc: withoutSecret }, cookie)).status).toBe(204);
+      const after = (await server.app.appSettings.read()).oidc;
+      expect(after?.label).toBe('Renamed');
+      expect(after?.clientSecretCiphertext).toEqual(before ?? new Uint8Array([0]));
+    });
+  });
+
+  test('an unreachable issuer answers oidcDiscoveryFailed and stores nothing', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      const body = { registrationOpen: true, oidc: oidcBody(provider, { issuer: 'http://127.0.0.1:1/' }) };
+      const response = await server.send('PUT', '/api/admin/settings', body, cookie);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({ error: 'oidcDiscoveryFailed' });
+      expect(await server.app.appSettings.read()).toEqual({ registrationOpen: false, oidc: null });
+    });
+  });
+
+  test('without a public URL OIDC cannot be enabled', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      const response = await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'publicUrlMissing' });
+      expect((await server.app.appSettings.read()).oidc).toBeNull();
+    }, false);
+  });
+
+  test('null disables OIDC', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      expect((await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie)).status).toBe(204);
+      expect((await server.send('PUT', '/api/admin/settings', { oidc: null }, cookie)).status).toBe(204);
+      expect(await (await server.get('/api/admin/settings', cookie)).json()).toMatchObject({ oidc: null });
+      expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: null });
     });
   });
 });
