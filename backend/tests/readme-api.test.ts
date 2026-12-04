@@ -40,6 +40,18 @@ test('the README names no route that the server lacks', async () => {
   expect([...served].filter((route) => !named.has(route))).toEqual([]);
 });
 
+test('the API section describes the headers, the access log and the OpenAPI file', () => {
+  const api = section('### API');
+  for (const text of [
+    '`X-Request-Id`',
+    '`Content-Security-Policy:',
+    '`backend/openapi/openapi.json`',
+    '`bun run --no-env-file openapi:generate`',
+    '`hc<AppType>`',
+  ])
+    expect(api).toContain(text);
+});
+
 test('the reverse proxy section states the proxy requirements and how to find its address', () => {
   const proxy = section('### Reverse proxy');
   expect(proxy).toContain('`FINANCE_TRACKER_PUBLIC_URL`');
