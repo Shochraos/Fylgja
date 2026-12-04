@@ -36,6 +36,13 @@
       "when": 1796396167446,
       "tag": "0004_rich_red_ghost",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796424351717,
+      "tag": "0005_amused_franklin_richards",
+      "breakpoints": true
     }
   ]
 }
