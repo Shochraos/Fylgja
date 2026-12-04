@@ -8,6 +8,7 @@ import {
   date,
   index,
   integer,
+  numeric,
   pgTable,
   text,
   timestamp,
@@ -144,3 +145,69 @@ export const syncState = pgTable('sync_state', {
   through: day('through'),
   updatedAt: timestamptz('updated_at').notNull(),
 });
+
+export const depots = pgTable('depots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  depotKey: text('depot_key').notNull().unique(),
+  bankCode: char('bank_code', { length: 8 }).notNull(),
+  depotNumber: text('depot_number').notNull(),
+  createdAt: timestamptz('created_at').notNull(),
+  loginId: uuid('login_id')
+    .notNull()
+    .references(() => bankLogins.id),
+});
+
+export const depotStatements = pgTable(
+  'depot_statements',
+  {
+    id: runId('id').primaryKey().generatedAlwaysAsIdentity(),
+    depotId: uuid('depot_id')
+      .notNull()
+      .references(() => depots.id),
+    statementDate: day('statement_date').notNull(),
+    observedAt: timestamptz('observed_at').notNull(),
+    totalMinor: bigint('total_minor', { mode: 'bigint' }),
+    totalCurrency: char('total_currency', { length: 3 }),
+    holdingCount: integer('holding_count').notNull(),
+  },
+  (table) => [
+    check('depot_statements_total_check', sql`(${table.totalMinor} is null) = (${table.totalCurrency} is null)`),
+    check('depot_statements_count_check', sql`${table.holdingCount} >= 0`),
+  ],
+);
+
+export const depotHoldings = pgTable(
+  'depot_holdings',
+  {
+    id: runId('id').primaryKey().generatedAlwaysAsIdentity(),
+    statementId: runId('statement_id')
+      .notNull()
+      .references(() => depotStatements.id),
+    position: integer('position').notNull(),
+    isin: text('isin'),
+    wkn: text('wkn'),
+    name: text('name'),
+    quantity: numeric('quantity').notNull(),
+    quantityKind: text('quantity_kind', { enum: ['units', 'nominal'] }).notNull(),
+    price: numeric('price'),
+    priceKind: text('price_kind', { enum: ['amount', 'percent'] }),
+    priceCurrency: char('price_currency', { length: 3 }),
+    priceDate: day('price_date'),
+    valueMinor: bigint('value_minor', { mode: 'bigint' }),
+    valueCurrency: char('value_currency', { length: 3 }),
+    acquisitionPrice: numeric('acquisition_price'),
+    acquisitionCurrency: char('acquisition_currency', { length: 3 }),
+  },
+  (table) => [
+    check('depot_holdings_identity_check', sql`${table.isin} is not null or ${table.wkn} is not null`),
+    check('depot_holdings_position_check', sql`${table.position} >= 1`),
+    check('depot_holdings_quantity_kind_check', sql`${table.quantityKind} in ('units', 'nominal')`),
+    check(
+      'depot_holdings_price_check',
+      sql`(${table.price} is null and ${table.priceKind} is null and ${table.priceCurrency} is null) or (${table.price} is not null and ${table.priceKind} is not null and ${table.priceKind} = 'amount' and ${table.priceCurrency} is not null) or (${table.price} is not null and ${table.priceKind} is not null and ${table.priceKind} = 'percent' and ${table.priceCurrency} is null)`,
+    ),
+    check('depot_holdings_value_check', sql`(${table.valueMinor} is null) = (${table.valueCurrency} is null)`),
+    check('depot_holdings_acquisition_check', sql`(${table.acquisitionPrice} is null) = (${table.acquisitionCurrency} is null)`),
+    unique('depot_holdings_statement_position_unique').on(table.statementId, table.position),
+  ],
+);

@@ -2,10 +2,32 @@ import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { migrateDatabase } from '../src/storage/migrate';
-import { accounts, balanceSnapshots, bankLogins, bookings, pendingBookings, syncRuns, syncState } from '../src/storage/schema';
+import {
+  accounts,
+  balanceSnapshots,
+  bankLogins,
+  bookings,
+  depotHoldings,
+  depotStatements,
+  depots,
+  pendingBookings,
+  syncRuns,
+  syncState,
+} from '../src/storage/schema';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
-const tables = ['accounts', 'balance_snapshots', 'bank_logins', 'bookings', 'pending_bookings', 'sync_runs', 'sync_state'];
+const tables = [
+  'accounts',
+  'balance_snapshots',
+  'bank_logins',
+  'bookings',
+  'depot_holdings',
+  'depot_statements',
+  'depots',
+  'pending_bookings',
+  'sync_runs',
+  'sync_state',
+];
 
 async function withClient(url: string, run: (sql: SQL) => Promise<void>): Promise<void> {
   const sql = new SQL(url);
@@ -21,6 +43,57 @@ async function columnType(sql: SQL, table: string, column: string): Promise<stri
     select data_type from information_schema.columns
     where table_schema = 'public' and table_name = ${table} and column_name = ${column}`;
   return rows[0]?.data_type;
+}
+
+async function seedStatement(sql: SQL): Promise<string> {
+  const [login]: { id: string }[] = await sql`
+    insert into bank_logins (login_key, bank_code, updated_at) values ('50010517', '50010517', now()) returning id`;
+  if (!login) throw new Error('no login');
+  const [depot]: { id: string }[] = await sql`
+    insert into depots (depot_key, bank_code, depot_number, created_at, login_id)
+    values ('depot', '50010517', '0000000045', now(), ${login.id}) returning id`;
+  if (!depot) throw new Error('no depot');
+  const [statement]: { id: string }[] = await sql`
+    insert into depot_statements (depot_id, statement_date, observed_at, holding_count)
+    values (${depot.id}, '2026-01-31', now(), 0) returning id`;
+  if (!statement) throw new Error('no statement');
+  return statement.id;
+}
+
+interface HoldingColumns {
+  readonly position?: number;
+  readonly isin?: string | null;
+  readonly wkn?: string | null;
+  readonly quantityKind?: string;
+  readonly price?: string | null;
+  readonly priceKind?: string | null;
+  readonly priceCurrency?: string | null;
+  readonly valueMinor?: string | null;
+  readonly valueCurrency?: string | null;
+  readonly acquisitionPrice?: string | null;
+  readonly acquisitionCurrency?: string | null;
+}
+
+function insertHolding(sql: SQL, statementId: string, columns: HoldingColumns = {}) {
+  const row = {
+    position: 1,
+    isin: 'DE0005190003',
+    wkn: null,
+    quantityKind: 'units',
+    price: null,
+    priceKind: null,
+    priceCurrency: null,
+    valueMinor: null,
+    valueCurrency: null,
+    acquisitionPrice: null,
+    acquisitionCurrency: null,
+    ...columns,
+  };
+  return sql`
+    insert into depot_holdings (statement_id, position, isin, wkn, quantity, quantity_kind, price, price_kind, price_currency,
+      value_minor, value_currency, acquisition_price, acquisition_currency)
+    values (${statementId}, ${row.position}, ${row.isin}, ${row.wkn}, '1', ${row.quantityKind}, ${row.price}::numeric, ${row.priceKind},
+      ${row.priceCurrency}, ${row.valueMinor}::bigint, ${row.valueCurrency}, ${row.acquisitionPrice}::numeric, ${row.acquisitionCurrency})`;
 }
 
 async function seedRun(sql: SQL): Promise<{ accountId: string; runId: string }> {
@@ -57,8 +130,12 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the seven tables', () => {
-  expect([accounts, bankLogins, bookings, balanceSnapshots, pendingBookings, syncState, syncRuns].every(Boolean)).toBe(true);
+test('the schema exports the ten tables', () => {
+  expect(
+    [accounts, bankLogins, bookings, balanceSnapshots, pendingBookings, syncState, syncRuns, depots, depotStatements, depotHoldings].every(
+      Boolean,
+    ),
+  ).toBe(true);
 });
 
 test('openDatabase refuses a pool smaller than three connections', async () => {
@@ -85,7 +162,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the seven tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the ten tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (url) => {
       await withClient(url, async (sql) => {
         const listTables = async () =>
@@ -204,6 +281,69 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         if (!other) throw new Error('no account');
         await insertPending(sql, { ...ids, accountId: other.id }, 1);
         expect(await sql`select count(*)::int as n from pending_bookings`).toEqual([{ n: 2 }]);
+      });
+    });
+  });
+
+  test('depot quantities and prices are unconstrained numeric and keep their scale', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        for (const column of ['quantity', 'price', 'acquisition_price'])
+          expect(await columnType(sql, 'depot_holdings', column)).toBe('numeric');
+        expect(await columnType(sql, 'depot_holdings', 'value_minor')).toBe('bigint');
+        expect(await columnType(sql, 'depot_statements', 'total_minor')).toBe('bigint');
+        expect(await columnType(sql, 'depot_statements', 'observed_at')).toBe('timestamp with time zone');
+        expect(await columnType(sql, 'depot_statements', 'statement_date')).toBe('date');
+        const statementId = await seedStatement(sql);
+        await insertHolding(sql, statementId, { price: '123456789012345.1234567891', priceKind: 'percent' });
+        expect(await sql`select price::text as price from depot_holdings`).toEqual([{ price: '123456789012345.1234567891' }]);
+      });
+    });
+  });
+
+  test('depot_statements needs both total columns or neither and a non-negative holding count', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        await seedStatement(sql);
+        const [depot]: { id: string }[] = await sql`select id from depots`;
+        const insert = (total: string | null, currency: string | null, count = 0) => sql`
+          insert into depot_statements (depot_id, statement_date, observed_at, total_minor, total_currency, holding_count)
+          values (${depot?.id}, '2026-01-31', now(), ${total}::bigint, ${currency}, ${count})`;
+        await insert('9007199254740993', 'EUR');
+        await expect(insert('1', null)).rejects.toThrow(/depot_statements_total_check/);
+        await expect(insert(null, 'EUR')).rejects.toThrow(/depot_statements_total_check/);
+        await expect(insert(null, null, -1)).rejects.toThrow(/depot_statements_count_check/);
+      });
+    });
+  });
+
+  test('depot_holdings checks identity, position, quantity kind, price, value and acquisition price by name', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        const id = await seedStatement(sql);
+        let position = 1;
+        const ok = (columns: HoldingColumns) => insertHolding(sql, id, { ...columns, position: position++ });
+        const refused = (columns: HoldingColumns, constraint: string) =>
+          expect(insertHolding(sql, id, { position: 1000, ...columns })).rejects.toThrow(new RegExp(constraint));
+        await ok({ isin: null, wkn: '519000' });
+        await ok({ quantityKind: 'nominal', price: '98.5', priceKind: 'percent' });
+        await ok({ price: '-89.5', priceKind: 'amount', priceCurrency: 'USD', valueMinor: '-1', valueCurrency: 'EUR' });
+        await ok({ acquisitionPrice: '81.25', acquisitionCurrency: 'CHF' });
+        await refused({ isin: null, wkn: null }, 'depot_holdings_identity_check');
+        await refused({ position: 0 }, 'depot_holdings_position_check');
+        await refused({ quantityKind: 'pieces' }, 'depot_holdings_quantity_kind_check');
+        await refused({ price: '1', priceKind: null }, 'depot_holdings_price_check');
+        await refused({ price: null, priceKind: 'percent' }, 'depot_holdings_price_check');
+        await refused({ price: '1', priceKind: 'percent', priceCurrency: 'EUR' }, 'depot_holdings_price_check');
+        await refused({ price: '1', priceKind: 'amount' }, 'depot_holdings_price_check');
+        await refused({ price: '1', priceKind: 'yield' }, 'depot_holdings_price_check');
+        await refused({ priceCurrency: 'EUR' }, 'depot_holdings_price_check');
+        await refused({ valueMinor: '1' }, 'depot_holdings_value_check');
+        await refused({ valueCurrency: 'EUR' }, 'depot_holdings_value_check');
+        await refused({ acquisitionPrice: '1' }, 'depot_holdings_acquisition_check');
+        await refused({ acquisitionCurrency: 'EUR' }, 'depot_holdings_acquisition_check');
+        await expect(insertHolding(sql, id, { position: 1 })).rejects.toThrow(/depot_holdings_statement_position_unique/);
+        expect(await sql`select count(*)::int as n from depot_holdings`).toEqual([{ n: 4 }]);
       });
     });
   });

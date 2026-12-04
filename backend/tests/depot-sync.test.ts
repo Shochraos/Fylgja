@@ -1,0 +1,308 @@
+import { expect, test } from 'bun:test';
+import type { LoginState, LoginStore } from '../src/banking/account-store';
+import type { DepotStore } from '../src/banking/depot-store';
+import { type DepotReader, syncDepots } from '../src/banking/depot-sync';
+import { fakeDepot, fakeDepotStatement, fakeIng, fakeIngBank, fakeNow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { createIngConnection } from '../src/banking/fints/ing-connection';
+import type { DepotReadResult, DepotStatement, FailureReason } from '../src/banking/fints/types';
+import { expectNoCanaries } from './fixtures/canaries';
+import { MemoryAccountStore } from './fixtures/memory-account-store';
+import { MemoryDepotStore } from './fixtures/memory-depot-store';
+
+const loginKey = '50010517';
+const oldSession = 'fixture-old-session';
+const newSession = 'fixture-new-session';
+const keys = ['first-depot', 'second-depot', 'third-depot'] as const;
+const configured = keys.map((depotKey, index) => ({ depotKey, bankCode: loginKey, depotNumber: `${index + 1}` }));
+const second: DepotStatement = { statementDate: '2026-01-30', holdings: [] };
+const complete = (statement: DepotStatement = fakeDepotStatement): DepotReadResult => ({
+  kind: 'complete',
+  statement,
+  session: newSession,
+});
+const json = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item));
+
+function describeState({ authHalted, session }: LoginState): string {
+  return `{${authHalted},${session}}`;
+}
+
+function memoryLogin(): MemoryAccountStore {
+  const store = new MemoryAccountStore([], undefined, undefined, loginKey);
+  store.login.session = oldSession;
+  store.login.sessionKey = 'memory-session-key';
+  return store;
+}
+
+function loginRow(store: MemoryAccountStore) {
+  const { authHalted, session, journalOpen } = store.login;
+  return { authHalted, session, journalOpen };
+}
+
+function recordedLogin(store: MemoryAccountStore, calls: string[]): LoginStore {
+  return {
+    withLogin: (key, op) => {
+      calls.push(`withLogin ${key}`);
+      return store.withLogin(key, (tx) =>
+        op({
+          state: tx.state,
+          interrupted: tx.interrupted,
+          openJournal: async () => {
+            calls.push('openJournal');
+            await tx.openJournal();
+          },
+          commit: (next) => {
+            calls.push(`commit ${describeState(next)}`);
+            return tx.commit(next);
+          },
+          saveSession: (session) => {
+            calls.push('saveSession');
+            return tx.saveSession(session);
+          },
+        }),
+      );
+    },
+    resetAuth: (key, options) => store.resetAuth(key, options),
+    recoverInterruptedRun: (key, acknowledgement) => store.recoverInterruptedRun(key, acknowledgement),
+  };
+}
+
+function recordedDepots(store: MemoryDepotStore, calls: string[]): DepotStore {
+  return {
+    saveDepotStatement: (depotKey, statement) => {
+      calls.push(`save ${depotKey}`);
+      return store.saveDepotStatement(depotKey, statement);
+    },
+  };
+}
+
+function scriptedReader(
+  results: Record<string, DepotReadResult>,
+  calls: string[],
+  login: MemoryAccountStore,
+  session?: string,
+): DepotReader {
+  return {
+    readDepot: async (depotKey, previousSession) => {
+      calls.push(`read ${depotKey} ${previousSession ?? 'none'} journal=${login.login.journalOpen}`);
+      const result = results[depotKey];
+      if (!result) throw new Error('unscripted depot');
+      return result;
+    },
+    session: () => session,
+  };
+}
+
+function setup(results: Record<string, DepotReadResult>, session: string | null = newSession) {
+  const calls: string[] = [];
+  const login = memoryLogin();
+  const depots = new MemoryDepotStore(configured);
+  const reader = scriptedReader(results, calls, login, session ?? undefined);
+  const run = (depotKeys: readonly string[] = keys) =>
+    syncDepots(recordedLogin(login, calls), recordedDepots(depots, calls), loginKey, depotKeys, reader);
+  return { calls, login, depots, run };
+}
+
+const reads = (...depotKeys: string[]) => depotKeys.map((key) => `read ${key} ${oldSession} journal=true`);
+
+test('reads and saves every depot in order, then commits the new session and closes the journal', async () => {
+  const { calls, login, depots, run } = setup({
+    'first-depot': complete(),
+    'second-depot': complete(second),
+    'third-depot': complete(),
+  });
+  const result = await run();
+  expect(result).toEqual({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: { kind: 'saved', statement: fakeDepotStatement } },
+      { depotKey: 'second-depot', result: { kind: 'saved', statement: second } },
+      { depotKey: 'third-depot', result: { kind: 'saved', statement: fakeDepotStatement } },
+    ],
+  });
+  expect(calls).toEqual([
+    `withLogin ${loginKey}`,
+    'openJournal',
+    ...reads('first-depot'),
+    'save first-depot',
+    ...reads('second-depot'),
+    'save second-depot',
+    ...reads('third-depot'),
+    'save third-depot',
+    `commit {false,${newSession}}`,
+  ]);
+  expect(loginRow(login)).toEqual({ authHalted: false, session: newSession, journalOpen: false });
+  expect(depots.saved('first-depot')).toEqual([fakeDepotStatement]);
+  expect(depots.saved('second-depot')).toEqual([second]);
+});
+
+test('reads without a session when none is saved', async () => {
+  const { calls, login, run } = setup({ 'first-depot': complete() });
+  login.login.session = null;
+  login.login.sessionKey = null;
+  await run(['first-depot']);
+  expect(calls).toContain('read first-depot none journal=true');
+});
+
+test.each([
+  'accountNotFound',
+  'accountNotSupported',
+  'ordersUnavailable',
+  'statementAccountMismatch',
+  'statementSequenceBroken',
+  'depotInvalid',
+  'depotIncomplete',
+] as const)('an incomplete or failed read with %p continues with the next depot', async (reason) => {
+  for (const failure of [
+    { kind: 'incomplete', reason },
+    { kind: 'failed', authRejected: false, reason },
+  ] as const) {
+    const { calls, login, depots, run } = setup({ 'first-depot': complete(), 'second-depot': failure, 'third-depot': complete(second) });
+    const result = await run();
+    expect(result).toEqual({
+      kind: 'synced',
+      depots: [
+        { depotKey: 'first-depot', result: { kind: 'saved', statement: fakeDepotStatement } },
+        { depotKey: 'second-depot', result: failure },
+        { depotKey: 'third-depot', result: { kind: 'saved', statement: second } },
+      ],
+    });
+    expect(calls.filter((call) => call.startsWith('read'))).toEqual(reads('first-depot', 'second-depot', 'third-depot'));
+    expect(depots.saved('second-depot')).toEqual([]);
+    expect(depots.saved('third-depot')).toEqual([second]);
+    expect(loginRow(login)).toEqual({ authHalted: false, session: newSession, journalOpen: false });
+  }
+});
+
+test.each([
+  [{ kind: 'failed', authRejected: false, reason: 'transportFailed' }],
+  [{ kind: 'incomplete', reason: 'replyMalformed' }],
+  [{ kind: 'incomplete', reason: 'unexpectedError' }],
+  [{ kind: 'actionRequired', reason: 'approvalRequired' }],
+  [{ kind: 'actionRequired', reason: 'depotInvalid' }],
+] as const)('%p stops the run and leaves the rest unread', async (failure) => {
+  const { calls, login, depots, run } = setup({ 'first-depot': complete(), 'second-depot': failure }, null);
+  const result = await run();
+  expect(result).toEqual({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: { kind: 'saved', statement: fakeDepotStatement } },
+      { depotKey: 'second-depot', result: failure },
+      { depotKey: 'third-depot', result: { kind: 'notRead' } },
+    ],
+  });
+  expect(calls.filter((call) => call.startsWith('read'))).toEqual(reads('first-depot', 'second-depot'));
+  expect(calls.at(-1)).toBe(`commit {false,${oldSession}}`);
+  expect(depots.saved('first-depot')).toEqual([fakeDepotStatement]);
+  expect(depots.saved('third-depot')).toEqual([]);
+  expect(loginRow(login)).toEqual({ authHalted: false, session: oldSession, journalOpen: false });
+});
+
+test('a rejected login halts the login with the loaded session, and the next run is refused before any read', async () => {
+  const refused: DepotReadResult = { kind: 'failed', authRejected: true, reason: 'loginRejected' };
+  const { calls, login, depots, run } = setup({ 'first-depot': refused, 'second-depot': complete() });
+  const result = await run();
+  expect(result).toEqual({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: refused },
+      { depotKey: 'second-depot', result: { kind: 'notRead' } },
+      { depotKey: 'third-depot', result: { kind: 'notRead' } },
+    ],
+  });
+  expect(calls).toEqual([`withLogin ${loginKey}`, 'openJournal', ...reads('first-depot'), `commit {true,${oldSession}}`]);
+  expect(loginRow(login)).toEqual({ authHalted: true, session: oldSession, journalOpen: false });
+  calls.length = 0;
+  expect(await run()).toEqual({ kind: 'authHalted' });
+  expect(calls).toEqual([`withLogin ${loginKey}`]);
+  expect(depots.saved('second-depot')).toEqual([]);
+});
+
+test('an interrupted login is refused before the journal and any read', async () => {
+  const { calls, login, run } = setup({ 'first-depot': complete() });
+  login.login.journalOpen = true;
+  expect(await run()).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expect(calls).toEqual([`withLogin ${loginKey}`]);
+  expect(loginRow(login)).toEqual({ authHalted: false, session: oldSession, journalOpen: true });
+});
+
+test('a halted login is refused before the journal and any read', async () => {
+  const { calls, login, run } = setup({ 'first-depot': complete() });
+  login.login.authHalted = true;
+  expect(await run()).toEqual({ kind: 'authHalted' });
+  expect(calls).toEqual([`withLogin ${loginKey}`]);
+  expect(loginRow(login)).toEqual({ authHalted: true, session: oldSession, journalOpen: false });
+});
+
+test.each(['stateWriteFailed', 'deliveryFailed', 'accountKeyMismatch'] as const)(
+  'a store refusal (%p) is a delivery failure of that depot and the run continues',
+  async (reason: FailureReason) => {
+    const { calls, login, depots, run } = setup({ 'first-depot': complete(), 'second-depot': complete(second), 'third-depot': complete() });
+    depots.failNextSave(reason);
+    const result = await run();
+    expect(result).toEqual({
+      kind: 'synced',
+      depots: [
+        { depotKey: 'first-depot', result: { kind: 'deliveryFailed', reason } },
+        { depotKey: 'second-depot', result: { kind: 'saved', statement: second } },
+        { depotKey: 'third-depot', result: { kind: 'saved', statement: fakeDepotStatement } },
+      ],
+    });
+    expect(calls.filter((call) => call.startsWith('save'))).toEqual(['save first-depot', 'save second-depot', 'save third-depot']);
+    expect(depots.saved('first-depot')).toEqual([]);
+    expect(loginRow(login)).toEqual({ authHalted: false, session: newSession, journalOpen: false });
+  },
+);
+
+test('a statement the store refuses as invalid is a delivery failure without private text', async () => {
+  const forged = { ...fakeDepotStatement, holdings: [{ ...fakeDepotStatement.holdings[0], name: `${privateCanary}\n` }] } as DepotStatement;
+  const { depots, run } = setup({
+    'first-depot': complete(forged),
+    'second-depot': complete(second),
+    'unknown-depot': complete(),
+  });
+  const result = await run(['first-depot', 'second-depot', 'unknown-depot']);
+  expect(result).toMatchObject({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: { kind: 'deliveryFailed', reason: 'readResultInvalid' } },
+      { depotKey: 'second-depot', result: { kind: 'saved' } },
+      { depotKey: 'unknown-depot', result: { kind: 'deliveryFailed', reason: 'accountKeyMismatch' } },
+    ],
+  });
+  expect(depots.saved('first-depot')).toEqual([]);
+  const failures = result.kind === 'synced' ? result.depots.filter(({ result }) => result.kind !== 'saved') : [];
+  expectNoCanaries(json(failures), '');
+});
+
+test('a failing final commit reports its reason and leaves the journal open for recovery', async () => {
+  const { login, depots, run } = setup({ 'first-depot': complete() });
+  login.failNextCommit();
+  expect(await run(['first-depot'])).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+  expect(depots.saved('first-depot')).toEqual([fakeDepotStatement]);
+  expect(loginRow(login)).toEqual({ authHalted: false, session: oldSession, journalOpen: true });
+});
+
+test('runs the real ING connection against the synthetic depot and saves its statement', async () => {
+  const bank = fakeIngBank('depot');
+  const connection = createIngConnection(
+    {
+      productId: fakeIng.productId,
+      userId: fakeIng.userId,
+      pin: fakeIng.pin,
+      accounts: [{ accountKey: fakeIng.accountKey, iban: fakeIng.iban }],
+      depots: [fakeDepot],
+    },
+    bank.exchange,
+    fakeNow,
+  );
+  const login = new MemoryAccountStore([], undefined, undefined, loginKey);
+  const depots = new MemoryDepotStore([{ depotKey: fakeDepot.depotKey, bankCode: loginKey, depotNumber: fakeDepot.depotNumber }]);
+  const result = await syncDepots(login, depots, loginKey, [fakeDepot.depotKey], connection);
+  expect(result).toEqual({
+    kind: 'synced',
+    depots: [{ depotKey: fakeDepot.depotKey, result: { kind: 'saved', statement: fakeDepotStatement } }],
+  });
+  expect(depots.saved(fakeDepot.depotKey)).toEqual([fakeDepotStatement]);
+  expect(loginRow(login)).toEqual({ authHalted: false, session: connection.session() ?? 'missing', journalOpen: false });
+  expect(json(result)).not.toContain(privateCanary);
+});
