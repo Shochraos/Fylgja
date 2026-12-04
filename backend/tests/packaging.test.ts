@@ -301,6 +301,8 @@ describe('README.md', () => {
     for (const label of ['mt942Frame', 'mt942Statement', 'mt942Field', 'mt942Other', 'camtPending'])
       expect(readme).toContain(`\`${label}\``);
     expect(readme).toContain('amounts or text of pending entries');
+    expect(readme).toContain('and after `mt942Frame` one starting with `mt942`');
+    expect(readme).toContain('the `mt940` and `mt942` lines, which use only fixed labels');
   });
 
   test('tells users to restore a backup recent enough for the next read', () => {

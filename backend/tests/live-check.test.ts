@@ -15,6 +15,7 @@ import {
   fakeWindow,
   foreignCurrency,
   otherBankCode,
+  privateCanary,
 } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
@@ -596,6 +597,24 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     expect(result.out.some((line) => line.startsWith('failed check:'))).toBe(false);
   });
 
+  test('names the MT942 frame position of a damaged pending list without its text', async () => {
+    const plain = await run('pending-frame');
+    const result = await diagnosed('pending-frame');
+    expect(result.code).toBe(1);
+    expect(result.out.slice(0, 2)).toEqual(plain.out.slice(0, 2));
+    expect(result.out[0]).toBe('ing-giro-fixture: incomplete (unexpectedError)');
+    expect(result.out.slice(-2)).toEqual([
+      'failed stage: statement mt942Frame',
+      'mt942 statement=1 line=12 of=11 expected=end kind=none previous=:90C: endings=crlf',
+    ]);
+    expect(result.out.filter((line) => line.startsWith('mt942 '))).toHaveLength(1);
+    expect(result.out.some((line) => line.startsWith('mt940 '))).toBe(false);
+    const text = result.out.join('\n');
+    for (const secret of [privateCanary, fakePending.description, 'Pending fixture', 'MT942', '-500', '5,00'])
+      expect(text).not.toContain(secret);
+    expect(plain.out.some((line) => line.startsWith('mt942 '))).toBe(false);
+  });
+
   const editMt940 =
     (change: (reply: string) => string) =>
     (exchange: FinTSTransport): FinTSTransport =>
@@ -687,6 +706,21 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
       endings: 'crlf',
     });
     expect(line).toBe('mt940 statement=2 line=7 of=40 expected=closing kind=blank previous=:86: endings=crlf');
+    expectPrivateOutput(line, '');
+  });
+
+  test('formats an MT942 frame position as labels', () => {
+    const line = describeDiagnostic({
+      kind: 'mt942Frame',
+      statement: 1,
+      line: 6,
+      lines: 12,
+      expected: 'floor',
+      found: ':13D:',
+      previous: ':28C:',
+      endings: 'crlf',
+    });
+    expect(line).toBe('mt942 statement=1 line=6 of=12 expected=floor kind=:13D: previous=:28C: endings=crlf');
     expectPrivateOutput(line, '');
   });
 

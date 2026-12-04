@@ -1067,7 +1067,9 @@ const frameEvent = (
   previous: FrameLine,
   endings: FrameEndings = 'crlf',
 ): FrameSummary => ({ kind: 'mt940Frame', statement, line, lines, expected, found, previous, endings });
-const frameEvents = (events: readonly DiagnosticEvent[]) => events.filter((event) => event.kind === 'mt940Frame');
+const pendingFrameEvent = (...fields: Parameters<typeof frameEvent>): FrameSummary => ({ ...frameEvent(...fields), kind: 'mt942Frame' });
+const frameEvents = (events: readonly DiagnosticEvent[]) =>
+  events.filter((event) => event.kind === 'mt940Frame' || event.kind === 'mt942Frame');
 
 test.each([
   [
@@ -1122,16 +1124,17 @@ test.each([
 });
 
 test.each([
-  ['mt940', 'pending-frame', 'mt942Frame'],
-  ['camt', 'pending-frame', 'camtPending'],
-  ['mt940', 'pending-bad-date', 'mt942Other'],
-  ['camt', 'pending-bad-date', 'camtPending'],
-  ['camt', 'pending-sum', 'camtPending'],
-] as const)('%s: names the pending stage after %s as %s without its text', async (format, scenario, source) => {
+  ['mt940', 'pending-frame', 'mt942Frame', [pendingFrameEvent(1, 12, 11, 'end', 'none', ':90C:')]],
+  ['camt', 'pending-frame', 'camtPending', []],
+  ['mt940', 'pending-bad-date', 'mt942Other', []],
+  ['camt', 'pending-bad-date', 'camtPending', []],
+  ['camt', 'pending-sum', 'camtPending', []],
+] as const)('%s: names the pending stage after %s as %s without its text', async (format, scenario, source, frames) => {
   const { result, events } = await trace(scenario, format);
   expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
   expect(stageEvents(events)).toEqual([{ kind: 'stage', phase: 'statement', source }]);
-  expect(frameEvents(events)).toEqual([]);
+  expect(frameEvents(events)).toEqual([...frames]);
+  expect(events.slice(-1 - frames.length)).toEqual([{ kind: 'stage', phase: 'statement', source }, ...frames]);
   expect(events.every(everyObjectFrozen)).toBe(true);
   const text = JSON.stringify(events);
   for (const secret of [privateCanary, 'Fixture pending', 'MT942', 'CAMT', 'Invalid', 'Unexpected']) expect(text).not.toContain(secret);
@@ -1212,8 +1215,10 @@ test('emits a stage event exactly when the reason is unexpectedError', async () 
       const isUnexpected = 'reason' in result && result.reason === 'unexpectedError';
       if (isUnexpected) unexpected++;
       expect(stageEvents(events)).toHaveLength(isUnexpected ? 1 : 0);
-      const framed = stageEvents(events).some((event) => event.kind === 'stage' && event.source === 'mt940Frame');
-      expect(frameEvents(events)).toHaveLength(framed ? 1 : 0);
+      const framed = stageEvents(events).flatMap((event) =>
+        event.kind === 'stage' && (event.source === 'mt940Frame' || event.source === 'mt942Frame') ? [event.source] : [],
+      );
+      expect(frameEvents(events).map((event) => event.kind)).toEqual(framed);
     }
   }
   expect(unexpected).toBeGreaterThan(0);
@@ -1449,6 +1454,42 @@ test.each([
   expect(summary).toEqual(unknownFrame);
   expect(Object.isFrozen(summary)).toBe(true);
   expect(JSON.stringify(summary)).not.toContain(privateCanary);
+});
+
+test.each([
+  ['mt940Frame', 'floor', 'unknown'],
+  ['mt940Frame', 'opening', 'opening'],
+  ['mt942Frame', 'floor', 'floor'],
+  ['mt942Frame', 'opening', 'unknown'],
+  ['mt942Frame', 'closing', 'unknown'],
+  ['mt942Frame', 'end', 'end'],
+] as const)('%s accepts the expected rule %s as %s', (kind, rule, expected) => {
+  const frame = { statement: 1, line: 6, lines: 11, expected: rule, kind: ':13D:', previous: ':28C:', endings: 'crlf' };
+  const summary = frameSummary(wrappedPending(Object.assign(new SyntaxError('Unexpected MT942 statement field'), { frame })), kind);
+  expect(summary).toEqual({ kind, statement: 1, line: 6, lines: 11, expected, found: ':13D:', previous: ':28C:', endings: 'crlf' });
+  expect(Object.isFrozen(summary)).toBe(true);
+});
+
+test('prints every field of a forged MT942 frame as unknown', () => {
+  const summary = frameSummary(
+    wrappedPending(Object.assign(new SyntaxError('Unexpected MT942 statement field'), { frame: textFrame })),
+    'mt942Frame',
+  );
+  expect(summary).toEqual({ ...unknownFrame, kind: 'mt942Frame' });
+  expect(JSON.stringify(summary)).not.toContain(privateCanary);
+});
+
+test('reports a forged MT942 frame from the library as unknown fields', async () => {
+  const cause = Object.assign(new SyntaxError('Invalid MT942 statement frame'), { frame: textFrame });
+  const spy = spyOn(FinTSClient.prototype, 'getAccountStatements').mockRejectedValue(wrappedPending(cause));
+  const { result, events } = await withFailingLibrary(spy, () => trace('initial'));
+  expect(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(events.slice(-2)).toEqual([
+    { kind: 'stage', phase: 'statement', source: 'mt942Frame' },
+    { ...unknownFrame, kind: 'mt942Frame' },
+  ]);
+  expect(events.every(everyObjectFrozen)).toBe(true);
+  expect(JSON.stringify(events)).not.toContain(privateCanary);
 });
 
 test('keeps the valid fields of a partly forged frame', () => {
