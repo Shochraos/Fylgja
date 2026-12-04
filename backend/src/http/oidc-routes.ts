@@ -8,7 +8,6 @@ import type { AppContext } from './app-context';
 import { readCookie } from './cookies';
 import { failure, jsonResponse, noContent } from './json-response';
 import { resolveSession } from './request-auth';
-import { readJsonBody } from './request-body';
 import type { RouteContext, RouteSpec } from './route-spec';
 import { issueSessionCookie } from './session-start';
 
@@ -118,20 +117,16 @@ async function callback({ app, request }: RouteContext): Promise<Response> {
   return claims === 'oidcRejected' ? failedNavigation(claims) : finishFlow(app, flow, claims);
 }
 
-async function startLink({ app, request, user }: RouteContext): Promise<Response> {
+async function startLink({ app, user }: RouteContext): Promise<Response> {
   if (user === undefined) return failure('signInRequired');
-  const body = await readJsonBody(request);
-  if (typeof body === 'string') return failure(body);
   const loaded = await loadProvider(app);
   if (typeof loaded === 'string') return failure(loaded);
   const { url, cookie } = await startFlow(app, loaded, 'link', user.id);
   return jsonResponse({ url: url.href }, 200, { 'set-cookie': cookie });
 }
 
-async function unlink({ app, request, user }: RouteContext): Promise<Response> {
+async function unlink({ app, user }: RouteContext): Promise<Response> {
   if (user === undefined) return failure('signInRequired');
-  const body = await readJsonBody(request);
-  if (typeof body === 'string') return failure(body);
   const result = await app.identities.unlink(user.id);
   return result === 'unlinked' ? noContent() : failure(result);
 }

@@ -335,13 +335,26 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
     });
   });
 
-  test('link routes need a session and a JSON body', async () => {
+  test('link routes need a session and a JSON content type', async () => {
     await withOidc(async ({ server }) => {
       const { cookie } = await localUser(server, 'hank');
       expect((await server.post('/api/auth/oidc/link', {})).status).toBe(401);
       expect((await server.send('DELETE', '/api/auth/oidc/link', {})).status).toBe(401);
-      expect((await server.post('/api/auth/oidc/link', [], cookie)).status).toBe(400);
-      expect((await server.send('DELETE', '/api/auth/oidc/link', 'x', cookie)).status).toBe(400);
+      const plain = { origin: server.origin, 'content-type': 'text/plain', cookie };
+      expect((await fetch(`${server.base}/api/auth/oidc/link`, { method: 'POST', headers: plain })).status).toBe(400);
+      expect((await fetch(`${server.base}/api/auth/oidc/link`, { method: 'DELETE', headers: plain })).status).toBe(400);
+    });
+  });
+
+  test('link writes without a body are accepted', async () => {
+    await withOidc(async ({ server }) => {
+      const { cookie } = await localUser(server, 'hank');
+      const headers = { origin: server.origin, 'content-type': 'application/json', cookie };
+      const link = await fetch(`${server.base}/api/auth/oidc/link`, { method: 'POST', headers });
+      expect(link.status).toBe(200);
+      expect(Object.keys(await link.json())).toEqual(['url']);
+      const unlink = await fetch(`${server.base}/api/auth/oidc/link`, { method: 'DELETE', headers });
+      expect(unlink.status).toBe(204);
     });
   });
 });
