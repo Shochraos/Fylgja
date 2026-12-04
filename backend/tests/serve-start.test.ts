@@ -37,6 +37,28 @@ async function waitForHealth(url: string): Promise<Response> {
   }
 }
 
+async function readUntil(reader: ReadableStreamDefaultReader<Uint8Array>, expected: string, timeoutMs: number): Promise<string> {
+  const decoder = new TextDecoder();
+  const deadline = Bun.sleep(timeoutMs).then(() => 'timeout' as const);
+  let text = '';
+  while (!text.includes(expected)) {
+    const chunk = await Promise.race([reader.read(), deadline]);
+    if (chunk === 'timeout' || chunk.done) return text;
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  return text;
+}
+
+async function readRest(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) return text + decoder.decode();
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+}
+
 test('refuses an invalid public URL with a fixed message and exit 2', async () => {
   const child = spawnServe({
     DATABASE_URL: 'postgres://postgres@localhost/unused',
@@ -65,15 +87,15 @@ test('refuses a missing database URL with the live check text', async () => {
 test('stops promptly with exit 0 when signalled during the database wait', async () => {
   const port = freePort();
   const child = spawnServe({ DATABASE_URL: `postgres://postgres@127.0.0.1:${port}/unreachable`, FINANCE_TRACKER_SESSION_KEY: sessionKey });
+  const stderr = child.stderr.getReader();
   try {
-    await Bun.sleep(1_000);
-    const signalledAt = Date.now();
+    const waiting = await readUntil(stderr, `${waitingForDatabase}\n`, 5_000);
+    expect(waiting).toBe(`${waitingForDatabase}\n`);
     child.kill('SIGTERM');
     const code = await Promise.race([child.exited, Bun.sleep(5_000).then(() => 'timeout' as const)]);
     expect(code).toBe(0);
-    expect(Date.now() - signalledAt).toBeLessThan(5_000);
     expect(await new Response(child.stdout).text()).toBe('');
-    expect(await new Response(child.stderr).text()).toBe(`${waitingForDatabase}\n`);
+    expect(await readRest(stderr)).toBe('');
   } finally {
     child.kill('SIGKILL');
   }
