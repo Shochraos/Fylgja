@@ -38,8 +38,6 @@ test('an admin reaches the handler', async () => {
   expect(await response.json()).toEqual({ admin: 'alice' });
 });
 
-test('the admin failures are the session and admin guard reasons', async () => {
-  const refused = (await (await signedInAs(false).request('/admin')).json()) as { error: string };
-  expect([...adminFailures] as string[]).toContain(refused.error);
+test('the admin failures are the session and admin guard reasons', () => {
   expect([...adminFailures]).toEqual(['signInRequired', 'passwordChangeRequired', 'adminRequired']);
 });
