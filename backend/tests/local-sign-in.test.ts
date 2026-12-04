@@ -91,6 +91,36 @@ describe('signInLocally', () => {
     expect(throttle.isBlocked('alice', ip)).toBe(false);
   });
 
+  test('twenty parallel wrong guesses for one pair verify at most five times', async () => {
+    const deps = { users: usersWith(user()), throttle: freshThrottle() };
+    const verifies = countVerifies();
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => signInLocally(deps, { username: 'alice', password: 'wrong password!' }, ip)),
+    );
+    expect(results.filter((result) => result === 'credentialsRejected')).toHaveLength(5);
+    expect(results.filter((result) => result === 'tooManyAttempts')).toHaveLength(15);
+    expect(verifies).toHaveBeenCalledTimes(5);
+  });
+
+  test('a correct password after four failed sign-ins succeeds and clears the key', async () => {
+    const throttle = freshThrottle();
+    const deps = { users: usersWith(user()), throttle };
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      expect(await signInLocally(deps, { username: 'alice', password: 'wrong password!' }, ip)).toBe('credentialsRejected');
+    }
+    expect(await signInLocally(deps, { username: 'alice', password }, ip)).toMatchObject({ username: 'alice' });
+    expect(throttle.size).toBe(0);
+  });
+
+  test('a disabled user with the right password clears the key', async () => {
+    const throttle = freshThrottle();
+    const deps = { users: usersWith(user({ disabled: true })), throttle };
+    expect(await signInLocally(deps, { username: 'alice', password: 'wrong password!' }, ip)).toBe('credentialsRejected');
+    expect(throttle.size).toBe(1);
+    expect(await signInLocally(deps, { username: 'alice', password }, ip)).toBe('accountDisabled');
+    expect(throttle.size).toBe(0);
+  });
+
   test('disabled user with the right password gets accountDisabled, with a wrong one credentialsRejected', async () => {
     const deps = { users: usersWith(user({ disabled: true })), throttle: freshThrottle() };
     expect(await signInLocally(deps, { username: 'alice', password }, ip)).toBe('accountDisabled');

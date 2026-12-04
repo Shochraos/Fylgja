@@ -2,10 +2,10 @@ import { eq, sql } from 'drizzle-orm';
 import type { FirstAdmin, SetupStore, UserRecord } from '../auth/auth-store';
 import { requireValid } from '../banking/fints/checks';
 import type { Database } from './database';
+import { settingsId } from './postgres-app-settings';
 import type { Transaction } from './postgres-login-rows';
+import { toRecord, userColumns } from './postgres-users';
 import { appSettings, users } from './schema';
-
-const settingsId = 1;
 
 async function lockSettings(tx: Transaction): Promise<void> {
   const [row] = await tx.select({ id: appSettings.id }).from(appSettings).where(eq(appSettings.id, settingsId)).for('update');
@@ -20,19 +20,9 @@ async function insertAdmin(tx: Transaction, { username, displayName, passwordHas
   const [row] = await tx
     .insert(users)
     .values({ username, displayName, passwordHash, isAdmin: true, createdAt: now, updatedAt: now })
-    .returning({
-      id: users.id,
-      username: users.username,
-      displayName: users.displayName,
-      passwordHash: users.passwordHash,
-      isAdmin: users.isAdmin,
-      disabledAt: users.disabledAt,
-      mustChangePassword: users.mustChangePassword,
-      createdAt: users.createdAt,
-    });
+    .returning(userColumns);
   requireValid(row, 'stateWriteFailed');
-  const { disabledAt, ...record } = row;
-  return { ...record, disabled: disabledAt !== null };
+  return toRecord(row);
 }
 
 async function adoptUnownedData(tx: Transaction, adminId: string): Promise<void> {

@@ -4,7 +4,7 @@ import type { Database } from './database';
 import { users } from './schema';
 import { isUuid } from './uuid-text';
 
-const userColumns = {
+export const userColumns = {
   id: users.id,
   username: users.username,
   displayName: users.displayName,
@@ -15,9 +15,9 @@ const userColumns = {
   createdAt: users.createdAt,
 };
 
-type UserRow = Omit<UserRecord, 'disabled'> & { readonly disabledAt: Date | null };
+export type UserRow = Omit<UserRecord, 'disabled'> & { readonly disabledAt: Date | null };
 
-function toRecord({ disabledAt, ...row }: UserRow): UserRecord {
+export function toRecord({ disabledAt, ...row }: UserRow): UserRecord {
   return { ...row, disabled: disabledAt !== null };
 }
 

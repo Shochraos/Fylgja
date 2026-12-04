@@ -20,13 +20,10 @@ export async function signInLocally(
     return 'credentialsRejected';
   }
   if (deps.throttle.isBlocked(username, ip)) return 'tooManyAttempts';
+  deps.throttle.recordFailure(username, ip);
   const user = await deps.users.findByUsername(username);
   const verified = await verifyPassword(password, user?.passwordHash ?? null);
-  if (user === undefined || !verified || typeof input.password !== 'string') {
-    deps.throttle.recordFailure(username, ip);
-    return 'credentialsRejected';
-  }
-  if (user.disabled) return 'accountDisabled';
+  if (user === undefined || !verified || typeof input.password !== 'string') return 'credentialsRejected';
   deps.throttle.recordSuccess(username, ip);
-  return user;
+  return user.disabled ? 'accountDisabled' : user;
 }

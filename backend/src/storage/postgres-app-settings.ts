@@ -4,7 +4,7 @@ import { requireValid } from '../banking/fints/checks';
 import type { Database } from './database';
 import { appSettings } from './schema';
 
-const settingsId = 1;
+export const settingsId = 1;
 
 interface OidcColumns {
   readonly oidcIssuer: string | null;

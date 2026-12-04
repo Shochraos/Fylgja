@@ -64,6 +64,17 @@ describe('SignInThrottle', () => {
     expect(throttle.isBlocked('alice', '192.0.2.1')).toBe(false);
   });
 
+  test('the sweep drops idle keys', () => {
+    const { throttle, advance } = throttleAt();
+    fail(throttle, 3, 'alice');
+    fail(throttle, 2, 'carol');
+    expect(throttle.size).toBe(2);
+    advance(15 * minute);
+    fail(throttle, 1, 'bob');
+    expect(throttle.size).toBe(1);
+    expect(throttle.isBlocked('alice', '192.0.2.1')).toBe(false);
+  });
+
   test('honours a custom limit and window', () => {
     let now = 0;
     const throttle = new SignInThrottle(() => now, 2, 1_000);

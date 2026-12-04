@@ -16,6 +16,10 @@ export class SignInThrottle {
     this.#lastSweep = clock();
   }
 
+  get size(): number {
+    return this.#failures.size;
+  }
+
   isBlocked(username: string, ip: string): boolean {
     return this.#recent(throttleKey(username, ip), this.#clock()).length >= this.#limit;
   }
