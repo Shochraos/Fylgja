@@ -1,5 +1,5 @@
 import { euroMinor, isIngDate, isRecord, isUnknownArray, requireValid } from './checks';
-import type { Booking, ReadWindow } from './types';
+import type { Booking, FailureReason, ReadWindow } from './types';
 
 export type StatementOrder = 'HKKAZ' | 'HKCAZ';
 export const ingCamtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
@@ -49,6 +49,14 @@ function pageOf(statement: Record<string, unknown>, order: StatementOrder, openi
   return { reference, period: BigInt(period), page: Number(page), last };
 }
 
+export function entryTexts(entry: Record<string, unknown>, reason: FailureReason): { bankReference?: string; description?: string } {
+  const { purpose, bookingText, bankReference } = entry;
+  const description = purpose || bookingText;
+  requireValid(description === undefined || typeof description === 'string', reason);
+  requireValid(bankReference === undefined || typeof bankReference === 'string', reason);
+  return { ...(bankReference ? { bankReference } : {}), ...(description ? { description } : {}) };
+}
+
 function readBooking(entry: unknown, order: StatementOrder, window: ReadWindow, opening: string, closing: string): Booking {
   requireValid(isRecord(entry), 'bookingInvalid');
   const bookingDate = order === 'HKCAZ' ? entry.bookingDateText : bookingDay(entry.bookingMonthDay, window);
@@ -60,19 +68,7 @@ function readBooking(entry: unknown, order: StatementOrder, window: ReadWindow, 
   const isEuro = order === 'HKCAZ' ? entry.currency === 'EUR' : !entry.fundsCode || entry.fundsCode === 'R';
   requireValid(isEuro, 'bookingInvalid');
   const amountMinor = euroMinor(entry.amountText, 'bookingInvalid');
-  const { purpose, bookingText, bankReference } = entry;
-  const description = purpose || bookingText;
-  requireValid(description === undefined || typeof description === 'string', 'bookingInvalid');
-  requireValid(bankReference === undefined || typeof bankReference === 'string', 'bookingInvalid');
-  return {
-    amountMinor,
-    currency: 'EUR',
-    bookingDate,
-    valueDate,
-    entryStatus: 'booked',
-    ...(bankReference ? { bankReference } : {}),
-    ...(description ? { description } : {}),
-  };
+  return { amountMinor, currency: 'EUR', bookingDate, valueDate, entryStatus: 'booked', ...entryTexts(entry, 'bookingInvalid') };
 }
 
 export function reconcileIngStatements(

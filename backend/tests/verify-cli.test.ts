@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { type CheckSlot, checkOrder, reportLines } from '../scripts/verify-fints';
-import { fakeExtraAccounts, fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeExtraAccounts, fakeIng, fakePending, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { databaseAvailable, testDatabaseServerUrl, withTestDatabase } from './fixtures/test-database';
 
 const command = fileURLToPath(new URL('../scripts/verify-fints.ts', import.meta.url));
@@ -34,6 +34,9 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       fakeExtraAccounts.listed.iban,
       fakeExtraAccounts.discovered.iban,
       fakeExtraAccounts.depot.iban,
+      fakePending.description,
+      String(fakePending.amountMinor),
+      '5,00',
     ];
     for (const sensitive of sensitives) expect(output.includes(sensitive)).toBe(false);
     expect(output.trimEnd().split('\n')).toEqual([
@@ -54,6 +57,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       'PASS  malformed: incomplete (unexpectedError), checkpoint unchanged',
       'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
       'PASS  Several accounts read with one login',
+      'PASS  Pending entries stored and replaced: 1 stored; pending-floor: incomplete (pendingIncomplete), bookings, checkpoint and pending entries unchanged; no-pending: 0 stored',
     ]);
   });
 
@@ -153,6 +157,7 @@ describe('report', () => {
       'FAIL  malformed: not run',
       'FAIL  rejected login: not run',
       'FAIL  Several accounts read with one login: not run',
+      'FAIL  Pending entries stored and replaced: not run',
     ]);
   });
 });

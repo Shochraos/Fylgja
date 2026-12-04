@@ -31,6 +31,8 @@ const expectedScoped: readonly FailureReason[] = [
   'bookingOutsideWindow',
   'balanceInvalid',
   'balanceBeforeWindowEnd',
+  'pendingInvalid',
+  'pendingIncomplete',
   'readResultInvalid',
   'committedBookingMissing',
   'referenceReused',
@@ -40,6 +42,7 @@ const expectedScoped: readonly FailureReason[] = [
 const complete: ReadResult = {
   kind: 'complete',
   session,
+  pending: [],
   bookings: [
     {
       bookingDate: '2026-01-11',
@@ -351,6 +354,7 @@ test('continuesAfter is true for complete and false for busy and authHalted', ()
     bookings: [],
     newBookings: [],
     balance: { kind: 'booked', amountMinor: 0n, currency: 'EUR', observedAt: '2026-01-31T00:00:00.000Z' },
+    pending: [],
   };
   expect(continuesAfter(done)).toBe(true);
   for (const result of stopping) expect(continuesAfter(result)).toBe(false);

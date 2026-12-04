@@ -47,5 +47,6 @@ export function reportFailure(diagnostics: Diagnostics | undefined, trace: Failu
     traced.source = source;
     return Object.freeze({ kind: 'stage', phase: stage, source });
   });
-  if (traced.source === 'mt940Frame') report(diagnostics, () => frameSummary(error));
+  const frameKind = traced.source;
+  if (frameKind === 'mt940Frame' || frameKind === 'mt942Frame') report(diagnostics, () => frameSummary(error, frameKind));
 }

@@ -6,16 +6,22 @@ export type StageSource =
   | 'mt940Date'
   | 'mt940Token'
   | 'mt940Other'
+  | 'mt942Frame'
+  | 'mt942Statement'
+  | 'mt942Field'
+  | 'mt942Other'
   | 'camt'
+  | 'camtPending'
   | 'library'
   | 'reader';
 export type FailureOrigin = 'library' | 'reader';
-export type FrameRule = 'reference' | 'account' | 'sequence' | 'opening' | 'closing' | 'terminator' | 'end';
+export type FrameRule = 'reference' | 'account' | 'sequence' | 'opening' | 'closing' | 'floor' | 'terminator' | 'end';
+export type FrameKind = 'mt940Frame' | 'mt942Frame';
 export type FrameLine = 'blank' | 'dash' | 'dashText' | 'colonText' | 'text' | 'none' | `:${string}:`;
 export type FrameEndings = 'crlf' | 'lf' | 'cr' | 'mixed' | 'none';
 type Unknown = 'unknown';
 export interface FrameSummary {
-  readonly kind: 'mt940Frame';
+  readonly kind: FrameKind;
   readonly statement: number | Unknown;
   readonly line: number | Unknown;
   readonly lines: number | Unknown;
@@ -27,6 +33,8 @@ export interface FrameSummary {
 
 const mt940Failure = 'MT940 statement parsing failed';
 const camtFailure = 'CAMT statement parsing failed';
+const mt942Failure = 'MT942 statement parsing failed';
+const camtPendingFailure = 'CAMT pending parsing failed';
 const tokenPrefix = 'Expected ';
 const mt940Causes = new Map<string, StageSource>([
   ['Invalid MT940 statement frame', 'mt940Frame'],
@@ -36,6 +44,17 @@ const mt940Causes = new Map<string, StageSource>([
   ['MT940 transaction has no statement', 'mt940Statement'],
   ['Invalid MT940 date', 'mt940Date'],
 ]);
+
+const mt942Causes = new Map<string, StageSource>([
+  ['Invalid MT942 statement frame', 'mt942Frame'],
+  ['Unexpected MT942 statement field', 'mt942Frame'],
+  ['Incomplete MT942 statement', 'mt942Statement'],
+  ['Invalid MT942 field', 'mt942Field'],
+]);
+
+function mt942Source(cause: unknown): StageSource {
+  return (cause instanceof Error && mt942Causes.get(cause.message)) || 'mt942Other';
+}
 
 function mt940Source(cause: unknown): StageSource {
   if (!(cause instanceof Error)) return 'mt940Other';
@@ -48,10 +67,15 @@ export function failureSource(error: unknown, origin: FailureOrigin): StageSourc
   if (origin === 'reader') return 'reader';
   if (!(error instanceof Error)) return 'library';
   if (error.message === camtFailure) return 'camt';
+  if (error.message === camtPendingFailure) return 'camtPending';
+  if (error.message === mt942Failure) return mt942Source(error.cause);
   return error.message === mt940Failure ? mt940Source(error.cause) : 'library';
 }
 
-const frameRules: ReadonlySet<string> = new Set<FrameRule>(['reference', 'account', 'sequence', 'opening', 'closing', 'terminator', 'end']);
+const frameRules: Readonly<Record<FrameKind, ReadonlySet<string>>> = {
+  mt940Frame: new Set<FrameRule>(['reference', 'account', 'sequence', 'opening', 'closing', 'terminator', 'end']),
+  mt942Frame: new Set<FrameRule>(['reference', 'account', 'sequence', 'floor', 'terminator', 'end']),
+};
 const frameLines: ReadonlySet<string> = new Set(['blank', 'dash', 'dashText', 'colonText', 'text', 'none']);
 const frameEndings: ReadonlySet<string> = new Set<FrameEndings>(['crlf', 'lf', 'cr', 'mixed', 'none']);
 const frameTag = /^:\d\d[A-Z]?:$/;
@@ -76,14 +100,15 @@ function lineLabel(value: unknown): FrameLine | Unknown {
   return label<FrameLine>(value, (text) => frameLines.has(text) || frameTag.test(text));
 }
 
-export function frameSummary(error: unknown): FrameSummary {
+export function frameSummary(error: unknown, kind: FrameKind = 'mt940Frame'): FrameSummary {
   const frame = property(property(error, 'cause'), 'frame');
+  const rules = frameRules[kind];
   return Object.freeze({
-    kind: 'mt940Frame',
+    kind,
     statement: position(property(frame, 'statement')),
     line: position(property(frame, 'line')),
     lines: position(property(frame, 'lines'), 0),
-    expected: label<FrameRule>(property(frame, 'expected'), (text) => frameRules.has(text)),
+    expected: label<FrameRule>(property(frame, 'expected'), (text) => rules.has(text)),
     found: lineLabel(property(frame, 'kind')),
     previous: lineLabel(property(frame, 'previous')),
     endings: label<FrameEndings>(property(frame, 'endings'), (text) => frameEndings.has(text)),

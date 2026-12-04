@@ -1,14 +1,15 @@
 diff --git a/dist/camtParser.js b/dist/camtParser.js
-index 0dc004208e765f6ea5d017ab443df886020f6bc4..7e2e0d97d067845eb4aedf4d41dcf07f060503c0 100644
+index 0dc004208e765f6ea5d017ab443df886020f6bc4..3f35635b003092d0cb7ba3c38b95cf47bf98278f 100644
 --- a/dist/camtParser.js
 +++ b/dist/camtParser.js
-@@ -10,17 +10,18 @@ export class CamtParsingError extends Error {
+@@ -10,17 +10,19 @@ export class CamtParsingError extends Error {
  export class CamtParser {
      xmlData;
      parser;
 -    constructor(xmlData) {
-+    constructor(xmlData, strict = false) {
++    constructor(xmlData, strict = false, entryStatus = 'BOOK') {
 +        this.strict = strict;
++        this.entryStatus = entryStatus;
          this.xmlData = xmlData;
          this.parser = new XMLParser({
              ignoreAttributes: false,
@@ -24,7 +25,7 @@ index 0dc004208e765f6ea5d017ab443df886020f6bc4..7e2e0d97d067845eb4aedf4d41dcf07f
              allowBooleanAttributes: false,
              numberParseOptions: {
                  hex: false,
-@@ -31,6 +32,9 @@ export class CamtParser {
+@@ -31,6 +33,9 @@ export class CamtParser {
      }
      parse() {
          try {
@@ -34,7 +35,7 @@ index 0dc004208e765f6ea5d017ab443df886020f6bc4..7e2e0d97d067845eb4aedf4d41dcf07f
              // Pre-validate XML
              const validationResult = XMLValidator.validate(this.xmlData);
              if (validationResult !== true) {
-@@ -42,7 +46,14 @@ export class CamtParser {
+@@ -42,7 +47,14 @@ export class CamtParser {
              const statements = [];
              const docObj = this.getDocumentObject(document);
              const reports = this.getReports(docObj);
@@ -49,17 +50,17 @@ index 0dc004208e765f6ea5d017ab443df886020f6bc4..7e2e0d97d067845eb4aedf4d41dcf07f
                  return statements;
              }
              for (let i = 0; i < reports.length; i++) {
-@@ -97,6 +108,9 @@ export class CamtParser {
+@@ -97,6 +109,9 @@ export class CamtParser {
      }
      parseReport(report, reportNumber) {
          try {
 +            if (this.strict) {
-+                return this.parseBookedReport(report, reportNumber);
++                return this.entryStatus === 'PDNG' ? this.parseNotedReport(report, reportNumber) : this.parseBookedReport(report, reportNumber);
 +            }
              // Extract account information
              const account = this.getValueFromPath(report, 'Acct.Id.IBAN');
              // Extract statement number/ID
-@@ -153,6 +167,43 @@ export class CamtParser {
+@@ -153,6 +168,56 @@ export class CamtParser {
              throw new CamtParsingError(`Failed to parse report ${reportNumber} content: ${error instanceof Error ? error.message : 'Unknown error'}`, error instanceof Error ? error : undefined);
          }
      }
@@ -100,10 +101,23 @@ index 0dc004208e765f6ea5d017ab443df886020f6bc4..7e2e0d97d067845eb4aedf4d41dcf07f
 +            transactions,
 +        };
 +    }
++    parseNotedReport(report, reportNumber) {
++        const transactions = this.parseTransactions(report, reportNumber);
++        const count = this.getValueFromPath(report, 'TxsSummry.TtlNtries.NbOfNtries');
++        if (count !== undefined && count !== String(transactions.length)) {
++            throw new CamtParsingError('Incomplete pending CAMT report');
++        }
++        return {
++            account: this.getValueFromPath(report, 'Acct.Id.IBAN'),
++            accountCurrency: this.getValueFromPath(report, 'Acct.Ccy'),
++            transactionReference: this.getValueFromPath(report, 'Id'),
++            transactions,
++        };
++    }
      getValueFromPath(obj, path) {
          const pathParts = path.split('.');
          let current = obj;
-@@ -274,6 +325,15 @@ export class CamtParser {
+@@ -274,6 +339,15 @@ export class CamtParser {
              const valueDate = this.getValueFromPath(entry, 'ValDt.DtTm') ||
                  this.getValueFromPath(entry, 'ValDt.Dt') ||
                  this.getValueFromPath(entry, 'ValDt');
@@ -112,14 +126,14 @@ index 0dc004208e765f6ea5d017ab443df886020f6bc4..7e2e0d97d067845eb4aedf4d41dcf07f
 +            const entryStatus = this.getValueFromPath(entry, 'Sts.Cd') ?? this.getValueFromPath(entry, 'Sts');
 +            if (this.strict && (!exactAmount || !/^\d+(?:\.\d+)?$/.test(exactAmount) ||
 +                typeof entryCurrency !== 'string' || !/^[A-Z]{3}$/.test(entryCurrency) ||
-+                !['CRDT', 'DBIT'].includes(creditDebitInd) || entryStatus !== 'BOOK' ||
-+                !bookingDate || !valueDate)) {
-+                throw new CamtParsingError('Invalid booked CAMT entry');
++                !['CRDT', 'DBIT'].includes(creditDebitInd) || entryStatus !== this.entryStatus ||
++                (this.entryStatus === 'BOOK' ? !bookingDate || !valueDate : !bookingDate && !valueDate))) {
++                throw new CamtParsingError(this.entryStatus === 'BOOK' ? 'Invalid booked CAMT entry' : 'Invalid pending CAMT entry');
 +            }
              const entryDate = bookingDate ? this.parseDate(bookingDate) : new Date();
              const parsedValueDate = valueDate ? this.parseDate(valueDate) : entryDate;
              // Extract references
-@@ -312,6 +372,10 @@ export class CamtParser {
+@@ -312,6 +386,10 @@ export class CamtParser {
                  entryDate,
                  fundsCode: bkTxCd.domainCode || creditDebitInd || '',
                  amount,
@@ -391,15 +405,26 @@ index fb1b0de93b76d1d60357678c89e28a8c332bba1c..93d2af745a3349c322cae84a2d395bc5
              this.config.selectedTanMethod.tanMediaRequirement > TanMediaRequirement.NotAllowed &&
              this.config.isTransactionSupported(HKTAB.Id)) {
 diff --git a/dist/interactions/statementInteractionCAMT.js b/dist/interactions/statementInteractionCAMT.js
-index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..1de482a78a1187a8b505a520c2c0174f209596c8 100644
+index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..c43cbce40142cca3700d95f242f3e9b211999970 100644
 --- a/dist/interactions/statementInteractionCAMT.js
 +++ b/dist/interactions/statementInteractionCAMT.js
-@@ -57,15 +57,14 @@ export class StatementInteractionCAMT extends CustomerOrderInteraction {
-                         const intermediateBuffer = Buffer.from(camtMessage, 'latin1');
-                         xmlString = intermediateBuffer.toString('utf8');
-                     }
+@@ -46,30 +46,42 @@ export class StatementInteractionCAMT extends CustomerOrderInteraction {
+                 // Parse all CAMT messages (one per booking day) and combine statements
+                 const allStatements = [];
+                 for (const camtMessage of camtMessages) {
+-                    // The regex looks for the XML declaration `<?xml ... ?>`
+-                    // and checks if it contains the attribute encoding="UTF-8".
+-                    // The 'i' flag makes the match case-insensitive (e.g., for "utf-8").
+-                    const isUtf8Encoded = /<\?xml[^>]*encoding="UTF-8"[^>]*\?>/i.test(camtMessage);
+-                    let xmlString = camtMessage;
+-                    if (isUtf8Encoded) {
+-                        // camtMessage is initially encoded as 'latin1' (ISO-8859-1), but actually contains UTF-8 data.
+-                        // Therefore, we need to first convert it back to a buffer using 'latin1', and then decode it as 'utf8'.
+-                        const intermediateBuffer = Buffer.from(camtMessage, 'latin1');
+-                        xmlString = intermediateBuffer.toString('utf8');
+-                    }
 -                    const parser = new CamtParser(xmlString);
-+                    const parser = new CamtParser(xmlString, !!this.dialog?.httpClient.transport);
++                    const parser = new CamtParser(camtXml(camtMessage), !!this.dialog?.httpClient.transport);
                      const statements = parser.parse();
                      allStatements.push(...statements);
                  }
@@ -413,11 +438,39 @@ index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..1de482a78a1187a8b505a520c2c0174f
              }
          }
          else {
+             clientResponse.statements = [];
+         }
++        if (this.dialog?.httpClient.transport) {
++            const notedMessages = response
++                .findAllSegments(HICAZ.Id)
++                .flatMap((segment) => segment.notedTransactions ?? [])
++                .filter((camtMessage) => camtMessage !== '');
++            try {
++                clientResponse.notedStatements = notedMessages.flatMap((camtMessage) => new CamtParser(camtXml(camtMessage), true, 'PDNG').parse());
++            }
++            catch {
++                throw new Error('CAMT pending parsing failed');
++            }
++        }
++    }
++}
++function camtXml(camtMessage) {
++    // The regex looks for the XML declaration `<?xml ... ?>`
++    // and checks if it contains the attribute encoding="UTF-8".
++    // The 'i' flag makes the match case-insensitive (e.g., for "utf-8").
++    const isUtf8Encoded = /<\?xml[^>]*encoding="UTF-8"[^>]*\?>/i.test(camtMessage);
++    if (!isUtf8Encoded) {
++        return camtMessage;
+     }
++    // camtMessage is initially encoded as 'latin1' (ISO-8859-1), but actually contains UTF-8 data.
++    // Therefore, we need to first convert it back to a buffer using 'latin1', and then decode it as 'utf8'.
++    return Buffer.from(camtMessage, 'latin1').toString('utf8');
+ }
 diff --git a/dist/interactions/statementInteractionMT940.js b/dist/interactions/statementInteractionMT940.js
-index a184982fcf5d13a256e65e7ddf0ef5b988a42965..be8a28afb562e59b75cb354694e5470b67fe0c50 100644
+index a184982fcf5d13a256e65e7ddf0ef5b988a42965..d289e562e4b1cb81736741bbc42bc053f51324ed 100644
 --- a/dist/interactions/statementInteractionMT940.js
 +++ b/dist/interactions/statementInteractionMT940.js
-@@ -33,19 +33,26 @@ export class StatementInteractionMT940 extends CustomerOrderInteraction {
+@@ -33,19 +33,36 @@ export class StatementInteractionMT940 extends CustomerOrderInteraction {
          // A response the bank spread over several messages arrives as several HIKAZ
          // segments. Unlike CAMT these carry one continuous MT940 stream, so their
          // payloads are joined rather than listed.
@@ -435,6 +488,16 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..be8a28afb562e59b75cb354694e5470b
 +            catch (error) {
 +                throw new Error('MT940 statement parsing failed', { cause: error });
 +            }
++            const notedPortions = response
++                .findAllSegments(HIKAZ.Id)
++                .map((segment) => segment.notedTransactions)
++                .filter((noted) => noted !== undefined && noted !== '');
++            try {
++                clientResponse.notedStatements = notedPortions.flatMap(portion => new Mt940Parser(portion, true, 'mt942').parse());
++            }
++            catch (error) {
++                throw new Error('MT942 statement parsing failed', { cause: error });
++            }
 +            return;
 +        }
 +        const bookedTransactions = portions.filter(Boolean).join('');
@@ -451,10 +514,18 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..be8a28afb562e59b75cb354694e5470b
          }
          else {
 diff --git a/dist/mt940parser.js b/dist/mt940parser.js
-index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f42b3a666 100644
+index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b10551c286 100644
 --- a/dist/mt940parser.js
 +++ b/dist/mt940parser.js
-@@ -28,7 +28,7 @@ const tokens = {
+@@ -16,6 +16,7 @@ export var TokenType;
+     TokenType["TextToNextSubTag"] = "TextToNextSubTag";
+     TokenType["TextToNextPurposeTag"] = "TextToNextPurposeTag";
+     TokenType["NextNonTagLine"] = "NextNonTagLine";
++    TokenType["PendingNonTagLine"] = "PendingNonTagLine";
+     TokenType["TransactionType"] = "TransactionType";
+     TokenType["TransactionCode"] = "TransactionCode";
+     TokenType["WhiteSpace"] = "WhiteSpace";
+@@ -28,7 +29,7 @@ const tokens = {
      StatementNumber: /^\d+\/?\d*/,
      CustomerReference: /^[^/\r\n]+/,
      BankReference: /^\/\/([^\r\n]+)/,
@@ -463,17 +534,36 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
      Date: /^\d{6}/,
      ShortDate: /^\d{4}/,
      Decimal: /^\d+,\d*/,
-@@ -48,7 +48,8 @@ export class Mt940Parser {
+@@ -37,6 +38,7 @@ const tokens = {
+     TextToNextSubTag: /^[^?]+/,
+     TextToNextPurposeTag: /^(.*?)(?=\s[A-Z]{4}\+|$)/,
+     NextNonTagLine: /^\r\n([^:][^\r\n]*)/,
++    PendingNonTagLine: /^\r\n((?!-(?:\r\n|$))[^:\r\n][^\r\n]*)/,
+     TransactionType: /^[A-Z][0-9A-Z]{3}/,
+     TransactionCode: /^\d{3}/,
+     WhiteSpace: /^\s+/,
+@@ -48,7 +50,10 @@ export class Mt940Parser {
          transactions: [],
      };
      currentTransaction;
 -    constructor(input) {
-+    constructor(input, strict = false) {
-+        this.expectedEntries = strict ? countFramedEntries(input) : undefined;
++    constructor(input, strict = false, format = 'mt940') {
++        this.format = format;
++        this.nonTagLine = format === 'mt942' ? TokenType.PendingNonTagLine : TokenType.NextNonTagLine;
++        this.expectedEntries = strict ? countFramedEntries(input, format) : undefined;
          this.tokenizer = new Mt940Tokenizer(input);
      }
      parse() {
-@@ -63,6 +64,7 @@ export class Mt940Parser {
+@@ -57,12 +62,16 @@ export class Mt940Parser {
+                 continue;
+             }
+             const tag = this.tokenizer.parseNextToken(TokenType.Tag, false);
++            if (tag && this.format === 'mt942' && this.parsePendingField(tag)) {
++                continue;
++            }
+             if (tag) {
+                 switch (tag) {
+                     case ':20:':
                          this.currentStatement = {
                              transactions: [],
                          };
@@ -481,7 +571,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
                          this.statements.push(this.currentStatement);
                          this.currentStatement.transactionReference = this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, true);
                          break;
-@@ -75,11 +77,14 @@ export class Mt940Parser {
+@@ -75,11 +84,14 @@ export class Mt940Parser {
                      case ':28C:':
                          this.currentStatement.number = this.tokenizer.parseNextToken(TokenType.StatementNumber, true);
                          break;
@@ -498,7 +588,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
                          break;
                      case ':64:':
                          this.currentStatement.availableBalance = this.parseBalance();
-@@ -91,32 +96,42 @@ export class Mt940Parser {
+@@ -91,32 +103,42 @@ export class Mt940Parser {
                          this.currentStatement.forwardBalances.push(this.parseBalance());
                          break;
                      case ':61:': {
@@ -530,10 +620,11 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
                          const transactionType = this.tokenizer.parseNextToken(TokenType.TransactionType, true);
                          const customerReference = this.tokenizer.parseNextToken(TokenType.CustomerReference, true);
                          const bankReference = this.tokenizer.parseNextToken(TokenType.BankReference, false);
+-                        const additionalInformation = this.tokenizer.parseNextToken(TokenType.NextNonTagLine, false);
 +                        if (this.expectedEntries !== undefined && !this.tokenizer.match(/^\r\n/)) {
 +                            throw new SyntaxError('Incomplete MT940 entry');
 +                        }
-                         const additionalInformation = this.tokenizer.parseNextToken(TokenType.NextNonTagLine, false);
++                        const additionalInformation = this.tokenizer.parseNextToken(this.nonTagLine, false);
                          this.currentTransaction = {
                              valueDate: valueDate,
                              entryDate: entryDate,
@@ -546,18 +637,74 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
                              transactionType: transactionType,
                              customerReference: customerReference,
                              bankReference: bankReference,
-@@ -146,6 +161,10 @@ export class Mt940Parser {
+@@ -129,12 +151,21 @@ export class Mt940Parser {
+                         let infoToAccountOwner = this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, true);
+                         let nextLine;
+                         do {
+-                            nextLine = this.tokenizer.parseNextToken(TokenType.NextNonTagLine, false);
++                            nextLine = this.tokenizer.parseNextToken(this.nonTagLine, false);
+                             if (nextLine) {
+                                 infoToAccountOwner += nextLine;
+                             }
+                         } while (nextLine);
+-                        this.parseInfoToAccountOwner(infoToAccountOwner);
++                        if (this.format !== 'mt942') {
++                            this.parseInfoToAccountOwner(infoToAccountOwner);
++                        }
++                        else if (this.currentTransaction && this.describedTransaction !== this.currentTransaction) {
++                            this.describedTransaction = this.currentTransaction;
++                            this.parseInfoToAccountOwner(infoToAccountOwner);
++                        }
++                        else {
++                            this.currentTransaction = undefined;
++                        }
+                         break;
+                     }
+                     default:
+@@ -143,11 +174,42 @@ export class Mt940Parser {
+                 }
+             }
+             else {
++                if (this.format === 'mt942') {
++                    this.currentTransaction = undefined;
++                }
                  this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, false);
              }
          }
 +        if (this.expectedEntries !== undefined && (this.statements.length !== this.expectedEntries.length ||
 +            this.statements.some((statement, index) => statement.transactions.length !== this.expectedEntries[index]))) {
-+            throw new SyntaxError('Incomplete MT940 statement');
++            throw new SyntaxError(this.format === 'mt942' ? 'Incomplete MT942 statement' : 'Incomplete MT940 statement');
 +        }
          return this.statements;
      }
++    parsePendingField(tag) {
++        const field = pendingFields[tag];
++        if (!field) {
++            return false;
++        }
++        const match = field.exec(this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, false));
++        if (!match) {
++            throw new SyntaxError('Invalid MT942 field');
++        }
++        if (tag === ':34F:') {
++            this.currentStatement.floorLimits ??= [];
++            this.currentStatement.floorLimits.push({ currency: match[1], mark: match[2] || undefined, amountText: match[3].replace(',', '.') });
++            return true;
++        }
++        const summary = { count: Number(match[1]), currency: match[2], amountText: match[3].replace(',', '.') };
++        if (tag === ':90D:') {
++            this.currentStatement.debitSummary = summary;
++        }
++        else {
++            this.currentStatement.creditSummary = summary;
++        }
++        this.currentTransaction = undefined;
++        return true;
++    }
      parseInfoToAccountOwner(infoToAccountOwner) {
-@@ -257,15 +276,19 @@ export class Mt940Parser {
+         if (!this.currentTransaction) {
+             return;
+@@ -257,15 +319,19 @@ export class Mt940Parser {
              purposeTokenizer.parseNextToken(TokenType.WhiteSpace, false);
          } while (!purposeTokenizer.isAtEnd());
      }
@@ -582,7 +729,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
          };
      }
      parseDate(isMandatory = true) {
-@@ -273,13 +296,135 @@ export class Mt940Parser {
+@@ -273,13 +339,158 @@ export class Mt940Parser {
          const year = parseInt(date.substring(0, 2), 10) + 2000;
          const month = parseInt(date.substring(2, 4), 10);
          const day = parseInt(date.substring(4, 6), 10);
@@ -594,6 +741,11 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
          return (parseFloat(amount.replace(',', '.')) * (creditDebit === 'D' || creditDebit === 'RC' ? -1 : 1));
      }
  }
++const pendingFields = {
++    ':34F:': /^([A-Z]{3})([DC]?)(\d+,\d*)$/,
++    ':90D:': /^(\d{1,5})([A-Z]{3})(\d+,\d*)$/,
++    ':90C:': /^(\d{1,5})([A-Z]{3})(\d+,\d*)$/,
++};
 +const framedLines = {
 +    reference: /^:20:[^\r\n]+$/,
 +    relatedReference: /^:21:[^\r\n]+$/,
@@ -607,8 +759,13 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
 +    available: /^:64:[CD]\d{6}[A-Z]{3}\d+,\d*$/,
 +    forward: /^:65:[CD]\d{6}[A-Z]{3}\d+,\d*$/,
 +    terminator: /^-$/,
++    floor: /^:34F:[A-Z]{3}[DC]?\d+,\d*$/,
++    pendingDate: /^:13D?:[^\r\n]+$/,
++    debitSummary: /^:90D:\d{1,5}[A-Z]{3}\d+,\d*$/,
++    creditSummary: /^:90C:\d{1,5}[A-Z]{3}\d+,\d*$/,
 +};
-+function countFramedEntries(input) {
++function countFramedEntries(input, format = 'mt940') {
++    const label = format === 'mt942' ? 'MT942' : 'MT940';
 +    const lines = input.split('\r\n');
 +    if (lines.at(-1) === '') {
 +        lines.pop();
@@ -637,10 +794,10 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
 +    };
 +    const requireLine = (rule) => {
 +        if (position >= lines.length) {
-+            throw frameError('Invalid MT940 statement frame', 'end');
++            throw frameError(`Invalid ${label} statement frame`, 'end');
 +        }
 +        if (!accept(framedLines[rule])) {
-+            throw frameError('Unexpected MT940 statement field', rule);
++            throw frameError(`Unexpected ${label} statement field`, rule);
 +        }
 +    };
 +    const acceptDescription = () => {
@@ -659,16 +816,29 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..910d96aed3bff1a3e296d6224f288d9f
 +        accept(framedLines.relatedReference);
 +        requireLine('account');
 +        requireLine('sequence');
-+        requireLine('opening');
++        if (format === 'mt942') {
++            requireLine('floor');
++            accept(framedLines.floor);
++            accept(framedLines.pendingDate);
++        }
++        else {
++            requireLine('opening');
++        }
 +        let count = 0;
 +        while (accept(framedLines.entry)) {
 +            count++;
 +            accept(framedLines.continuation);
 +            acceptDescription();
 +        }
-+        requireLine('closing');
-+        accept(framedLines.available);
-+        while (accept(framedLines.forward)) { }
++        if (format === 'mt942') {
++            accept(framedLines.debitSummary);
++            accept(framedLines.creditSummary);
++        }
++        else {
++            requireLine('closing');
++            accept(framedLines.available);
++            while (accept(framedLines.forward)) { }
++        }
 +        acceptDescription();
 +        requireLine('terminator');
 +        counts.push(count);
@@ -731,6 +901,19 @@ index 5b447dc8f4d45702f71894d51faa107afb423545..2c00c012e1b2b4814010a14b28b66d61
      currency: string;
      holder1: string;
      holder2?: string;
+diff --git a/dist/types/camtParser.d.ts b/dist/types/camtParser.d.ts
+index 9b0694214fe470f393d2faace81389d591300c68..0017c5ab9e5a2b12cf4ca083f451b90b691d94f9 100644
+--- a/dist/types/camtParser.d.ts
++++ b/dist/types/camtParser.d.ts
+@@ -6,7 +6,7 @@ export declare class CamtParsingError extends Error {
+ export declare class CamtParser {
+     private xmlData;
+     private parser;
+-    constructor(xmlData: string);
++    constructor(xmlData: string, strict?: boolean, entryStatus?: 'BOOK' | 'PDNG');
+     parse(): Statement[];
+     private getDocumentObject;
+     private getReports;
 diff --git a/dist/types/client.d.ts b/dist/types/client.d.ts
 index fc63d146f218a0b0e30caac62924b15f456105f4..dd28711b3e8ea0f8bea41c2d11aa6a2ef53a1f59 100644
 --- a/dist/types/client.d.ts
@@ -796,8 +979,29 @@ index 7d164188a49e816832922ebef468204613fe9ac1..7b64bf0c0c4259b61a5ea77faf4874be
  }
  //# sourceMappingURL=httpClient.d.ts.map
 \ No newline at end of file
+diff --git a/dist/types/interactions/customerInteraction.d.ts b/dist/types/interactions/customerInteraction.d.ts
+index 7f5f1a2007b783d2e861d093a3ea1f050fa95025..7b4428bb27c7aac8266a426eed3d4ebbff2dc3d5 100644
+--- a/dist/types/interactions/customerInteraction.d.ts
++++ b/dist/types/interactions/customerInteraction.d.ts
+@@ -3,7 +3,7 @@ import type { FinTSConfig } from '../config.js';
+ import type { Dialog } from '../dialog.js';
+ import type { Message } from '../message.js';
+ import type { Segment } from '../segment.js';
+-import type { Statement } from '../statement.js';
++import type { NotedStatement, Statement } from '../statement.js';
+ export interface PhotoTan {
+     mimeType: string;
+     image: Uint8Array;
+@@ -39,6 +39,7 @@ export interface ClientResponse {
+ }
+ export interface StatementResponse extends ClientResponse {
+     statements: Statement[];
++    notedStatements?: NotedStatement[];
+ }
+ export declare abstract class CustomerInteraction {
+     segId: string;
 diff --git a/dist/types/mt940parser.d.ts b/dist/types/mt940parser.d.ts
-index 88e41b5780e6df9a424f3fcf40b22824956284a6..97af7c789f670f725a9fdc6a9465b0eed4a2ddf0 100644
+index 88e41b5780e6df9a424f3fcf40b22824956284a6..26b00a6fb848374907a2a4bba2513de7a3c52e68 100644
 --- a/dist/types/mt940parser.d.ts
 +++ b/dist/types/mt940parser.d.ts
 @@ -26,7 +26,7 @@ export declare class Mt940Parser {
@@ -805,15 +1009,15 @@ index 88e41b5780e6df9a424f3fcf40b22824956284a6..97af7c789f670f725a9fdc6a9465b0ee
      currentStatement: Partial<Statement>;
      currentTransaction: Transaction | undefined;
 -    constructor(input: string);
-+    constructor(input: string, strict?: boolean);
++    constructor(input: string, strict?: boolean, format?: 'mt940' | 'mt942');
      parse(): Statement[];
      parseInfoToAccountOwner(infoToAccountOwner: string): void;
      parsePurpose(transaction: Transaction): void;
 diff --git a/dist/types/statement.d.ts b/dist/types/statement.d.ts
-index 02aa9af276ed00a8be02941f78eea192989d54c2..e6f316f5978d3161905f5386452c3109b8a0dbcb 100644
+index 02aa9af276ed00a8be02941f78eea192989d54c2..75c5af960f13c0a5235729c87770142a6d603659 100644
 --- a/dist/types/statement.d.ts
 +++ b/dist/types/statement.d.ts
-@@ -3,6 +3,8 @@ export interface Statement {
+@@ -3,17 +3,48 @@ export interface Statement {
      relatedReference?: string;
      account?: string;
      number?: string;
@@ -822,7 +1026,35 @@ index 02aa9af276ed00a8be02941f78eea192989d54c2..e6f316f5978d3161905f5386452c3109
      openingBalance: Balance;
      transactions: Transaction[];
      closingBalance: Balance;
-@@ -14,6 +16,11 @@ export interface Transaction {
+     availableBalance?: Balance;
+     forwardBalances?: Balance[];
++    floorLimits?: FloorLimit[];
++    debitSummary?: EntrySummary;
++    creditSummary?: EntrySummary;
++}
++export interface NotedStatement {
++    transactionReference?: string;
++    relatedReference?: string;
++    account?: string;
++    number?: string;
++    accountCurrency?: string;
++    transactions: Transaction[];
++    floorLimits?: FloorLimit[];
++    debitSummary?: EntrySummary;
++    creditSummary?: EntrySummary;
++}
++export interface FloorLimit {
++    currency: string;
++    mark: 'D' | 'C' | undefined;
++    amountText: string;
++}
++export interface EntrySummary {
++    count: number;
++    currency: string;
++    amountText: string;
+ }
+ export interface Transaction {
+     valueDate: Date;
      entryDate: Date;
      fundsCode: string;
      amount: number;
@@ -834,7 +1066,7 @@ index 02aa9af276ed00a8be02941f78eea192989d54c2..e6f316f5978d3161905f5386452c3109
      transactionType: string;
      customerReference: string;
      bankReference: string;
-@@ -35,5 +42,8 @@ export interface Balance {
+@@ -35,5 +66,8 @@ export interface Balance {
      date: Date;
      currency: string;
      value: number;

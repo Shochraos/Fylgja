@@ -9,8 +9,8 @@ import type {
   StoredBooking,
 } from './account-store';
 import { isRecord, isUnknownArray, ValidationError } from './fints/checks';
-import { type BookedBalance, type FailureReason, isFailureReason } from './fints/types';
-import { isAccountKey, isCurrency, isDate, isObservationTime, isSession, stateDigest } from './state-values';
+import { type BookedBalance, type FailureReason, isFailureReason, type PendingEntry } from './fints/types';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isOptionalDate, isSession, stateDigest } from './state-values';
 
 export interface StoreAccount {
   readonly accountKey: string;
@@ -122,6 +122,20 @@ function isStoredBooking(booking: StoredBooking, currency: string): booking is B
   );
 }
 
+export function isPendingEntry(entry: PendingEntry, currency: string): boolean {
+  return (
+    isRecord(entry) &&
+    typeof entry.amountMinor === 'bigint' &&
+    isCurrency(entry.currency) &&
+    entry.currency === currency &&
+    isOptionalDate(entry.bookingDate) &&
+    isOptionalDate(entry.valueDate) &&
+    (entry.bookingDate !== undefined || entry.valueDate !== undefined) &&
+    isOptionalText(entry.bankReference) &&
+    isOptionalText(entry.description)
+  );
+}
+
 function isBalance(balance: BookedBalance, currency: string): boolean {
   return (
     isRecord(balance) &&
@@ -134,13 +148,14 @@ function isBalance(balance: BookedBalance, currency: string): boolean {
 
 export function isDelivery(delivery: Delivery, currency: string): delivery is CheckedDelivery {
   if (!isRecord(delivery) || !isUnknownArray(delivery.bookings)) return false;
-  const { bookings, balance, added } = delivery;
+  const { bookings, balance, added, pending } = delivery;
   return (
     Number.isSafeInteger(added) &&
     added >= 0 &&
     added <= bookings.length &&
     bookings.every((booking) => isStoredBooking(booking, currency)) &&
-    (balance === undefined || isBalance(balance, currency))
+    (balance === undefined || isBalance(balance, currency)) &&
+    (pending === undefined || (isUnknownArray(pending) && pending.every((entry) => isPendingEntry(entry, currency))))
   );
 }
 

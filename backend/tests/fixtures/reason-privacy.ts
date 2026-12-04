@@ -12,6 +12,7 @@ const privateValues = [
   fakeExtraAccounts.discovered.iban,
   'Fixture shop',
   'Fixture refund',
+  'Fixture pending',
   'unique fixture transaction text',
   'unique fixture bank reference',
 ];

@@ -3,6 +3,10 @@ import { isCalendarDate as isDate } from './fints/checks';
 
 export { isDate };
 
+export function isOptionalDate(value: unknown): value is string | undefined {
+  return value === undefined || isDate(value);
+}
+
 export function stateDigest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }

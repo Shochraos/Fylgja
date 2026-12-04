@@ -22,6 +22,13 @@ export const fakeNow = () => new Date('2026-02-01T12:34:56.000Z');
 export const privateCanary = 'SYNTHETIC_PRIVATE_WIRE';
 export const foreignCurrency = 'XTS';
 export const otherBankCode = '12345678';
+export const fakePending = {
+  amountMinor: -500n,
+  currency: 'EUR',
+  bookingDate: '2026-02-01',
+  valueDate: '2026-02-02',
+  description: 'Fixture pending',
+} as const;
 const endpoint = 'https://fints.ing.de/fints/';
 const bankId = '50010517';
 const national = `0000000042::280:${bankId}`;
@@ -78,7 +85,13 @@ export type IngScenario =
   | 'type-absent-without-balance'
   | 'type-absent-withdrawn'
   | 'checking-without-statements'
-  | 'several-accounts';
+  | 'several-accounts'
+  | 'no-pending'
+  | 'pending-wrong-account'
+  | 'pending-floor'
+  | 'pending-sum'
+  | 'pending-frame'
+  | 'pending-bad-date';
 
 type RequestHeader = Segment & { dialogId: string; msgNr: number };
 type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
@@ -399,12 +412,43 @@ export function fakeIngBank(
       `<RptPgntn><PgNb>${page}</PgNb><LastPgInd>${last}</LastPgInd></RptPgntn><ElctrncSeqNb>1</ElctrncSeqNb>` +
       `<Acct><Id><IBAN>${account}</IBAN></Id><Ccy>EUR</Ccy></Acct>${booked('OPBD', opening, start)}${booked('CLBD', closing, end)}` +
       `<TxsSummry><TtlNtries><NbOfNtries>${entries.length}</NbOfNtries></TtlNtries></TxsSummry>${entries.map(camtEntry).join('')}</Rpt></BkToCstmrAcctRpt></Document>`;
+    const pendingElsewhere = scenario === 'pending-wrong-account';
+    const pendingAmount = money(Number(-fakePending.amountMinor));
+    const pendingValueDay = scenario === 'pending-bad-date' ? '260230' : shortDate(fakePending.valueDate);
+    const mt942 = [
+      '',
+      ':20:Pending fixture',
+      `:21:${privateCanary}`,
+      `:25:${pendingElsewhere ? `${bankId}/0000000041` : nativeAccount}`,
+      ':28C:0',
+      `:34F:EUR${scenario === 'pending-floor' ? '10,00' : '0,'}`,
+      ':13D:2602011200+0100',
+      `:61:${pendingValueDay}${fakePending.bookingDate.slice(5).replace('-', '')}D${decimal(pendingAmount)}NMSCNONREF`,
+      `:86:106?00Kartenzahlung?20SVWZ+${fakePending.description}`,
+      `:90D:1EUR${scenario === 'pending-sum' ? '6,00' : decimal(pendingAmount)}`,
+      ':90C:0EUR0,',
+      ...(scenario === 'pending-frame' ? [] : ['-']),
+      '',
+    ].join('\r\n');
+    const pendingDates =
+      scenario === 'pending-bad-date'
+        ? ''
+        : `<BookgDt><Dt>${fakePending.bookingDate}</Dt></BookgDt><ValDt><Dt>${fakePending.valueDate}</Dt></ValDt>`;
+    const pendingCamt =
+      `<Document xmlns="${ingCamtFormat}"><BkToCstmrAcctRpt><GrpHdr><MsgId>${privateCanary}</MsgId>` +
+      `<CreDtTm>2026-02-01T12:00:00+01:00</CreDtTm></GrpHdr><Rpt><Id>Pending/fixture</Id>` +
+      `<Acct><Id><IBAN>${pendingElsewhere ? 'DE43500105170000000041' : account}</IBAN></Id><Ccy>EUR</Ccy></Acct>` +
+      `<TxsSummry><TtlNtries><NbOfNtries>${scenario === 'pending-sum' ? 2 : 1}</NbOfNtries></TtlNtries></TxsSummry>` +
+      `<Ntry><Amt Ccy="${fakePending.currency}">${pendingAmount}</Amt><CdtDbtInd>DBIT</CdtDbtInd>` +
+      `<Sts><Cd>${scenario === 'pending-frame' ? 'BOOK' : 'PDNG'}</Cd></Sts>${pendingDates}` +
+      `<NtryDtls><TxDtls><RmtInf><Ustrd>${fakePending.description}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Rpt></BkToCstmrAcctRpt></Document>`;
+    const pendingPart = (part: string) => (last && scenario !== 'no-pending' ? `+${binary(part)}` : '');
     const payloadRef = scenario === 'uncorrelated' ? ref + 1 : ref;
     const malformed = continued && scenario === 'malformed';
     const payload =
       format === 'mt940'
-        ? `HIKAZ:4:6:${payloadRef}+${binary(malformed ? mt940.replace(':60M:', ':67:') : mt940)}+${binary(privateCanary)}`
-        : `HICAZ:4:1:${payloadRef}+${account}+${escapeField(ingCamtFormat)}+${binary(malformed ? camt.replace('<Cd>OPBD</Cd>', '<Cd>CLAV</Cd>') : camt)}+${binary(privateCanary)}`;
+        ? `HIKAZ:4:6:${payloadRef}+${binary(malformed ? mt940.replace(':60M:', ':67:') : mt940)}${pendingPart(mt942)}`
+        : `HICAZ:4:1:${payloadRef}+${account}+${escapeField(ingCamtFormat)}+${binary(malformed ? camt.replace('<Cd>OPBD</Cd>', '<Cd>CLAV</Cd>') : camt)}${pendingPart(pendingCamt)}`;
     return reply(
       header,
       [received, `HIRMS:3:2:${ref}+${!last || scenario === 'repeated-mark' ? '3040::More:PAGE?+2' : '0020::Executed'}`, payload],

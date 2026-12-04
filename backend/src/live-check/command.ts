@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
 import type { AccountStore, BankStore } from '../banking/account-store';
 import { createIngConnection, type IngConnection } from '../banking/fints/ing-connection';
-import { type DiagnosticEvent, type HeaderSummary, ingBankCode, type SegmentSummary } from '../banking/fints/ing-reader';
+import { type DiagnosticEvent, type FrameSummary, type HeaderSummary, ingBankCode, type SegmentSummary } from '../banking/fints/ing-reader';
 import { listLogin } from '../banking/login-listing';
 import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../banking/login-sync';
 import { withAccountStore } from './account-database';
@@ -39,6 +39,7 @@ const sessionSaved = 'Saved the FinTS session.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
 const noExchange = 'No messages were exchanged with ING.';
 const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable FinTS reply)' } as const;
+const frameLabels = { mt940Frame: 'mt940', mt942Frame: 'mt942' } as const;
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
@@ -124,7 +125,7 @@ async function readPeriod(io: LiveCheckIo, command: ReadCommand, config: LiveCon
   const accountKeys = config.accounts.map((account) => account.accountKey);
   const result = await syncLogin(store, ingBankCode, accountKeys, { from: command.from, to: command.to }, connection);
   const code = result.kind === 'synced' ? reportAccounts(io, command, result.accounts) : report(io, result, unfinishedRead);
-  const traced = hadUnexpectedError(result) ? events : events.filter((event) => event.kind !== 'stage' && event.kind !== 'mt940Frame');
+  const traced = hadUnexpectedError(result) ? events : events.filter((event) => event.kind !== 'stage' && !isFrameEvent(event));
   if (command.diagnose) for (const line of describeTrace(traced)) io.out(line);
   return code;
 }
@@ -137,7 +138,9 @@ function reportAccounts(io: LiveCheckIo, command: ReadCommand, outcomes: readonl
     else if (result.kind !== 'complete') report(io, result, unfinishedRead, prefix);
     else {
       completed += 1;
-      io.out(`${prefix}complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new.`);
+      io.out(
+        `${prefix}complete: ${result.bookings.length} bookings from ${command.from} to ${command.to}, ${result.added} new, ${result.pending.length} pending.`,
+      );
     }
   }
   if (completed > 0) io.out(savedLine);
@@ -222,11 +225,15 @@ function referenceFlag(reference: HeaderSummary['reference']): string {
   return failed.length === 0 ? 'ok' : `mismatch(${failed.join(',')})`;
 }
 
+function isFrameEvent(event: DiagnosticEvent): event is FrameSummary {
+  return event.kind === 'mt940Frame' || event.kind === 'mt942Frame';
+}
+
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
   if (event.kind === 'stage') return `failed stage: ${event.phase} ${event.source}`;
-  if (event.kind === 'mt940Frame')
-    return `mt940 statement=${event.statement} line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
+  if (isFrameEvent(event))
+    return `${frameLabels[event.kind]} statement=${event.statement} line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
   if (event.kind === 'account')
     return `account type=${event.type} typeRule=${event.typeRule} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
   const { index, sent, reply, header } = event;

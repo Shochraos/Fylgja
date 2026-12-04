@@ -11,9 +11,11 @@ import {
   fakeIng,
   fakeIngBank,
   fakeNow,
+  fakePending,
   fakeWindow,
   foreignCurrency,
   otherBankCode,
+  privateCanary,
 } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
@@ -131,6 +133,11 @@ async function bookingCount(): Promise<number> {
   return row?.count ?? -1;
 }
 
+async function pendingCount(): Promise<number> {
+  const [row]: { count: number }[] = await withSql((sql) => sql`select count(*)::int as count from pending_bookings`);
+  return row?.count ?? -1;
+}
+
 async function checkpoints(): Promise<number> {
   const [row]: { count: number }[] = await withSql((sql) => sql`select count(*)::int as count from sync_state where through is not null`);
   return row?.count ?? -1;
@@ -173,7 +180,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
   test('reads, saves and reports counts', async () => {
     const result = await run('initial');
     expect(result.code).toBe(0);
-    expect(result.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.', savedLine]);
     expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n']);
     expect(result.counts.factory).toBe(1);
     expect(await bookingCount()).toBe(2);
@@ -181,11 +188,23 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect(result.terminal.listenerCount).toBe(0);
   });
 
+  test('reports the pending count only and replaces stored pending entries on each complete read', async () => {
+    const first = await run('initial');
+    expect(first.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.', savedLine]);
+    expect(await pendingCount()).toBe(1);
+    const second = await run('no-pending');
+    expect(second.code).toBe(0);
+    expect(second.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new, 0 pending.', savedLine]);
+    expect(await pendingCount()).toBe(0);
+    const output = [...first.out, ...second.out].join('\n');
+    for (const secret of [fakePending.description, String(fakePending.amountMinor), '5,00']) expect(output).not.toContain(secret);
+  });
+
   test('a later overlapping read adds one', async () => {
     await run('initial');
     const result = await run('repeat');
     expect(result.code).toBe(0);
-    expect(result.out).toEqual(['ing-giro-fixture: complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
+    expect(result.out).toEqual(['ing-giro-fixture: complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new, 1 pending.', savedLine]);
     expect(await bookingCount()).toBe(3);
   });
 
@@ -240,7 +259,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
     const again = await run('initial', { env });
     expect(again.code).toBe(0);
-    expect(again.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(again.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new, 1 pending.', savedLine]);
     expect(again.counts.wire).toBeGreaterThan(0);
   });
 
@@ -278,7 +297,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 2, checkpoints: 1 });
     const again = await run('initial');
     expect(again.code).toBe(0);
-    expect(again.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(again.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new, 1 pending.', savedLine]);
   });
 
   test('unreadable stored evidence explains stateUnreadable for read and reset-auth', async () => {
@@ -304,7 +323,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
     expect({ bookings: await bookingCount(), checkpoints: await checkpoints() }).toEqual({ bookings: 0, checkpoints: 0 });
     await withSql((sql) => sql.unsafe('drop trigger test_reject_bookings on bookings'));
     const next = await run('initial');
-    expect(next.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(next.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.', savedLine]);
   });
 
   test('reports an interrupted read as incomplete', async () => {
@@ -393,7 +412,10 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   test('adds one line per exchange after a complete read', async () => {
     const result = await diagnosed('initial');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual([
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      savedLine,
+    ]);
     const trace = exchangeLines(result.out.slice(2));
     expect(trace.length).toBe(result.counts.wire);
     expect(trace.length).toBeGreaterThan(0);
@@ -480,7 +502,7 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   test('leaves the output unchanged without --diagnose', async () => {
     const result = await run('initial');
     expectPrivateOutput(result.out.join('\n'), result.err.join(''));
-    expect(result.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.', savedLine]);
   });
 
   test.each([
@@ -516,7 +538,10 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
   test('traces one account line after the synchronization dialog of a complete read', async () => {
     const result = await diagnosed('initial');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual([
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      savedLine,
+    ]);
     const position = result.out.indexOf(checkingLine);
     expect(result.out[position - 1]).toStartWith('#2 sent ');
     expect(result.out[position - 1]).toContain(' HKEND:');
@@ -529,7 +554,10 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     const line = 'account type=SavingsAccount typeRule=ok iban=ok currency=EUR bank=ok national=ok orders=ok';
     const result = await diagnosed('savings');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual([
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      savedLine,
+    ]);
     expect(result.out.filter((entry) => entry.startsWith('account '))).toEqual([line]);
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
@@ -538,7 +566,10 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     const line = 'account type=absent typeRule=ok iban=ok currency=EUR bank=ok national=ok orders=ok';
     const result = await diagnosed('type-absent');
     expect(result.code).toBe(0);
-    expect(result.out.slice(0, 2)).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.', savedLine]);
+    expect(result.out.slice(0, 2)).toEqual([
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      savedLine,
+    ]);
     expect(result.out.filter((entry) => entry.startsWith('account '))).toEqual([line]);
     expect(result.out[result.out.indexOf(line) + 1]).toStartWith('#3 sent ');
   });
@@ -564,6 +595,24 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
     expect(result.out.filter((line) => line.startsWith('failed stage:'))).toHaveLength(1);
     expect(result.out.filter((line) => line.startsWith('mt940 '))).toHaveLength(1);
     expect(result.out.some((line) => line.startsWith('failed check:'))).toBe(false);
+  });
+
+  test('names the MT942 frame position of a damaged pending list without its text', async () => {
+    const plain = await run('pending-frame');
+    const result = await diagnosed('pending-frame');
+    expect(result.code).toBe(1);
+    expect(result.out.slice(0, 2)).toEqual(plain.out.slice(0, 2));
+    expect(result.out[0]).toBe('ing-giro-fixture: incomplete (unexpectedError)');
+    expect(result.out.slice(-2)).toEqual([
+      'failed stage: statement mt942Frame',
+      'mt942 statement=1 line=12 of=11 expected=end kind=none previous=:90C: endings=crlf',
+    ]);
+    expect(result.out.filter((line) => line.startsWith('mt942 '))).toHaveLength(1);
+    expect(result.out.some((line) => line.startsWith('mt940 '))).toBe(false);
+    const text = result.out.join('\n');
+    for (const secret of [privateCanary, fakePending.description, 'Pending fixture', 'MT942', '-500', '5,00'])
+      expect(text).not.toContain(secret);
+    expect(plain.out.some((line) => line.startsWith('mt942 '))).toBe(false);
   });
 
   const editMt940 =
@@ -657,6 +706,21 @@ describe.skipIf(!databaseAvailable)('--diagnose', () => {
       endings: 'crlf',
     });
     expect(line).toBe('mt940 statement=2 line=7 of=40 expected=closing kind=blank previous=:86: endings=crlf');
+    expectPrivateOutput(line, '');
+  });
+
+  test('formats an MT942 frame position as labels', () => {
+    const line = describeDiagnostic({
+      kind: 'mt942Frame',
+      statement: 1,
+      line: 6,
+      lines: 12,
+      expected: 'floor',
+      found: ':13D:',
+      previous: ':28C:',
+      endings: 'crlf',
+    });
+    expect(line).toBe('mt942 statement=1 line=6 of=12 expected=floor kind=:13D: previous=:28C: endings=crlf');
     expectPrivateOutput(line, '');
   });
 
@@ -958,7 +1022,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
 
     const read = await run('initial');
     expect(read.code).toBe(0);
-    expect(read.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.', savedLine]);
+    expect(read.out).toEqual(['ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new, 1 pending.', savedLine]);
     expect(await bookingCount()).toBe(2);
   });
 
@@ -968,7 +1032,7 @@ describe.skipIf(!databaseAvailable)('import', () => {
     await freshDatabase();
     await importFile(text);
     const read = await run('repeat');
-    expect(read.out).toEqual(['ing-giro-fixture: complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new.', savedLine]);
+    expect(read.out).toEqual(['ing-giro-fixture: complete: 3 bookings from 2026-01-01 to 2026-01-31, 1 new, 1 pending.', savedLine]);
   });
 
   test('refuses a file of another account', async () => {
@@ -1095,9 +1159,9 @@ describe.skipIf(!databaseAvailable)('several accounts', () => {
     const result = await run('several-accounts', { env: threeEnv });
     expect(result.code).toBe(0);
     expect(result.out).toEqual([
-      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
-      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
-      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
       savedLine,
     ]);
     expect(result.counts.factory).toBe(1);
@@ -1107,9 +1171,9 @@ describe.skipIf(!databaseAvailable)('several accounts', () => {
     const again = await run('several-accounts', { env: threeEnv });
     expect(again.code).toBe(0);
     expect(again.out).toEqual([
-      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.',
-      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.',
-      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new.',
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new, 1 pending.',
+      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new, 1 pending.',
+      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 0 new, 1 pending.',
       savedLine,
     ]);
     expect(again.seen).not.toContain('HKSYN');
@@ -1121,9 +1185,9 @@ describe.skipIf(!databaseAvailable)('several accounts', () => {
     expectPrivateOutput(result.out.join('\n'), result.err.join(''));
     expect(result.code).toBe(0);
     expect(result.out.slice(0, 4)).toEqual([
-      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
-      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
-      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new.',
+      'ing-giro-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      'ing-extra-a-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
+      'ing-extra-b-fixture: complete: 2 bookings from 2026-01-01 to 2026-01-31, 2 new, 1 pending.',
       savedLine,
     ]);
     const trace = result.out.slice(4);

@@ -110,6 +110,31 @@ export const balanceSnapshots = pgTable(
   (table) => [check('balance_snapshots_kind_check', sql`${table.kind} in ('booked')`)],
 );
 
+export const pendingBookings = pgTable(
+  'pending_bookings',
+  {
+    id: runId('id').primaryKey().generatedAlwaysAsIdentity(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    syncRunId: runId('sync_run_id')
+      .notNull()
+      .references(() => syncRuns.id),
+    position: integer('position').notNull(),
+    bookingDate: day('booking_date'),
+    valueDate: day('value_date'),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+    description: text('description'),
+    bankReference: text('bank_reference'),
+  },
+  (table) => [
+    check('pending_bookings_date_check', sql`${table.bookingDate} is not null or ${table.valueDate} is not null`),
+    check('pending_bookings_position_check', sql`${table.position} >= 1`),
+    unique('pending_bookings_account_position_unique').on(table.accountId, table.position),
+  ],
+);
+
 export const syncState = pgTable('sync_state', {
   accountId: uuid('account_id')
     .primaryKey()

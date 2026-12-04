@@ -1,9 +1,9 @@
 import type { AccountState, AccountStore, BookingEvidence, BookingOccurrence, Delivery, StoredBooking } from './account-store';
 import { bookingEvidence, bookingId, bookingMatchKey } from './booking-identity';
 import { isRecord, isUnknownArray } from './fints/checks';
-import type { BookedBalance, Booking, FailureReason, ReadAccount, ReadResult, ReadWindow } from './fints/types';
+import type { BookedBalance, Booking, FailureReason, PendingEntry, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 import { isFailureReason } from './fints/types';
-import { isAccountKey, isCurrency, isDate, isObservationTime, isSession } from './state-values';
+import { isAccountKey, isCurrency, isDate, isObservationTime, isOptionalDate, isSession } from './state-values';
 
 export interface SyncedBooking extends Booking {
   readonly id: string;
@@ -16,6 +16,7 @@ export type SyncResult =
       readonly bookings: readonly SyncedBooking[];
       readonly newBookings: readonly SyncedBooking[];
       readonly balance: BookedBalance;
+      readonly pending: readonly PendingEntry[];
     }
   | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
   | { readonly kind: 'incomplete'; readonly reason: FailureReason }
@@ -39,7 +40,6 @@ function readBookings(input: unknown, { from, to }: ReadWindow): Booking[] | und
   const bookings: Booking[] = [];
   for (const row of input) {
     if (!isRecord(row)) return;
-    if (row.entryStatus === 'pending') continue;
     if (row.entryStatus !== 'booked') return;
     const { bookingDate, valueDate, amountMinor, currency, bankReference, description } = row;
     if (!isDate(bookingDate) || bookingDate < from || bookingDate > to || !isDate(valueDate)) return;
@@ -56,6 +56,29 @@ function readBookings(input: unknown, { from, to }: ReadWindow): Booking[] | und
     });
   }
   return bookings;
+}
+
+function readPending(input: unknown): readonly PendingEntry[] | undefined {
+  if (!isUnknownArray(input)) return;
+  const pending: PendingEntry[] = [];
+  for (const entry of input) {
+    if (!isRecord(entry)) return;
+    const { amountMinor, currency, bookingDate, valueDate, bankReference, description } = entry;
+    if (!isAmount(amountMinor) || !isCurrency(currency)) return;
+    if (!isOptionalDate(bookingDate) || !isOptionalDate(valueDate) || (bookingDate === undefined && valueDate === undefined)) return;
+    if (!isOptionalText(bankReference) || !isOptionalText(description)) return;
+    pending.push(
+      Object.freeze({
+        amountMinor,
+        currency,
+        ...(bookingDate === undefined ? {} : { bookingDate }),
+        ...(valueDate === undefined ? {} : { valueDate }),
+        ...(bankReference === undefined ? {} : { bankReference }),
+        ...(description === undefined ? {} : { description }),
+      }),
+    );
+  }
+  return Object.freeze(pending);
 }
 
 function readBalance(input: unknown, end: string): BookedBalance | undefined {
@@ -200,8 +223,10 @@ function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResu
         if (!balance) return invalidComplete;
         const bookings = readBookings(result.bookings, request);
         if (!bookings) return invalidComplete;
+        const pending = readPending(result.pending);
+        if (!pending) return invalidComplete;
 
-        return { kind: 'complete', session, balance, bookings };
+        return { kind: 'complete', session, balance, bookings, pending };
       }
       default:
         return invalidRead;
@@ -258,17 +283,17 @@ export async function syncAccount(store: AccountStore, window: ReadWindow, reade
       return decoded;
     }
     if (decoded.kind !== 'complete') return decoded;
-    const { session, balance, bookings } = decoded;
+    const { session, balance, bookings, pending } = decoded;
 
     const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
     if ('kind' in reconciliation) return reconciliation;
     const { bookings: identified, newBookings, rows, stored } = reconciliation;
-    const delivery: Delivery = Object.freeze({ bookings: stored, balance, added: newBookings.length });
+    const delivery: Delivery = Object.freeze({ bookings: stored, balance, added: newBookings.length, pending });
     try {
       await commit(nextState(state, request, session, rows, balance), delivery);
     } catch {
       return { kind: 'deliveryFailed', reason: 'deliveryFailed' };
     }
-    return { kind: 'complete', added: newBookings.length, bookings: identified, newBookings, balance };
+    return { kind: 'complete', added: newBookings.length, bookings: identified, newBookings, balance, pending };
   });
 }

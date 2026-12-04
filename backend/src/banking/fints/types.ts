@@ -25,6 +25,8 @@ export const failureReasons = Object.freeze([
   'bookingOutsideWindow',
   'balanceInvalid',
   'balanceBeforeWindowEnd',
+  'pendingInvalid',
+  'pendingIncomplete',
   'readResultInvalid',
   'readerThrew',
   'deliveryFailed',
@@ -53,7 +55,14 @@ export interface Money {
 export interface Booking extends Money {
   readonly bookingDate: string;
   readonly valueDate: string;
-  readonly entryStatus: 'booked' | 'pending';
+  readonly entryStatus: 'booked';
+  readonly bankReference?: string;
+  readonly description?: string;
+}
+
+export interface PendingEntry extends Money {
+  readonly bookingDate?: string;
+  readonly valueDate?: string;
   readonly bankReference?: string;
   readonly description?: string;
 }
@@ -70,7 +79,13 @@ export interface ReadWindow {
 }
 
 export type ReadResult =
-  | { readonly kind: 'complete'; readonly bookings: readonly Booking[]; readonly balance: BookedBalance; readonly session: string }
+  | {
+      readonly kind: 'complete';
+      readonly bookings: readonly Booking[];
+      readonly pending: readonly PendingEntry[];
+      readonly balance: BookedBalance;
+      readonly session: string;
+    }
   | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
   | { readonly kind: 'incomplete'; readonly reason: FailureReason }
   | { readonly kind: 'failed'; readonly authRejected: boolean; readonly reason: FailureReason };

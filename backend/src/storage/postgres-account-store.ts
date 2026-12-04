@@ -34,6 +34,7 @@ import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-s
 import { isAccountKey, isCurrency } from '../banking/state-values';
 import type { Database } from './database';
 import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy, type Transaction } from './postgres-login-rows';
+import { replacePendingRows } from './postgres-pending-rows';
 import { accounts, balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from './schema';
 
 type Stage = { current: 'read' | 'write' };
@@ -351,11 +352,13 @@ export class PostgresAccountStore implements BankStore {
           },
         });
     }
-    if (delivery.balance === undefined) return;
-    const { amountMinor, currency, observedAt } = delivery.balance;
-    await tx
-      .insert(balanceSnapshots)
-      .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
+    if (delivery.balance !== undefined) {
+      const { amountMinor, currency, observedAt } = delivery.balance;
+      await tx
+        .insert(balanceSnapshots)
+        .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
+    }
+    if (delivery.pending !== undefined) await replacePendingRows(tx, accountId, runId, delivery.pending);
   }
 
   async #writeState(tx: Transaction, accountId: string, next: AccountState): Promise<void> {

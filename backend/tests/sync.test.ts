@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test';
 import type { Delivery, StoredBooking } from '../src/banking/account-store';
 import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
-import type { BookedBalance, Booking, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
+import type { BookedBalance, Booking, PendingEntry, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { stateDigest } from '../src/banking/state-values';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
@@ -32,8 +32,23 @@ beforeEach(() => {
   store = new MemoryAccountStore(january.accountKey);
 });
 
-function confirmed(bookings: readonly Booking[], session = 'session-v1', observedAt = balance.observedAt): ReadResult {
-  return { kind: 'complete', bookings, balance: { ...balance, observedAt }, session };
+const reserved: PendingEntry = {
+  bookingDate: '2026-01-30',
+  valueDate: '2026-01-31',
+  amountMinor: -1999n,
+  currency: 'EUR',
+  bankReference: 'synthetic pending reference',
+  description: 'synthetic pending text',
+};
+const undated: PendingEntry = { valueDate: '2026-02-02', amountMinor: 700n, currency: 'EUR' };
+
+function confirmed(
+  bookings: readonly Booking[],
+  session = 'session-v1',
+  observedAt = balance.observedAt,
+  pending: readonly PendingEntry[] = [],
+): ReadResult {
+  return { kind: 'complete', bookings, pending, balance: { ...balance, observedAt }, session };
 }
 
 function reader(bookings: readonly Booking[], session?: string, observedAt?: string): ReadAccount {
@@ -146,7 +161,7 @@ test('commits every window booking with its match key, occurrence and digests to
     textDigest: stateDigest(['text', booking.bankReference ?? null, booking.description ?? null]),
     referenceDigest: booking.bankReference ? stateDigest(['reference', booking.bankReference]) : null,
   });
-  const expected: Delivery = { bookings: [stored(purchase, 1), stored(twin, 2), stored(later, 1)], balance, added: 2 };
+  const expected: Delivery = { bookings: [stored(purchase, 1), stored(twin, 2), stored(later, 1)], balance, added: 2, pending: [] };
   expect(store.deliveries.at(-1)).toEqual(expected);
   expect(ids(result.bookings)).toEqual(ids(expected.bookings));
   expect(ids(result.newBookings)).toEqual(ids(expected.bookings.slice(1)));
@@ -359,7 +374,7 @@ test('an edited description keeps the booking ID and commits the new text', asyn
     { ...edited, id: originalSecond.id },
     { ...first, id: originalFirst.id },
   ];
-  expect(result).toEqual({ kind: 'complete', added: 0, bookings: expected, newBookings: [], balance });
+  expect(result).toEqual({ kind: 'complete', added: 0, bookings: expected, newBookings: [], balance, pending: [] });
   expect(store.data.bookings.get(originalSecond.id)).toMatchObject(edited);
 });
 
@@ -485,14 +500,9 @@ test('an edited committed occurrence may reuse a reference outside the window bu
   expect(result).toMatchObject({ added: 1, bookings: [{ ...edited, id: first.bookings[2]?.id }, appended], newBookings: [appended] });
 });
 
-test('does not count pending rows and accepts an authoritative empty booked period', async () => {
-  const pending = { ...purchase, entryStatus: 'pending' } as const;
-  expect(await syncAccount(store, january, reader([pending]))).toMatchObject({
-    kind: 'complete',
-    added: 0,
-    bookings: [],
-    balance,
-  });
+test('accepts an authoritative empty booked period and refuses a pending row among the bookings', async () => {
+  const pendingRow = { ...purchase, entryStatus: 'pending', description: privateCanary } as unknown as Booking;
+  expect(await syncAccount(store, january, reader([]))).toMatchObject({ kind: 'complete', added: 0, bookings: [], balance });
   expect(store.deliveries[0]?.bookings).toEqual([]);
   expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({
     kind: 'complete',
@@ -500,10 +510,117 @@ test('does not count pending rows and accepts an authoritative empty booked peri
     bookings: [purchase],
     balance,
   });
-  expectSafeDiagnostic(await syncAccount(store, january, reader([pending]))).toEqual({
-    kind: 'ambiguous',
-    reason: 'committedBookingMissing',
+  const before = saved();
+  for (const bookings of [[pendingRow], [purchase, pendingRow]]) {
+    const result = await syncAccount(store, january, reader(bookings));
+    expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'readResultInvalid' });
+    expect(JSON.stringify(result)).not.toContain(privateCanary);
+    expect(saved()).toEqual(before);
+    expect(lastRun()).toBe('noChange');
+  }
+  expect(store.deliveries).toHaveLength(2);
+});
+
+test('passes checked copies of the pending entries to the delivery and the result', async () => {
+  const extra = { ...reserved, entryStatus: 'pending', note: privateCanary } as PendingEntry;
+  const result = await syncAccount(store, january, async () => confirmed([purchase], 'session-v1', balance.observedAt, [extra, undated]));
+  if (result.kind !== 'complete') throw new Error('expected a complete sync');
+  expect(result.pending).toEqual([reserved, undated]);
+  expect(result.pending.every((entry) => Object.isFrozen(entry))).toBe(true);
+  expect(store.deliveries.at(-1)?.pending).toEqual([reserved, undated]);
+  expect(store.data.pending).toEqual([reserved, undated]);
+  expect(JSON.stringify(result, (_key, value) => (typeof value === 'bigint' ? value.toString() : value))).not.toContain(privateCanary);
+
+  const cleared = await syncAccount(store, january, reader([purchase]));
+  expect(cleared).toMatchObject({ kind: 'complete', added: 0, pending: [] });
+  expect(store.deliveries.at(-1)?.pending).toEqual([]);
+  expect(store.data.pending).toEqual([]);
+});
+
+test.each([
+  ['a missing pending list', undefined],
+  ['a null pending list', null],
+  ['a pending object', { 0: reserved }],
+  ['a null entry', [null]],
+  ['an entry without dates', [{ amountMinor: -1n, currency: 'EUR', description: privateCanary }]],
+  ['a number amount', [{ ...reserved, amountMinor: -1999 }]],
+  ['a string amount', [{ ...reserved, amountMinor: '-1999' }]],
+  ['an invalid booking date', [{ ...reserved, bookingDate: '2026-02-30' }]],
+  ['an invalid value date', [{ ...undated, valueDate: '20260202' }]],
+  ['a null booking date', [{ ...undated, bookingDate: null }]],
+  ['an invalid currency', [{ ...reserved, currency: 'euro' }]],
+  ['a number description', [{ ...reserved, description: 7 }]],
+  ['a number bank reference', [{ ...reserved, bankReference: 7 }]],
+] as const)('a complete read with %s is invalid and commits nothing', async (_name, pending) => {
+  expect(await syncAccount(store, january, async () => confirmed([purchase], 'session-v1', balance.observedAt, [reserved]))).toMatchObject({
+    kind: 'complete',
   });
+  const before = saved();
+  const { pending: _valid, ...withoutPending } = {
+    kind: 'complete',
+    bookings: [purchase, later],
+    pending: [],
+    balance,
+    session: 'session-v2',
+  } as const;
+  const read = pending === undefined ? withoutPending : { ...withoutPending, pending };
+  const result = await syncAccount(store, january, async () => read as unknown as ReadResult);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'readResultInvalid' });
+  expect(JSON.stringify(result)).not.toContain(privateCanary);
+  expect(saved()).toEqual(before);
+  expect(store.data.pending).toEqual([reserved]);
+  expect(lastRun()).toBe('noChange');
+});
+
+test('a failed delivery keeps the stored pending entries', async () => {
+  expect(await syncAccount(store, january, async () => confirmed([purchase], 'session-v1', balance.observedAt, [reserved]))).toMatchObject({
+    kind: 'complete',
+  });
+  store.failNextCommit('rejected');
+  const result = await syncAccount(store, january, async () => confirmed([purchase], 'session-v2', balance.observedAt, [undated]));
+  expect(result).toEqual({ kind: 'deliveryFailed', reason: 'deliveryFailed' });
+  expect(store.attempts.at(-1)?.pending).toEqual([undated]);
+  expect(store.data.pending).toEqual([reserved]);
+});
+
+test('pending entries leave the added count, the bookings and the committed evidence unchanged', async () => {
+  const plain = new MemoryAccountStore(january.accountKey);
+  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete' });
+  expect(await syncAccount(plain, january, reader([purchase]))).toMatchObject({ kind: 'complete' });
+  const withPending = await syncAccount(store, january, async () =>
+    confirmed([purchase, later, later], 'session-v1', balance.observedAt, [reserved, undated]),
+  );
+  const withoutPending = await syncAccount(plain, january, async () =>
+    confirmed([purchase, later, later], 'session-v1', balance.observedAt, []),
+  );
+  if (withPending.kind !== 'complete' || withoutPending.kind !== 'complete') throw new Error('expected complete syncs');
+  expect(withPending.added).toBe(2);
+  expect(withPending.added).toBe(withoutPending.added);
+  expect(withPending.bookings).toEqual(withoutPending.bookings);
+  expect(withPending.newBookings).toEqual(withoutPending.newBookings);
+  expect(store.deliveries.at(-1)?.bookings).toEqual(plain.deliveries.at(-1)?.bookings);
+  expect(store.deliveries.at(-1)?.added).toBe(plain.deliveries.at(-1)?.added);
+  expect(store.state().committed?.rows).toEqual(plain.state().committed?.rows);
+  expect([...store.data.bookings.values()]).toEqual([...plain.data.bookings.values()]);
+  expect(store.data.pending).toEqual([reserved, undated]);
+  expect(plain.data.pending).toEqual([]);
+});
+
+test('a pending entry in a foreign currency fails the delivery and keeps the stored state and pending entries', async () => {
+  expect(await syncAccount(store, january, async () => confirmed([purchase], 'session-v1', balance.observedAt, [reserved]))).toMatchObject({
+    kind: 'complete',
+  });
+  const before = saved();
+  const foreign: PendingEntry = { ...undated, currency: 'USD', description: privateCanary };
+  const result = await syncAccount(store, january, async () =>
+    confirmed([purchase, later], 'session-v2', balance.observedAt, [undated, foreign]),
+  );
+  expectSafeDiagnostic(result).toEqual({ kind: 'deliveryFailed', reason: 'deliveryFailed' });
+  expect(JSON.stringify(result)).not.toContain(privateCanary);
+  expect(store.attempts.at(-1)?.pending).toEqual([undated, foreign]);
+  expect(saved()).toEqual(before);
+  expect(store.data.pending).toEqual([reserved]);
+  expect(lastRun()).toBe('rejected');
 });
 
 test('unconfirmed and malformed reads cannot commit a new snapshot', async () => {
@@ -515,7 +632,7 @@ test('unconfirmed and malformed reads cannot commit a new snapshot', async () =>
     { kind: 'failed', authRejected: false, reason: 'transportFailed' },
     confirmed([purchase], 'session\nwire-message'),
     confirmed([{ ...purchase, bookingDate: '2026-02-01' }]),
-    { kind: 'complete', bookings: [purchase], balance: { ...balance, observedAt: '2026-02-30' }, session: 'session-v2' },
+    { kind: 'complete', bookings: [purchase], pending: [], balance: { ...balance, observedAt: '2026-02-30' }, session: 'session-v2' },
   ];
   for (const result of cases) {
     const synced = await syncAccount(store, january, async () => result);

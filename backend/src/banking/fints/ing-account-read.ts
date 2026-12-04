@@ -4,6 +4,7 @@ import { checkReadableEntry, matchesStatementIdentity, type SelectedAccount, sum
 import { checkedBankParameters, getReadOrders } from './ing-bank-parameters';
 import type { ExchangeContext } from './ing-checked-exchange';
 import { type Diagnostics, report } from './ing-diagnostic-events';
+import { readPendingEntries } from './ing-pending';
 import { startAccountRead } from './ing-statement-pages';
 import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
 import type { FailureReason, ReadResult, ReadWindow } from './types';
@@ -72,13 +73,13 @@ export async function readAccountOver(
   checkSdkSuccess(statement, 'unexpectedBankAnswer');
   requireValid(read.statementFinished && !read.continuationMark && read.statementParts > 0, 'statementSequenceBroken');
   requireValid(isUnknownArray(statement.statements) && statement.statements.length >= read.statementParts, 'statementSequenceBroken');
-  const bookings = reconcileIngStatements(statement.statements, format, window, (identity) =>
-    matchesStatementIdentity(identity, selected, format),
-  );
+  const matchesAccount = (identity: string) => matchesStatementIdentity(identity, selected, format);
+  const bookings = reconcileIngStatements(statement.statements, format, window, matchesAccount);
+  const pending = readPendingEntries(statement.notedStatements, format, read.notedParts, matchesAccount);
   read.phase = 'balance';
   const result: unknown = await viaLibrary(() => client.getAccountBalance(sdkAccount));
   checkSdkSuccess(result, 'unexpectedBankAnswer');
   requireValid(isRecord(result.balance) && read.balance, 'balanceInvalid');
   requireValid(config.bankingInformation.systemId === systemId, 'invalidSession');
-  return { kind: 'complete', bookings, balance: read.balance, session: request.session };
+  return { kind: 'complete', bookings, pending, balance: read.balance, session: request.session };
 }
