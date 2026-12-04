@@ -49,8 +49,8 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   async removeAllForUser(userId: string, exceptSessionId?: string): Promise<void> {
-    if (!isUuid(userId) || (exceptSessionId !== undefined && !isUuid(exceptSessionId))) return;
-    const kept = exceptSessionId === undefined ? undefined : ne(sessions.id, exceptSessionId);
+    if (!isUuid(userId)) return;
+    const kept = exceptSessionId !== undefined && isUuid(exceptSessionId) ? ne(sessions.id, exceptSessionId) : undefined;
     await this.#db.delete(sessions).where(and(eq(sessions.userId, userId), kept));
   }
 
