@@ -1,8 +1,10 @@
+import { adminSettingsRoutes } from './admin-settings-routes';
+import { adminUserRoutes } from './admin-user-routes';
 import { authRoutes } from './auth-routes';
 import { healthRoutes } from './health-routes';
 import type { RouteSpec } from './route-spec';
 import { setupRoutes } from './setup-routes';
 
 export function routeSpecs(): readonly RouteSpec[] {
-  return [...healthRoutes, ...setupRoutes, ...authRoutes];
+  return [...healthRoutes, ...setupRoutes, ...authRoutes, ...adminUserRoutes, ...adminSettingsRoutes];
 }

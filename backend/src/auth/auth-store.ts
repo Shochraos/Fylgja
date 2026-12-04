@@ -24,6 +24,29 @@ export interface UserStore {
   countActiveAdmins(): Promise<number>;
 }
 
+export interface AdminUserView {
+  readonly id: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly isAdmin: boolean;
+  readonly disabled: boolean;
+  readonly hasPassword: boolean;
+  readonly hasIdentity: boolean;
+  readonly createdAt: Date;
+}
+
+export type AdminChange = 'done' | 'lastAdmin' | 'notFound';
+
+export type UserDeletion = 'done' | 'lastAdmin' | 'syncRunning' | 'notFound';
+
+export interface UserAdminStore {
+  list(): Promise<readonly AdminUserView[]>;
+  setAdmin(id: string, admin: boolean, now: Date): Promise<AdminChange>;
+  setDisabled(id: string, disabled: boolean, now: Date): Promise<AdminChange>;
+  resetPassword(id: string, hash: string, now: Date): Promise<'done' | 'notFound'>;
+  deleteUser(id: string): Promise<UserDeletion>;
+}
+
 export type AuthFailure =
   | 'usernameInvalid'
   | 'passwordInvalid'

@@ -120,6 +120,22 @@ describe.skipIf(!databaseAvailable)('the auth migration', () => {
     });
   });
 
+  test('refuses to delete a user who still holds a bank login until the login is gone', async () => {
+    await withTestDatabase(async (url) => {
+      await withClient(url, async (sql) => {
+        const userId = await seedUser(sql);
+        await sql`
+          insert into bank_logins (login_key, bank_code, auth_halted, updated_at, user_id)
+          values (${loginKey}, ${loginKey}, false, now(), ${userId})`;
+        await expect(sql`delete from users where id = ${userId}`).rejects.toThrow(/bank_logins_user_id_users_id_fk/);
+        expect(await sql`select count(*)::int as n from users`).toEqual([{ n: 1 }]);
+        await sql`delete from bank_logins where user_id = ${userId}`;
+        await sql`delete from users where id = ${userId}`;
+        expect(await sql`select count(*)::int as n from users`).toEqual([{ n: 0 }]);
+      });
+    });
+  });
+
   test('refuses an access role other than owner or viewer', async () => {
     await withTestDatabase(async (url) => {
       await withClient(url, async (sql) => {
