@@ -1,17 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import type { SQL } from 'bun';
 import type { UserRecord } from '../src/auth/auth-store';
 import { newSessionToken } from '../src/auth/session-token';
-import { type AppContext, createAppContext } from '../src/http/app-context';
+import type { AppContext } from '../src/http/app-context';
 import { jsonResponse } from '../src/http/json-response';
 import { readJsonBody } from '../src/http/request-body';
 import type { RouteSpec } from '../src/http/route-spec';
-import { startServer } from '../src/http/server';
 import type { ServerSettings } from '../src/http/server-settings';
 import { parseTrustedProxies } from '../src/http/trusted-proxy';
-import { closeDatabase, openDatabase } from '../src/storage/database';
-import { newKey, withClient } from './fixtures/postgres-store';
-import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { type ApiServer, withServer } from './fixtures/api-server';
+import { databaseAvailable } from './fixtures/test-database';
 
 const start = new Date('2026-12-01T00:00:00.000Z');
 
@@ -71,37 +68,11 @@ async function capturedStderr(run: () => Promise<void>): Promise<string> {
   return captured;
 }
 
-interface Harness {
-  readonly app: AppContext;
-  readonly sql: SQL;
-  readonly base: string;
-  readonly origin: string;
-}
-
-async function withServer(
-  run: (harness: Harness) => Promise<void>,
-  overrides: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>> = {},
+function withGuardServer(
+  run: (server: ApiServer) => Promise<void>,
+  settings: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>> = {},
 ): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
-    const settings: ServerSettings = {
-      databaseUrl: url,
-      sessionKey: await newKey(),
-      publicUrl: undefined,
-      trustedProxies: [],
-      port: 0,
-      ...overrides,
-    };
-    const app = createAppContext(db, settings, () => start);
-    const server = startServer(app, { port: 0, hostname: '127.0.0.1', routes: syntheticRoutes });
-    const base = `http://127.0.0.1:${server.port}`;
-    try {
-      await withClient(url, (sql) => run({ app, sql, base, origin: base }));
-    } finally {
-      await server.stop(true);
-      await closeDatabase(db);
-    }
-  });
+  return withServer(run, { routes: syntheticRoutes, clock: () => start, settings });
 }
 
 async function seedUser(app: AppContext, username: string, isAdmin = false): Promise<UserRecord> {
@@ -125,7 +96,7 @@ async function expectFailure(response: Response, status: number, reason: string)
 
 describe.skipIf(!databaseAvailable)('startServer guards', () => {
   test('serves a public route and route params', async () => {
-    await withServer(async ({ app, base }) => {
+    await withGuardServer(async ({ app, base }) => {
       const response = await fetch(`${base}/api/test/public`);
       expect(response.status).toBe(200);
       expect(response.headers.get('cache-control')).toBe('no-store');
@@ -137,14 +108,14 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('a session route without a cookie answers 401 signInRequired', async () => {
-    await withServer(async ({ base }) => {
+    await withGuardServer(async ({ base }) => {
       await expectFailure(await fetch(`${base}/api/test/session`), 401, 'signInRequired');
       await expectFailure(await fetch(`${base}/api/test/admin`), 401, 'signInRequired');
     });
   });
 
   test('expired, disabled-user and unknown cookies answer 401', async () => {
-    await withServer(async ({ app, sql, base }) => {
+    await withGuardServer(async ({ app, sql, base }) => {
       const unknown = `ft_session=${newSessionToken().token}`;
       await expectFailure(await fetch(`${base}/api/test/session`, { headers: { cookie: unknown } }), 401, 'signInRequired');
       const disabled = await seedUser(app, 'bob');
@@ -159,7 +130,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('a must-change session reaches only duringPasswordChange routes', async () => {
-    await withServer(async ({ app, base, origin }) => {
+    await withGuardServer(async ({ app, base, origin }) => {
       const user = await seedUser(app, 'alice');
       await app.users.setPassword(user.id, 'hash', true, start);
       const cookie = await cookieFor(app, user);
@@ -174,7 +145,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('a non-admin gets 403 adminRequired on an admin route', async () => {
-    await withServer(async ({ app, base }) => {
+    await withGuardServer(async ({ app, base }) => {
       const member = await cookieFor(app, await seedUser(app, 'alice'));
       await expectFailure(await fetch(`${base}/api/test/admin`, { headers: { cookie: member } }), 403, 'adminRequired');
       const admin = await cookieFor(app, await seedUser(app, 'root', true));
@@ -183,7 +154,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('a thrown handler logs only the route, never request data', async () => {
-    await withServer(async ({ base, origin }) => {
+    await withGuardServer(async ({ base, origin }) => {
       const canary = 'SYNTHETIC_REQUEST_CANARY';
       const stderr = await capturedStderr(async () => {
         const headers = { origin, 'content-type': 'application/json', cookie: `ft_session=${canary}`, 'x-note': canary };
@@ -199,7 +170,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('every write needs a JSON content type, even without a body', async () => {
-    await withServer(async ({ base, origin }) => {
+    await withGuardServer(async ({ base, origin }) => {
       await expectFailure(await fetch(`${base}/api/test/empty`, { method: 'DELETE', headers: { origin } }), 400, 'invalidRequest');
       const plain = { origin, 'content-type': 'text/plain' };
       await expectFailure(await fetch(`${base}/api/test/empty`, { method: 'DELETE', headers: plain }), 400, 'invalidRequest');
@@ -210,7 +181,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('handler responses get cache-control no-store', async () => {
-    await withServer(async ({ base, origin }) => {
+    await withGuardServer(async ({ base, origin }) => {
       const got = await fetch(`${base}/api/test/empty`);
       expect(got.status).toBe(204);
       expect(got.headers.get('cache-control')).toBe('no-store');
@@ -221,7 +192,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('a thrown handler error gives 500 internalError', async () => {
-    await withServer(async ({ base }) => {
+    await withGuardServer(async ({ base }) => {
       const response = await fetch(`${base}/api/test/throws`);
       const text = await response.text();
       expect(response.status).toBe(500);
@@ -231,7 +202,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('a non-GET request needs an allowed origin', async () => {
-    await withServer(async ({ base, origin }) => {
+    await withGuardServer(async ({ base, origin }) => {
       const body = '{}';
       const json = { 'content-type': 'application/json' };
       await expectFailure(await fetch(`${base}/api/test/public`, { method: 'POST', body, headers: json }), 403, 'originRejected');
@@ -243,11 +214,11 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('a public URL mismatch is refused', async () => {
-    await withServer(
-      async ({ base, origin }) => {
+    await withGuardServer(
+      async ({ base }) => {
         const headers = { 'content-type': 'application/json' };
         await expectFailure(
-          await fetch(`${base}/api/test/public`, { method: 'POST', body: '{}', headers: { ...headers, origin } }),
+          await fetch(`${base}/api/test/public`, { method: 'POST', body: '{}', headers: { ...headers, origin: base } }),
           403,
           'originRejected',
         );
@@ -263,7 +234,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('POST with text/plain or 64 KiB + 1 answers 400 invalidRequest', async () => {
-    await withServer(async ({ base, origin }) => {
+    await withGuardServer(async ({ base, origin }) => {
       const plain = await fetch(`${base}/api/test/public`, {
         method: 'POST',
         body: '{}',
@@ -280,8 +251,22 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
     });
   });
 
+  test('the origin is checked before the content type', async () => {
+    await withGuardServer(async ({ base }) => {
+      const headers = { origin: 'http://evil.test', 'content-type': 'text/plain' };
+      await expectFailure(await fetch(`${base}/api/test/public`, { method: 'POST', body: '{}', headers }), 403, 'originRejected');
+    });
+  });
+
+  test('the content type is checked before the session', async () => {
+    await withGuardServer(async ({ base, origin }) => {
+      const headers = { origin, 'content-type': 'text/plain' };
+      await expectFailure(await fetch(`${base}/api/test/session`, { method: 'POST', body: '{}', headers }), 400, 'invalidRequest');
+    });
+  });
+
   test('a forwarded header from an untrusted peer is ignored', async () => {
-    await withServer(async ({ base }) => {
+    await withGuardServer(async ({ base }) => {
       const response = await fetch(`${base}/api/test/public`, { headers: { 'x-forwarded-for': '198.51.100.7' } });
       expect(await response.json()).toEqual({ ip: '127.0.0.1' });
     });
@@ -290,7 +275,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   test('right-most untrusted forwarded entry wins behind a trusted proxy', async () => {
     const trustedProxies = parseTrustedProxies('127.0.0.1, 10.0.0.0/8');
     if (trustedProxies === undefined) throw new Error('invalid');
-    await withServer(
+    await withGuardServer(
       async ({ base }) => {
         const response = await fetch(`${base}/api/test/public`, { headers: { 'x-forwarded-for': '203.0.113.1, 198.51.100.7, 10.2.3.4' } });
         expect(await response.json()).toEqual({ ip: '198.51.100.7' });
@@ -300,7 +285,7 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
   });
 
   test('unknown paths answer 404 notFound and unknown methods 405 methodNotAllowed', async () => {
-    await withServer(async ({ base, origin }) => {
+    await withGuardServer(async ({ base, origin }) => {
       await expectFailure(await fetch(`${base}/api/x`), 404, 'notFound');
       await expectFailure(await fetch(`${base}/elsewhere`), 404, 'notFound');
       await expectFailure(await fetch(`${base}/api/test/public`, { method: 'DELETE', headers: { origin } }), 405, 'methodNotAllowed');

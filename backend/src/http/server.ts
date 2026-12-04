@@ -1,5 +1,6 @@
 import type { BunRequest, Server } from 'bun';
 import type { AppContext } from './app-context';
+import { clearedSessionCookie } from './cookies';
 import { failure } from './json-response';
 import { isAllowedOrigin } from './origin-check';
 import { resolveSession } from './request-auth';
@@ -30,13 +31,17 @@ function noStore(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+function signedOutHeaders(spec: RouteSpec): HeadersInit | undefined {
+  return spec.clearsCookieWhenSignedOut === true ? { 'set-cookie': clearedSessionCookie() } : undefined;
+}
+
 async function guarded(app: AppContext, spec: RouteSpec, request: BunRequest, clientIp: string): Promise<Response> {
   if (spec.method !== 'GET' && !originAllowed(app, request)) return failure('originRejected');
   if (spec.method !== 'GET' && !isJsonContentType(request.headers.get('content-type'))) return failure('invalidRequest');
   const params: Readonly<Record<string, string>> = request.params;
   if (spec.access === 'public') return spec.handler({ request, params, app, clientIp, user: undefined, session: undefined });
   const resolved = await resolveSession(app, request);
-  if (resolved === undefined) return failure('signInRequired');
+  if (resolved === undefined) return failure('signInRequired', signedOutHeaders(spec));
   const { user, session } = resolved;
   if (user.mustChangePassword && spec.duringPasswordChange !== true) return failure('passwordChangeRequired');
   if (spec.access === 'admin' && !user.isAdmin) return failure('adminRequired');

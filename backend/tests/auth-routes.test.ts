@@ -1,56 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import type { SQL } from 'bun';
 import type { UserRecord } from '../src/auth/auth-store';
 import { hashPassword } from '../src/auth/password-hashing';
-import { type AppContext, createAppContext } from '../src/http/app-context';
+import { newSessionToken } from '../src/auth/session-token';
+import type { AppContext } from '../src/http/app-context';
 import { authRoutes } from '../src/http/auth-routes';
 import { routeSpecs } from '../src/http/route-table';
-import { startServer } from '../src/http/server';
 import { userJson } from '../src/http/user-json';
-import { closeDatabase, openDatabase } from '../src/storage/database';
-import { newKey, withClient } from './fixtures/postgres-store';
-import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { databaseAvailable } from './fixtures/test-database';
 
-const start = new Date('2026-12-04T10:00:00.000Z');
+const start = apiServerStart;
+const clearedCookie = 'ft_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
 const alicePassword = 'alice correct horse';
 const bobPassword = 'bob battery staple';
 const nextPassword = 'a brand new passphrase';
-
-interface Harness {
-  readonly app: AppContext;
-  readonly sql: SQL;
-  readonly texts: string[];
-  readonly post: (path: string, body: unknown, cookie?: string) => Promise<Response>;
-  readonly get: (path: string, cookie?: string) => Promise<Response>;
-}
-
-async function withServer(run: (harness: Harness) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
-    const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
-    const app = createAppContext(db, settings, () => start);
-    const server = startServer(app, { port: 0, hostname: '127.0.0.1' });
-    const base = `http://127.0.0.1:${server.port}`;
-    const texts: string[] = [];
-    const recorded = async (response: Response): Promise<Response> => {
-      texts.push(await response.clone().text());
-      return response;
-    };
-    const post = async (path: string, body: unknown, cookie?: string): Promise<Response> => {
-      const headers: Record<string, string> = { origin: base, 'content-type': 'application/json' };
-      if (cookie !== undefined) headers.cookie = cookie;
-      return recorded(await fetch(`${base}${path}`, { method: 'POST', body: JSON.stringify(body), headers }));
-    };
-    const get = async (path: string, cookie?: string): Promise<Response> =>
-      recorded(await fetch(`${base}${path}`, cookie === undefined ? {} : { headers: { cookie } }));
-    try {
-      await withClient(url, (sql) => run({ app, sql, texts, post, get }));
-    } finally {
-      await server.stop(true);
-      await closeDatabase(db);
-    }
-  });
-}
 
 async function seedUser(app: AppContext, username: string, password: string): Promise<UserRecord> {
   const user = await app.users.create(
@@ -61,13 +24,9 @@ async function seedUser(app: AppContext, username: string, password: string): Pr
   return user;
 }
 
-function sessionCookieOf(response: Response): string {
-  return (response.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-}
-
-async function expectFailure(response: Response, status: number, reason: string): Promise<void> {
+async function expectFailure(response: Response, status: number, reason: string, cookie: string | null = null): Promise<void> {
   expect(response.status).toBe(status);
-  expect(response.headers.get('set-cookie')).toBeNull();
+  expect(response.headers.get('set-cookie')).toBe(cookie);
   expect(await response.json()).toEqual({ error: reason });
 }
 
@@ -78,28 +37,6 @@ function expectNoSecrets(texts: readonly string[]): void {
     expect(text).not.toContain('$argon2');
   }
 }
-
-test('userJson exposes the public fields and never the hash', () => {
-  const user: UserRecord = {
-    id: 'id-1',
-    username: 'alice',
-    displayName: 'Alice',
-    passwordHash: '$argon2id$secret',
-    isAdmin: false,
-    disabled: false,
-    mustChangePassword: true,
-    createdAt: start,
-  };
-  expect(userJson(user)).toEqual({
-    id: 'id-1',
-    username: 'alice',
-    displayName: 'Alice',
-    isAdmin: false,
-    mustChangePassword: true,
-    hasPassword: true,
-  });
-  expect(userJson({ ...user, passwordHash: null }).hasPassword).toBe(false);
-});
 
 test('declares the auth routes with their access', () => {
   expect(authRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
@@ -215,12 +152,26 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       const cookie = sessionCookieOf(await post('/api/auth/login', { username: 'alice', password: alicePassword }));
       const out = await post('/api/auth/logout', {}, cookie);
       expect(out.status).toBe(204);
-      expect(out.headers.get('set-cookie')).toBe('ft_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+      expect(out.headers.get('set-cookie')).toBe(clearedCookie);
       expect(await out.text()).toBe('');
       await expectFailure(await get('/api/auth/me', cookie), 401, 'signInRequired');
-      await expectFailure(await post('/api/auth/logout', {}, cookie), 401, 'signInRequired');
+      await expectFailure(await post('/api/auth/logout', {}, cookie), 401, 'signInRequired', clearedCookie);
       expect((await sql`select id from sessions where user_id = ${alice.id}`).length).toBe(1);
       expect((await get('/api/auth/me', kept)).status).toBe(200);
+    });
+  });
+
+  test('logout with an unknown, expired or missing cookie answers 401 and clears the cookie', async () => {
+    await withServer(async ({ app, get, post }) => {
+      const alice = await seedUser(app, 'alice', alicePassword);
+      const unknown = `ft_session=${newSessionToken().token}`;
+      await expectFailure(await post('/api/auth/logout', {}, unknown), 401, 'signInRequired', clearedCookie);
+      const { token, hash } = newSessionToken();
+      await app.sessions.create(alice.id, hash, new Date(start.getTime() - 8 * 86_400_000));
+      await expectFailure(await post('/api/auth/logout', {}, `ft_session=${token}`), 401, 'signInRequired', clearedCookie);
+      await expectFailure(await post('/api/auth/logout', {}), 401, 'signInRequired', clearedCookie);
+      await expectFailure(await get('/api/auth/me', unknown), 401, 'signInRequired');
+      await expectFailure(await post('/api/auth/password', { next: nextPassword }, unknown), 401, 'signInRequired');
     });
   });
 
@@ -272,6 +223,25 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       expect((await get('/api/auth/me', cookie)).status).toBe(200);
       await expectFailure(await get('/api/auth/me', other), 401, 'signInRequired');
       expect((await get('/api/auth/me', bob)).status).toBe(200);
+    });
+  });
+
+  test('wrong current passwords count against the sign-in throttle', async () => {
+    await withServer(async ({ app, get, post }) => {
+      await seedUser(app, 'alice', alicePassword);
+      const cookie = sessionCookieOf(await post('/api/auth/login', { username: 'alice', password: alicePassword }));
+      const wrong = { current: bobPassword, next: nextPassword };
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        await expectFailure(await post('/api/auth/password', wrong, cookie), 400, 'currentPasswordRejected');
+      }
+      await expectFailure(await post('/api/auth/password', { current: alicePassword, next: 'short' }, cookie), 400, 'passwordInvalid');
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await expectFailure(await post('/api/auth/password', wrong, cookie), 400, 'currentPasswordRejected');
+      }
+      const right = { current: alicePassword, next: nextPassword };
+      await expectFailure(await post('/api/auth/password', right, cookie), 429, 'tooManyAttempts');
+      await expectFailure(await post('/api/auth/login', { username: 'alice', password: alicePassword }), 429, 'tooManyAttempts');
+      expect((await get('/api/auth/me', cookie)).status).toBe(200);
     });
   });
 });

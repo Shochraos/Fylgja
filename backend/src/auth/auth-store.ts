@@ -43,6 +43,7 @@ export interface FirstAdmin {
 }
 
 export interface SetupStore {
+  isNeeded(): Promise<boolean>;
   createFirstAdmin(input: FirstAdmin, now: Date): Promise<UserRecord | 'setupClosed'>;
 }
 

@@ -1,55 +1,17 @@
-import { describe, expect, test } from 'bun:test';
-import { type AppContext, createAppContext } from '../src/http/app-context';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { routeSpecs } from '../src/http/route-table';
-import { startServer } from '../src/http/server';
 import { setupRoutes } from '../src/http/setup-routes';
-import { closeDatabase, openDatabase } from '../src/storage/database';
-import { newKey } from './fixtures/postgres-store';
-import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { sessionCookieOf, withServer } from './fixtures/api-server';
+import { databaseAvailable } from './fixtures/test-database';
 
-const start = new Date('2026-12-04T10:00:00.000Z');
+let hashSpy: ReturnType<typeof spyOn<typeof Bun.password, 'hash'>> | undefined;
+
+afterEach(() => {
+  hashSpy?.mockRestore();
+  hashSpy = undefined;
+});
+
 const password = 'correct horse battery';
-
-interface Harness {
-  readonly app: AppContext;
-  readonly base: string;
-  readonly texts: string[];
-  readonly post: (path: string, body: unknown, cookie?: string) => Promise<Response>;
-  readonly get: (path: string, cookie?: string) => Promise<Response>;
-}
-
-async function withServer(run: (harness: Harness) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
-    const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
-    const app = createAppContext(db, settings, () => start);
-    const server = startServer(app, { port: 0, hostname: '127.0.0.1' });
-    const base = `http://127.0.0.1:${server.port}`;
-    const texts: string[] = [];
-    const recorded = async (response: Response): Promise<Response> => {
-      texts.push(await response.clone().text());
-      return response;
-    };
-    const post = async (path: string, body: unknown, cookie?: string): Promise<Response> => {
-      const headers: Record<string, string> = { origin: base, 'content-type': 'application/json' };
-      if (cookie !== undefined) headers.cookie = cookie;
-      return recorded(await fetch(`${base}${path}`, { method: 'POST', body: JSON.stringify(body), headers }));
-    };
-    const get = async (path: string, cookie?: string): Promise<Response> =>
-      recorded(await fetch(`${base}${path}`, cookie === undefined ? {} : { headers: { cookie } }));
-    try {
-      await run({ app, base, texts, post, get });
-    } finally {
-      await server.stop(true);
-      await closeDatabase(db);
-    }
-  });
-}
-
-function sessionCookieOf(response: Response): string {
-  const header = response.headers.get('set-cookie') ?? '';
-  return header.split(';')[0] ?? '';
-}
 
 test('declares the setup routes as public', () => {
   expect(setupRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
@@ -94,7 +56,7 @@ describe.skipIf(!databaseAvailable)('setup routes', () => {
   });
 
   test('invalid setup input fails with the matching reason and keeps setup open', async () => {
-    await withServer(async ({ app, base, get, post }) => {
+    await withServer(async ({ app, base, origin, get, post }) => {
       const badName = await post('/api/setup', { username: 'x', password });
       expect(badName.status).toBe(400);
       expect(await badName.json()).toEqual({ error: 'usernameInvalid' });
@@ -107,12 +69,28 @@ describe.skipIf(!databaseAvailable)('setup routes', () => {
       const notJson = await fetch(`${base}/api/setup`, {
         method: 'POST',
         body: 'username=root',
-        headers: { origin: base, 'content-type': 'application/json' },
+        headers: { origin, 'content-type': 'application/json' },
       });
       expect(notJson.status).toBe(400);
       expect(await notJson.json()).toEqual({ error: 'invalidRequest' });
       expect(await (await get('/api/setup')).json()).toEqual({ needed: true });
       expect(await app.users.findByUsername('root')).toBeUndefined();
+    });
+  });
+
+  test('a closed instance answers setupClosed before validating or hashing', async () => {
+    await withServer(async ({ app, post }) => {
+      expect(
+        await app.users.create({ username: 'someone', displayName: 'someone', passwordHash: null, isAdmin: false }, new Date()),
+      ).not.toBe('usernameTaken');
+      hashSpy = spyOn(Bun.password, 'hash');
+      for (const body of [{ username: 'x', password: 'short' }, { username: 'root', password }, {}]) {
+        const response = await post('/api/setup', body);
+        expect(response.status).toBe(403);
+        expect(response.headers.get('set-cookie')).toBeNull();
+        expect(await response.json()).toEqual({ error: 'setupClosed' });
+      }
+      expect(hashSpy).toHaveBeenCalledTimes(0);
     });
   });
 });

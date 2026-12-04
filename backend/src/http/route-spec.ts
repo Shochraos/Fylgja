@@ -17,5 +17,6 @@ export interface RouteSpec {
   readonly path: string;
   readonly access: Access;
   readonly duringPasswordChange?: true;
+  readonly clearsCookieWhenSignedOut?: true;
   readonly handler: (ctx: RouteContext) => Promise<Response>;
 }

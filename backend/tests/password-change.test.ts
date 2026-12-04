@@ -1,9 +1,10 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { SQL } from 'bun';
 import type { UserRecord } from '../src/auth/auth-store';
-import { changePassword } from '../src/auth/password-change';
+import { changePassword, type PasswordChangeCaller, type PasswordChangeDeps } from '../src/auth/password-change';
 import { hashPassword, verifyPassword } from '../src/auth/password-hashing';
 import { newSessionToken } from '../src/auth/session-token';
+import { SignInThrottle } from '../src/auth/sign-in-throttle';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresSessionStore } from '../src/storage/postgres-sessions';
 import { PostgresUserStore } from '../src/storage/postgres-users';
@@ -19,13 +20,31 @@ interface Fixture {
   readonly users: PostgresUserStore;
   readonly sessions: PostgresSessionStore;
   readonly sql: SQL;
+  readonly throttle: SignInThrottle;
+}
+
+const ip = '192.0.2.10';
+
+function deps({ users, sessions, throttle }: Fixture, at: Date = now): PasswordChangeDeps {
+  return { users, sessions, throttle, now: at };
+}
+
+function caller(user: UserRecord, sessionId: string): PasswordChangeCaller {
+  return { user, sessionId, ip };
 }
 
 async function withStores(run: (fixture: Fixture) => Promise<void>): Promise<void> {
   await withTestDatabase(async (url) => {
     const db = openDatabase(url);
     try {
-      await withClient(url, (sql) => run({ users: new PostgresUserStore(db), sessions: new PostgresSessionStore(db), sql }));
+      await withClient(url, (sql) =>
+        run({
+          users: new PostgresUserStore(db),
+          sessions: new PostgresSessionStore(db),
+          sql,
+          throttle: new SignInThrottle(() => now.getTime()),
+        }),
+      );
     } finally {
       await closeDatabase(db);
     }
@@ -66,7 +85,7 @@ describe.skipIf(!databaseAvailable)('changePassword', () => {
       const [calling] = await sessionIds(fixture, alice.id, 3);
       const [bobs] = await sessionIds(fixture, bob.id, 1);
       if (calling === undefined || bobs === undefined) throw new Error('no session');
-      expect(await changePassword({ ...fixture, now: later }, alice, calling, { current, next })).toBe('changed');
+      expect(await changePassword(deps(fixture, later), caller(alice, calling), { current, next })).toBe('changed');
       expect(await remainingSessions(sql)).toEqual([calling, bobs].sort());
       expect(await verifyPassword(next, await storedHash(users, alice.id))).toBe(true);
       const [row]: { updated_at: Date }[] = await sql`select updated_at from users where id = ${alice.id}`;
@@ -79,11 +98,11 @@ describe.skipIf(!databaseAvailable)('changePassword', () => {
       const alice = await seedUser(fixture.users, 'alice', current);
       const [calling] = await sessionIds(fixture, alice.id, 2);
       if (calling === undefined) throw new Error('no session');
-      expect(await changePassword({ ...fixture, now }, alice, calling, { next })).toBe('currentPasswordRejected');
-      expect(await changePassword({ ...fixture, now }, alice, calling, { current: 'wrong password!', next })).toBe(
+      expect(await changePassword(deps(fixture), caller(alice, calling), { next })).toBe('currentPasswordRejected');
+      expect(await changePassword(deps(fixture), caller(alice, calling), { current: 'wrong password!', next })).toBe(
         'currentPasswordRejected',
       );
-      expect(await changePassword({ ...fixture, now }, alice, calling, { current: 12, next })).toBe('currentPasswordRejected');
+      expect(await changePassword(deps(fixture), caller(alice, calling), { current: 12, next })).toBe('currentPasswordRejected');
       expect(await verifyPassword(current, await storedHash(fixture.users, alice.id))).toBe(true);
       expect(await remainingSessions(fixture.sql)).toHaveLength(2);
     });
@@ -94,8 +113,8 @@ describe.skipIf(!databaseAvailable)('changePassword', () => {
       const alice = await seedUser(fixture.users, 'alice', current);
       const [calling] = await sessionIds(fixture, alice.id, 1);
       if (calling === undefined) throw new Error('no session');
-      expect(await changePassword({ ...fixture, now }, alice, calling, { current, next: 'short' })).toBe('passwordInvalid');
-      expect(await changePassword({ ...fixture, now }, alice, calling, { current, next: 42 })).toBe('passwordInvalid');
+      expect(await changePassword(deps(fixture), caller(alice, calling), { current, next: 'short' })).toBe('passwordInvalid');
+      expect(await changePassword(deps(fixture), caller(alice, calling), { current, next: 42 })).toBe('passwordInvalid');
       expect(await verifyPassword(current, await storedHash(fixture.users, alice.id))).toBe(true);
     });
   });
@@ -106,7 +125,7 @@ describe.skipIf(!databaseAvailable)('changePassword', () => {
       expect(alice.mustChangePassword).toBe(true);
       const [calling] = await sessionIds(fixture, alice.id, 1);
       if (calling === undefined) throw new Error('no session');
-      expect(await changePassword({ ...fixture, now }, alice, calling, { next })).toBe('changed');
+      expect(await changePassword(deps(fixture), caller(alice, calling), { next })).toBe('changed');
       const updated = await fixture.users.findById(alice.id);
       expect(updated?.mustChangePassword).toBe(false);
       expect(await verifyPassword(next, updated?.passwordHash ?? null)).toBe(true);
@@ -118,8 +137,54 @@ describe.skipIf(!databaseAvailable)('changePassword', () => {
       const carol = await seedUser(fixture.users, 'carol', null);
       const [calling] = await sessionIds(fixture, carol.id, 1);
       if (calling === undefined) throw new Error('no session');
-      expect(await changePassword({ ...fixture, now }, carol, calling, { next })).toBe('changed');
+      expect(await changePassword(deps(fixture), caller(carol, calling), { next })).toBe('changed');
       expect(await verifyPassword(next, await storedHash(fixture.users, carol.id))).toBe(true);
+    });
+  });
+
+  test('counts wrong current passwords against the throttle and blocks the sixth attempt without verifying', async () => {
+    await withStores(async (fixture) => {
+      const alice = await seedUser(fixture.users, 'alice', current);
+      const [calling] = await sessionIds(fixture, alice.id, 1);
+      if (calling === undefined) throw new Error('no session');
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect(await changePassword(deps(fixture), caller(alice, calling), { current: 'wrong password!', next })).toBe(
+          'currentPasswordRejected',
+        );
+      }
+      expect(fixture.throttle.isBlocked('alice', ip)).toBe(true);
+      const verify = spyOn(Bun.password, 'verify');
+      try {
+        expect(await changePassword(deps(fixture), caller(alice, calling), { current, next })).toBe('tooManyAttempts');
+        expect(verify).toHaveBeenCalledTimes(0);
+      } finally {
+        verify.mockRestore();
+      }
+      expect(fixture.throttle.isBlocked('alice', '192.0.2.11')).toBe(false);
+      expect(await verifyPassword(current, await storedHash(fixture.users, alice.id))).toBe(true);
+    });
+  });
+
+  test('a correct current password clears the throttle key', async () => {
+    await withStores(async (fixture) => {
+      const alice = await seedUser(fixture.users, 'alice', current);
+      const [calling] = await sessionIds(fixture, alice.id, 1);
+      if (calling === undefined) throw new Error('no session');
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        await changePassword(deps(fixture), caller(alice, calling), { current: 'wrong password!', next });
+      }
+      expect(await changePassword(deps(fixture), caller(alice, calling), { current, next: 'short' })).toBe('passwordInvalid');
+      expect(fixture.throttle.size).toBe(0);
+    });
+  });
+
+  test('a forced change does not touch the throttle', async () => {
+    await withStores(async (fixture) => {
+      const alice = await seedUser(fixture.users, 'alice', current, true);
+      const [calling] = await sessionIds(fixture, alice.id, 1);
+      if (calling === undefined) throw new Error('no session');
+      for (let attempt = 0; attempt < 5; attempt += 1) fixture.throttle.recordFailure('alice', ip);
+      expect(await changePassword(deps(fixture), caller(alice, calling), { next })).toBe('changed');
     });
   });
 });

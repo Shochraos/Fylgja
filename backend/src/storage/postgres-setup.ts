@@ -12,8 +12,8 @@ async function lockSettings(tx: Transaction): Promise<void> {
   requireValid(row, 'stateUnreadable');
 }
 
-async function anyUserExists(tx: Transaction): Promise<boolean> {
-  return (await tx.select({ id: users.id }).from(users).limit(1)).length > 0;
+async function anyUserExists(executor: Database | Transaction): Promise<boolean> {
+  return (await executor.select({ id: users.id }).from(users).limit(1)).length > 0;
 }
 
 async function insertAdmin(tx: Transaction, { username, displayName, passwordHash }: FirstAdmin, now: Date): Promise<UserRecord> {
@@ -42,6 +42,10 @@ export class PostgresSetupStore implements SetupStore {
 
   constructor(db: Database) {
     this.#db = db;
+  }
+
+  async isNeeded(): Promise<boolean> {
+    return !(await anyUserExists(this.#db));
   }
 
   createFirstAdmin(input: FirstAdmin, now: Date): Promise<UserRecord | 'setupClosed'> {

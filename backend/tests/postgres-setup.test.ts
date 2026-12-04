@@ -90,6 +90,21 @@ function created(result: UserRecord | string): UserRecord {
 }
 
 describe.skipIf(!databaseAvailable)('PostgresSetupStore', () => {
+  test('is needed until the first user exists', async () => {
+    await withSetup(async ({ setup }) => {
+      expect(await setup.isNeeded()).toBe(true);
+      created(await setup.createFirstAdmin({ username: 'admin', displayName: 'Admin', passwordHash: '$argon2id$x' }, now));
+      expect(await setup.isNeeded()).toBe(false);
+    });
+  });
+
+  test('is not needed once any user exists, admin or not', async () => {
+    await withSetup(async ({ setup, users }) => {
+      await users.create({ username: 'someone', displayName: 'someone', passwordHash: null, isAdmin: false }, now);
+      expect(await setup.isNeeded()).toBe(false);
+    });
+  });
+
   test('creates the first admin', async () => {
     await withSetup(async ({ setup, users }) => {
       const admin = created(await setup.createFirstAdmin({ username: 'admin', displayName: 'Admin', passwordHash: '$argon2id$x' }, now));

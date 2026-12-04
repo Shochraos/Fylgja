@@ -10,6 +10,7 @@ const password = 'correct horse battery';
 function recordingStore(result: 'created' | 'setupClosed' = 'created'): { store: SetupStore; calls: FirstAdmin[] } {
   const calls: FirstAdmin[] = [];
   const store: SetupStore = {
+    isNeeded: async () => result === 'created',
     createFirstAdmin: async (input: FirstAdmin, at: Date) => {
       calls.push(input);
       if (result === 'setupClosed') return 'setupClosed';
