@@ -1,92 +1,142 @@
-import type { AppSettings, SessionRecord, UserRecord } from '../auth/auth-store';
+import { Hono } from 'hono';
+import { describeRoute } from 'hono-openapi';
+import type { AppSettings } from '../auth/auth-store';
 import { signInLocally } from '../auth/local-sign-in';
 import { openClientSecret } from '../auth/oidc-settings';
 import { changePassword } from '../auth/password-change';
 import { registerLocalUser } from '../auth/registration';
+import type { ApiEnv } from './api-env';
+import { fail } from './api-failure';
 import type { AppContext } from './app-context';
-import { clearedSessionCookie } from './cookies';
-import { failure, jsonResponse, noContent } from './json-response';
-import { readJsonBody } from './request-body';
-import type { RouteContext, RouteSpec } from './route-spec';
+import { authOptionsResponse, loginBody, newUserBody, passwordBody, signedInResponse } from './auth-schemas';
+import { clearSessionCookie } from './cookies';
+import { jsonBody, jsonObject } from './json-body';
+import { bodylessWrite, requiredJsonBody } from './openapi-requests';
+import { describedJson, failureResponses } from './openapi-responses';
+import { sessionGuard } from './session-guard';
 import { startSession } from './session-start';
 import { userJson } from './user-json';
+import { writeFailures, writeGuards } from './write-guards';
 
-interface OidcOption {
-  readonly label: string;
-}
-
-interface SignedIn {
-  readonly user: UserRecord;
-  readonly session: SessionRecord;
-}
-
-function signedIn({ user, session }: RouteContext): SignedIn | undefined {
-  return user === undefined || session === undefined ? undefined : { user, session };
-}
-
-async function oidcOption(app: AppContext, settings: AppSettings): Promise<OidcOption | null> {
+async function oidcOption(context: AppContext, settings: AppSettings): Promise<{ label: string } | null> {
   const { oidc } = settings;
-  if (oidc === null || app.settings.publicUrl === undefined) return null;
-  return (await openClientSecret(app.sessionKey, oidc)) === undefined ? null : { label: oidc.label };
+  if (oidc === null || context.settings.publicUrl === undefined) return null;
+  return (await openClientSecret(context.sessionKey, oidc)) === undefined ? null : { label: oidc.label };
 }
 
-async function options({ app }: RouteContext): Promise<Response> {
-  const settings = await app.appSettings.read();
-  return jsonResponse({ registration: settings.registrationOpen, oidc: await oidcOption(app, settings) });
+export function createAuthRoutes(context: AppContext) {
+  const writes = writeGuards(context.settings.publicUrl);
+  const signedIn = sessionGuard(context, { duringPasswordChange: true });
+  return new Hono<ApiEnv>()
+    .get(
+      '/options',
+      describeRoute({
+        summary: 'List the sign-in options',
+        security: [],
+        responses: { 200: describedJson('Sign-in options', authOptionsResponse) },
+      }),
+      async (c) => {
+        const settings = await context.appSettings.read();
+        return c.json({ registration: settings.registrationOpen, oidc: await oidcOption(context, settings) }, 200);
+      },
+    )
+    .post(
+      '/login',
+      describeRoute({
+        summary: 'Sign in with username and password',
+        requestBody: requiredJsonBody,
+        security: [],
+        responses: {
+          200: describedJson('Signed in', signedInResponse),
+          ...failureResponses(...writeFailures, 'credentialsRejected', 'accountDisabled', 'tooManyAttempts'),
+        },
+      }),
+      writes,
+      jsonObject,
+      jsonBody(loginBody),
+      async (c) => {
+        const body = c.req.valid('json');
+        const input = { username: body.username, password: body.password };
+        const result = await signInLocally({ users: context.users, throttle: context.throttle }, input, c.var.clientIp);
+        if (typeof result === 'string') return fail(c, result);
+        await startSession(c, context, result);
+        return c.json({ user: userJson(result) }, 200);
+      },
+    )
+    .post(
+      '/register',
+      describeRoute({
+        summary: 'Register a local member while registration is open',
+        requestBody: requiredJsonBody,
+        security: [],
+        responses: {
+          201: describedJson('Registered and signed in', signedInResponse),
+          ...failureResponses(
+            ...writeFailures,
+            'usernameInvalid',
+            'passwordInvalid',
+            'displayNameInvalid',
+            'registrationClosed',
+            'usernameTaken',
+          ),
+        },
+      }),
+      writes,
+      jsonObject,
+      jsonBody(newUserBody),
+      async (c) => {
+        const body = c.req.valid('json');
+        const input = { username: body.username, password: body.password, displayName: body.displayName };
+        const result = await registerLocalUser({ users: context.users, settings: context.appSettings, now: context.clock() }, input);
+        if (typeof result === 'string') return fail(c, result);
+        await startSession(c, context, result);
+        return c.json({ user: userJson(result) }, 201);
+      },
+    )
+    .post(
+      '/logout',
+      describeRoute({
+        summary: 'Sign out and end the current session',
+        description: bodylessWrite,
+        responses: { 204: { description: 'Signed out' }, ...failureResponses(...writeFailures, 'signInRequired') },
+      }),
+      writes,
+      sessionGuard(context, { duringPasswordChange: true, clearsCookieWhenSignedOut: true }),
+      async (c) => {
+        await context.sessions.remove(c.var.session.id);
+        clearSessionCookie(c);
+        return c.body(null, 204);
+      },
+    )
+    .get(
+      '/me',
+      describeRoute({
+        summary: 'Show the signed-in user',
+        responses: { 200: describedJson('Signed-in user', signedInResponse), ...failureResponses('signInRequired') },
+      }),
+      signedIn,
+      (c) => c.json({ user: userJson(c.var.user) }, 200),
+    )
+    .post(
+      '/password',
+      describeRoute({
+        summary: 'Change the password of the signed-in user',
+        requestBody: requiredJsonBody,
+        responses: {
+          204: { description: 'Password changed' },
+          ...failureResponses(...writeFailures, 'passwordInvalid', 'currentPasswordRejected', 'signInRequired', 'tooManyAttempts'),
+        },
+      }),
+      writes,
+      signedIn,
+      jsonObject,
+      jsonBody(passwordBody),
+      async (c) => {
+        const body = c.req.valid('json');
+        const deps = { users: context.users, sessions: context.sessions, throttle: context.throttle, now: context.clock() };
+        const caller = { user: c.var.user, sessionId: c.var.session.id, ip: c.var.clientIp };
+        const result = await changePassword(deps, caller, { current: body.current, next: body.next });
+        return result === 'changed' ? c.body(null, 204) : fail(c, result);
+      },
+    );
 }
-
-async function login({ app, request, clientIp }: RouteContext): Promise<Response> {
-  const body = await readJsonBody(request);
-  if (typeof body === 'string') return failure(body);
-  const input = { username: body.username, password: body.password };
-  const result = await signInLocally({ users: app.users, throttle: app.throttle }, input, clientIp);
-  return typeof result === 'string' ? failure(result) : startSession(app, result, 200);
-}
-
-async function register({ app, request }: RouteContext): Promise<Response> {
-  const body = await readJsonBody(request);
-  if (typeof body === 'string') return failure(body);
-  const input = { username: body.username, password: body.password, displayName: body.displayName };
-  const result = await registerLocalUser({ users: app.users, settings: app.appSettings, now: app.clock() }, input);
-  return typeof result === 'string' ? failure(result) : startSession(app, result, 201);
-}
-
-async function logout(ctx: RouteContext): Promise<Response> {
-  const current = signedIn(ctx);
-  if (current === undefined) return failure('signInRequired');
-  await ctx.app.sessions.remove(current.session.id);
-  return noContent({ 'set-cookie': clearedSessionCookie() });
-}
-
-async function me(ctx: RouteContext): Promise<Response> {
-  const current = signedIn(ctx);
-  return current === undefined ? failure('signInRequired') : jsonResponse({ user: userJson(current.user) });
-}
-
-async function password(ctx: RouteContext): Promise<Response> {
-  const current = signedIn(ctx);
-  if (current === undefined) return failure('signInRequired');
-  const body = await readJsonBody(ctx.request);
-  if (typeof body === 'string') return failure(body);
-  const { app } = ctx;
-  const deps = { users: app.users, sessions: app.sessions, throttle: app.throttle, now: app.clock() };
-  const caller = { user: current.user, sessionId: current.session.id, ip: ctx.clientIp };
-  const result = await changePassword(deps, caller, { current: body.current, next: body.next });
-  return result === 'changed' ? noContent() : failure(result);
-}
-
-export const authRoutes: readonly RouteSpec[] = [
-  { method: 'GET', path: '/api/auth/options', access: 'public', handler: options },
-  { method: 'POST', path: '/api/auth/login', access: 'public', handler: login },
-  { method: 'POST', path: '/api/auth/register', access: 'public', handler: register },
-  {
-    method: 'POST',
-    path: '/api/auth/logout',
-    access: 'session',
-    duringPasswordChange: true,
-    clearsCookieWhenSignedOut: true,
-    handler: logout,
-  },
-  { method: 'GET', path: '/api/auth/me', access: 'session', duringPasswordChange: true, handler: me },
-  { method: 'POST', path: '/api/auth/password', access: 'session', duringPasswordChange: true, handler: password },
-];

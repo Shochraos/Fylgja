@@ -1,24 +1,23 @@
 import { expect, test } from 'bun:test';
-import { failure, jsonResponse } from '../src/http/json-response';
+import { failure } from '../src/http/json-response';
+import { createServerApp } from '../src/http/server-app';
+import { withOfflineContext } from './fixtures/api-routes';
 
-test('serializes bigint values as exact strings', async () => {
-  const response = jsonResponse({ amountMinor: 9_007_199_254_740_993n, nested: [-1n] });
-  expect(response.status).toBe(200);
-  expect(await response.text()).toBe('{"amountMinor":"9007199254740993","nested":["-1"]}');
-});
-
-test('always sets JSON content type and no-store', () => {
-  const response = jsonResponse({ ok: true }, 201, { 'cache-control': 'max-age=60', 'set-cookie': 'a=b' });
-  expect(response.status).toBe(201);
-  expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
-  expect(response.headers.get('cache-control')).toBe('no-store');
-  expect(response.headers.get('set-cookie')).toBe('a=b');
-});
-
-test('builds a failure with the reason status', async () => {
-  const response = failure('tooManyAttempts', { 'set-cookie': 'x=y' });
+test('builds a failure with the reason status, JSON and no-store', async () => {
+  const response = await failure('tooManyAttempts');
   expect(response.status).toBe(429);
-  expect(await response.json()).toEqual({ error: 'tooManyAttempts' });
+  expect(await response.text()).toBe('{"error":"tooManyAttempts"}');
+  expect(response.headers.get('content-type')).toBe('application/json');
   expect(response.headers.get('cache-control')).toBe('no-store');
-  expect(response.headers.get('set-cookie')).toBe('x=y');
+});
+
+test('a failure carries the same static headers as the app, without a request ID', async () => {
+  const health = await withOfflineContext((context) => createServerApp(context, { accessLog: () => undefined }).request('/api/health'));
+  const appHeaders: Record<string, unknown> = Object.fromEntries(
+    Object.entries(health.headers.toJSON()).filter(([name]) => name !== 'x-request-id'),
+  );
+  const response = await failure('internalError');
+  expect(response.status).toBe(500);
+  expect(response.headers.toJSON() as Record<string, unknown>).toEqual(appHeaders);
+  expect(response.headers.get('x-request-id')).toBeNull();
 });

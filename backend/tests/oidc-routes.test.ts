@@ -5,14 +5,17 @@ import { saveOidcSettings } from '../src/auth/oidc-settings';
 import { hashPassword } from '../src/auth/password-hashing';
 import { newSessionToken } from '../src/auth/session-token';
 import { sealText } from '../src/crypto/sealed-text';
-import { oidcRoutes } from '../src/http/oidc-routes';
+import { createOidcRoutes } from '../src/http/oidc-routes';
+import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { cookieParts } from './fixtures/cookie-parts';
 import { type FakeOidcOptions, type FakeOidcProvider, startFakeOidcProvider } from './fixtures/fake-oidc-provider';
 import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable } from './fixtures/test-database';
 
 const publicUrl = new URL('https://finance.example.test');
 const password = 'a long enough passphrase';
+const clearedOidcCookie = ['ft_oidc=', 'HttpOnly', 'Max-Age=0', 'Path=/api/auth/oidc', 'SameSite=Lax', 'Secure'];
 
 interface OidcRun {
   readonly server: ApiServer;
@@ -102,12 +105,18 @@ async function openRegistration(server: ApiServer): Promise<void> {
   await server.app.appSettings.setRegistrationOpen(true, apiServerStart);
 }
 
-test('declares the OIDC routes', () => {
-  expect(oidcRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
-    'public GET /api/auth/oidc/start',
-    'public GET /api/auth/oidc/callback',
-    'session POST /api/auth/oidc/link',
-    'session DELETE /api/auth/oidc/link',
+test('serves the OIDC routes', async () => {
+  expect(await withOfflineContext((context) => routeKeys(createOidcRoutes(context)))).toEqual([
+    'GET /start',
+    'GET /callback',
+    'POST /link',
+    'DELETE /link',
+  ]);
+  expect((await servedRoutes()).filter((route) => route.includes(' /api/auth/oidc/'))).toEqual([
+    'GET /api/auth/oidc/start',
+    'GET /api/auth/oidc/callback',
+    'POST /api/auth/oidc/link',
+    'DELETE /api/auth/oidc/link',
   ]);
 });
 
@@ -117,6 +126,8 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: { label: 'Company' } });
       const response = await navigate(server, '/api/auth/oidc/start');
       expect(response.status).toBe(302);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(await response.text()).toBe('');
       const location = new URL(response.headers.get('location') ?? '');
       expect(`${location.origin}${location.pathname}`).toBe(`${provider.issuer.origin}/authorize`);
       expect(location.searchParams.get('client_id')).toBe(provider.clientId);
@@ -127,9 +138,9 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       expect(location.searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(location.searchParams.get('nonce')).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(response.headers.getSetCookie()).toHaveLength(1);
-      expect(cookieNamed(response, 'ft_oidc')).toMatch(
-        /^ft_oidc=[A-Za-z0-9_-]{43}; Path=\/api\/auth\/oidc; HttpOnly; Secure; SameSite=Lax; Max-Age=600$/,
-      );
+      const [bindingPair, ...bindingAttributes] = cookieParts(cookieNamed(response, 'ft_oidc'));
+      expect(bindingPair).toMatch(/^ft_oidc=[A-Za-z0-9_-]{43}$/);
+      expect(bindingAttributes).toEqual(['HttpOnly', 'Max-Age=600', 'Path=/api/auth/oidc', 'SameSite=Lax', 'Secure']);
       const [flow]: { state_hash: Uint8Array; nonce: string }[] = await server.sql`select state_hash, nonce from oidc_flows`;
       expect(flow?.nonce).toBe(location.searchParams.get('nonce') ?? '');
       expect(Buffer.from(flow?.state_hash ?? []).toString('base64url')).not.toBe(location.searchParams.get('state'));
@@ -143,8 +154,11 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       const first = await signInAs(ctx, 'subject-1', { preferred_username: 'Alice.Smith', name: 'Alice Smith' });
       expect(first.status).toBe(302);
       expect(first.headers.get('location')).toBe('/');
-      expect(cookieNamed(first, 'ft_oidc')).toBe('ft_oidc=; Path=/api/auth/oidc; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
-      expect(cookieNamed(first, 'ft_session')).toMatch(/^ft_session=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax/);
+      expect(first.headers.get('cache-control')).toBe('no-store');
+      expect(cookieParts(cookieNamed(first, 'ft_oidc'))).toEqual(clearedOidcCookie);
+      const [sessionPair, ...sessionAttributes] = cookieParts(cookieNamed(first, 'ft_session'));
+      expect(sessionPair).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
+      expect(sessionAttributes).toEqual(['HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Lax', 'Secure']);
       const me = await server.get('/api/auth/me', pair(cookieNamed(first, 'ft_session')));
       const { user } = (await me.json()) as { user: { id: string; username: string; displayName: string } };
       expect(user).toMatchObject({ username: 'alice.smith', displayName: 'Alice Smith' });
@@ -165,8 +179,9 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       const response = await signInAs(ctx, 'subject-1');
       expect(response.status).toBe(302);
       expect(response.headers.get('location')).toBe('/?error=registrationClosed');
+      expect(response.headers.get('cache-control')).toBe('no-store');
       expect(cookieNamed(response, 'ft_session')).toBeUndefined();
-      expect(cookieNamed(response, 'ft_oidc')).toContain('Max-Age=0');
+      expect(cookieParts(cookieNamed(response, 'ft_oidc'))).toEqual(clearedOidcCookie);
       expect(await rowCount(ctx.server, 'users')).toBe(0);
     });
   });
@@ -238,6 +253,7 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
         const response = await navigate(ctx.server, callback, cookie);
         expect(response.headers.get('location')).toBe('/?error=oidcFlowInvalid');
         expect(cookieNamed(response, 'ft_session')).toBeUndefined();
+        expect(cookieParts(cookieNamed(response, 'ft_oidc'))).toEqual(clearedOidcCookie);
       }
       expect(ctx.provider.tokenRequests()).toBe(0);
       expect((await navigate(ctx.server, callback, started.oidcCookie)).headers.get('location')).toBe('/');
@@ -279,11 +295,18 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       expect(started.status).toBe(200);
       const { url } = (await started.json()) as { url: string };
       const oidcCookie = pair(cookieNamed(started, 'ft_oidc'));
-      expect(cookieNamed(started, 'ft_oidc')).toContain('Path=/api/auth/oidc; HttpOnly; Secure; SameSite=Lax; Max-Age=600');
+      expect(cookieParts(cookieNamed(started, 'ft_oidc')).slice(1)).toEqual([
+        'HttpOnly',
+        'Max-Age=600',
+        'Path=/api/auth/oidc',
+        'SameSite=Lax',
+        'Secure',
+      ]);
       const callback = await ctx.provider.approve(new URL(url), 'subject-carol');
       const linked = await navigate(server, callbackPath(callback), `${oidcCookie}; ${cookie}`);
       expect(linked.headers.get('location')).toBe('/');
       expect(cookieNamed(linked, 'ft_session')).toBeUndefined();
+      expect(cookieParts(cookieNamed(linked, 'ft_oidc'))).toEqual(clearedOidcCookie);
       const identities: { user_id: string; subject: string }[] = await server.sql`select user_id, subject from user_identities`;
       expect(identities).toEqual([{ user_id: user.id, subject: 'subject-carol' }]);
       const signIn = await signInAs(ctx, 'subject-carol');
@@ -438,7 +461,7 @@ describe.skipIf(!databaseAvailable)('OIDC routes without a configured provider',
           await server.sql`update app_settings set oidc_issuer = 'http://127.0.0.1:1/'`;
           const start = await navigate(server, '/api/auth/oidc/start');
           expect(start.headers.get('location')).toBe('/?error=oidcDiscoveryFailed');
-          expect(cookieNamed(start, 'ft_oidc')).toContain('Max-Age=0');
+          expect(cookieParts(cookieNamed(start, 'ft_oidc'))).toEqual(clearedOidcCookie);
         },
         { settings: { publicUrl }, oidcClient: new OidcClient({ allowInsecureRequests: true }) },
       );

@@ -157,7 +157,7 @@ At least one enabled admin always remains, and admins cannot disable or delete t
 
 ### API
 
-All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`.
+All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. This also holds for writes without a body: `POST /api/auth/logout`, `POST /api/auth/oidc/link`, `DELETE /api/auth/oidc/link`, and the admin routes that disable, enable, reset the password of and delete a user. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`. When a query parameter appears more than once, the API uses its first value, so the array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
 
 These routes need no session:
 
@@ -213,6 +213,25 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `identityInUse` | This provider identity is linked to another user. |
 | `lastSignInMethod` | The user has no password, so the identity cannot be unlinked. |
 | `internalError` | The server failed unexpectedly. |
+
+The API runs on Hono. Every response carries browser security headers: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Strict-Transport-Security: max-age=15552000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy` set to `same-origin`. Browsers ignore the `Strict-Transport-Security` header over plain `http://localhost`. Every response also carries `Cache-Control: no-store`. Each response also carries an `X-Request-Id` header with a fresh UUID. The only exception is the last-resort `{ "error": "internalError" }` answer that Bun sends when an error escapes the Hono app; it has no request ID. The server never takes over a request ID that the client sends.
+
+The server writes one access log line per request to standard output. The line holds the method, the route pattern, the status, the duration and the request ID, for example `GET /api/accounts/:id/bookings 200 12ms 0b6e1c2a-5d4f-4e3a-9c8b-7a6f5e4d3c2b`. A request that matches no route logs the pattern `-`. If a log line cannot be written, the response stays the same and standard error gets `Access log write failed: <request ID>`. The log never contains the real path, query values, headers, cookies or bodies. An unexpected error also writes `Request failed: <method> <route pattern> <request ID>` to standard error, so the request ID leads you to the matching access log line.
+
+The OpenAPI 3.1 description of the API is in `backend/openapi/openapi.json`. It is generated from the same zod schemas that the server uses to check requests; the server itself does not serve it. After you change a route, run `bun run --no-env-file openapi:generate` from `backend/` in the development shell and commit the new file; a test fails while the committed file differs from a fresh generation. A TypeScript client uses Hono's typed client `hc<AppType>` from `hono/client`, with `AppType` exported by `backend/src/http/api.ts`. Clients in other languages, such as Kotlin for the planned Android app, can be generated from the OpenAPI file. The typed client knows only the failures that a route's handler returns itself. Failures from the shared checks that run before the handler, such as the session, admin, `Origin`, content type, body size and parameter checks, are in the OpenAPI file but not in the client's response types, so treat any `{ "error": "<reason>" }` body as a possible answer.
+
+The typed client sets `Content-Type: application/json` only for calls with a `json` body. For a write without a body, pass the header through the `headers` option:
+
+```ts
+import { hc } from 'hono/client';
+import type { AppType } from './backend/src/http/api';
+
+const client = hc<AppType>('https://money.example.org');
+const id = '<user ID from GET /api/admin/users>';
+const jsonType = { headers: { 'Content-Type': 'application/json' } };
+await client.api.auth.logout.$post(undefined, jsonType);
+await client.api.admin.users[':id'].disable.$post({ param: { id } }, jsonType);
+```
 
 ### Live check on your own machine
 
@@ -333,7 +352,21 @@ It names the line number where the check stopped, the total line count, the rule
 
 ## Architecture
 
-The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and, optionally, PostgreSQL in another. A mobile-first Next.js frontend and a separate Python ML component are planned.
+The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and, optionally, PostgreSQL in another. A mobile-first TanStack Start frontend will join the API in that container. A separate Python ML component is an option, not a plan yet.
+
+### Tech stack
+
+| Part | Used now | Planned |
+| --- | --- | --- |
+| Runtime and language | Bun, TypeScript (strict) | |
+| HTTP API | Hono with zod validation | |
+| Sign-in | Local accounts with argon2id (`Bun.password`), OIDC through `oauth4webapi`, sessions in PostgreSQL | |
+| Banking | `lib-fints` with a local patch, FinTS/HBCI read access to ING | Further banks through the same connector |
+| Database | PostgreSQL 18, Drizzle ORM and generated SQL migrations | |
+| Frontend | | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) |
+| Tooling | Biome (format and lint), `bun test`, Nix flake with direnv | |
+| Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions | |
+| Machine learning | | Separate Python service, not decided |
 
 ## License
 

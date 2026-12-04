@@ -1,19 +1,29 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { UserRecord } from '../src/auth/auth-store';
 import { hashPassword } from '../src/auth/password-hashing';
 import { newSessionToken } from '../src/auth/session-token';
 import type { AppContext } from '../src/http/app-context';
-import { authRoutes } from '../src/http/auth-routes';
-import { routeSpecs } from '../src/http/route-table';
+import { createAuthRoutes } from '../src/http/auth-routes';
 import { userJson } from '../src/http/user-json';
+import { publicRoutes, routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { cookieParts } from './fixtures/cookie-parts';
 import { databaseAvailable } from './fixtures/test-database';
 
 const start = apiServerStart;
 const clearedCookie = 'ft_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+const sessionAttributes = ['HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Lax', 'Secure'];
 const alicePassword = 'alice correct horse';
 const bobPassword = 'bob battery staple';
 const nextPassword = 'a brand new passphrase';
+const sampleId = '00000000-0000-4000-8000-000000000001';
+
+let verifySpy: ReturnType<typeof spyOn<typeof Bun.password, 'verify'>> | undefined;
+
+afterEach(() => {
+  verifySpy?.mockRestore();
+  verifySpy = undefined;
+});
 
 async function seedUser(app: AppContext, username: string, password: string): Promise<UserRecord> {
   const user = await app.users.create(
@@ -26,7 +36,7 @@ async function seedUser(app: AppContext, username: string, password: string): Pr
 
 async function expectFailure(response: Response, status: number, reason: string, cookie: string | null = null): Promise<void> {
   expect(response.status).toBe(status);
-  expect(response.headers.get('set-cookie')).toBe(cookie);
+  expect(cookieParts(response.headers.get('set-cookie'))).toEqual(cookieParts(cookie));
   expect(await response.json()).toEqual({ error: reason });
 }
 
@@ -38,26 +48,70 @@ function expectNoSecrets(texts: readonly string[]): void {
   }
 }
 
-test('declares the auth routes with their access', () => {
-  expect(authRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
-    'public GET /api/auth/options',
-    'public POST /api/auth/login',
-    'public POST /api/auth/register',
-    'session POST /api/auth/logout',
-    'session GET /api/auth/me',
-    'session POST /api/auth/password',
+test('declares the auth routes', async () => {
+  expect(await withOfflineContext((context) => routeKeys(createAuthRoutes(context)))).toEqual([
+    'GET /options',
+    'POST /login',
+    'POST /register',
+    'POST /logout',
+    'GET /me',
+    'POST /password',
   ]);
 });
 
-test('routeSpecs marks exactly me, password and logout as duringPasswordChange', () => {
-  const marked = routeSpecs()
-    .filter((spec) => spec.duringPasswordChange === true)
-    .map((spec) => `${spec.method} ${spec.path}`)
-    .sort();
-  expect(marked).toEqual(['GET /api/auth/me', 'POST /api/auth/logout', 'POST /api/auth/password']);
-});
-
 describe.skipIf(!databaseAvailable)('auth routes', () => {
+  test('without a cookie, exactly logout, me and password of the auth routes answer signInRequired', async () => {
+    await withServer(async ({ get, post }) => {
+      const guarded: string[] = [];
+      for (const [method, path] of [
+        ['GET', '/api/auth/options'],
+        ['POST', '/api/auth/login'],
+        ['POST', '/api/auth/register'],
+        ['POST', '/api/auth/logout'],
+        ['GET', '/api/auth/me'],
+        ['POST', '/api/auth/password'],
+      ] as const) {
+        const response = method === 'GET' ? await get(path) : await post(path, {});
+        if ((await response.text()) === '{"error":"signInRequired"}') guarded.push(`${method} ${path}`);
+      }
+      expect(guarded).toEqual(['POST /api/auth/logout', 'GET /api/auth/me', 'POST /api/auth/password']);
+    });
+  });
+
+  test('a must-change session reaches exactly me, password and logout', async () => {
+    await withServer(async ({ app, get, send }) => {
+      const alice = await seedUser(app, 'alice', alicePassword);
+      await app.users.setPassword(alice.id, await hashPassword(alicePassword), true, start);
+      const reached: string[] = [];
+      for (const route of await servedRoutes()) {
+        if (publicRoutes.includes(route)) continue;
+        const [method = '', template = ''] = route.split(' ');
+        const path = template.replaceAll(/:[A-Za-z]+/g, sampleId);
+        const { token, hash } = newSessionToken();
+        await app.sessions.create(alice.id, hash, start);
+        const cookie = `ft_session=${token}`;
+        const response = method === 'GET' ? await get(path, cookie) : await send(method as 'POST' | 'PUT' | 'DELETE', path, {}, cookie);
+        if ((await response.text()) !== '{"error":"passwordChangeRequired"}') reached.push(route);
+      }
+      expect(reached.sort()).toEqual(['GET /api/auth/me', 'POST /api/auth/logout', 'POST /api/auth/password']);
+    });
+  });
+
+  test('a login with a non-string or missing username still runs the dummy password verification', async () => {
+    await withServer(async ({ app, post }) => {
+      await seedUser(app, 'alice', alicePassword);
+      verifySpy = spyOn(Bun.password, 'verify');
+      for (const body of [
+        { username: 42, password: alicePassword },
+        { username: { name: 'alice' }, password: alicePassword },
+        { password: alicePassword },
+      ]) {
+        await expectFailure(await post('/api/auth/login', body), 401, 'credentialsRejected');
+      }
+      expect(verifySpy).toHaveBeenCalledTimes(3);
+    });
+  });
+
   test('options report registration and no OIDC', async () => {
     await withServer(async ({ app, get }) => {
       expect(await (await get('/api/auth/options')).json()).toEqual({ registration: false, oidc: null });
@@ -72,9 +126,9 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       const bob = await seedUser(app, 'bob', bobPassword);
       const first = await post('/api/auth/login', { username: 'Alice', password: alicePassword });
       expect(first.status).toBe(200);
-      expect(first.headers.get('set-cookie')).toMatch(
-        /^ft_session=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/,
-      );
+      const [pair, ...attributes] = cookieParts(first.headers.get('set-cookie'));
+      expect(pair).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
+      expect(attributes).toEqual(sessionAttributes);
       expect(await first.json()).toEqual({ user: userJson(alice) });
       const second = await post('/api/auth/login', { username: 'alice', password: alicePassword });
       expect(second.status).toBe(200);
@@ -152,7 +206,7 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       const cookie = sessionCookieOf(await post('/api/auth/login', { username: 'alice', password: alicePassword }));
       const out = await post('/api/auth/logout', {}, cookie);
       expect(out.status).toBe(204);
-      expect(out.headers.get('set-cookie')).toBe(clearedCookie);
+      expect(cookieParts(out.headers.get('set-cookie'))).toEqual(cookieParts(clearedCookie));
       expect(await out.text()).toBe('');
       await expectFailure(await get('/api/auth/me', cookie), 401, 'signInRequired');
       await expectFailure(await post('/api/auth/logout', {}, cookie), 401, 'signInRequired', clearedCookie);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { routeSpecs } from '../src/http/route-table';
-import { setupRoutes } from '../src/http/setup-routes';
+import { createSetupRoutes } from '../src/http/setup-routes';
+import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
 
@@ -13,12 +13,9 @@ afterEach(() => {
 
 const password = 'correct horse battery';
 
-test('declares the setup routes as public', () => {
-  expect(setupRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
-    'public GET /api/setup',
-    'public POST /api/setup',
-  ]);
-  const listed = routeSpecs().map((spec) => `${spec.method} ${spec.path}`);
+test('serves the setup routes', async () => {
+  expect(await withOfflineContext((context) => routeKeys(createSetupRoutes(context)))).toEqual(['GET /', 'POST /']);
+  const listed = await servedRoutes();
   expect(listed).toContain('GET /api/setup');
   expect(listed).toContain('POST /api/setup');
 });

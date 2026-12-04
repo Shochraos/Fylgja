@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { UserRecord } from '../src/auth/auth-store';
 import { hashPassword } from '../src/auth/password-hashing';
-import { adminUserRoutes } from '../src/http/admin-user-routes';
+import { createAdminUserRoutes } from '../src/http/admin-user-routes';
 import type { AppContext } from '../src/http/app-context';
-import { routeSpecs } from '../src/http/route-table';
-import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
+import { type ApiServer, apiServerStart, sessionCookieOf, type WriteMethod, withServer } from './fixtures/api-server';
 import { eachTable, rowCounts, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { databaseAvailable } from './fixtures/test-database';
 
@@ -37,14 +37,31 @@ function adminPath(path: string, id: string): string {
   return path.replaceAll(':id', id);
 }
 
-test('declares the admin user routes', () => {
-  expect(adminUserRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
-    'admin GET /api/admin/users',
-    'admin POST /api/admin/users/:id/admin',
-    'admin POST /api/admin/users/:id/disable',
-    'admin POST /api/admin/users/:id/enable',
-    'admin POST /api/admin/users/:id/password-reset',
-    'admin DELETE /api/admin/users/:id',
+async function adminRoutes(): Promise<readonly (readonly [string, string])[]> {
+  return (await servedRoutes())
+    .map((route) => {
+      const [method = '', path = ''] = route.split(' ');
+      return [method, path] as const;
+    })
+    .filter(([, path]) => path.startsWith('/api/admin/'));
+}
+
+test('serves the admin user routes', async () => {
+  expect(await withOfflineContext((context) => routeKeys(createAdminUserRoutes(context)))).toEqual([
+    'GET /',
+    'POST /:id/admin',
+    'POST /:id/disable',
+    'POST /:id/enable',
+    'POST /:id/password-reset',
+    'DELETE /:id',
+  ]);
+  expect((await servedRoutes()).filter((route) => route.includes(' /api/admin/users'))).toEqual([
+    'GET /api/admin/users',
+    'POST /api/admin/users/:id/admin',
+    'POST /api/admin/users/:id/disable',
+    'POST /api/admin/users/:id/enable',
+    'POST /api/admin/users/:id/password-reset',
+    'DELETE /api/admin/users/:id',
   ]);
 });
 
@@ -54,13 +71,15 @@ describe.skipIf(!databaseAvailable)('admin user routes', () => {
       const root = await seedUser(server.app, 'root', true);
       await seedUser(server.app, 'bob', false);
       const cookie = await signIn(server, 'bob');
-      const guarded = routeSpecs().filter((spec) => spec.access === 'admin');
+      const guarded = await adminRoutes();
       expect(guarded.length).toBeGreaterThanOrEqual(8);
-      for (const spec of guarded) {
-        const path = adminPath(spec.path, root.id);
-        const response = spec.method === 'GET' ? await server.get(path, cookie) : await server.send(spec.method, path, {}, cookie);
-        expect(`${spec.method} ${spec.path} ${response.status}`).toBe(`${spec.method} ${spec.path} 403`);
-        expect(await response.json()).toEqual({ error: 'adminRequired' });
+      for (const [method, template] of guarded) {
+        for (const id of [root.id, 'not-a-uuid']) {
+          const path = adminPath(template, id);
+          const response = method === 'GET' ? await server.get(path, cookie) : await server.send(method as WriteMethod, path, {}, cookie);
+          expect(`${method} ${path} ${response.status}`).toBe(`${method} ${path} 403`);
+          expect(await response.json()).toEqual({ error: 'adminRequired' });
+        }
       }
       expect(await server.app.users.findById(root.id)).toMatchObject({ isAdmin: true, disabled: false });
     });
@@ -217,14 +236,45 @@ describe.skipIf(!databaseAvailable)('admin user routes', () => {
       const root = await seedUser(server.app, 'root', true);
       const cookie = await signIn(server, 'root');
       for (const id of [missing, 'not-a-uuid']) {
-        for (const spec of adminUserRoutes.filter((route) => route.path.includes(':id'))) {
-          const response = await server.send(spec.method as 'POST' | 'DELETE', adminPath(spec.path, id), { admin: true }, cookie);
-          expect(`${spec.method} ${spec.path} ${response.status}`).toBe(`${spec.method} ${spec.path} 404`);
+        const withId = (await adminRoutes()).filter(([, path]) => path.includes(':id'));
+        expect(withId.length).toBe(5);
+        for (const [method, template] of withId) {
+          const response = await server.send(method as WriteMethod, adminPath(template, id), { admin: true }, cookie);
+          expect(`${method} ${template} ${response.status}`).toBe(`${method} ${template} 404`);
           expect(await response.json()).toEqual({ error: 'notFound' });
         }
       }
       await expectFailure(await server.post(`/api/admin/users/${root.id}/admin`, { admin: 'yes' }, cookie), 400, 'invalidRequest');
       await expectFailure(await server.post(`/api/admin/users/${root.id}/admin`, {}, cookie), 400, 'invalidRequest');
+      await expectFailure(await server.post('/api/admin/users/not-a-uuid/admin', { admin: 'yes' }, cookie), 400, 'invalidRequest');
+      expect(await server.app.users.findById(root.id)).toMatchObject({ isAdmin: true });
+    });
+  });
+
+  test('body-less writes need the JSON content type and origin but no body', async () => {
+    await withServer(async (server) => {
+      await seedUser(server.app, 'root', true);
+      const bob = await seedUser(server.app, 'bob', false);
+      const cookie = await signIn(server, 'root');
+      const path = `${server.base}/api/admin/users/${bob.id}/disable`;
+      const plain = await fetch(path, { method: 'POST', headers: { origin: server.origin, 'content-type': 'text/plain', cookie } });
+      await expectFailure(plain, 400, 'invalidRequest');
+      const foreign = await fetch(path, {
+        method: 'POST',
+        headers: { origin: 'http://evil.test', 'content-type': 'application/json', cookie },
+      });
+      await expectFailure(foreign, 403, 'originRejected');
+      expect(await server.app.users.findById(bob.id)).toMatchObject({ disabled: false });
+      const json = { origin: server.origin, 'content-type': 'application/json', cookie };
+      expect((await fetch(path, { method: 'POST', headers: json })).status).toBe(204);
+      expect(await server.app.users.findById(bob.id)).toMatchObject({ disabled: true });
+      expect(
+        (await fetch(`${server.base}/api/admin/users/${bob.id}/enable`, { method: 'POST', body: 'not json', headers: json })).status,
+      ).toBe(204);
+      const reset = await fetch(`${server.base}/api/admin/users/${bob.id}/password-reset`, { method: 'POST', headers: json });
+      expect(reset.status).toBe(200);
+      expect((await fetch(`${server.base}/api/admin/users/${bob.id}`, { method: 'DELETE', headers: json })).status).toBe(204);
+      expect(await server.app.users.findById(bob.id)).toBeUndefined();
     });
   });
 });

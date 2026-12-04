@@ -1,29 +1,56 @@
+import { validator } from 'hono-openapi';
+import { type ZodType, z } from 'zod';
 import { isCalendarDate } from '../dates/calendar-date';
-import type { DateRange } from '../storage/postgres-account-reads';
+import { decodeBookingCursor } from '../read-api/booking-cursor';
+import { fail } from './api-failure';
 
-const limitPattern = /^[1-9][0-9]{0,3}$/;
-const statementIdPattern = /^[1-9][0-9]{0,14}$/;
+const firstValue = z
+  .union([z.string(), z.tuple([z.string()], z.string())])
+  .transform((value) => (typeof value === 'string' ? value : value[0]));
 
-export function parseLimit(value: string | null, fallback: number, max: number): number | 'invalidRequest' {
-  if (value === null) return fallback;
-  if (!limitPattern.test(value)) return 'invalidRequest';
-  const limit = Number(value);
-  return limit <= max ? limit : 'invalidRequest';
+const calendarDate = firstValue.pipe(z.string().refine(isCalendarDate)).optional();
+
+const bookingCursor = firstValue
+  .transform((text, ctx) => {
+    const cursor = decodeBookingCursor(text);
+    if (cursor !== 'invalidRequest') return cursor;
+    ctx.addIssue({ code: 'custom', input: text });
+    return z.NEVER;
+  })
+  .optional();
+
+function limit(fallback: number, max: number) {
+  return firstValue
+    .pipe(z.string().regex(/^[1-9][0-9]{0,3}$/))
+    .transform(Number)
+    .pipe(z.number().max(max))
+    .default(fallback);
 }
 
-function optionalDate(value: string | null): string | undefined | 'invalidRequest' {
-  if (value === null) return undefined;
-  return isCalendarDate(value) ? value : 'invalidRequest';
+function inOrder({ from, to }: { readonly from?: string | undefined; readonly to?: string | undefined }): boolean {
+  return from === undefined || to === undefined || from <= to;
 }
 
-export function parseDateRange(query: URLSearchParams): DateRange | 'invalidRequest' {
-  const from = optionalDate(query.get('from'));
-  const to = optionalDate(query.get('to'));
-  if (from === 'invalidRequest' || to === 'invalidRequest') return 'invalidRequest';
-  if (from !== undefined && to !== undefined && from > to) return 'invalidRequest';
-  return { from, to };
-}
+export const itemIdParam = z.object({ id: z.guid() });
 
-export function parseStatementId(value: string | undefined): number | undefined {
-  return value !== undefined && statementIdPattern.test(value) ? Number(value) : undefined;
+export const statementParam = z.object({
+  id: z.guid(),
+  statementId: z
+    .string()
+    .regex(/^[1-9][0-9]{0,14}$/)
+    .transform(Number),
+});
+
+export const bookingQuery = z
+  .object({ from: calendarDate, to: calendarDate, cursor: bookingCursor, limit: limit(100, 500) })
+  .refine(inOrder);
+
+export const balanceQuery = z.object({ from: calendarDate, to: calendarDate }).refine(inOrder);
+
+export const runQuery = z.object({ limit: limit(20, 100) });
+
+export const statementListQuery = z.object({ limit: limit(20, 100) });
+
+export function readQuery<S extends ZodType>(schema: S) {
+  return validator('query', schema, (result, c) => (result.success ? undefined : fail(c, 'invalidRequest')));
 }

@@ -1,23 +1,56 @@
+import { Hono } from 'hono';
+import { createMiddleware } from 'hono/factory';
+import { describeRoute } from 'hono-openapi';
 import { runSetup } from '../auth/setup';
-import { failure, jsonResponse } from './json-response';
-import { readJsonBody } from './request-body';
-import type { RouteContext, RouteSpec } from './route-spec';
+import type { ApiEnv } from './api-env';
+import { fail } from './api-failure';
+import type { AppContext } from './app-context';
+import { newUserBody, signedInResponse } from './auth-schemas';
+import { jsonBody, jsonObject } from './json-body';
+import { requiredJsonBody } from './openapi-requests';
+import { describedJson, failureResponses } from './openapi-responses';
 import { startSession } from './session-start';
+import { setupStateResponse } from './setup-schemas';
+import { userJson } from './user-json';
+import { writeFailures, writeGuards } from './write-guards';
 
-async function setupState({ app }: RouteContext): Promise<Response> {
-  return jsonResponse({ needed: await app.setup.isNeeded() });
+export function createSetupRoutes(context: AppContext) {
+  const setupOpen = createMiddleware<ApiEnv>(async (c, next) => {
+    if (!(await context.setup.isNeeded())) return fail(c, 'setupClosed');
+    await next();
+  });
+  return new Hono<ApiEnv>()
+    .get(
+      '/',
+      describeRoute({
+        summary: 'Report whether the first admin still has to be created',
+        security: [],
+        responses: { 200: describedJson('Setup state', setupStateResponse) },
+      }),
+      async (c) => c.json({ needed: await context.setup.isNeeded() }, 200),
+    )
+    .post(
+      '/',
+      describeRoute({
+        summary: 'Create the first admin and sign in',
+        requestBody: requiredJsonBody,
+        security: [],
+        responses: {
+          201: describedJson('First admin created and signed in', signedInResponse),
+          ...failureResponses(...writeFailures, 'usernameInvalid', 'passwordInvalid', 'displayNameInvalid', 'setupClosed'),
+        },
+      }),
+      writeGuards(context.settings.publicUrl),
+      setupOpen,
+      jsonObject,
+      jsonBody(newUserBody),
+      async (c) => {
+        const body = c.req.valid('json');
+        const input = { username: body.username, password: body.password, displayName: body.displayName };
+        const result = await runSetup({ setup: context.setup, now: context.clock() }, input);
+        if (typeof result === 'string') return fail(c, result);
+        await startSession(c, context, result);
+        return c.json({ user: userJson(result) }, 201);
+      },
+    );
 }
-
-async function createFirstAdmin({ app, request }: RouteContext): Promise<Response> {
-  if (!(await app.setup.isNeeded())) return failure('setupClosed');
-  const body = await readJsonBody(request);
-  if (typeof body === 'string') return failure(body);
-  const input = { username: body.username, password: body.password, displayName: body.displayName };
-  const result = await runSetup({ setup: app.setup, now: app.clock() }, input);
-  return typeof result === 'string' ? failure(result) : startSession(app, result, 201);
-}
-
-export const setupRoutes: readonly RouteSpec[] = [
-  { method: 'GET', path: '/api/setup', access: 'public', handler: setupState },
-  { method: 'POST', path: '/api/setup', access: 'public', handler: createFirstAdmin },
-];

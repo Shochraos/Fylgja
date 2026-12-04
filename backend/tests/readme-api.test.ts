@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { apiReasons } from '../src/http/api-reasons';
-import { routeSpecs } from '../src/http/route-table';
+import { createServerApp } from '../src/http/server-app';
+import { servedRoutes, withOfflineContext } from './fixtures/api-routes';
 
 const readme = readFileSync(fileURLToPath(new URL('../../README.md', import.meta.url)), 'utf8');
 
@@ -28,16 +29,46 @@ test('the API reason table lists exactly the API reasons, once each', () => {
   expect([...listed].sort()).toEqual([...apiReasons].sort());
 });
 
-test('the API section names every route of the server', () => {
+test('the API section names every route of the server', async () => {
   const api = section('### API');
-  for (const spec of routeSpecs()) expect(api).toContain(`\`${spec.method} ${spec.path}\``);
+  for (const route of await servedRoutes()) expect(api).toContain(`\`${route}\``);
 });
 
-test('the README names no route that the server lacks', () => {
-  const served = new Set(routeSpecs().map((spec) => `${spec.method} ${spec.path}`));
+test('the README names no route that the server lacks', async () => {
+  const served = new Set(await servedRoutes());
   const named = new Set([...readme.matchAll(/`((?:GET|POST|PUT|PATCH|DELETE) \/api\/[^`\s?]*)`/g)].map((match) => match[1] ?? ''));
   expect([...named].filter((route) => !served.has(route))).toEqual([]);
   expect([...served].filter((route) => !named.has(route))).toEqual([]);
+});
+
+test('the API section describes the headers, the access log and the OpenAPI file', () => {
+  const api = section('### API');
+  for (const text of [
+    '`X-Request-Id`',
+    '`Content-Security-Policy:',
+    '`backend/openapi/openapi.json`',
+    '`bun run --no-env-file openapi:generate`',
+    '`hc<AppType>`',
+  ])
+    expect(api).toContain(text);
+});
+
+test('the security header list matches the headers of a real /api/health response', async () => {
+  const sentence = /Every response carries browser security headers: ([^\n]*?)\. Browsers ignore/.exec(section('### API'))?.[1] ?? '';
+  const named: Record<string, string | null> = {};
+  for (const match of sentence.matchAll(/`([A-Za-z-]+): ([^`]+)`/g)) named[(match[1] ?? '').toLowerCase()] = match[2] ?? '';
+  const shared = /and `([A-Za-z-]+)` and `([A-Za-z-]+)` set to `([a-z-]+)`$/.exec(sentence);
+  for (const name of [shared?.[1], shared?.[2]]) named[(name ?? '').toLowerCase()] = shared?.[3] ?? '';
+  expect(Object.keys(named).length).toBe(7);
+  const health = await withOfflineContext((context) => createServerApp(context, { accessLog: () => undefined }).request('/api/health'));
+  expect(Object.fromEntries(Object.keys(named).map((name) => [name, health.headers.get(name)]))).toEqual(named);
+});
+
+test('the API section shows the content type header for writes without a body', () => {
+  const api = section('### API');
+  expect(api).toContain('This also holds for writes without a body');
+  expect(api).toContain("const jsonType = { headers: { 'Content-Type': 'application/json' } };");
+  expect(api).toContain('client.api.auth.logout.$post(undefined, jsonType)');
 });
 
 test('the reverse proxy section states the proxy requirements and how to find its address', () => {

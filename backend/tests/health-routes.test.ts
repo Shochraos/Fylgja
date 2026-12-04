@@ -1,6 +1,15 @@
 import { expect, test } from 'bun:test';
-import { healthRoutes } from '../src/http/health-routes';
+import { createHealthRoutes } from '../src/http/health-routes';
+import { routeKeys, servedRoutes } from './fixtures/api-routes';
 
-test('declares GET /api/health as public', () => {
-  expect(healthRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual(['public GET /api/health']);
+test('serves GET /api/health', async () => {
+  expect(routeKeys(createHealthRoutes())).toEqual(['GET /']);
+  expect(await servedRoutes()).toContain('GET /api/health');
+});
+
+test('answers ok without a session', async () => {
+  const response = await createHealthRoutes().request('/');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toBe('application/json');
+  expect(await response.json()).toEqual({ ok: true });
 });

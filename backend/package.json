@@ -1,6 +1,7 @@
 {
   "name": "@finance-tracker/backend",
   "private": true,
+  "version": "0.2.0",
   "type": "module",
   "packageManager": "bun@1.4.4",
   "scripts": {
@@ -10,12 +11,17 @@
     "test": "bun test",
     "verify:fints": "bun run --no-env-file scripts/verify-fints.ts",
     "live-check": "bun run --no-env-file scripts/live-check.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "openapi:generate": "bun run --no-env-file scripts/openapi-generate.ts"
   },
   "dependencies": {
+    "@hono/bun": "1.0.1",
     "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "hono-openapi": "1.6.0",
     "lib-fints": "1.5.3",
-    "oauth4webapi": "3.8.9"
+    "oauth4webapi": "3.8.9",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.5",

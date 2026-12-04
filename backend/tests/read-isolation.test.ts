@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { routeSpecs } from '../src/http/route-table';
+import { createApi } from '../src/http/api';
+import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, withServer } from './fixtures/api-server';
 import { expectFailure, expectOk, forbiddenKeys, type Reader, seedReader } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
@@ -11,10 +12,12 @@ interface Ids {
   readonly statementId: string;
 }
 
-function readRoutes(): readonly string[] {
-  return routeSpecs()
-    .filter((spec) => spec.method === 'GET' && spec.path.includes(':id'))
-    .map((spec) => spec.path);
+function readRoutes(): Promise<readonly string[]> {
+  return withOfflineContext((context) =>
+    routeKeys(createApi(context))
+      .filter((route) => /^GET \/api\/(accounts|depots)\/:id\//.test(route))
+      .map((route) => route.slice('GET '.length)),
+  );
 }
 
 async function statementOf(server: ApiServer, depotId: string): Promise<string> {
@@ -37,7 +40,7 @@ describe.skipIf(!databaseAvailable)('read isolation', () => {
     await withServer(async (server) => {
       const alice = await seedReader(server.app, server.sql, 'alice');
       const bob = await seedReader(server.app, server.sql, 'bob');
-      const paths = readRoutes();
+      const paths = await readRoutes();
       expect(paths.length).toBe(7);
       for (const path of paths) {
         const own = await idsFor(server, alice, path);
@@ -77,7 +80,7 @@ describe.skipIf(!databaseAvailable)('read isolation', () => {
     await withServer(async (server) => {
       const alice = await seedReader(server.app, server.sql, 'alice');
       await server.get('/api/accounts', alice.cookie);
-      for (const path of readRoutes()) await server.get(fill(path, await idsFor(server, alice, path)), alice.cookie);
+      for (const path of await readRoutes()) await server.get(fill(path, await idsFor(server, alice, path)), alice.cookie);
       expect(server.texts.length).toBe(8);
       for (const text of server.texts) for (const key of forbiddenKeys) expect(text).not.toContain(key);
     });

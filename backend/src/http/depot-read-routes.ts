@@ -1,43 +1,64 @@
-import { canRead } from '../access/item-access';
+import { Hono } from 'hono';
+import { describeRoute } from 'hono-openapi';
 import { statementDetailJson, statementJson } from '../read-api/read-json';
-import { isUuid } from '../storage/uuid-text';
-import { failure, jsonResponse } from './json-response';
-import { parseLimit, parseStatementId } from './read-query';
-import type { RouteContext, RouteSpec } from './route-spec';
+import type { ApiEnv } from './api-env';
+import { fail } from './api-failure';
+import type { AppContext } from './app-context';
+import { notFoundParam } from './item-param';
+import { describedJson, failureResponses } from './openapi-responses';
+import { itemIdParam, readQuery, statementListQuery, statementParam } from './read-query';
+import { statementDetailResponse, statementsResponse } from './read-schemas';
+import { readableItem } from './readable-item';
+import { sessionGuard, signedInFailures } from './session-guard';
 
-type DepotHandler = (ctx: RouteContext, depotId: string) => Promise<Response>;
+const depotFailures = [...signedInFailures, 'notFound'] as const;
 
-const statementLimit = { fallback: 20, max: 100 };
-
-async function readableDepot({ app, user, params }: RouteContext): Promise<string | undefined> {
-  const id = params.id;
-  if (user === undefined || id === undefined || !isUuid(id)) return undefined;
-  return canRead(await app.access.depotRole(user.id, id)) ? id : undefined;
+export function createDepotReadRoutes(context: AppContext) {
+  const signedIn = sessionGuard(context);
+  const depotId = notFoundParam(itemIdParam);
+  const statementId = notFoundParam(statementParam);
+  const readable = readableItem((userId, id) => context.access.depotRole(userId, id));
+  return new Hono<ApiEnv>()
+    .get(
+      '/:id/statements',
+      describeRoute({
+        summary: 'List the statements of a depot, newest first',
+        responses: { 200: describedJson('Statements', statementsResponse), ...failureResponses(...depotFailures, 'invalidRequest') },
+      }),
+      signedIn,
+      depotId,
+      readable,
+      readQuery(statementListQuery),
+      async (c) =>
+        c.json(
+          { statements: (await context.depotReads.statements(c.req.valid('param').id, c.req.valid('query').limit)).map(statementJson) },
+          200,
+        ),
+    )
+    .get(
+      '/:id/statements/:statementId',
+      describeRoute({
+        summary: 'Show one statement of a depot with its holdings',
+        responses: { 200: describedJson('Statement with holdings', statementDetailResponse), ...failureResponses(...depotFailures) },
+      }),
+      signedIn,
+      statementId,
+      readable,
+      async (c) => {
+        const { id, statementId: statement } = c.req.valid('param');
+        const detail = await context.depotReads.statement(id, statement);
+        return detail === undefined ? fail(c, 'notFound') : c.json(statementDetailJson(detail), 200);
+      },
+    )
+    .get(
+      '/:id/latest',
+      describeRoute({
+        summary: 'Show the newest statement of a depot with its holdings, or none',
+        responses: { 200: describedJson('Newest statement with holdings', statementDetailResponse), ...failureResponses(...depotFailures) },
+      }),
+      signedIn,
+      depotId,
+      readable,
+      async (c) => c.json(statementDetailJson(await context.depotReads.latest(c.req.valid('param').id)), 200),
+    );
 }
-
-function forDepot(handler: DepotHandler): (ctx: RouteContext) => Promise<Response> {
-  return async (ctx) => {
-    const depotId = await readableDepot(ctx);
-    return depotId === undefined ? failure('notFound') : handler(ctx, depotId);
-  };
-}
-
-const statements: DepotHandler = async ({ app, request }, depotId) => {
-  const limit = parseLimit(new URL(request.url).searchParams.get('limit'), statementLimit.fallback, statementLimit.max);
-  if (limit === 'invalidRequest') return failure('invalidRequest');
-  return jsonResponse({ statements: (await app.depotReads.statements(depotId, limit)).map(statementJson) });
-};
-
-const statement: DepotHandler = async ({ app, params }, depotId) => {
-  const statementId = parseStatementId(params.statementId);
-  const detail = statementId === undefined ? undefined : await app.depotReads.statement(depotId, statementId);
-  return detail === undefined ? failure('notFound') : jsonResponse(statementDetailJson(detail));
-};
-
-const latest: DepotHandler = async ({ app }, depotId) => jsonResponse(statementDetailJson(await app.depotReads.latest(depotId)));
-
-export const depotReadRoutes: readonly RouteSpec[] = [
-  { method: 'GET', path: '/api/depots/:id/statements', access: 'session', handler: forDepot(statements) },
-  { method: 'GET', path: '/api/depots/:id/statements/:statementId', access: 'session', handler: forDepot(statement) },
-  { method: 'GET', path: '/api/depots/:id/latest', access: 'session', handler: forDepot(latest) },
-];

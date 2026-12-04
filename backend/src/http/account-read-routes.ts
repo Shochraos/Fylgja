@@ -1,69 +1,94 @@
-import { canRead } from '../access/item-access';
-import { decodeBookingCursor, encodeBookingCursor } from '../read-api/booking-cursor';
+import { Hono } from 'hono';
+import { describeRoute } from 'hono-openapi';
+import { encodeBookingCursor } from '../read-api/booking-cursor';
 import { accountJson, balanceJson, bookingJson, depotJson, pendingJson, runJson } from '../read-api/read-json';
-import { isUuid } from '../storage/uuid-text';
-import { failure, jsonResponse } from './json-response';
-import { parseDateRange, parseLimit } from './read-query';
-import type { RouteContext, RouteSpec } from './route-spec';
+import type { ApiEnv } from './api-env';
+import type { AppContext } from './app-context';
+import { notFoundParam } from './item-param';
+import { describedJson, failureResponses } from './openapi-responses';
+import { balanceQuery, bookingQuery, itemIdParam, readQuery, runQuery } from './read-query';
+import { accountsResponse, balancesResponse, bookingPageResponse, pendingResponse, runsResponse } from './read-schemas';
+import { readableItem } from './readable-item';
+import { sessionGuard, signedInFailures } from './session-guard';
 
-type AccountHandler = (ctx: RouteContext, accountId: string, query: URLSearchParams) => Promise<Response>;
+const accountFailures = [...signedInFailures, 'notFound'] as const;
 
-const bookingLimit = { fallback: 100, max: 500 };
-const runLimit = { fallback: 20, max: 100 };
+const queryFailures = [...accountFailures, 'invalidRequest'] as const;
 
-async function readableAccount({ app, user, params }: RouteContext): Promise<string | undefined> {
-  const id = params.id;
-  if (user === undefined || id === undefined || !isUuid(id)) return undefined;
-  return canRead(await app.access.accountRole(user.id, id)) ? id : undefined;
+export function createAccountReadRoutes(context: AppContext) {
+  const signedIn = sessionGuard(context);
+  const accountId = notFoundParam(itemIdParam);
+  const readable = readableItem((userId, id) => context.access.accountRole(userId, id));
+  return new Hono<ApiEnv>()
+    .get(
+      '/',
+      describeRoute({
+        summary: 'List the accounts and depots the user can read',
+        responses: { 200: describedJson('Accounts and depots', accountsResponse), ...failureResponses(...signedInFailures) },
+      }),
+      signedIn,
+      async (c) => {
+        const accounts = await context.accountReads.list(c.var.user.id);
+        const depots = await context.depotReads.list(c.var.user.id);
+        return c.json({ items: [...accounts.map(accountJson), ...depots.map(depotJson)] }, 200);
+      },
+    )
+    .get(
+      '/:id/bookings',
+      describeRoute({
+        summary: 'Page through the booked bookings of an account, newest first',
+        responses: { 200: describedJson('One page of bookings', bookingPageResponse), ...failureResponses(...queryFailures) },
+      }),
+      signedIn,
+      accountId,
+      readable,
+      readQuery(bookingQuery),
+      async (c) => {
+        const { from, to, cursor, limit } = c.req.valid('query');
+        const page = await context.accountReads.bookings(c.req.valid('param').id, { from, to, after: cursor, limit });
+        return c.json(
+          { bookings: page.bookings.map(bookingJson), nextCursor: page.next === undefined ? null : encodeBookingCursor(page.next) },
+          200,
+        );
+      },
+    )
+    .get(
+      '/:id/pending',
+      describeRoute({
+        summary: 'List the current pending entries of an account',
+        responses: { 200: describedJson('Pending entries', pendingResponse), ...failureResponses(...accountFailures) },
+      }),
+      signedIn,
+      accountId,
+      readable,
+      async (c) => c.json({ pending: (await context.accountReads.pending(c.req.valid('param').id)).map(pendingJson) }, 200),
+    )
+    .get(
+      '/:id/balances',
+      describeRoute({
+        summary: 'List the booked balance snapshots of an account',
+        responses: { 200: describedJson('Balance snapshots', balancesResponse), ...failureResponses(...queryFailures) },
+      }),
+      signedIn,
+      accountId,
+      readable,
+      readQuery(balanceQuery),
+      async (c) => {
+        const { from, to } = c.req.valid('query');
+        return c.json({ balances: (await context.accountReads.balances(c.req.valid('param').id, { from, to })).map(balanceJson) }, 200);
+      },
+    )
+    .get(
+      '/:id/runs',
+      describeRoute({
+        summary: 'List the recent sync runs of an account',
+        responses: { 200: describedJson('Sync runs', runsResponse), ...failureResponses(...queryFailures) },
+      }),
+      signedIn,
+      accountId,
+      readable,
+      readQuery(runQuery),
+      async (c) =>
+        c.json({ runs: (await context.accountReads.runs(c.req.valid('param').id, c.req.valid('query').limit)).map(runJson) }, 200),
+    );
 }
-
-function forAccount(handler: AccountHandler): (ctx: RouteContext) => Promise<Response> {
-  return async (ctx) => {
-    const accountId = await readableAccount(ctx);
-    if (accountId === undefined) return failure('notFound');
-    return handler(ctx, accountId, new URL(ctx.request.url).searchParams);
-  };
-}
-
-async function list({ app, user }: RouteContext): Promise<Response> {
-  if (user === undefined) return failure('signInRequired');
-  const accounts = await app.accountReads.list(user.id);
-  const depots = await app.depotReads.list(user.id);
-  return jsonResponse({ items: [...accounts.map(accountJson), ...depots.map(depotJson)] });
-}
-
-const bookings: AccountHandler = async ({ app }, accountId, query) => {
-  const range = parseDateRange(query);
-  const limit = parseLimit(query.get('limit'), bookingLimit.fallback, bookingLimit.max);
-  const cursorText = query.get('cursor');
-  const after = cursorText === null ? undefined : decodeBookingCursor(cursorText);
-  if (range === 'invalidRequest' || limit === 'invalidRequest' || after === 'invalidRequest') return failure('invalidRequest');
-  const page = await app.accountReads.bookings(accountId, { ...range, after, limit });
-  return jsonResponse({
-    bookings: page.bookings.map(bookingJson),
-    nextCursor: page.next === undefined ? null : encodeBookingCursor(page.next),
-  });
-};
-
-const pending: AccountHandler = async ({ app }, accountId) =>
-  jsonResponse({ pending: (await app.accountReads.pending(accountId)).map(pendingJson) });
-
-const balances: AccountHandler = async ({ app }, accountId, query) => {
-  const range = parseDateRange(query);
-  if (range === 'invalidRequest') return failure('invalidRequest');
-  return jsonResponse({ balances: (await app.accountReads.balances(accountId, range)).map(balanceJson) });
-};
-
-const runs: AccountHandler = async ({ app }, accountId, query) => {
-  const limit = parseLimit(query.get('limit'), runLimit.fallback, runLimit.max);
-  if (limit === 'invalidRequest') return failure('invalidRequest');
-  return jsonResponse({ runs: (await app.accountReads.runs(accountId, limit)).map(runJson) });
-};
-
-export const accountReadRoutes: readonly RouteSpec[] = [
-  { method: 'GET', path: '/api/accounts', access: 'session', handler: list },
-  { method: 'GET', path: '/api/accounts/:id/bookings', access: 'session', handler: forAccount(bookings) },
-  { method: 'GET', path: '/api/accounts/:id/pending', access: 'session', handler: forAccount(pending) },
-  { method: 'GET', path: '/api/accounts/:id/balances', access: 'session', handler: forAccount(balances) },
-  { method: 'GET', path: '/api/accounts/:id/runs', access: 'session', handler: forAccount(runs) },
-];

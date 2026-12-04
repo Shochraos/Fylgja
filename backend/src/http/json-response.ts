@@ -1,22 +1,13 @@
-import { type ApiReason, apiReasonStatus } from './api-reasons';
+import { Hono } from 'hono';
+import { fail } from './api-failure';
+import type { ApiReason } from './api-reasons';
+import { cacheControl } from './response-headers';
+import { securityHeaders } from './security-headers';
 
-function encodeBigint(_key: string, value: unknown): unknown {
-  return typeof value === 'bigint' ? value.toString() : value;
-}
-
-export function jsonResponse(body: unknown, status = 200, headers?: HeadersInit): Response {
-  const merged = new Headers(headers);
-  merged.set('content-type', 'application/json; charset=utf-8');
-  merged.set('cache-control', 'no-store');
-  return new Response(JSON.stringify(body, encodeBigint), { status, headers: merged });
-}
-
-export function noContent(headers?: HeadersInit): Response {
-  const merged = new Headers(headers);
-  merged.set('cache-control', 'no-store');
-  return new Response(null, { status: 204, headers: merged });
-}
-
-export function failure(reason: ApiReason, headers?: HeadersInit): Response {
-  return jsonResponse({ error: reason }, apiReasonStatus[reason], headers);
+export async function failure(reason: ApiReason): Promise<Response> {
+  const answer = new Hono().use(securityHeaders).get('/', (c) => {
+    c.header('Cache-Control', cacheControl);
+    return fail(c, reason);
+  });
+  return answer.request('/');
 }

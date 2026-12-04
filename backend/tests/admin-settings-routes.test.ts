@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { OidcClient } from '../src/auth/oidc-client';
 import { hashPassword } from '../src/auth/password-hashing';
 import { sealText } from '../src/crypto/sealed-text';
-import { adminSettingsRoutes, parseSettingsUpdate } from '../src/http/admin-settings-routes';
+import { createAdminSettingsRoutes, parseSettingsUpdate } from '../src/http/admin-settings-routes';
+import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { type FakeOidcProvider, startFakeOidcProvider } from './fixtures/fake-oidc-provider';
 import { newKey } from './fixtures/postgres-store';
@@ -19,10 +20,11 @@ async function signedInAdmin(server: ApiServer): Promise<string> {
   return sessionCookieOf(await server.post('/api/auth/login', { username: 'root', password }));
 }
 
-test('declares the admin settings routes', () => {
-  expect(adminSettingsRoutes.map((spec) => `${spec.access} ${spec.method} ${spec.path}`)).toEqual([
-    'admin GET /api/admin/settings',
-    'admin PUT /api/admin/settings',
+test('serves the admin settings routes', async () => {
+  expect(await withOfflineContext((context) => routeKeys(createAdminSettingsRoutes(context)))).toEqual(['GET /', 'PUT /']);
+  expect((await servedRoutes()).filter((route) => route.includes(' /api/admin/settings'))).toEqual([
+    'GET /api/admin/settings',
+    'PUT /api/admin/settings',
   ]);
 });
 
@@ -83,7 +85,17 @@ describe.skipIf(!databaseAvailable)('admin settings routes', () => {
   test('refuses unknown keys and non-boolean values and changes nothing', async () => {
     await withServer(async (server) => {
       const cookie = await signedInAdmin(server);
-      for (const body of [{ registrationOpen: 'yes' }, { registrationOpen: true, extra: 1 }, { oidc: {} }, { oidc: [] }]) {
+      const bodies = [
+        { registrationOpen: 'yes' },
+        { registrationOpen: null },
+        { registrationOpen: true, extra: 1 },
+        { oidc: {} },
+        { oidc: [] },
+        { oidc: 'on' },
+        { registrationOpen: true, oidc: { issuer: 'https://id.example.test', clientId: 'a', label: 'L', extra: 1 } },
+        [],
+      ];
+      for (const body of bodies) {
         const response = await server.send('PUT', '/api/admin/settings', body, cookie);
         expect(response.status).toBe(400);
         expect(await response.json()).toEqual({ error: 'invalidRequest' });

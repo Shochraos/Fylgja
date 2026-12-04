@@ -1,0 +1,111 @@
+import { z } from 'zod';
+
+const amountMinor = z.string().regex(/^-?(0|[1-9][0-9]*)$/);
+
+const amount = z.object({ amountMinor, currency: z.string() });
+
+const calendarDate = z.iso.date();
+
+const timestamp = z.iso.datetime();
+
+const role = z.enum(['owner', 'viewer']);
+
+const balance = z.object({ amountMinor, currency: z.string(), observedAt: timestamp });
+
+const lastRun = z.object({
+  startedAt: timestamp,
+  finishedAt: timestamp.nullable(),
+  result: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+
+const account = z.object({
+  kind: z.literal('account'),
+  id: z.string(),
+  role,
+  bankCode: z.string(),
+  iban: z.string(),
+  currency: z.string(),
+  balance: balance.nullable(),
+  through: calendarDate.nullable(),
+  lastRun: lastRun.nullable(),
+});
+
+const depot = z.object({
+  kind: z.literal('depot'),
+  id: z.string(),
+  role,
+  bankCode: z.string(),
+  depotNumber: z.string(),
+  latest: z
+    .object({ statementDate: calendarDate, observedAt: timestamp, total: amount.nullable(), holdingCount: z.number().int() })
+    .nullable(),
+});
+
+const booking = z.object({
+  id: z.string(),
+  bookingDate: calendarDate,
+  valueDate: calendarDate,
+  amountMinor,
+  currency: z.string(),
+  description: z.string().nullable(),
+  bankReference: z.string().nullable(),
+});
+
+const pending = z.object({
+  position: z.number().int(),
+  bookingDate: calendarDate.nullable(),
+  valueDate: calendarDate.nullable(),
+  amountMinor,
+  currency: z.string(),
+  description: z.string().nullable(),
+  bankReference: z.string().nullable(),
+});
+
+const run = z.object({
+  startedAt: timestamp,
+  finishedAt: timestamp.nullable(),
+  windowFrom: calendarDate,
+  windowTo: calendarDate,
+  result: z.string().nullable(),
+  reason: z.string().nullable(),
+  added: z.number().int().nullable(),
+});
+
+const statement = z.object({
+  id: z.string(),
+  statementDate: calendarDate,
+  observedAt: timestamp,
+  total: amount.nullable(),
+  holdingCount: z.number().int(),
+});
+
+const holding = z.object({
+  position: z.number().int(),
+  isin: z.string().nullable(),
+  wkn: z.string().nullable(),
+  name: z.string().nullable(),
+  quantity: z.string(),
+  quantityKind: z.enum(['units', 'nominal']),
+  price: z.string().nullable(),
+  priceKind: z.enum(['amount', 'percent']).nullable(),
+  priceCurrency: z.string().nullable(),
+  priceDate: calendarDate.nullable(),
+  value: amount.nullable(),
+  acquisitionPrice: z.string().nullable(),
+  acquisitionCurrency: z.string().nullable(),
+});
+
+export const accountsResponse = z.object({ items: z.array(z.discriminatedUnion('kind', [account, depot])) });
+
+export const bookingPageResponse = z.object({ bookings: z.array(booking), nextCursor: z.string().nullable() });
+
+export const pendingResponse = z.object({ pending: z.array(pending) });
+
+export const balancesResponse = z.object({ balances: z.array(balance) });
+
+export const runsResponse = z.object({ runs: z.array(run) });
+
+export const statementsResponse = z.object({ statements: z.array(statement) });
+
+export const statementDetailResponse = z.object({ statement: statement.nullable(), holdings: z.array(holding) });
