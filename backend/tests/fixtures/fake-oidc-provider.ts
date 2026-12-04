@@ -5,6 +5,7 @@ export interface FakeOidcOptions {
   readonly audienceOverride?: string;
   readonly nonceOverride?: string;
   readonly expiresInSeconds?: number;
+  readonly hostname?: 'localhost' | '127.0.0.1';
 }
 
 export interface FakeOidcProvider {
@@ -91,7 +92,7 @@ export async function startFakeOidcProvider(options: FakeOidcOptions = {}): Prom
 
   const server = Bun.serve({
     port: 0,
-    hostname: '127.0.0.1',
+    hostname: options.hostname ?? '127.0.0.1',
     fetch: async (request) => {
       const url = new URL(request.url);
       if (url.pathname === '/.well-known/openid-configuration') {
@@ -113,7 +114,7 @@ export async function startFakeOidcProvider(options: FakeOidcOptions = {}): Prom
       return json({ error: 'not_found' }, 404);
     },
   });
-  issuerText = `http://127.0.0.1:${server.port}`;
+  issuerText = `http://${options.hostname ?? '127.0.0.1'}:${server.port}`;
 
   const approve = async (authorizationUrl: URL, subject: string, claims: Record<string, unknown> = {}): Promise<URL> => {
     const params = authorizationUrl.searchParams;

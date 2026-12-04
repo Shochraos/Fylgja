@@ -237,7 +237,7 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
     });
   });
 
-  test('a link flow without a user is refused', async () => {
+  test('the callback guard refuses a link flow without a user before any exchange', async () => {
     await withOidc(async (ctx) => {
       const { cookie } = await localUser(ctx.server, 'judy');
       const state = newSessionToken();

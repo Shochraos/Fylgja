@@ -143,6 +143,28 @@ describe.skipIf(!databaseAvailable)('admin OIDC settings', () => {
     });
   });
 
+  test('re-saving the same issuer spelled differently keeps the stored secret', async () => {
+    const provider = await startFakeOidcProvider({ hostname: 'localhost' });
+    try {
+      await withServer(
+        async (server) => {
+          const cookie = await signedInAdmin(server);
+          expect((await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie)).status).toBe(204);
+          const before = await server.app.appSettings.read();
+          const port = provider.issuer.port;
+          for (const issuer of [`http://LOCALHOST:${port}/`, `http://localhost:${port}`, `HTTP://LocalHost:${port}`]) {
+            const oidc = { issuer, clientId: provider.clientId, label: 'Company' };
+            expect((await server.send('PUT', '/api/admin/settings', { oidc }, cookie)).status).toBe(204);
+            expect(await server.app.appSettings.read()).toEqual(before);
+          }
+        },
+        { settings: { publicUrl }, oidcClient: new OidcClient({ allowInsecureRequests: true }) },
+      );
+    } finally {
+      provider.stop();
+    }
+  });
+
   test('changing the issuer or client ID without a new secret is refused and changes nothing', async () => {
     await withProvider(async (server, provider, cookie) => {
       expect((await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie)).status).toBe(204);

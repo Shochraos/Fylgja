@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
+import { TransactionRollbackError } from 'drizzle-orm';
 import type { UserRecord } from '../src/auth/auth-store';
 import { normalizeUsername } from '../src/auth/username-policy';
 import { closeDatabase, openDatabase } from '../src/storage/database';
@@ -123,12 +124,14 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
       const db = openDatabase(url);
       try {
         const input = { username: 'Frank', displayName: 'Frank', passwordHash: null, isAdmin: false };
+        const inside: unknown[] = [];
         const rolledBack = db.transaction(async (tx) => {
-          expect(await insertUser(tx, input, now)).toMatchObject({ username: 'frank' });
-          expect(await insertUser(tx, input, now)).toBe('usernameTaken');
+          inside.push(await insertUser(tx, input, now));
+          inside.push(await insertUser(tx, input, now));
           tx.rollback();
         });
-        await expect(rolledBack).rejects.toThrow();
+        await expect(rolledBack).rejects.toBeInstanceOf(TransactionRollbackError);
+        expect(inside).toEqual([expect.objectContaining({ username: 'frank' }), 'usernameTaken']);
         expect(await new PostgresUserStore(db).findByUsername('frank')).toBeUndefined();
         expect(await insertUser(db, input, now)).toMatchObject({ username: 'frank', passwordHash: null });
       } finally {
