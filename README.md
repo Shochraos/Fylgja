@@ -188,6 +188,8 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
 | Pending entries with an invalid date, amount, currency or reference, or a missing part | `pendingInvalid` |
 | Pending entries, incomplete (for example small amounts hidden) | `pendingIncomplete` |
+| Securities depot answer invalid (format, date, number or currency) | `depotInvalid` |
+| Securities depot answer incomplete (pages or total do not add up) | `depotIncomplete` |
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
 | Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
 | Import | `importInvalid`, `importConflict`, `importRejected` |
