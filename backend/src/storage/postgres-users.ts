@@ -2,8 +2,7 @@ import { and, count, eq, isNull } from 'drizzle-orm';
 import type { NewUser, UserRecord, UserStore } from '../auth/auth-store';
 import type { Database } from './database';
 import { users } from './schema';
-
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from './uuid-text';
 
 const userColumns = {
   id: users.id,
@@ -35,7 +34,7 @@ export class PostgresUserStore implements UserStore {
   }
 
   async findById(id: string): Promise<UserRecord | undefined> {
-    if (!uuidPattern.test(id)) return undefined;
+    if (!isUuid(id)) return undefined;
     const [row] = await this.#db.select(userColumns).from(users).where(eq(users.id, id));
     return row === undefined ? undefined : toRecord(row);
   }
@@ -50,6 +49,7 @@ export class PostgresUserStore implements UserStore {
   }
 
   async setPassword(id: string, hash: string, mustChange: boolean, now: Date): Promise<void> {
+    if (!isUuid(id)) return;
     await this.#db.update(users).set({ passwordHash: hash, mustChangePassword: mustChange, updatedAt: now }).where(eq(users.id, id));
   }
 

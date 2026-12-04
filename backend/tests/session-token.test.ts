@@ -20,7 +20,16 @@ describe('session tokens', () => {
     expect(newSessionToken().token).not.toBe(newSessionToken().token);
   });
 
-  test.each(['short', '', 'a'.repeat(42), 'a'.repeat(44), `${'a'.repeat(42)}=`, `${'a'.repeat(42)}+`])('rejects %p', (token) => {
+  test.each([
+    'short',
+    '',
+    'a'.repeat(42),
+    'a'.repeat(44),
+    `${'a'.repeat(42)}=`,
+    `${'a'.repeat(42)}+`,
+    `${'a'.repeat(43)}\n`,
+    `${'a'.repeat(42)}\u00e9`,
+  ])('rejects %p', (token) => {
     expect(hashSessionToken(token)).toBeUndefined();
   });
 });

@@ -4,6 +4,7 @@ import { sessionExpiry } from '../auth/session-lifetime';
 import { requireValid } from '../banking/fints/checks';
 import type { Database } from './database';
 import { sessions } from './schema';
+import { isUuid } from './uuid-text';
 
 const sessionColumns = {
   id: sessions.id,
@@ -35,6 +36,7 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   async touch(id: string, now: Date): Promise<void> {
+    if (!isUuid(id)) return;
     const [row] = await this.#db.select({ createdAt: sessions.createdAt }).from(sessions).where(eq(sessions.id, id));
     if (row === undefined) return;
     const expiresAt = sessionExpiry({ createdAt: row.createdAt, lastSeenAt: now });
@@ -42,10 +44,12 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   async remove(id: string): Promise<void> {
+    if (!isUuid(id)) return;
     await this.#db.delete(sessions).where(eq(sessions.id, id));
   }
 
   async removeAllForUser(userId: string, exceptSessionId?: string): Promise<void> {
+    if (!isUuid(userId) || (exceptSessionId !== undefined && !isUuid(exceptSessionId))) return;
     const kept = exceptSessionId === undefined ? undefined : ne(sessions.id, exceptSessionId);
     await this.#db.delete(sessions).where(and(eq(sessions.userId, userId), kept));
   }

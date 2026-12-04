@@ -95,6 +95,7 @@ describe('parseCommand', () => {
     expect(parse(['recover', '--owner=admin'])).toEqual({ kind: 'recover', owner: 'admin' });
     expect(parse(['accounts', '--owner=admin'])).toEqual({ kind: 'accounts', owner: 'admin' });
     expect(parse(['recover'])).not.toHaveProperty('owner');
+    expect(parse(['import', '--file=/f', '--owner= Admin '])).toEqual({ kind: 'import', file: '/f', owner: 'admin' });
   });
 
   test.each([

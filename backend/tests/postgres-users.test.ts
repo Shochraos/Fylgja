@@ -90,6 +90,14 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
     });
   });
 
+  test('setPassword is a no-op for a non-uuid id', async () => {
+    await withUsers(async (store) => {
+      const user = await created(store, 'erin');
+      await store.setPassword('not-a-uuid', '$argon2id$new', true, later);
+      expect(await store.findById(user.id)).toEqual(user);
+    });
+  });
+
   test('reports disabled users', async () => {
     await withUsers(async (store, sql) => {
       const user = await created(store, 'dave');

@@ -21,7 +21,15 @@ describe('password hashing', () => {
     expect(await verifyPassword('correct horse battery', null)).toBe(false);
   });
 
-  test('a malformed hash does not verify', async () => {
+  test('a malformed stored hash does not verify and returns quickly', async () => {
+    const started = performance.now();
     expect(await verifyPassword('correct horse battery', 'not-a-hash')).toBe(false);
+    expect(performance.now() - started).toBeLessThan(10);
+  });
+
+  test('a missing hash still runs a full argon2id verify against the dummy hash', async () => {
+    const started = performance.now();
+    expect(await verifyPassword('correct horse battery', null)).toBe(false);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(10);
   });
 });

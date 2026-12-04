@@ -92,6 +92,19 @@ describe.skipIf(!databaseAvailable)('PostgresSessionStore', () => {
     });
   });
 
+  test('touch, remove and removeAllForUser are no-ops for a non-uuid id', async () => {
+    await withSessions(async (store, sql) => {
+      const userId = await seedUser(sql, 'alice');
+      const session = await store.create(userId, newSessionToken().hash, start);
+      await store.touch('not-a-uuid', at(day));
+      await store.remove('not-a-uuid');
+      await store.removeAllForUser('not-a-uuid');
+      await store.removeAllForUser(userId, 'not-a-uuid');
+      expect(await sessionIds(sql)).toEqual([session.id]);
+      expect(await expiryOf(sql, session.id)).toEqual(at(7 * day));
+    });
+  });
+
   test('removes one session', async () => {
     await withSessions(async (store, sql) => {
       const userId = await seedUser(sql, 'alice');

@@ -16,7 +16,7 @@ async function verifiesAgainst(password: string, hash: string): Promise<boolean>
 
 export async function verifyPassword(password: string, hash: string | null): Promise<boolean> {
   if (hash === null) {
-    await verifiesAgainst(password, dummyHash);
+    await Bun.password.verify(normalizePassword(password), dummyHash);
     return false;
   }
   return verifiesAgainst(password, hash);
