@@ -41,6 +41,7 @@ const dateTimePattern = /^(\d{4})(\d{2})(\d{2})(?:[01]\d|2[0-3])[0-5]\d[0-5]\d$/
 const isinPattern = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 const wknPattern = /^[A-Z0-9]{6}$/;
 const otherIdentifier = /^\/[A-Z]{2}\//;
+const controlCharacter = /\p{Cc}/u;
 const quantityPattern = /^(UNIT|FAMT)\/(\d[\d,]*)$/;
 const percentPattern = /^PRCT\/(N?\d[\d,]*)$/;
 const pricePattern = /^(?:ACTU|DISC|PREM)\/([A-Z]{3})(N?\d[\d,]*)$/;
@@ -95,6 +96,7 @@ export function security(value: string): Security | undefined {
       if (wkn !== undefined || !wknPattern.test(code)) return undefined;
       wkn = code;
     } else if (!otherIdentifier.test(line) && line.trim() !== '') {
+      if (controlCharacter.test(line)) return undefined;
       names.push(line.trim());
     }
   }

@@ -51,6 +51,14 @@ test('reads the security identification', () => {
   expect(security('/DE/11025')).toBeUndefined();
 });
 
+test('refuses a security name with a control character', () => {
+  for (const name of ['BUND\tANL', 'BUND ANL\t', 'BUND\u007fANL', 'BUND\u0085ANL', 'BUND\u0000ANL', '\u009f']) {
+    expect(security(`ISIN DE0001102580\n/DE/110258\n${name}`)).toBeUndefined();
+    expect(security(`/DE/110258\nBUND\n${name}`)).toBeUndefined();
+  }
+  expect(security('/DE/110258\nBUND\u00a0ANL')).toEqual({ wkn: '110258', name: 'BUND\u00a0ANL' });
+});
+
 test('reads quantities, prices and amounts exactly', () => {
   expect(quantity('UNIT/15,5')).toEqual({ value: '15.5', kind: 'units' });
   expect(quantity('FAMT/10000,')).toEqual({ value: '10000', kind: 'nominal' });
