@@ -61,8 +61,9 @@ describe.skipIf(!databaseAvailable)('sync locks', () => {
 
   test('refuse a missing row', async () => {
     await withLocks(async (db) => {
-      await expect(db.transaction((tx) => tryAdvisoryXactLock(tx, loginLockQuery(missing)))).rejects.toThrow();
-      await expect(db.transaction((tx) => tryAdvisoryXactLock(tx, accountLockQuery(missing)))).rejects.toThrow();
+      const refused = { reason: 'stateUnreadable' };
+      await expect(db.transaction((tx) => tryAdvisoryXactLock(tx, loginLockQuery(missing)))).rejects.toMatchObject(refused);
+      await expect(db.transaction((tx) => tryAdvisoryXactLock(tx, accountLockQuery(missing)))).rejects.toMatchObject(refused);
     });
   });
 });
