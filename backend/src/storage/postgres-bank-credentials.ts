@@ -97,29 +97,29 @@ export class PostgresBankCredentials {
 
   async save(loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
     if (!isStoredLoginId(loginId)) return 'notFound';
-    return this.#db.transaction(
-      async (tx) => {
-        const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
-        if (present === undefined) return 'notFound';
-        if (!(await tryAdvisoryXactLock(tx, loginLockQuery(present.id)))) return 'syncRunning';
-        const login = await lockLoginRow(tx, present.id);
-        if (login === undefined) return 'notFound';
-        if (login.userId !== null) await tx.select({ id: users.id }).from(users).where(eq(users.id, login.userId)).for('no key update');
-        if (await this.#usernameTaken(tx, login, credentials.username)) return 'loginDuplicate';
-        const keepSession = await sealedHoldsUsername(this.#key, login.id, login.credentialsCiphertext, credentials.username);
-        const credentialsCiphertext = await sealText(
-          this.#key,
-          credentialsAssociatedData(login.id),
-          JSON.stringify([credentials.username, credentials.pin]),
-        );
-        await tx
-          .update(bankLogins)
-          .set({ credentialsCiphertext, authHalted: false, updatedAt: new Date(), ...(keepSession ? {} : { sessionCiphertext: null }) })
-          .where(eq(bankLogins.id, login.id));
-        return 'saved';
-      },
-      { isolationLevel: 'read committed' },
+    return this.#db.transaction((tx) => this.saveInTransaction(tx, loginId, credentials), { isolationLevel: 'read committed' });
+  }
+
+  async saveInTransaction(tx: Transaction, loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
+    if (!isStoredLoginId(loginId)) return 'notFound';
+    const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
+    if (present === undefined) return 'notFound';
+    if (!(await tryAdvisoryXactLock(tx, loginLockQuery(present.id)))) return 'syncRunning';
+    const login = await lockLoginRow(tx, present.id);
+    if (login === undefined) return 'notFound';
+    if (login.userId !== null) await tx.select({ id: users.id }).from(users).where(eq(users.id, login.userId)).for('no key update');
+    if (await this.#usernameTaken(tx, login, credentials.username)) return 'loginDuplicate';
+    const keepSession = await sealedHoldsUsername(this.#key, login.id, login.credentialsCiphertext, credentials.username);
+    const credentialsCiphertext = await sealText(
+      this.#key,
+      credentialsAssociatedData(login.id),
+      JSON.stringify([credentials.username, credentials.pin]),
     );
+    await tx
+      .update(bankLogins)
+      .set({ credentialsCiphertext, authHalted: false, updatedAt: new Date(), ...(keepSession ? {} : { sessionCiphertext: null }) })
+      .where(eq(bankLogins.id, login.id));
+    return 'saved';
   }
 
   async #usernameTaken(tx: Transaction, login: LockedLogin, username: string): Promise<boolean> {
