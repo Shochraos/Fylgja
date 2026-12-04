@@ -34,6 +34,7 @@ import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-s
 import { isAccountKey, isCurrency } from '../banking/state-values';
 import type { Database } from './database';
 import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy, type Transaction } from './postgres-login-rows';
+import { grantHolderOwnership } from './postgres-ownership-rows';
 import { replacePendingRows } from './postgres-pending-rows';
 import { accounts, balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from './schema';
 
@@ -138,6 +139,7 @@ export class PostgresAccountStore implements BankStore {
       row && row.bankCode === bankCode && row.iban === iban && row.currency === currency && row.loginId === loginId,
       'accountKeyMismatch',
     );
+    await grantHolderOwnership(this.#db, { kind: 'account', id: row.id }, loginId);
     return row.id;
   }
 

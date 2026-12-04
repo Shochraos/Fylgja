@@ -230,9 +230,10 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   if (needsTerminal(command) && !isInteractive(io)) return refuse(io, notInteractive(command.kind));
   const job = await prepareJob(io, command, config);
   if (typeof job === 'number') return job;
-  const code = await withBankStores(settings, config.accounts, config.depots, job, {
+  const scope = { accounts: config.accounts, depots: config.depots, owner: command.owner };
+  const code = await withBankStores(settings, scope, job, {
     clock: { now: () => io.clock().getTime(), sleep: io.sleep },
     onWaiting: () => io.err(`${waitingForDatabase}\n`),
   });
-  return code === 'databaseUnavailable' ? refuse(io, setupMessages.databaseUnavailable) : code;
+  return typeof code === 'string' ? refuse(io, setupMessages[code]) : code;
 }
