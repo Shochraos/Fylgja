@@ -1,19 +1,21 @@
+import { Hono } from 'hono';
+import { describeRoute } from 'hono-openapi';
 import type { OidcFlowPurpose, OidcFlowRecord, UserRecord } from '../auth/auth-store';
-import type { OidcClaims, OidcClientConfig, OidcProvider } from '../auth/oidc-client';
+import type { OidcClientConfig, OidcProvider } from '../auth/oidc-client';
 import { oidcRedirectUri, openClientSecret } from '../auth/oidc-settings';
 import { beginOidcFlow, linkMayProceed, signInWithOidc } from '../auth/oidc-sign-in';
 import { hashSessionToken } from '../auth/session-token';
+import type { ApiEnv } from './api-env';
+import { fail } from './api-failure';
 import type { ApiReason } from './api-reasons';
 import type { AppContext } from './app-context';
-import { readCookie } from './cookies';
-import { failure, jsonResponse, noContent } from './json-response';
+import { clearOidcCookie, readOidcCookie, setOidcCookie } from './cookies';
+import { callbackParameters, linkStartResponse, redirectResponses } from './oidc-schemas';
+import { describedJson, failureResponses } from './openapi-responses';
 import { resolveSession } from './request-auth';
-import type { RouteContext, RouteSpec } from './route-spec';
-import { issueSessionCookie } from './session-start';
-
-export const oidcCookieName = 'ft_oidc';
-const oidcCookieAttributes = 'Path=/api/auth/oidc; HttpOnly; Secure; SameSite=Lax';
-const oidcCookieMaxAgeSeconds = 600;
+import { sessionGuard } from './session-guard';
+import { startSession } from './session-start';
+import { writeGuards } from './write-guards';
 
 interface LoadedProvider {
   readonly provider: OidcProvider;
@@ -21,119 +23,157 @@ interface LoadedProvider {
   readonly redirectUri: string;
 }
 
-interface StartedRedirect {
+interface StartedFlow {
   readonly url: URL;
-  readonly cookie: string;
+  readonly binding: string;
 }
 
-function oidcCookie(binding: string): string {
-  return `${oidcCookieName}=${binding}; ${oidcCookieAttributes}; Max-Age=${oidcCookieMaxAgeSeconds}`;
+interface CallbackInput {
+  readonly request: Request;
+  readonly binding: string | undefined;
 }
 
-function clearedOidcCookie(): string {
-  return `${oidcCookieName}=; ${oidcCookieAttributes}; Max-Age=0`;
+interface ProviderCallback {
+  readonly url: URL;
+  readonly state: string;
 }
 
-function redirect(location: string, cookies: readonly string[]): Response {
-  const headers = new Headers({ location, 'cache-control': 'no-store' });
-  for (const cookie of cookies) headers.append('set-cookie', cookie);
-  return new Response(null, { status: 302, headers });
+type CallbackOutcome = ApiReason | UserRecord | 'linked';
+
+const sessionFailures = ['invalidRequest', 'signInRequired', 'passwordChangeRequired', 'originRejected'] as const;
+
+function failedLocation(reason: ApiReason): string {
+  return `/?error=${reason}`;
 }
 
-function failedNavigation(reason: ApiReason): Response {
-  return redirect(`/?error=${reason}`, [clearedOidcCookie()]);
-}
-
-async function loadProvider(app: AppContext): Promise<LoadedProvider | 'oidcNotConfigured' | 'oidcDiscoveryFailed'> {
-  const { oidc } = await app.appSettings.read();
-  const { publicUrl } = app.settings;
+async function loadProvider(context: AppContext): Promise<LoadedProvider | 'oidcNotConfigured' | 'oidcDiscoveryFailed'> {
+  const { oidc } = await context.appSettings.read();
+  const { publicUrl } = context.settings;
   if (oidc === null || publicUrl === undefined) return 'oidcNotConfigured';
-  const clientSecret = await openClientSecret(app.sessionKey, oidc);
+  const clientSecret = await openClientSecret(context.sessionKey, oidc);
   if (clientSecret === undefined) return 'oidcNotConfigured';
-  const provider = await app.oidc.discover(new URL(oidc.issuer));
+  const provider = await context.oidc.discover(new URL(oidc.issuer));
   if (provider === 'oidcDiscoveryFailed') return provider;
   return { provider, client: { clientId: oidc.clientId, clientSecret }, redirectUri: oidcRedirectUri(publicUrl) };
 }
 
 async function startFlow(
-  app: AppContext,
+  context: AppContext,
   loaded: LoadedProvider,
   purpose: OidcFlowPurpose,
   userId: string | null,
-): Promise<StartedRedirect> {
-  const flow = await beginOidcFlow(app.flows, purpose, userId, app.clock());
+): Promise<StartedFlow> {
+  const flow = await beginOidcFlow(context.flows, purpose, userId, context.clock());
   const params = { redirectUri: loaded.redirectUri, state: flow.state, nonce: flow.nonce, codeVerifier: flow.codeVerifier };
-  const url = await app.oidc.authorizationUrl(loaded.provider, loaded.client, params);
-  return { url, cookie: oidcCookie(flow.binding) };
+  const url = await context.oidc.authorizationUrl(loaded.provider, loaded.client, params);
+  return { url, binding: flow.binding };
 }
 
-async function start({ app }: RouteContext): Promise<Response> {
-  const loaded = await loadProvider(app);
-  if (typeof loaded === 'string') return failedNavigation(loaded);
-  const { url, cookie } = await startFlow(app, loaded, 'signIn', null);
-  return redirect(url.href, [cookie]);
+function callbackLocation(outcome: CallbackOutcome): string {
+  return typeof outcome === 'string' && outcome !== 'linked' ? failedLocation(outcome) : '/';
 }
 
-async function consumeFlow(app: AppContext, request: Request, state: string | null): Promise<OidcFlowRecord | undefined> {
-  const stateHash = state === null ? undefined : hashSessionToken(state);
-  const binding = readCookie(request, oidcCookieName);
-  const bindingHash = binding === undefined ? undefined : hashSessionToken(binding);
-  if (stateHash === undefined || bindingHash === undefined) return undefined;
-  return app.flows.consume(stateHash, bindingHash, app.clock());
-}
-
-async function signedInRedirect(app: AppContext, user: UserRecord): Promise<Response> {
-  return redirect('/', [await issueSessionCookie(app, user), clearedOidcCookie()]);
-}
-
-async function finishFlow(app: AppContext, flow: OidcFlowRecord, claims: OidcClaims): Promise<Response> {
-  const now = app.clock();
-  if (flow.purpose === 'link') {
-    if (flow.userId === null) return failedNavigation('oidcFlowInvalid');
-    const linked = await app.identities.link(flow.userId, claims.issuer, claims.subject, now);
-    return linked === 'linked' ? redirect('/', [clearedOidcCookie()]) : failedNavigation(linked);
-  }
-  const user = await signInWithOidc({ identities: app.identities, settings: app.appSettings, now }, claims);
-  return typeof user === 'string' ? failedNavigation(user) : signedInRedirect(app, user);
-}
-
-async function callback({ app, request }: RouteContext): Promise<Response> {
-  const callbackUrl = new URL(request.url);
-  const state = callbackUrl.searchParams.get('state');
-  const flow = await consumeFlow(app, request, state);
-  if (flow === undefined || state === null) return failedNavigation('oidcFlowInvalid');
-  if (flow.purpose === 'link' && !linkMayProceed(flow.userId, (await resolveSession(app, request))?.user.id)) {
-    return failedNavigation('oidcFlowInvalid');
-  }
-  const loaded = await loadProvider(app);
-  if (typeof loaded === 'string') return failedNavigation(loaded);
-  const claims = await app.oidc.completeCallback(loaded.provider, loaded.client, {
-    callbackUrl,
+async function finishFlow(
+  context: AppContext,
+  flow: OidcFlowRecord,
+  loaded: LoadedProvider,
+  callback: ProviderCallback,
+): Promise<CallbackOutcome> {
+  const claims = await context.oidc.completeCallback(loaded.provider, loaded.client, {
+    callbackUrl: callback.url,
     redirectUri: loaded.redirectUri,
-    expectedState: state,
+    expectedState: callback.state,
     expectedNonce: flow.nonce,
     codeVerifier: flow.codeVerifier,
   });
-  return claims === 'oidcRejected' ? failedNavigation(claims) : finishFlow(app, flow, claims);
+  if (claims === 'oidcRejected') return claims;
+  const now = context.clock();
+  if (flow.purpose === 'signIn') return signInWithOidc({ identities: context.identities, settings: context.appSettings, now }, claims);
+  if (flow.userId === null) return 'oidcFlowInvalid';
+  return context.identities.link(flow.userId, claims.issuer, claims.subject, now);
 }
 
-async function startLink({ app, user }: RouteContext): Promise<Response> {
-  if (user === undefined) return failure('signInRequired');
-  const loaded = await loadProvider(app);
-  if (typeof loaded === 'string') return failure(loaded);
-  const { url, cookie } = await startFlow(app, loaded, 'link', user.id);
-  return jsonResponse({ url: url.href }, 200, { 'set-cookie': cookie });
+async function completeCallback(context: AppContext, { request, binding }: CallbackInput): Promise<CallbackOutcome> {
+  const url = new URL(request.url);
+  const state = url.searchParams.get('state');
+  const stateHash = state === null ? undefined : hashSessionToken(state);
+  const bindingHash = binding === undefined ? undefined : hashSessionToken(binding);
+  if (state === null || stateHash === undefined || bindingHash === undefined) return 'oidcFlowInvalid';
+  const flow = await context.flows.consume(stateHash, bindingHash, context.clock());
+  if (flow === undefined) return 'oidcFlowInvalid';
+  if (flow.purpose === 'link' && !linkMayProceed(flow.userId, (await resolveSession(context, request))?.user.id)) {
+    return 'oidcFlowInvalid';
+  }
+  const loaded = await loadProvider(context);
+  if (typeof loaded === 'string') return loaded;
+  return finishFlow(context, flow, loaded, { url, state });
 }
 
-async function unlink({ app, user }: RouteContext): Promise<Response> {
-  if (user === undefined) return failure('signInRequired');
-  const result = await app.identities.unlink(user.id);
-  return result === 'unlinked' ? noContent() : failure(result);
+export function createOidcRoutes(context: AppContext) {
+  const writes = writeGuards(context.settings.publicUrl);
+  const signedIn = sessionGuard(context);
+  return new Hono<ApiEnv>()
+    .get(
+      '/start',
+      describeRoute({
+        summary: 'Start an OIDC sign-in in the browser',
+        responses: redirectResponses('Redirect to the provider, or to /?error=<reason>'),
+      }),
+      async (c) => {
+        const loaded = await loadProvider(context);
+        if (typeof loaded === 'string') {
+          clearOidcCookie(c);
+          return c.redirect(failedLocation(loaded), 302);
+        }
+        const { url, binding } = await startFlow(context, loaded, 'signIn', null);
+        setOidcCookie(c, binding);
+        return c.redirect(url.href, 302);
+      },
+    )
+    .get(
+      '/callback',
+      describeRoute({
+        summary: 'Finish an OIDC sign-in or link at the provider redirect',
+        parameters: callbackParameters,
+        responses: redirectResponses('Redirect to / when signed in or linked, or to /?error=<reason>'),
+      }),
+      async (c) => {
+        const outcome = await completeCallback(context, { request: c.req.raw, binding: readOidcCookie(c) });
+        if (typeof outcome === 'object') await startSession(c, context, outcome);
+        clearOidcCookie(c);
+        return c.redirect(callbackLocation(outcome), 302);
+      },
+    )
+    .post(
+      '/link',
+      describeRoute({
+        summary: 'Start linking an OIDC identity to the signed-in user',
+        responses: {
+          200: describedJson('Authorization URL to open in the browser', linkStartResponse),
+          ...failureResponses(...sessionFailures, 'oidcNotConfigured', 'oidcDiscoveryFailed'),
+        },
+      }),
+      writes,
+      signedIn,
+      async (c) => {
+        const loaded = await loadProvider(context);
+        if (typeof loaded === 'string') return fail(c, loaded);
+        const { url, binding } = await startFlow(context, loaded, 'link', c.var.user.id);
+        setOidcCookie(c, binding);
+        return c.json({ url: url.href }, 200);
+      },
+    )
+    .delete(
+      '/link',
+      describeRoute({
+        summary: 'Unlink the OIDC identity of the signed-in user',
+        responses: { 204: { description: 'Identity unlinked' }, ...failureResponses(...sessionFailures, 'lastSignInMethod') },
+      }),
+      writes,
+      signedIn,
+      async (c) => {
+        const result = await context.identities.unlink(c.var.user.id);
+        return result === 'unlinked' ? c.body(null, 204) : fail(c, result);
+      },
+    );
 }
-
-export const oidcRoutes: readonly RouteSpec[] = [
-  { method: 'GET', path: '/api/auth/oidc/start', access: 'public', handler: start },
-  { method: 'GET', path: '/api/auth/oidc/callback', access: 'public', handler: callback },
-  { method: 'POST', path: '/api/auth/oidc/link', access: 'session', handler: startLink },
-  { method: 'DELETE', path: '/api/auth/oidc/link', access: 'session', handler: unlink },
-];

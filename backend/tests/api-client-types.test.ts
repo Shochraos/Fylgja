@@ -17,6 +17,19 @@ export async function loginFailure(client: ApiClient): Promise<string | undefine
   return undefined;
 }
 
+export async function oidcLinkUrl(client: ApiClient): Promise<string | undefined> {
+  const response = await client.api.auth.oidc.link.$post();
+  if (response.status === 200) return (await response.json()).url;
+  if (response.status === 400 || response.status === 502) return (await response.json()).error;
+  return undefined;
+}
+
+export async function oidcUnlinkFailure(client: ApiClient): Promise<'lastSignInMethod' | undefined> {
+  const response = await client.api.auth.oidc.link.$delete();
+  if (response.status === 409) return (await response.json()).error;
+  return undefined;
+}
+
 test('the typed client narrows the health body by status', async () => {
   await withOfflineContext(async (context) => {
     const api = createApi(context);
