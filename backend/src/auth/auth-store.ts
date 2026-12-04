@@ -24,6 +24,45 @@ export interface UserStore {
   countActiveAdmins(): Promise<number>;
 }
 
+export type AuthFailure =
+  | 'usernameInvalid'
+  | 'passwordInvalid'
+  | 'displayNameInvalid'
+  | 'usernameTaken'
+  | 'setupClosed'
+  | 'registrationClosed'
+  | 'credentialsRejected'
+  | 'accountDisabled'
+  | 'tooManyAttempts'
+  | 'currentPasswordRejected';
+
+export interface FirstAdmin {
+  readonly username: string;
+  readonly displayName: string;
+  readonly passwordHash: string;
+}
+
+export interface SetupStore {
+  createFirstAdmin(input: FirstAdmin, now: Date): Promise<UserRecord | 'setupClosed'>;
+}
+
+export interface OidcSettings {
+  readonly issuer: string;
+  readonly clientId: string;
+  readonly clientSecretCiphertext: Uint8Array;
+  readonly label: string;
+}
+
+export interface AppSettings {
+  readonly registrationOpen: boolean;
+  readonly oidc: OidcSettings | null;
+}
+
+export interface SettingsStore {
+  read(): Promise<AppSettings>;
+  setRegistrationOpen(open: boolean, now: Date): Promise<void>;
+}
+
 export interface SessionRecord {
   readonly id: string;
   readonly userId: string;
