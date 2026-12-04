@@ -1,4 +1,6 @@
-export type FailurePhase = 'synchronization' | 'discovery' | 'statement' | 'balance';
+import type { Mt535Rule } from './mt535-statement';
+
+export type FailurePhase = 'synchronization' | 'discovery' | 'statement' | 'balance' | 'depot';
 export type StageSource =
   | 'mt940Frame'
   | 'mt940Entry'
@@ -26,6 +28,16 @@ export interface FrameSummary {
   readonly line: number | Unknown;
   readonly lines: number | Unknown;
   readonly expected: FrameRule | Unknown;
+  readonly found: FrameLine | Unknown;
+  readonly previous: FrameLine | Unknown;
+  readonly endings: FrameEndings | Unknown;
+}
+
+export interface Mt535FrameSummary {
+  readonly kind: 'mt535Frame';
+  readonly line: number | Unknown;
+  readonly lines: number | Unknown;
+  readonly expected: Mt535Rule | Unknown;
   readonly found: FrameLine | Unknown;
   readonly previous: FrameLine | Unknown;
   readonly endings: FrameEndings | Unknown;
@@ -76,6 +88,20 @@ const frameRules: Readonly<Record<FrameKind, ReadonlySet<string>>> = {
   mt940Frame: new Set<FrameRule>(['reference', 'account', 'sequence', 'opening', 'closing', 'terminator', 'end']),
   mt942Frame: new Set<FrameRule>(['reference', 'account', 'sequence', 'floor', 'terminator', 'end']),
 };
+const mt535Rules: ReadonlySet<string> = new Set<Mt535Rule>([
+  'genl',
+  'sequence',
+  'page',
+  'safekeeping',
+  'date',
+  'holding',
+  'quantity',
+  'price',
+  'value',
+  'total',
+  'text',
+  'end',
+]);
 const frameLines: ReadonlySet<string> = new Set(['blank', 'dash', 'dashText', 'colonText', 'text', 'none']);
 const frameEndings: ReadonlySet<string> = new Set<FrameEndings>(['crlf', 'lf', 'cr', 'mixed', 'none']);
 const frameTag = /^:\d\d[A-Z]?:$/;
@@ -110,6 +136,18 @@ export function frameSummary(error: unknown, kind: FrameKind = 'mt940Frame'): Fr
     lines: position(property(frame, 'lines'), 0),
     expected: label<FrameRule>(property(frame, 'expected'), (text) => rules.has(text)),
     found: lineLabel(property(frame, 'kind')),
+    previous: lineLabel(property(frame, 'previous')),
+    endings: label<FrameEndings>(property(frame, 'endings'), (text) => frameEndings.has(text)),
+  });
+}
+
+export function mt535FrameSummary(frame: unknown): Mt535FrameSummary {
+  return Object.freeze({
+    kind: 'mt535Frame',
+    line: position(property(frame, 'line'), 0),
+    lines: position(property(frame, 'lines'), 0),
+    expected: label<Mt535Rule>(property(frame, 'expected'), (text) => mt535Rules.has(text)),
+    found: lineLabel(property(frame, 'found')),
     previous: lineLabel(property(frame, 'previous')),
     endings: label<FrameEndings>(property(frame, 'endings'), (text) => frameEndings.has(text)),
   });

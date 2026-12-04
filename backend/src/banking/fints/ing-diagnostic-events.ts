@@ -1,7 +1,7 @@
 import type { Segment } from 'lib-fints';
 import { Message } from 'lib-fints';
 import { isRecord, isUnknownArray, type MismatchDetail } from './checks';
-import type { FailurePhase, FrameSummary, StageSource } from './failure-stage';
+import type { FailurePhase, FrameSummary, Mt535FrameSummary, StageSource } from './failure-stage';
 import type { AccountSummary } from './ing-account-match';
 import type { FailureReason } from './types';
 
@@ -35,7 +35,8 @@ export type DiagnosticEvent =
   | AccountSummary
   | { readonly kind: 'failure'; readonly reason: FailureReason; readonly detail: MismatchDetail }
   | { readonly kind: 'stage'; readonly phase: FailurePhase; readonly source: StageSource }
-  | FrameSummary;
+  | FrameSummary
+  | Mt535FrameSummary;
 
 export type Diagnostics = (event: DiagnosticEvent) => void;
 

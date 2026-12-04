@@ -1,6 +1,6 @@
 import type { FinTSTransport } from 'lib-fints';
 import type { MismatchDetail } from './checks';
-import type { FailurePhase, FrameSummary, StageSource } from './failure-stage';
+import type { FailurePhase, FrameSummary, Mt535FrameSummary, StageSource } from './failure-stage';
 import { createIngConnection } from './ing-connection';
 import type { Diagnostics } from './ing-diagnostic-events';
 import type { ReadAccount } from './types';
@@ -10,7 +10,7 @@ export { ingBankCode, ingCurrency, matchesSupportedAccount, summarizeAccount } f
 export type { DiagnosticEvent, Diagnostics, HeaderSummary, ReferenceSummary, SegmentSummary } from './ing-diagnostic-events';
 export { summarizeMessage } from './ing-diagnostic-events';
 export { isValidIngSettings } from './ing-profile';
-export type { FailurePhase, FrameSummary, MismatchDetail, StageSource };
+export type { FailurePhase, FrameSummary, MismatchDetail, Mt535FrameSummary, StageSource };
 
 export interface IngProfile {
   readonly accountKey: string;

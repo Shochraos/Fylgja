@@ -11,7 +11,13 @@ const maxPages = 16;
 
 export type ReadPhase = 'setup' | 'statement' | 'balance';
 
-export interface AccountRead {
+export interface PageProgress {
+  continuationMark: string | undefined;
+  statementFinished: boolean;
+  readonly seenMarks: Set<string>;
+}
+
+export interface AccountRead extends PageProgress {
   readonly account: SelectedAccount;
   readonly from: string;
   readonly to: string;
@@ -20,9 +26,6 @@ export interface AccountRead {
   balance: BookedBalance | undefined;
   statementParts: number;
   notedParts: number;
-  continuationMark: string | undefined;
-  statementFinished: boolean;
-  readonly seenMarks: Set<string>;
 }
 
 export function startAccountRead(account: SelectedAccount, from: string, to: string): AccountRead {
@@ -75,7 +78,7 @@ export function readStatementPortions(response: Message, order: Segment, read: A
   }
 }
 
-export function followContinuation(read: AccountRead, marks: readonly { params?: unknown }[]) {
+export function followContinuation(read: PageProgress, marks: readonly { params?: unknown }[]) {
   if (marks.length !== 1) {
     read.continuationMark = undefined;
     read.statementFinished = true;

@@ -2,7 +2,14 @@ import { resolve } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
 import type { AccountStore, BankStore } from '../banking/account-store';
 import { createIngConnection, type IngConnection } from '../banking/fints/ing-connection';
-import { type DiagnosticEvent, type FrameSummary, type HeaderSummary, ingBankCode, type SegmentSummary } from '../banking/fints/ing-reader';
+import {
+  type DiagnosticEvent,
+  type FrameSummary,
+  type HeaderSummary,
+  ingBankCode,
+  type Mt535FrameSummary,
+  type SegmentSummary,
+} from '../banking/fints/ing-reader';
 import { listLogin } from '../banking/login-listing';
 import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../banking/login-sync';
 import { withAccountStore } from './account-database';
@@ -225,13 +232,15 @@ function referenceFlag(reference: HeaderSummary['reference']): string {
   return failed.length === 0 ? 'ok' : `mismatch(${failed.join(',')})`;
 }
 
-function isFrameEvent(event: DiagnosticEvent): event is FrameSummary {
-  return event.kind === 'mt940Frame' || event.kind === 'mt942Frame';
+function isFrameEvent(event: DiagnosticEvent): event is FrameSummary | Mt535FrameSummary {
+  return event.kind === 'mt940Frame' || event.kind === 'mt942Frame' || event.kind === 'mt535Frame';
 }
 
 export function describeDiagnostic(event: DiagnosticEvent): string {
   if (event.kind === 'failure') return `failed check: ${event.detail}`;
   if (event.kind === 'stage') return `failed stage: ${event.phase} ${event.source}`;
+  if (event.kind === 'mt535Frame')
+    return `mt535 line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
   if (isFrameEvent(event))
     return `${frameLabels[event.kind]} statement=${event.statement} line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
   if (event.kind === 'account')

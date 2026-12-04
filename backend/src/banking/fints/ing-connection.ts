@@ -6,15 +6,16 @@ import { ingBankCode } from './ing-account-match';
 import { checkSdkSuccess, type LoggedInBank, readAccountOver } from './ing-account-read';
 import { awaitsSepaDiscovery, bankPermission, checkedBankParameters, listingAwaitsSepaDiscovery } from './ing-bank-parameters';
 import { createCheckedTransport, type ExchangeContext } from './ing-checked-exchange';
+import { readDepotOver } from './ing-depot-read';
 import type { Diagnostics } from './ing-diagnostic-events';
 import { type IngLoginProfile, validateLoginProfile } from './ing-profile';
 import { haltsConnection, type LoginFailure, loginScopedResult, readResult, reportFailure, type SetupPhase } from './ing-read-result';
 import { isValidSystemId, restoredSystemId, type SessionOwner, sessionToken } from './ing-session-token';
 import { ingFinTsUrl } from './ing-transport';
 import { trackLibraryCalls } from './library-calls';
-import type { ReadResult, ReadWindow } from './types';
+import type { DepotReadResult, ReadResult, ReadWindow } from './types';
 
-export type { IngAccount, IngLoginProfile } from './ing-profile';
+export type { IngAccount, IngDepot, IngLoginProfile } from './ing-profile';
 
 export type AccountListResult =
   | { readonly kind: 'listed'; readonly session: string; readonly accounts: readonly AccountLabels[] }
@@ -22,6 +23,7 @@ export type AccountListResult =
 
 export interface IngConnection {
   readAccount(accountKey: string, window: ReadWindow, previousSession?: string): Promise<ReadResult>;
+  readDepot(depotKey: string, previousSession?: string): Promise<DepotReadResult>;
   listAccounts(previousSession?: string): Promise<AccountListResult>;
   session(): string | undefined;
 }
@@ -36,13 +38,15 @@ interface CallProgress {
   inLogin: boolean;
 }
 
-type DiscoveryRule = 'read' | 'list';
+type DiscoveryRule = 'read' | 'list' | 'depot';
 
 function copiedProfile(input: IngLoginProfile): IngLoginProfile | undefined {
   try {
-    const { productId, userId, pin, accounts } = input;
+    const { productId, userId, pin, accounts, depots } = input;
     const copied = isUnknownArray(accounts) ? accounts.map(({ accountKey, iban }) => ({ accountKey, iban })) : accounts;
-    return { productId, userId, pin, accounts: copied };
+    if (depots === undefined) return { productId, userId, pin, accounts: copied };
+    const copiedDepots = isUnknownArray(depots) ? depots.map(({ depotKey, depotNumber }) => ({ depotKey, depotNumber })) : depots;
+    return { productId, userId, pin, accounts: copied, depots: copiedDepots };
   } catch {
     return undefined;
   }
@@ -76,6 +80,7 @@ export function createIngConnection(
   const context: ExchangeContext = {
     config: undefined,
     read: undefined,
+    depot: undefined,
     calls: trackLibraryCalls(),
     budget: 0,
     index: 0,
@@ -128,7 +133,7 @@ export function createIngConnection(
 
   const needsDiscovery = (current: Login, rule: DiscoveryRule): boolean => {
     const { sdk } = context.calls;
-    if (current.discovered) return false;
+    if (current.discovered || rule === 'depot') return false;
     if (rule === 'list') return listingAwaitsSepaDiscovery(current.config, sdk);
     const ibans = checkedProfile().accounts.map((account) => account.iban);
     if (!awaitsSepaDiscovery(current.config, ibans, sdk)) return false;
@@ -160,7 +165,7 @@ export function createIngConnection(
   };
 
   const failedCall = (error: unknown, progress: CallProgress): ReadResult => {
-    const phase = context.read?.phase ?? 'setup';
+    const phase = context.depot?.phase ?? context.read?.phase ?? 'setup';
     const reason = context.failure?.reason ?? failureReason(error);
     const { thrownByLibrary } = context.calls;
     reportFailure(diagnostics, { error, reason, phase, setupPhase, exchangeFailure: context.failure, thrownByLibrary });
@@ -187,6 +192,7 @@ export function createIngConnection(
       context.budget = 0;
       context.failure = undefined;
       context.read = undefined;
+      context.depot = undefined;
       const progress: CallProgress = { inLogin: false };
       try {
         checkedProfile();
@@ -196,6 +202,7 @@ export function createIngConnection(
         return readFailure(failedCall(error, progress));
       } finally {
         context.read = undefined;
+        context.depot = undefined;
       }
     });
 
@@ -214,6 +221,21 @@ export function createIngConnection(
       },
       (result) => result,
       (result) => result,
+    );
+
+  const readDepot = (depotKey: string, previousSession?: string): Promise<DepotReadResult> =>
+    guarded<DepotReadResult>(
+      async (progress) => {
+        const configured = checkedProfile().depots?.find((depot) => depot.depotKey === depotKey);
+        requireValid(configured, 'invalidWindow');
+        const today = accountDay(clock());
+        checkSession(previousSession);
+        const current = await loggedIn(previousSession, 'depot', progress);
+        const session = sessionToken(owner(), current.systemId);
+        return readDepotOver(current, context, { depotNumber: configured.depotNumber, today, session }, diagnostics);
+      },
+      (result) => result,
+      (result) => (result.kind === 'complete' ? loginScopedResult('unexpectedError') : result),
     );
 
   const listAccounts = (previousSession?: string): Promise<AccountListResult> =>
@@ -238,5 +260,5 @@ export function createIngConnection(
     }
   };
 
-  return { readAccount, listAccounts, session };
+  return { readAccount, readDepot, listAccounts, session };
 }
