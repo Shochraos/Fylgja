@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { serverMessages } from '../src/http/server-messages';
+import { waitingForDatabase } from '../src/live-check/database-wait';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const script = fileURLToPath(new URL('../scripts/serve.ts', import.meta.url));
@@ -60,6 +61,23 @@ test('refuses a missing database URL with the live check text', async () => {
     child.kill('SIGKILL');
   }
 });
+
+test('stops promptly with exit 0 when signalled during the database wait', async () => {
+  const port = freePort();
+  const child = spawnServe({ DATABASE_URL: `postgres://postgres@127.0.0.1:${port}/unreachable`, FINANCE_TRACKER_SESSION_KEY: sessionKey });
+  try {
+    await Bun.sleep(1_000);
+    const signalledAt = Date.now();
+    child.kill('SIGTERM');
+    const code = await Promise.race([child.exited, Bun.sleep(5_000).then(() => 'timeout' as const)]);
+    expect(code).toBe(0);
+    expect(Date.now() - signalledAt).toBeLessThan(5_000);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await new Response(child.stderr).text()).toBe(`${waitingForDatabase}\n`);
+  } finally {
+    child.kill('SIGKILL');
+  }
+}, 15_000);
 
 describe.skipIf(!databaseAvailable)('serve', () => {
   test('starts, answers /api/health and stops on SIGTERM with exit 0', async () => {

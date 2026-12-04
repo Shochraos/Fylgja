@@ -55,13 +55,15 @@ async function main(): Promise<number> {
     return 2;
   }
   const signal = listenForStop();
-  const clock = { now: () => Date.now(), sleep: (ms: number) => Bun.sleep(ms) };
+  const clock = { now: () => Date.now(), sleep: (ms: number) => Promise.race([Bun.sleep(ms), signal.stopped]) };
   const db = await retryUntilReady(
     () => openMigratedDatabase(settings.databaseUrl),
     clock,
     () => process.stderr.write(`${waitingForDatabase}\n`),
+    signal.requested,
   );
   if (db === undefined) {
+    if (signal.requested()) return 0;
     report('databaseUnavailable');
     return 1;
   }

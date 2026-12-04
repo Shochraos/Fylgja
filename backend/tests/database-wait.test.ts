@@ -80,4 +80,36 @@ describe('retryUntilReady', () => {
     expect(state.now).toBe(30_700);
     expect(failures).toBe(1);
   });
+
+  test('stops before the next attempt once a stop is requested', async () => {
+    const { state, clock } = fakeClock();
+    const { calls, attempt } = attempts(undefined);
+    let failures = 0;
+    const value = await retryUntilReady(
+      attempt,
+      clock,
+      () => {
+        failures += 1;
+      },
+      () => calls.count >= 3,
+    );
+    expect(value).toBeUndefined();
+    expect(calls.count).toBe(3);
+    expect(state.sleeps).toEqual([1000, 1000]);
+    expect(failures).toBe(1);
+  });
+
+  test('makes no attempt when a stop is already requested', async () => {
+    const { state, clock } = fakeClock();
+    const { calls, attempt } = attempts(1);
+    const value = await retryUntilReady(
+      attempt,
+      clock,
+      () => {},
+      () => true,
+    );
+    expect(value).toBeUndefined();
+    expect(calls.count).toBe(0);
+    expect(state.sleeps).toEqual([]);
+  });
 });
