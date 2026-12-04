@@ -1,5 +1,6 @@
 import type { AccountState, AccountStore, BookingEvidence, BookingOccurrence, Delivery, StoredBooking } from './account-store';
 import { bookingEvidence, bookingId, bookingMatchKey } from './booking-identity';
+import { haltsAuthentication } from './fints/auth-halt-reasons';
 import { isRecord, isUnknownArray } from './fints/checks';
 import type { BookedBalance, Booking, FailureReason, PendingEntry, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 import { isFailureReason } from './fints/types';
@@ -210,7 +211,7 @@ function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResu
         const { authRejected, reason } = result;
         if (typeof authRejected !== 'boolean' || !isFailureReason(reason)) return invalidRead;
         if (authRejected) {
-          if (reason !== 'loginRejected' && reason !== 'initializationRefused' && reason !== 'loginReplyUnreadable') return invalidRead;
+          if (!haltsAuthentication(reason)) return invalidRead;
           return { kind: 'authHalted', reason };
         }
         return { kind: 'failed', reason };

@@ -1,17 +1,20 @@
+import { haltsAuthentication } from './auth-halt-reasons';
 import { failureDetail } from './checks';
 import { failureSource, frameSummary, type StageSource } from './failure-stage';
 import type { ExchangeFailure } from './ing-checked-exchange';
+import type { DepotPhase } from './ing-depot-pages';
 import { type Diagnostics, report } from './ing-diagnostic-events';
 import type { ReadPhase } from './ing-statement-pages';
 import type { FailureReason, ReadResult } from './types';
 
 export type LoginFailure = Exclude<ReadResult, { kind: 'complete' } | { kind: 'incomplete' }>;
 export type SetupPhase = 'synchronization' | 'discovery';
+export type CallPhase = ReadPhase | DepotPhase;
 
 export interface FailureTrace {
   readonly error: unknown;
   readonly reason: FailureReason;
-  readonly phase: ReadPhase;
+  readonly phase: CallPhase;
   readonly setupPhase: SetupPhase;
   readonly exchangeFailure: ExchangeFailure | undefined;
   readonly thrownByLibrary: (error: unknown) => boolean;
@@ -19,15 +22,14 @@ export interface FailureTrace {
 
 export function loginScopedResult(reason: FailureReason): LoginFailure {
   if (reason === 'approvalRequired') return Object.freeze({ kind: 'actionRequired', reason });
-  if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
-    return Object.freeze({ kind: 'failed', authRejected: true, reason });
-  }
+  if (haltsAuthentication(reason)) return Object.freeze({ kind: 'failed', authRejected: true, reason });
   return Object.freeze({ kind: 'failed', authRejected: false, reason });
 }
 
-export function readResult(reason: FailureReason, phase: ReadPhase): ReadResult {
+export function readResult(reason: FailureReason, phase: CallPhase): ReadResult {
   const result = loginScopedResult(reason);
-  if (phase === 'statement' && result.kind === 'failed' && !result.authRejected) return Object.freeze({ kind: 'incomplete', reason });
+  const ordered = phase === 'statement' || phase === 'depot';
+  if (ordered && result.kind === 'failed' && !result.authRejected) return Object.freeze({ kind: 'incomplete', reason });
   return result;
 }
 

@@ -27,6 +27,8 @@ export const failureReasons = Object.freeze([
   'balanceBeforeWindowEnd',
   'pendingInvalid',
   'pendingIncomplete',
+  'depotInvalid',
+  'depotIncomplete',
   'readResultInvalid',
   'readerThrew',
   'deliveryFailed',
@@ -89,5 +91,36 @@ export type ReadResult =
   | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
   | { readonly kind: 'incomplete'; readonly reason: FailureReason }
   | { readonly kind: 'failed'; readonly authRejected: boolean; readonly reason: FailureReason };
+
+export interface DecimalValue {
+  readonly value: string;
+  readonly currency: string;
+}
+
+export type DepotPrice =
+  | { readonly kind: 'amount'; readonly value: string; readonly currency: string }
+  | { readonly kind: 'percent'; readonly value: string };
+
+export interface DepotHolding {
+  readonly isin?: string;
+  readonly wkn?: string;
+  readonly name?: string;
+  readonly quantity: string;
+  readonly quantityKind: 'units' | 'nominal';
+  readonly price?: DepotPrice;
+  readonly priceDate?: string;
+  readonly value?: Money;
+  readonly acquisitionPrice?: DecimalValue;
+}
+
+export interface DepotStatement {
+  readonly statementDate: string;
+  readonly holdings: readonly DepotHolding[];
+  readonly total?: Money;
+}
+
+export type DepotReadResult =
+  | { readonly kind: 'complete'; readonly statement: DepotStatement; readonly session: string }
+  | Exclude<ReadResult, { kind: 'complete' }>;
 
 export type ReadAccount = (window: ReadWindow, previousSession?: string) => Promise<ReadResult>;

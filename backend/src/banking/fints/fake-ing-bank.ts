@@ -1,8 +1,20 @@
 import type { FinTSTransport, Segment } from 'lib-fints';
 import { Message } from 'lib-fints';
 import { daysBefore } from './checks';
+import {
+  type DepotOrder,
+  type DepotScenario,
+  depotBankParameters,
+  depotOrders,
+  depotPinTanOrder,
+  depotUserParameter,
+  fakeDepotAnswer,
+  isDepotScenario,
+} from './fake-ing-depot';
 import { ingCamtFormat } from './ing-statements';
 import type { ReadWindow } from './types';
+
+export { fakeDepot, fakeDepotStatement } from './fake-ing-depot';
 
 export const fakeIng = {
   accountKey: 'ing-giro-fixture',
@@ -34,7 +46,7 @@ const bankId = '50010517';
 const national = `0000000042::280:${bankId}`;
 const systemId = 'FAKE-ING-SYSTEM';
 const escapeField = (text: string) => text.replace(/[?:+@']/g, '?$&');
-const businessOrders = ['HKSPA', 'HKKAZ', 'HKCAZ', 'HKSAL', 'HKTAB'];
+const businessOrders = ['HKSPA', 'HKKAZ', 'HKCAZ', 'HKSAL', 'HKTAB', 'HKWPD'];
 const binary = (value: string) => `@${value.length}@${value}`;
 
 export type IngScenario =
@@ -93,6 +105,8 @@ export type IngScenario =
   | 'pending-frame'
   | 'pending-bad-date';
 
+type FakeScenario = IngScenario | DepotScenario;
+
 type RequestHeader = Segment & { dialogId: string; msgNr: number };
 type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
 type MtBalance = readonly [amount: string, date: string];
@@ -135,7 +149,7 @@ function nextSegmentNumber(segments: readonly string[]): number {
 }
 
 export function fakeIngBank(
-  scenario: IngScenario,
+  scenario: FakeScenario,
   format: 'mt940' | 'camt' = 'mt940',
   expectedWindow: ReadWindow = scenario === 'duplicate-report' ? lastDayWindow : fakeWindow,
 ) {
@@ -145,6 +159,8 @@ export function fakeIngBank(
   const statementId = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
   const ibanOnlyInDiscovery = scenario === 'sepa-iban-only' || scenario === 'sepa-iban-absent';
   const several = scenario === 'several-accounts';
+  const depot = isDepotScenario(scenario) ? scenario : undefined;
+  const depotSepa = depot === 'depot-sepa';
   const sepaRefresh = scenario === 'sepa-refresh' || scenario === 'sepa-conflict' || ibanOnlyInDiscovery || several;
   const fixtureAccount = (order: AccountOrder) => {
     if (!several) return { number: '0000000042', ...giroFixture };
@@ -156,7 +172,7 @@ export function fakeIngBank(
   const statement = format === 'mt940' ? 'HIKAZS:7:6+1+1+0+90:N:N' : `HICAZS:7:1+1+1+0+90:N:N:${escapeField(ingCamtFormat)}`;
   const sepaParameters = (nr: number) => `HISPAS:${nr}:3+1+1+0+J:N:N:N:0`;
   const typeAbsent = scenario.startsWith('type-absent');
-  const accountTypes: Partial<Record<IngScenario, string>> = {
+  const accountTypes: Partial<Record<FakeScenario, string>> = {
     savings: '10',
     'savings-without-orders': '10',
     'fixed-deposit': '20',
@@ -164,7 +180,7 @@ export function fakeIngBank(
   };
   const accountType = accountTypes[scenario] ?? (typeAbsent ? '' : '1');
   const permissions = (orders: readonly string[]) => orders.map((order) => `${order}:1`).join('+');
-  const withoutStatements: readonly IngScenario[] = [
+  const withoutStatements: readonly FakeScenario[] = [
     'type-absent-without-statements',
     'checking-without-statements',
     'savings-without-orders',
@@ -183,13 +199,14 @@ export function fakeIngBank(
       ? [
           `HIUPD:${first + 3}:6+0000000043::280:${bankId}+${fakeExtraAccounts.listed.iban}+${fakeIng.userId}+10+EUR+${privateCanary}++++${permissions(['HKKAZ', 'HKCAZ', 'HKSAL'])}`,
           `HIUPD:${first + 4}:6+0000000044::280:${bankId}++${fakeIng.userId}+10+EUR+${privateCanary}++++${permissions([statementId, 'HKSAL'])}`,
-          `HIUPD:${first + 5}:6+0000000045::280:${bankId}++${fakeIng.userId}+30+EUR+${privateCanary}++++${permissions(['HKWPD'])}`,
+          depotUserParameter(first + 5, fakeIng.userId, privateCanary, ['HKWPD']),
         ]
       : []),
+    ...(depot ? [depotUserParameter(first + 3, fakeIng.userId, privateCanary, depotOrders(depot))] : []),
   ];
   const parameters = (version: number, sepa: boolean) => [
     `HIBPA:4:3+${version}+280:${bankId}+Fixture ING+1+1+300`,
-    `HIPINS:5:1+1+1+0+4:30:8:::${statementId}:N:HKSAL:N${sepa ? ':HKSPA:N' : ''}`,
+    `HIPINS:5:1+1+1+0+4:30:8:::${statementId}:N:HKSAL:N${sepa ? ':HKSPA:N' : ''}${depot ? depotPinTanOrder(depot) : ''}`,
     'HISALS:6:6+1+1+0',
     statement,
   ];
@@ -260,10 +277,11 @@ export function fakeIngBank(
         [
           'HIRMG:2:2+0020::Accepted+3920::One step:999',
           ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
-          ...parameters(7, sepaRefresh),
+          ...parameters(7, sepaRefresh || depotSepa),
           ...synchronizedUser,
           `HIKIM:${afterUser}:2+Private+${privateCanary}`,
-          ...(sepaRefresh ? [sepaParameters(afterUser + 1)] : []),
+          ...(sepaRefresh || depotSepa ? [sepaParameters(afterUser + 1)] : []),
+          ...(depot ? depotBankParameters(depot, afterUser + (depotSepa ? 2 : 1)) : []),
           ...(scenario === 'redirect-bpd' ? [`HIKOM:${afterUser + 1}:4+280:50010517+1+3:https?:?/?/synthetic.invalid`] : []),
         ],
         undefined,
@@ -274,7 +292,7 @@ export function fakeIngBank(
     const sepa = request.findSegment('HKSPA');
     if (sepa) {
       seen.push('HKSPA');
-      fixtureAssert(sepaRefresh && (!several || seen.filter((request) => request === 'HKSPA').length === 1));
+      fixtureAssert((sepaRefresh || depotSepa) && (!several || seen.filter((request) => request === 'HKSPA').length === 1));
       const account = scenario === 'sepa-conflict' ? 'DE84500105170000000041' : fakeIng.iban;
       const otherRow = `J:DE43500105170000000041:INGDDEFFXXX:0000000041::280:${bankId}`;
       const severalRows = [
@@ -289,6 +307,13 @@ export function fakeIngBank(
     if (request.findSegment('HKEND')) {
       seen.push('HKEND');
       return reply(header, [scenario === 'unclosed' ? 'HIRMG:2:2+0010::Received' : 'HIRMG:2:2+0100::Ended']);
+    }
+    const depotOrder = request.findSegment<DepotOrder>('HKWPD');
+    if (depotOrder) {
+      fixtureAssert(depot);
+      const answer = fakeDepotAnswer(depot, depotOrder, privateCanary);
+      seen.push(answer.request);
+      return reply(header, answer.segments);
     }
     const balance = request.findSegment<AccountOrder>('HKSAL');
     if (balance) {

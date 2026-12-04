@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { type CheckSlot, checkOrder, reportLines } from '../scripts/verify-fints';
-import { fakeExtraAccounts, fakeIng, fakePending, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeDepot, fakeExtraAccounts, fakeIng, fakePending, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { databaseAvailable, testDatabaseServerUrl, withTestDatabase } from './fixtures/test-database';
 
 const command = fileURLToPath(new URL('../scripts/verify-fints.ts', import.meta.url));
@@ -37,6 +37,17 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       fakePending.description,
       String(fakePending.amountMinor),
       '5,00',
+      fakeDepot.depotNumber,
+      'DE0005190003',
+      'DE0001102580',
+      '519000',
+      'BAYERISCHE',
+      'BUNDESREP',
+      '447500',
+      '1432500',
+      '89.5',
+      '98.5',
+      '81.25',
     ];
     for (const sensitive of sensitives) expect(output.includes(sensitive)).toBe(false);
     expect(output.trimEnd().split('\n')).toEqual([
@@ -58,6 +69,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
       'PASS  Several accounts read with one login',
       'PASS  Pending entries stored and replaced: 1 stored; pending-floor: incomplete (pendingIncomplete), bookings, checkpoint and pending entries unchanged; no-pending: 0 stored',
+      'PASS  Depot holdings stored: 1 snapshot with 2 holdings; depot-total: incomplete (depotIncomplete), no snapshot added',
     ]);
   });
 
@@ -158,6 +170,7 @@ describe('report', () => {
       'FAIL  rejected login: not run',
       'FAIL  Several accounts read with one login: not run',
       'FAIL  Pending entries stored and replaced: not run',
+      'FAIL  Depot holdings stored: not run',
     ]);
   });
 });

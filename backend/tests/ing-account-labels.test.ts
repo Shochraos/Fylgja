@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { FinTSTransport } from 'lib-fints';
-import { fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { AccountLabels } from '../src/banking/fints/ing-account-labels';
 import { createIngConnection, type IngLoginProfile } from '../src/banking/fints/ing-connection';
 import { dialogsOf } from './fixtures/sync-dialog';
@@ -65,6 +65,37 @@ test.each(['mt940', 'camt'] as const)('%s: lists every UPD entry in order with l
   ]);
   const text = JSON.stringify(result.accounts);
   for (const value of privateValues) expect(text).not.toContain(value);
+});
+
+test.each([
+  ['the saved form', fakeDepot.depotNumber],
+  ['without leading zeros', '45'],
+])('marks a configured depot by its number in %s', async (_form, depotNumber) => {
+  const bank = fakeIngBank('several-accounts');
+  const profile = { ...login, accounts: [giro], depots: [{ depotKey: fakeDepot.depotKey, depotNumber }] };
+  const result = await createIngConnection(profile, bank.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts[4]).toEqual(entry(5, { ...expectedLabels(() => undefined)[4], configured: fakeDepot.depotKey }));
+  expect(result.accounts.filter((labels) => labels.configured === fakeDepot.depotKey)).toHaveLength(1);
+});
+
+test('an account configured by IBAN keeps its name when a depot is configured with its number', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const profile = { ...login, accounts: [giro], depots: [{ depotKey: fakeDepot.depotKey, depotNumber: '42' }] };
+  const result = await createIngConnection(profile, bank.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts.map((labels) => labels.configured)).toEqual([undefined, giro.accountKey, undefined, undefined, undefined]);
+});
+
+test('does not mark a depot whose number differs from the configured one', async () => {
+  const bank = fakeIngBank('several-accounts');
+  const profile = { ...login, accounts: [giro], depots: [{ depotKey: fakeDepot.depotKey, depotNumber: '0000000046' }] };
+  const result = await createIngConnection(profile, bank.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts.map((labels) => labels.configured)).toEqual([undefined, giro.accountKey, undefined, undefined, undefined]);
 });
 
 test('lists without configured accounts and marks none as configured', async () => {

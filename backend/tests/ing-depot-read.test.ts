@@ -1,0 +1,326 @@
+import { afterEach, beforeEach, expect, type Mock, spyOn, test } from 'bun:test';
+import type { FinTSTransport, Segment } from 'lib-fints';
+import { CustomerMessage, Message } from 'lib-fints';
+import { mt535FrameSummary } from '../src/banking/fints/failure-stage';
+import {
+  fakeDepot,
+  fakeDepotStatement,
+  fakeIng,
+  fakeIngBank,
+  fakeNow,
+  fakeWindow,
+  privateCanary,
+} from '../src/banking/fints/fake-ing-bank';
+import { type DepotScenario, depotScenarios } from '../src/banking/fints/fake-ing-depot';
+import { createIngConnection, type IngLoginProfile } from '../src/banking/fints/ing-connection';
+import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
+import { parseMt535 } from '../src/banking/fints/mt535-statement';
+import { describeDiagnostic } from '../src/live-check/diagnostic-trace';
+import { expectSafeDiagnostic } from './fixtures/reason-privacy';
+import { dialogsOf } from './fixtures/sync-dialog';
+
+const profile: IngLoginProfile = {
+  productId: fakeIng.productId,
+  userId: fakeIng.userId,
+  pin: fakeIng.pin,
+  accounts: [{ accountKey: fakeIng.accountKey, iban: fakeIng.iban }],
+  depots: [fakeDepot],
+};
+const depotSecrets = [
+  privateCanary,
+  fakeIng.pin,
+  fakeIng.userId,
+  fakeDepot.depotNumber,
+  'DE0005190003',
+  'DE0001102580',
+  '519000',
+  'BAYERISCHE',
+  'BUNDESREP',
+];
+const json = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item));
+const consoleNames = ['log', 'info', 'warn', 'error', 'debug'] as const;
+let consoleSpies: Mock<(...args: unknown[]) => void>[] = [];
+
+beforeEach(() => {
+  consoleSpies = consoleNames.map((name) => spyOn(console, name).mockImplementation(() => undefined));
+});
+
+afterEach(() => {
+  for (const spy of consoleSpies) {
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  }
+});
+
+function expectNoDepotSecrets(value: unknown) {
+  const text = json(value);
+  for (const secret of depotSecrets) expect(text).not.toContain(secret);
+}
+
+async function readDepot(scenario: DepotScenario, wrap?: (exchange: FinTSTransport) => FinTSTransport) {
+  const bank = fakeIngBank(scenario);
+  const events: DiagnosticEvent[] = [];
+  const exchange = wrap ? wrap(bank.exchange) : bank.exchange;
+  const connection = createIngConnection(profile, exchange, fakeNow, (event) => {
+    events.push(event);
+  });
+  const result = await connection.readDepot(fakeDepot.depotKey);
+  expectNoDepotSecrets(events);
+  expect(json(result)).not.toContain(privateCanary);
+  return { result, events, seen: bank.seen, connection };
+}
+
+const frameEvents = (events: readonly DiagnosticEvent[]) => events.filter((event) => event.kind === 'mt535Frame');
+
+test('reads the depot digit for digit over one login', async () => {
+  const { result, seen, connection } = await readDepot('depot');
+  expect(result).toEqual({ kind: 'complete', statement: fakeDepotStatement, session: connection.session() ?? '' });
+  expect(dialogsOf(seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKWPD', 'HKEND'],
+  ]);
+});
+
+test('reads a depot answer paged over two HKWPD exchanges', async () => {
+  const marks: (string | undefined)[] = [];
+  const recordMarks =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      const order = Message.decode(wire).findSegment<Segment & { continuationMark?: string }>('HKWPD');
+      if (order) marks.push(order.continuationMark);
+      return exchange(url, wire);
+    };
+  const { result, seen, events, connection } = await readDepot('depot-pages', recordMarks);
+  expect(result).toEqual({ kind: 'complete', statement: fakeDepotStatement, session: connection.session() ?? '' });
+  expect(dialogsOf(seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKWPD', 'HKWPD:next', 'HKEND'],
+  ]);
+  expect(marks).toEqual([undefined, 'PAGE+2']);
+  expect(frameEvents(events)).toEqual([]);
+});
+
+test('a repeated mark on the last depot page ends incomplete like statements', async () => {
+  const { result, seen } = await readDepot('depot-repeated-mark');
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'statementSequenceBroken' });
+  expect(seen.filter((request) => request.startsWith('HKWPD'))).toEqual(['HKWPD', 'HKWPD:next']);
+});
+
+test('a fresh mark on the last depot page is caught by the MT535 page order', async () => {
+  const freshMark =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      if (wire.includes('PAGE?+3')) return exchange(url, wire.replace('PAGE?+3', 'PAGE?+2'));
+      const reply = await exchange(url, wire);
+      if (!wire.includes("'HKWPD:") || !wire.includes('PAGE?+2')) return reply;
+      const marked = reply.replace('0020::Executed', '3040::More:PAGE?+3');
+      return marked.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(marked.length).padStart(12, '0')}`);
+    };
+  const { result, seen, events } = await readDepot('depot-pages', freshMark);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'depotIncomplete' });
+  expect(seen.filter((request) => request.startsWith('HKWPD'))).toEqual(['HKWPD', 'HKWPD:next', 'HKWPD:next']);
+  expect(frameEvents(events)).toMatchObject([{ kind: 'mt535Frame', expected: 'page' }]);
+});
+
+test('reads an inactive depot as zero holdings without a total', async () => {
+  const { result } = await readDepot('depot-empty');
+  expect(result).toMatchObject({ kind: 'complete', statement: { statementDate: '2026-01-31', holdings: [] } });
+  expect(result.kind === 'complete' && 'total' in result.statement).toBe(false);
+});
+
+test.each([
+  ['depot-wrong-account', { kind: 'incomplete', reason: 'statementAccountMismatch' }],
+  ['depot-total', { kind: 'incomplete', reason: 'depotIncomplete' }],
+  ['depot-frame', { kind: 'incomplete', reason: 'depotInvalid' }],
+] as const)('%s ends incomplete after HKWPD was sent', async (scenario, expected) => {
+  const { result, seen, events } = await readDepot(scenario);
+  expectSafeDiagnostic(result).toEqual(expected);
+  expect(seen).toContain('HKWPD');
+  expect(frameEvents(events)).toHaveLength(scenario === 'depot-frame' ? 1 : 0);
+});
+
+test('locates a broken depot frame with labels and line numbers only', async () => {
+  const { events } = await readDepot('depot-frame');
+  const [frame] = frameEvents(events);
+  expect(frame).toEqual({ kind: 'mt535Frame', line: 39, lines: 38, expected: 'end', found: 'none', previous: ':16S:', endings: 'crlf' });
+  expect(Object.isFrozen(frame)).toBe(true);
+  if (!frame) return;
+  expect(describeDiagnostic(frame)).toBe('mt535 line=39 of=38 expected=end kind=none previous=:16S: endings=crlf');
+});
+
+test.each([
+  ['depot-tan', { kind: 'actionRequired', reason: 'approvalRequired' }],
+  ['depot-no-order', { kind: 'failed', authRejected: false, reason: 'ordersUnavailable' }],
+  ['depot-unsupported', { kind: 'failed', authRejected: false, reason: 'accountNotSupported' }],
+] as const)('%s is refused before HKWPD is sent', async (scenario, expected) => {
+  const { result, seen } = await readDepot(scenario);
+  expectSafeDiagnostic(result).toEqual(expected);
+  expect(seen.some((request) => request.startsWith('HKWPD'))).toBe(false);
+  expect(seen).toContain('HKSYN');
+});
+
+test('refuses an unknown depot key without a request', async () => {
+  const bank = fakeIngBank('depot');
+  const connection = createIngConnection(profile, bank.exchange, fakeNow);
+  expectSafeDiagnostic(await connection.readDepot(fakeIng.accountKey)).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason: 'invalidWindow',
+  });
+  expectSafeDiagnostic(await connection.readDepot('unconfigured-fixture')).toEqual({
+    kind: 'failed',
+    authRejected: false,
+    reason: 'invalidWindow',
+  });
+  expect(bank.seen).toEqual([]);
+});
+
+test('a depot read and an account read share one login', async () => {
+  const bank = fakeIngBank('depot');
+  const connection = createIngConnection(profile, bank.exchange, fakeNow);
+  const depot = await connection.readDepot(fakeDepot.depotKey);
+  const session = connection.session();
+  const account = await connection.readAccount(fakeIng.accountKey, fakeWindow, session);
+  expect(depot).toMatchObject({ kind: 'complete', session });
+  expect(account).toMatchObject({ kind: 'complete', session });
+  expect(bank.seen.filter((request) => request === 'HKSYN')).toEqual(['HKSYN']);
+  expect(await connection.readDepot(fakeDepot.depotKey, session)).toEqual(depot);
+});
+
+test('a login rejection during a depot read halts later reads without a request', async () => {
+  const rejectDepot =
+    (exchange: FinTSTransport): FinTSTransport =>
+    async (url, wire) => {
+      const reply = await exchange(url, wire);
+      return wire.includes("'HKWPD:") ? reply.replace(/(HIRMS:3:2:\d+\+)0020::Executed/, '$19942::Rejected') : reply;
+    };
+  const { result, seen, connection } = await readDepot('depot', rejectDepot);
+  const refused = { kind: 'failed', authRejected: true, reason: 'loginRejected' } as const;
+  expectSafeDiagnostic(result).toEqual(refused);
+  const requests = seen.length;
+  expect(await connection.readDepot(fakeDepot.depotKey)).toEqual(refused);
+  expect(await connection.readAccount(fakeIng.accountKey, fakeWindow)).toEqual(refused);
+  expect(seen.length).toBe(requests);
+});
+
+test('refuses an invalid depot profile without a request', async () => {
+  const bank = fakeIngBank('depot');
+  for (const depots of [
+    [fakeDepot, fakeDepot],
+    [fakeDepot, { depotKey: 'other-depot', depotNumber: '45' }],
+    [{ depotKey: fakeIng.accountKey, depotNumber: '46' }],
+    [{ depotKey: ' ', depotNumber: '46' }],
+    [{ depotKey: 'other-depot', depotNumber: '12345678901' }],
+    [{ depotKey: 'other-depot', depotNumber: '4a' }],
+    Array.from({ length: 11 }, (_, index) => ({ depotKey: `depot-${index}`, depotNumber: String(index + 1) })),
+  ]) {
+    const connection = createIngConnection({ ...profile, depots }, bank.exchange, fakeNow);
+    expectSafeDiagnostic(await connection.readDepot(fakeDepot.depotKey)).toEqual({
+      kind: 'failed',
+      authRejected: false,
+      reason: 'invalidProfile',
+    });
+  }
+  expect(bank.seen).toEqual([]);
+});
+
+test('keeps every depot scenario out of failure details and events', async () => {
+  for (const scenario of depotScenarios) {
+    const { result, events } = await readDepot(scenario);
+    if (result.kind !== 'complete') expectSafeDiagnostic(result);
+    for (const event of events) expectNoDepotSecrets(describeDiagnostic(event));
+  }
+});
+
+test('prints an empty MT535 payload as line zero of zero', () => {
+  const parsed = parseMt535('');
+  if (parsed.kind !== 'rejected') throw new Error('empty payload parsed');
+  expect(describeDiagnostic(mt535FrameSummary(parsed.position))).toBe(
+    'mt535 line=0 of=0 expected=end kind=none previous=none endings=none',
+  );
+});
+
+test('prints every MT535 position field it cannot re-validate as unknown', () => {
+  const forged = {
+    line: -1,
+    lines: 100001,
+    expected: privateCanary,
+    found: `:${privateCanary}:`,
+    previous: 7,
+    get endings(): string {
+      throw new Error(privateCanary);
+    },
+  };
+  const line = describeDiagnostic(mt535FrameSummary(forged));
+  expect(line).toBe('mt535 line=unknown of=unknown expected=unknown kind=unknown previous=unknown endings=unknown');
+  expect(describeDiagnostic(mt535FrameSummary(undefined))).toBe(line);
+  expect(
+    describeDiagnostic(mt535FrameSummary({ line: 1.5, lines: '3', expected: 'frame', found: 'line', previous: ':1:', endings: 'CRLF' })),
+  ).toBe(line);
+});
+
+type WireEdit = (order: string) => string;
+const lengthFixed = (wire: string) => wire.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(wire.length).padStart(12, '0')}`);
+const firstPage =
+  (edit: WireEdit): WireEdit =>
+  (order) =>
+    order.includes('PAGE') ? order : edit(order);
+
+async function readWithSentOrder(scenario: DepotScenario, edit: WireEdit) {
+  const encode = CustomerMessage.prototype.encode;
+  const spy = spyOn(CustomerMessage.prototype, 'encode').mockImplementation(function (this: CustomerMessage) {
+    const wire = encode.call(this);
+    const edited = wire.replace(/'HKWPD:\d+:6\+[^']*'/, (order) => edit(order));
+    return edited === wire ? wire : lengthFixed(edited);
+  });
+  try {
+    return await readDepot(scenario);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+const orderEdits: readonly (readonly [string, DepotScenario, WireEdit, readonly string[]])[] = [
+  ['a wrong depot number', 'depot', firstPage((order) => order.replace('0000000045', '0000000046')), []],
+  ['a sub-account', 'depot', firstPage((order) => order.replace('0000000045::', '0000000045:1:')), []],
+  ['a currency', 'depot', firstPage((order) => order.replace(/'$/, "+EUR'")), []],
+  ['a price quality', 'depot', firstPage((order) => order.replace(/'$/, "++1'")), []],
+  ['a maximum number of entries', 'depot', firstPage((order) => order.replace(/'$/, "+++5'")), []],
+  ['a wrong continuation mark on page 2', 'depot-pages', (order) => order.replace('PAGE?+2', 'PAGE?+9'), ['HKWPD']],
+];
+
+test.each(orderEdits)('an HKWPD with %s is stopped before it is sent', async (_name, scenario, edit, sent) => {
+  let edited = 0;
+  const { result, seen } = await readWithSentOrder(scenario, (order) => {
+    const changed = edit(order);
+    if (changed !== order) edited++;
+    return changed;
+  });
+  expect(edited).toBe(1);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(seen.filter((request) => request.startsWith('HKWPD'))).toEqual([...sent]);
+  expect(seen.at(-1)).toBe(sent.length === 0 ? 'HKIDN' : 'HKWPD');
+});
+
+test('reads the depot when lib-fints queues HKSPA inside the depot dialog', async () => {
+  const { result, seen, connection } = await readDepot('depot-sepa');
+  expect(result).toEqual({ kind: 'complete', statement: fakeDepotStatement, session: connection.session() ?? '' });
+  expect(dialogsOf(seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKSPA', 'HKWPD', 'HKEND'],
+  ]);
+});
+
+test('a failed depot read leaves no state for the next account read', async () => {
+  const bank = fakeIngBank('depot-frame');
+  const connection = createIngConnection(profile, bank.exchange, fakeNow);
+  expectSafeDiagnostic(await connection.readDepot(fakeDepot.depotKey)).toEqual({ kind: 'incomplete', reason: 'depotInvalid' });
+  const session = connection.session();
+  expect(await connection.readAccount(fakeIng.accountKey, fakeWindow, session)).toMatchObject({ kind: 'complete', session });
+  expect(dialogsOf(bank.seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKWPD', 'HKEND'],
+    ['HKIDN', 'HKKAZ', 'HKKAZ:next', 'HKEND'],
+    ['HKIDN', 'HKSAL', 'HKEND'],
+  ]);
+});

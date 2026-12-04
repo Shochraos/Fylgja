@@ -1,9 +1,18 @@
 import type { FinTSConfig, FinTSTransport, Message, Segment } from 'lib-fints';
 import { failureDetail, failureReason, isAuthCode, isChallengeCode, type MismatchDetail, requireValid, ValidationError } from './checks';
 import type { FailureOrigin } from './failure-stage';
-import { matchesIdentity, matchesNational, matchesSupportedAccount, summarizeAccount, verifySepaRows } from './ing-account-match';
+import {
+  matchesBank,
+  matchesIdentity,
+  matchesNational,
+  matchesSupportedAccount,
+  sameAccountNumber,
+  summarizeAccount,
+  verifySepaRows,
+} from './ing-account-match';
 import { bankPermission } from './ing-bank-parameters';
 import { bookedBalance, dateDay } from './ing-booked-balance';
+import { type DepotRead, readDepotPortions } from './ing-depot-pages';
 import { type Diagnostics, exchangeEvent, feedbackAnswers, referencesDialog, report } from './ing-diagnostic-events';
 import { checkedEnvelope, checkedMessage, checkOrderReply, decodedMessage, segmentFields } from './ing-message-envelope';
 import { isValidSystemId } from './ing-session-token';
@@ -13,7 +22,7 @@ import type { LibraryCalls, SdkCall } from './library-calls';
 import type { FailureReason } from './types';
 
 const maxExchanges = 32;
-const readOrderIds = ['HKKAZ', 'HKCAZ', 'HKSAL', 'HKSPA'];
+const readOrderIds = ['HKKAZ', 'HKCAZ', 'HKSAL', 'HKSPA', 'HKWPD'];
 const allowedSegments = new Set(['HNHBK', 'HNHBS', 'HNSHK', 'HNSHA', 'HKIDN', 'HKVVB', 'HKSYN', 'HKEND', ...readOrderIds]);
 const infoCodes = new Set([10, 20, 100, 3050, 3060, 3920]);
 
@@ -26,6 +35,7 @@ export interface ExchangeFailure {
 export interface ExchangeContext {
   config: FinTSConfig | undefined;
   read: AccountRead | undefined;
+  depot: DepotRead | undefined;
   calls: LibraryCalls;
   budget: number;
   index: number;
@@ -64,6 +74,17 @@ function checkAccountOrder(order: Segment, orderId: string, context: ExchangeCon
   requireValid(dateDay(fields.from) === read.from && dateDay(fields.to) === read.to, 'unexpectedError');
 }
 
+function checkDepotOrder(order: Segment, context: ExchangeContext) {
+  const { depot: read } = context;
+  requireValid(read && read.phase === 'depot' && !read.statementFinished, 'unexpectedError');
+  const { depot, currency, priceQuality, maxEntries, continuationMark } = segmentFields(order, 'unexpectedError');
+  const named = segmentFields(depot, 'unexpectedError');
+  const sameDepot = sameAccountNumber(named.accountNumber, read.depot.accountNumber) && named.subAccountId === undefined;
+  requireValid(sameDepot && matchesBank(named.bank), 'unexpectedError');
+  requireValid(currency === undefined && priceQuality === undefined && maxEntries === undefined, 'unexpectedError');
+  requireValid((continuationMark || undefined) === read.continuationMark, 'unexpectedError');
+}
+
 function checkedRequest(wire: string, context: ExchangeContext, diagnostics: Diagnostics | undefined) {
   const { sdk } = context.calls;
   const sent = checkedMessage(wire, 'unexpectedError', sdk);
@@ -86,13 +107,15 @@ function checkedRequest(wire: string, context: ExchangeContext, diagnostics: Dia
   const orderId = order?.header.segId;
   const statement = orderId === 'HKCAZ' || orderId === 'HKKAZ';
   const requestsBalance = orderId === 'HKSAL';
+  const depot = orderId === 'HKWPD';
   if (order && orderId && (statement || requestsBalance)) checkAccountOrder(order, orderId, context, diagnostics);
+  if (order && depot) checkDepotOrder(order, context);
   if (orderId === 'HKSPA') {
     const discovery = context.config && bankPermission(context.config, 'HKSPA', sdk);
     requireValid(discovery, 'unexpectedError');
     requireValid(!discovery.tanRequired, 'approvalRequired');
   }
-  return { sent, request, order, initializes, outgoing, ends, statement, requestsBalance };
+  return { sent, request, order, initializes, outgoing, ends, statement, requestsBalance, depot };
 }
 
 function checkSynchronization(response: Message, request: Message, initializes: boolean, sdk: SdkCall) {
@@ -111,7 +134,7 @@ function checkSynchronization(response: Message, request: Message, initializes: 
 
 function evaluatedFeedback(response: Message, checked: CheckedRequest, context: ExchangeContext, receivedDialogId: string) {
   const { sdk } = context.calls;
-  const { request, order, initializes, statement } = checked;
+  const { request, order, initializes, statement, depot } = checked;
   const general = sdk(() => response.findAllSegments('HIRMG'));
   const segmentFeedback = sdk(() => response.findAllSegments('HIRMS'));
   const challenges = sdk(() => response.findAllSegments('HITAN'));
@@ -147,7 +170,7 @@ function evaluatedFeedback(response: Message, checked: CheckedRequest, context: 
     : [];
   const marks = orderFeedback.filter((answer) => answer.code === 3040);
   const acceptedAnswers =
-    answers.length > 0 && answers.every((answer) => infoCodes.has(answer.code) || (statement && answer.code === 3040));
+    answers.length > 0 && answers.every((answer) => infoCodes.has(answer.code) || ((statement || depot) && answer.code === 3040));
   requireValid(acceptedAnswers, 'unexpectedBankAnswer');
   requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated', 'continuationCount');
   const messageSuccess = feedback.some(
@@ -165,10 +188,15 @@ function applyReply(
   clock: () => Date,
 ) {
   const { sdk } = context.calls;
-  const { order, statement, requestsBalance, ends } = checked;
+  const { order, statement, requestsBalance, ends, depot } = checked;
   const { answers, marks, orderSuccess } = feedback;
   const { read } = context;
-  if (statement) {
+  if (depot) {
+    requireValid(order && context.depot, 'unexpectedError');
+    requireValid(marks.length === 1 || (marks.length === 0 && orderSuccess), 'unexpectedBankAnswer');
+    readDepotPortions(response, order, context.depot, sdk);
+    followContinuation(context.depot, marks);
+  } else if (statement) {
     requireValid(order && read, 'unexpectedError');
     requireValid(marks.length === 1 || (marks.length === 0 && orderSuccess), 'unexpectedBankAnswer');
     readStatementPortions(response, order, read, sdk);
