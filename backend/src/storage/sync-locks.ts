@@ -12,6 +12,15 @@ export function accountLockQuery(accountId: string): SQL {
             from accounts where id = ${accountId}`;
 }
 
+export type LoginLock = 'locked' | 'busy' | 'gone';
+
+export async function tryLoginLock(tx: Transaction, loginId: string): Promise<LoginLock> {
+  const rows = (await tx.execute(loginLockQuery(loginId))) as unknown as readonly { locked: unknown }[];
+  requireValid(rows.length <= 1, 'stateUnreadable');
+  if (rows.length === 0) return 'gone';
+  return rows[0]?.locked === true ? 'locked' : 'busy';
+}
+
 export async function tryAdvisoryXactLock(tx: Transaction, query: SQL): Promise<boolean> {
   const rows = (await tx.execute(query)) as unknown as readonly { locked: unknown }[];
   requireValid(rows.length === 1, 'stateUnreadable');

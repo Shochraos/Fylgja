@@ -15,11 +15,21 @@ import {
   syncRuns,
   syncState,
 } from './schema';
-import { accountLockQuery, loginLockQuery, tryAdvisoryXactLock } from './sync-locks';
+import { accountLockQuery, tryAdvisoryXactLock, tryLoginLock } from './sync-locks';
 
 async function lockAll(tx: Transaction, ids: readonly string[], query: (id: string) => SQL): Promise<boolean> {
   for (const id of ids) if (!(await tryAdvisoryXactLock(tx, query(id)))) return false;
   return true;
+}
+
+async function lockPresentLogins(tx: Transaction, loginIds: readonly string[]): Promise<string[] | 'syncRunning'> {
+  const present: string[] = [];
+  for (const loginId of loginIds) {
+    const lock = await tryLoginLock(tx, loginId);
+    if (lock === 'busy') return 'syncRunning';
+    if (lock === 'locked') present.push(loginId);
+  }
+  return present;
 }
 
 async function idsOf(rows: Promise<readonly { readonly id: string }[]>): Promise<string[]> {
@@ -58,8 +68,9 @@ function depotIdsOn(tx: Transaction, loginIds: readonly string[]): Promise<strin
   return idsOf(tx.select({ id: depots.id }).from(depots).where(inArray(depots.loginId, loginIds)));
 }
 
-export async function deleteLoginsWithData(tx: Transaction, loginIds: readonly string[]): Promise<'done' | 'syncRunning'> {
-  if (!(await lockAll(tx, loginIds, loginLockQuery))) return 'syncRunning';
+export async function deleteLoginsWithData(tx: Transaction, requested: readonly string[]): Promise<'done' | 'syncRunning'> {
+  const loginIds = await lockPresentLogins(tx, requested);
+  if (loginIds === 'syncRunning') return 'syncRunning';
   if (loginIds.length === 0) return 'done';
   await lockLoginRows(tx, loginIds);
   const accountIds = await accountIdsOn(tx, loginIds);

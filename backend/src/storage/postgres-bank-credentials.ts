@@ -1,9 +1,10 @@
-import { and, eq, isNotNull, ne } from 'drizzle-orm';
+import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import { type BankCredentials, parseBankCredentials } from '../banking/bank-credentials';
+import { requireValid } from '../banking/fints/checks';
 import { openText, sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
 import { bankLogins, users } from './schema';
-import { loginLockQuery } from './sync-locks';
+import { tryLoginLock } from './sync-locks';
 import { isUuid } from './uuid-text';
 
 export type OpenedCredentials =
@@ -58,10 +59,11 @@ async function sealedHoldsUsername(key: CryptoKey, storedLoginId: string, sealed
   return opened.kind === 'opened' && opened.credentials.username === username;
 }
 
-async function tryLoginLock(tx: Transaction, loginId: string): Promise<'locked' | 'busy' | 'missing'> {
-  const rows = (await tx.execute(loginLockQuery(loginId))) as unknown as readonly { locked: unknown }[];
-  if (rows.length === 0) return 'missing';
-  return rows[0]?.locked === true ? 'locked' : 'busy';
+async function requireReadCommitted(tx: Transaction): Promise<void> {
+  const rows = (await tx.execute(sql`select current_setting('transaction_isolation') as level`)) as unknown as readonly {
+    level: unknown;
+  }[];
+  requireValid(rows.length === 1 && rows[0]?.level === 'read committed', 'stateWriteFailed');
 }
 
 async function lockLoginRow(tx: Transaction, loginId: string): Promise<LockedLogin | undefined> {
@@ -107,11 +109,12 @@ export class PostgresBankCredentials {
   }
 
   async saveInTransaction(tx: Transaction, loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
+    await requireReadCommitted(tx);
     if (!isStoredLoginId(loginId)) return 'notFound';
     const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
     if (present === undefined) return 'notFound';
     const lock = await tryLoginLock(tx, present.id);
-    if (lock === 'missing') return 'notFound';
+    if (lock === 'gone') return 'notFound';
     if (lock === 'busy') return 'syncRunning';
     const login = await lockLoginRow(tx, present.id);
     if (login === undefined) return 'notFound';

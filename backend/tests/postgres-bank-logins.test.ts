@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { fakeIng } from '../src/banking/fints/fake-ing-bank';
-import { closeDatabase, type Database, openDatabase, type Transaction } from '../src/storage/database';
+import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../src/storage/postgres-bank-logins';
 import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { newKey, withClient } from './fixtures/postgres-store';
+import { withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const ing = '50010517';
@@ -53,32 +54,6 @@ async function seedListing(sql: SQL, loginId: string): Promise<void> {
   await sql`
     insert into bank_login_listing (login_id, position, entry_kind, iban, currency, bank_kind, supported, listed_at)
     values (${loginId}, 1, 'account', 'DE02500105170000000000', 'EUR', 'checking', true, now())`;
-}
-
-function withStatementHook(db: Database, beforeExecute: () => Promise<void>): Database {
-  const wrapTransaction = (tx: Transaction): Transaction =>
-    new Proxy(tx, {
-      get(target, property) {
-        if (property === 'execute') {
-          return async (...args: Parameters<Transaction['execute']>) => {
-            await beforeExecute();
-            return target.execute(...args);
-          };
-        }
-        const value = Reflect.get(target, property, target);
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
-  return new Proxy(db, {
-    get(target, property) {
-      if (property === 'transaction') {
-        return (run: (tx: Transaction) => Promise<unknown>, config?: Parameters<Database['transaction']>[1]) =>
-          target.transaction((tx) => run(wrapTransaction(tx)), config);
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
 }
 
 async function waitForLockWaiters(sql: SQL, count: number): Promise<void> {
@@ -373,7 +348,8 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
         insert into bank_logins (login_key, bank_code, updated_at, user_id) values ('gone', ${ing}, now(), ${alice}) returning id`;
       const loginId = row?.id ?? '';
       let deletions = 0;
-      const hooked = withStatementHook(db, async () => {
+      const hooked = withStatementHook(db, async (index) => {
+        if (index !== 0) return;
         deletions += 1;
         await sql`delete from bank_logins where id = ${loginId}`;
       });

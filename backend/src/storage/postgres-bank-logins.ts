@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, inArray, isNull, TransactionRollbackError } from 'drizzle-orm';
 import type { BankCredentials } from '../banking/bank-credentials';
 import { requireValid } from '../banking/fints/checks';
-import type { Database, Transaction } from './database';
+import type { Database } from './database';
 import type { CredentialsState, PostgresBankCredentials } from './postgres-bank-credentials';
 import { deleteLoginsWithData } from './postgres-login-deletion';
 import { accounts, bankLogins, depotStatements, depots, syncRuns, syncState } from './schema';
-import { loginLockQuery } from './sync-locks';
+import { tryLoginLock } from './sync-locks';
 import { isUuid } from './uuid-text';
 
 export interface TrackedAccount {
@@ -96,12 +96,6 @@ function lastRunOf(row: LoginRow): LastRun | null {
   };
 }
 
-async function tryLoginLock(tx: Transaction, loginId: string): Promise<'locked' | 'busy' | 'missing'> {
-  const rows = (await tx.execute(loginLockQuery(loginId))) as unknown as readonly { locked: unknown }[];
-  if (rows.length === 0) return 'missing';
-  return rows[0]?.locked === true ? 'locked' : 'busy';
-}
-
 export class PostgresBankLogins {
   readonly #db: Database;
   readonly #credentials: PostgresBankCredentials;
@@ -173,7 +167,7 @@ export class PostgresBankLogins {
           .where(and(eq(bankLogins.id, loginId), eq(bankLogins.userId, userId)));
         if (held === undefined) return 'notFound';
         const lock = await tryLoginLock(tx, held.id);
-        if (lock === 'missing') return 'notFound';
+        if (lock === 'gone') return 'notFound';
         if (lock === 'busy') return 'syncRunning';
         return deleteLoginsWithData(tx, [held.id]);
       },
