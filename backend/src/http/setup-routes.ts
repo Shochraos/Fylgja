@@ -7,6 +7,7 @@ import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { newUserBody, signedInResponse } from './auth-schemas';
 import { jsonBody, jsonObject } from './json-body';
+import { requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
 import { startSession } from './session-start';
 import { setupStateResponse } from './setup-schemas';
@@ -32,6 +33,7 @@ export function createSetupRoutes(context: AppContext) {
       '/',
       describeRoute({
         summary: 'Create the first admin and sign in',
+        requestBody: requiredJsonBody,
         security: [],
         responses: {
           201: describedJson('First admin created and signed in', signedInResponse),

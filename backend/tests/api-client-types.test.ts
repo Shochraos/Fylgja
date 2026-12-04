@@ -5,6 +5,8 @@ import { withOfflineContext } from './fixtures/api-routes';
 
 type ApiClient = ReturnType<typeof hc<AppType>>;
 
+const jsonType = { headers: { 'Content-Type': 'application/json' } };
+
 export async function signedInUsername(client: ApiClient): Promise<string | undefined> {
   const response = await client.api.auth.login.$post({ json: { username: 'alice', password: 'a long enough passphrase' } });
   if (response.status === 200) return (await response.json()).user.username;
@@ -18,14 +20,14 @@ export async function loginFailure(client: ApiClient): Promise<string | undefine
 }
 
 export async function oidcLinkUrl(client: ApiClient): Promise<string | undefined> {
-  const response = await client.api.auth.oidc.link.$post();
+  const response = await client.api.auth.oidc.link.$post(undefined, jsonType);
   if (response.status === 200) return (await response.json()).url;
   if (response.status === 400 || response.status === 502) return (await response.json()).error;
   return undefined;
 }
 
 export async function oidcUnlinkFailure(client: ApiClient): Promise<'lastSignInMethod' | undefined> {
-  const response = await client.api.auth.oidc.link.$delete();
+  const response = await client.api.auth.oidc.link.$delete(undefined, jsonType);
   if (response.status === 409) return (await response.json()).error;
   return undefined;
 }
@@ -93,7 +95,7 @@ export async function passwordChanged(client: ApiClient): Promise<boolean> {
 }
 
 export async function signedOut(client: ApiClient): Promise<boolean> {
-  return (await client.api.auth.logout.$post()).status === 204;
+  return (await client.api.auth.logout.$post(undefined, jsonType)).status === 204;
 }
 
 export async function adminNames(client: ApiClient): Promise<readonly string[] | undefined> {
@@ -103,12 +105,24 @@ export async function adminNames(client: ApiClient): Promise<readonly string[] |
 }
 
 export async function temporaryPassword(client: ApiClient, id: string): Promise<string | undefined> {
-  const response = await client.api.admin.users[':id']['password-reset'].$post({ param: { id } });
+  const response = await client.api.admin.users[':id']['password-reset'].$post({ param: { id } }, jsonType);
   return response.status === 200 ? (await response.json()).temporaryPassword : undefined;
 }
 
 export async function demoted(client: ApiClient, id: string): Promise<boolean> {
   return (await client.api.admin.users[':id'].admin.$post({ param: { id }, json: { admin: false } })).status === 204;
+}
+
+export async function disabled(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api.admin.users[':id'].disable.$post({ param: { id } }, jsonType)).status === 204;
+}
+
+export async function enabled(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api.admin.users[':id'].enable.$post({ param: { id } }, jsonType)).status === 204;
+}
+
+export async function deleted(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api.admin.users[':id'].$delete({ param: { id } }, jsonType)).status === 204;
 }
 
 export async function oidcIssuer(client: ApiClient): Promise<string | null | undefined> {
@@ -154,4 +168,31 @@ test('the typed client narrows the health body by status', async () => {
     expect(response.status).toBe(200);
     if (response.status === 200) expect((await response.json()).ok).toBe(true);
   });
+});
+
+test('body-less writes send Content-Type: application/json through the headers option', async () => {
+  const sent: string[] = [];
+  const recording = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    sent.push(`${request.method} ${new URL(request.url).pathname} ${request.headers.get('content-type')}`);
+    return new Response(null, { status: 204 });
+  };
+  const client = hc<AppType>('http://localhost', { fetch: recording });
+  const id = '00000000-0000-4000-8000-000000000001';
+  await signedOut(client);
+  await oidcLinkUrl(client);
+  await oidcUnlinkFailure(client);
+  await temporaryPassword(client, id);
+  await disabled(client, id);
+  await enabled(client, id);
+  await deleted(client, id);
+  expect(sent).toEqual([
+    'POST /api/auth/logout application/json',
+    'POST /api/auth/oidc/link application/json',
+    'DELETE /api/auth/oidc/link application/json',
+    `POST /api/admin/users/${id}/password-reset application/json`,
+    `POST /api/admin/users/${id}/disable application/json`,
+    `POST /api/admin/users/${id}/enable application/json`,
+    `DELETE /api/admin/users/${id} application/json`,
+  ]);
 });

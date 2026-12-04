@@ -4,6 +4,8 @@ import { openApiFileText, openApiFileUrl } from '../src/http/openapi-file';
 import { publicRoutes, servedRoutes } from './fixtures/api-routes';
 
 interface Operation {
+  readonly description?: string;
+  readonly requestBody?: { readonly required?: boolean };
   readonly security?: readonly unknown[];
   readonly responses: Record<string, { readonly description: string }>;
 }
@@ -64,4 +66,32 @@ test('no route carries the generic validation error response', () => {
   const paramOnly = ['GET /api/accounts/:id/pending', 'GET /api/depots/:id/latest', 'GET /api/depots/:id/statements/:statementId'];
   for (const [route, operation] of operations().filter(([candidate]) => paramOnly.includes(candidate)))
     expect(`${route} ${Object.keys(operation.responses).join(' ')}`).toBe(`${route} 200 401 403 404`);
+});
+
+test('every JSON request body is required and every body-less write states the content type rule', () => {
+  const writes = operations().filter(([route]) => !route.startsWith('GET '));
+  expect(writes.length).toBeGreaterThanOrEqual(13);
+  const described = writes.map(([route, operation]) =>
+    operation.requestBody === undefined
+      ? `${route} ${operation.description?.includes('Content-Type: application/json')}`
+      : `${route} required ${operation.requestBody.required}`,
+  );
+  expect(described).toEqual(
+    writes.map(([route, operation]) => (operation.requestBody === undefined ? `${route} true` : `${route} required true`)),
+  );
+  expect(
+    writes
+      .filter(([, operation]) => operation.requestBody !== undefined)
+      .map(([route]) => route)
+      .sort(),
+  ).toEqual(
+    [
+      'POST /api/setup',
+      'POST /api/auth/login',
+      'POST /api/auth/register',
+      'POST /api/auth/password',
+      'POST /api/admin/users/:id/admin',
+      'PUT /api/admin/settings',
+    ].sort(),
+  );
 });

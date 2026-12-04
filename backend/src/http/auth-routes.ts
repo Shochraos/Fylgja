@@ -11,6 +11,7 @@ import type { AppContext } from './app-context';
 import { authOptionsResponse, loginBody, newUserBody, passwordBody, signedInResponse } from './auth-schemas';
 import { clearSessionCookie } from './cookies';
 import { jsonBody, jsonObject } from './json-body';
+import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
 import { startSession } from './session-start';
@@ -43,6 +44,7 @@ export function createAuthRoutes(context: AppContext) {
       '/login',
       describeRoute({
         summary: 'Sign in with username and password',
+        requestBody: requiredJsonBody,
         security: [],
         responses: {
           200: describedJson('Signed in', signedInResponse),
@@ -65,6 +67,7 @@ export function createAuthRoutes(context: AppContext) {
       '/register',
       describeRoute({
         summary: 'Register a local member while registration is open',
+        requestBody: requiredJsonBody,
         security: [],
         responses: {
           201: describedJson('Registered and signed in', signedInResponse),
@@ -94,6 +97,7 @@ export function createAuthRoutes(context: AppContext) {
       '/logout',
       describeRoute({
         summary: 'Sign out and end the current session',
+        description: bodylessWrite,
         responses: { 204: { description: 'Signed out' }, ...failureResponses(...writeFailures, 'signInRequired') },
       }),
       writes,
@@ -117,6 +121,7 @@ export function createAuthRoutes(context: AppContext) {
       '/password',
       describeRoute({
         summary: 'Change the password of the signed-in user',
+        requestBody: requiredJsonBody,
         responses: {
           204: { description: 'Password changed' },
           ...failureResponses(...writeFailures, 'passwordInvalid', 'currentPasswordRejected', 'signInRequired', 'tooManyAttempts'),

@@ -8,6 +8,7 @@ import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { notFoundParam } from './item-param';
 import { jsonBody, jsonObject } from './json-body';
+import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
 import { writeFailures, writeGuards } from './write-guards';
@@ -37,6 +38,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id/admin',
       describeRoute({
         summary: 'Grant or revoke admin rights',
+        requestBody: requiredJsonBody,
         responses: { 204: { description: 'Admin rights changed' }, ...failureResponses(...targetFailures, 'lastAdmin') },
       }),
       writes,
@@ -54,6 +56,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id/disable',
       describeRoute({
         summary: 'Disable a user and end their sessions',
+        description: bodylessWrite,
         responses: { 204: { description: 'User disabled' }, ...failureResponses(...targetFailures, 'lastAdmin', 'selfAction') },
       }),
       writes,
@@ -69,6 +72,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id/enable',
       describeRoute({
         summary: 'Enable a disabled user',
+        description: bodylessWrite,
         responses: { 204: { description: 'User enabled' }, ...failureResponses(...targetFailures) },
       }),
       writes,
@@ -84,6 +88,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id/password-reset',
       describeRoute({
         summary: 'Reset a password to a temporary one that must be changed',
+        description: bodylessWrite,
         responses: {
           200: describedJson('Temporary password, shown once', temporaryPasswordResponse),
           ...failureResponses(...targetFailures),
@@ -102,6 +107,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id',
       describeRoute({
         summary: 'Delete a user with their bank logins and data',
+        description: bodylessWrite,
         responses: {
           204: { description: 'User deleted' },
           ...failureResponses(...targetFailures, 'lastAdmin', 'selfAction', 'syncRunning'),

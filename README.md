@@ -157,7 +157,7 @@ At least one enabled admin always remains, and admins cannot disable or delete t
 
 ### API
 
-All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`. When a query parameter appears more than once, the API uses its first value, so the array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
+All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. This also holds for writes without a body: `POST /api/auth/logout`, `POST /api/auth/oidc/link`, `DELETE /api/auth/oidc/link`, and the admin routes that disable, enable, reset the password of and delete a user. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`. When a query parameter appears more than once, the API uses its first value, so the array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
 
 These routes need no session:
 
@@ -219,6 +219,19 @@ The API runs on Hono. Every response carries browser security headers: `Content-
 The server writes one access log line per request to standard output. The line holds the method, the route pattern, the status, the duration and the request ID, for example `GET /api/accounts/:id/bookings 200 12ms 0b6e1c2a-5d4f-4e3a-9c8b-7a6f5e4d3c2b`. A request that matches no route logs the pattern `-`. If a log line cannot be written, the response stays the same and standard error gets `Access log write failed: <request ID>`. The log never contains the real path, query values, headers, cookies or bodies. An unexpected error also writes `Request failed: <method> <route pattern> <request ID>` to standard error, so the request ID leads you to the matching access log line.
 
 The OpenAPI 3.1 description of the API is in `backend/openapi/openapi.json`. It is generated from the same zod schemas that the server uses to check requests; the server itself does not serve it. After you change a route, run `bun run --no-env-file openapi:generate` from `backend/` in the development shell and commit the new file; a test fails while the committed file differs from a fresh generation. A TypeScript client uses Hono's typed client `hc<AppType>` from `hono/client`, with `AppType` exported by `backend/src/http/api.ts`. Clients in other languages, such as Kotlin for the planned Android app, can be generated from the OpenAPI file. The typed client knows only the failures that a route's handler returns itself. Failures from the shared checks that run before the handler, such as the session, admin, `Origin`, content type, body size and parameter checks, are in the OpenAPI file but not in the client's response types, so treat any `{ "error": "<reason>" }` body as a possible answer.
+
+The typed client sets `Content-Type: application/json` only for calls with a `json` body. For a write without a body, pass the header through the `headers` option:
+
+```ts
+import { hc } from 'hono/client';
+import type { AppType } from './backend/src/http/api';
+
+const client = hc<AppType>('https://money.example.org');
+const id = '<user ID from GET /api/admin/users>';
+const jsonType = { headers: { 'Content-Type': 'application/json' } };
+await client.api.auth.logout.$post(undefined, jsonType);
+await client.api.admin.users[':id'].disable.$post({ param: { id } }, jsonType);
+```
 
 ### Live check on your own machine
 

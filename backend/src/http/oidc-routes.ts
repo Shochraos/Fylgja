@@ -11,6 +11,7 @@ import type { ApiReason } from './api-reasons';
 import type { AppContext } from './app-context';
 import { clearOidcCookie, readOidcCookie, setOidcCookie } from './cookies';
 import { callbackParameters, linkStartResponse } from './oidc-schemas';
+import { bodylessWrite } from './openapi-requests';
 import { describedJson, failureResponses, redirectResponses } from './openapi-responses';
 import { resolveSession } from './request-auth';
 import { sessionGuard, signedInFailures } from './session-guard';
@@ -150,6 +151,7 @@ export function createOidcRoutes(context: AppContext) {
       '/link',
       describeRoute({
         summary: 'Start linking an OIDC identity to the signed-in user',
+        description: bodylessWrite,
         responses: {
           200: describedJson('Authorization URL to open in the browser', linkStartResponse),
           ...failureResponses(...sessionFailures, 'oidcNotConfigured', 'oidcDiscoveryFailed'),
@@ -169,6 +171,7 @@ export function createOidcRoutes(context: AppContext) {
       '/link',
       describeRoute({
         summary: 'Unlink the OIDC identity of the signed-in user',
+        description: bodylessWrite,
         responses: { 204: { description: 'Identity unlinked' }, ...failureResponses(...sessionFailures, 'lastSignInMethod') },
       }),
       writes,

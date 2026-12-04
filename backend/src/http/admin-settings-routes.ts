@@ -8,6 +8,7 @@ import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { jsonBody, jsonObject } from './json-body';
+import { requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
 import { writeFailures, writeGuards } from './write-guards';
@@ -61,6 +62,7 @@ export function createAdminSettingsRoutes(context: AppContext) {
       '/',
       describeRoute({
         summary: 'Change registration and the OIDC provider',
+        requestBody: requiredJsonBody,
         responses: {
           204: { description: 'Settings saved' },
           ...failureResponses(...writeFailures, 'publicUrlMissing', 'oidcDiscoveryFailed', ...adminFailures),
