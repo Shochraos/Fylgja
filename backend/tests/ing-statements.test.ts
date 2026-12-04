@@ -6,7 +6,7 @@ import { fakeIng, fakeIngBank, fakeNow, fakeWindow, lastDayWindow, privateCanary
 import { createIngReader } from '../src/banking/fints/ing-reader';
 import { ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import type { FailureReason, ReadResult, ReadWindow } from '../src/banking/fints/types';
-import { describeDiagnostic } from '../src/live-check/command';
+import { describeDiagnostic } from '../src/live-check/diagnostic-trace';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
 const incomplete = (reason: FailureReason) => ({ kind: 'incomplete', reason }) as const;

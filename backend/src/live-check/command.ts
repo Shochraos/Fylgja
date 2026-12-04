@@ -2,22 +2,16 @@ import { resolve } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
 import type { AccountStore, BankStore } from '../banking/account-store';
 import type { DepotStore } from '../banking/depot-store';
-import { type DepotSyncResult, syncDepots } from '../banking/depot-sync';
+import { syncDepots } from '../banking/depot-sync';
 import { createIngConnection, type IngConnection, type IngDepot } from '../banking/fints/ing-connection';
-import {
-  type DiagnosticEvent,
-  type FrameSummary,
-  type HeaderSummary,
-  ingBankCode,
-  type Mt535FrameSummary,
-  type SegmentSummary,
-} from '../banking/fints/ing-reader';
+import { type DiagnosticEvent, ingBankCode } from '../banking/fints/ing-reader';
 import { listLogin } from '../banking/login-listing';
-import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../banking/login-sync';
-import { withAccountStore } from './account-database';
+import { type AccountOutcome, syncLogin } from '../banking/login-sync';
+import { withBankStores } from './account-database';
 import { describeAccount } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
-import { reportDepots } from './depot-report';
+import { reportDepots, savedLine } from './depot-report';
+import { diagnosticTrace } from './diagnostic-trace';
 import { readImportFile } from './import-file';
 import { type HiddenTerminal, readHidden } from './prompt';
 import { hintFor, reasonHints } from './reason-hints';
@@ -46,12 +40,8 @@ type Interactive = ReadCommand | DepotCommand | Extract<LiveCommand, { kind: 'ac
 const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = (command: Interactive['kind']) =>
   `live-check ${command} needs an interactive terminal. It never reads a login from pipes, files or CI.`;
-const savedLine = 'Saved to the database.';
 const sessionSaved = 'Saved the FinTS session.';
 const cancelled = 'Cancelled. Nothing was sent to ING.';
-const noExchange = 'No messages were exchanged with ING.';
-const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable FinTS reply)' } as const;
-const frameLabels = { mt940Frame: 'mt940', mt942Frame: 'mt942' } as const;
 
 const hints: Readonly<Record<string, string>> = {
   actionRequired: 'ING asked for approval. Nothing was submitted. Stop here.',
@@ -63,7 +53,6 @@ const hints: Readonly<Record<string, string>> = {
 const unfinished = new Set(['incomplete', 'failed', 'ambiguous']);
 const unfinishedRead = 'The read did not finish. Note the reason above.';
 const unfinishedDepot = 'The depot read did not finish. Note the reason above.';
-const rejectedDepotReasons: ReadonlySet<string> = new Set(['depotInvalid', 'depotIncomplete']);
 const unfinishedListing = 'The listing did not finish. Note the reason above.';
 const notReset = 'Authentication was not reset. Note the reason above.';
 const sessionDiscarded = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
@@ -124,18 +113,6 @@ async function connect(
   });
 }
 
-function resultReasons(result: LoginSyncResult | DepotSyncResult): readonly string[] {
-  if (result.kind !== 'synced') return 'reason' in result ? [result.reason] : [];
-  const outcomes = 'accounts' in result ? result.accounts : result.depots;
-  return outcomes.flatMap((outcome) => ('reason' in outcome.result ? [outcome.result.reason] : []));
-}
-
-function tracedEvents(events: readonly DiagnosticEvent[], reasons: readonly string[]): readonly DiagnosticEvent[] {
-  if (reasons.includes('unexpectedError')) return events;
-  const depotRejected = reasons.some((reason) => rejectedDepotReasons.has(reason));
-  return events.filter((event) => event.kind !== 'stage' && (!isFrameEvent(event) || (depotRejected && event.kind === 'mt535Frame')));
-}
-
 async function readPeriod(io: LiveCheckIo, command: ReadCommand, config: LiveConfig, store: BankStore): Promise<number> {
   const events: DiagnosticEvent[] = [];
   const connection = await connect(io, config, command.diagnose ? events : undefined);
@@ -143,11 +120,11 @@ async function readPeriod(io: LiveCheckIo, command: ReadCommand, config: LiveCon
   const accountKeys = config.accounts.map((account) => account.accountKey);
   const result = await syncLogin(store, ingBankCode, accountKeys, { from: command.from, to: command.to }, connection);
   const code = result.kind === 'synced' ? reportAccounts(io, command, result.accounts) : report(io, result, unfinishedRead);
-  if (command.diagnose) for (const line of describeTrace(tracedEvents(events, resultReasons(result)))) io.out(line);
+  if (command.diagnose) for (const line of diagnosticTrace(events, result)) io.out(line);
   return code;
 }
 
-async function readDepots(
+async function readAndSaveDepots(
   io: LiveCheckIo,
   command: DepotCommand,
   config: LiveConfig,
@@ -163,7 +140,7 @@ async function readDepots(
     result.kind === 'synced'
       ? reportDepots(result.depots, io.out, (failure, prefix) => report(io, failure, unfinishedDepot, prefix))
       : report(io, result, unfinishedDepot);
-  if (command.diagnose) for (const line of describeTrace(tracedEvents(events, resultReasons(result)))) io.out(line);
+  if (command.diagnose) for (const line of diagnosticTrace(events, result)) io.out(line);
   return code;
 }
 
@@ -192,20 +169,6 @@ async function listConfigured(io: LiveCheckIo, config: LiveConfig, store: BankSt
   for (const labels of result.accounts) io.out(describeAccount(labels));
   io.out(sessionSaved);
   return 0;
-}
-
-export function describeTrace(events: readonly DiagnosticEvent[]): readonly string[] {
-  const lines = events.some((event) => event.kind === 'exchange') ? [] : [noExchange];
-  let account: string | undefined;
-  for (const event of events) {
-    const line = describeDiagnostic(event);
-    if (event.kind === 'account') {
-      if (line === account) continue;
-      account = line;
-    }
-    lines.push(line);
-  }
-  return lines;
 }
 
 function refuseImport(io: LiveCheckIo, reason: ImportRefusal): number {
@@ -242,49 +205,10 @@ async function maintain(
   return 0;
 }
 
-function describeSegments(segments: readonly SegmentSummary[]): string {
-  return segments
-    .map(({ id, nr, ref, codes }) => {
-      const reference = ref === undefined ? '' : `→${ref}`;
-      const answers = codes === undefined || codes.length === 0 ? '' : ` [${codes.map((code) => String(code).padStart(4, '0')).join(',')}]`;
-      return `${id}:${nr ?? '?'}${reference}${answers}`;
-    })
-    .join(' ');
-}
-
-function flag(value: boolean): string {
-  return value ? 'ok' : 'mismatch';
-}
-
-function referenceFlag(reference: HeaderSummary['reference']): string {
-  if (reference === 'absent') return 'absent';
-  const failed = (['messageNumber', 'dialog'] as const).filter((check) => !reference[check]);
-  return failed.length === 0 ? 'ok' : `mismatch(${failed.join(',')})`;
-}
-
-function isFrameEvent(event: DiagnosticEvent): event is FrameSummary | Mt535FrameSummary {
-  return event.kind === 'mt940Frame' || event.kind === 'mt942Frame' || event.kind === 'mt535Frame';
-}
-
-export function describeDiagnostic(event: DiagnosticEvent): string {
-  if (event.kind === 'failure') return `failed check: ${event.detail}`;
-  if (event.kind === 'stage') return `failed stage: ${event.phase} ${event.source}`;
-  if (event.kind === 'mt535Frame')
-    return `mt535 line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
-  if (isFrameEvent(event))
-    return `${frameLabels[event.kind]} statement=${event.statement} line=${event.line} of=${event.lines} expected=${event.expected} kind=${event.found} previous=${event.previous} endings=${event.endings}`;
-  if (event.kind === 'account')
-    return `account type=${event.type} typeRule=${event.typeRule} iban=${event.iban} currency=${event.currency} bank=${event.bank} national=${event.national} orders=${event.orders}`;
-  const { index, sent, reply, header } = event;
-  const unusable = event.transport ? replyFailures[event.transport] : reply.length === 0 ? '(undecodable)' : undefined;
-  const flags = `messageNumber=${flag(header.messageNumber)} dialog=${flag(header.dialog)} reference=${referenceFlag(header.reference)}`;
-  return `#${index} sent ${describeSegments(sent)} | reply ${unusable ?? describeSegments(reply)} | header ${unusable ? 'unavailable' : flags}`;
-}
-
 async function prepareJob(io: LiveCheckIo, command: LiveCommand, config: LiveConfig): Promise<Job | number> {
   if (command.kind === 'read') return (store) => readPeriod(io, command, config, store);
   if (command.kind === 'accounts') return (store) => listConfigured(io, config, store);
-  if (command.kind === 'depot') return (store, depots) => readDepots(io, command, config, store, depots);
+  if (command.kind === 'depot') return (store, depots) => readAndSaveDepots(io, command, config, store, depots);
   if (command.kind !== 'import') return (store) => maintain(io, command, store);
   const text = await readImportFile(resolve(io.cwd, command.file));
   if (text === undefined) return refuse(io, setupMessages.importFileUnreadable);
@@ -306,7 +230,7 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   if (needsTerminal(command) && !isInteractive(io)) return refuse(io, notInteractive(command.kind));
   const job = await prepareJob(io, command, config);
   if (typeof job === 'number') return job;
-  const code = await withAccountStore(settings, config.accounts, config.depots, job, {
+  const code = await withBankStores(settings, config.accounts, config.depots, job, {
     clock: { now: () => io.clock().getTime(), sleep: io.sleep },
     onWaiting: () => io.err(`${waitingForDatabase}\n`),
   });

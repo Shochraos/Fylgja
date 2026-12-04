@@ -25,7 +25,7 @@ async function prepare(databaseUrl: string): Promise<Database | undefined> {
   }
 }
 
-export async function withAccountStore<R>(
+export async function withBankStores<R>(
   settings: StoreSettings,
   configured: readonly IngAccount[],
   configuredDepots: readonly IngDepot[],

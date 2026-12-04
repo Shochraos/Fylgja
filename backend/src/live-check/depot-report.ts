@@ -3,7 +3,7 @@ import { depotSaveHints, hintFor } from './reason-hints';
 
 export type FailureReport = (result: { readonly kind: string; readonly reason?: string }, prefix: string) => void;
 
-const savedLine = 'Saved to the database.';
+export const savedLine = 'Saved to the database.';
 const saveFailed = 'Saving that depot failed. Nothing was saved for it.';
 
 export function reportDepots(outcomes: readonly DepotOutcome[], out: (line: string) => void, failure: FailureReport): number {
