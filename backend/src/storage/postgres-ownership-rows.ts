@@ -1,6 +1,5 @@
 import { eq } from 'drizzle-orm';
-import type { Database } from './database';
-import type { Transaction } from './postgres-login-rows';
+import type { Database, Transaction } from './database';
 import { accountAccess, bankLogins, depotAccess } from './schema';
 
 export interface OwnedItem {

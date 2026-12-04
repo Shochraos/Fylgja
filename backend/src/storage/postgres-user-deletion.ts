@@ -1,5 +1,5 @@
 import { eq, inArray, type SQL } from 'drizzle-orm';
-import type { Transaction } from './postgres-login-rows';
+import type { Transaction } from './database';
 import {
   accountAccess,
   accounts,

@@ -5,11 +5,11 @@ import type { AccountState, AccountStore } from '../src/banking/account-store';
 import { bookingId, bookingMatchKey } from '../src/banking/booking-identity';
 import type { Booking, PendingEntry, ReadAccount } from '../src/banking/fints/types';
 import { syncAccount } from '../src/banking/sync';
+import { parseSecretKey } from '../src/crypto/sealed-text';
 import { importBookings } from '../src/live-check/bookings-import';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from '../src/storage/schema';
-import { parseSessionKey } from '../src/storage/session-cipher';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -113,7 +113,7 @@ async function withMemory(run: (harness: Harness) => Promise<void>): Promise<voi
 
 async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<void> {
   await withTestDatabase(async (url) => {
-    const key = await parseSessionKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
+    const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
     if (!key) throw new Error('no key');
     const db = openDatabase(url);
     try {

@@ -1,8 +1,7 @@
 import { asc, eq, exists, isNotNull, sql } from 'drizzle-orm';
 import type { AdminChange, AdminUserView, UserAdminStore, UserDeletion } from '../auth/auth-store';
 import { type AdminState, leavesNoActiveAdmin } from '../auth/user-administration';
-import type { Database } from './database';
-import type { Transaction } from './postgres-login-rows';
+import type { Database, Transaction } from './database';
 import { deleteUserWithData } from './postgres-user-deletion';
 import { sessions, userIdentities, users } from './schema';
 import { isUuid } from './uuid-text';

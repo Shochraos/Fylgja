@@ -1,7 +1,6 @@
 import { and, eq, TransactionRollbackError } from 'drizzle-orm';
 import type { IdentityStore, NewUser, OidcSubject, UserRecord } from '../auth/auth-store';
-import type { Database } from './database';
-import type { Transaction } from './postgres-login-rows';
+import type { Database, Transaction } from './database';
 import { insertUser, toRecord, userColumns } from './postgres-users';
 import { userIdentities, users } from './schema';
 import { isUuid } from './uuid-text';

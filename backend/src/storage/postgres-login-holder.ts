@@ -1,7 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
-import type { Database } from './database';
-import type { Transaction } from './postgres-login-rows';
+import type { Database, Transaction } from './database';
 import { bankLogins, users } from './schema';
 
 export type HolderResult = 'ready' | 'loginUnowned' | 'ownerUnknown';

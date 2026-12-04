@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import type { DepotHolding, DepotStatement } from '../banking/fints/types';
-import type { Transaction } from './postgres-login-rows';
+import type { Transaction } from './database';
 import { depotHoldings, depotStatements } from './schema';
 
 type HoldingRow = Omit<typeof depotHoldings.$inferSelect, 'id' | 'statementId'>;

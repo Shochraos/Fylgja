@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { AppSettings, OidcSettings, SettingsStore } from '../src/auth/auth-store';
 import type { OidcProvider } from '../src/auth/oidc-client';
 import { type OidcSaveDeps, oidcRedirectUri, openClientSecret, parseOidcUpdate, saveOidcSettings } from '../src/auth/oidc-settings';
-import { openSession, sealSession } from '../src/storage/session-cipher';
+import { openText, sealText } from '../src/crypto/sealed-text';
 import { newKey } from './fixtures/postgres-store';
 
 const now = new Date('2026-12-04T10:00:00.000Z');
@@ -102,7 +102,7 @@ test('saves a configuration with the secret sealed under its own associated data
   expect(stored).toMatchObject({ issuer: issuer.href, clientId: 'app', label: 'Company' });
   expect(Buffer.from(stored.clientSecretCiphertext).includes(Buffer.from('top-secret'))).toBe(false);
   expect(await openClientSecret(d.sessionKey, stored)).toBe('top-secret');
-  expect((await openSession(d.sessionKey, 'another-purpose', stored.clientSecretCiphertext)).kind).toBe('undecryptable');
+  expect((await openText(d.sessionKey, 'another-purpose', stored.clientSecretCiphertext)).kind).toBe('undecryptable');
   expect(await openClientSecret(await newKey(), stored)).toBeUndefined();
 });
 
@@ -110,7 +110,7 @@ test('keeps the stored secret when the update omits it, and requires one when no
   const d = await deps();
   expect(await saveOidcSettings(d, { issuer, clientId: 'app', label: 'Company' })).toBe('invalidRequest');
   expect(d.settings.writes).toBe(0);
-  const sealed = await sealSession(d.sessionKey, 'oidc-client-secret', 'kept');
+  const sealed = await sealText(d.sessionKey, 'oidc-client-secret', 'kept');
   d.settings.current = {
     registrationOpen: false,
     oidc: { issuer: issuer.href, clientId: 'old', clientSecretCiphertext: sealed, label: 'Old' },
@@ -121,7 +121,7 @@ test('keeps the stored secret when the update omits it, and requires one when no
 
 test('requires the secret again when the issuer or client changes', async () => {
   const d = await deps();
-  const sealed = await sealSession(d.sessionKey, 'oidc-client-secret', 'kept');
+  const sealed = await sealText(d.sessionKey, 'oidc-client-secret', 'kept');
   const stored = { issuer: issuer.href, clientId: 'old', clientSecretCiphertext: sealed, label: 'Old' };
   d.settings.current = { registrationOpen: false, oidc: stored };
   const otherIssuer = new URL('https://other.example.test/');

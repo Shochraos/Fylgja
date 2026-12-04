@@ -2,9 +2,9 @@ import { SQL } from 'bun';
 import type { AccountState, Delivery, StoredBooking } from '../../src/banking/account-store';
 import type { BookedBalance } from '../../src/banking/fints/types';
 import { stateDigest } from '../../src/banking/state-values';
+import { parseSecretKey } from '../../src/crypto/sealed-text';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
-import { parseSessionKey } from '../../src/storage/session-cipher';
 
 export const accountKey = 'store-test-account';
 export const loginKey = '50010517';
@@ -13,7 +13,7 @@ export const window = { from: '2026-01-01', to: '2026-01-31' } as const;
 export const big = 9_007_199_254_740_993n;
 
 export async function newKey(): Promise<CryptoKey> {
-  const key = await parseSessionKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
+  const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
   if (!key) throw new Error('no key');
   return key;
 }

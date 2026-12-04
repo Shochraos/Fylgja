@@ -1,9 +1,8 @@
 import { eq, sql } from 'drizzle-orm';
 import type { FirstAdmin, SetupStore, UserRecord } from '../auth/auth-store';
 import { requireValid } from '../banking/fints/checks';
-import type { Database } from './database';
+import type { Database, Transaction } from './database';
 import { settingsId } from './postgres-app-settings';
-import type { Transaction } from './postgres-login-rows';
 import { toRecord, userColumns } from './postgres-users';
 import { appSettings, users } from './schema';
 

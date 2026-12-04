@@ -1,4 +1,4 @@
-import { openSession, sealSession } from '../storage/session-cipher';
+import { openText, sealText } from '../crypto/sealed-text';
 import type { OidcSettings, SettingsStore } from './auth-store';
 import type { OidcProvider } from './oidc-client';
 
@@ -67,8 +67,8 @@ export function oidcRedirectUri(publicUrl: URL): string {
 }
 
 export async function openClientSecret(key: CryptoKey, oidc: OidcSettings): Promise<string | undefined> {
-  const opened = await openSession(key, secretAssociatedData, oidc.clientSecretCiphertext);
-  return opened.kind === 'opened' ? opened.session : undefined;
+  const opened = await openText(key, secretAssociatedData, oidc.clientSecretCiphertext);
+  return opened.kind === 'opened' ? opened.text : undefined;
 }
 
 function sameProvider(stored: OidcSettings | null, update: OidcUpdate): stored is OidcSettings {
@@ -76,7 +76,7 @@ function sameProvider(stored: OidcSettings | null, update: OidcUpdate): stored i
 }
 
 async function secretCiphertext(deps: OidcSaveDeps, update: OidcUpdate): Promise<Uint8Array | undefined> {
-  if (update.clientSecret !== undefined) return sealSession(deps.sessionKey, secretAssociatedData, update.clientSecret);
+  if (update.clientSecret !== undefined) return sealText(deps.sessionKey, secretAssociatedData, update.clientSecret);
   const stored = (await deps.settings.read()).oidc;
   return sameProvider(stored, update) ? stored.clientSecretCiphertext : undefined;
 }

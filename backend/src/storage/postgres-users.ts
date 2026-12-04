@@ -1,7 +1,6 @@
 import { and, count, eq, isNull } from 'drizzle-orm';
 import type { NewUser, UserRecord, UserStore } from '../auth/auth-store';
-import type { Database } from './database';
-import type { Transaction } from './postgres-login-rows';
+import type { Database, Transaction } from './database';
 import { users } from './schema';
 import { isUuid } from './uuid-text';
 

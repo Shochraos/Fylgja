@@ -1,6 +1,6 @@
 import { type SQL, sql } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
-import type { Transaction } from './postgres-login-rows';
+import type { Transaction } from './database';
 
 export function loginLockQuery(loginId: string): SQL {
   return sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker-login:' || login_key, 0)) as locked

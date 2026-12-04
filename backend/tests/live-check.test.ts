@@ -20,11 +20,11 @@ import {
 } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
+import { parseSecretKey } from '../src/crypto/sealed-text';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
-import { parseSessionKey } from '../src/storage/session-cipher';
 import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
@@ -148,7 +148,7 @@ async function withStore<R>(
   run: (store: PostgresAccountStore) => Promise<R>,
   configured: readonly { readonly accountKey: string; readonly iban: string }[] = [fakeIng],
 ): Promise<R> {
-  const key = await parseSessionKey(sessionKey);
+  const key = await parseSecretKey(sessionKey);
   if (!database || !key) throw new Error('no test database');
   const db = openDatabase(database.url);
   try {

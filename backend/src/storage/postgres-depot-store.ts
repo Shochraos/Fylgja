@@ -5,9 +5,8 @@ import { type DepotSaveResult, type DepotStore, depotValueCurrency, type StoreDe
 import { isDepotProfile, isDepotStatement } from '../banking/depot-store-checks';
 import { requireValid } from '../banking/fints/checks';
 import type { DepotStatement, FailureReason } from '../banking/fints/types';
-import type { Database } from './database';
+import type { Database, Transaction } from './database';
 import { insertDepotSnapshot } from './postgres-depot-rows';
-import type { Transaction } from './postgres-login-rows';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { bankLogins, depots } from './schema';
 

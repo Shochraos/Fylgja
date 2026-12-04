@@ -4,9 +4,9 @@ import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../src/banking/fints/
 import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import type { ReadAccount } from '../src/banking/fints/types';
 import { syncAccount } from '../src/banking/sync';
+import { parseSecretKey } from '../src/crypto/sealed-text';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
-import { parseSessionKey } from '../src/storage/session-cipher';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -64,7 +64,7 @@ describe('a lost session key', () => {
     async () => {
       const keys = new Map<string, CryptoKey>();
       for (const name of ['first', 'second']) {
-        const key = await parseSessionKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
+        const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
         if (!key) throw new Error('fixture key invalid');
         keys.set(name, key);
       }
