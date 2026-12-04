@@ -216,6 +216,16 @@ class StatementBuilder {
     if (frame.holding) this.holdingField(frame.holding, tag, value, line);
     else if (this.frames.length === 1 && frame.name === 'GENL') this.generalField(tag, value, line);
     else if (this.frames.length === 1 && frame.name === 'ADDINFO') this.totalField(tag, value, line);
+    else if (this.frames.length === 1 && frame.name === 'SUBSAFE') this.subsafeField(tag, value, line);
+  }
+
+  private subsafeField(tag: string, value: string, line: number): void {
+    if ((tag !== '97A' && tag !== '97B') || !value.startsWith(':SAFE/')) return;
+    const field = qualified(value);
+    const expected = this.current(line).safekeeping;
+    const account = tag === '97A' && field ? safekeeping(field.rest) : undefined;
+    const same = account !== undefined && account.bankCode === expected?.bankCode && account.account === expected.account;
+    check(same, 'safekeeping', line);
   }
 
   private generalField(tag: string, value: string, line: number): void {

@@ -345,6 +345,40 @@ describe('accepted layouts', () => {
   });
 });
 
+describe('SUBSAFE safekeeping', () => {
+  const wrapped = (account: string): Lines => [...genl(), ':16R:SUBSAFE', account, ...bondFin, ':16S:SUBSAFE'];
+
+  test('keeps the holdings of a SUBSAFE that names the depot of the statement', () => {
+    const statement = parsed(crlf(wrapped(safe)));
+    expect(statement.holdings.map((holding) => holding.isin)).toEqual(['DE0001102580']);
+  });
+
+  test('keeps a SUBSAFE that names the depot of its own page', () => {
+    const lines = [...genl('1/MORE'), ...shareFin, ...genl('2/LAST'), ':16R:SUBSAFE', safe, ...bondFin, ':16S:SUBSAFE'];
+    expect(parsed(crlf(lines)).holdings.map((holding) => holding.isin)).toEqual(['IE00B5BMR087', 'DE0001102580']);
+  });
+
+  test('ignores other qualifiers in a SUBSAFE', () => {
+    const statement = parsed(crlf(wrapped(':97A::OTHR//50010517/9999999902')));
+    expect(statement.holdings).toHaveLength(1);
+  });
+
+  test.each([
+    ['another depot', ':97A::SAFE//50010517/9999999902'],
+    ['another bank', ':97A::SAFE//50010518/9999999901'],
+    ['an unreadable account', ':97A::SAFE//50010517/9999-01'],
+    ['a 97B account', ':97B::SAFE//ABRD/9999999901'],
+    ['a 97B account with a data source scheme', ':97B::SAFE/OTHR/ABRD/9999999901'],
+    ['a 97A account with a data source scheme', ':97A::SAFE/OTHR/50010517/9999999901'],
+  ])('rejects a SUBSAFE that names %s at its line', (_name, account) => {
+    const lines = wrapped(account);
+    expect(rejected(crlf(lines))).toMatchObject({
+      reason: 'depotInvalid',
+      position: { line: lineOf(lines, account), expected: 'safekeeping', found: account.slice(0, 5) },
+    });
+  });
+});
+
 type Fault = readonly [name: string, lines: Lines, expected: Mt535Rule, reason?: 'depotIncomplete'];
 
 const twoPages = (first: Lines, second: Lines): Lines => [...first, ...shareFin, ...second, ...secondFin];
