@@ -1,6 +1,6 @@
 import type { AccountState, AccountStore, BookingEvidence, BookingOccurrence, Delivery, StoredBooking } from './account-store';
-import { haltsAuthentication } from './fints/auth-halt-reasons';
 import { bookingEvidence, bookingId, bookingMatchKey } from './booking-identity';
+import { haltsAuthentication } from './fints/auth-halt-reasons';
 import { isRecord, isUnknownArray } from './fints/checks';
 import type { BookedBalance, Booking, FailureReason, PendingEntry, ReadAccount, ReadResult, ReadWindow } from './fints/types';
 import { isFailureReason } from './fints/types';
