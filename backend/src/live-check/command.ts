@@ -20,6 +20,7 @@ import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBooking
 import { reportDepots } from './depot-report';
 import { readImportFile } from './import-file';
 import { type HiddenTerminal, readHidden } from './prompt';
+import { hintFor, reasonHints } from './reason-hints';
 import { checkWindow, type LiveCommand, type LiveConfig, parseCommand, readLiveConfig, setupMessages } from './settings';
 import { readStoreSettings } from './store-settings';
 
@@ -68,16 +69,6 @@ const notReset = 'Authentication was not reset. Note the reason above.';
 const sessionDiscarded = 'Authentication reset and the saved FinTS session discarded. The next read logs in again.';
 const notRecovered = 'Recovery did not finish. Note the reason above.';
 const notImported = 'The import did not finish. Note the reason above.';
-type HintedReason = 'accountKeyMismatch' | 'sessionUnreadable' | 'sessionFormatUnknown' | 'stateUnreadable';
-const reasonHints: Readonly<Record<HintedReason, string>> = {
-  accountKeyMismatch:
-    'The saved account does not match FINANCE_TRACKER_ACCOUNTS, or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN.',
-  sessionUnreadable:
-    'The saved FinTS session could not be decrypted. If the previous FINANCE_TRACKER_SESSION_KEY cannot be restored, run reset-auth, then try again.',
-  sessionFormatUnknown:
-    'The saved FinTS session was written by a newer version of this app or is damaged. Update the app; if it is already current, run reset-auth --discard-session. Nothing was changed.',
-  stateUnreadable: 'The saved sync state could not be read. If this repeats, restore the database from your latest backup.',
-};
 const importRefusals: Readonly<Record<ImportRefusal, string>> = {
   importInvalid: 'The file is invalid or has bookings after the saved checkpoint. Nothing was imported.',
   importConflict: 'The file disagrees with bookings already saved for this account. Nothing was imported.',
@@ -91,15 +82,12 @@ function refuse(io: LiveCheckIo, message: string): number {
   return 2;
 }
 
-function isHintedReason(reason: string | undefined): reason is HintedReason {
-  return reason !== undefined && Object.hasOwn(reasonHints, reason);
-}
-
 function report(io: LiveCheckIo, result: Reported, unfinishedHint: string, prefix = ''): number {
   io.out(`${prefix}${result.reason === undefined ? result.kind : `${result.kind} (${result.reason})`}`);
   const hint = hints[result.kind] ?? (unfinished.has(result.kind) ? unfinishedHint : undefined);
   if (hint !== undefined) io.out(hint);
-  if (isHintedReason(result.reason)) io.out(reasonHints[result.reason]);
+  const reasonHint = hintFor(reasonHints, result.reason);
+  if (reasonHint !== undefined) io.out(reasonHint);
   return 1;
 }
 

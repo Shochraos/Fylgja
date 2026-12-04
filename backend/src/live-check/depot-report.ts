@@ -1,4 +1,5 @@
 import type { DepotOutcome } from '../banking/depot-sync';
+import { depotSaveHints, hintFor } from './reason-hints';
 
 export type FailureReport = (result: { readonly kind: string; readonly reason?: string }, prefix: string) => void;
 
@@ -16,6 +17,8 @@ export function reportDepots(outcomes: readonly DepotOutcome[], out: (line: stri
     else if (result.kind === 'deliveryFailed') {
       out(`${prefix}deliveryFailed (${result.reason})`);
       out(saveFailed);
+      const hint = hintFor(depotSaveHints, result.reason);
+      if (hint !== undefined) out(hint);
     } else if (result.kind === 'failed' && result.authRejected) failure({ kind: 'authHalted', reason: result.reason }, prefix);
     else failure(result, prefix);
   }

@@ -13,6 +13,8 @@ import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './f
 const savedLine = 'Saved to the database.';
 const unfinishedDepot = 'The depot read did not finish. Note the reason above.';
 const depotSaveFailed = 'Saving that depot failed. Nothing was saved for it.';
+const depotKeyMismatch =
+  'The saved depot does not match FINANCE_TRACKER_DEPOTS. Keep each depot name with the depot number it was first saved with.';
 const completeLine = `${fakeDepot.depotKey}: complete: 2 holdings on 2026-01-31.`;
 const frameLine = 'mt535 line=39 of=38 expected=end kind=none previous=:16S: endings=crlf';
 const missingDepot = { depotKey: 'missing-depot-fixture', depotNumber: '99' };
@@ -168,6 +170,15 @@ describe.skipIf(!databaseAvailable)('depot', () => {
     expect(result.code).toBe(1);
     expect(result.out).toEqual([`${fakeDepot.depotKey}: deliveryFailed (deliveryFailed)`, depotSaveFailed]);
     expect(await stored()).toEqual({ statements: 0, holdings: 0 });
+  });
+
+  test('a depot name saved with another depot number names FINANCE_TRACKER_DEPOTS and saves nothing', async () => {
+    expect((await run('depot')).code).toBe(0);
+    await withSql((sql) => sql`update depots set depot_number = '46'`);
+    const result = await run('depot');
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([`${fakeDepot.depotKey}: deliveryFailed (accountKeyMismatch)`, depotSaveFailed, depotKeyMismatch]);
+    expect(await stored()).toEqual({ statements: 1, holdings: 2 });
   });
 
   test('a refused login halts the depot command like read', async () => {
