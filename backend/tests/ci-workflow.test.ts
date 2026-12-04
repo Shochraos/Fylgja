@@ -116,13 +116,13 @@ describe('backend.yml Docker job', () => {
     expect(generate).toContain('sudo chown 4321:4321 "$RUNNER_TEMP/import/bookings.json"');
   });
 
-  test('imports the synthetic file through the real entrypoint as another user from a read-only mount', () => {
+  test('imports the synthetic file through the live-check command as another user from a read-only mount', () => {
     const index = position(/ app import --file=\/import\/bookings\.json/);
     const step = runs[index] ?? '';
     const command = step.split('\n').find((line) => line.includes(' app import ')) ?? '';
-    expect(command).toContain('docker compose --profile bundled-db run --rm -T --user 4321:4321 ');
-    expect(command).toContain(' -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" ');
-    expect(command).not.toContain('--entrypoint');
+    expect(command).toContain(
+      'docker compose --profile bundled-db run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+    );
     expect(step).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
     expect(step).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
     expect(index).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
@@ -192,16 +192,16 @@ describe('backend.yml Podman job', () => {
     expect(runs[generate]).toContain('chmod 644 "$RUNNER_TEMP/import/bookings.json"');
   });
 
-  test('imports the synthetic file cold through the real entrypoint from a read-only mount', () => {
+  test('imports the synthetic file cold through the live-check command from a read-only mount', () => {
     const restart = runs.indexOf('podman compose --profile bundled-db down --volumes');
     const step = runs[importIndex] ?? '';
     const command = step.split('\n').find((line) => line.includes(' app import ')) ?? '';
     expect(restart).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
     expect(importIndex).toBeGreaterThan(restart);
     expect(importIndex).toBeLessThan(runs.length - 1);
-    expect(command).toContain('podman compose --profile bundled-db run --rm -T ');
-    expect(command).toContain(' -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" ');
-    expect(command).not.toContain('--entrypoint');
+    expect(command).toContain(
+      'podman compose --profile bundled-db run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+    );
     expect(step).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
     expect(step).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
   });
@@ -210,6 +210,55 @@ describe('backend.yml Podman job', () => {
     const cleanup = steps.at(-1);
     expect(cleanup?.run).toBe('podman compose --profile bundled-db down --volumes');
     expect(cleanup?.if).toBe('always()');
+  });
+});
+
+describe('backend.yml API server steps', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(workflows, 'backend.yml'), 'utf8')) as { jobs: Record<string, Job> };
+  const jobs = ['docker', 'podman'];
+  const stepsOf = (name: string) => workflow.jobs[name]?.steps ?? [];
+  const named = (name: string, step: string) => stepsOf(name).findIndex((item) => item.name === step);
+  const runOf = (name: string, step: string) => stepsOf(name)[named(name, step)]?.run ?? '';
+
+  test.each(jobs)('the %s job starts the server after the import and before the cleanup', (name) => {
+    const importIndex = stepsOf(name).findIndex((step) => importRun.test(step.run ?? ''));
+    const start = named(name, 'Start the API server');
+    const wait = named(name, 'Wait for the API server');
+    const setup = named(name, 'Set up the first admin and see the imported account');
+    expect(runOf(name, 'Start the API server')).toBe(`${name} compose --profile bundled-db up --detach app`);
+    expect(start).toBe(importIndex + 1);
+    expect(wait).toBe(start + 1);
+    expect(setup).toBe(wait + 1);
+    expect(setup).toBe(stepsOf(name).length - 2);
+  });
+
+  test.each(jobs)('the %s job waits for the health route in a bounded loop', (name) => {
+    const run = runOf(name, 'Wait for the API server');
+    expect(run).toStartWith('set -euo pipefail\n');
+    expect(run).toContain('for attempt in $(seq 1 30); do');
+    expect(run).toContain('curl -fsS http://127.0.0.1:8080/api/health');
+    expect(run).toContain('sleep 1');
+    expect(run).toContain(`${name} compose --profile bundled-db logs app`);
+    expect(run).toEndWith('exit 1\n');
+  });
+
+  test.each(jobs)('the %s job sets up an admin with a generated, masked password and reads the accounts', (name) => {
+    const run = runOf(name, 'Set up the first admin and see the imported account');
+    const lines = run.split('\n');
+    expect(lines[0]).toBe('set -euo pipefail');
+    expect(lines).toContain('password="$(openssl rand -hex 24)"');
+    expect(lines.indexOf('echo "::add-mask::$password"')).toBe(lines.indexOf('password="$(openssl rand -hex 24)"') + 1);
+    expect(run).toContain(`test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true`);
+    expect(run).toContain(`PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}'`);
+    expect(run).toContain(
+      `-H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8080' --data-binary @- http://127.0.0.1:8080/api/setup`,
+    );
+    expect(run).toContain('echo "::add-mask::$session"');
+    expect(run).toContain('curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts');
+    expect(run).toContain(`jq -e '[.items[] | select(.kind == "account")] | length == 1'`);
+    expect(run).not.toMatch(/echo "\$password"|printf '%s\\n' "\$password"|--arg password/);
+    expect(run).not.toContain('-b ');
+    expect(run).not.toContain('--cookie');
   });
 });
 
@@ -268,6 +317,46 @@ describe('workflow guard matchers', () => {
     ['live check in a quoted value', 'run: "bun run live-check"', 'live-check'],
   ])('flags %s', (_name, text, expected) => {
     expect(forbiddenWorkflowText(text)).toContain(expected);
+  });
+
+  test.each([
+    [
+      'the Docker import',
+      'run: docker compose --profile bundled-db run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+    ],
+    [
+      'the Podman import',
+      'run: podman compose --profile bundled-db run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+    ],
+    ['an import without options', 'run: docker compose run --rm -T --entrypoint live-check app import --file=/import/bookings.json'],
+  ])('accepts %s through the live-check entrypoint', (_name, text) => {
+    expect(forbiddenWorkflowText(text)).toEqual([]);
+  });
+
+  test.each([
+    ['read', 'run: docker compose run --rm -T --entrypoint live-check app read --from=2026-01-01 --to=2026-01-02'],
+    ['accounts', 'run: docker compose run --rm -T --entrypoint live-check app accounts'],
+    ['depot', 'run: docker compose run --rm -T --entrypoint live-check app depot'],
+    ['reset-auth', 'run: docker compose run --rm -T --entrypoint live-check app reset-auth'],
+    ['recover', 'run: docker compose run --rm -T --entrypoint live-check app recover'],
+    ['exec', 'run: docker compose exec -T app live-check import --file=/import/bookings.json'],
+    ['the script path', 'run: docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/live-check.ts import --file=/x'],
+    ['the wrapper path', 'run: sh backend/scripts/live-check.sh import --file=/x'],
+    ['an equals entrypoint', 'run: docker compose run --rm -T --entrypoint=live-check app import --file=/x'],
+    ['a longer command name', 'run: docker compose run --rm -T --entrypoint live-check app import-all --file=/x'],
+    ['a longer entrypoint', 'run: docker compose run --rm -T --entrypoint live-checks app import --file=/x'],
+    ['another service', 'run: docker compose run --rm -T --entrypoint live-check other import --file=/x'],
+    [
+      'a second command after the import',
+      'run: docker compose run --rm -T --entrypoint live-check app import --file=/x && live-check read',
+    ],
+    ['live-check hidden in an option', 'run: docker compose run --rm -T --entrypoint live-check --label=live-check app import --file=/x'],
+    [
+      'live-check hidden in an option value',
+      'run: docker compose run --rm -T --entrypoint live-check -v "/x/live-check.ts:/y" app import --file=/x',
+    ],
+  ])('flags the live check with %s', (_name, text) => {
+    expect(forbiddenWorkflowText(text)).toContain('live-check');
   });
 
   test('accepts the backend steps', () => {

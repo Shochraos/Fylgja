@@ -98,10 +98,39 @@ jobs:
         run: docker compose --profile bundled-db down --volumes
       - name: Import the synthetic file as another user from a read-only mount
         run: |
-          out="$(docker compose --profile bundled-db run --rm -T --user 4321:4321 -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
+          out="$(docker compose --profile bundled-db run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
           printf '%s\n' "$out"
           grep -Fx 'imported: 2 new, 0 already saved.' <<<"$out"
           grep -Fx 'Start the next read on or before 2026-01-20.' <<<"$out"
+      - name: Start the API server
+        run: docker compose --profile bundled-db up --detach app
+      - name: Wait for the API server
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose --profile bundled-db logs app
+          exit 1
+      - name: Set up the first admin and see the imported account
+        run: |
+          set -euo pipefail
+          umask 077
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true
+          headers="$RUNNER_TEMP/setup-headers.txt"
+          PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}' \
+            | curl -fsS -o /dev/null -D "$headers" -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8080' --data-binary @- http://127.0.0.1:8080/api/setup
+          session="$(grep -i -m 1 '^set-cookie: ft_session=' "$headers" | sed -E 's/^[^=]*=([^;]*).*$/\1/' | tr -d '\r')"
+          rm -f "$headers"
+          echo "::add-mask::$session"
+          test -n "$session"
+          accounts="$(curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts)"
+          jq -e '[.items[] | select(.kind == "account")] | length == 1' <<<"$accounts"
       - name: Remove the bundled database
         if: always()
         run: docker compose --profile bundled-db down --volumes
@@ -149,10 +178,39 @@ jobs:
         run: podman compose --profile bundled-db down --volumes
       - name: Import the synthetic file from a read-only mount
         run: |
-          out="$(podman compose --profile bundled-db run --rm -T -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
+          out="$(podman compose --profile bundled-db run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
           printf '%s\n' "$out"
           grep -Fx 'imported: 2 new, 0 already saved.' <<<"$out"
           grep -Fx 'Start the next read on or before 2026-01-20.' <<<"$out"
+      - name: Start the API server
+        run: podman compose --profile bundled-db up --detach app
+      - name: Wait for the API server
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          podman compose --profile bundled-db logs app
+          exit 1
+      - name: Set up the first admin and see the imported account
+        run: |
+          set -euo pipefail
+          umask 077
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true
+          headers="$RUNNER_TEMP/setup-headers.txt"
+          PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}' \
+            | curl -fsS -o /dev/null -D "$headers" -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8080' --data-binary @- http://127.0.0.1:8080/api/setup
+          session="$(grep -i -m 1 '^set-cookie: ft_session=' "$headers" | sed -E 's/^[^=]*=([^;]*).*$/\1/' | tr -d '\r')"
+          rm -f "$headers"
+          echo "::add-mask::$session"
+          test -n "$session"
+          accounts="$(curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts)"
+          jq -e '[.items[] | select(.kind == "account")] | length == 1' <<<"$accounts"
       - name: Remove the bundled database
         if: always()
         run: podman compose --profile bundled-db down --volumes

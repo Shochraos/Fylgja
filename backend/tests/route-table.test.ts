@@ -19,12 +19,11 @@ const publicRoutes = [
 
 const sampleId = '00000000-0000-4000-8000-000000000001';
 
-test('every public route is in the R19 list', () => {
+test('the public routes are exactly the R19 list', () => {
   const listed = routeSpecs()
     .filter((spec) => spec.access === 'public')
     .map((spec) => `${spec.method} ${spec.path}`);
-  expect(listed.length).toBeGreaterThan(0);
-  for (const route of listed) expect(publicRoutes).toContain(route);
+  expect(listed.sort()).toEqual([...publicRoutes].sort());
 });
 
 test('every route is unique', () => {

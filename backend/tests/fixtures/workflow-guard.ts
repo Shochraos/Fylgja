@@ -1,5 +1,7 @@
 const secretExpression = /\$\{\{[^}]*\bsecrets\b/;
 const syntheticVerifier = 'bun run --no-env-file verify:fints --mode=synthetic </dev/null';
+const allowedImport =
+  /(?<=^|\s)--entrypoint live-check(?:\s+-(?:(?!live-check)\S)+(?:\s+"(?:(?!live-check)[^"])*")?)*\s+app\s+import(?=\s|$)/g;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -11,7 +13,7 @@ function parseWorkflow(text: string): unknown {
 
 function inspectText(text: string, found: Set<string>): void {
   if (secretExpression.test(text)) found.add('secret reference');
-  if (text.includes('live-check')) found.add('live-check');
+  if (text.replaceAll(allowedImport, '').includes('live-check')) found.add('live-check');
 }
 
 function walk(value: unknown, found: Set<string>): void {
