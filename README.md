@@ -121,13 +121,23 @@ The reader requests closed booking dates within the period the bank advertises. 
 
 The app has users with their own data. Every account and depot belongs to one user, and other users cannot see it.
 
-There is no sign-in page yet; until the frontend exists, use the API through your reverse proxy. Create the first admin right after the first start. The username takes 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`, and the password 12 to 256 characters. Replace the address with your `FINANCE_TRACKER_PUBLIC_URL` and run the commands in bash or zsh; the password prompt is hidden:
+There is no sign-in page yet; until the frontend exists, use the API through your reverse proxy. Create the first admin right after the first start. The username takes 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`, and the password 12 to 256 characters. Replace the address with your `FINANCE_TRACKER_PUBLIC_URL`; without a public URL, use `http://localhost:8080` on the server itself. Run the commands in bash or zsh; the password prompt is hidden. Every request other than `GET` needs the `Content-Type` and `Origin` headers shown here, and the cookie jar keeps the session cookie between requests:
 
 ```bash
 URL=https://finance.example.internal
+JAR="$(mktemp)"
 printf 'Password: ' && read -rs PASSWORD && echo
-PASSWORD="$PASSWORD" jq -n '{username: "admin", password: env.PASSWORD}' | curl -fsS -H 'Content-Type: application/json' -H "Origin: $URL" --data-binary @- "$URL/api/setup"
+PASSWORD="$PASSWORD" jq -n '{username: "admin", password: env.PASSWORD}' | curl -fsS -c "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" --data-binary @- "$URL/api/setup"
+curl -fsS -b "$JAR" "$URL/api/accounts"
+```
+
+To sign in again later, for example after the session has ended, post the same body to `/api/auth/login`, then use the API with the cookie jar. Remove the password and the jar when you are done:
+
+```bash
+PASSWORD="$PASSWORD" jq -n '{username: "admin", password: env.PASSWORD}' | curl -fsS -c "$JAR" -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" --data-binary @- "$URL/api/auth/login"
+curl -fsS -b "$JAR" "$URL/api/accounts"
 unset PASSWORD
+rm "$JAR"
 ```
 
 The setup works only while no user exists, and it makes the new admin the owner of every account, depot and bank login that the live check saved before. Sign-in uses the `ft_session` cookie. A session ends after 7 days without use and at the latest after 30 days. After 5 failed sign-ins for one username from one address within 15 minutes, further attempts for that username from that address wait until the 15 minutes have passed.
@@ -139,7 +149,7 @@ For sign-in through an OpenID Connect provider, register the app with the provid
 Admins can:
 
 - make another user an admin or take that role away;
-- disable and enable users, which ends their sessions;
+- disable and enable users; disabling ends their sessions;
 - reset a user's password: the answer shows a temporary password once, and the user must change it at the next sign-in;
 - delete a user together with every bank login, account and depot they own. This is refused while a live check uses one of these logins.
 
@@ -152,24 +162,24 @@ All routes answer with JSON under `/api/`. Every request other than `GET` must s
 These routes need no session:
 
 - `GET /api/health` answers `{ "ok": true }`.
-- `GET /api/setup` says whether the first admin is still missing; `POST /api/setup` creates the first admin and signs in.
+- `GET /api/setup` says whether the first admin is still missing; `POST /api/setup` creates the first admin and signs in. Body: `{ "username", "password", "displayName"? }`.
 - `GET /api/auth/options` says whether registration and OIDC are available.
-- `POST /api/auth/login` and `POST /api/auth/register` sign in or create a local user.
+- `POST /api/auth/login` signs in with `{ "username", "password" }`. `POST /api/auth/register` creates a local user and signs in with `{ "username", "password", "displayName"? }`.
 - `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback` sign in through the OIDC provider.
 
 These routes need a session:
 
-- `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` sign out, show the signed-in user and change the password.
-- `POST /api/auth/oidc/link` and `DELETE /api/auth/oidc/link` link and unlink the OIDC identity.
+- `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` sign out, show the signed-in user and change the password. The password change takes `{ "current"?, "next" }`; `current` is the present password; it is not needed for a user without a password or after an admin reset the password.
+- `POST /api/auth/oidc/link` and `DELETE /api/auth/oidc/link` link and unlink the OIDC identity. They need no body.
 - `GET /api/accounts` lists the accounts and depots you can see.
 - `GET /api/accounts/:id/bookings`, `GET /api/accounts/:id/pending`, `GET /api/accounts/:id/balances` and `GET /api/accounts/:id/runs` show the bookings, the pending entries, the booked balances and the recent runs of one account.
 - `GET /api/depots/:id/statements`, `GET /api/depots/:id/statements/:statementId` and `GET /api/depots/:id/latest` show the saved snapshots of one depot and their holdings.
 
 These routes need an admin session:
 
-- `GET /api/admin/settings` and `PUT /api/admin/settings` show and change registration and the OIDC settings.
+- `GET /api/admin/settings` and `PUT /api/admin/settings` show and change registration and the OIDC settings. The change takes `{ "registrationOpen"?, "oidc"? }`, where `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }` or `null` to switch OIDC off. `clientSecret` is required on the first save and whenever the issuer or the client ID changes; without it, the saved secret is kept.
 - `GET /api/admin/users` lists the users.
-- `POST /api/admin/users/:id/admin`, `POST /api/admin/users/:id/disable`, `POST /api/admin/users/:id/enable`, `POST /api/admin/users/:id/password-reset` and `DELETE /api/admin/users/:id` carry out the admin actions above.
+- `POST /api/admin/users/:id/admin`, `POST /api/admin/users/:id/disable`, `POST /api/admin/users/:id/enable`, `POST /api/admin/users/:id/password-reset` and `DELETE /api/admin/users/:id` carry out the admin actions above. The admin role change takes `{ "admin": true }` or `{ "admin": false }`.
 
 A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 
@@ -290,6 +300,8 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 ### The session key
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
+
+The key also encrypts the OIDC client secret. After a key change, the server can no longer decrypt the saved secret: `GET /api/auth/oidc/start` then sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`, although the sign-in options still offer the OIDC button. An admin fixes this by saving the OIDC settings again with `PUT /api/admin/settings` and the client secret. A save without `clientSecret` for the same issuer and client ID keeps the unreadable secret, so OIDC stays off.
 
 If the key is lost or changed after a read, the stored session can no longer be decrypted. `read`, `accounts` and `import` then end with `failed (sessionUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
 
