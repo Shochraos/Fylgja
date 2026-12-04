@@ -91,6 +91,7 @@ test('depot names a missing depot list', () => {
   expect(exitCode).toBe(2);
   expect(stdout.toString()).toBe('');
   expect(stderr.toString()).toBe(`${setupMessages.depotsMissing}\n`);
+  expectNoCanaries(stdout.toString(), stderr.toString());
 });
 
 test('refuses an invalid account list without echoing it', () => {

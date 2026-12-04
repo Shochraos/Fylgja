@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { describeDiagnostic, describeTrace } from '../src/live-check/diagnostic-trace';
+import { type DepotReader, syncDepots } from '../src/banking/depot-sync';
+import { fakeDepot, fakeDepotStatement, fakeIng, fakeIngBank, fakeNow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { createIngConnection, type IngConnection } from '../src/banking/fints/ing-connection';
+import type { DiagnosticEvent } from '../src/banking/fints/ing-reader';
+import { describeDiagnostic, describeTrace, diagnosticTrace } from '../src/live-check/diagnostic-trace';
 import { expectPrivateOutput } from './fixtures/canaries';
+import { MemoryAccountStore } from './fixtures/memory-account-store';
+import { MemoryDepotStore } from './fixtures/memory-depot-store';
 
 const noExchange = 'No messages were exchanged with ING.';
 
@@ -174,5 +180,70 @@ describe('diagnostic lines', () => {
     });
     expect(line).toBe(`#2 sent HNHBK:1 | reply (${label}) | header unavailable`);
     expectPrivateOutput(line, '');
+  });
+});
+
+describe('several depots', () => {
+  const loginKey = '50010517';
+  const depots = [
+    { depotKey: 'rejected-depot', depotNumber: fakeDepot.depotNumber },
+    { depotKey: 'complete-depot', depotNumber: fakeDepot.depotNumber },
+  ];
+  const frameLine = 'mt535 line=39 of=38 expected=end kind=none previous=:16S: endings=crlf';
+
+  function depotReader(events: DiagnosticEvent[]): DepotReader {
+    const connections = new Map(
+      depots.map((depot, index) => {
+        const profile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: [], depots: [depot] };
+        const bank = fakeIngBank(index === 0 ? 'depot-frame' : 'depot');
+        const connection = createIngConnection(profile, bank.exchange, fakeNow, (event) => {
+          events.push(event);
+        });
+        return [depot.depotKey, connection] as const;
+      }),
+    );
+    let last: IngConnection | undefined;
+    return {
+      readDepot: (depotKey, previousSession) => {
+        last = connections.get(depotKey);
+        if (!last) throw new Error('unknown depot');
+        return last.readDepot(depotKey, previousSession);
+      },
+      session: () => last?.session(),
+    };
+  }
+
+  async function diagnosedRun() {
+    const events: DiagnosticEvent[] = [];
+    const store = new MemoryDepotStore(depots.map((depot) => ({ ...depot, bankCode: loginKey })));
+    const login = new MemoryAccountStore([], undefined, undefined, loginKey);
+    const keys = depots.map((depot) => depot.depotKey);
+    const result = await syncDepots(login, store, loginKey, keys, depotReader(events));
+    return { result, store, lines: diagnosticTrace(events, result) };
+  }
+
+  test('prints the mt535 line once, after the rejected depot and before the next depot', async () => {
+    const { result, store, lines } = await diagnosedRun();
+    expect(result).toEqual({
+      kind: 'synced',
+      depots: [
+        { depotKey: 'rejected-depot', result: { kind: 'incomplete', reason: 'depotInvalid' } },
+        { depotKey: 'complete-depot', result: { kind: 'saved', statement: fakeDepotStatement } },
+      ],
+    });
+    expect(store.saved('complete-depot')).toEqual([fakeDepotStatement]);
+    expect(lines.filter((line) => line.startsWith('mt535 '))).toEqual([frameLine]);
+    const depotOrders = lines.flatMap((line, index) => (line.startsWith('#') && line.includes(' HKWPD:') ? [index] : []));
+    const frame = lines.indexOf(frameLine);
+    expect(depotOrders).toHaveLength(2);
+    expect(depotOrders[0]).toBeLessThan(frame);
+    expect(frame).toBeLessThan(depotOrders[1] ?? -1);
+    expect(lines.at(-1)).not.toBe(frameLine);
+    expect(lines.some((line) => line.startsWith('failed stage:'))).toBe(false);
+    const text = lines.join('\n');
+    expectPrivateOutput(text, '');
+    for (const secret of [privateCanary, fakeDepot.depotNumber, 'DE0005190003', '519000', 'BAYERISCHE', '447500']) {
+      expect(text).not.toContain(secret);
+    }
   });
 });

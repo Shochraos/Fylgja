@@ -11,6 +11,9 @@ import { PostgresDepotStore } from '../../src/storage/postgres-depot-store';
 
 interface HoldingRow {
   readonly position: number;
+  readonly isin: string | null;
+  readonly wkn: string | null;
+  readonly name: string | null;
   readonly quantity: string;
   readonly quantity_kind: string;
   readonly price: string | null;
@@ -20,6 +23,7 @@ interface HoldingRow {
   readonly value_currency: string | null;
   readonly acquisition_price: string | null;
   readonly acquisition_currency: string | null;
+  readonly price_date: string | null;
 }
 
 interface StatementRow {
@@ -29,9 +33,23 @@ interface StatementRow {
   readonly holding_count: number;
 }
 
+interface DepotRow {
+  readonly bank_code: string;
+  readonly depot_number: string;
+}
+
+export interface StoredRows {
+  readonly depots: readonly DepotRow[];
+  readonly statements: readonly StatementRow[];
+  readonly holdings: readonly HoldingRow[];
+}
+
 function expectedHoldings(statement: DepotStatement): HoldingRow[] {
   return statement.holdings.map((holding, index) => ({
     position: index + 1,
+    isin: holding.isin ?? null,
+    wkn: holding.wkn ?? null,
+    name: holding.name ?? null,
     quantity: holding.quantity,
     quantity_kind: holding.quantityKind,
     price: holding.price?.value ?? null,
@@ -41,6 +59,7 @@ function expectedHoldings(statement: DepotStatement): HoldingRow[] {
     value_currency: holding.value?.currency ?? null,
     acquisition_price: holding.acquisitionPrice?.value ?? null,
     acquisition_currency: holding.acquisitionPrice?.currency ?? null,
+    price_date: holding.priceDate ?? null,
   }));
 }
 
@@ -61,15 +80,17 @@ function describe(result: DepotSyncResult): string {
   return 'reason' in outcome && outcome.reason ? `${outcome.kind} (${outcome.reason})` : outcome.kind;
 }
 
-async function storedRows(sql: SQL): Promise<{ statements: StatementRow[]; holdings: HoldingRow[] }> {
+async function storedRows(sql: SQL): Promise<StoredRows> {
+  const depots: DepotRow[] = await sql`select bank_code, depot_number from depots order by id`;
   const statements: StatementRow[] = await sql`select statement_date::text, total_minor::text, total_currency, holding_count
     from depot_statements order by id`;
-  const holdings: HoldingRow[] = await sql`select position, quantity::text, quantity_kind, price::text, price_kind, price_currency,
-    value_minor::text, value_currency, acquisition_price::text, acquisition_currency from depot_holdings order by statement_id, position`;
-  return { statements, holdings };
+  const holdings: HoldingRow[] = await sql`select position, isin, wkn, name, quantity::text, quantity_kind, price::text, price_kind,
+    price_currency, value_minor::text, value_currency, acquisition_price::text, acquisition_currency, price_date::text
+    from depot_holdings order by statement_id, position`;
+  return { depots, statements, holdings };
 }
 
-function storedExactly({ statements, holdings }: { statements: StatementRow[]; holdings: HoldingRow[] }): boolean {
+export function expectedRows(): StoredRows {
   const { statementDate, total } = fakeDepotStatement;
   const statement = {
     statement_date: statementDate,
@@ -77,7 +98,17 @@ function storedExactly({ statements, holdings }: { statements: StatementRow[]; h
     total_currency: total?.currency ?? null,
     holding_count: fakeDepotStatement.holdings.length,
   };
-  return Bun.deepEquals(statements, [statement]) && Bun.deepEquals(holdings, expectedHoldings(fakeDepotStatement));
+  const depot = { bank_code: ingBankCode, depot_number: fakeDepot.depotNumber };
+  return { depots: [depot], statements: [statement], holdings: expectedHoldings(fakeDepotStatement) };
+}
+
+export function storedExactly({ depots, statements, holdings }: StoredRows): boolean {
+  const expected = expectedRows();
+  return (
+    Bun.deepEquals(depots, expected.depots) &&
+    Bun.deepEquals(statements, expected.statements) &&
+    Bun.deepEquals(holdings, expected.holdings)
+  );
 }
 
 export async function depotHoldingsCheck(url: string, key: CryptoKey, label: string): Promise<[string, boolean]> {
