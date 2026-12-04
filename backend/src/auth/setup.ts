@@ -1,6 +1,7 @@
-import type { AuthFailure, SetupStore, UserRecord } from './auth-store';
+import type { AuthFailure } from './auth-failure';
+import type { SetupStore, UserRecord } from './auth-store';
+import { type NewUserInput, parseNewUser } from './new-user-input';
 import { hashPassword } from './password-hashing';
-import { type NewUserInput, parseNewUser } from './registration';
 
 export async function runSetup(
   deps: { readonly setup: SetupStore; readonly now: Date },

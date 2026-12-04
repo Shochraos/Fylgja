@@ -1,4 +1,5 @@
 import type { IdentityStore, OidcFlowPurpose, OidcFlowStore, SettingsStore, UserRecord } from './auth-store';
+import { displayNameMaximum } from './new-user-input';
 import type { OidcClaims } from './oidc-client';
 import { newSessionToken } from './session-token';
 import { usernameFromClaim } from './username-policy';
@@ -7,7 +8,6 @@ export const oidcFlowLifetimeMs = 600_000;
 
 const maximumUsernameAttempts = 100;
 const usernameMaximum = 64;
-const displayNameMaximum = 100;
 
 export interface StartedFlow {
   readonly state: string;

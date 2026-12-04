@@ -1,4 +1,5 @@
-import type { AuthFailure, UserRecord, UserStore } from './auth-store';
+import type { AuthFailure } from './auth-failure';
+import type { UserRecord, UserStore } from './auth-store';
 import { verifyPassword } from './password-hashing';
 import type { SignInThrottle } from './sign-in-throttle';
 import { normalizeUsername } from './username-policy';

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import type { AuthFailure, UserRecord } from '../src/auth/auth-store';
+import type { AuthFailure } from '../src/auth/auth-failure';
+import type { UserRecord } from '../src/auth/auth-store';
+import type { NewUserInput } from '../src/auth/new-user-input';
 import { verifyPassword } from '../src/auth/password-hashing';
-import { type NewUserInput, registerLocalUser } from '../src/auth/registration';
+import { registerLocalUser } from '../src/auth/registration';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAppSettingsStore } from '../src/storage/postgres-app-settings';
 import { PostgresUserStore } from '../src/storage/postgres-users';

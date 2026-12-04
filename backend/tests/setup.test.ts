@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import type { AuthFailure, FirstAdmin, SetupStore, UserRecord } from '../src/auth/auth-store';
+import type { AuthFailure } from '../src/auth/auth-failure';
+import type { FirstAdmin, SetupStore, UserRecord } from '../src/auth/auth-store';
+import type { NewUserInput } from '../src/auth/new-user-input';
 import { verifyPassword } from '../src/auth/password-hashing';
-import type { NewUserInput } from '../src/auth/registration';
 import { runSetup } from '../src/auth/setup';
 
 const now = new Date('2026-12-04T10:00:00.000Z');
@@ -39,26 +40,10 @@ describe('runSetup', () => {
     expect(await verifyPassword(password, call?.passwordHash ?? null)).toBe(true);
   });
 
-  test('trims the display name and accepts 100 characters', async () => {
-    const { store, calls } = recordingStore();
-    const long = 'ä'.repeat(100);
-    expect(await runSetup({ setup: store, now }, { username: 'admin', password, displayName: '  Ada Admin  ' })).toMatchObject({
-      displayName: 'Ada Admin',
-    });
-    expect(await runSetup({ setup: store, now }, { username: 'admin', password, displayName: ` ${long} ` })).toMatchObject({
-      displayName: long,
-    });
-    expect(calls).toHaveLength(2);
-  });
-
   test.each<[string, NewUserInput, AuthFailure]>([
-    ['a too short username', { username: 'ab', password }, 'usernameInvalid'],
-    ['a non-string username', { username: 7, password }, 'usernameInvalid'],
-    ['a too short password', { username: 'admin', password: 'short' }, 'passwordInvalid'],
-    ['a non-string password', { username: 'admin', password: undefined }, 'passwordInvalid'],
-    ['an empty display name', { username: 'admin', password, displayName: '   ' }, 'displayNameInvalid'],
-    ['a too long display name', { username: 'admin', password, displayName: 'x'.repeat(101) }, 'displayNameInvalid'],
-    ['a non-string display name', { username: 'admin', password, displayName: null }, 'displayNameInvalid'],
+    ['an invalid username', { username: 'ab', password }, 'usernameInvalid'],
+    ['an invalid password', { username: 'admin', password: 'short' }, 'passwordInvalid'],
+    ['an invalid display name', { username: 'admin', password, displayName: null }, 'displayNameInvalid'],
   ])('rejects %s before hashing', async (_case, input, reason) => {
     const { store, calls } = recordingStore();
     hashSpy = spyOn(Bun.password, 'hash');

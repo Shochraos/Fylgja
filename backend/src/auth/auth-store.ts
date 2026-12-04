@@ -47,18 +47,6 @@ export interface UserAdminStore {
   deleteUser(id: string): Promise<UserDeletion>;
 }
 
-export type AuthFailure =
-  | 'usernameInvalid'
-  | 'passwordInvalid'
-  | 'displayNameInvalid'
-  | 'usernameTaken'
-  | 'setupClosed'
-  | 'registrationClosed'
-  | 'credentialsRejected'
-  | 'accountDisabled'
-  | 'tooManyAttempts'
-  | 'currentPasswordRejected';
-
 export interface FirstAdmin {
   readonly username: string;
   readonly displayName: string;
