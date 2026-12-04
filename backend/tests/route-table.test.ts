@@ -3,27 +3,15 @@ import { createAppContext } from '../src/http/app-context';
 import { routeSpecs } from '../src/http/route-table';
 import { startServer } from '../src/http/server';
 import { closeDatabase, openDatabase } from '../src/storage/database';
+import { publicRoutes, servedRoutes } from './fixtures/api-routes';
 import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
-const publicRoutes = [
-  'GET /api/health',
-  'GET /api/setup',
-  'POST /api/setup',
-  'GET /api/auth/options',
-  'POST /api/auth/login',
-  'POST /api/auth/register',
-  'GET /api/auth/oidc/start',
-  'GET /api/auth/oidc/callback',
-];
-
 const sampleId = '00000000-0000-4000-8000-000000000001';
 
-test('the public routes are exactly the R19 list', () => {
-  const listed = routeSpecs()
-    .filter((spec) => spec.access === 'public')
-    .map((spec) => `${spec.method} ${spec.path}`);
-  expect(listed.sort()).toEqual([...publicRoutes].sort());
+test('every R19 public route is served', async () => {
+  const served = await servedRoutes();
+  expect(publicRoutes.filter((route) => !served.includes(route))).toEqual([]);
 });
 
 test('every route is unique', () => {
@@ -32,7 +20,7 @@ test('every route is unique', () => {
 });
 
 describe.skipIf(!databaseAvailable)('route table', () => {
-  test('every non-public route answers 401 signInRequired without a cookie', async () => {
+  test('without a cookie, exactly the routes outside the R19 list answer 401 signInRequired', async () => {
     await withTestDatabase(async (url) => {
       const db = openDatabase(url);
       const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
@@ -42,14 +30,20 @@ describe.skipIf(!databaseAvailable)('route table', () => {
       );
       const base = `http://127.0.0.1:${server.port}`;
       try {
-        const guarded = routeSpecs().filter((route) => route.access !== 'public');
-        expect(guarded.length).toBeGreaterThan(0);
-        for (const spec of guarded) {
-          const path = spec.path.replaceAll(/:[A-Za-z]+/g, sampleId);
-          const init = spec.method === 'GET' ? {} : { body: '{}', headers: { origin: base, 'content-type': 'application/json' } };
-          const response = await fetch(`${base}${path}`, { method: spec.method, ...init });
-          expect(`${spec.method} ${spec.path} ${response.status}`).toBe(`${spec.method} ${spec.path} 401`);
-          expect(await response.json()).toEqual({ error: 'signInRequired' });
+        const served = await servedRoutes();
+        expect(served.length).toBeGreaterThan(publicRoutes.length);
+        for (const route of served) {
+          const [method = '', template = ''] = route.split(' ');
+          const path = template.replaceAll(/:[A-Za-z]+/g, sampleId);
+          const init = method === 'GET' ? {} : { body: '{}', headers: { origin: base, 'content-type': 'application/json' } };
+          const response = await fetch(`${base}${path}`, { method, redirect: 'manual', ...init });
+          const text = await response.text();
+          if (publicRoutes.includes(route)) {
+            expect(`${route} ${text}`).not.toBe(`${route} {"error":"signInRequired"}`);
+          } else {
+            expect(`${route} ${response.status}`).toBe(`${route} 401`);
+            expect(JSON.parse(text)).toEqual({ error: 'signInRequired' });
+          }
         }
       } finally {
         await server.stop(true);

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { apiReasons } from '../src/http/api-reasons';
-import { routeSpecs } from '../src/http/route-table';
+import { servedRoutes } from './fixtures/api-routes';
 
 const readme = readFileSync(fileURLToPath(new URL('../../README.md', import.meta.url)), 'utf8');
 
@@ -28,13 +28,13 @@ test('the API reason table lists exactly the API reasons, once each', () => {
   expect([...listed].sort()).toEqual([...apiReasons].sort());
 });
 
-test('the API section names every route of the server', () => {
+test('the API section names every route of the server', async () => {
   const api = section('### API');
-  for (const spec of routeSpecs()) expect(api).toContain(`\`${spec.method} ${spec.path}\``);
+  for (const route of await servedRoutes()) expect(api).toContain(`\`${route}\``);
 });
 
-test('the README names no route that the server lacks', () => {
-  const served = new Set(routeSpecs().map((spec) => `${spec.method} ${spec.path}`));
+test('the README names no route that the server lacks', async () => {
+  const served = new Set(await servedRoutes());
   const named = new Set([...readme.matchAll(/`((?:GET|POST|PUT|PATCH|DELETE) \/api\/[^`\s?]*)`/g)].map((match) => match[1] ?? ''));
   expect([...named].filter((route) => !served.has(route))).toEqual([]);
   expect([...served].filter((route) => !named.has(route))).toEqual([]);

@@ -1,9 +1,8 @@
+import type { Context } from 'hono';
 import type { UserRecord } from '../auth/auth-store';
 import { newSessionToken } from '../auth/session-token';
 import type { AppContext } from './app-context';
 import { sessionCookie } from './cookies';
-import { jsonResponse } from './json-response';
-import { userJson } from './user-json';
 
 export async function issueSessionCookie(app: AppContext, user: UserRecord): Promise<string> {
   const { token, hash } = newSessionToken();
@@ -13,6 +12,6 @@ export async function issueSessionCookie(app: AppContext, user: UserRecord): Pro
   return sessionCookie(token);
 }
 
-export async function startSession(app: AppContext, user: UserRecord, status: number): Promise<Response> {
-  return jsonResponse({ user: userJson(user) }, status, { 'set-cookie': await issueSessionCookie(app, user) });
+export async function startSession(c: Context, app: AppContext, user: UserRecord): Promise<void> {
+  c.header('Set-Cookie', await issueSessionCookie(app, user));
 }

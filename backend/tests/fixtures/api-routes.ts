@@ -1,0 +1,36 @@
+import type { Hono } from 'hono';
+import type { ApiEnv } from '../../src/http/api-env';
+import { type AppContext, createAppContext } from '../../src/http/app-context';
+import { createServerApp } from '../../src/http/server-app';
+import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { newKey } from './postgres-store';
+
+export const publicRoutes: readonly string[] = [
+  'GET /api/health',
+  'GET /api/setup',
+  'POST /api/setup',
+  'GET /api/auth/options',
+  'POST /api/auth/login',
+  'POST /api/auth/register',
+  'GET /api/auth/oidc/start',
+  'GET /api/auth/oidc/callback',
+];
+
+export function routeKeys(app: Hono<ApiEnv>): readonly string[] {
+  return [...new Set(app.routes.filter((route) => route.method !== 'ALL').map((route) => `${route.method} ${route.path}`))];
+}
+
+export async function withOfflineContext<T>(run: (context: AppContext) => T | Promise<T>): Promise<T> {
+  const url = 'postgres://offline@127.0.0.1:1/offline';
+  const db = openDatabase(url);
+  const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
+  try {
+    return await run(createAppContext(db, settings, () => new Date()));
+  } finally {
+    await closeDatabase(db);
+  }
+}
+
+export function servedRoutes(): Promise<readonly string[]> {
+  return withOfflineContext((context) => routeKeys(createServerApp(context, { accessLog: () => undefined })));
+}
