@@ -160,6 +160,7 @@ export function fakeIngBank(
   const ibanOnlyInDiscovery = scenario === 'sepa-iban-only' || scenario === 'sepa-iban-absent';
   const several = scenario === 'several-accounts';
   const depot = isDepotScenario(scenario) ? scenario : undefined;
+  const depotSepa = depot === 'depot-sepa';
   const sepaRefresh = scenario === 'sepa-refresh' || scenario === 'sepa-conflict' || ibanOnlyInDiscovery || several;
   const fixtureAccount = (order: AccountOrder) => {
     if (!several) return { number: '0000000042', ...giroFixture };
@@ -276,11 +277,11 @@ export function fakeIngBank(
         [
           'HIRMG:2:2+0020::Accepted+3920::One step:999',
           ...(identity.systemId === '0' ? [`HISYN:3:4${scenario === 'wrong-system-ref' ? ':777' : ''}+${systemId}`] : []),
-          ...parameters(7, sepaRefresh),
+          ...parameters(7, sepaRefresh || depotSepa),
           ...synchronizedUser,
           `HIKIM:${afterUser}:2+Private+${privateCanary}`,
-          ...(sepaRefresh ? [sepaParameters(afterUser + 1)] : []),
-          ...(depot ? depotBankParameters(depot, afterUser + 1) : []),
+          ...(sepaRefresh || depotSepa ? [sepaParameters(afterUser + 1)] : []),
+          ...(depot ? depotBankParameters(depot, afterUser + (depotSepa ? 2 : 1)) : []),
           ...(scenario === 'redirect-bpd' ? [`HIKOM:${afterUser + 1}:4+280:50010517+1+3:https?:?/?/synthetic.invalid`] : []),
         ],
         undefined,
@@ -291,7 +292,7 @@ export function fakeIngBank(
     const sepa = request.findSegment('HKSPA');
     if (sepa) {
       seen.push('HKSPA');
-      fixtureAssert(sepaRefresh && (!several || seen.filter((request) => request === 'HKSPA').length === 1));
+      fixtureAssert((sepaRefresh || depotSepa) && (!several || seen.filter((request) => request === 'HKSPA').length === 1));
       const account = scenario === 'sepa-conflict' ? 'DE84500105170000000041' : fakeIng.iban;
       const otherRow = `J:DE43500105170000000041:INGDDEFFXXX:0000000041::280:${bankId}`;
       const severalRows = [

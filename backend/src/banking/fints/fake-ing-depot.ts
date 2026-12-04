@@ -7,6 +7,7 @@ export const depotScenarios = [
   'depot',
   'depot-pages',
   'depot-repeated-mark',
+  'depot-sepa',
   'depot-wrong-account',
   'depot-total',
   'depot-frame',

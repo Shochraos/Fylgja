@@ -88,20 +88,21 @@ const frameRules: Readonly<Record<FrameKind, ReadonlySet<string>>> = {
   mt940Frame: new Set<FrameRule>(['reference', 'account', 'sequence', 'opening', 'closing', 'terminator', 'end']),
   mt942Frame: new Set<FrameRule>(['reference', 'account', 'sequence', 'floor', 'terminator', 'end']),
 };
-const mt535Rules: ReadonlySet<string> = new Set<Mt535Rule>([
-  'genl',
-  'sequence',
-  'page',
-  'safekeeping',
-  'date',
-  'holding',
-  'quantity',
-  'price',
-  'value',
-  'total',
-  'text',
-  'end',
-]);
+const mt535RuleNames: Readonly<Record<Mt535Rule, true>> = {
+  genl: true,
+  sequence: true,
+  page: true,
+  safekeeping: true,
+  date: true,
+  holding: true,
+  quantity: true,
+  price: true,
+  value: true,
+  total: true,
+  text: true,
+  end: true,
+};
+const mt535Rules: ReadonlySet<string> = new Set(Object.keys(mt535RuleNames));
 const frameLines: ReadonlySet<string> = new Set(['blank', 'dash', 'dashText', 'colonText', 'text', 'none']);
 const frameEndings: ReadonlySet<string> = new Set<FrameEndings>(['crlf', 'lf', 'cr', 'mixed', 'none']);
 const frameTag = /^:\d\d[A-Z]?:$/;

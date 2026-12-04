@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, type Mock, spyOn, test } from 'bun:test';
 import type { FinTSTransport, Segment } from 'lib-fints';
-import { Message } from 'lib-fints';
+import { CustomerMessage, Message } from 'lib-fints';
 import { mt535FrameSummary } from '../src/banking/fints/failure-stage';
 import {
   fakeDepot,
@@ -257,4 +257,70 @@ test('prints every MT535 position field it cannot re-validate as unknown', () =>
   expect(
     describeDiagnostic(mt535FrameSummary({ line: 1.5, lines: '3', expected: 'frame', found: 'line', previous: ':1:', endings: 'CRLF' })),
   ).toBe(line);
+});
+
+type WireEdit = (order: string) => string;
+const lengthFixed = (wire: string) => wire.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(wire.length).padStart(12, '0')}`);
+const firstPage =
+  (edit: WireEdit): WireEdit =>
+  (order) =>
+    order.includes('PAGE') ? order : edit(order);
+
+async function readWithSentOrder(scenario: DepotScenario, edit: WireEdit) {
+  const encode = CustomerMessage.prototype.encode;
+  const spy = spyOn(CustomerMessage.prototype, 'encode').mockImplementation(function (this: CustomerMessage) {
+    const wire = encode.call(this);
+    const edited = wire.replace(/'HKWPD:\d+:6\+[^']*'/, (order) => edit(order));
+    return edited === wire ? wire : lengthFixed(edited);
+  });
+  try {
+    return await readDepot(scenario);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+const orderEdits: readonly (readonly [string, DepotScenario, WireEdit, readonly string[]])[] = [
+  ['a wrong depot number', 'depot', firstPage((order) => order.replace('0000000045', '0000000046')), []],
+  ['a sub-account', 'depot', firstPage((order) => order.replace('0000000045::', '0000000045:1:')), []],
+  ['a currency', 'depot', firstPage((order) => order.replace(/'$/, "+EUR'")), []],
+  ['a price quality', 'depot', firstPage((order) => order.replace(/'$/, "++1'")), []],
+  ['a maximum number of entries', 'depot', firstPage((order) => order.replace(/'$/, "+++5'")), []],
+  ['a wrong continuation mark on page 2', 'depot-pages', (order) => order.replace('PAGE?+2', 'PAGE?+9'), ['HKWPD']],
+];
+
+test.each(orderEdits)('an HKWPD with %s is stopped before it is sent', async (_name, scenario, edit, sent) => {
+  let edited = 0;
+  const { result, seen } = await readWithSentOrder(scenario, (order) => {
+    const changed = edit(order);
+    if (changed !== order) edited++;
+    return changed;
+  });
+  expect(edited).toBe(1);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(seen.filter((request) => request.startsWith('HKWPD'))).toEqual([...sent]);
+  expect(seen.at(-1)).toBe(sent.length === 0 ? 'HKIDN' : 'HKWPD');
+});
+
+test('reads the depot when lib-fints queues HKSPA inside the depot dialog', async () => {
+  const { result, seen, connection } = await readDepot('depot-sepa');
+  expect(result).toEqual({ kind: 'complete', statement: fakeDepotStatement, session: connection.session() ?? '' });
+  expect(dialogsOf(seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKSPA', 'HKWPD', 'HKEND'],
+  ]);
+});
+
+test('a failed depot read leaves no state for the next account read', async () => {
+  const bank = fakeIngBank('depot-frame');
+  const connection = createIngConnection(profile, bank.exchange, fakeNow);
+  expectSafeDiagnostic(await connection.readDepot(fakeDepot.depotKey)).toEqual({ kind: 'incomplete', reason: 'depotInvalid' });
+  const session = connection.session();
+  expect(await connection.readAccount(fakeIng.accountKey, fakeWindow, session)).toMatchObject({ kind: 'complete', session });
+  expect(dialogsOf(bank.seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKWPD', 'HKEND'],
+    ['HKIDN', 'HKKAZ', 'HKKAZ:next', 'HKEND'],
+    ['HKIDN', 'HKSAL', 'HKEND'],
+  ]);
 });
