@@ -7,7 +7,9 @@ import { userJson } from './user-json';
 
 export async function issueSessionCookie(app: AppContext, user: UserRecord): Promise<string> {
   const { token, hash } = newSessionToken();
-  await app.sessions.create(user.id, hash, app.clock());
+  const now = app.clock();
+  await app.sessions.removeExpired(now);
+  await app.sessions.create(user.id, hash, now);
   return sessionCookie(token);
 }
 
