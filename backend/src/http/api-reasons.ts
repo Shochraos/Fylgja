@@ -1,3 +1,5 @@
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+
 export const apiReasons = [
   'signInRequired',
   'adminRequired',
@@ -31,7 +33,7 @@ export const apiReasons = [
 
 export type ApiReason = (typeof apiReasons)[number];
 
-export const apiReasonStatus: Readonly<Record<ApiReason, number>> = {
+export const apiReasonStatus: Readonly<Record<ApiReason, ContentfulStatusCode>> = {
   signInRequired: 401,
   adminRequired: 403,
   passwordChangeRequired: 403,

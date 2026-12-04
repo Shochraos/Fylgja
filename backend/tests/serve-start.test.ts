@@ -7,6 +7,7 @@ import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const script = fileURLToPath(new URL('../scripts/serve.ts', import.meta.url));
 const sessionKey = Buffer.alloc(32, 7).toString('base64');
+const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 function freePort(): number {
   const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
@@ -112,7 +113,10 @@ describe.skipIf(!databaseAvailable)('serve', () => {
         expect(await response.json()).toEqual({ ok: true });
         child.kill('SIGTERM');
         expect(await child.exited).toBe(0);
-        expect(await new Response(child.stdout).text()).toBe(`Listening on port ${port}.\n`);
+        const accessLine = `GET /api/health 200 \\d+ms ${requestIdPattern}`;
+        const stdout = await new Response(child.stdout).text();
+        expect(stdout).toMatch(new RegExp(`^Listening on port ${port}\\.\\n${accessLine}\\n$`));
+        expect(stdout).toContain(`${response.headers.get('x-request-id')}\n`);
         expect(await new Response(child.stderr).text()).toBe('');
       } finally {
         child.kill('SIGKILL');

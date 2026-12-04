@@ -13,9 +13,13 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@hono/bun": "1.0.1",
     "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "hono-openapi": "1.6.0",
     "lib-fints": "1.5.3",
-    "oauth4webapi": "3.8.9"
+    "oauth4webapi": "3.8.9",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.5",

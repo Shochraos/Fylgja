@@ -1,21 +1,25 @@
+import type { Context } from 'hono';
+import { generateCookie, setCookie } from 'hono/cookie';
+import { type CookieOptions, parse } from 'hono/utils/cookie';
+
 export const sessionCookieName = 'ft_session';
 const sessionMaxAgeSeconds = 2_592_000;
-const sessionAttributes = 'Path=/; HttpOnly; Secure; SameSite=Lax';
+const sessionAttributes: CookieOptions = { path: '/', httpOnly: true, secure: true, sameSite: 'Lax' };
+const clearedAttributes: CookieOptions = { ...sessionAttributes, maxAge: 0 };
 
 export function sessionCookie(token: string): string {
-  return `${sessionCookieName}=${token}; ${sessionAttributes}; Max-Age=${sessionMaxAgeSeconds}`;
+  return generateCookie(sessionCookieName, token, { ...sessionAttributes, maxAge: sessionMaxAgeSeconds });
 }
 
 export function clearedSessionCookie(): string {
-  return `${sessionCookieName}=; ${sessionAttributes}; Max-Age=0`;
+  return generateCookie(sessionCookieName, '', clearedAttributes);
+}
+
+export function clearSessionCookie(c: Context): void {
+  setCookie(c, sessionCookieName, '', clearedAttributes);
 }
 
 export function readCookie(request: Request, name: string): string | undefined {
   const header = request.headers.get('cookie');
-  if (header === null) return undefined;
-  for (const part of header.split(';')) {
-    const separator = part.indexOf('=');
-    if (separator !== -1 && part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim();
-  }
-  return undefined;
+  return header === null ? undefined : parse(header, name)[name];
 }

@@ -1,7 +1,9 @@
 import type { SQL } from 'bun';
+import type { Hono } from 'hono';
 import type { OidcClient } from '../../src/auth/oidc-client';
+import type { LogWriter } from '../../src/http/access-log';
+import type { ApiEnv } from '../../src/http/api-env';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
-import type { RouteSpec } from '../../src/http/route-spec';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
@@ -13,7 +15,8 @@ export const apiServerStart = new Date('2026-12-04T10:00:00.000Z');
 export type WriteMethod = 'POST' | 'PUT' | 'DELETE';
 
 export interface ApiServerOptions {
-  readonly routes?: readonly RouteSpec[];
+  readonly testRoutes?: (app: AppContext) => Hono<ApiEnv>;
+  readonly accessLog?: LogWriter;
   readonly clock?: () => Date;
   readonly settings?: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>>;
   readonly oidcClient?: OidcClient;
@@ -32,6 +35,12 @@ export interface ApiServer {
 
 export function sessionCookieOf(response: Response): string {
   return (response.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+}
+
+export function cookieParts(header: string | null | undefined): readonly string[] {
+  if (header === null || header === undefined) return [];
+  const [pair = '', ...attributes] = header.split(';').map((part) => part.trim());
+  return [pair, ...attributes.sort()];
 }
 
 function clients(base: string, origin: string, texts: string[]): Pick<ApiServer, 'get' | 'post' | 'send'> {
@@ -65,7 +74,8 @@ export async function withServer(run: (server: ApiServer) => Promise<void>, opti
     const server = startServer(app, {
       port: 0,
       hostname: '127.0.0.1',
-      ...(options.routes === undefined ? {} : { routes: options.routes }),
+      accessLog: options.accessLog ?? (() => undefined),
+      ...(options.testRoutes === undefined ? {} : { testRoutes: options.testRoutes(app) }),
     });
     const base = `http://127.0.0.1:${server.port}`;
     const origin = settings.publicUrl?.origin ?? base;

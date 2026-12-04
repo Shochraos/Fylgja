@@ -1,57 +1,42 @@
 import { describe, expect, test } from 'bun:test';
+import { Hono } from 'hono';
 import type { UserRecord } from '../src/auth/auth-store';
 import { newSessionToken } from '../src/auth/session-token';
+import { adminGuard } from '../src/http/admin-guard';
+import type { ApiEnv } from '../src/http/api-env';
 import type { AppContext } from '../src/http/app-context';
-import { jsonResponse } from '../src/http/json-response';
 import { readJsonBody } from '../src/http/request-body';
-import type { RouteSpec } from '../src/http/route-spec';
 import type { ServerSettings } from '../src/http/server-settings';
+import { sessionGuard } from '../src/http/session-guard';
 import { parseTrustedProxies } from '../src/http/trusted-proxy';
+import { writeGuards } from '../src/http/write-guards';
 import { type ApiServer, withServer } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
 
 const start = new Date('2026-12-01T00:00:00.000Z');
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-const syntheticRoutes: readonly RouteSpec[] = [
-  { method: 'GET', path: '/api/test/public', access: 'public', handler: async (ctx) => jsonResponse({ ip: ctx.clientIp }) },
-  {
-    method: 'POST',
-    path: '/api/test/public',
-    access: 'public',
-    handler: async (ctx) => {
-      const body = await readJsonBody(ctx.request);
-      return typeof body === 'string' ? jsonResponse({ error: body }, 400) : jsonResponse({ body });
-    },
-  },
-  { method: 'GET', path: '/api/test/session', access: 'session', handler: async (ctx) => jsonResponse({ user: ctx.user?.username }) },
-  {
-    method: 'POST',
-    path: '/api/test/session',
-    access: 'session',
-    duringPasswordChange: true,
-    handler: async (ctx) => jsonResponse({ user: ctx.user?.username }),
-  },
-  { method: 'GET', path: '/api/test/admin', access: 'admin', handler: async () => jsonResponse({ admin: true }) },
-  { method: 'GET', path: '/api/test/items/:id', access: 'session', handler: async (ctx) => jsonResponse({ id: ctx.params.id }) },
-  {
-    method: 'GET',
-    path: '/api/test/throws',
-    access: 'public',
-    handler: async () => {
+function syntheticRoutes(app: AppContext): Hono<ApiEnv> {
+  const writes = writeGuards(app.settings.publicUrl);
+  return new Hono<ApiEnv>()
+    .get('/public', (c) => c.json({ ip: c.var.clientIp }))
+    .post('/public', writes, async (c) => {
+      const body = await readJsonBody(c.req.raw);
+      return typeof body === 'string' ? c.json({ error: body }, 400) : c.json({ body });
+    })
+    .get('/session', sessionGuard(app), (c) => c.json({ user: c.var.user.username }))
+    .post('/session', writes, sessionGuard(app, { duringPasswordChange: true }), (c) => c.json({ user: c.var.user.username }))
+    .get('/admin', sessionGuard(app), adminGuard, (c) => c.json({ admin: true }))
+    .get('/items/:id', sessionGuard(app), (c) => c.json({ id: c.req.param('id') }))
+    .get('/throws', () => {
       throw new Error('SYNTHETIC_HANDLER_CANARY');
-    },
-  },
-  {
-    method: 'POST',
-    path: '/api/test/throws',
-    access: 'public',
-    handler: async (ctx) => {
-      throw new Error(`SYNTHETIC_HANDLER_CANARY ${await ctx.request.text()}`);
-    },
-  },
-  { method: 'DELETE', path: '/api/test/empty', access: 'public', handler: async () => new Response(null, { status: 204 }) },
-  { method: 'GET', path: '/api/test/empty', access: 'public', handler: async () => new Response(null, { status: 204 }) },
-];
+    })
+    .post('/throws', writes, async (c) => {
+      throw new Error(`SYNTHETIC_HANDLER_CANARY ${await c.req.text()}`);
+    })
+    .delete('/empty', writes, () => new Response(null, { status: 204 }))
+    .get('/empty', () => new Response(null, { status: 204 }));
+}
 
 async function capturedStderr(run: () => Promise<void>): Promise<string> {
   const original = process.stderr.write;
@@ -72,7 +57,7 @@ function withGuardServer(
   run: (server: ApiServer) => Promise<void>,
   settings: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>> = {},
 ): Promise<void> {
-  return withServer(run, { routes: syntheticRoutes, clock: () => start, settings });
+  return withServer(run, { testRoutes: syntheticRoutes, clock: () => start, settings });
 }
 
 async function seedUser(app: AppContext, username: string, isAdmin = false): Promise<UserRecord> {
@@ -163,7 +148,9 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
         const got = await fetch(`${base}/api/test/throws?q=${canary}`, { headers: { cookie: `ft_session=${canary}`, 'x-note': canary } });
         await expectFailure(got, 500, 'internalError');
       });
-      expect(stderr).toBe('Request failed: POST /api/test/throws\nRequest failed: GET /api/test/throws\n');
+      expect(stderr).toMatch(
+        new RegExp(`^Request failed: POST /api/test/throws ${uuid}\\nRequest failed: GET /api/test/throws ${uuid}\\n$`),
+      );
       expect(stderr.includes(canary)).toBe(false);
       expect(stderr.includes('SYNTHETIC_HANDLER_CANARY')).toBe(false);
     });
@@ -292,10 +279,76 @@ describe.skipIf(!databaseAvailable)('startServer guards', () => {
       await expectFailure(await fetch(`${base}/api/test/public`, { method: 'PATCH', headers: { origin } }), 405, 'methodNotAllowed');
       await expectFailure(await fetch(`${base}/api/test/admin`, { method: 'PUT', headers: { origin } }), 405, 'methodNotAllowed');
       await expectFailure(await fetch(`${base}/api/test/public`, { method: 'OPTIONS', headers: { origin } }), 405, 'methodNotAllowed');
+    });
+  });
+
+  test('HEAD on a GET route answers like GET without a body', async () => {
+    await withGuardServer(async ({ app, base }) => {
+      const got = await fetch(`${base}/api/test/public`);
       const head = await fetch(`${base}/api/test/public`, { method: 'HEAD' });
-      expect(head.status).toBe(405);
-      expect(head.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      expect(head.status).toBe(got.status);
+      expect(head.headers.get('content-type')).toBe(got.headers.get('content-type'));
       expect(head.headers.get('cache-control')).toBe('no-store');
+      expect(await head.text()).toBe('');
+      const signedOut = await fetch(`${base}/api/test/session`, { method: 'HEAD' });
+      expect(signedOut.status).toBe(401);
+      expect(signedOut.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      expect(await signedOut.text()).toBe('');
+      const cookie = await cookieFor(app, await seedUser(app, 'alice'));
+      const signedIn = await fetch(`${base}/api/test/session`, { method: 'HEAD', headers: { cookie } });
+      expect(signedIn.status).toBe(200);
+      expect(await signedIn.text()).toBe('');
+    });
+  });
+
+  test('a cross-origin write is refused before content type, body limit and session', async () => {
+    await withGuardServer(async ({ base }) => {
+      const oversized = 'x'.repeat(65_537);
+      const headers = { origin: 'http://evil.test', 'content-type': 'text/plain' };
+      await expectFailure(await fetch(`${base}/api/test/session`, { method: 'POST', body: oversized, headers }), 403, 'originRejected');
+      const json = { origin: 'http://evil.test', 'content-type': 'application/json' };
+      await expectFailure(
+        await fetch(`${base}/api/test/session`, { method: 'POST', body: oversized, headers: json }),
+        403,
+        'originRejected',
+      );
+    });
+  });
+
+  test('the content type is checked before the body limit, the body limit before the session', async () => {
+    await withGuardServer(async ({ base, origin }) => {
+      const oversized = 'x'.repeat(65_537);
+      const plain = { origin, 'content-type': 'text/plain' };
+      await expectFailure(
+        await fetch(`${base}/api/test/session`, { method: 'POST', body: oversized, headers: plain }),
+        400,
+        'invalidRequest',
+      );
+      const json = { origin, 'content-type': 'application/json' };
+      await expectFailure(
+        await fetch(`${base}/api/test/session`, { method: 'POST', body: oversized, headers: json }),
+        400,
+        'invalidRequest',
+      );
+      await expectFailure(await fetch(`${base}/api/test/session`, { method: 'POST', body: '{}', headers: json }), 401, 'signInRequired');
+    });
+  });
+
+  test('an unknown path or wrong method answers 404/405 before any guard', async () => {
+    await withGuardServer(async ({ base }) => {
+      const hostile = { origin: 'http://evil.test', 'content-type': 'text/plain' };
+      const oversized = 'x'.repeat(65_537);
+      await expectFailure(await fetch(`${base}/api/test/nothing`, { method: 'POST', body: oversized, headers: hostile }), 404, 'notFound');
+      await expectFailure(
+        await fetch(`${base}/api/test/admin`, { method: 'POST', body: oversized, headers: hostile }),
+        405,
+        'methodNotAllowed',
+      );
+      await expectFailure(
+        await fetch(`${base}/api/test/session`, { method: 'PUT', body: oversized, headers: hostile }),
+        405,
+        'methodNotAllowed',
+      );
     });
   });
 });

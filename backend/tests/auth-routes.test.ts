@@ -6,11 +6,12 @@ import type { AppContext } from '../src/http/app-context';
 import { authRoutes } from '../src/http/auth-routes';
 import { routeSpecs } from '../src/http/route-table';
 import { userJson } from '../src/http/user-json';
-import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
+import { apiServerStart, cookieParts, sessionCookieOf, withServer } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
 
 const start = apiServerStart;
 const clearedCookie = 'ft_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+const sessionAttributes = ['HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Lax', 'Secure'];
 const alicePassword = 'alice correct horse';
 const bobPassword = 'bob battery staple';
 const nextPassword = 'a brand new passphrase';
@@ -26,7 +27,7 @@ async function seedUser(app: AppContext, username: string, password: string): Pr
 
 async function expectFailure(response: Response, status: number, reason: string, cookie: string | null = null): Promise<void> {
   expect(response.status).toBe(status);
-  expect(response.headers.get('set-cookie')).toBe(cookie);
+  expect(cookieParts(response.headers.get('set-cookie'))).toEqual(cookieParts(cookie));
   expect(await response.json()).toEqual({ error: reason });
 }
 
@@ -72,9 +73,9 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       const bob = await seedUser(app, 'bob', bobPassword);
       const first = await post('/api/auth/login', { username: 'Alice', password: alicePassword });
       expect(first.status).toBe(200);
-      expect(first.headers.get('set-cookie')).toMatch(
-        /^ft_session=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/,
-      );
+      const [pair, ...attributes] = cookieParts(first.headers.get('set-cookie'));
+      expect(pair).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
+      expect(attributes).toEqual(sessionAttributes);
       expect(await first.json()).toEqual({ user: userJson(alice) });
       const second = await post('/api/auth/login', { username: 'alice', password: alicePassword });
       expect(second.status).toBe(200);
@@ -152,7 +153,7 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       const cookie = sessionCookieOf(await post('/api/auth/login', { username: 'alice', password: alicePassword }));
       const out = await post('/api/auth/logout', {}, cookie);
       expect(out.status).toBe(204);
-      expect(out.headers.get('set-cookie')).toBe(clearedCookie);
+      expect(cookieParts(out.headers.get('set-cookie'))).toEqual(cookieParts(clearedCookie));
       expect(await out.text()).toBe('');
       await expectFailure(await get('/api/auth/me', cookie), 401, 'signInRequired');
       await expectFailure(await post('/api/auth/logout', {}, cookie), 401, 'signInRequired', clearedCookie);
