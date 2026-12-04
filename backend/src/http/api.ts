@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { createAdminSettingsRoutes } from './admin-settings-routes';
+import { createAdminUserRoutes } from './admin-user-routes';
 import type { ApiEnv } from './api-env';
 import type { AppContext } from './app-context';
 import { createAuthRoutes } from './auth-routes';
@@ -10,7 +12,9 @@ export function createApi(context: AppContext) {
     .basePath('/api')
     .route('/health', createHealthRoutes())
     .route('/setup', createSetupRoutes(context))
-    .route('/auth', createAuthRoutes(context));
+    .route('/auth', createAuthRoutes(context))
+    .route('/admin/users', createAdminUserRoutes(context))
+    .route('/admin/settings', createAdminSettingsRoutes(context));
 }
 
 export type AppType = ReturnType<typeof createApi>;
