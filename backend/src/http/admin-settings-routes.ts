@@ -1,5 +1,6 @@
 import type { OidcSettings } from '../auth/auth-store';
-import { type OidcUpdate, parseOidcUpdate, saveOidcSettings } from '../auth/oidc-settings';
+import { type OidcUpdate, openClientSecret, parseOidcUpdate, saveOidcSettings } from '../auth/oidc-settings';
+import type { AppContext } from './app-context';
 import { failure, jsonResponse, noContent } from './json-response';
 import { readJsonBody } from './request-body';
 import type { RouteContext, RouteSpec } from './route-spec';
@@ -20,15 +21,17 @@ export function parseSettingsUpdate(body: Readonly<Record<string, unknown>>): Se
   return { ...(registrationOpen === undefined ? {} : { registrationOpen }), ...(oidc === undefined ? {} : { oidc }) };
 }
 
-function oidcJson(oidc: OidcSettings | null) {
-  return oidc === null ? null : { issuer: oidc.issuer, clientId: oidc.clientId, label: oidc.label, clientSecretSet: true };
+async function oidcJson(app: AppContext, oidc: OidcSettings | null) {
+  if (oidc === null) return null;
+  const clientSecretSet = (await openClientSecret(app.sessionKey, oidc)) !== undefined;
+  return { issuer: oidc.issuer, clientId: oidc.clientId, label: oidc.label, clientSecretSet };
 }
 
 async function read({ app }: RouteContext): Promise<Response> {
   const settings = await app.appSettings.read();
   return jsonResponse({
     registrationOpen: settings.registrationOpen,
-    oidc: oidcJson(settings.oidc),
+    oidc: await oidcJson(app, settings.oidc),
     publicUrl: app.settings.publicUrl?.origin ?? null,
   });
 }

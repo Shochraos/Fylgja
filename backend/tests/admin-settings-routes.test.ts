@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { OidcClient } from '../src/auth/oidc-client';
 import { hashPassword } from '../src/auth/password-hashing';
+import { sealText } from '../src/crypto/sealed-text';
 import { adminSettingsRoutes, parseSettingsUpdate } from '../src/http/admin-settings-routes';
 import { type ApiServer, apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { type FakeOidcProvider, startFakeOidcProvider } from './fixtures/fake-oidc-provider';
+import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable } from './fixtures/test-database';
 
 const password = 'a long enough passphrase';
@@ -124,6 +126,19 @@ describe.skipIf(!databaseAvailable)('admin OIDC settings', () => {
       for (const text of server.texts) expect(text).not.toContain(provider.clientSecret);
       const [row]: { secret: Uint8Array }[] = await server.sql`select oidc_client_secret_ciphertext as secret from app_settings`;
       expect(Buffer.from(row?.secret ?? []).includes(Buffer.from(provider.clientSecret))).toBe(false);
+    });
+  });
+
+  test('reports a secret sealed under another key as not set', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      expect((await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider) }, cookie)).status).toBe(204);
+      const foreign = await sealText(await newKey(), 'oidc-client-secret', provider.clientSecret);
+      await server.sql`update app_settings set oidc_client_secret_ciphertext = ${foreign}`;
+      expect(await (await server.get('/api/admin/settings', cookie)).json()).toEqual({
+        registrationOpen: false,
+        oidc: { issuer: provider.issuer.href, clientId: provider.clientId, label: 'Company', clientSecretSet: false },
+        publicUrl: 'https://finance.example.test',
+      });
     });
   });
 

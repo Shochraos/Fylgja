@@ -23,7 +23,7 @@ Open `.env` in a text editor and replace every placeholder, so that your values 
 - An older `.env` with `FINANCE_TRACKER_ACCOUNT_KEY` and `FINANCE_TRACKER_IBAN` still works and is read as a list with one entry. Set either `FINANCE_TRACKER_ACCOUNTS` or that pair, not both. When you switch to `FINANCE_TRACKER_ACCOUNTS`, use your old `FINANCE_TRACKER_ACCOUNT_KEY` value, exactly as written, as the name of that account. A new name for an IBAN that the database already knows, from any earlier command, is refused with `failed (accountKeyMismatch)`.
 - `FINANCE_TRACKER_DEPOTS` lists the ING securities depots for the [`depot` command](#live-check-on-your-own-machine) as `name=depot number` entries. Delete the line if you have no depot; the other commands do not need it.
 - `FINANCE_TRACKER_PRODUCT_ID` is the application's registered FinTS product ID.
-- `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session stored in the database. Generate it with `openssl rand -base64 32` and paste the output. Read [the session key](#the-session-key) before you lose or change it.
+- `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session and the OIDC client secret stored in the database. Generate it with `openssl rand -base64 32` and paste the output. Read [the session key](#the-session-key) before you lose or change it.
 - `FINANCE_TRACKER_PUBLIC_URL` is the `https://` address users open through your [reverse proxy](#reverse-proxy), without a path.
 - `FINANCE_TRACKER_TRUSTED_PROXY` is the address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. Delete the line if you do not know the address yet.
 - `POSTGRES_PASSWORD` is the password of the bundled database. Generate it with `openssl rand -hex 24`. Hexadecimal characters keep the connection URL valid.
@@ -157,7 +157,7 @@ At least one enabled admin always remains, and admins cannot disable or delete t
 
 ### API
 
-All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`.
+All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`.
 
 These routes need no session:
 
@@ -169,7 +169,7 @@ These routes need no session:
 
 These routes need a session:
 
-- `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` sign out, show the signed-in user and change the password. The password change takes `{ "current"?, "next" }`; `current` is the present password; it is not needed for a user without a password or after an admin reset the password.
+- `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` sign out, show the signed-in user and change the password. The password change takes `{ "current"?, "next" }`, where `current` is the present password. It is not needed for a user without a password or after an admin reset the password.
 - `POST /api/auth/oidc/link` and `DELETE /api/auth/oidc/link` link and unlink the OIDC identity. They need no body.
 - `GET /api/accounts` lists the accounts and depots you can see.
 - `GET /api/accounts/:id/bookings`, `GET /api/accounts/:id/pending`, `GET /api/accounts/:id/balances` and `GET /api/accounts/:id/runs` show the bookings, the pending entries, the booked balances and the recent runs of one account.
@@ -301,7 +301,7 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
 
-The key also encrypts the OIDC client secret. After a key change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
+The key also encrypts the OIDC client secret. After a key change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
 
 If the key is lost or changed after a read, the stored session can no longer be decrypted. `read`, `accounts` and `import` then end with `failed (sessionUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
 

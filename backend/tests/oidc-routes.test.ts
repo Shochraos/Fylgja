@@ -75,9 +75,14 @@ async function signInAs(ctx: OidcRun, subject: string, claims: Record<string, un
   return navigate(ctx.server, callbackPath(callback), started.oidcCookie);
 }
 
-async function localUser(server: ApiServer, username: string, withPassword = true): Promise<{ user: UserRecord; cookie: string }> {
+async function localUser(
+  server: ApiServer,
+  username: string,
+  withPassword = true,
+  isAdmin = false,
+): Promise<{ user: UserRecord; cookie: string }> {
   const passwordHash = withPassword ? await hashPassword(password) : null;
-  const user = await server.app.users.create({ username, displayName: username, passwordHash, isAdmin: false }, apiServerStart);
+  const user = await server.app.users.create({ username, displayName: username, passwordHash, isAdmin }, apiServerStart);
   if (user === 'usernameTaken') throw new Error('taken');
   const cookie = withPassword ? sessionCookieOf(await server.post('/api/auth/login', { username, password })) : '';
   return { user, cookie };
@@ -359,6 +364,7 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       expect(unlink.status).toBe(204);
     });
   });
+
   test('a secret sealed under another key hides OIDC until an admin enters the secret again', async () => {
     await withOidc(async ({ server, provider }) => {
       const foreign = await sealText(await newKey(), 'oidc-client-secret', provider.clientSecret);
@@ -367,15 +373,14 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
       const start = await navigate(server, '/api/auth/oidc/start');
       expect(start.status).toBe(302);
       expect(start.headers.get('location')).toBe('/?error=oidcNotConfigured');
-      const update = { issuer: provider.issuer, clientId: provider.clientId, clientSecret: provider.clientSecret, label: 'Company' };
-      const deps = {
-        settings: server.app.appSettings,
-        discover: (issuer: URL) => server.app.oidc.discover(issuer),
-        sessionKey: server.app.sessionKey,
-        publicUrl,
-        now: apiServerStart,
-      };
-      expect(await saveOidcSettings(deps, update)).toBe('saved');
+      const admin = await localUser(server, 'root', true, true);
+      const body = { issuer: provider.issuer.href, clientId: provider.clientId, label: 'Company' };
+      const withoutSecret = await server.send('PUT', '/api/admin/settings', { oidc: body }, admin.cookie);
+      expect(withoutSecret.status).toBe(400);
+      expect(await withoutSecret.json()).toEqual({ error: 'invalidRequest' });
+      expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: null });
+      const oidc = { ...body, clientSecret: provider.clientSecret };
+      expect((await server.send('PUT', '/api/admin/settings', { oidc }, admin.cookie)).status).toBe(204);
       expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: { label: 'Company' } });
       expect((await navigate(server, '/api/auth/oidc/start')).headers.get('location')).toStartWith(`${provider.issuer.origin}/authorize`);
     });
