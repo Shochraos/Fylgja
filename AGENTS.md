@@ -14,6 +14,7 @@
 ## Implementation rules
 
 - Run backend TypeScript on Bun. Keep bank access inside the FinTS connector and overlap reconciliation outside it. The backend owns database access through Drizzle ORM on PostgreSQL.
+- Serve the HTTP API with Hono and follow its best practices: write handlers directly after their path, split areas into sub-apps mounted with `app.route()`, chain routes and export `AppType` for the typed `hc` client, validate inputs with zod through `@hono/standard-validator`, and pass request state through typed `c.var`. Keep the fixed reason codes, the guard order and database-backed sessions; do not add Hono's `csrf`, `logger`, `cors` or session middleware.
 - Keep amounts in exact `bigint` minor units, and depot quantities and prices as canonical decimal strings stored as `numeric`; never use floats. Keep pending and booked entries distinct. Match bookings by booking date, value date, amount and currency; description and bank reference can change.
 - Keep FinTS handling bank-neutral and spec-conformant. Put unavoidable bank-specific behaviour only in that bank's selectable profile, never in shared reader or sync code.
 - Return discriminated unions from readers and sync rather than throwing for failures. Use a fixed, non-sensitive `reason` code for failures, not exception or bank text.
@@ -21,7 +22,7 @@
 - Keep tests and the verifier offline. Test incomplete reads and approval challenges separately from a confirmed empty period. Halt authentication on any FinTS `9xxx` answer during login. Require separate authorization for a live read. Never request credentials in chat or expose credentials, raw FinTS messages, private transactions or training data in logs, Git, Nix inputs or external models.
 - Validate unattended sync before building the frontend, ML or an importer for bank export files. A synthetic pass is not live validation.
 - Use Biome for TypeScript formatting and lint. Do not add comments to code, config or tests.
-- Keep the planned mobile-first frontend on Next.js App Router with React, TypeScript, Tailwind CSS and shadcn/ui. Verify the `Next.js > 16` requirement before pinning a release. Use the application API; keep credentials and private financial data out of client bundles, static output and shared caches. Keep Python separate for ML, not banking.
+- Keep the planned mobile-first frontend on TanStack Start with React, TypeScript, Tailwind CSS and shadcn/ui. Verify the current stable TanStack Start release and its Bun support before pinning a version. Use the application API through the typed Hono client; keep credentials and private financial data out of client bundles, static output and shared caches. Keep Python separate for ML, not banking.
 
 ## Environment and verification
 
