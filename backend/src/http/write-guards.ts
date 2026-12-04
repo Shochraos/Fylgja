@@ -5,6 +5,8 @@ import { fail } from './api-failure';
 import { isAllowedOrigin } from './origin-check';
 import { isJsonContentType, maxBodyBytes } from './request-body';
 
+export const writeFailures = ['invalidRequest', 'originRejected'] as const;
+
 const safeMethods: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export function writeGuards(publicUrl: URL | undefined) {

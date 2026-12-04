@@ -5,12 +5,13 @@ import { runSetup } from '../auth/setup';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
-import { newUserBody, setupStateResponse, signedInResponse } from './auth-schemas';
+import { newUserBody, signedInResponse } from './auth-schemas';
 import { jsonBody, jsonObject } from './json-body';
 import { describedJson, failureResponses } from './openapi-responses';
 import { startSession } from './session-start';
+import { setupStateResponse } from './setup-schemas';
 import { userJson } from './user-json';
-import { writeGuards } from './write-guards';
+import { writeFailures, writeGuards } from './write-guards';
 
 export function createSetupRoutes(context: AppContext) {
   const setupOpen = createMiddleware<ApiEnv>(async (c, next) => {
@@ -34,14 +35,7 @@ export function createSetupRoutes(context: AppContext) {
         security: [],
         responses: {
           201: describedJson('First admin created and signed in', signedInResponse),
-          ...failureResponses(
-            'invalidRequest',
-            'usernameInvalid',
-            'passwordInvalid',
-            'displayNameInvalid',
-            'originRejected',
-            'setupClosed',
-          ),
+          ...failureResponses(...writeFailures, 'usernameInvalid', 'passwordInvalid', 'displayNameInvalid', 'setupClosed'),
         },
       }),
       writeGuards(context.settings.publicUrl),

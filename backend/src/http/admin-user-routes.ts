@@ -10,9 +10,9 @@ import { notFoundParam } from './item-param';
 import { jsonBody, jsonObject } from './json-body';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
-import { writeGuards } from './write-guards';
+import { writeFailures, writeGuards } from './write-guards';
 
-const writeFailures = ['invalidRequest', 'originRejected', 'notFound', ...adminFailures] as const;
+const targetFailures = [...writeFailures, 'notFound', ...adminFailures] as const;
 
 export function createAdminUserRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
@@ -37,7 +37,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id/admin',
       describeRoute({
         summary: 'Grant or revoke admin rights',
-        responses: { 204: { description: 'Admin rights changed' }, ...failureResponses(...writeFailures, 'lastAdmin') },
+        responses: { 204: { description: 'Admin rights changed' }, ...failureResponses(...targetFailures, 'lastAdmin') },
       }),
       writes,
       signedIn,
@@ -54,7 +54,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id/disable',
       describeRoute({
         summary: 'Disable a user and end their sessions',
-        responses: { 204: { description: 'User disabled' }, ...failureResponses(...writeFailures, 'lastAdmin', 'selfAction') },
+        responses: { 204: { description: 'User disabled' }, ...failureResponses(...targetFailures, 'lastAdmin', 'selfAction') },
       }),
       writes,
       signedIn,
@@ -69,7 +69,7 @@ export function createAdminUserRoutes(context: AppContext) {
       '/:id/enable',
       describeRoute({
         summary: 'Enable a disabled user',
-        responses: { 204: { description: 'User enabled' }, ...failureResponses(...writeFailures) },
+        responses: { 204: { description: 'User enabled' }, ...failureResponses(...targetFailures) },
       }),
       writes,
       signedIn,
@@ -86,7 +86,7 @@ export function createAdminUserRoutes(context: AppContext) {
         summary: 'Reset a password to a temporary one that must be changed',
         responses: {
           200: describedJson('Temporary password, shown once', temporaryPasswordResponse),
-          ...failureResponses(...writeFailures),
+          ...failureResponses(...targetFailures),
         },
       }),
       writes,
@@ -104,7 +104,7 @@ export function createAdminUserRoutes(context: AppContext) {
         summary: 'Delete a user with their bank logins and data',
         responses: {
           204: { description: 'User deleted' },
-          ...failureResponses(...writeFailures, 'lastAdmin', 'selfAction', 'syncRunning'),
+          ...failureResponses(...targetFailures, 'lastAdmin', 'selfAction', 'syncRunning'),
         },
       }),
       writes,

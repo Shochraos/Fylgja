@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { authOptionsResponse, loginBody, newUserBody, passwordBody, setupStateResponse, signedInResponse } from '../src/http/auth-schemas';
+import { authOptionsResponse, loginBody, newUserBody, passwordBody, signedInResponse } from '../src/http/auth-schemas';
 import { userJson } from '../src/http/user-json';
 
 test('login accepts any field values and leaves them to the domain', () => {
@@ -36,7 +36,6 @@ test('response schemas describe the JSON the routes send', () => {
     createdAt: new Date('2026-12-04T10:00:00.000Z'),
   });
   expect(signedInResponse.parse({ user })).toEqual({ user });
-  expect(setupStateResponse.safeParse({ needed: 'yes' }).success).toBe(false);
   expect(authOptionsResponse.safeParse({ registration: true, oidc: null }).success).toBe(true);
   expect(authOptionsResponse.safeParse({ registration: true, oidc: { label: 'SSO' } }).success).toBe(true);
   expect(authOptionsResponse.safeParse({ registration: true, oidc: { label: 7 } }).success).toBe(false);

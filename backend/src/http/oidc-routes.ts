@@ -13,9 +13,9 @@ import { clearOidcCookie, readOidcCookie, setOidcCookie } from './cookies';
 import { callbackParameters, linkStartResponse } from './oidc-schemas';
 import { describedJson, failureResponses, redirectResponses } from './openapi-responses';
 import { resolveSession } from './request-auth';
-import { sessionGuard } from './session-guard';
+import { sessionGuard, signedInFailures } from './session-guard';
 import { startSession } from './session-start';
-import { writeGuards } from './write-guards';
+import { writeFailures, writeGuards } from './write-guards';
 
 interface LoadedProvider {
   readonly provider: OidcProvider;
@@ -40,7 +40,7 @@ interface ProviderCallback {
 
 type CallbackOutcome = ApiReason | UserRecord | 'linked';
 
-const sessionFailures = ['invalidRequest', 'signInRequired', 'passwordChangeRequired', 'originRejected'] as const;
+const sessionFailures = [...signedInFailures, ...writeFailures] as const;
 
 function failedLocation(reason: ApiReason): string {
   return `/?error=${reason}`;

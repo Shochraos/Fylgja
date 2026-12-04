@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Hono } from 'hono';
-import { writeGuards } from '../src/http/write-guards';
+import { writeFailures, writeGuards } from '../src/http/write-guards';
 
 const host = 'localhost:8080';
 const origin = `http://${host}`;
@@ -89,4 +89,11 @@ test('a streamed body is limited and stays readable for the handler', async () =
   expect(await ok.text()).toBe(exact);
   const tooLarge = new Request('http://localhost/x', { ...init, body: streamed(`${exact} `) });
   await expectFailure(await guarded().request(tooLarge), 400, 'invalidRequest');
+});
+
+test('the write failures are exactly the reasons the guards answer', async () => {
+  const plain = await guarded().request('/x', { method: 'POST', body: '{}', headers: { ...json, 'content-type': 'text/plain' } });
+  const foreign = await guarded().request('/x', { method: 'POST', body: '{}', headers: { ...json, origin: 'http://evil.test' } });
+  const reasons = [(await plain.json()) as { error: string }, (await foreign.json()) as { error: string }].map((body) => body.error);
+  expect(reasons).toEqual([...writeFailures]);
 });

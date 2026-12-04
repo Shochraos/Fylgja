@@ -15,7 +15,7 @@ import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
 import { startSession } from './session-start';
 import { userJson } from './user-json';
-import { writeGuards } from './write-guards';
+import { writeFailures, writeGuards } from './write-guards';
 
 async function oidcOption(context: AppContext, settings: AppSettings): Promise<{ label: string } | null> {
   const { oidc } = settings;
@@ -46,7 +46,7 @@ export function createAuthRoutes(context: AppContext) {
         security: [],
         responses: {
           200: describedJson('Signed in', signedInResponse),
-          ...failureResponses('invalidRequest', 'credentialsRejected', 'originRejected', 'accountDisabled', 'tooManyAttempts'),
+          ...failureResponses(...writeFailures, 'credentialsRejected', 'accountDisabled', 'tooManyAttempts'),
         },
       }),
       writes,
@@ -69,11 +69,10 @@ export function createAuthRoutes(context: AppContext) {
         responses: {
           201: describedJson('Registered and signed in', signedInResponse),
           ...failureResponses(
-            'invalidRequest',
+            ...writeFailures,
             'usernameInvalid',
             'passwordInvalid',
             'displayNameInvalid',
-            'originRejected',
             'registrationClosed',
             'usernameTaken',
           ),
@@ -95,7 +94,7 @@ export function createAuthRoutes(context: AppContext) {
       '/logout',
       describeRoute({
         summary: 'Sign out and end the current session',
-        responses: { 204: { description: 'Signed out' }, ...failureResponses('invalidRequest', 'signInRequired', 'originRejected') },
+        responses: { 204: { description: 'Signed out' }, ...failureResponses(...writeFailures, 'signInRequired') },
       }),
       writes,
       sessionGuard(context, { duringPasswordChange: true, clearsCookieWhenSignedOut: true }),
@@ -120,14 +119,7 @@ export function createAuthRoutes(context: AppContext) {
         summary: 'Change the password of the signed-in user',
         responses: {
           204: { description: 'Password changed' },
-          ...failureResponses(
-            'invalidRequest',
-            'passwordInvalid',
-            'currentPasswordRejected',
-            'signInRequired',
-            'originRejected',
-            'tooManyAttempts',
-          ),
+          ...failureResponses(...writeFailures, 'passwordInvalid', 'currentPasswordRejected', 'signInRequired', 'tooManyAttempts'),
         },
       }),
       writes,

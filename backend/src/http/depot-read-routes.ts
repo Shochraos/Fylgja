@@ -1,29 +1,23 @@
 import { Hono } from 'hono';
-import { createMiddleware } from 'hono/factory';
 import { describeRoute } from 'hono-openapi';
-import { canRead } from '../access/item-access';
 import { statementDetailJson, statementJson } from '../read-api/read-json';
-import type { ApiEnv, SignedInEnv } from './api-env';
+import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { notFoundParam } from './item-param';
 import { describedJson, failureResponses } from './openapi-responses';
 import { itemIdParam, readQuery, statementListQuery, statementParam } from './read-query';
 import { statementDetailResponse, statementsResponse } from './read-schemas';
+import { readableItem } from './readable-item';
 import { sessionGuard, signedInFailures } from './session-guard';
 
 const depotFailures = [...signedInFailures, 'notFound'] as const;
-
-type ItemParam = { out: { param: { id: string } } };
 
 export function createDepotReadRoutes(context: AppContext) {
   const signedIn = sessionGuard(context);
   const depotId = notFoundParam(itemIdParam);
   const statementId = notFoundParam(statementParam);
-  const readable = createMiddleware<SignedInEnv, string, ItemParam>(async (c, next) => {
-    if (!canRead(await context.access.depotRole(c.var.user.id, c.req.valid('param').id))) return fail(c, 'notFound');
-    await next();
-  });
+  const readable = readableItem((userId, id) => context.access.depotRole(userId, id));
   return new Hono<ApiEnv>()
     .get(
       '/:id/statements',

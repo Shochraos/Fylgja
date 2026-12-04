@@ -10,7 +10,7 @@ import type { AppContext } from './app-context';
 import { jsonBody, jsonObject } from './json-body';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
-import { writeGuards } from './write-guards';
+import { writeFailures, writeGuards } from './write-guards';
 
 interface SettingsUpdate {
   readonly registrationOpen?: boolean;
@@ -63,7 +63,7 @@ export function createAdminSettingsRoutes(context: AppContext) {
         summary: 'Change registration and the OIDC provider',
         responses: {
           204: { description: 'Settings saved' },
-          ...failureResponses('invalidRequest', 'publicUrlMissing', 'originRejected', 'oidcDiscoveryFailed', ...adminFailures),
+          ...failureResponses(...writeFailures, 'publicUrlMissing', 'oidcDiscoveryFailed', ...adminFailures),
         },
       }),
       writeGuards(context.settings.publicUrl),
