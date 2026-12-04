@@ -28,8 +28,13 @@ interface Fixture {
   readonly store: PostgresBankCredentials;
 }
 
-async function withCredentials(run: (fixture: Fixture) => Promise<void>): Promise<void> {
+async function withCredentials(run: (fixture: Fixture) => Promise<void>, defaultIsolation?: string): Promise<void> {
   await withTestDatabase(async (url) => {
+    if (defaultIsolation !== undefined) {
+      await withClient(url, (sql) =>
+        sql.unsafe(`alter database ${new URL(url).pathname.slice(1)} set default_transaction_isolation = '${defaultIsolation}'`),
+      );
+    }
     const db = openDatabase(url);
     try {
       const key = await newKey();
@@ -61,6 +66,35 @@ async function rowOf(sql: SQL, loginId: string): Promise<LoginRow> {
 
 async function setCiphertext(sql: SQL, loginId: string, ciphertext: Uint8Array | null): Promise<void> {
   await sql`update bank_logins set credentials_ciphertext = ${ciphertext} where id = ${loginId}`;
+}
+
+async function withHeldTransaction(sql: SQL, statements: (connection: SQL) => Promise<void>, run: () => Promise<void>): Promise<void> {
+  const connection = await sql.reserve();
+  try {
+    await connection`begin`;
+    try {
+      await statements(connection);
+      await run();
+    } finally {
+      await connection`rollback`;
+    }
+  } finally {
+    connection.release();
+  }
+}
+
+async function waitForLockWaiters(sql: SQL, count: number): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row]: { n: number }[] = await sql`
+      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+    if ((row?.n ?? 0) >= count) return;
+    await Bun.sleep(20);
+  }
+  throw new Error('lock waiters missing');
+}
+
+function within<T>(promise: Promise<T>, milliseconds: number): Promise<T | 'timedOut'> {
+  return Promise.race([promise, Bun.sleep(milliseconds).then(() => 'timedOut' as const)]);
 }
 
 describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
@@ -228,4 +262,71 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
       expect(await store.save(missingId, login)).toBe('notFound');
     });
   });
+
+  test('accept only the stored form of a login id', async () => {
+    await withCredentials(async ({ sql, store }) => {
+      const loginId = await seedLogin(sql, { loginKey: 'first' });
+      for (const variant of [loginId.toUpperCase(), `{${loginId}}`, loginId.replaceAll('-', '')]) {
+        expect(await store.save(variant, login)).toBe('notFound');
+        expect(await store.open(variant)).toEqual({ kind: 'missing' });
+        expect(await store.state(variant)).toBe('missing');
+      }
+      expect((await rowOf(sql, loginId)).credentials_ciphertext).toBeNull();
+      expect(await store.save(loginId, login)).toBe('saved');
+      const [row]: { id: string }[] = await sql`select id::text as id from bank_logins where login_key = 'first'`;
+      expect(await store.open(row?.id ?? '')).toEqual({ kind: 'opened', credentials: login });
+      expect(await store.open(loginId.toUpperCase())).toEqual({ kind: 'missing' });
+    });
+  });
+
+  test('answer missing or notFound for an id that is not a UUID', async () => {
+    await withCredentials(async ({ store }) => {
+      for (const id of ['', 'not-a-uuid', `${missingId}x`]) {
+        expect(await store.open(id)).toEqual({ kind: 'missing' });
+        expect(await store.state(id)).toBe('missing');
+        expect(await store.save(id, login)).toBe('notFound');
+      }
+    });
+  });
+
+  test('answer syncRunning at once while a run holds the lock and the login row', async () => {
+    await withCredentials(async ({ sql, store }) => {
+      const loginId = await seedLogin(sql, { loginKey: 'first', halted: true });
+      await withHeldTransaction(
+        sql,
+        async (connection) => {
+          await connection`select pg_advisory_xact_lock(hashtextextended('finance-tracker-login:first', 0))`;
+          await connection`select id from bank_logins where id = ${loginId} for update`;
+        },
+        async () => {
+          expect(await within(store.save(loginId, login), 2000)).toBe('syncRunning');
+        },
+      );
+      expect(await rowOf(sql, loginId)).toEqual({
+        credentials_ciphertext: null,
+        session_ciphertext: Buffer.from(session),
+        auth_halted: true,
+      });
+    });
+  }, 10000);
+
+  test('refuse one of two concurrent saves of the same username under a repeatable read default', async () => {
+    await withCredentials(async ({ sql, store }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const first = await seedLogin(sql, { loginKey: 'first', userId: alice });
+      const second = await seedLogin(sql, { loginKey: 'second', userId: alice });
+      let saves: Promise<string>[] = [];
+      await withHeldTransaction(
+        sql,
+        async (connection) => {
+          await connection`select id from users where id = ${alice} for update`;
+        },
+        async () => {
+          saves = [store.save(first, login), store.save(second, login)];
+          await waitForLockWaiters(sql, 2);
+        },
+      );
+      expect((await Promise.all(saves)).sort()).toEqual(['loginDuplicate', 'saved']);
+    }, 'repeatable read');
+  }, 15000);
 });

@@ -4,6 +4,7 @@ import { openText, sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
 import { bankLogins, users } from './schema';
 import { loginLockQuery, tryAdvisoryXactLock } from './sync-locks';
+import { isUuid } from './uuid-text';
 
 export type OpenedCredentials =
   | { readonly kind: 'opened'; readonly credentials: BankCredentials }
@@ -15,6 +16,7 @@ export type CredentialsState = 'stored' | 'missing' | 'unreadable';
 export type SaveCredentialsResult = 'saved' | 'loginDuplicate' | 'syncRunning' | 'notFound';
 
 interface LockedLogin {
+  readonly id: string;
   readonly userId: string | null;
   readonly bankCode: string;
   readonly credentialsCiphertext: Uint8Array | null;
@@ -25,6 +27,10 @@ const unreadable: OpenedCredentials = Object.freeze({ kind: 'unreadable' });
 
 export function credentialsAssociatedData(loginId: string): string {
   return `bank-login-credentials:${loginId}`;
+}
+
+function isStoredLoginId(loginId: string): boolean {
+  return isUuid(loginId) && loginId === loginId.toLowerCase();
 }
 
 function credentialsFromText(text: string): BankCredentials | undefined {
@@ -39,17 +45,31 @@ function credentialsFromText(text: string): BankCredentials | undefined {
   return parseBankCredentials({ username, pin });
 }
 
-async function openSealed(key: CryptoKey, loginId: string, sealed: Uint8Array | null | undefined): Promise<OpenedCredentials> {
-  if (sealed === null || sealed === undefined) return missing;
-  const opened = await openText(key, credentialsAssociatedData(loginId), sealed);
+async function openSealed(key: CryptoKey, storedLoginId: string, sealed: Uint8Array | null): Promise<OpenedCredentials> {
+  if (sealed === null) return missing;
+  const opened = await openText(key, credentialsAssociatedData(storedLoginId), sealed);
   if (opened.kind !== 'opened') return unreadable;
   const credentials = credentialsFromText(opened.text);
   return credentials === undefined ? unreadable : { kind: 'opened', credentials };
 }
 
-async function sealedHoldsUsername(key: CryptoKey, loginId: string, sealed: Uint8Array | null, username: string): Promise<boolean> {
-  const opened = await openSealed(key, loginId, sealed);
+async function sealedHoldsUsername(key: CryptoKey, storedLoginId: string, sealed: Uint8Array | null, username: string): Promise<boolean> {
+  const opened = await openSealed(key, storedLoginId, sealed);
   return opened.kind === 'opened' && opened.credentials.username === username;
+}
+
+async function lockLoginRow(tx: Transaction, loginId: string): Promise<LockedLogin | undefined> {
+  const [login] = await tx
+    .select({
+      id: bankLogins.id,
+      userId: bankLogins.userId,
+      bankCode: bankLogins.bankCode,
+      credentialsCiphertext: bankLogins.credentialsCiphertext,
+    })
+    .from(bankLogins)
+    .where(eq(bankLogins.id, loginId))
+    .for('update');
+  return login;
 }
 
 export class PostgresBankCredentials {
@@ -62,11 +82,12 @@ export class PostgresBankCredentials {
   }
 
   async open(loginId: string): Promise<OpenedCredentials> {
+    if (!isStoredLoginId(loginId)) return missing;
     const [row] = await this.#db
-      .select({ credentialsCiphertext: bankLogins.credentialsCiphertext })
+      .select({ id: bankLogins.id, credentialsCiphertext: bankLogins.credentialsCiphertext })
       .from(bankLogins)
       .where(eq(bankLogins.id, loginId));
-    return openSealed(this.#key, loginId, row?.credentialsCiphertext);
+    return row === undefined ? missing : openSealed(this.#key, row.id, row.credentialsCiphertext);
   }
 
   async state(loginId: string): Promise<CredentialsState> {
@@ -74,33 +95,35 @@ export class PostgresBankCredentials {
     return opened.kind === 'opened' ? 'stored' : opened.kind;
   }
 
-  save(loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
-    return this.#db.transaction(async (tx) => {
-      const [login] = await tx
-        .select({ userId: bankLogins.userId, bankCode: bankLogins.bankCode, credentialsCiphertext: bankLogins.credentialsCiphertext })
-        .from(bankLogins)
-        .where(eq(bankLogins.id, loginId))
-        .for('update');
-      if (login === undefined) return 'notFound';
-      if (!(await tryAdvisoryXactLock(tx, loginLockQuery(loginId)))) return 'syncRunning';
-      if (await this.#usernameTaken(tx, loginId, login, credentials.username)) return 'loginDuplicate';
-      const keepSession = await sealedHoldsUsername(this.#key, loginId, login.credentialsCiphertext, credentials.username);
-      const credentialsCiphertext = await sealText(
-        this.#key,
-        credentialsAssociatedData(loginId),
-        JSON.stringify([credentials.username, credentials.pin]),
-      );
-      await tx
-        .update(bankLogins)
-        .set({ credentialsCiphertext, authHalted: false, updatedAt: new Date(), ...(keepSession ? {} : { sessionCiphertext: null }) })
-        .where(eq(bankLogins.id, loginId));
-      return 'saved';
-    });
+  async save(loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
+    if (!isStoredLoginId(loginId)) return 'notFound';
+    return this.#db.transaction(
+      async (tx) => {
+        const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
+        if (present === undefined) return 'notFound';
+        if (!(await tryAdvisoryXactLock(tx, loginLockQuery(present.id)))) return 'syncRunning';
+        const login = await lockLoginRow(tx, present.id);
+        if (login === undefined) return 'notFound';
+        if (login.userId !== null) await tx.select({ id: users.id }).from(users).where(eq(users.id, login.userId)).for('no key update');
+        if (await this.#usernameTaken(tx, login, credentials.username)) return 'loginDuplicate';
+        const keepSession = await sealedHoldsUsername(this.#key, login.id, login.credentialsCiphertext, credentials.username);
+        const credentialsCiphertext = await sealText(
+          this.#key,
+          credentialsAssociatedData(login.id),
+          JSON.stringify([credentials.username, credentials.pin]),
+        );
+        await tx
+          .update(bankLogins)
+          .set({ credentialsCiphertext, authHalted: false, updatedAt: new Date(), ...(keepSession ? {} : { sessionCiphertext: null }) })
+          .where(eq(bankLogins.id, login.id));
+        return 'saved';
+      },
+      { isolationLevel: 'read committed' },
+    );
   }
 
-  async #usernameTaken(tx: Transaction, loginId: string, login: LockedLogin, username: string): Promise<boolean> {
+  async #usernameTaken(tx: Transaction, login: LockedLogin, username: string): Promise<boolean> {
     if (login.userId === null) return false;
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, login.userId)).for('update');
     const others = await tx
       .select({ id: bankLogins.id, credentialsCiphertext: bankLogins.credentialsCiphertext })
       .from(bankLogins)
@@ -108,7 +131,7 @@ export class PostgresBankCredentials {
         and(
           eq(bankLogins.userId, login.userId),
           eq(bankLogins.bankCode, login.bankCode),
-          ne(bankLogins.id, loginId),
+          ne(bankLogins.id, login.id),
           isNotNull(bankLogins.credentialsCiphertext),
         ),
       );

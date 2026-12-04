@@ -1,3 +1,4 @@
+import { isValidCredential } from '../bank-credentials';
 import { isUnknownArray, requireValid } from './checks';
 
 export interface IngAccount {
@@ -34,10 +35,6 @@ export function isValidIngSettings({ accountKey, iban, productId }: { accountKey
     typeof productId === 'string' &&
     /^[A-Za-z0-9_-]{1,25}$/.test(productId)
   );
-}
-
-export function isValidCredential(value: unknown, maxLength: number): boolean {
-  return typeof value === 'string' && new RegExp(`^[\\x20-\\x7e\\xa0-\\xff]{1,${maxLength}}$`).test(value) && value.trim().length > 0;
 }
 
 function validateDepots(depots: readonly IngDepot[] | undefined, accounts: readonly IngAccount[]) {
