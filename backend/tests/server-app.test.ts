@@ -96,7 +96,7 @@ describe.skipIf(!databaseAvailable)('createServerApp', () => {
     });
   });
 
-  test('a failing access-log writer still gets the global headers', async () => {
+  test('a failing access-log writer keeps the response and its global headers', async () => {
     await withAppContext(async (app) => {
       const failing = () => {
         throw new Error(canary);
@@ -108,11 +108,13 @@ describe.skipIf(!databaseAvailable)('createServerApp', () => {
           responses.push(await server.request(path, { headers: { host: 'localhost:8080' } }));
         }
       });
-      expect(responses.length).toBe(3);
-      for (const response of responses) {
-        expectGlobalHeaders(response);
-        expect(await response.json()).toEqual({ error: 'internalError' });
-      }
+      expect(responses.map((response) => response.status)).toEqual([200, 404, 401]);
+      for (const response of responses) expectGlobalHeaders(response);
+      expect(await Promise.all(responses.map((response) => response.json()))).toEqual([
+        { ok: true },
+        { error: 'notFound' },
+        { error: 'signInRequired' },
+      ]);
       expect(stderr.includes(canary)).toBe(false);
     });
   });
