@@ -1195,6 +1195,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
       ['login bank code differs from the accounts', [account], { loginKey: otherLogin, bankCode: otherLogin }],
       ['empty list without a login bank code', [], undefined],
       ['malformed login bank code', [], { loginKey: '5001051', bankCode: '5001051' }],
+      ['blank login key', [account], { loginKey: ' ', bankCode: '50010517' }],
     ];
     await withTestDatabase(async (url) => {
       const key = await newKey();
@@ -1293,6 +1294,31 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
         expect(
           await sql`select (select count(*)::int from bank_logins) as logins, (select count(*)::int from accounts) as accounts`,
         ).toEqual([{ logins: 0, accounts: 0 }]);
+      });
+    });
+  });
+
+  test('a stored login whose bank code differs from the identity bank code gives accountKeyMismatch and writes no account', async () => {
+    const login = { loginKey: crypto.randomUUID(), bankCode: '50010517' };
+    await withTestDatabase(async (url) => {
+      await withClient(
+        url,
+        (sql) => sql`insert into bank_logins (login_key, bank_code, updated_at) values (${login.loginKey}, ${otherLogin}, now())`,
+      );
+      await withLoginStore(
+        url,
+        await newKey(),
+        async (store) => {
+          const mismatch = { kind: 'failed', reason: 'accountKeyMismatch' } as const;
+          expect(await store.withLogin(login.loginKey, async () => 'ran')).toEqual(mismatch);
+          expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual(mismatch);
+        },
+        [account],
+        login,
+      );
+      await withClient(url, async (sql) => {
+        expect(await sql`select login_key, bank_code from bank_logins`).toEqual([{ login_key: login.loginKey, bank_code: otherLogin }]);
+        expect(await sql`select count(*)::int as n from accounts`).toEqual([{ n: 0 }]);
       });
     });
   });
