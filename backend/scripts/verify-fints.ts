@@ -9,6 +9,7 @@ import { syncAccount } from '../src/banking/sync';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { parseSessionKey } from '../src/storage/session-cipher';
+import { depotHoldingsCheck } from './support/depot-check';
 import { type EphemeralPostgres, startEphemeralPostgres, withScratchDatabase } from './support/ephemeral-postgres';
 
 type Complete = Extract<SyncResult, { kind: 'complete' }>;
@@ -25,6 +26,7 @@ export const checkOrder = [
   'rejected',
   'several',
   'pending',
+  'depot',
 ] as const;
 export type CheckSlot = (typeof checkOrder)[number];
 type Checks = Map<CheckSlot, [string, boolean]>;
@@ -42,6 +44,7 @@ const checkNames: Readonly<Record<CheckSlot, string>> = {
   rejected: 'rejected login',
   several: 'Several accounts read with one login',
   pending: 'Pending entries stored and replaced',
+  depot: 'Depot holdings stored',
 };
 interface StoredRow {
   readonly id: string;
@@ -323,6 +326,7 @@ async function verify(serverUrl: string): Promise<boolean> {
   );
   checks.set('several', several);
   checks.set('pending', await withScratchDatabase(serverUrl, (url) => withStore(url, key, pendingRead)));
+  checks.set('depot', await withScratchDatabase(serverUrl, (url) => depotHoldingsCheck(url, key, checkNames.depot)));
   for (const line of reportLines(checks, repeat)) console.log(line);
   return checkOrder.every((slot) => checks.get(slot)?.[1] === true);
 }

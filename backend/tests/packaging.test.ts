@@ -196,6 +196,7 @@ describe('.env files', () => {
       'COMPOSE_PROFILES',
       'DATABASE_URL',
       'FINANCE_TRACKER_ACCOUNTS',
+      'FINANCE_TRACKER_DEPOTS',
       'FINANCE_TRACKER_PRODUCT_ID',
       'FINANCE_TRACKER_SESSION_KEY',
       'POSTGRES_PASSWORD',
@@ -209,6 +210,7 @@ describe('.env files', () => {
     const entries = readEnvExample();
     expect(await parseSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
     expect(entries.get('FINANCE_TRACKER_ACCOUNTS')).toBe('my-giro=DE00500105170000000000');
+    expect(entries.get('FINANCE_TRACKER_DEPOTS')).toBe('my-depot=0000000000');
     expect(readLiveConfig(Object.fromEntries(entries), { requireAccounts: true })).toBe('accountsInvalid');
     for (const value of entries.values()) expect(value).not.toMatch(/[A-Za-z0-9+/]{32,}={0,2}/);
   });
@@ -310,6 +312,15 @@ describe('README.md', () => {
     );
     expect(readme).not.toContain('damaged or in an unexpected format');
     expect(readme).toContain('the `mt940` and `mt942` lines, which use only fixed labels');
+  });
+
+  test('documents the depot command, its setting and its diagnostic line', () => {
+    expect(readme).toContain('The live check has six commands: `read`, `accounts`, `depot`, `import`, `reset-auth` and `recover`.');
+    expect(readme).toContain('`FINANCE_TRACKER_DEPOTS`');
+    expect(readme).toContain('docker compose run --rm -it app depot');
+    expect(readme).toContain('`my-depot: complete: 4 holdings on 2026-01-30.`');
+    expect(readme).toContain('It never prints your login, depot number, securities, quantities, prices or amounts.');
+    expect(readme).toContain('`mt535 line=<n> of=<n> expected=<rule> kind=<line kind> previous=<line kind> endings=<endings>`');
   });
 
   test('tells users to restore a backup recent enough for the next read', () => {

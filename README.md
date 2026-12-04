@@ -98,9 +98,9 @@ The reader requests closed booking dates within the period the bank advertises. 
 
 ### Live check on your own machine
 
-The live check has five commands: `read`, `accounts`, `import`, `reset-auth` and `recover`. Its messages name only the command. With Docker, run a command as `docker compose run --rm -it app <command>`. In the development shell, run it from `backend/` as `bun run live-check <command>`; it reads the same variables from your environment as Docker reads from `.env`.
+The live check has six commands: `read`, `accounts`, `depot`, `import`, `reset-auth` and `recover`. Its messages name only the command. With Docker, run a command as `docker compose run --rm -it app <command>`. In the development shell, run it from `backend/` as `bun run live-check <command>`; it reads the same variables from your environment as Docker reads from `.env`.
 
-The live check reads one closed period from every configured ING account with one login and saves the bookings and the booked balance of each account to the database. Run it by hand in a terminal on your own machine. `read` and `accounts` ask for your ING username and PIN at hidden prompts, so they need an interactive terminal: always pass `-it` to `docker compose run`. They refuse to read from pipes, files or CI, or whenever the `CI` variable is set. `import`, `reset-auth` and `recover` never prompt or contact ING. CI never runs `read` or `accounts`; it only imports a synthetic file.
+The live check reads one closed period from every configured ING account with one login and saves the bookings and the booked balance of each account to the database. Run it by hand in a terminal on your own machine. `read`, `accounts` and `depot` ask for your ING username and PIN at hidden prompts, so they need an interactive terminal: always pass `-it` to `docker compose run`. They refuse to read from pipes, files or CI, or whenever the `CI` variable is set. `import`, `reset-auth` and `recover` never prompt or contact ING. CI never runs `read`, `accounts` or `depot`; it only imports a synthetic file.
 
 The first `read` or `accounts` after upgrading to this version logs in as a new installation, and ING registers it as a new device once. The upgrade discards the saved FinTS session because sessions are now kept per login, not per account. It keeps your bookings, balances, checkpoints and any login halt.
 
@@ -111,6 +111,14 @@ account 1: type=CheckingAccount currency=EUR iban=listed statements=yes balance=
 ```
 
 `type` is the account category that ING states, or `absent`. `currency` is `EUR`, `other` or `absent`. `iban` is `listed` when ING lists the IBAN with the account, `sepa` when ING returned it on request, and `absent` otherwise. `statements`, `balance` and `depot` say whether ING lists statement, balance and securities orders for the account. `supported` says whether `read` can read it. `configured` is the name from `FINANCE_TRACKER_ACCOUNTS` whose IBAN matches, or `no`. The lines use only these fixed labels and your own account names: they never show your login, IBAN, account number, account holder, product name or amounts. After the list it prints `Saved the FinTS session.`
+
+`depot` reads the holdings of your ING securities depots (Depot) with the same login and saves each complete read as a snapshot in the database, apart from the bookings. Earlier snapshots stay. It needs `FINANCE_TRACKER_DEPOTS` in `.env`: the depots to read, as `name=depot number` entries separated by commas, for example `my-depot=1234567890`. It takes 1 to 10 entries. Each name is a stable local name for that depot; keep it unchanged once `depot` has used it, and use it for no account in `FINANCE_TRACKER_ACCOUNTS`. The depot number has up to 10 digits; ING online banking shows it with your depot. `accounts` marks the entry of a depot with `depot=yes`, but never shows its number. `read` and `accounts` work without `FINANCE_TRACKER_DEPOTS`, and `depot` works without configured accounts. Run it as:
+
+```sh
+docker compose run --rm -it app depot
+```
+
+It reads the depots in the order of `FINANCE_TRACKER_DEPOTS` and prints one line per depot, starting with its name, for example `my-depot: complete: 4 holdings on 2026-01-30.` with the number of holdings and the date of ING's statement. After the lines it prints `Saved to the database.` if at least one depot was saved. A depot that fails prints its result and reason like `read`, for example `my-depot: incomplete (depotInvalid)`. If the answer for one depot is not accepted, nothing is saved for that depot and the command continues with the next one. If the login is refused, approval is required, or the connection to ING fails, it stops, and every remaining depot prints `not read`. If saving a depot fails, it prints `deliveryFailed` and `Saving that depot failed. Nothing was saved for it.` The command exits successfully only when every depot was saved. It never prints your login, depot number, securities, quantities, prices or amounts. Compare the saved holdings with online banking. A depot read never moves the checkpoint of an account. If a depot ends with `depotInvalid` or `depotIncomplete`, run `depot --diagnose` once, as described in [Sync diagnostics](#sync-diagnostics).
 
 If you used the earlier file-based version, import its `bookings.json` once before your first read in the database, so that the saved bookings keep their IDs. The import sets the checkpoint to the date of the last booking in the file, not to the end of your last read. The earlier FinTS session is not imported: the first read in Docker logs in as a new installation, and ING registers it as a new device. Mount the file read-only into the container and pass its path inside the container:
 
@@ -178,6 +186,10 @@ If the key is lost or changed after a read, the stored session can no longer be 
 ### Sync diagnostics
 
 Every non-complete reader result and every sync failure carries a fixed `reason` code. `busy` has no reason, and `authHalted` has one only if the current run caused the halt. Log `kind` and `reason` rather than entire results, which may contain banking data.
+
+`depot --diagnose` prints the same trace as `read --diagnose` after the result lines. When a depot ends with `depotInvalid` or `depotIncomplete` because ING's securities statement (MT535) was not accepted, the trace ends with one line in this form:
+`mt535 line=<n> of=<n> expected=<rule> kind=<line kind> previous=<line kind> endings=<endings>`
+It names the line number where the check stopped, the total line count, the rule that failed (`genl`, `sequence`, `page`, `safekeeping`, `date`, `holding`, `quantity`, `price`, `value`, `total`, `text` or `end`), the kind of that line and of the line before it (a field tag such as `:16S:`, or `blank`, `dash`, `dashText`, `colonText`, `text` or `none`) and the kind of line endings (`crlf`, `lf`, `cr`, `mixed` or `none`). It discloses only these line numbers and fixed labels: never your depot number, securities, ISINs, quantities, prices, amounts or ING's statement text.
 
 | Area | Reasons |
 | --- | --- |

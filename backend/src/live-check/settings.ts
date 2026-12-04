@@ -1,5 +1,5 @@
 import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
-import type { IngAccount } from '../banking/fints/ing-connection';
+import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { isValidIngSettings } from '../banking/fints/ing-reader';
 import { isAccountKey } from '../banking/state-values';
 import type { StoreSettingsProblem } from './store-settings';
@@ -7,6 +7,7 @@ import type { StoreSettingsProblem } from './store-settings';
 export type LiveCommand =
   | { readonly kind: 'read'; readonly from: string; readonly to: string; readonly diagnose: boolean }
   | { readonly kind: 'accounts' }
+  | { readonly kind: 'depot'; readonly diagnose: boolean }
   | { readonly kind: 'reset-auth'; readonly discardSession: boolean }
   | { readonly kind: 'recover' }
   | { readonly kind: 'import'; readonly file: string };
@@ -14,10 +15,12 @@ export type LiveCommand =
 export interface LiveConfig {
   readonly productId: string;
   readonly accounts: readonly IngAccount[];
+  readonly depots: readonly IngDepot[];
 }
 
 export interface ConfigOptions {
   readonly requireAccounts: boolean;
+  readonly requireDepots?: boolean;
 }
 
 export type ConfigProblem =
@@ -27,6 +30,8 @@ export type ConfigProblem =
   | 'accountKeyInvalid'
   | 'ibanMissing'
   | 'ibanInvalid'
+  | 'depotsInvalid'
+  | 'depotsMissing'
   | 'productIdMissing'
   | 'productIdInvalid';
 
@@ -43,10 +48,11 @@ const diagnoseFlag = '--diagnose';
 const discardSessionFlag = '--discard-session';
 const maxAccountKeyLength = 256;
 const maxAccounts = 10;
+const maxDepots = 10;
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   usage:
-    'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | reset-auth [--discard-session] | recover | import --file=PATH',
+    'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | depot [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH',
   windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
   accountsInvalid:
     'FINANCE_TRACKER_ACCOUNTS must list 1 to 10 entries as name=IBAN, separated by commas, with unique names and valid ING IBANs.',
@@ -55,6 +61,10 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   accountKeyInvalid: 'FINANCE_TRACKER_ACCOUNT_KEY must be 1 to 256 characters, not only spaces, and without control characters.',
   ibanMissing: 'Set FINANCE_TRACKER_IBAN to the IBAN of the ING account first.',
   ibanInvalid: 'FINANCE_TRACKER_IBAN must be a valid ING IBAN: DE, two check digits, 50010517 and ten digits.',
+  depotsInvalid:
+    'FINANCE_TRACKER_DEPOTS must list 1 to 10 entries as name=depot number, separated by commas, with names that no other account or depot uses and different depot numbers of 1 to 10 digits.',
+  depotsMissing:
+    'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The depot number is shown in online banking.',
   productIdMissing: 'Set FINANCE_TRACKER_PRODUCT_ID to your registered FinTS product ID first.',
   productIdInvalid: 'FINANCE_TRACKER_PRODUCT_ID must be 1 to 25 letters, digits, - or _.',
   databaseUrlMissing: 'Set DATABASE_URL to the PostgreSQL connection URL first.',
@@ -95,9 +105,15 @@ function parseResetAuth(rest: readonly string[]): LiveCommand | undefined {
   return rest.length === 1 && rest[0] === discardSessionFlag ? { kind: 'reset-auth', discardSession: true } : undefined;
 }
 
+function parseDepot(rest: readonly string[]): LiveCommand | undefined {
+  if (rest.length === 0) return { kind: 'depot', diagnose: false };
+  return rest.length === 1 && rest[0] === diagnoseFlag ? { kind: 'depot', diagnose: true } : undefined;
+}
+
 export function parseCommand(args: readonly string[]): LiveCommand | undefined {
   const [command, ...rest] = args;
   if (command === 'read') return parseRead(rest);
+  if (command === 'depot') return parseDepot(rest);
   if (command === 'reset-auth') return parseResetAuth(rest);
   if (command === 'recover' || command === 'accounts') return rest.length === 0 ? { kind: command } : undefined;
   if (command === 'import') {
@@ -125,12 +141,15 @@ function parseEntry(text: string): IngAccount | undefined {
   return { accountKey, iban };
 }
 
+function unique(values: readonly string[]): boolean {
+  return new Set(values).size === values.length;
+}
+
 function parseAccountList(list: string): readonly IngAccount[] | 'accountsInvalid' {
   const entries = list.split(',');
   if (entries.length > maxAccounts) return 'accountsInvalid';
   const accounts = entries.map(parseEntry);
   if (!accounts.every((account) => account !== undefined)) return 'accountsInvalid';
-  const unique = (values: readonly string[]) => new Set(values).size === values.length;
   if (!unique(accounts.map((account) => account.accountKey)) || !unique(accounts.map((account) => account.iban))) return 'accountsInvalid';
   return accounts;
 }
@@ -156,13 +175,38 @@ function readAccounts(env: Readonly<Record<string, string | undefined>>, options
   return parseAccountList(list);
 }
 
+function parseDepotEntry(text: string): IngDepot | undefined {
+  const parts = text.split('=').map((part) => part.trim());
+  const [depotKey, depotNumber] = parts;
+  if (parts.length !== 2 || depotKey === undefined || depotNumber === undefined) return undefined;
+  return isConfiguredKey(depotKey) && /^\d{1,10}$/.test(depotNumber) ? { depotKey, depotNumber } : undefined;
+}
+
+function readDepots(
+  env: Readonly<Record<string, string | undefined>>,
+  accounts: readonly IngAccount[],
+  options: ConfigOptions,
+): readonly IngDepot[] | ConfigProblem {
+  const list = env.FINANCE_TRACKER_DEPOTS;
+  if (!list) return options.requireDepots ? 'depotsMissing' : [];
+  const entries = list.split(',');
+  if (entries.length > maxDepots) return 'depotsInvalid';
+  const depots = entries.map(parseDepotEntry);
+  if (!depots.every((depot) => depot !== undefined)) return 'depotsInvalid';
+  const names = [...accounts.map((account) => account.accountKey), ...depots.map((depot) => depot.depotKey)];
+  if (!unique(names) || !unique(depots.map((depot) => depot.depotNumber.padStart(10, '0')))) return 'depotsInvalid';
+  return depots;
+}
+
 export function readLiveConfig(env: Readonly<Record<string, string | undefined>>, options: ConfigOptions): LiveConfig | ConfigProblem {
   const accounts = readAccounts(env, options);
   if (typeof accounts === 'string') return accounts;
+  const depots = readDepots(env, accounts, options);
+  if (typeof depots === 'string') return depots;
   const productId = env.FINANCE_TRACKER_PRODUCT_ID;
   if (!productId) return 'productIdMissing';
   if (!/^[A-Za-z0-9_-]{1,25}$/.test(productId)) return 'productIdInvalid';
   const invalid = env.FINANCE_TRACKER_ACCOUNTS ? 'accountsInvalid' : 'ibanInvalid';
   if (!accounts.every(({ accountKey, iban }) => isValidIngSettings({ accountKey, iban, productId }))) return invalid;
-  return { productId, accounts };
+  return { productId, accounts, depots };
 }

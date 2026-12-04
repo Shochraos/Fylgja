@@ -76,6 +76,23 @@ test('accounts refuses to prompt without a terminal, even without configured acc
   expectNoCanaries(stdout.toString(), stderr.toString());
 });
 
+test('depot refuses to prompt without a terminal, even without configured accounts', () => {
+  const { FINANCE_TRACKER_ACCOUNT_KEY: _key, FINANCE_TRACKER_IBAN: _iban, ...env } = storeEnv;
+  const { exitCode, stdout, stderr } = liveCheck(['depot'], tmpdir(), { ...env, FINANCE_TRACKER_DEPOTS: 'my-depot=0000000045' });
+  expect(exitCode).toBe(2);
+  expect(stdout.toString()).toBe('');
+  expect(stderr.toString()).toBe('live-check depot needs an interactive terminal. It never reads a login from pipes, files or CI.\n');
+  expect(stderr.toString()).not.toContain('0000000045');
+  expectNoCanaries(stdout.toString(), stderr.toString());
+});
+
+test('depot names a missing depot list', () => {
+  const { exitCode, stdout, stderr } = liveCheck(['depot'], tmpdir());
+  expect(exitCode).toBe(2);
+  expect(stdout.toString()).toBe('');
+  expect(stderr.toString()).toBe(`${setupMessages.depotsMissing}\n`);
+});
+
 test('refuses an invalid account list without echoing it', () => {
   const { FINANCE_TRACKER_ACCOUNT_KEY: _key, FINANCE_TRACKER_IBAN: _iban, ...env } = storeEnv;
   const list = `SYNTHETIC_NAME_CANARY=${fakeIng.iban},SYNTHETIC_NAME_CANARY=${fakeExtraAccounts.listed.iban}`;
