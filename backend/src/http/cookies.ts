@@ -11,10 +11,6 @@ export function sessionCookie(token: string): string {
   return generateCookie(sessionCookieName, token, { ...sessionAttributes, maxAge: sessionMaxAgeSeconds });
 }
 
-export function clearedSessionCookie(): string {
-  return generateCookie(sessionCookieName, '', clearedAttributes);
-}
-
 export function clearSessionCookie(c: Context): void {
   setCookie(c, sessionCookieName, '', clearedAttributes);
 }

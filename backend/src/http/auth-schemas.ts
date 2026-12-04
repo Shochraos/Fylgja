@@ -10,8 +10,6 @@ export const loginBody = z.object({ username: z.unknown().optional(), password: 
 
 export const passwordBody = z.object({ current: z.unknown().optional(), next: z.unknown().optional() });
 
-export const healthResponse = z.object({ ok: z.literal(true) });
-
 export const setupStateResponse = z.object({ needed: z.boolean() });
 
 export const userResponse = z.object({

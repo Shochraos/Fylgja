@@ -1,13 +1,11 @@
 import { resolver } from 'hono-openapi';
 import { z } from 'zod';
-import { type ApiReason, apiReasonStatus, apiReasons } from './api-reasons';
+import { type ApiReason, apiReasonStatus } from './api-reasons';
 
 interface DescribedResponse {
   readonly description: string;
   readonly content: { readonly 'application/json': { readonly schema: ReturnType<typeof resolver> } };
 }
-
-export const apiFailureSchema = z.object({ error: z.enum(apiReasons) });
 
 export function describedJson(description: string, schema: z.ZodType): DescribedResponse {
   return { description, content: { 'application/json': { schema: resolver(schema) } } };

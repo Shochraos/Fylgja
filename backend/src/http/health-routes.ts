@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
 import type { ApiEnv } from './api-env';
-import { healthResponse } from './auth-schemas';
+import { healthResponse } from './health-schemas';
 import { describedJson } from './openapi-responses';
 
 export function createHealthRoutes() {

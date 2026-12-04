@@ -1,14 +1,10 @@
 import { expect, test } from 'bun:test';
 import { Hono } from 'hono';
-import { clearedSessionCookie, clearSessionCookie, readCookie, sessionCookie } from '../src/http/cookies';
+import { clearSessionCookie, readCookie, sessionCookie } from '../src/http/cookies';
 import { cookieParts } from './fixtures/cookie-parts';
 
 test('builds the session cookie', () => {
   expect(cookieParts(sessionCookie('abc'))).toEqual(['ft_session=abc', 'HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Lax', 'Secure']);
-});
-
-test('builds the cleared session cookie', () => {
-  expect(cookieParts(clearedSessionCookie())).toEqual(['ft_session=', 'HttpOnly', 'Max-Age=0', 'Path=/', 'SameSite=Lax', 'Secure']);
 });
 
 test('clears the session cookie on a response', async () => {
@@ -17,7 +13,15 @@ test('clears the session cookie on a response', async () => {
     return c.body(null, 204);
   });
   const response = await app.request('/');
-  expect(response.headers.get('set-cookie')).toBe(clearedSessionCookie());
+  expect(response.headers.getSetCookie().length).toBe(1);
+  expect(cookieParts(response.headers.get('set-cookie'))).toEqual([
+    'ft_session=',
+    'HttpOnly',
+    'Max-Age=0',
+    'Path=/',
+    'SameSite=Lax',
+    'Secure',
+  ]);
 });
 
 test('reads a cookie by exact name', () => {

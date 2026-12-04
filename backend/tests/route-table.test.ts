@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { createApi } from '../src/http/api';
 import { createAppContext } from '../src/http/app-context';
 import { routeSpecs } from '../src/http/route-table';
 import { startServer } from '../src/http/server';
 import { closeDatabase, openDatabase } from '../src/storage/database';
-import { publicRoutes, servedRoutes } from './fixtures/api-routes';
+import { publicRoutes, routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -17,6 +18,14 @@ test('every R19 public route is served', async () => {
 test('every route is unique', () => {
   const keys = routeSpecs().map((spec) => `${spec.method} ${spec.path}`);
   expect(new Set(keys).size).toBe(keys.length);
+});
+
+test('no route is served both natively and through the RouteSpec adapter', async () => {
+  const native = await withOfflineContext((context) => routeKeys(createApi(context)));
+  expect(native.length).toBeGreaterThan(0);
+  const adapted = routeSpecs().map((spec) => `${spec.method} ${spec.path}`);
+  expect(adapted.length).toBeGreaterThan(0);
+  expect(adapted.filter((route) => native.includes(route))).toEqual([]);
 });
 
 describe.skipIf(!databaseAvailable)('route table', () => {
