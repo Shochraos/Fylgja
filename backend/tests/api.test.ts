@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { inspectRoutes } from 'hono/dev';
 import { generateSpecs } from 'hono-openapi';
 import { createApi } from '../src/http/api';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
@@ -59,6 +60,18 @@ interface Operation {
 test('mounts the health, setup, auth, OIDC, admin and read sub-apps under /api', async () => {
   await withOfflineContext((context) => {
     expect([...routeKeys(createApi(context))].sort()).toEqual([...nativeRoutes].sort());
+  });
+});
+
+test('every method and path has exactly one final handler', async () => {
+  await withOfflineContext((context) => {
+    const counts = new Map<string, number>();
+    for (const route of inspectRoutes(createApi(context)).filter((entry) => entry.method !== 'ALL' && !entry.isMiddleware)) {
+      const key = `${route.method} ${route.path}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    expect([...counts].filter(([, count]) => count !== 1)).toEqual([]);
+    expect([...counts.keys()].sort()).toEqual([...nativeRoutes].sort());
   });
 });
 
