@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { haltsAuthentication } from '../src/banking/auth-halt-reasons';
-import { loginScopedResult } from '../src/banking/fints/ing-read-result';
+import { haltsAuthentication } from '../src/banking/fints/auth-halt-reasons';
 import { failureReasons } from '../src/banking/fints/types';
 
 test('only login refusals halt authentication', () => {
@@ -13,8 +12,3 @@ test.each(['approvalRequired', 'transportFailed', 'depotInvalid', 'unexpectedErr
     expect(haltsAuthentication(reason)).toBe(false);
   },
 );
-
-test.each([...failureReasons])('the ING reader marks %p as a login rejection exactly when it halts authentication', (reason) => {
-  const result = loginScopedResult(reason);
-  expect(result.kind === 'failed' && result.authRejected).toBe(haltsAuthentication(reason));
-});

@@ -1,4 +1,4 @@
-import type { FailureReason } from './fints/types';
+import type { FailureReason } from './types';
 
 export type AuthHaltReason = Extract<FailureReason, 'loginRejected' | 'initializationRefused' | 'loginReplyUnreadable'>;
 

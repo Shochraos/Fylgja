@@ -1,5 +1,5 @@
 import type { LoginState, LoginStore, LoginTransaction, StoreFailure } from './account-store';
-import { haltsAuthentication } from './auth-halt-reasons';
+import { haltsAuthentication } from './fints/auth-halt-reasons';
 import { type DepotStore, depotValueCurrency } from './depot-store';
 import { isDepotStatement } from './depot-store-checks';
 import { isRecord } from './fints/checks';

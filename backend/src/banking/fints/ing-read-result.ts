@@ -1,3 +1,4 @@
+import { haltsAuthentication } from './auth-halt-reasons';
 import { failureDetail } from './checks';
 import { failureSource, frameSummary, type StageSource } from './failure-stage';
 import type { ExchangeFailure } from './ing-checked-exchange';
@@ -21,9 +22,7 @@ export interface FailureTrace {
 
 export function loginScopedResult(reason: FailureReason): LoginFailure {
   if (reason === 'approvalRequired') return Object.freeze({ kind: 'actionRequired', reason });
-  if (reason === 'loginRejected' || reason === 'initializationRefused' || reason === 'loginReplyUnreadable') {
-    return Object.freeze({ kind: 'failed', authRejected: true, reason });
-  }
+  if (haltsAuthentication(reason)) return Object.freeze({ kind: 'failed', authRejected: true, reason });
   return Object.freeze({ kind: 'failed', authRejected: false, reason });
 }
 
