@@ -75,24 +75,20 @@ function recordedDepots(store: MemoryDepotStore, calls: string[]): DepotStore {
   };
 }
 
-function scriptedReader(
-  results: Record<string, DepotReadResult>,
-  calls: string[],
-  login: MemoryAccountStore,
-  session?: string,
-): DepotReader {
+function scriptedReader(results: Record<string, unknown>, calls: string[], login: MemoryAccountStore, session?: string): DepotReader {
   return {
     readDepot: async (depotKey, previousSession) => {
       calls.push(`read ${depotKey} ${previousSession ?? 'none'} journal=${login.login.journalOpen}`);
+      if (!(depotKey in results)) throw new Error('unscripted depot');
       const result = results[depotKey];
-      if (!result) throw new Error('unscripted depot');
-      return result;
+      if (result instanceof Error) throw result;
+      return result as DepotReadResult;
     },
     session: () => session,
   };
 }
 
-function setup(results: Record<string, DepotReadResult>, session: string | null = newSession) {
+function setup(results: Record<string, unknown>, session: string | null = newSession) {
   const calls: string[] = [];
   const login = memoryLogin();
   const depots = new MemoryDepotStore(configured);
@@ -272,6 +268,95 @@ test('a statement the store refuses as invalid is a delivery failure without pri
   expect(depots.saved('first-depot')).toEqual([]);
   const failures = result.kind === 'synced' ? result.depots.filter(({ result }) => result.kind !== 'saved') : [];
   expectNoCanaries(json(failures), '');
+});
+
+test('a reader that throws ends the run as the store maps it, and the next run requires recovery', async () => {
+  const { calls, login, depots, run } = setup({
+    'first-depot': complete(),
+    'second-depot': new Error(privateCanary),
+    'third-depot': complete(),
+  });
+  const result = await run();
+  expect(result).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+  expectNoCanaries(json(result), '');
+  expect(calls).toEqual([`withLogin ${loginKey}`, 'openJournal', ...reads('first-depot'), 'save first-depot', ...reads('second-depot')]);
+  expect(depots.saved('first-depot')).toEqual([fakeDepotStatement]);
+  expect(depots.saved('third-depot')).toEqual([]);
+  expect(loginRow(login)).toEqual({ authHalted: false, session: oldSession, journalOpen: true });
+  calls.length = 0;
+  expect(await run()).toEqual({ kind: 'recoveryRequired', reason: 'interruptedRun' });
+  expect(calls).toEqual([`withLogin ${loginKey}`]);
+});
+
+const throwingKind = Object.defineProperty({}, 'kind', {
+  get() {
+    throw new Error(privateCanary);
+  },
+});
+
+test.each([
+  ['no object', null],
+  ['a bare kind', 'complete'],
+  ['an unknown kind', { kind: 'skipped', reason: 'depotInvalid' }],
+  ['a kind getter that throws', throwingKind],
+  ['an incomplete read without reason', { kind: 'incomplete' }],
+  ['an unknown reason', { kind: 'incomplete', reason: 'depotVanished' }],
+  ['private text as reason', { kind: 'incomplete', reason: privateCanary }],
+  ['an action without a known reason', { kind: 'actionRequired', reason: 7 }],
+  ['a failure without authRejected', { kind: 'failed', reason: 'depotInvalid' }],
+  ['a failure with a text authRejected', { kind: 'failed', authRejected: 'false', reason: 'depotInvalid' }],
+  ['a rejected login with a transport reason', { kind: 'failed', authRejected: true, reason: 'transportFailed' }],
+  ['a rejected login with a depot reason', { kind: 'failed', authRejected: true, reason: 'depotInvalid' }],
+  ['a complete read without session', { kind: 'complete', statement: fakeDepotStatement }],
+  ['a complete read with an empty session', { kind: 'complete', statement: fakeDepotStatement, session: '' }],
+  ['a complete read with a spaced session', { kind: 'complete', statement: fakeDepotStatement, session: 'a b' }],
+] as const)('a malformed read result (%s) ends that depot as readResultInvalid and stops the run', async (_name, malformed) => {
+  const { calls, login, depots, run } = setup({ 'first-depot': complete(), 'second-depot': malformed, 'third-depot': complete() }, null);
+  const result = await run();
+  expect(result).toEqual({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: { kind: 'saved', statement: fakeDepotStatement } },
+      { depotKey: 'second-depot', result: { kind: 'incomplete', reason: 'readResultInvalid' } },
+      { depotKey: 'third-depot', result: { kind: 'notRead' } },
+    ],
+  });
+  expectNoCanaries(json(result), '');
+  expect(calls.filter((call) => call.startsWith('read'))).toEqual(reads('first-depot', 'second-depot'));
+  expect(calls.at(-1)).toBe(`commit {false,${oldSession}}`);
+  expect(depots.saved('second-depot')).toEqual([]);
+  expect(loginRow(login)).toEqual({ authHalted: false, session: oldSession, journalOpen: false });
+});
+
+test('a read result keeps only its known fields', async () => {
+  const { depots, run } = setup({
+    'first-depot': { kind: 'incomplete', reason: 'depotInvalid', detail: privateCanary },
+    'second-depot': { ...complete(second), extra: privateCanary },
+  });
+  const result = await run(['first-depot', 'second-depot']);
+  expect(result).toEqual({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: { kind: 'incomplete', reason: 'depotInvalid' } },
+      { depotKey: 'second-depot', result: { kind: 'saved', statement: second } },
+    ],
+  });
+  expectNoCanaries(json(result), '');
+  expect(depots.saved('second-depot')).toEqual([second]);
+});
+
+test.each(['initializationRefused', 'loginReplyUnreadable'] as const)('a rejected login with %p halts the login', async (reason) => {
+  const refused: DepotReadResult = { kind: 'failed', authRejected: true, reason };
+  const { login, run } = setup({ 'first-depot': refused });
+  expect(await run()).toEqual({
+    kind: 'synced',
+    depots: [
+      { depotKey: 'first-depot', result: refused },
+      { depotKey: 'second-depot', result: { kind: 'notRead' } },
+      { depotKey: 'third-depot', result: { kind: 'notRead' } },
+    ],
+  });
+  expect(loginRow(login)).toEqual({ authHalted: true, session: oldSession, journalOpen: false });
 });
 
 test('a failing final commit reports its reason and leaves the journal open for recovery', async () => {

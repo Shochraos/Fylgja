@@ -1,6 +1,9 @@
 import type { LoginState, LoginStore, LoginTransaction, StoreFailure } from './account-store';
 import type { DepotStore } from './depot-store';
-import type { DepotReadResult, DepotStatement, FailureReason } from './fints/types';
+import { isRecord } from './fints/checks';
+import { haltsConnection, loginScopedResult } from './fints/ing-read-result';
+import { type DepotReadResult, type DepotStatement, type FailureReason, isFailureReason } from './fints/types';
+import { isSession } from './state-values';
 
 export interface DepotReader {
   readDepot(depotKey: string, previousSession?: string): Promise<DepotReadResult>;
@@ -42,6 +45,32 @@ function continuesAfter(result: DepotOutcome['result']): boolean {
   }
 }
 
+const invalidRead = { kind: 'incomplete', reason: 'readResultInvalid' } as const satisfies DepotReadResult;
+
+function decodeFailure(result: Record<string, unknown>): DepotReadResult {
+  const { kind, reason } = result;
+  if (!isFailureReason(reason)) return invalidRead;
+  if (kind === 'actionRequired') return { kind, reason };
+  if (kind === 'incomplete') return { kind, reason };
+  if (kind !== 'failed') return invalidRead;
+  const { authRejected } = result;
+  if (typeof authRejected !== 'boolean') return invalidRead;
+  if (authRejected && !haltsConnection(loginScopedResult(reason))) return invalidRead;
+  return { kind, authRejected, reason };
+}
+
+function decodeRead(result: unknown): DepotReadResult {
+  try {
+    if (!isRecord(result)) return invalidRead;
+    if (result.kind !== 'complete') return decodeFailure(result);
+    const { statement, session } = result;
+    if (!isSession(session)) return invalidRead;
+    return { kind: 'complete', statement: statement as DepotStatement, session };
+  } catch {
+    return invalidRead;
+  }
+}
+
 async function readAndSave(depots: DepotStore, depotKey: string, read: DepotReadResult): Promise<DepotOutcome> {
   if (read.kind !== 'complete') return { depotKey, result: read };
   const saved = await depots.saveDepotStatement(depotKey, read.statement);
@@ -71,7 +100,7 @@ async function syncUnderLogin(
       outcomes.push({ depotKey, result: { kind: 'notRead' } });
       continue;
     }
-    const read = await reader.readDepot(depotKey, tx.state.session ?? undefined);
+    const read = decodeRead(await reader.readDepot(depotKey, tx.state.session ?? undefined));
     const outcome = await readAndSave(depots, depotKey, read);
     outcomes.push(outcome);
     const { result } = outcome;
