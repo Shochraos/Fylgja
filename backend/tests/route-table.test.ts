@@ -14,6 +14,11 @@ function call(server: ApiServer, route: string, cookie?: string): Promise<Respon
   return fetch(`${server.base}${path}`, { method, redirect: 'manual', headers, ...(method === 'GET' ? {} : { body: '{}' }) });
 }
 
+function write(server: ApiServer, route: string, headers: Record<string, string>): Promise<Response> {
+  const [method = '', template = ''] = route.split(' ');
+  return fetch(`${server.base}${template.replaceAll(/:[A-Za-z]+/g, sampleId)}`, { method, redirect: 'manual', headers, body: '{}' });
+}
+
 async function freshSession(server: ApiServer, userId: string): Promise<string> {
   const { token, hash } = newSessionToken();
   await server.app.sessions.create(userId, hash, apiServerStart);
@@ -40,6 +45,20 @@ describe.skipIf(!databaseAvailable)('route table', () => {
           expect(JSON.parse(text)).toEqual({ error: 'signInRequired' });
         }
       }
+    });
+  });
+
+  test('without a cookie, every write refuses a foreign Origin with 403 and a text/plain body with 400', async () => {
+    await withServer(async (server) => {
+      const writes = (await servedRoutes()).filter((route) => !route.startsWith('GET '));
+      expect(writes.length).toBeGreaterThanOrEqual(13);
+      const answers: string[] = [];
+      for (const route of writes) {
+        const foreign = await write(server, route, { origin: 'http://evil.test', 'content-type': 'application/json' });
+        const plain = await write(server, route, { origin: server.origin, 'content-type': 'text/plain' });
+        answers.push(`${route} ${foreign.status} ${await foreign.text()} ${plain.status} ${await plain.text()}`);
+      }
+      expect(answers).toEqual(writes.map((route) => `${route} 403 {"error":"originRejected"} 400 {"error":"invalidRequest"}`));
     });
   });
 
