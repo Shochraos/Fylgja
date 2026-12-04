@@ -236,7 +236,7 @@ describe('backend.yml API server steps', () => {
     const run = runOf(name, 'Wait for the API server');
     expect(run).toStartWith('set -euo pipefail\n');
     expect(run).toContain('for attempt in $(seq 1 30); do');
-    expect(run).toContain('curl -fsS http://127.0.0.1:8080/api/health');
+    expect(run).toContain('curl -fsS --max-time 2 http://127.0.0.1:8080/api/health');
     expect(run).toContain('sleep 1');
     expect(run).toContain(`${name} compose --profile bundled-db logs app`);
     expect(run).toEndWith('exit 1\n');
@@ -256,9 +256,28 @@ describe('backend.yml API server steps', () => {
     expect(run).toContain('echo "::add-mask::$session"');
     expect(run).toContain('curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts');
     expect(run).toContain(`jq -e '[.items[] | select(.kind == "account")] | length == 1'`);
-    expect(run).not.toMatch(/echo "\$password"|printf '%s\\n' "\$password"|--arg password/);
+    expect(run).not.toMatch(/echo "\$password"|printf '%s\\n' "\$password"/);
     expect(run).not.toContain('-b ');
     expect(run).not.toContain('--cookie');
+  });
+
+  test.each(jobs)('the %s job removes the header file on exit and prints the server log on failure', (name) => {
+    const lines = runOf(name, 'Set up the first admin and see the imported account').split('\n');
+    const create = lines.indexOf('headers="$(mktemp "$RUNNER_TEMP/setup-headers.XXXXXX")"');
+    expect(lines[1]).toBe(`trap '${name} compose --profile bundled-db logs app' ERR`);
+    expect(create).toBeGreaterThan(1);
+    expect(lines[create + 1]).toBe(`trap 'rm -f "$headers"' EXIT`);
+    expect(lines.findIndex((line) => line.includes('"$headers"'))).toBe(create + 1);
+  });
+
+  test.each(jobs)('the %s job never traces commands or passes the password as an argument', (name) => {
+    for (const step of ['Wait for the API server', 'Set up the first admin and see the imported account']) {
+      const run = runOf(name, step);
+      expect(run).not.toMatch(/\bset -[a-z]*x|set -o xtrace/);
+      expect(run).not.toMatch(/\bcurl\b[^\n]* -[a-zA-Z]*v\b/);
+      expect(run).not.toMatch(/--trace|--verbose/);
+      expect(run).not.toMatch(/--arg(?:json)?\b/);
+    }
   });
 });
 
@@ -329,6 +348,10 @@ describe('workflow guard matchers', () => {
       'run: podman compose --profile bundled-db run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
     ],
     ['an import without options', 'run: docker compose run --rm -T --entrypoint live-check app import --file=/import/bookings.json'],
+    [
+      'every allowed option',
+      'run: docker compose run --entrypoint live-check -T --rm --user 4321:4321 -v \'/a:/b:ro\' -v "/c:/d:ro" app import --file=/b',
+    ],
   ])('accepts %s through the live-check entrypoint', (_name, text) => {
     expect(forbiddenWorkflowText(text)).toEqual([]);
   });
@@ -355,6 +378,16 @@ describe('workflow guard matchers', () => {
       'live-check hidden in an option value',
       'run: docker compose run --rm -T --entrypoint live-check -v "/x/live-check.ts:/y" app import --file=/x',
     ],
+    ['an option outside the list', 'run: docker compose run --rm -T --entrypoint live-check -w app import read'],
+    ['an option with a value outside the list', 'run: docker compose run --rm -T --entrypoint live-check -w /tmp app import --file=/x'],
+    ['a user name', 'run: docker compose run --rm -T --entrypoint live-check --user root app import --file=/x'],
+    ['an unquoted mount', 'run: docker compose run --rm -T --entrypoint live-check -v /a:/b app import --file=/b'],
+    ['a command after import', 'run: docker compose run --rm -T --entrypoint live-check app import read'],
+    ['live-check in the file', 'run: docker compose run --rm -T --entrypoint live-check app import --file=/x/live-check.ts'],
+    ['the allowed form in an env value', 'env:\n  X: docker compose run --rm -T --entrypoint live-check app import --file=/x'],
+    ['the allowed form in a step name', '- name: docker compose run --rm -T --entrypoint live-check app import --file=/x'],
+    ['the allowed form in a with value', 'with:\n  args: docker compose run --rm -T --entrypoint live-check app import --file=/x'],
+    ['the allowed form as a key', 'docker compose run --rm -T --entrypoint live-check app import --file=/x: run'],
   ])('flags the live check with %s', (_name, text) => {
     expect(forbiddenWorkflowText(text)).toContain('live-check');
   });

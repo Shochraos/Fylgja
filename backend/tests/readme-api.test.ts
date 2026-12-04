@@ -33,6 +33,13 @@ test('the API section names every route of the server', () => {
   for (const spec of routeSpecs()) expect(api).toContain(`\`${spec.method} ${spec.path}\``);
 });
 
+test('the README names no route that the server lacks', () => {
+  const served = new Set(routeSpecs().map((spec) => `${spec.method} ${spec.path}`));
+  const named = new Set([...readme.matchAll(/`((?:GET|POST|PUT|PATCH|DELETE) \/api\/[^`\s?]*)`/g)].map((match) => match[1] ?? ''));
+  expect([...named].filter((route) => !served.has(route))).toEqual([]);
+  expect([...served].filter((route) => !named.has(route))).toEqual([]);
+});
+
 test('the reverse proxy section states the proxy requirements and how to find its address', () => {
   const proxy = section('### Reverse proxy');
   expect(proxy).toContain('`FINANCE_TRACKER_PUBLIC_URL`');

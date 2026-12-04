@@ -121,16 +121,16 @@ The reader requests closed booking dates within the period the bank advertises. 
 
 The app has users with their own data. Every account and depot belongs to one user, and other users cannot see it.
 
-There is no sign-in page yet; until the frontend exists, use the API through your reverse proxy. Create the first admin right after the first start. The username takes 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`, and the password 12 to 256 characters. Replace the address with your `FINANCE_TRACKER_PUBLIC_URL`; the password prompt is hidden:
+There is no sign-in page yet; until the frontend exists, use the API through your reverse proxy. Create the first admin right after the first start. The username takes 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`, and the password 12 to 256 characters. Replace the address with your `FINANCE_TRACKER_PUBLIC_URL` and run the commands in bash or zsh; the password prompt is hidden:
 
-```sh
+```bash
 URL=https://finance.example.internal
 printf 'Password: ' && read -rs PASSWORD && echo
 PASSWORD="$PASSWORD" jq -n '{username: "admin", password: env.PASSWORD}' | curl -fsS -H 'Content-Type: application/json' -H "Origin: $URL" --data-binary @- "$URL/api/setup"
 unset PASSWORD
 ```
 
-The setup works only while no user exists, and it makes the new admin the owner of every account, depot and bank login that the live check saved before. Sign-in uses the `ft_session` cookie. A session ends after 7 days without use and at the latest after 30 days. After 5 failed sign-ins for one username from one address within 15 minutes, further attempts from that address wait until the 15 minutes have passed.
+The setup works only while no user exists, and it makes the new admin the owner of every account, depot and bank login that the live check saved before. Sign-in uses the `ft_session` cookie. A session ends after 7 days without use and at the latest after 30 days. After 5 failed sign-ins for one username from one address within 15 minutes, further attempts for that username from that address wait until the 15 minutes have passed.
 
 Registration starts switched off. An admin switches it on or off with `PUT /api/admin/settings`. While it is on, anyone who can reach the app can create a local user with `POST /api/auth/register`, and a sign-in through OIDC creates a user for an unknown identity. While it is off, only existing users can sign in.
 
