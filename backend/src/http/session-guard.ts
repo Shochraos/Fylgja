@@ -5,6 +5,8 @@ import type { AppContext } from './app-context';
 import { clearSessionCookie } from './cookies';
 import { resolveSession } from './request-auth';
 
+export const signedInFailures = ['signInRequired', 'passwordChangeRequired'] as const;
+
 export interface SessionGuardOptions {
   readonly duringPasswordChange?: boolean;
   readonly clearsCookieWhenSignedOut?: boolean;

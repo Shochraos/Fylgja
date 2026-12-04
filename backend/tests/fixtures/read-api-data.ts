@@ -119,6 +119,16 @@ export function seedStatement(
     returning id`);
 }
 
+export async function seedHoldings(sql: SQL, statementId: string): Promise<void> {
+  await sql`
+    insert into depot_holdings (statement_id, position, isin, wkn, name, quantity, quantity_kind, price, price_kind, price_currency,
+      price_date, value_minor, value_currency, acquisition_price, acquisition_currency)
+    values
+      (${statementId}, 2, null, '519000', 'Bond', '1000.5', 'nominal', '101.25', 'percent', null, '2026-02-27', -1, 'EUR', null, null),
+      (${statementId}, 1, 'DE0005190003', null, null, '0.000001', 'units', '12345678901234567890.123456', 'amount', 'EUR',
+        null, 9007199254740993, 'EUR', '0.1', 'USD')`;
+}
+
 export async function expectOk(server: ApiServer, path: string, reader: Reader): Promise<string> {
   const response = await server.get(path, reader.cookie);
   const text = await response.text();

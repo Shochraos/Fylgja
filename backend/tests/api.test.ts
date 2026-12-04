@@ -40,6 +40,7 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/accounts/:id/balances': ['from', 'to'],
   'GET /api/accounts/:id/runs': ['limit'],
   'GET /api/depots/:id/statements': ['limit'],
+  'GET /api/auth/oidc/callback': ['code', 'state'],
 };
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];
@@ -67,11 +68,12 @@ test('describes every route with a summary and its success and failure responses
     const [method = '', path = ''] = route.split(' ');
     const operation = (specs.paths[path.replaceAll(/:(\w+)/g, '{$1}')] as Record<string, Operation> | undefined)?.[method.toLowerCase()];
     expect(`${route} ${typeof operation?.summary}`).toBe(`${route} string`);
-    const located = (where: string) =>
-      (operation?.parameters ?? []).filter((parameter) => parameter.in === where).map((parameter) => parameter.name);
-    expect(`${route} ${located('path').join(' ')}`).toBe(`${route} ${[...path.matchAll(/:(\w+)/g)].map((match) => match[1]).join(' ')}`);
-    if (route !== 'GET /api/auth/oidc/callback')
-      expect(`${route} ${located('query').join(' ')}`).toBe(`${route} ${(queryParameters[route] ?? []).join(' ')}`);
+    const parameters = (operation?.parameters ?? []).map((parameter) => `${parameter.in} ${parameter.name}`);
+    const expected = [
+      ...[...path.matchAll(/:(\w+)/g)].map((match) => `path ${match[1]}`),
+      ...(queryParameters[route] ?? []).map((name) => `query ${name}`),
+    ];
+    expect(`${route} ${parameters.join(', ')}`).toBe(`${route} ${expected.join(', ')}`);
     const statuses = Object.keys(operation?.responses ?? {});
     if (redirectRoutes.includes(route)) {
       expect(statuses).toEqual(['302']);

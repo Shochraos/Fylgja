@@ -4,7 +4,7 @@ import type { UserRecord } from '../src/auth/auth-store';
 import { newSessionToken } from '../src/auth/session-token';
 import type { ApiEnv } from '../src/http/api-env';
 import type { AppContext } from '../src/http/app-context';
-import { sessionGuard } from '../src/http/session-guard';
+import { sessionGuard, signedInFailures } from '../src/http/session-guard';
 import { type ApiServer, withServer } from './fixtures/api-server';
 import { cookieParts } from './fixtures/cookie-parts';
 import { databaseAvailable } from './fixtures/test-database';
@@ -39,6 +39,10 @@ async function expectFailure(response: Response, status: number, reason: string)
   expect(response.status).toBe(status);
   expect(await response.json()).toEqual({ error: reason });
 }
+
+test('the signed-in failures are the reasons the session guard answers', () => {
+  expect([...signedInFailures]).toEqual(['signInRequired', 'passwordChangeRequired']);
+});
 
 describe.skipIf(!databaseAvailable)('sessionGuard', () => {
   test('a live session reaches the handler with user and session', async () => {

@@ -157,7 +157,7 @@ At least one enabled admin always remains, and admins cannot disable or delete t
 
 ### API
 
-All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`.
+All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`. When a query parameter appears more than once, the API uses its first value, so the array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
 
 These routes need no session:
 

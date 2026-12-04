@@ -1,11 +1,12 @@
 import { Hono } from 'hono';
-import { describeRoute, validator } from 'hono-openapi';
+import { describeRoute } from 'hono-openapi';
 import { deleteUser, resetPassword, setAdmin, setDisabled } from '../auth/user-administration';
 import { adminFailures, adminGuard } from './admin-guard';
 import { adminFlagBody, adminUsersResponse, temporaryPasswordResponse, userIdParam } from './admin-schemas';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
+import { notFoundParam } from './item-param';
 import { jsonBody, jsonObject } from './json-body';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
@@ -16,7 +17,7 @@ const writeFailures = ['invalidRequest', 'originRejected', 'notFound', ...adminF
 export function createAdminUserRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
   const signedIn = sessionGuard(context);
-  const targetUser = validator('param', userIdParam, (result, c) => (result.success ? undefined : fail(c, 'notFound')));
+  const targetUser = notFoundParam(userIdParam);
   const deps = () => ({ store: context.userAdmin, now: context.clock() });
   return new Hono<ApiEnv>()
     .get(

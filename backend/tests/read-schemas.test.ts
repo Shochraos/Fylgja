@@ -10,7 +10,7 @@ import {
   statementsResponse,
 } from '../src/http/read-schemas';
 import { withServer } from './fixtures/api-server';
-import { body, seedAccount, seedBookings, seedDepot, seedReader, seedRun, seedStatement } from './fixtures/read-api-data';
+import { body, seedAccount, seedBookings, seedDepot, seedHoldings, seedReader, seedRun, seedStatement } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 const amount = { amountMinor: '-1', currency: 'EUR' };
@@ -87,6 +87,7 @@ describe.skipIf(!databaseAvailable)('read response schemas', () => {
       ]);
       await seedRun(server.sql, accountId, '2026-02-02T10:00:00Z', null);
       const statementId = await seedStatement(server.sql, depotId, '2026-02-28', null);
+      await seedHoldings(server.sql, statementId);
       const checked: [string, z.ZodType][] = [
         ['/api/accounts', accountsResponse],
         [`/api/accounts/${accountId}/bookings?limit=1`, bookingPageResponse],
@@ -102,6 +103,10 @@ describe.skipIf(!databaseAvailable)('read response schemas', () => {
       for (const [path, schema] of checked) {
         const sent = await body(server, path, alice);
         expect(`${path} ${JSON.stringify(schema.parse(sent))}`).toBe(`${path} ${JSON.stringify(sent)}`);
+      }
+      for (const path of [`/api/depots/${depotId}/statements/${statementId}`, `/api/depots/${depotId}/latest`]) {
+        const detail = (await body(server, path, alice)) as { holdings: unknown[] };
+        expect(`${path} ${detail.holdings.length}`).toBe(`${path} 2`);
       }
       const statements = (await body(server, `/api/depots/${depotId}/statements`, alice)) as { statements: { total: unknown }[] };
       expect(statements.statements.map((row) => row.total)).toContainEqual(null);

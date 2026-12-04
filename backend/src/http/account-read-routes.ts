@@ -1,18 +1,17 @@
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import { describeRoute, validator } from 'hono-openapi';
+import { describeRoute } from 'hono-openapi';
 import { canRead } from '../access/item-access';
 import { encodeBookingCursor } from '../read-api/booking-cursor';
 import { accountJson, balanceJson, bookingJson, depotJson, pendingJson, runJson } from '../read-api/read-json';
 import type { ApiEnv, SignedInEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
+import { notFoundParam } from './item-param';
 import { describedJson, failureResponses } from './openapi-responses';
 import { balanceQuery, bookingQuery, itemIdParam, readQuery, runQuery } from './read-query';
 import { accountsResponse, balancesResponse, bookingPageResponse, pendingResponse, runsResponse } from './read-schemas';
-import { sessionGuard } from './session-guard';
-
-const signedInFailures = ['signInRequired', 'passwordChangeRequired'] as const;
+import { sessionGuard, signedInFailures } from './session-guard';
 
 const accountFailures = [...signedInFailures, 'notFound'] as const;
 
@@ -22,7 +21,7 @@ type ItemParam = { out: { param: { id: string } } };
 
 export function createAccountReadRoutes(context: AppContext) {
   const signedIn = sessionGuard(context);
-  const accountId = validator('param', itemIdParam, (result, c) => (result.success ? undefined : fail(c, 'notFound')));
+  const accountId = notFoundParam(itemIdParam);
   const readable = createMiddleware<SignedInEnv, string, ItemParam>(async (c, next) => {
     if (!canRead(await context.access.accountRole(c.var.user.id, c.req.valid('param').id))) return fail(c, 'notFound');
     await next();

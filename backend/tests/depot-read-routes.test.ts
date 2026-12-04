@@ -1,19 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { createDepotReadRoutes } from '../src/http/depot-read-routes';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
-import { type ApiServer, withServer } from './fixtures/api-server';
-import { body, expectFailure, seedDepot, seedReader, seedStatement } from './fixtures/read-api-data';
+import { withServer } from './fixtures/api-server';
+import { body, expectFailure, seedDepot, seedHoldings, seedReader, seedStatement } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
-
-async function seedHoldings(server: ApiServer, statementId: string): Promise<void> {
-  await server.sql`
-    insert into depot_holdings (statement_id, position, isin, wkn, name, quantity, quantity_kind, price, price_kind, price_currency,
-      price_date, value_minor, value_currency, acquisition_price, acquisition_currency)
-    values
-      (${statementId}, 2, null, '519000', 'Bond', '1000.5', 'nominal', '101.25', 'percent', null, '2026-02-27', -1, 'EUR', null, null),
-      (${statementId}, 1, 'DE0005190003', null, null, '0.000001', 'units', '12345678901234567890.123456', 'amount', 'EUR',
-        null, 9007199254740993, 'EUR', '0.1', 'USD')`;
-}
 
 const detail = {
   holdings: [
@@ -86,7 +76,7 @@ describe.skipIf(!databaseAvailable)('depot read routes', () => {
       const alice = await seedReader(server.app, server.sql, 'alice');
       const { depotId } = alice.held;
       const statementId = await seedStatement(server.sql, depotId, '2026-02-28', 9_007_199_254_740_993n);
-      await seedHoldings(server, statementId);
+      await seedHoldings(server.sql, statementId);
       const statement = {
         id: statementId,
         statementDate: '2026-02-28',
