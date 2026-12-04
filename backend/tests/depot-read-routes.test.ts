@@ -1,19 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { depotReadRoutes } from '../src/http/depot-read-routes';
 import { type ApiServer, withServer } from './fixtures/api-server';
-import { type Reader, seedDepot, seedReader, seedStatement } from './fixtures/read-api-data';
+import { body, expectFailure, seedDepot, seedReader, seedStatement } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
-
-async function body(server: ApiServer, path: string, reader: Reader): Promise<unknown> {
-  const response = await server.get(path, reader.cookie);
-  expect(`${path} ${response.status}`).toBe(`${path} 200`);
-  return response.json();
-}
-
-async function expectFailure(server: ApiServer, path: string, reader: Reader, status: number, reason: string): Promise<void> {
-  const response = await server.get(path, reader.cookie);
-  expect(`${path} ${response.status} ${await response.text()}`).toBe(`${path} ${status} {"error":"${reason}"}`);
-}
 
 async function seedHoldings(server: ApiServer, statementId: string): Promise<void> {
   await server.sql`

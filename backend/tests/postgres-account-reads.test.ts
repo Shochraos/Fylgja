@@ -60,6 +60,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountReads', () => {
       for (const [amount, observedAt] of [
         [5, '2026-01-31T23:30:00+00:00'],
         [6, '2026-02-01T00:15:00+01:00'],
+        [7, '2026-02-01T00:00:00Z'],
       ] as const) {
         await sql`
           insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
@@ -68,7 +69,9 @@ describe.skipIf(!databaseAvailable)('PostgresAccountReads', () => {
       expect((await app.accountReads.pending(accountId)).map((row) => row.position)).toEqual([1]);
       const january = await app.accountReads.balances(accountId, { from: '2026-01-31', to: '2026-01-31' });
       expect(january.map((row) => row.amountMinor)).toEqual([100_000n, 6n, 5n]);
-      expect(await app.accountReads.balances(accountId, { from: '2026-02-01', to: undefined })).toEqual([]);
+      expect((await app.accountReads.balances(accountId, { from: '2026-02-01', to: undefined })).map((row) => row.amountMinor)).toEqual([
+        7n,
+      ]);
       await seedRun(sql, accountId, '2030-02-02T00:00:00Z');
       const runs = await app.accountReads.runs(accountId, 1);
       expect(runs).toEqual([

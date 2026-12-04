@@ -1,11 +1,26 @@
+import { expect } from 'bun:test';
 import type { SQL } from 'bun';
 import { newSessionToken } from '../../src/auth/session-token';
 import { stateDigest } from '../../src/banking/state-values';
 import type { AppContext } from '../../src/http/app-context';
-import { apiServerStart } from './api-server';
+import { type ApiServer, apiServerStart } from './api-server';
 import { type HeldData, seedHeldData } from './held-data';
 
-export const forbiddenKeys = ['matchKey', 'textDigest', 'referenceDigest', 'occurrence', 'firstSeenRun', 'lastSeenRun', 'syncRunId'];
+export const forbiddenKeys = [
+  'matchKey',
+  'textDigest',
+  'referenceDigest',
+  'occurrence',
+  'firstSeenRun',
+  'lastSeenRun',
+  'syncRunId',
+  'match_key',
+  'text_digest',
+  'reference_digest',
+  'first_seen_run',
+  'last_seen_run',
+  'sync_run_id',
+];
 
 export interface Reader {
   readonly userId: string;
@@ -102,4 +117,20 @@ export function seedStatement(
     insert into depot_statements (depot_id, statement_date, observed_at, total_minor, total_currency, holding_count)
     values (${depotId}, ${statementDate}, ${observedAt}, ${total === null ? null : total.toString()}, ${total === null ? null : 'EUR'}, 0)
     returning id`);
+}
+
+export async function expectOk(server: ApiServer, path: string, reader: Reader): Promise<string> {
+  const response = await server.get(path, reader.cookie);
+  const text = await response.text();
+  expect(`${path} ${response.status}`).toBe(`${path} 200`);
+  return text;
+}
+
+export async function body(server: ApiServer, path: string, reader: Reader): Promise<unknown> {
+  return JSON.parse(await expectOk(server, path, reader));
+}
+
+export async function expectFailure(server: ApiServer, path: string, reader: Reader, status: number, reason: string): Promise<void> {
+  const response = await server.get(path, reader.cookie);
+  expect(`${path} ${response.status} ${await response.text()}`).toBe(`${path} ${status} {"error":"${reason}"}`);
 }

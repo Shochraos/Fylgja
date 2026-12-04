@@ -1,4 +1,4 @@
-import { isCalendarDate } from '../banking/fints/checks';
+import { isCalendarDate } from '../dates/calendar-date';
 
 export interface BookingCursor {
   readonly bookingDate: string;

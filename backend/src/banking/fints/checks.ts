@@ -1,5 +1,8 @@
+import { isCalendarDate } from '../../dates/calendar-date';
 import type { FailureReason } from './types';
 import { isFailureReason } from './types';
+
+export { isCalendarDate };
 
 const challengeCodes = new Set([30, 3955, 3956, 3957]);
 const authCodes = new Set([9340, 9930, 9941, 9942]);
@@ -54,12 +57,6 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function isUnknownArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value);
-}
-
-export function isCalendarDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.length !== 10) return false;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 export function isIngDate(value: unknown): value is string {

@@ -1,4 +1,4 @@
-import { isCalendarDate } from '../banking/fints/checks';
+import { isCalendarDate } from '../dates/calendar-date';
 import type { DateRange } from '../storage/postgres-account-reads';
 
 const limitPattern = /^[1-9][0-9]{0,3}$/;

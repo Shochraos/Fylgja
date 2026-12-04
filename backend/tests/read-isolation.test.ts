@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { routeSpecs } from '../src/http/route-table';
 import { type ApiServer, withServer } from './fixtures/api-server';
-import { forbiddenKeys, type Reader, seedReader } from './fixtures/read-api-data';
+import { expectFailure, expectOk, forbiddenKeys, type Reader, seedReader } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 const randomId = '6f1c2d4e-8a9b-4c7d-9e0f-123456789abc';
@@ -32,11 +32,6 @@ function fill(path: string, { id, statementId }: Ids): string {
   return path.replace(':id', id).replace(':statementId', statementId);
 }
 
-async function status(server: ApiServer, path: string, cookie: string): Promise<string> {
-  const response = await server.get(path, cookie);
-  return `${path} ${response.status} ${await response.text()}`;
-}
-
 describe.skipIf(!databaseAvailable)('read isolation', () => {
   test('every read route answers 404 notFound for a foreign, unknown or malformed id', async () => {
     await withServer(async (server) => {
@@ -44,14 +39,12 @@ describe.skipIf(!databaseAvailable)('read isolation', () => {
       const bob = await seedReader(server.app, server.sql, 'bob');
       const paths = readRoutes();
       expect(paths.length).toBe(7);
-      const notFound = '{"error":"notFound"}';
       for (const path of paths) {
         const own = await idsFor(server, alice, path);
         const foreign = await idsFor(server, bob, path);
-        expect((await server.get(fill(path, own), alice.cookie)).status).toBe(200);
+        await expectOk(server, fill(path, own), alice);
         for (const ids of [foreign, { ...foreign, id: randomId }, { ...foreign, id: 'not-a-uuid' }]) {
-          const target = fill(path, ids);
-          expect(await status(server, target, alice.cookie)).toBe(`${target} 404 ${notFound}`);
+          await expectFailure(server, fill(path, ids), alice, 404, 'notFound');
         }
       }
     });
@@ -62,7 +55,7 @@ describe.skipIf(!databaseAvailable)('read isolation', () => {
       const alice = await seedReader(server.app, server.sql, 'alice');
       const bob = await seedReader(server.app, server.sql, 'bob');
       const path = `/api/depots/${alice.held.depotId}/statements/${await statementOf(server, bob.held.depotId)}`;
-      expect(await status(server, path, alice.cookie)).toBe(`${path} 404 {"error":"notFound"}`);
+      await expectFailure(server, path, alice, 404, 'notFound');
     });
   });
 

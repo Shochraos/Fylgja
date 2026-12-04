@@ -1,24 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { accountReadRoutes } from '../src/http/account-read-routes';
 import { encodeBookingCursor } from '../src/read-api/booking-cursor';
-import { type ApiServer, withServer } from './fixtures/api-server';
-import { type Reader, type SeededBooking, seedAccount, seedBookings, seedReader } from './fixtures/read-api-data';
+import { withServer } from './fixtures/api-server';
+import { body, expectFailure, type SeededBooking, seedAccount, seedBookings, seedDepot, seedReader } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 interface BookingPage {
   readonly bookings: { id: string; bookingDate: string }[];
   readonly nextCursor: string | null;
-}
-
-async function body(server: ApiServer, path: string, reader: Reader): Promise<unknown> {
-  const response = await server.get(path, reader.cookie);
-  expect(`${path} ${response.status}`).toBe(`${path} 200`);
-  return response.json();
-}
-
-async function expectInvalid(server: ApiServer, path: string, reader: Reader): Promise<void> {
-  const response = await server.get(path, reader.cookie);
-  expect(`${path} ${response.status} ${await response.text()}`).toBe(`${path} 400 {"error":"invalidRequest"}`);
 }
 
 function spread(count: number, perDay: number): SeededBooking[] {
@@ -192,12 +181,12 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
         'cursor=',
         'cursor=%27',
       ]) {
-        await expectInvalid(server, `${path}/bookings?${query}`, alice);
+        await expectFailure(server, `${path}/bookings?${query}`, alice, 400, 'invalidRequest');
       }
       expect((await body(server, `${path}/bookings?cursor=${valid}`, alice)) as BookingPage).toMatchObject({ nextCursor: null });
-      await expectInvalid(server, `${path}/balances?from=2026-02-01&to=2026-01-01`, alice);
-      await expectInvalid(server, `${path}/runs?limit=101`, alice);
-      await expectInvalid(server, `${path}/runs?limit=0`, alice);
+      await expectFailure(server, `${path}/balances?from=2026-02-01&to=2026-01-01`, alice, 400, 'invalidRequest');
+      await expectFailure(server, `${path}/runs?limit=101`, alice, 400, 'invalidRequest');
+      await expectFailure(server, `${path}/runs?limit=0`, alice, 400, 'invalidRequest');
     });
   });
 
@@ -235,6 +224,22 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
           },
         ],
       });
+    });
+  });
+
+  test('a viewer reads an account and a depot like an owner', async () => {
+    await withServer(async (server) => {
+      const alice = await seedReader(server.app, server.sql, 'alice');
+      await seedDepot(server.sql, alice, 'unused');
+      await server.sql`update account_access set role = 'viewer' where account_id = ${alice.held.accountId}`;
+      await server.sql`update depot_access set role = 'viewer' where depot_id = ${alice.held.depotId}`;
+      const listed = (await body(server, '/api/accounts', alice)) as { items: { id: string; role: string }[] };
+      expect(listed.items.filter((item) => item.role === 'viewer').map((item) => item.id)).toEqual([
+        alice.held.accountId,
+        alice.held.depotId,
+      ]);
+      expect(await body(server, `/api/accounts/${alice.held.accountId}/bookings`, alice)).toMatchObject({ nextCursor: null });
+      expect(await body(server, `/api/depots/${alice.held.depotId}/latest`, alice)).toMatchObject({ statement: { holdingCount: 1 } });
     });
   });
 });
