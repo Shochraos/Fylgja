@@ -5,7 +5,7 @@ import { openText, sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
 import { bankLogins, users } from './schema';
 import { tryLoginLock } from './sync-locks';
-import { isUuid } from './uuid-text';
+import { isStoredUuid } from './uuid-text';
 
 export type OpenedCredentials =
   | { readonly kind: 'opened'; readonly credentials: BankCredentials }
@@ -28,10 +28,6 @@ const unreadable: OpenedCredentials = Object.freeze({ kind: 'unreadable' });
 
 export function credentialsAssociatedData(loginId: string): string {
   return `bank-login-credentials:${loginId}`;
-}
-
-function isStoredLoginId(loginId: string): boolean {
-  return isUuid(loginId) && loginId === loginId.toLowerCase();
 }
 
 function credentialsFromText(text: string): BankCredentials | undefined {
@@ -90,7 +86,7 @@ export class PostgresBankCredentials {
   }
 
   async open(loginId: string): Promise<OpenedCredentials> {
-    if (!isStoredLoginId(loginId)) return missing;
+    if (!isStoredUuid(loginId)) return missing;
     const [row] = await this.#db
       .select({ id: bankLogins.id, credentialsCiphertext: bankLogins.credentialsCiphertext })
       .from(bankLogins)
@@ -104,13 +100,13 @@ export class PostgresBankCredentials {
   }
 
   async save(loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
-    if (!isStoredLoginId(loginId)) return 'notFound';
+    if (!isStoredUuid(loginId)) return 'notFound';
     return this.#db.transaction((tx) => this.saveInTransaction(tx, loginId, credentials), { isolationLevel: 'read committed' });
   }
 
   async saveInTransaction(tx: Transaction, loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
     await requireReadCommitted(tx);
-    if (!isStoredLoginId(loginId)) return 'notFound';
+    if (!isStoredUuid(loginId)) return 'notFound';
     const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
     if (present === undefined) return 'notFound';
     const lock = await tryLoginLock(tx, present.id);

@@ -124,6 +124,18 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
     });
   }, 15000);
 
+  test('create nothing and answer notFound for a user that does not exist', async () => {
+    await withLogins(async ({ sql, logins }) => {
+      const gone = await seedBareUser(sql, 'gone');
+      await sql`delete from users where id = ${gone}`;
+      expect(await logins.create(gone, { bankCode: ing, label: 'Gone', credentials: login })).toEqual({ kind: 'notFound' });
+      for (const id of notUuids) {
+        expect(await logins.create(id, { bankCode: ing, label: 'Bad', credentials: login })).toEqual({ kind: 'notFound' });
+      }
+      expect(await loginCount(sql)).toBe(0);
+    });
+  });
+
   test('list only the user own logins, oldest first', async () => {
     await withLogins(async ({ sql, logins }) => {
       const alice = await seedBareUser(sql, 'alice');
@@ -133,6 +145,8 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
       const third = await created(logins, alice, 'Aaa', { username: `${fakeIng.userId}-third`, pin: fakeIng.pin });
       await created(logins, bob, 'Bob');
       await sql`update bank_logins set created_at = '2026-01-01T00:00:00Z' where id = ${third}`;
+      await sql`update bank_logins set created_at = '2026-01-02T00:00:00Z' where id = ${first}`;
+      await sql`update bank_logins set created_at = '2026-01-03T00:00:00Z' where id = ${second}`;
       expect((await logins.list(alice)).map((state) => [state.id, state.label])).toEqual([
         [third, 'Aaa'],
         [first, 'Zweitbank'],
