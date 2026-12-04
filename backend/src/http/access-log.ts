@@ -21,8 +21,9 @@ export function accessLog(write: LogWriter) {
     const started = performance.now();
     await next();
     const duration = Math.round(performance.now() - started);
+    const line = `${loggedMethod(c)} ${matchedPattern(c)} ${c.res.status} ${duration}ms ${c.var.requestId}\n`;
     try {
-      write(`${loggedMethod(c)} ${matchedPattern(c)} ${c.res.status} ${duration}ms ${c.var.requestId}\n`);
+      write(line);
     } catch {
       process.stderr.write(`Access log write failed: ${c.var.requestId}\n`);
     }

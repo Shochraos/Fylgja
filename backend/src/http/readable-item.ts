@@ -3,9 +3,9 @@ import { type AccessRole, canRead } from '../access/item-access';
 import type { SignedInEnv } from './api-env';
 import { fail } from './api-failure';
 
-export type ItemParam = { out: { param: { id: string } } };
+type ItemParam = { out: { param: { id: string } } };
 
-export type ItemRole = (userId: string, itemId: string) => Promise<AccessRole | undefined>;
+type ItemRole = (userId: string, itemId: string) => Promise<AccessRole | undefined>;
 
 export function readableItem(role: ItemRole) {
   return createMiddleware<SignedInEnv, string, ItemParam>(async (c, next) => {
