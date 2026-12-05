@@ -13,6 +13,7 @@ import type {
   StoreFailure,
 } from '../../src/banking/account-store';
 import {
+  closesOnRunEnd,
   evidenceRows,
   isDelivery,
   isLoginState,
@@ -334,6 +335,8 @@ export class MemoryAccountStore implements BankStore {
       if (!sameCommitted(next.committed, state.committed)) return rejected;
     } else {
       if (runId === null || next.committed === null || !isDelivery(delivery, currency)) return rejected;
+      const run = target.runs[runId - 1];
+      if (run === undefined || !closesOnRunEnd(delivery, run.window)) return rejected;
       if (!this.#upsert(bookings, delivery, runId)) return rejected;
       if (delivery.balance !== undefined) {
         const { amountMinor, currency: balanceCurrency, observedAt } = delivery.balance;

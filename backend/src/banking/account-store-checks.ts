@@ -173,6 +173,10 @@ export function isDelivery(delivery: Delivery, currency: string): delivery is Ch
   );
 }
 
+export function closesOnRunEnd(delivery: CheckedDelivery, run: DateRange): boolean {
+  return delivery.closingBalance === undefined || delivery.closingBalance.day === run.to;
+}
+
 function byDateAndKey(a: BookingEvidence, b: BookingEvidence): number {
   if (a.date !== b.date) return a.date < b.date ? -1 : 1;
   return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;

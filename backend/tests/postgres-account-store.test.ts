@@ -173,6 +173,35 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
+  test('a delivery whose closing day is not the run window end is refused and saves nothing', async () => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store) => {
+        await commitInitial(store, [first, second]);
+        const rows = [first, second, third];
+        const commitClosing = (day: string) =>
+          store.withAccount(accountKey, window, (tx) =>
+            rejectionOf(tx.commit(committedState(rows), { ...delivery(rows), closingBalance: { day, amountMinor: big, currency: 'EUR' } })),
+          );
+        await withClient(database, async (sql) => {
+          const before = await storedState(sql);
+          expect(await commitClosing('2026-01-30')).toEqual({ reason: 'stateWriteFailed', message: '' });
+          expect(before.counts).toEqual({ bookings: 2, snapshots: 1, states: 1, runs: 1, open: 0 });
+          expect(await storedState(sql)).toEqual({ ...before, counts: { bookings: 2, snapshots: 1, states: 1, runs: 2, open: 0 } });
+          expect(before.closings).toEqual([]);
+          expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual(committedState([first, second]));
+          expect(await commitClosing(window.to)).toBe('resolved');
+          expect(await sql`select day::text as day from closing_balances`).toEqual([{ day: window.to }]);
+          expect(await sql`select result from sync_runs order by id`).toEqual([
+            { result: 'complete' },
+            { result: 'rejected' },
+            { result: 'noChange' },
+            { result: 'complete' },
+          ]);
+        });
+      });
+    });
+  });
+
   test('the live check store creates its login row, a store for an existing login never does', async () => {
     await withTestDatabase(async (database) => {
       const key = await newKey();

@@ -305,6 +305,27 @@ test('a delivery outside a run is rejected', async () => {
   expect(store.data.balances).toHaveLength(1);
 });
 
+test('a delivery whose closing day is not the run window end is refused and saves nothing', async () => {
+  expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete' });
+  const delivery = store.deliveries[0];
+  if (!delivery?.closingBalance) throw new Error('expected a delivery with a closing balance');
+  const before = structuredClone({ ...store.data, held: false, runs: [] });
+  const state = store.state();
+  const commitClosing = (day: string) =>
+    store.withAccount(window.accountKey, range, ({ state: current, commit }) =>
+      commit(current, { ...delivery, closingBalance: { ...delivery.closingBalance, day } } as Delivery).then(
+        () => 'committed',
+        () => 'rejected',
+      ),
+    );
+  expect(await commitClosing('2026-01-30')).toBe('rejected');
+  expect(structuredClone({ ...store.data, held: false, runs: [] })).toEqual(before);
+  expect(store.state()).toEqual(state);
+  expect(store.data.runs.at(-1)?.result).toBe('rejected');
+  expect(await commitClosing(window.to)).toBe('committed');
+  expect(store.data.closingBalances.map((closing) => closing.day)).toEqual([window.to, window.to]);
+});
+
 test('a delivery without a balance keeps the latest snapshot and adds none', async () => {
   expect(await syncAccount(store, window, read)).toMatchObject({ kind: 'complete', added: 1 });
   const before = store.state();
