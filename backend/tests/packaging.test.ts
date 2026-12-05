@@ -30,6 +30,7 @@ interface Service {
   cap_drop?: string[];
   security_opt?: string[];
   tmpfs?: string[];
+  stop_grace_period?: string;
 }
 
 function readCompose(): { services: Record<string, Service>; volumes?: Record<string, unknown> } {
@@ -80,6 +81,10 @@ describe('docker-compose.yml', () => {
     expect(app?.cap_drop).toEqual(['ALL']);
     expect(app?.security_opt).toEqual(['no-new-privileges:true']);
     expect(app?.tmpfs).toEqual(['/tmp']);
+  });
+
+  test('gives running bank syncs longer than the 30 s server settle to finish on stop', () => {
+    expect(readCompose().services.app?.stop_grace_period).toBe('40s');
   });
 
   test('bundles postgres only in the bundled-db profile, pinned like CI', () => {

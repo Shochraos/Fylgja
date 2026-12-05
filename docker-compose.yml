@@ -9,6 +9,7 @@ services:
     ports:
       - '127.0.0.1:8080:8080'
     init: true
+    stop_grace_period: 40s
     read_only: true
     tmpfs:
       - /tmp
