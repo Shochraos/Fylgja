@@ -1,7 +1,6 @@
-import { isValidProductId } from '../banking/fints/ing-profile';
+import { configPathFrom } from '../config/app-config';
 import { readStoreSettings, type StoreSettingsProblem } from '../live-check/store-settings';
 import type { DatabaseSettings } from '../storage/database-settings';
-import { parseSyncTime, type SyncTime } from '../sync-jobs/sync-time';
 import { type ParsedCidr, parseTrustedProxies } from './trusted-proxy';
 
 export interface ServerSettings {
@@ -9,22 +8,13 @@ export interface ServerSettings {
   readonly sessionKey: CryptoKey;
   readonly publicUrl: URL | undefined;
   readonly trustedProxies: readonly ParsedCidr[];
-  readonly port: number;
-  readonly productId?: string | undefined;
-  readonly syncTime?: SyncTime | undefined;
+  readonly configPath: string;
 }
 
-export type ServerSettingsProblem =
-  | StoreSettingsProblem
-  | 'publicUrlInvalid'
-  | 'trustedProxyInvalid'
-  | 'portInvalid'
-  | 'productIdInvalid'
-  | 'syncTimeInvalid';
+export type ServerSettingsProblem = StoreSettingsProblem | 'publicUrlInvalid' | 'trustedProxyInvalid';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-const defaultPort = 8080;
 const localHosts = ['localhost', '127.0.0.1'];
 
 function parseUrl(text: string): URL | undefined {
@@ -47,17 +37,6 @@ function readPublicUrl(text: string | undefined): URL | undefined | 'publicUrlIn
   return url !== undefined && isOriginOnly(url, text) ? new URL(url.origin) : 'publicUrlInvalid';
 }
 
-function readPort(text: string | undefined): number | 'portInvalid' {
-  if (!text) return defaultPort;
-  const port = /^\d{1,5}$/.test(text) ? Number(text) : 0;
-  return port >= 1 && port <= 65_535 ? port : 'portInvalid';
-}
-
-function readProductId(text: string | undefined): string | undefined | 'productIdInvalid' {
-  if (!text) return undefined;
-  return isValidProductId(text) ? text : 'productIdInvalid';
-}
-
 export async function readServerSettings(env: Env): Promise<ServerSettings | ServerSettingsProblem> {
   const store = await readStoreSettings(env);
   if (typeof store === 'string') return store;
@@ -66,11 +45,5 @@ export async function readServerSettings(env: Env): Promise<ServerSettings | Ser
   const proxyText = env.FINANCE_TRACKER_TRUSTED_PROXY;
   const trustedProxies = proxyText ? parseTrustedProxies(proxyText) : [];
   if (trustedProxies === undefined) return 'trustedProxyInvalid';
-  const port = readPort(env.FINANCE_TRACKER_PORT);
-  if (port === 'portInvalid') return port;
-  const productId = readProductId(env.FINANCE_TRACKER_PRODUCT_ID);
-  if (productId === 'productIdInvalid') return productId;
-  const syncTime = parseSyncTime(env.FINANCE_TRACKER_SYNC_TIME);
-  if (syncTime === 'syncTimeInvalid') return syncTime;
-  return { ...store, publicUrl, trustedProxies, port, productId, ...(syncTime === 'off' ? {} : { syncTime }) };
+  return { ...store, publicUrl, trustedProxies, configPath: configPathFrom(env) };
 }

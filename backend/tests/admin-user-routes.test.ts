@@ -238,7 +238,7 @@ describe.skipIf(!databaseAvailable)('admin user routes', () => {
         expect(await server.app.users.findById(bob.id)).toBeDefined();
         expect((await server.send('DELETE', `/api/admin/users/${bob.id}`, {}, rootCookie)).status).toBe(204);
       },
-      { bankTransport: transport, settings: { productId: fakeIng.productId } },
+      { bankTransport: transport, config: { productId: fakeIng.productId } },
     );
   });
 

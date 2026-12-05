@@ -22,7 +22,7 @@ export interface LoginJobDeps {
   readonly sessionKey: CryptoKey;
   readonly credentials: PostgresBankCredentials;
   readonly runs: LoginRuns;
-  readonly productId: string | undefined;
+  readonly productId: () => string | null;
   readonly transport: () => FinTSTransport;
   readonly clock: () => Date;
   readonly loadStores?: typeof loadLoginStores;
@@ -91,10 +91,11 @@ async function runWithStoredLogin(deps: LoginJobDeps, loginId: string, kind: Run
   const opened = await deps.credentials.open(loginId);
   if (opened.kind === 'missing') return refused('credentialsMissing');
   if (opened.kind === 'unreadable') return refused('credentialsUnreadable');
-  if (deps.productId === undefined) return refused('bankAccessUnconfigured');
+  const productId = deps.productId();
+  if (productId === null) return refused('bankAccessUnconfigured');
   const stores = await (deps.loadStores ?? loadLoginStores)(deps.db, deps.sessionKey, loginId);
   if (stores === undefined) return loginVanished;
-  const connection = connect(deps, deps.productId, opened.credentials, stores, kind);
+  const connection = connect(deps, productId, opened.credentials, stores, kind);
   return kind === 'listing' ? runListing(deps, loginId, stores, connection) : runSync(deps, loginId, stores, connection);
 }
 

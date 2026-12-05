@@ -50,7 +50,7 @@ describe.skipIf(!databaseAvailable)('createAppContext', () => {
         expect(bank.built()).toBe(1);
         expect(await lastResult(app, loginId)).toEqual({ result: 'failed', reason: 'transportFailed' });
       },
-      { bankTransport: bank.transport, settings: { productId: fakeIng.productId } },
+      { bankTransport: bank.transport, config: { productId: fakeIng.productId } },
     );
   });
 
@@ -63,6 +63,24 @@ describe.skipIf(!databaseAvailable)('createAppContext', () => {
         await app.runner.settle(10_000);
         expect(bank.built()).toBe(0);
         expect(await lastResult(app, loginId)).toEqual({ result: 'bankAccessUnconfigured', reason: null });
+      },
+      { bankTransport: bank.transport },
+    );
+  });
+
+  test('a product ID saved to the config applies to the next run without a new context', async () => {
+    const bank = countingTransport();
+    await withAppContext(
+      async (app) => {
+        const loginId = await storedLogin(app);
+        expect(app.runner.start(loginId, 'listing')).toBe('started');
+        await app.runner.settle(10_000);
+        expect(await lastResult(app, loginId)).toEqual({ result: 'bankAccessUnconfigured', reason: null });
+        expect(await app.config.update((current) => ({ ...current, productId: fakeIng.productId }))).toBe('saved');
+        expect(app.runner.start(loginId, 'listing')).toBe('started');
+        await app.runner.settle(10_000);
+        expect(bank.built()).toBe(1);
+        expect(await lastResult(app, loginId)).toEqual({ result: 'failed', reason: 'transportFailed' });
       },
       { bankTransport: bank.transport },
     );

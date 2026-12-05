@@ -4,6 +4,7 @@ import type { IdentityStore, OidcFlowStore, SessionStore, SettingsStore, SetupSt
 import { OidcClient } from '../auth/oidc-client';
 import { SignInThrottle } from '../auth/sign-in-throttle';
 import { createIngTransport } from '../banking/fints/ing-transport';
+import type { ConfigStore } from '../config/config-store';
 import type { Database } from '../storage/database';
 import { PostgresAccessStore } from '../storage/postgres-access';
 import { PostgresAccountReads } from '../storage/postgres-account-reads';
@@ -26,6 +27,7 @@ export interface AppContext {
   readonly db: Database;
   readonly sessionKey: CryptoKey;
   readonly settings: ServerSettings;
+  readonly config: ConfigStore;
   readonly clock: () => Date;
   readonly users: UserStore;
   readonly sessions: SessionStore;
@@ -53,6 +55,7 @@ function productionTransport(): FinTSTransport {
 export function createAppContext(
   db: Database,
   settings: ServerSettings,
+  config: ConfigStore,
   clock: () => Date,
   oidc: OidcClient = new OidcClient(),
   bankTransport: () => FinTSTransport = productionTransport,
@@ -64,7 +67,7 @@ export function createAppContext(
     sessionKey: settings.sessionKey,
     credentials: bankCredentials,
     runs: loginRuns,
-    productId: settings.productId,
+    productId: () => config.current().productId,
     transport: bankTransport,
     clock,
   };
@@ -72,6 +75,7 @@ export function createAppContext(
     db,
     sessionKey: settings.sessionKey,
     settings,
+    config,
     clock,
     users: new PostgresUserStore(db),
     sessions: new PostgresSessionStore(db),

@@ -1,8 +1,13 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SQL } from 'bun';
 import type { FinTSTransport } from 'lib-fints';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
+import { loadAppConfig } from '../../src/config/config-loader';
+import { ConfigStore } from '../../src/config/config-store';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
@@ -198,7 +203,7 @@ async function scheduledPass(
   const scheduler = new ScheduledSync({
     runner: context.runner,
     logins: new PostgresScheduledLogins(context.db),
-    time: { hour: 6, minute: 0 },
+    sync: context.config.current().sync,
     clock: fakeNow,
     timer: idleTimer,
     log: () => undefined,
@@ -253,18 +258,26 @@ function reported(label: string, synced: Step<SyncCounts>, bodies: readonly stri
   ];
 }
 
-export async function apiSyncCheck(database: DatabaseSettings, sessionKey: CryptoKey, label: string): Promise<[string, boolean]> {
+async function configuredStore(directory: string): Promise<ConfigStore | undefined> {
+  const path = join(directory, 'config.yaml');
+  const loaded = await loadAppConfig(path, 'createDefault');
+  if ('kind' in loaded) return undefined;
+  const store = new ConfigStore(path, loaded);
+  const saved = await store.update((current) => ({ ...current, productId: fakeIng.productId }));
+  return saved === 'saved' ? store : undefined;
+}
+
+async function checkedWithConfig(
+  database: DatabaseSettings,
+  sessionKey: CryptoKey,
+  label: string,
+  configPath: string,
+  config: ConfigStore,
+): Promise<[string, boolean]> {
   const db = openDatabase(database);
   const bank = switchableBank();
-  const settings: ServerSettings = {
-    database,
-    sessionKey,
-    publicUrl: undefined,
-    trustedProxies: [],
-    port: 0,
-    productId: fakeIng.productId,
-  };
-  const context = createAppContext(db, settings, fakeNow, undefined, bank.transport);
+  const settings: ServerSettings = { database, sessionKey, publicUrl: undefined, trustedProxies: [], configPath };
+  const context = createAppContext(db, settings, config, fakeNow, undefined, bank.transport);
   let server: ReturnType<typeof startServer> | undefined;
   try {
     server = startServer(context, { port: 0, hostname: '127.0.0.1', accessLog: () => undefined });
@@ -274,5 +287,16 @@ export async function apiSyncCheck(database: DatabaseSettings, sessionKey: Crypt
     await context.runner.settle(runSettleMs);
     await server?.stop(true);
     await closeDatabase(db);
+  }
+}
+
+export async function apiSyncCheck(database: DatabaseSettings, sessionKey: CryptoKey, label: string): Promise<[string, boolean]> {
+  const directory = await mkdtemp(join(tmpdir(), 'ft-verify-config-'));
+  try {
+    const config = await configuredStore(directory);
+    if (config === undefined) return [`${label}: config.yaml not written`, false];
+    return await checkedWithConfig(database, sessionKey, label, join(directory, 'config.yaml'), config);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }

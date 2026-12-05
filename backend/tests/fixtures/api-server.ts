@@ -2,6 +2,7 @@ import type { SQL } from 'bun';
 import type { Hono } from 'hono';
 import type { FinTSTransport } from 'lib-fints';
 import type { OidcClient } from '../../src/auth/oidc-client';
+import type { AppConfig } from '../../src/config/app-config';
 import type { LogWriter } from '../../src/http/access-log';
 import type { ApiEnv } from '../../src/http/api-env';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
@@ -10,6 +11,7 @@ import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { offlineBankTransport } from './api-routes';
+import { newConfigStore } from './config-store';
 import { newKey, withClient } from './postgres-store';
 import { withTestDatabase } from './test-database';
 
@@ -21,7 +23,8 @@ export interface ApiServerOptions {
   readonly testRoutes?: (app: AppContext) => Hono<ApiEnv>;
   readonly accessLog?: LogWriter;
   readonly clock?: () => Date;
-  readonly settings?: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies' | 'productId'>>;
+  readonly settings?: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>>;
+  readonly config?: Partial<AppConfig>;
   readonly oidcClient?: OidcClient;
   readonly bankTransport?: () => FinTSTransport;
 }
@@ -59,22 +62,24 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'oidcClient' | 'bankTransport'>;
+export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'oidcClient' | 'bankTransport'>;
 
 async function withContext(options: AppContextOptions, run: (app: AppContext, database: DatabaseSettings) => Promise<void>): Promise<void> {
   await withTestDatabase(async (database) => {
+    const config = await newConfigStore(options.config);
     const db = openDatabase(database);
     const settings: ServerSettings = {
       database,
       sessionKey: await newKey(),
       publicUrl: undefined,
       trustedProxies: [],
-      port: 0,
+      configPath: '',
       ...options.settings,
     };
     const app = createAppContext(
       db,
       settings,
+      config,
       options.clock ?? (() => apiServerStart),
       options.oidcClient,
       options.bankTransport ?? offlineBankTransport,

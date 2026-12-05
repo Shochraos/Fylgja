@@ -6,6 +6,7 @@ import { fakeIng, fakeIngBank, fakeNow } from '../src/banking/fints/fake-ing-ban
 import { ingBankCode } from '../src/banking/fints/ing-account-match';
 import type { RunKind } from '../src/banking/run-kind';
 import { syncWindow } from '../src/banking/sync-window';
+import type { SyncSettings } from '../src/config/app-config';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
@@ -18,6 +19,8 @@ import { newKey, withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const sixAm = { hour: 6, minute: 0 };
+const dailyAtSix = { enabled: true, time: sixAm };
+const minuteMs = 60_000;
 const dayMs = 86_400_000;
 const otherBank = '12345678';
 
@@ -122,13 +125,14 @@ function scheduler(options: {
   readonly logins: { candidates: () => Promise<readonly ScheduledLogin[]> };
   readonly clock?: () => Date;
   readonly timer?: ReturnType<typeof fakeTimer>['timer'];
+  readonly sync?: SyncSettings;
 }) {
   const logs: string[] = [];
   const timer = options.timer ?? fakeTimer().timer;
   const sync = new ScheduledSync({
     runner: options.runner,
     logins: options.logins,
-    time: sixAm,
+    sync: options.sync ?? dailyAtSix,
     clock: options.clock ?? (() => new Date('2026-03-10T10:00:00.000Z')),
     timer,
     log: (line) => logs.push(line),
@@ -316,6 +320,128 @@ describe('scheduled sync timer', () => {
   });
 });
 
+describe('scheduled sync settings', () => {
+  test('a disabled schedule arms nothing at start and arms once enabled', () => {
+    const timer = fakeTimer();
+    const { sync } = scheduler({
+      runner: fakeRunner().runner,
+      logins: fixedLogins([]).logins,
+      clock: () => new Date('2026-03-10T10:00:00.000Z'),
+      timer: timer.timer,
+      sync: { enabled: false, time: sixAm },
+    });
+    sync.start();
+    expect(timer.armed).toEqual([]);
+    sync.apply(dailyAtSix);
+    expect(timer.pending().map((entry) => entry.ms)).toEqual([19 * 3_600_000]);
+  });
+
+  test('apply to an earlier time later today runs today', () => {
+    const timer = fakeTimer();
+    const clock = fakeClock('2026-03-10T02:00:00.000Z');
+    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, clock: clock.clock, timer: timer.timer });
+    sync.start();
+    expect(timer.armed.map((entry) => entry.ms)).toEqual([3 * 3_600_000]);
+    clock.set('2026-03-10T03:00:00.000Z');
+    sync.apply({ enabled: true, time: { hour: 5, minute: 0 } });
+    expect(timer.armed[0]?.cancelled).toBe(true);
+    expect(timer.pending().map((entry) => entry.ms)).toEqual([3_600_000]);
+  });
+
+  test('after the pass at 06:00, apply 07:00 at 06:30 arms for 07:00 today', async () => {
+    const timer = fakeTimer();
+    const clock = fakeClock('2026-03-10T10:00:00.000Z');
+    const { sync, logs } = scheduler({
+      runner: fakeRunner().runner,
+      logins: fixedLogins([]).logins,
+      clock: clock.clock,
+      timer: timer.timer,
+    });
+    sync.start();
+    clock.set('2026-03-11T05:00:00.000Z');
+    timer.fire();
+    await until(() => timer.armed.length === 2);
+    expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.']);
+    clock.set('2026-03-11T05:30:00.000Z');
+    sync.apply({ enabled: true, time: { hour: 7, minute: 0 } });
+    expect(timer.pending().map((entry) => entry.ms)).toEqual([30 * minuteMs]);
+  });
+
+  test('apply with enabled false cancels the armed timer', () => {
+    const timer = fakeTimer();
+    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });
+    sync.start();
+    sync.apply({ enabled: false, time: sixAm });
+    expect(timer.armed).toHaveLength(1);
+    expect(timer.pending()).toEqual([]);
+  });
+
+  test('apply before start only stores the settings', () => {
+    const timer = fakeTimer();
+    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });
+    sync.apply({ enabled: true, time: { hour: 12, minute: 0 } });
+    expect(timer.armed).toEqual([]);
+    sync.start();
+    expect(timer.armed.map((entry) => entry.ms)).toEqual([60 * minuteMs]);
+  });
+
+  test('apply after stop arms nothing', async () => {
+    const timer = fakeTimer();
+    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });
+    sync.start();
+    await sync.stop();
+    sync.apply({ enabled: true, time: { hour: 12, minute: 0 } });
+    expect(timer.armed).toHaveLength(1);
+    expect(timer.pending()).toEqual([]);
+  });
+
+  test('apply during a running pass leaves exactly one timer, at the new time, after the pass', async () => {
+    const timer = fakeTimer();
+    const clock = fakeClock('2026-03-10T10:00:00.000Z');
+    const bank = fakeRunner();
+    const { sync, logs } = scheduler({
+      runner: bank.runner,
+      logins: fixedLogins([login('login-a')]).logins,
+      clock: clock.clock,
+      timer: timer.timer,
+    });
+    sync.start();
+    clock.set('2026-03-11T05:00:00.000Z');
+    timer.fire();
+    await until(() => bank.starts.length === 1);
+    clock.set('2026-03-11T05:10:00.000Z');
+    sync.apply({ enabled: true, time: { hour: 7, minute: 0 } });
+    expect(timer.pending().map((entry) => entry.ms)).toEqual([50 * minuteMs]);
+    bank.release('login-a');
+    await until(() => logs.length === 1);
+    await Bun.sleep(5);
+    expect(timer.armed).toHaveLength(2);
+    expect(timer.pending().map((entry) => entry.ms)).toEqual([50 * minuteMs]);
+  });
+
+  test('a disable during a running pass leaves no timer after the pass', async () => {
+    const timer = fakeTimer();
+    const clock = fakeClock('2026-03-10T10:00:00.000Z');
+    const bank = fakeRunner();
+    const { sync, logs } = scheduler({
+      runner: bank.runner,
+      logins: fixedLogins([login('login-a')]).logins,
+      clock: clock.clock,
+      timer: timer.timer,
+    });
+    sync.start();
+    clock.set('2026-03-11T05:00:00.000Z');
+    timer.fire();
+    await until(() => bank.starts.length === 1);
+    sync.apply({ enabled: false, time: sixAm });
+    bank.release('login-a');
+    await until(() => logs.length === 1);
+    await Bun.sleep(5);
+    expect(timer.armed).toHaveLength(1);
+    expect(timer.pending()).toEqual([]);
+  });
+});
+
 describe('scheduled sync pass', () => {
   test('starts eligible logins one at a time, each after the previous job finished', async () => {
     const bank = fakeRunner();
@@ -483,7 +609,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
             sessionKey: key,
             credentials,
             runs: new PostgresLoginRuns(db),
-            productId: fakeIng.productId,
+            productId: () => fakeIng.productId,
             transport: bank.transport,
             clock: fakeNow,
           };
@@ -492,7 +618,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
           const sync = new ScheduledSync({
             runner,
             logins: new PostgresScheduledLogins(db),
-            time: sixAm,
+            sync: dailyAtSix,
             clock: fakeNow,
             timer: fakeTimer().timer,
             log: (line) => logs.push(line),
@@ -535,7 +661,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
             sessionKey: key,
             credentials,
             runs: new PostgresLoginRuns(db),
-            productId: fakeIng.productId,
+            productId: () => fakeIng.productId,
             transport: bank.transport,
             clock: fakeNow,
           };
@@ -544,7 +670,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
           const sync = new ScheduledSync({
             runner,
             logins: new PostgresScheduledLogins(db),
-            time: sixAm,
+            sync: dailyAtSix,
             clock: fakeNow,
             timer: fakeTimer().timer,
             log: (line) => logs.push(line),

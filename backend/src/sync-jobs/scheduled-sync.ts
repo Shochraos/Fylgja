@@ -1,7 +1,8 @@
 import { webSignIn } from '../banking/web-sign-in';
+import type { SyncSettings } from '../config/app-config';
 import type { PostgresScheduledLogins, ScheduledLogin } from '../storage/postgres-scheduled-logins';
 import type { LoginRunner } from './login-runner';
-import { nextRunAt, type SyncTime } from './sync-time';
+import { nextRunAt } from './sync-time';
 import { webSignInRuleFor } from './web-sign-in-rules';
 
 export interface PassSummary {
@@ -16,7 +17,7 @@ export interface SyncTimer {
 export interface ScheduledSyncDeps {
   readonly runner: Pick<LoginRunner, 'start' | 'finished'>;
   readonly logins: Pick<PostgresScheduledLogins, 'candidates'>;
-  readonly time: SyncTime;
+  readonly sync: SyncSettings;
   readonly clock: () => Date;
   readonly timer: SyncTimer;
   readonly log: (line: string) => void;
@@ -26,6 +27,8 @@ export class ScheduledSync {
   readonly #deps: ScheduledSyncDeps;
   readonly #stopSignal: Promise<void>;
   #signalStop: () => void = () => {};
+  #sync: SyncSettings;
+  #generation = 0;
   #started = false;
   #stopped = false;
   #dueAt = 0;
@@ -34,6 +37,7 @@ export class ScheduledSync {
 
   constructor(deps: ScheduledSyncDeps) {
     this.#deps = deps;
+    this.#sync = deps.sync;
     this.#stopSignal = new Promise<void>((resolve) => {
       this.#signalStop = resolve;
     });
@@ -64,19 +68,32 @@ export class ScheduledSync {
     return pass;
   }
 
-  #arm(): void {
-    if (this.#stopped) return;
-    const now = this.#deps.clock().getTime();
-    const due = nextRunAt(new Date(Math.max(now, this.#dueAt)), this.#deps.time).getTime();
-    this.#dueAt = due;
-    this.#cancel = this.#deps.timer.set(() => this.#fire(), due - now);
+  apply(sync: SyncSettings): void {
+    this.#sync = sync;
+    this.#generation += 1;
+    this.#cancel?.();
+    this.#cancel = undefined;
+    if (!this.#started) return;
+    this.#dueAt = this.#deps.clock().getTime();
+    this.#arm();
   }
 
-  #fire(): void {
+  #arm(): void {
+    if (this.#stopped || !this.#sync.enabled) return;
+    const now = this.#deps.clock().getTime();
+    const due = nextRunAt(new Date(Math.max(now, this.#dueAt)), this.#sync.time).getTime();
+    const generation = this.#generation;
+    this.#dueAt = due;
+    this.#cancel = this.#deps.timer.set(() => this.#fire(generation), due - now);
+  }
+
+  #fire(generation: number): void {
     this.#cancel = undefined;
     void this.runPass()
       .catch(() => undefined)
-      .then(() => this.#arm());
+      .then(() => {
+        if (generation === this.#generation) this.#arm();
+      });
   }
 
   async #runPass(): Promise<PassSummary> {
