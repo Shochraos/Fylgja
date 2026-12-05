@@ -1,7 +1,7 @@
 import { configPathFrom } from '../config/app-config';
-import { type ConfigLoadProblem, loadAppConfig } from '../config/config-loader';
+import { type ConfigFileProblem, loadAppConfig } from '../config/config-loader';
 
-export type ProductIdProblem = { readonly kind: 'productIdMissing' } | ConfigLoadProblem;
+export type ProductIdProblem = { readonly kind: 'productIdMissing' } | ConfigFileProblem;
 
 export async function readProductId(env: Readonly<Record<string, string | undefined>>): Promise<string | ProductIdProblem> {
   const config = await loadAppConfig(configPathFrom(env), 'readOnly');

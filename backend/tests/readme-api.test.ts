@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { runResults } from '../src/banking/run-summary';
 import { defaultAppConfig } from '../src/config/app-config';
 import { serializeConfigDocument } from '../src/config/config-document';
-import type { ConfigLoadProblem } from '../src/config/config-loader';
+import type { ConfigFileProblem } from '../src/config/config-loader';
 import { configProblemMessage } from '../src/config/config-messages';
 import { apiReasons } from '../src/http/api-reasons';
 import { createServerApp } from '../src/http/server-app';
@@ -112,7 +112,7 @@ test('the bank login section explains every run result, the stop grace period an
 test('the config.yaml section shows the default file the server writes and its start messages', () => {
   const settings = section('### App settings in config.yaml');
   expect(settings).toContain(`\`\`\`yaml\n${serializeConfigDocument(defaultAppConfig)}\`\`\``);
-  const shown: readonly ConfigLoadProblem[] = [
+  const shown: readonly ConfigFileProblem[] = [
     { kind: 'configUnreadable' },
     { kind: 'configUnwritable' },
     { kind: 'configSyntaxInvalid' },

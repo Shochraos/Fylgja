@@ -8,7 +8,6 @@ test('every problem has a fixed message', () => {
   expect(configProblemMessage({ kind: 'configUnwritable' })).toBe(
     'Could not create config.yaml. The app needs write access to its directory.',
   );
-  expect(configProblemMessage({ kind: 'configMissing' })).toBe('config.yaml does not exist yet. Start the app once to create it.');
   expect(configProblemMessage({ kind: 'configSyntaxInvalid' })).toBe('config.yaml is not valid YAML with settings at the top level.');
   expect(configProblemMessage({ kind: 'configKeyUnknown' })).toBe('config.yaml contains a setting the app does not know. Remove it.');
   expect(configProblemMessage({ kind: 'configVersionUnsupported' })).toBe('config.yaml has a version this app does not support.');
