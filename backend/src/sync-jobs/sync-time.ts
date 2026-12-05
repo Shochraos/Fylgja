@@ -18,11 +18,19 @@ const berlinWall = new Intl.DateTimeFormat('en-US', {
   second: 'numeric',
 });
 
+export function parseClockTime(text: string): SyncTime | undefined {
+  if (!syncTimePattern.test(text)) return undefined;
+  return { hour: Number(text.slice(0, 2)), minute: Number(text.slice(3, 5)) };
+}
+
+export function formatClockTime(time: SyncTime): string {
+  return `${String(time.hour).padStart(2, '0')}:${String(time.minute).padStart(2, '0')}`;
+}
+
 export function parseSyncTime(text: string | undefined): SyncTime | 'off' | 'syncTimeInvalid' {
   if (text === undefined || text === '') return { ...defaultSyncTime };
   if (text === 'off') return 'off';
-  if (!syncTimePattern.test(text)) return 'syncTimeInvalid';
-  return { hour: Number(text.slice(0, 2)), minute: Number(text.slice(3, 5)) };
+  return parseClockTime(text) ?? 'syncTimeInvalid';
 }
 
 function wallAsUtc(instant: number): number {

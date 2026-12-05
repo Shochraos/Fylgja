@@ -1,6 +1,7 @@
 import { openText, sealText } from '../crypto/sealed-text';
 import type { OidcSettings, SettingsStore } from './auth-store';
 import type { OidcProvider } from './oidc-client';
+import { isValidOidcClientSecret, parseOidcClientId, parseOidcIssuer, parseOidcLabel } from './oidc-fields';
 
 export interface OidcUpdate {
   readonly issuer: URL;
@@ -21,45 +22,19 @@ export interface OidcSaveDeps {
 
 const secretAssociatedData = 'oidc-client-secret';
 const oidcKeys = new Set(['issuer', 'clientId', 'clientSecret', 'label']);
-const issuerMaximum = 2048;
-const clientIdMaximum = 255;
-const clientSecretMaximum = 1024;
-const labelMaximum = 100;
-
-function boundedText(value: unknown, maximum: number): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  const length = [...trimmed].length;
-  return length >= 1 && length <= maximum ? trimmed : undefined;
-}
-
-const loopbackHosts = ['localhost', '127.0.0.1'];
-
-function allowedScheme(url: URL): boolean {
-  return url.protocol === 'https:' || (url.protocol === 'http:' && loopbackHosts.includes(url.hostname));
-}
-
-function issuerUrl(value: unknown): URL | undefined {
-  const text = boundedText(value, issuerMaximum);
-  if (text === undefined || !URL.canParse(text)) return undefined;
-  const url = new URL(text);
-  const plain = url.username === '' && url.password === '' && url.search === '' && url.hash === '';
-  return plain && allowedScheme(url) ? url : undefined;
-}
 
 export function parseOidcUpdate(value: unknown): OidcUpdate | null | 'invalidRequest' {
   if (value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) return 'invalidRequest';
   const body = value as Readonly<Record<string, unknown>>;
   if (Object.keys(body).some((key) => !oidcKeys.has(key))) return 'invalidRequest';
-  const issuer = issuerUrl(body.issuer);
-  const clientId = boundedText(body.clientId, clientIdMaximum);
-  const label = boundedText(body.label, labelMaximum);
+  const issuer = parseOidcIssuer(body.issuer);
+  const clientId = parseOidcClientId(body.clientId);
+  const label = parseOidcLabel(body.label);
   if (issuer === undefined || clientId === undefined || label === undefined) return 'invalidRequest';
   if (body.clientSecret === undefined) return { issuer, clientId, label };
   const { clientSecret } = body;
-  const secretValid = typeof clientSecret === 'string' && clientSecret.length >= 1 && clientSecret.length <= clientSecretMaximum;
-  return secretValid ? { issuer, clientId, clientSecret, label } : 'invalidRequest';
+  return isValidOidcClientSecret(clientSecret) ? { issuer, clientId, clientSecret, label } : 'invalidRequest';
 }
 
 export function oidcRedirectUri(publicUrl: URL): string {

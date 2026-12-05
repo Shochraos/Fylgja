@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { nextRunAt, parseSyncTime } from '../src/sync-jobs/sync-time';
+import { formatClockTime, nextRunAt, parseClockTime, parseSyncTime } from '../src/sync-jobs/sync-time';
 
 const six = { hour: 6, minute: 0 };
 
@@ -27,6 +27,14 @@ test('refuses anything else', () => {
   for (const text of ['6:00', '24:00', ' 06:00', '06:00 ', 'OFF', 'Off', '06:60', '0600', '06:00:00', '6', '-1:00', '٠٦:٠٠']) {
     expect(parseSyncTime(text)).toBe('syncTimeInvalid');
   }
+});
+
+test('parses and formats a clock time', () => {
+  expect(parseClockTime('09:05')).toEqual({ hour: 9, minute: 5 });
+  expect(parseClockTime('23:59')).toEqual({ hour: 23, minute: 59 });
+  for (const text of ['6:00', '24:00', 'off', '', '06:00 ']) expect(parseClockTime(text)).toBeUndefined();
+  expect(formatClockTime({ hour: 6, minute: 0 })).toBe('06:00');
+  expect(formatClockTime({ hour: 23, minute: 5 })).toBe('23:05');
 });
 
 function next(now: string, time: { hour: number; minute: number }): string {
