@@ -8,7 +8,7 @@ export const openApiFileUrl = new URL('../../openapi/openapi.json', import.meta.
 
 const packageUrl = new URL('../../package.json', import.meta.url);
 
-const offlineDatabaseUrl = 'postgres://openapi@127.0.0.1:1/openapi';
+const offlineDatabase = { host: '127.0.0.1', port: 1, name: 'openapi', user: 'openapi', password: 'unused' };
 
 const description =
   'JSON API of Finance Tracker. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.';
@@ -26,10 +26,10 @@ function packageVersion(): string {
 }
 
 export async function openApiFileText(): Promise<string> {
-  const db = openDatabase(offlineDatabaseUrl);
+  const db = openDatabase(offlineDatabase);
   try {
     const sessionKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-    const settings = { databaseUrl: offlineDatabaseUrl, sessionKey, publicUrl: undefined, trustedProxies: [], port: 0 };
+    const settings = { database: offlineDatabase, sessionKey, publicUrl: undefined, trustedProxies: [], port: 0 };
     const document = await generateSpecs(createApi(createAppContext(db, settings, () => new Date(0))), {
       documentation: {
         info: { title: 'Finance Tracker API', version: packageVersion(), description },

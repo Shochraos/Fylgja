@@ -7,7 +7,9 @@ import { syntheticBookingsFile } from '../scripts/synthetic-bookings-file';
 import { accountDay, daysBefore } from '../src/banking/fints/checks';
 import { fakeExtraAccounts, fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { setupMessages } from '../src/live-check/settings';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { expectNoCanaries } from './fixtures/canaries';
+import { databaseEnv } from './fixtures/database-env';
 import { withClient } from './fixtures/postgres-store';
 import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -19,7 +21,7 @@ const storeEnv = {
   FINANCE_TRACKER_ACCOUNT_KEY: fakeIng.accountKey,
   FINANCE_TRACKER_IBAN: fakeIng.iban,
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
-  DATABASE_URL: 'postgres://postgres@localhost/unused',
+  ...databaseEnv({ host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' }),
   FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
 };
 
@@ -111,12 +113,13 @@ test('refuses an invalid account list without echoing it', () => {
   }
 });
 
-test('names a missing DATABASE_URL before anything else happens', () => {
-  const { DATABASE_URL: _url, ...env } = storeEnv;
+test('names a missing DATABASE_PASSWORD before anything else happens', () => {
+  const env: Record<string, string> = { ...storeEnv };
+  delete env.DATABASE_PASSWORD;
   const { exitCode, stdout, stderr } = liveCheck(readYesterday(), tmpdir(), env);
   expect(exitCode).toBe(2);
   expect(stdout.toString()).toBe('');
-  expect(stderr.toString()).toBe(`${setupMessages.databaseUrlMissing}\n`);
+  expect(stderr.toString()).toBe(`${setupMessages.databasePasswordMissing}\n`);
 });
 
 test.each([
@@ -148,7 +151,7 @@ test('refuses an invalid import file before opening the database', () => {
   try {
     const path = join(directory, 'bookings.json');
     writeFileSync(path, '{"version":1}', { mode: 0o600 });
-    const env = { ...storeEnv, DATABASE_URL: `postgres://postgres@localhost/unused?host=${encodeURIComponent(directory)}` };
+    const env = { ...storeEnv, ...databaseEnv({ host: directory, port: 5432, name: 'unused', user: 'postgres', password: 'unused' }) };
     const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${path}`], tmpdir(), env);
     expect(exitCode).toBe(1);
     expect(stdout.toString()).toBe(
@@ -161,19 +164,19 @@ test('refuses an invalid import file before opening the database', () => {
 });
 
 describe.skipIf(!databaseAvailable)('owner', () => {
-  async function withImport(run: (url: string, file: string, adminId: string) => Promise<void>): Promise<void> {
+  async function withImport(run: (database: DatabaseSettings, file: string, adminId: string) => Promise<void>): Promise<void> {
     const directory = mkdtempSync(join(tmpdir(), 'finance-owner-cli-'));
     try {
       const file = join(directory, 'bookings.json');
       writeFileSync(file, syntheticBookingsFile(fakeIng.accountKey), { mode: 0o600 });
-      await withTestDatabase(async (url) => {
+      await withTestDatabase(async (database) => {
         const [admin]: { id: string }[] = await withClient(
-          url,
+          database,
           (sql) => sql`insert into users (username, display_name, is_admin, created_at, updated_at)
             values ('admin', 'Admin', true, now(), now()) returning id`,
         );
         if (!admin) throw new Error('no admin');
-        await run(url, file, admin.id);
+        await run(database, file, admin.id);
       });
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -181,13 +184,13 @@ describe.skipIf(!databaseAvailable)('owner', () => {
   }
 
   test('import with users present and no holder prints the loginUnowned message and exits 2', async () => {
-    await withImport(async (url, file) => {
-      const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${file}`], tmpdir(), { ...storeEnv, DATABASE_URL: url });
+    await withImport(async (database, file) => {
+      const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${file}`], tmpdir(), { ...storeEnv, ...databaseEnv(database) });
       expect(exitCode).toBe(2);
       expect(stdout.toString()).toBe('');
       expect(stderr.toString()).toBe(`${setupMessages.loginUnowned}\n`);
       const counts = await withClient(
-        url,
+        database,
         (sql) => sql`select (select count(*)::int from bank_logins) as logins, (select count(*)::int from accounts) as accounts,
           (select count(*)::int from bookings) as bookings`,
       );
@@ -196,9 +199,9 @@ describe.skipIf(!databaseAvailable)('owner', () => {
   });
 
   test('import with an unknown owner prints the ownerUnknown message and exits 2', async () => {
-    await withImport(async (url, file) => {
+    await withImport(async (database, file) => {
       const args = ['import', '--owner=nobody', `--file=${file}`];
-      const { exitCode, stdout, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, DATABASE_URL: url });
+      const { exitCode, stdout, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, ...databaseEnv(database) });
       expect(exitCode).toBe(2);
       expect(stdout.toString()).toBe('');
       expect(stderr.toString()).toBe(`${setupMessages.ownerUnknown}\n`);
@@ -207,12 +210,12 @@ describe.skipIf(!databaseAvailable)('owner', () => {
   });
 
   test('import --owner=<admin> saves and the admin owns the account', async () => {
-    await withImport(async (url, file, adminId) => {
+    await withImport(async (database, file, adminId) => {
       const args = ['import', `--file=${file}`, '--owner=Admin'];
-      const { exitCode, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, DATABASE_URL: url });
+      const { exitCode, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, ...databaseEnv(database) });
       expect(stderr.toString()).toBe('');
       expect(exitCode).toBe(0);
-      await withClient(url, async (sql) => {
+      await withClient(database, async (sql) => {
         expect(await sql`select user_id from bank_logins`).toEqual([{ user_id: adminId }]);
         expect(await sql`select a.account_key, x.user_id, x.role from account_access x join accounts a on a.id = x.account_id`).toEqual([
           { account_key: fakeIng.accountKey, user_id: adminId, role: 'owner' },

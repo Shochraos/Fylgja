@@ -3,15 +3,21 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { type CheckSlot, checkOrder, reportLines } from '../scripts/verify-fints';
 import { fakeDepot, fakeExtraAccounts, fakeIng, fakePending, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { setupMessages } from '../src/live-check/settings';
+import { databaseEnv } from './fixtures/database-env';
 import { testSessionPassphrase } from './fixtures/session-passphrase';
-import { databaseAvailable, testDatabaseServerUrl, withTestDatabase } from './fixtures/test-database';
+import { configuredTestDatabaseServer, databaseAvailable, testDatabaseServer, withTestDatabase } from './fixtures/test-database';
 
 const command = fileURLToPath(new URL('../scripts/verify-fints.ts', import.meta.url));
-const serverUrl = process.env.FINANCE_TRACKER_TEST_DATABASE_URL || undefined;
 
 function verify(args: string[], env: Record<string, string> = {}) {
   return Bun.spawnSync([process.execPath, '--no-env-file', command, ...args], {
-    env: { TMPDIR: tmpdir(), PATH: process.env.PATH ?? '', ...(serverUrl ? { DATABASE_URL: serverUrl } : {}), ...env },
+    env: {
+      TMPDIR: tmpdir(),
+      PATH: process.env.PATH ?? '',
+      ...(configuredTestDatabaseServer ? databaseEnv(configuredTestDatabaseServer) : {}),
+      ...env,
+    },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -75,14 +81,14 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
     ]);
   });
 
-  test('uses DATABASE_URL instead of starting its own cluster', async () => {
-    const { exitCode, stdout } = verify([], { DATABASE_URL: testDatabaseServerUrl(), PATH: '' });
+  test('uses the DATABASE_* settings instead of starting its own cluster', async () => {
+    const { exitCode, stdout } = verify([], { ...databaseEnv(testDatabaseServer()), PATH: '' });
     expect(exitCode).toBe(0);
     expect(stdout.toString()).toContain('PASS  delivery: deliveryFailed (deliveryFailed), checkpoint and bookings unchanged');
   });
 
   test('fresh processes resume the fixture session with stdin closed', async () => {
-    await withTestDatabase(async (url) => {
+    await withTestDatabase(async (database) => {
       for (const [scenario, expectedAdded] of [
         ['initial', 2],
         ['repeat', 1],
@@ -93,9 +99,12 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
         import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from './src/banking/fints/fake-ing-bank';
         import { createIngReader, ingBankCode, ingCurrency } from './src/banking/fints/ing-reader';
         import { closeDatabase, openDatabase } from './src/storage/database';
+        import { readDatabaseSettings } from './src/storage/database-settings';
         import { PostgresAccountStore } from './src/storage/postgres-account-store';
         import { deriveSessionKey } from './src/crypto/session-key';
-        const db = openDatabase(process.env.DATABASE_URL);
+        const settings = readDatabaseSettings(process.env);
+        if (typeof settings === 'string') process.exit(1);
+        const db = openDatabase(settings);
         const key = await deriveSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY);
         if (typeof key === 'string') process.exit(1);
         const store = new PostgresAccountStore(db, key, { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency });
@@ -107,7 +116,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       `;
         const child = Bun.spawnSync([process.execPath, '--no-env-file', '--eval', script], {
           cwd: fileURLToPath(new URL('../', import.meta.url)),
-          env: { DATABASE_URL: url, FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase },
+          env: { ...databaseEnv(database), FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase },
           stdin: 'ignore',
           stdout: 'pipe',
           stderr: 'pipe',
@@ -134,9 +143,29 @@ test.each([
   expect(stdout.toString()).toBe('');
   expect(stderr.toString()).toBe('Usage: bun run verify:fints [--mode=synthetic]. Live access is not enabled.\n');
 });
-test('fails without diagnostics when neither DATABASE_URL nor the PostgreSQL tools are available', () => {
+test.each([
+  ['DATABASE_PORT', { DATABASE_PORT: '0' }, setupMessages.databasePortInvalid],
+  ['DATABASE_HOST', { DATABASE_HOST: 'db\nhost' }, setupMessages.databaseSettingInvalid],
+] as const)('refuses an invalid %s with a fixed message and exit 2', (_name, env, message) => {
+  const password = 'SYNTHETIC_DATABASE_PASSWORD_CANARY';
   const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, '--no-env-file', command], {
-    env: { TMPDIR: tmpdir(), PATH: '' },
+    env: { TMPDIR: tmpdir(), PATH: '', DATABASE_PASSWORD: password, ...env },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(exitCode).toBe(2);
+  expect(stdout.toString()).toBe('');
+  expect(stderr.toString()).toBe(`${message}\n`);
+  expect(stderr.toString()).not.toContain(password);
+});
+
+test.each([
+  ['nothing', {}],
+  ['only a leftover DATABASE_URL', { DATABASE_URL: 'postgres://postgres:old@127.0.0.1:1/postgres' }],
+] as const)('fails without diagnostics given %s and no PostgreSQL tools', (_name, env) => {
+  const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, '--no-env-file', command], {
+    env: { TMPDIR: tmpdir(), PATH: '', ...env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

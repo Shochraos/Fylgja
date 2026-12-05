@@ -34,9 +34,7 @@ interface Fixture {
 async function withCredentials(run: (fixture: Fixture) => Promise<void>, defaultIsolation?: string): Promise<void> {
   await withTestDatabase(async (url) => {
     if (defaultIsolation !== undefined) {
-      await withClient(url, (sql) =>
-        sql.unsafe(`alter database ${new URL(url).pathname.slice(1)} set default_transaction_isolation = '${defaultIsolation}'`),
-      );
+      await withClient(url, (sql) => sql.unsafe(`alter database ${url.name} set default_transaction_isolation = '${defaultIsolation}'`));
     }
     const db = openDatabase(url);
     try {

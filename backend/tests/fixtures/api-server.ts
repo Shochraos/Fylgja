@@ -8,6 +8,7 @@ import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { offlineBankTransport } from './api-routes';
 import { newKey, withClient } from './postgres-store';
 import { withTestDatabase } from './test-database';
@@ -60,11 +61,11 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
 
 export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'oidcClient' | 'bankTransport'>;
 
-async function withContext(options: AppContextOptions, run: (app: AppContext, url: string) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+async function withContext(options: AppContextOptions, run: (app: AppContext, database: DatabaseSettings) => Promise<void>): Promise<void> {
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     const settings: ServerSettings = {
-      databaseUrl: url,
+      database,
       sessionKey: await newKey(),
       publicUrl: undefined,
       trustedProxies: [],
@@ -79,7 +80,7 @@ async function withContext(options: AppContextOptions, run: (app: AppContext, ur
       options.bankTransport ?? offlineBankTransport,
     );
     try {
-      await run(app, url);
+      await run(app, database);
     } finally {
       await app.runner.settle(runSettleMs);
       await closeDatabase(db);
@@ -92,7 +93,7 @@ export function withAppContext(run: (app: AppContext) => Promise<void>, options:
 }
 
 export function withServer(run: (server: ApiServer) => Promise<void>, options: ApiServerOptions = {}): Promise<void> {
-  return withContext(options, async (app, url) => {
+  return withContext(options, async (app, database) => {
     const server = startServer(app, {
       port: 0,
       hostname: '127.0.0.1',
@@ -103,7 +104,7 @@ export function withServer(run: (server: ApiServer) => Promise<void>, options: A
     const origin = app.settings.publicUrl?.origin ?? base;
     const texts: string[] = [];
     try {
-      await withClient(url, (sql) => run({ app, sql, base, origin, texts, ...clients(base, origin, texts) }));
+      await withClient(database, (sql) => run({ app, sql, base, origin, texts, ...clients(base, origin, texts) }));
     } finally {
       await server.stop(true);
     }

@@ -7,6 +7,7 @@ import type { LoginIdentity } from '../src/banking/account-store-checks';
 import { ValidationError } from '../src/banking/fints/checks';
 import { stateDigest } from '../src/banking/state-values';
 import { closeDatabase, openDatabase } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { balanceSnapshots, bookings } from '../src/storage/schema';
 import {
@@ -53,10 +54,10 @@ async function commitInitial(store: PostgresAccountStore, rows = [first, second,
   ).toBe('committed');
 }
 
-async function crash(url: string, store: PostgresAccountStore, key = accountKey) {
+async function crash(database: DatabaseSettings, store: PostgresAccountStore, key = accountKey) {
   return store.withAccount(key, window, async () => {
     const terminated = await withClient(
-      url,
+      database,
       (sql) => sql`select pg_terminate_backend(pid, 5000) as ok from (select distinct pid from pg_locks
         where locktype = 'advisory' and granted and database = (select oid from pg_database where datname = current_database())) held`,
     );
@@ -816,9 +817,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     'a database default of %s still commits a read and finishes its run',
     async (isolation) => {
       await withTestDatabase(async (url) => {
-        await withClient(url, (sql) =>
-          sql.unsafe(`alter database ${new URL(url).pathname.slice(1)} set default_transaction_isolation = '${isolation}'`),
-        );
+        await withClient(url, (sql) => sql.unsafe(`alter database ${url.name} set default_transaction_isolation = '${isolation}'`));
         await withStore(url, await newKey(), async (store) => {
           await commitInitial(store, [first]);
           expect(
@@ -845,7 +844,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     'a server %s does not end the held transaction',
     async (setting) => {
       await withTestDatabase(async (url) => {
-        await withClient(url, (sql) => sql.unsafe(`alter database ${new URL(url).pathname.slice(1)} set ${setting} = '200ms'`));
+        await withClient(url, (sql) => sql.unsafe(`alter database ${url.name} set ${setting} = '200ms'`));
         await withStore(url, await newKey(), async (store) => {
           const result = await store.withAccount(accountKey, window, async (tx) => {
             await Bun.sleep(600);
@@ -969,8 +968,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
   });
 
   test('database errors map to fixed reasons without exception text', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url.replace(/ft_test_[a-z0-9]+/, 'ft_missing_database'));
+    await withTestDatabase(async (database) => {
+      const db = openDatabase({ ...database, name: 'ft_missing_database' });
       try {
         const store = new PostgresAccountStore(db, await newKey(), account);
         const result = await store.withAccount(accountKey, window, async () => 'ran');
@@ -1425,14 +1424,17 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
   test.each([
     [
       'an open login journal',
-      async (_url: string, store: PostgresAccountStore) => {
+      async (_database: DatabaseSettings, store: PostgresAccountStore) => {
         await store.withLogin(loginKey, async (tx) => {
           await tx.openJournal();
           throw new Error('synthetic crash after the bank call');
         });
       },
     ],
-    ['an unfinished run of another account', (url: string, store: PostgresAccountStore) => crash(url, store, secondKey).then(() => {})],
+    [
+      'an unfinished run of another account',
+      (database: DatabaseSettings, store: PostgresAccountStore) => crash(database, store, secondKey).then(() => {}),
+    ],
   ] as const)('withAccount outside a login op returns recoveryRequired after %s without calling the op', async (_name, interrupt) => {
     await withTestDatabase(async (url) => {
       const key = await newKey();

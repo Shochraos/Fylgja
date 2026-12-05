@@ -4,8 +4,9 @@ import { setupMessages } from '../src/live-check/settings';
 
 test('reuses the live check texts for store settings', () => {
   for (const problem of [
-    'databaseUrlMissing',
-    'databaseUrlInvalid',
+    'databasePasswordMissing',
+    'databasePortInvalid',
+    'databaseSettingInvalid',
     'sessionKeyMissing',
     'sessionKeyInvalid',
     'databaseUnavailable',

@@ -7,7 +7,9 @@ import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
+import { sqlOptions } from '../../src/storage/sql-options';
 import { type PassSummary, ScheduledSync, type SyncTimer } from '../../src/sync-jobs/scheduled-sync';
 
 const pollAttempts = 500;
@@ -112,8 +114,8 @@ async function completedRun(client: Client, loginId: string, kind: 'listing' | '
   return result === 'complete' ? login : { failed: `${kind}: ${result}` };
 }
 
-async function queried<T>(url: string, query: (sql: SQL) => Promise<T>): Promise<T> {
-  const sql = new SQL(url);
+async function queried<T>(database: DatabaseSettings, query: (sql: SQL) => Promise<T>): Promise<T> {
+  const sql = new SQL(sqlOptions(database));
   try {
     return await query(sql);
   } finally {
@@ -121,16 +123,16 @@ async function queried<T>(url: string, query: (sql: SQL) => Promise<T>): Promise
   }
 }
 
-function accountKeyOf(url: string, accountId: string): Promise<string> {
-  return queried(url, async (sql) => {
+function accountKeyOf(database: DatabaseSettings, accountId: string): Promise<string> {
+  return queried(database, async (sql) => {
     const rows: { account_key: string }[] = await sql`select account_key from accounts where id = ${accountId}`;
     return rows[0]?.account_key ?? '';
   });
 }
 
-function haltedOverdue(url: string, loginId: string): Promise<boolean> {
+function haltedOverdue(database: DatabaseSettings, loginId: string): Promise<boolean> {
   const confirmedAt = new Date(fakeNow().getTime() - overdueMs);
-  return queried(url, async (sql) => {
+  return queried(database, async (sql) => {
     const rows: { id: string }[] = await sql`
       update bank_logins set auth_halted = true, web_sign_in_confirmed_at = ${confirmedAt}
       where id = ${loginId} returning id`;
@@ -160,14 +162,14 @@ async function trackedGiro(client: Client, loginId: string): Promise<Step<{ read
   return 'failed' in tracked ? tracked : { value: { accountId: tracked.value.id, entries: entries.length } };
 }
 
-async function syncedThroughApi(client: Client, url: string, bank: Bank): Promise<Step<Synced>> {
+async function syncedThroughApi(client: Client, database: DatabaseSettings, bank: Bank): Promise<Step<Synced>> {
   const loginId = await createdLogin(client);
   if ('failed' in loginId) return loginId;
   const giro = await trackedGiro(client, loginId.value);
   if ('failed' in giro) return giro;
   const { accountId, entries } = giro.value;
   const window = syncWindow(null, accountDay(fakeNow()));
-  bank.use(fakeIngBank('initial', 'mt940', { accountKey: await accountKeyOf(url, accountId), ...window }).exchange);
+  bank.use(fakeIngBank('initial', 'mt940', { accountKey: await accountKeyOf(database, accountId), ...window }).exchange);
   const synced = await completedRun(client, loginId.value, 'sync');
   if ('failed' in synced) return synced;
   const account = synced.value.accounts.find((entry) => entry.id === accountId);
@@ -179,9 +181,15 @@ async function syncedThroughApi(client: Client, url: string, bank: Bank): Promis
   return { value: { loginId: loginId.value, accountId, through: account?.through ?? null, entries, bookings: page.value.bookings.length } };
 }
 
-async function scheduledPass(context: AppContext, client: Client, url: string, bank: Bank, synced: Synced): Promise<Step<PassSummary>> {
+async function scheduledPass(
+  context: AppContext,
+  client: Client,
+  database: DatabaseSettings,
+  bank: Bank,
+  synced: Synced,
+): Promise<Step<PassSummary>> {
   const window = syncWindow(synced.through, accountDay(fakeNow()));
-  const second = fakeIngBank('empty', 'mt940', { accountKey: await accountKeyOf(url, synced.accountId), ...window });
+  const second = fakeIngBank('empty', 'mt940', { accountKey: await accountKeyOf(database, synced.accountId), ...window });
   let requests = 0;
   bank.use((target, wire) => {
     requests += 1;
@@ -206,8 +214,8 @@ async function scheduledPass(context: AppContext, client: Client, url: string, b
   return accountResult === 'complete' ? { value: pass } : { failed: `scheduled account: ${accountResult}` };
 }
 
-async function confirmedWebSignIn(client: Client, url: string, loginId: string): Promise<Step<string>> {
-  if (!(await haltedOverdue(url, loginId))) return { failed: 'done: login not halted' };
+async function confirmedWebSignIn(client: Client, database: DatabaseSettings, loginId: string): Promise<Step<string>> {
+  if (!(await haltedOverdue(database, loginId))) return { failed: 'done: login not halted' };
   const before = await answer<LoginJson>(await client.send('GET', `/api/bank-logins/${loginId}`), 200, 'done');
   if ('failed' in before) return before;
   if (!before.value.authHalted || before.value.webSignIn?.status !== 'overdue') return { failed: 'done: login not halted and overdue' };
@@ -218,12 +226,12 @@ async function confirmedWebSignIn(client: Client, url: string, loginId: string):
   return { value: done.value.webSignIn.status };
 }
 
-async function checkedThroughApi(context: AppContext, client: Client, url: string, bank: Bank): Promise<Step<SyncCounts>> {
-  const synced = await syncedThroughApi(client, url, bank);
+async function checkedThroughApi(context: AppContext, client: Client, database: DatabaseSettings, bank: Bank): Promise<Step<SyncCounts>> {
+  const synced = await syncedThroughApi(client, database, bank);
   if ('failed' in synced) return synced;
-  const scheduled = await scheduledPass(context, client, url, bank, synced.value);
+  const scheduled = await scheduledPass(context, client, database, bank, synced.value);
   if ('failed' in scheduled) return scheduled;
-  const webSignIn = await confirmedWebSignIn(client, url, synced.value.loginId);
+  const webSignIn = await confirmedWebSignIn(client, database, synced.value.loginId);
   if ('failed' in webSignIn) return webSignIn;
   const { entries, bookings } = synced.value;
   return { value: { entries, bookings, scheduled: scheduled.value, webSignIn: webSignIn.value } };
@@ -245,11 +253,11 @@ function reported(label: string, synced: Step<SyncCounts>, bodies: readonly stri
   ];
 }
 
-export async function apiSyncCheck(url: string, sessionKey: CryptoKey, label: string): Promise<[string, boolean]> {
-  const db = openDatabase(url);
+export async function apiSyncCheck(database: DatabaseSettings, sessionKey: CryptoKey, label: string): Promise<[string, boolean]> {
+  const db = openDatabase(database);
   const bank = switchableBank();
   const settings: ServerSettings = {
-    databaseUrl: url,
+    database,
     sessionKey,
     publicUrl: undefined,
     trustedProxies: [],
@@ -261,7 +269,7 @@ export async function apiSyncCheck(url: string, sessionKey: CryptoKey, label: st
   try {
     server = startServer(context, { port: 0, hostname: '127.0.0.1', accessLog: () => undefined });
     const client = apiClient(`http://127.0.0.1:${server.port}`);
-    return reported(label, await checkedThroughApi(context, client, url, bank), client.bodies);
+    return reported(label, await checkedThroughApi(context, client, database, bank), client.bodies);
   } finally {
     await context.runner.settle(runSettleMs);
     await server?.stop(true);

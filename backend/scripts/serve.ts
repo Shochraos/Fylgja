@@ -83,7 +83,7 @@ async function main(): Promise<number> {
   const signal = listenForStop();
   const clock = { now: () => Date.now(), sleep: (ms: number) => Promise.race([Bun.sleep(ms), signal.stopped]) };
   const db = await retryUntilReady(
-    () => openMigratedDatabase(settings.databaseUrl),
+    () => openMigratedDatabase(settings.database),
     clock,
     () => process.stderr.write(`${waitingForDatabase}\n`),
     signal.requested,

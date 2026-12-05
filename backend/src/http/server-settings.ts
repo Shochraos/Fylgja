@@ -1,10 +1,11 @@
 import { isValidProductId } from '../banking/fints/ing-profile';
 import { readStoreSettings, type StoreSettingsProblem } from '../live-check/store-settings';
+import type { DatabaseSettings } from '../storage/database-settings';
 import { parseSyncTime, type SyncTime } from '../sync-jobs/sync-time';
 import { type ParsedCidr, parseTrustedProxies } from './trusted-proxy';
 
 export interface ServerSettings {
-  readonly databaseUrl: string;
+  readonly database: DatabaseSettings;
   readonly sessionKey: CryptoKey;
   readonly publicUrl: URL | undefined;
   readonly trustedProxies: readonly ParsedCidr[];

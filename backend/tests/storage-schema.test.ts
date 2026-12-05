@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { fileURLToPath } from 'node:url';
 import { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { migrateDatabase } from '../src/storage/migrate';
 import {
   accountAccess,
@@ -22,6 +24,7 @@ import {
   userIdentities,
   users,
 } from '../src/storage/schema';
+import { sqlOptions } from '../src/storage/sql-options';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const tables = [
@@ -45,8 +48,8 @@ const tables = [
   'users',
 ];
 
-async function withClient(url: string, run: (sql: SQL) => Promise<void>): Promise<void> {
-  const sql = new SQL(url);
+async function withClient(database: DatabaseSettings, run: (sql: SQL) => Promise<void>): Promise<void> {
+  const sql = new SQL(sqlOptions(database));
   try {
     await run(sql);
   } finally {
@@ -171,19 +174,39 @@ test('the schema exports the eighteen tables', () => {
   ).toBe(true);
 });
 
+const databaseModule = fileURLToPath(new URL('../src/storage/database.ts', import.meta.url));
+const unusedDatabase = { host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' };
+
+async function openedWithLeftoverPool(max: number): Promise<string> {
+  const code = `import { closeDatabase, openDatabase } from ${JSON.stringify(databaseModule)};
+try {
+  await closeDatabase(openDatabase(JSON.parse(process.argv[1])));
+  console.log('opened');
+} catch (error) {
+  console.log(error instanceof Error ? error.message : 'failed');
+}`;
+  const child = Bun.spawn([process.execPath, '--no-env-file', '-e', code, JSON.stringify(unusedDatabase)], {
+    env: { PATH: process.env.PATH ?? '', DATABASE_URL: `postgres://old@localhost/old?max=${max}` },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [text, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  expect(exitCode).toBe(0);
+  return text.trim();
+}
+
 test('openDatabase refuses a pool smaller than three connections', async () => {
-  expect(() => openDatabase('postgres://postgres@localhost/unused?max=1')).toThrow(/at least three connections/);
-  expect(() => openDatabase('postgres://postgres@localhost/unused?max=2')).toThrow(/at least three connections/);
-  const db = openDatabase('postgres://postgres@localhost/unused?max=3');
-  await closeDatabase(db);
+  expect(await openedWithLeftoverPool(1)).toMatch(/at least three connections/);
+  expect(await openedWithLeftoverPool(2)).toMatch(/at least three connections/);
+  expect(await openedWithLeftoverPool(3)).toBe('opened');
 });
 
 const clientOf = (db: Database) => (db as Database & { $client: SQL }).$client;
 
 test('openDatabase bounds each connection attempt only when asked to', async () => {
-  const bounded = openDatabase('postgres://postgres@localhost/unused', { connectionTimeoutSeconds: 5 });
-  const unbounded = openDatabase('postgres://postgres@localhost/unused');
-  const plain = new SQL('postgres://postgres@localhost/unused');
+  const bounded = openDatabase(unusedDatabase, { connectionTimeoutSeconds: 5 });
+  const unbounded = openDatabase(unusedDatabase);
+  const plain = new SQL(sqlOptions(unusedDatabase));
   try {
     expect(clientOf(bounded).options.connectionTimeout).toBe(5000);
     expect(clientOf(unbounded).options.connectionTimeout).toBe(plain.options.connectionTimeout);
@@ -393,17 +416,17 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   test('each call gets a fresh database that is dropped afterwards', async () => {
     let first = '';
     await withTestDatabase(async (url) => {
-      first = url;
+      first = url.name;
       await withClient(url, async (sql) => {
         await seedRun(sql);
       });
     });
     await withTestDatabase(async (url) => {
-      expect(url).not.toBe(first);
+      expect(url.name).not.toBe(first);
       await withClient(url, async (sql) => {
         const [row]: { n: number }[] = await sql`select count(*)::int as n from accounts`;
         expect(row?.n).toBe(0);
-        const name = new URL(first).pathname.slice(1);
+        const name = first;
         const [left]: { n: number }[] = await sql`select count(*)::int as n from pg_database where datname = ${name}`;
         expect(name).toMatch(/^ft_test_[a-z0-9]+$/);
         expect(left?.n).toBe(0);

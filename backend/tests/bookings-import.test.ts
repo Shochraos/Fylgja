@@ -9,6 +9,7 @@ import { importBookings } from '../src/live-check/bookings-import';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from '../src/storage/schema';
+import { sqlOptions } from '../src/storage/sql-options';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -131,7 +132,7 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
             login: await db.select().from(bankLogins),
           }),
         rejectCommits: async () => {
-          const client = new SQL(url);
+          const client = new SQL(sqlOptions(url));
           try {
             await client.unsafe(rejectBookings);
           } finally {

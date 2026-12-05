@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { SQL } from 'bun';
 import { migrate } from 'drizzle-orm/bun-sql/migrator';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { migrateDatabase } from '../../src/storage/migrate';
-import { testDatabaseServerUrl } from './test-database';
+import { sqlOptions } from '../../src/storage/sql-options';
+import { testDatabaseServer } from './test-database';
 
 const migrations = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
@@ -23,22 +25,21 @@ function migrationsThrough(lastTag: string): string {
   return folder;
 }
 
-export async function withDatabaseAtMigration(lastTag: string, run: (url: string) => Promise<void>): Promise<void> {
-  const server = testDatabaseServerUrl();
+export async function withDatabaseAtMigration(lastTag: string, run: (database: DatabaseSettings) => Promise<void>): Promise<void> {
+  const server = testDatabaseServer();
   const name = `ft_test_${randomBytes(8).toString('hex')}`;
-  const admin = new SQL(server);
+  const admin = new SQL(sqlOptions(server));
   const folder = migrationsThrough(lastTag);
   try {
     await admin.unsafe(`create database ${name}`);
-    const url = new URL(server);
-    url.pathname = `/${name}`;
-    const db = openDatabase(url.toString());
+    const database = { ...server, name };
+    const db = openDatabase(database);
     try {
       await migrate(db, { migrationsFolder: folder });
     } finally {
       await closeDatabase(db);
     }
-    await run(url.toString());
+    await run(database);
   } finally {
     await admin.unsafe(`drop database if exists ${name} with (force)`);
     await admin.close();
@@ -46,8 +47,8 @@ export async function withDatabaseAtMigration(lastTag: string, run: (url: string
   }
 }
 
-export async function migrateFully(url: string): Promise<void> {
-  const db = openDatabase(url);
+export async function migrateFully(database: DatabaseSettings): Promise<void> {
+  const db = openDatabase(database);
   try {
     await migrateDatabase(db);
   } finally {

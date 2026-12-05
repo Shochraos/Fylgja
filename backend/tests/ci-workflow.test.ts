@@ -21,7 +21,8 @@ function expectGeneratedEnv(generate: string) {
   expect(generate).toContain('openssl rand -base64 32');
   expect(generate).toMatch(/password="\$\(openssl rand -hex \d+\)"/);
   expect(generate).toContain('::add-mask::');
-  expect(generate).toContain('DATABASE_URL=postgres://finance:$password@postgres:5432/finance');
+  expect(generate).toContain('echo "DATABASE_PASSWORD=$password"');
+  expect(generate).not.toContain('DATABASE_URL');
 }
 
 test('workflows exist', () => {
@@ -56,9 +57,13 @@ describe('backend.yml PostgreSQL service', () => {
 
   test('gives the verifier the service as its database server', () => {
     const verifyStep = backend.steps.find((step) => step.run === verifier) as { env?: Record<string, string> } | undefined;
-    const url = new URL(verifyStep?.env?.DATABASE_URL ?? 'invalid:');
-    expect(url.protocol).toBe('postgres:');
-    expect(`${url.hostname}:${url.port}`).toBe('127.0.0.1:5432');
+    expect(verifyStep?.env).toEqual({
+      DATABASE_HOST: '127.0.0.1',
+      DATABASE_PORT: '5432',
+      DATABASE_NAME: 'postgres',
+      DATABASE_USER: 'postgres',
+      DATABASE_PASSWORD: 'postgres',
+    });
   });
 
   test('gives the test step the service as its test database', () => {

@@ -5,6 +5,7 @@ import type { StoreDepot } from '../src/banking/depot-store';
 import { fakeDepotStatement, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import type { DepotStatement } from '../src/banking/fints/types';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { PostgresDepotStore } from '../src/storage/postgres-depot-store';
 import { depotHoldings } from '../src/storage/schema';
 import { expectNoCanaries } from './fixtures/canaries';
@@ -40,7 +41,7 @@ async function seedLogin(sql: SQL, key = loginKey): Promise<string> {
   return row.id;
 }
 
-async function withDepotDatabase(run: (url: string, db: Database, sql: SQL) => Promise<void>): Promise<void> {
+async function withDepotDatabase(run: (database: DatabaseSettings, db: Database, sql: SQL) => Promise<void>): Promise<void> {
   await withTestDatabase(async (url) => {
     const db = openDatabase(url);
     try {

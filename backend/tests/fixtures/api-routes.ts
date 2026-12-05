@@ -24,9 +24,9 @@ export function routeKeys(app: Hono<ApiEnv>): readonly string[] {
 }
 
 export async function withOfflineContext<T>(run: (context: AppContext) => T | Promise<T>): Promise<T> {
-  const url = 'postgres://offline@127.0.0.1:1/offline';
-  const db = openDatabase(url);
-  const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
+  const database = { host: '127.0.0.1', port: 1, name: 'offline', user: 'offline', password: 'unused' };
+  const db = openDatabase(database);
+  const settings = { database, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
   try {
     return await run(createAppContext(db, settings, () => new Date(), undefined, offlineBankTransport));
   } finally {

@@ -4,8 +4,9 @@ import type { ServerSettingsProblem } from './server-settings';
 export type ServerProblem = ServerSettingsProblem | 'databaseUnavailable' | 'startFailed';
 
 export const serverMessages: Readonly<Record<ServerProblem, string>> = {
-  databaseUrlMissing: setupMessages.databaseUrlMissing,
-  databaseUrlInvalid: setupMessages.databaseUrlInvalid,
+  databasePasswordMissing: setupMessages.databasePasswordMissing,
+  databasePortInvalid: setupMessages.databasePortInvalid,
+  databaseSettingInvalid: setupMessages.databaseSettingInvalid,
   sessionKeyMissing: setupMessages.sessionKeyMissing,
   sessionKeyInvalid: setupMessages.sessionKeyInvalid,
   databaseUnavailable: setupMessages.databaseUnavailable,

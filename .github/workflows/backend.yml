@@ -52,7 +52,11 @@ jobs:
         run: bun test --no-env-file
       - name: Verify synthetic FinTS
         env:
-          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+          DATABASE_HOST: 127.0.0.1
+          DATABASE_PORT: '5432'
+          DATABASE_NAME: postgres
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: postgres
         run: bun run --no-env-file verify:fints --mode=synthetic </dev/null
 
   docker:
@@ -76,7 +80,7 @@ jobs:
           echo "::add-mask::$key"
           {
             echo "POSTGRES_PASSWORD=$password"
-            echo "DATABASE_URL=postgres://finance:$password@postgres:5432/finance"
+            echo "DATABASE_PASSWORD=$password"
             echo "FINANCE_TRACKER_SESSION_KEY=$key"
             echo "FINANCE_TRACKER_ACCOUNT_KEY=ci-synthetic-account"
             echo "FINANCE_TRACKER_IBAN=DE57500105170000000042"
@@ -161,7 +165,7 @@ jobs:
           echo "::add-mask::$key"
           {
             echo "POSTGRES_PASSWORD=$password"
-            echo "DATABASE_URL=postgres://finance:$password@postgres:5432/finance"
+            echo "DATABASE_PASSWORD=$password"
             echo "FINANCE_TRACKER_SESSION_KEY=$key"
             echo "FINANCE_TRACKER_ACCOUNT_KEY=ci-synthetic-account"
             echo "FINANCE_TRACKER_IBAN=DE57500105170000000042"

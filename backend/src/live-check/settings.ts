@@ -73,13 +73,14 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
     'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The ING app shows the depot number with your depot.',
   productIdMissing: 'Set FINANCE_TRACKER_PRODUCT_ID to your registered FinTS product ID first.',
   productIdInvalid: 'FINANCE_TRACKER_PRODUCT_ID must be 1 to 25 letters, digits, - or _.',
-  databaseUrlMissing: 'Set DATABASE_URL to the PostgreSQL connection URL first.',
-  databaseUrlInvalid: 'DATABASE_URL must be a postgres:// or postgresql:// URL.',
+  databasePasswordMissing: 'Set DATABASE_PASSWORD to the database password first.',
+  databasePortInvalid: 'DATABASE_PORT must be a whole number from 1 to 65535.',
+  databaseSettingInvalid: 'DATABASE_HOST, DATABASE_NAME and DATABASE_USER must not be empty or contain control characters.',
   sessionKeyMissing: 'Set FINANCE_TRACKER_SESSION_KEY to a passphrase of at least 20 characters first.',
   sessionKeyInvalid: 'FINANCE_TRACKER_SESSION_KEY must be a passphrase of 20 to 1024 characters.',
   importFileUnreadable:
     'Could not read the file given by --file. It must be a regular UTF-8 file of at most 16 MiB that the user running this command can read; in Docker, that is the container user.',
-  databaseUnavailable: 'Could not open or migrate the database at DATABASE_URL. Check that it is running and reachable.',
+  databaseUnavailable: 'Could not open or migrate the database at DATABASE_HOST. Check that it is running and reachable.',
   loginUnowned: 'This bank login has no owner yet. Run the command again with --owner=<username> to make that user its owner.',
   ownerUnknown: '--owner must name an existing, enabled user. Nothing was saved.',
 };

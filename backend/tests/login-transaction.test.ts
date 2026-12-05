@@ -4,6 +4,7 @@ import type { BankStore, DateRange, LoginState, LoginTransaction } from '../src/
 import { ValidationError } from '../src/banking/fints/checks';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { sqlOptions } from '../src/storage/sql-options';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -77,7 +78,7 @@ const withPostgres: WithHarness = async (run) => {
   await withTestDatabase(async (url) => {
     const keys = { first: await newKey(), second: await newKey() };
     const db: Database = openDatabase(url);
-    const sql = new SQL(url);
+    const sql = new SQL(sqlOptions(url));
     try {
       const store = (sessionKey: 'first' | 'second' = 'first') => new PostgresAccountStore(db, keys[sessionKey], [first, second]);
       await run({

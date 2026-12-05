@@ -3,7 +3,7 @@ import { readServerSettings } from '../src/http/server-settings';
 import { testSessionPassphrase } from './fixtures/session-passphrase';
 
 const base = {
-  DATABASE_URL: 'postgres://postgres@localhost/finance',
+  DATABASE_PASSWORD: 'fixture database password',
   FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
 };
 
@@ -14,7 +14,7 @@ async function settingsFor(extra: Record<string, string>) {
 test('reads the defaults with only the store settings', async () => {
   const settings = await readServerSettings(base);
   if (typeof settings === 'string') throw new Error(settings);
-  expect(settings.databaseUrl).toBe(base.DATABASE_URL);
+  expect(settings.database).toEqual({ host: 'postgres', port: 5432, name: 'finance', user: 'finance', password: base.DATABASE_PASSWORD });
   expect(settings.publicUrl).toBeUndefined();
   expect(settings.trustedProxies).toEqual([]);
   expect(settings.port).toBe(8080);
@@ -23,8 +23,10 @@ test('reads the defaults with only the store settings', async () => {
 });
 
 test('passes store settings problems through', async () => {
-  expect(await readServerSettings({})).toBe('databaseUrlMissing');
-  expect(await readServerSettings({ DATABASE_URL: base.DATABASE_URL })).toBe('sessionKeyMissing');
+  expect(await readServerSettings({})).toBe('databasePasswordMissing');
+  expect(await readServerSettings({ ...base, DATABASE_PORT: '0' })).toBe('databasePortInvalid');
+  expect(await readServerSettings({ ...base, DATABASE_USER: 'fin\tance' })).toBe('databaseSettingInvalid');
+  expect(await readServerSettings({ DATABASE_PASSWORD: base.DATABASE_PASSWORD })).toBe('sessionKeyMissing');
 });
 
 test('treats empty optional values as unset', async () => {

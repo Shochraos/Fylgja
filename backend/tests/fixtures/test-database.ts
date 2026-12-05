@@ -1,3 +1,4 @@
+import { databaseSettingsFromUrl } from '../../scripts/support/database-url';
 import {
   createScratchDatabase,
   type EphemeralPostgres,
@@ -6,10 +7,13 @@ import {
   startEphemeralPostgres,
   withScratchDatabase,
 } from '../../scripts/support/ephemeral-postgres';
+import type { DatabaseSettings } from '../../src/storage/database-settings';
 
 const configuredUrl = process.env.FINANCE_TRACKER_TEST_DATABASE_URL || undefined;
 
-export const databaseAvailable = configuredUrl !== undefined || ephemeralPostgresAvailable;
+export const configuredTestDatabaseServer = configuredUrl === undefined ? undefined : databaseSettingsFromUrl(configuredUrl);
+
+export const databaseAvailable = configuredTestDatabaseServer !== undefined || ephemeralPostgresAvailable;
 
 if (!databaseAvailable) {
   if (process.env.CI) throw new Error('FINANCE_TRACKER_TEST_DATABASE_URL is required in CI');
@@ -25,16 +29,16 @@ export function stopTestDatabase(): void {
   cluster = undefined;
 }
 
-export function testDatabaseServerUrl(): string {
-  if (configuredUrl !== undefined) return configuredUrl;
+export function testDatabaseServer(): DatabaseSettings {
+  if (configuredTestDatabaseServer !== undefined) return configuredTestDatabaseServer;
   cluster ??= startEphemeralPostgres();
-  return cluster.url;
+  return cluster.database;
 }
 
-export async function withTestDatabase<R>(run: (url: string) => Promise<R>): Promise<R> {
-  return withScratchDatabase(testDatabaseServerUrl(), run);
+export async function withTestDatabase<R>(run: (database: DatabaseSettings) => Promise<R>): Promise<R> {
+  return withScratchDatabase(testDatabaseServer(), run);
 }
 
 export function createTestDatabase(): Promise<ScratchDatabase> {
-  return createScratchDatabase(testDatabaseServerUrl());
+  return createScratchDatabase(testDatabaseServer());
 }

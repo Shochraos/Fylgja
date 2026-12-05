@@ -3,6 +3,7 @@ import type { SQL } from 'bun';
 import type { StoreDepot } from '../src/banking/depot-store';
 import { fakeDepotStatement } from '../src/banking/fints/fake-ing-bank';
 import type { Database } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { PostgresDepotStore } from '../src/storage/postgres-depot-store';
 import { grantHolderOwnership } from '../src/storage/postgres-ownership-rows';
 import { accountKey, loginKey, newKey, window, withClient, withStore } from './fixtures/postgres-store';
@@ -24,8 +25,8 @@ async function seedLogin(sql: SQL, userId: string | null): Promise<string> {
   return row.id;
 }
 
-async function createAccount(url: string): Promise<void> {
-  await withStore(url, await newKey(), async (store) => {
+async function createAccount(database: DatabaseSettings): Promise<void> {
+  await withStore(database, await newKey(), async (store) => {
     expect(await store.withAccount(accountKey, window, async () => 'created')).toBe('created');
   });
 }
@@ -51,7 +52,7 @@ async function onlyId(sql: SQL, table: 'accounts' | 'depots'): Promise<string> {
   return row.id;
 }
 
-async function withOwnershipDatabase(run: (url: string, db: Database, sql: SQL) => Promise<void>): Promise<void> {
+async function withOwnershipDatabase(run: (database: DatabaseSettings, db: Database, sql: SQL) => Promise<void>): Promise<void> {
   await withTestDatabase(async (url) => {
     await withStore(url, await newKey(), async (_store, db) => {
       await withClient(url, (sql) => run(url, db, sql));

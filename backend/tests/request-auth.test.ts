@@ -21,7 +21,7 @@ async function withHarness(run: (harness: Harness) => Promise<void>): Promise<vo
   await withTestDatabase(async (url) => {
     const db = openDatabase(url);
     let now = start;
-    const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
+    const settings = { database: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
     const app = createAppContext(db, settings, () => now);
     try {
       await withClient(url, (sql) =>
