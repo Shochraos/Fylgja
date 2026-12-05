@@ -6,15 +6,20 @@ import { closeDatabase } from '../src/storage/database';
 import { openMigratedDatabase } from '../src/storage/migrated-database';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 test('answers undefined for a database that cannot be reached', async () => {
   const socketDirectory = mkdtempSync(join(tmpdir(), 'ft-no-pg-'));
   try {
-    const missing = { host: socketDirectory, port: 5432, name: 'missing', user: 'postgres', password: 'unused' };
+    const missing = { ...unusedDatabase, host: socketDirectory, name: 'missing' };
     expect(await openMigratedDatabase(missing)).toBeUndefined();
   } finally {
     rmSync(socketDirectory, { recursive: true, force: true });
   }
+});
+
+test('answers undefined when the client refuses its settings', async () => {
+  expect(await openMigratedDatabase({ ...unusedDatabase, port: 70_000 })).toBeUndefined();
 });
 
 describe.skipIf(!databaseAvailable)('openMigratedDatabase', () => {

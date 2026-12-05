@@ -13,6 +13,7 @@ import { databaseEnv } from './fixtures/database-env';
 import { withClient } from './fixtures/postgres-store';
 import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const command = fileURLToPath(new URL('../scripts/live-check.ts', import.meta.url));
 const backend = fileURLToPath(new URL('../', import.meta.url));
@@ -21,7 +22,7 @@ const storeEnv = {
   FINANCE_TRACKER_ACCOUNT_KEY: fakeIng.accountKey,
   FINANCE_TRACKER_IBAN: fakeIng.iban,
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
-  ...databaseEnv({ host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' }),
+  ...databaseEnv(unusedDatabase),
   FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
 };
 
@@ -151,7 +152,7 @@ test('refuses an invalid import file before opening the database', () => {
   try {
     const path = join(directory, 'bookings.json');
     writeFileSync(path, '{"version":1}', { mode: 0o600 });
-    const env = { ...storeEnv, ...databaseEnv({ host: directory, port: 5432, name: 'unused', user: 'postgres', password: 'unused' }) };
+    const env = { ...storeEnv, ...databaseEnv({ ...unusedDatabase, host: directory }) };
     const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${path}`], tmpdir(), env);
     expect(exitCode).toBe(1);
     expect(stdout.toString()).toBe(

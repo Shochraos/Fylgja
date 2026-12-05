@@ -26,3 +26,11 @@ test('a missing password becomes a non-empty dummy password', () => {
   expect(settings.password).toBe('unused');
   expect(settings.port).toBe(5432);
 });
+
+test.each([
+  ['postgres://127.0.0.1:5432/postgres', 'user'],
+  ['postgres://postgres@127.0.0.1:5432/', 'database name'],
+  ['postgres://postgres@127.0.0.1:5432', 'database name'],
+])('%s is refused for its missing %s', (url, part) => {
+  expect(() => databaseSettingsFromUrl(url)).toThrow(`The test database URL has no ${part}.`);
+});

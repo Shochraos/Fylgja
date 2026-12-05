@@ -6,13 +6,13 @@ import { SQL } from 'bun';
 import { fakeDepot, fakeIng, fakeIngBank, fakeNow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
-import type { DatabaseSettings } from '../src/storage/database-settings';
 import { sqlOptions } from '../src/storage/sql-options';
 import { expectNoCanaries } from './fixtures/canaries';
 import { databaseEnv } from './fixtures/database-env';
 import { FakeTerminal } from './fixtures/fake-terminal';
 import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const savedLine = 'Saved to the database.';
 const unfinishedDepot = 'The depot read did not finish. Note the reason above.';
@@ -49,7 +49,6 @@ const baseEnv = {
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
   FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}`,
 };
-const unusedDatabase: DatabaseSettings = { host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' };
 const rejectStatements = `create function test_reject_depot() returns trigger language plpgsql as $$
   begin raise exception 'synthetic storage failure'; end $$;
   create trigger test_reject_depot before insert on depot_statements for each row execute function test_reject_depot();`;

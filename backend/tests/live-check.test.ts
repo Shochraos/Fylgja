@@ -32,6 +32,7 @@ import { databaseEnv } from './fixtures/database-env';
 import { FakeTerminal } from './fixtures/fake-terminal';
 import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
@@ -55,7 +56,6 @@ const accountEnv = {
 };
 
 const storeKey = deriveSessionKey(testSessionPassphrase);
-const unusedDatabase: DatabaseSettings = { host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' };
 
 let scratch: string;
 let testDatabase: ScratchDatabase | undefined;

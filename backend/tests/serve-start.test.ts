@@ -6,9 +6,9 @@ import { waitingForDatabase } from '../src/live-check/database-wait';
 import { databaseEnv } from './fixtures/database-env';
 import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const script = fileURLToPath(new URL('../scripts/serve.ts', import.meta.url));
-const unusedDatabase = { host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' };
 const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 function freePort(): number {
@@ -105,7 +105,7 @@ test('refuses a missing database password with the live check text', async () =>
 test('stops promptly with exit 0 when signalled during the database wait', async () => {
   const port = freePort();
   const child = spawnServe({
-    ...databaseEnv({ host: '127.0.0.1', port, name: 'unreachable', user: 'postgres', password: 'unused' }),
+    ...databaseEnv({ ...unusedDatabase, host: '127.0.0.1', port, name: 'unreachable' }),
     FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
   });
   const stderr = child.stderr.getReader();

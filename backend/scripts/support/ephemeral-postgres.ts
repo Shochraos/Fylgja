@@ -7,6 +7,7 @@ import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { migrateDatabase } from '../../src/storage/migrate';
 import { sqlOptions } from '../../src/storage/sql-options';
+import { defaultDatabasePort, unusedDatabasePassword } from './test-database-defaults';
 
 export interface EphemeralPostgres {
   readonly database: DatabaseSettings;
@@ -42,7 +43,10 @@ export function startEphemeralPostgres(): EphemeralPostgres {
     stop();
     throw error;
   }
-  return { database: { host: root, port: 5432, name: 'postgres', user: 'postgres', password: 'unused' }, stop };
+  return {
+    database: { host: root, port: defaultDatabasePort, name: 'postgres', user: 'postgres', password: unusedDatabasePassword },
+    stop,
+  };
 }
 
 export interface ScratchDatabase {

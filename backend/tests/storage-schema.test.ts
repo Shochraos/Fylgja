@@ -25,6 +25,7 @@ import {
 } from '../src/storage/schema';
 import { sqlOptions } from '../src/storage/sql-options';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const tables = [
   'account_access',
@@ -172,8 +173,6 @@ test('the schema exports the eighteen tables', () => {
     ].every(Boolean),
   ).toBe(true);
 });
-
-const unusedDatabase = { host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' };
 
 const clientOf = (db: Database) => (db as Database & { $client: SQL }).$client;
 
