@@ -30,14 +30,17 @@ function isValidKey(key: unknown): key is string {
   return typeof key === 'string' && key.trim().length > 0 && key.length <= 256;
 }
 
-export function isValidIngSettings({ accountKey, iban, productId }: { accountKey: string; iban: string; productId: string }): boolean {
+export function isValidIngAccount({ accountKey, iban }: IngAccount): boolean {
   return (
     isValidKey(accountKey) &&
     typeof iban === 'string' &&
     /^DE\d{2}50010517\d{10}$/.test(iban) &&
-    BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n &&
-    isValidProductId(productId)
+    BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n
   );
+}
+
+export function isValidIngSettings({ accountKey, iban, productId }: { accountKey: string; iban: string; productId: string }): boolean {
+  return isValidIngAccount({ accountKey, iban }) && isValidProductId(productId);
 }
 
 function validateDepots(depots: readonly IngDepot[] | undefined, accounts: readonly IngAccount[]) {

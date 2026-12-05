@@ -1,8 +1,7 @@
 import { normalizeUsername } from '../auth/username-policy';
 import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
-import { isValidProductId } from '../banking/fints/ing-profile';
-import { isValidIngSettings } from '../banking/fints/ing-reader';
+import { isValidIngAccount } from '../banking/fints/ing-profile';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import { isAccountKey } from '../banking/state-values';
 import type { StoreSettingsProblem } from './store-settings';
@@ -17,10 +16,13 @@ type BareCommand =
 
 export type LiveCommand = BareCommand & { readonly owner?: string };
 
-export interface LiveConfig {
-  readonly productId: string;
+export interface LiveScope {
   readonly accounts: readonly IngAccount[];
   readonly depots: readonly IngDepot[];
+}
+
+export interface LiveConfig extends LiveScope {
+  readonly productId: string;
 }
 
 export interface ConfigOptions {
@@ -36,14 +38,13 @@ export type ConfigProblem =
   | 'ibanMissing'
   | 'ibanInvalid'
   | 'depotsInvalid'
-  | 'depotsMissing'
-  | 'productIdMissing'
-  | 'productIdInvalid';
+  | 'depotsMissing';
 
 export type SetupProblem =
   | 'usage'
   | 'windowInvalid'
   | ConfigProblem
+  | 'productIdMissing'
   | StoreSettingsProblem
   | 'importFileUnreadable'
   | 'databaseUnavailable'
@@ -71,8 +72,7 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
     'FINANCE_TRACKER_DEPOTS must list 1 to 10 entries as name=depot number, separated by commas, with names that no other account or depot uses and different depot numbers of 1 to 10 digits.',
   depotsMissing:
     'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The ING app shows the depot number with your depot.',
-  productIdMissing: 'Set FINANCE_TRACKER_PRODUCT_ID to your registered FinTS product ID first.',
-  productIdInvalid: 'FINANCE_TRACKER_PRODUCT_ID must be 1 to 25 letters, digits, - or _.',
+  productIdMissing: 'Set the FinTS product ID first: start the app once, then set productId through PUT /api/admin/settings.',
   databasePasswordMissing: 'Set DATABASE_PASSWORD to the database password first.',
   databasePortInvalid: 'DATABASE_PORT must be a whole number from 1 to 65535.',
   databaseSettingInvalid: 'DATABASE_HOST, DATABASE_NAME and DATABASE_USER must not be empty or contain control characters.',
@@ -221,15 +221,12 @@ function readDepots(
   return depots;
 }
 
-export function readLiveConfig(env: Readonly<Record<string, string | undefined>>, options: ConfigOptions): LiveConfig | ConfigProblem {
+export function readLiveConfig(env: Readonly<Record<string, string | undefined>>, options: ConfigOptions): LiveScope | ConfigProblem {
   const accounts = readAccounts(env, options);
   if (typeof accounts === 'string') return accounts;
   const depots = readDepots(env, accounts, options);
   if (typeof depots === 'string') return depots;
-  const productId = env.FINANCE_TRACKER_PRODUCT_ID;
-  if (!productId) return 'productIdMissing';
-  if (!isValidProductId(productId)) return 'productIdInvalid';
   const invalid = env.FINANCE_TRACKER_ACCOUNTS ? 'accountsInvalid' : 'ibanInvalid';
-  if (!accounts.every(({ accountKey, iban }) => isValidIngSettings({ accountKey, iban, productId }))) return invalid;
-  return { productId, accounts, depots };
+  if (!accounts.every(isValidIngAccount)) return invalid;
+  return { accounts, depots };
 }

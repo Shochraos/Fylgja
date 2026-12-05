@@ -1,26 +1,24 @@
 import { describe, expect, test } from 'bun:test';
-import { checkWindow, type LiveConfig, parseCommand, readLiveConfig, setupMessages } from '../src/live-check/settings';
+import { checkWindow, type LiveScope, parseCommand, readLiveConfig, setupMessages } from '../src/live-check/settings';
 import { expectPrivateOutput } from './fixtures/canaries';
 
 const giro = { accountKey: 'ing-giro-fixture', iban: 'DE57500105170000000042' };
 const extraA = { accountKey: 'ing-extra-a-fixture', iban: 'DE30500105170000000043' };
 const extraB = { accountKey: 'ing-extra-b-fixture', iban: 'DE03500105170000000044' };
-const productId = 'SYNTHETIC-ING-PRODUCT';
-const validConfig: LiveConfig = { productId, accounts: [giro], depots: [] };
+const validConfig: LiveScope = { accounts: [giro], depots: [] };
 const depot = { depotKey: 'ing-depot-fixture', depotNumber: '0000000045' };
 const otherDepot = { depotKey: 'ing-depot-other', depotNumber: '46' };
 const validEnv = {
   FINANCE_TRACKER_ACCOUNT_KEY: giro.accountKey,
   FINANCE_TRACKER_IBAN: giro.iban,
-  FINANCE_TRACKER_PRODUCT_ID: productId,
 };
 const required = { requireAccounts: true } as const;
 const optional = { requireAccounts: false } as const;
 const depotOnly = { requireAccounts: false, requireDepots: true } as const;
-const listEnv = (list: string) => ({ FINANCE_TRACKER_ACCOUNTS: list, FINANCE_TRACKER_PRODUCT_ID: productId });
+const listEnv = (list: string) => ({ FINANCE_TRACKER_ACCOUNTS: list });
 const entry = ({ accountKey, iban }: { accountKey: string; iban: string }) => `${accountKey}=${iban}`;
 const depotEntry = ({ depotKey, depotNumber }: { depotKey: string; depotNumber: string }) => `${depotKey}=${depotNumber}`;
-const depotEnv = (list: string) => ({ FINANCE_TRACKER_DEPOTS: list, FINANCE_TRACKER_PRODUCT_ID: productId });
+const depotEnv = (list: string) => ({ FINANCE_TRACKER_DEPOTS: list });
 const extraIban = (index: number) => {
   const national = `50010517${String(index).padStart(10, '0')}`;
   const check = 98n - (BigInt(`${national}131400`) % 97n);
@@ -182,10 +180,9 @@ describe('readLiveConfig', () => {
     expect(readLiveConfig(validEnv, required)).toEqual(validConfig);
   });
 
-  test('accepts an accountKey of 256 characters and a productId of 25', () => {
-    const env = { ...validEnv, FINANCE_TRACKER_ACCOUNT_KEY: 'k'.repeat(256), FINANCE_TRACKER_PRODUCT_ID: 'A'.repeat(25) };
+  test('accepts an accountKey of 256 characters', () => {
+    const env = { ...validEnv, FINANCE_TRACKER_ACCOUNT_KEY: 'k'.repeat(256) };
     expect(readLiveConfig(env, required)).toEqual({
-      productId: 'A'.repeat(25),
       accounts: [{ accountKey: 'k'.repeat(256), iban: giro.iban }],
       depots: [],
     });
@@ -194,7 +191,6 @@ describe('readLiveConfig', () => {
   test.each([
     ['FINANCE_TRACKER_ACCOUNT_KEY', 'accountKeyMissing'],
     ['FINANCE_TRACKER_IBAN', 'ibanMissing'],
-    ['FINANCE_TRACKER_PRODUCT_ID', 'productIdMissing'],
   ] as const)('names a missing or empty %s', (variable, problem) => {
     expect(readLiveConfig({ ...validEnv, [variable]: undefined }, required)).toBe(problem);
     expect(readLiveConfig({ ...validEnv, [variable]: '' }, required)).toBe(problem);
@@ -211,8 +207,6 @@ describe('readLiveConfig', () => {
     ['FINANCE_TRACKER_IBAN', 'DE00500105170000000000', 'ibanInvalid'],
     ['FINANCE_TRACKER_IBAN', 'DE89370400440532013000', 'ibanInvalid'],
     ['FINANCE_TRACKER_IBAN', ` ${giro.iban}`, 'ibanInvalid'],
-    ['FINANCE_TRACKER_PRODUCT_ID', 'a b', 'productIdInvalid'],
-    ['FINANCE_TRACKER_PRODUCT_ID', 'A'.repeat(26), 'productIdInvalid'],
   ] as const)('rejects %s=%p', (variable, value, problem) => {
     expect(readLiveConfig({ ...validEnv, [variable]: value }, required)).toBe(problem);
   });
@@ -225,14 +219,13 @@ describe('readLiveConfig', () => {
 
   test('reads an account list in its order', () => {
     const list = [giro, extraA, extraB].map(entry).join(',');
-    expect(readLiveConfig(listEnv(list), required)).toEqual({ productId, accounts: [giro, extraA, extraB], depots: [] });
+    expect(readLiveConfig(listEnv(list), required)).toEqual({ accounts: [giro, extraA, extraB], depots: [] });
   });
 
   test('trims the name and the IBAN of each entry', () => {
     const list = `${giro.accountKey}=${giro.iban}, ${extraA.accountKey}=${extraA.iban} , ${extraB.accountKey} = ${extraB.iban}`;
-    expect(readLiveConfig(listEnv(list), required)).toEqual({ productId, accounts: [giro, extraA, extraB], depots: [] });
+    expect(readLiveConfig(listEnv(list), required)).toEqual({ accounts: [giro, extraA, extraB], depots: [] });
     expect(readLiveConfig(listEnv(`a=${giro.iban}, b=${extraA.iban}`), required)).toEqual({
-      productId,
       accounts: [
         { accountKey: 'a', iban: giro.iban },
         { accountKey: 'b', iban: extraA.iban },
@@ -249,7 +242,7 @@ describe('readLiveConfig', () => {
   test('accepts one and ten entries', () => {
     expect(readLiveConfig(listEnv(entry(giro)), required)).toEqual(validConfig);
     const ten = Array.from({ length: 10 }, (_, index) => ({ accountKey: `account-${index}`, iban: extraIban(index + 100) }));
-    expect(readLiveConfig(listEnv(ten.map(entry).join(',')), required)).toEqual({ productId, accounts: ten, depots: [] });
+    expect(readLiveConfig(listEnv(ten.map(entry).join(',')), required)).toEqual({ accounts: ten, depots: [] });
   });
 
   test.each([
@@ -279,16 +272,14 @@ describe('readLiveConfig', () => {
   });
 
   test('reads the legacy pair as a one-entry list', () => {
-    expect(readLiveConfig(validEnv, required)).toEqual({ productId, accounts: [giro], depots: [] });
-    expect(readLiveConfig(validEnv, optional)).toEqual({ productId, accounts: [giro], depots: [] });
+    expect(readLiveConfig(validEnv, required)).toEqual({ accounts: [giro], depots: [] });
+    expect(readLiveConfig(validEnv, optional)).toEqual({ accounts: [giro], depots: [] });
   });
 
   test('needs accounts only when asked to', () => {
-    const env = { FINANCE_TRACKER_PRODUCT_ID: productId };
-    expect(readLiveConfig(env, required)).toBe('accountKeyMissing');
-    expect(readLiveConfig(env, optional)).toEqual({ productId, accounts: [], depots: [] });
-    expect(readLiveConfig({ ...env, FINANCE_TRACKER_ACCOUNTS: '' }, optional)).toEqual({ productId, accounts: [], depots: [] });
-    expect(readLiveConfig({}, optional)).toBe('productIdMissing');
+    expect(readLiveConfig({}, required)).toBe('accountKeyMissing');
+    expect(readLiveConfig({}, optional)).toEqual({ accounts: [], depots: [] });
+    expect(readLiveConfig({ FINANCE_TRACKER_ACCOUNTS: '' }, optional)).toEqual({ accounts: [], depots: [] });
   });
 
   test('still checks a partial legacy pair when accounts are optional', () => {
@@ -296,9 +287,12 @@ describe('readLiveConfig', () => {
     expect(readLiveConfig({ ...validEnv, FINANCE_TRACKER_ACCOUNT_KEY: undefined }, optional)).toBe('accountKeyMissing');
   });
 
-  test('checks the product ID after the account list', () => {
-    expect(readLiveConfig({ FINANCE_TRACKER_ACCOUNTS: 'giro' }, required)).toBe('accountsInvalid');
-    expect(readLiveConfig({ FINANCE_TRACKER_ACCOUNTS: entry(giro) }, required)).toBe('productIdMissing');
+  test('ignores FINANCE_TRACKER_PRODUCT_ID, valid or not', () => {
+    for (const value of [undefined, '', 'bad!', 'A'.repeat(26), 'SYNTHETIC-ING-PRODUCT']) {
+      expect(readLiveConfig({ ...validEnv, FINANCE_TRACKER_PRODUCT_ID: value }, required)).toEqual(validConfig);
+      expect(readLiveConfig({ FINANCE_TRACKER_ACCOUNTS: entry(giro), FINANCE_TRACKER_PRODUCT_ID: value }, required)).toEqual(validConfig);
+      expect(readLiveConfig({ FINANCE_TRACKER_PRODUCT_ID: value }, optional)).toEqual({ accounts: [], depots: [] });
+    }
   });
 });
 
@@ -309,19 +303,19 @@ describe('readLiveConfig depots', () => {
       ...validConfig,
       depots: [depot, otherDepot],
     });
-    expect(readLiveConfig(depotEnv(list), depotOnly)).toEqual({ productId, accounts: [], depots: [depot, otherDepot] });
+    expect(readLiveConfig(depotEnv(list), depotOnly)).toEqual({ accounts: [], depots: [depot, otherDepot] });
   });
 
   test('accepts one and ten entries', () => {
     const ten = Array.from({ length: 10 }, (_, index) => ({ depotKey: `depot-${index}`, depotNumber: String(index + 1) }));
-    expect(readLiveConfig(depotEnv(depotEntry(depot)), depotOnly)).toEqual({ productId, accounts: [], depots: [depot] });
-    expect(readLiveConfig(depotEnv(ten.map(depotEntry).join(',')), depotOnly)).toEqual({ productId, accounts: [], depots: ten });
+    expect(readLiveConfig(depotEnv(depotEntry(depot)), depotOnly)).toEqual({ accounts: [], depots: [depot] });
+    expect(readLiveConfig(depotEnv(ten.map(depotEntry).join(',')), depotOnly)).toEqual({ accounts: [], depots: ten });
   });
 
   test('needs depots only for the depot command', () => {
     expect(readLiveConfig(validEnv, required)).toEqual(validConfig);
-    expect(readLiveConfig({ FINANCE_TRACKER_PRODUCT_ID: productId }, optional)).toEqual({ productId, accounts: [], depots: [] });
-    expect(readLiveConfig({ FINANCE_TRACKER_PRODUCT_ID: productId }, depotOnly)).toBe('depotsMissing');
+    expect(readLiveConfig({}, optional)).toEqual({ accounts: [], depots: [] });
+    expect(readLiveConfig({}, depotOnly)).toBe('depotsMissing');
     expect(readLiveConfig({ ...validEnv, FINANCE_TRACKER_DEPOTS: '' }, depotOnly)).toBe('depotsMissing');
   });
 
@@ -358,11 +352,11 @@ describe('readLiveConfig depots', () => {
     });
   });
 
-  test('checks the depots after the accounts and before the product ID', () => {
+  test('checks the depots after the accounts', () => {
     const invalid = { FINANCE_TRACKER_DEPOTS: 'x' };
     expect(readLiveConfig({ ...listEnv('giro'), ...invalid }, depotOnly)).toBe('accountsInvalid');
     expect(readLiveConfig(invalid, depotOnly)).toBe('depotsInvalid');
-    expect(readLiveConfig({ FINANCE_TRACKER_DEPOTS: depotEntry(depot) }, depotOnly)).toBe('productIdMissing');
+    expect(readLiveConfig({ FINANCE_TRACKER_DEPOTS: depotEntry(depot) }, depotOnly)).toEqual({ accounts: [], depots: [depot] });
   });
 });
 
@@ -426,7 +420,6 @@ describe('setupMessages', () => {
         'importFileUnreadable',
         'loginUnowned',
         'ownerUnknown',
-        'productIdInvalid',
         'productIdMissing',
         'sessionKeyInvalid',
         'sessionKeyMissing',
@@ -456,8 +449,6 @@ describe('setupMessages', () => {
     ['accountKeyInvalid', 'FINANCE_TRACKER_ACCOUNT_KEY'],
     ['ibanMissing', 'FINANCE_TRACKER_IBAN'],
     ['ibanInvalid', 'FINANCE_TRACKER_IBAN'],
-    ['productIdMissing', 'FINANCE_TRACKER_PRODUCT_ID'],
-    ['productIdInvalid', 'FINANCE_TRACKER_PRODUCT_ID'],
     ['depotsInvalid', 'FINANCE_TRACKER_DEPOTS'],
     ['depotsMissing', 'FINANCE_TRACKER_DEPOTS'],
     ['databasePasswordMissing', 'DATABASE_PASSWORD'],
@@ -470,6 +461,13 @@ describe('setupMessages', () => {
   ] as const)('%s names %s', (problem, variable) => {
     expect(setupMessages[problem]).toContain(variable);
     expectPrivateOutput(setupMessages[problem], '');
+  });
+
+  test('tells the user to set the product ID through the admin settings', () => {
+    expect(setupMessages.productIdMissing).toBe(
+      'Set the FinTS product ID first: start the app once, then set productId through PUT /api/admin/settings.',
+    );
+    expect(Object.values(setupMessages).join('\n')).not.toContain('FINANCE_TRACKER_PRODUCT_ID');
   });
 
   test('names the depot list problems verbatim', () => {

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 import { fakeDepot, fakeIng, fakeIngBank, fakeNow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { defaultAppConfig } from '../src/config/app-config';
+import { serializeConfigDocument } from '../src/config/config-document';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
 import { sqlOptions } from '../src/storage/sql-options';
@@ -46,7 +48,6 @@ const depotSecrets = [
   '81.25',
 ];
 const baseEnv = {
-  FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
   FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}`,
 };
 const rejectStatements = `create function test_reject_depot() returns trigger language plpgsql as $$
@@ -77,6 +78,7 @@ async function run(scenario: Scenario, overrides: Overrides = {}) {
     args: overrides.args ?? ['depot'],
     env: {
       ...baseEnv,
+      FINANCE_TRACKER_CONFIG_FILE: join(scratch, 'config.yaml'),
       ...databaseEnv(testDatabase?.database ?? unusedDatabase),
       FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
       ...overrides.env,
@@ -119,6 +121,7 @@ async function stored(): Promise<{ statements: number; holdings: number }> {
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'finance-depot-'));
   await chmod(scratch, 0o700);
+  await writeFile(join(scratch, 'config.yaml'), serializeConfigDocument({ ...defaultAppConfig, productId: fakeIng.productId }));
   testDatabase = databaseAvailable ? await createTestDatabase() : undefined;
 });
 

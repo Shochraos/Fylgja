@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
@@ -20,6 +20,9 @@ import {
 } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
+import { defaultAppConfig } from '../src/config/app-config';
+import { serializeConfigDocument } from '../src/config/config-document';
+import { configProblemMessage } from '../src/config/config-messages';
 import { deriveSessionKey } from '../src/crypto/session-key';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
@@ -52,12 +55,12 @@ const invalidImport = 'The file is invalid or has bookings after the saved check
 const accountEnv = {
   FINANCE_TRACKER_ACCOUNT_KEY: fakeIng.accountKey,
   FINANCE_TRACKER_IBAN: fakeIng.iban,
-  FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
 };
 
 const storeKey = deriveSessionKey(testSessionPassphrase);
 
 let scratch: string;
+let configPath: string;
 let testDatabase: ScratchDatabase | undefined;
 
 function currentDatabase(): DatabaseSettings {
@@ -84,6 +87,7 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
     args: overrides.args ?? readArgs,
     env: {
       ...accountEnv,
+      FINANCE_TRACKER_CONFIG_FILE: configPath,
       ...databaseEnv(currentDatabase()),
       FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
       ...overrides.env,
@@ -181,6 +185,8 @@ const rejectBookings = `create function test_reject_bookings() returns trigger l
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'finance-live-'));
   await chmod(scratch, 0o700);
+  configPath = join(scratch, 'config.yaml');
+  await writeFile(configPath, serializeConfigDocument({ ...defaultAppConfig, productId: fakeIng.productId }));
   testDatabase = databaseAvailable ? await createTestDatabase() : undefined;
 });
 
@@ -1189,6 +1195,55 @@ describe.skipIf(!databaseAvailable)('accounts', () => {
   });
 });
 
+describe.skipIf(!databaseAvailable)('config.yaml', () => {
+  const productEnv = { FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId };
+
+  async function maintenanceRuns() {
+    const importArgs = ['import', `--file=${await writeImportFile(validImportFile())}`];
+    const runs = [];
+    for (const args of [['reset-auth'], ['reset-auth', '--discard-session'], ['recover'], importArgs]) {
+      runs.push(await run('initial', { args, env: productEnv }));
+    }
+    return runs;
+  }
+
+  test('import, reset-auth and recover work without a config file and ignore FINANCE_TRACKER_PRODUCT_ID', async () => {
+    await rm(configPath);
+    const runs = await maintenanceRuns();
+    expect(runs.map((result) => [result.code, result.err, result.counts.factory])).toEqual(runs.map(() => [0, [], 0]));
+    expect(runs.map((result) => result.out[0])).toEqual([
+      'Authentication reset. The next read logs in again.',
+      discardedLine,
+      'Nothing to recover.',
+      'imported: 1 new, 0 already saved.',
+    ]);
+    expect(await Bun.file(configPath).exists()).toBe(false);
+  });
+
+  test('import, reset-auth and recover never open the config file', async () => {
+    await rm(configPath);
+    await mkdir(configPath);
+    const runs = await maintenanceRuns();
+    expect(runs.map((result) => result.code)).toEqual([0, 0, 0, 0]);
+  });
+
+  test('a bank read uses the product ID from the config file and ignores FINANCE_TRACKER_PRODUCT_ID', async () => {
+    const result = await run('initial', { env: { FINANCE_TRACKER_PRODUCT_ID: 'SYNTHETIC PRODUCT CANARY' } });
+    expect(result.code).toBe(0);
+    expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n']);
+  });
+
+  test('no command creates or changes the config file', async () => {
+    const before = { bytes: await readFile(configPath), mtime: (await stat(configPath)).mtimeMs };
+    const depotEnv = { ...noAccountsEnv, FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}` };
+    await run('initial');
+    await run('initial', { args: ['accounts'], env: noAccountsEnv });
+    await run('initial', { args: ['depot'], env: depotEnv });
+    await maintenanceRuns();
+    expect({ bytes: await readFile(configPath), mtime: (await stat(configPath)).mtimeMs }).toEqual(before);
+  });
+});
+
 describe('refusals', () => {
   async function refused(scenarioOverrides: Overrides, message: string) {
     const terminal = scenarioOverrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
@@ -1207,8 +1262,6 @@ describe('refusals', () => {
     ['IBAN missing', { FINANCE_TRACKER_IBAN: undefined }, setupMessages.ibanMissing],
     ['IBAN invalid', { FINANCE_TRACKER_IBAN: 'DE58500105170000000042' }, setupMessages.ibanInvalid],
     ['IBAN of another bank', { FINANCE_TRACKER_IBAN: 'DE89370400440532013000' }, setupMessages.ibanInvalid],
-    ['product ID missing', { FINANCE_TRACKER_PRODUCT_ID: undefined }, setupMessages.productIdMissing],
-    ['product ID invalid', { FINANCE_TRACKER_PRODUCT_ID: 'SYNTHETIC PRODUCT CANARY' }, setupMessages.productIdInvalid],
     ['DATABASE_PASSWORD missing', { DATABASE_PASSWORD: undefined }, setupMessages.databasePasswordMissing],
     ['DATABASE_PASSWORD empty', { DATABASE_PASSWORD: '' }, setupMessages.databasePasswordMissing],
     ['DATABASE_PORT invalid', { DATABASE_PORT: 'SYNTHETIC_PORT_CANARY' }, setupMessages.databasePortInvalid],
@@ -1277,8 +1330,52 @@ describe('refusals', () => {
     }
   });
 
-  test('accounts still needs the product ID', async () => {
-    await refused({ args: ['accounts'], env: { ...noAccountsEnv, FINANCE_TRACKER_PRODUCT_ID: undefined } }, setupMessages.productIdMissing);
+  describe('the product ID from config.yaml', () => {
+    const depotEnv = { FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}` };
+    const bankCommands: readonly Overrides[] = [
+      { args: readArgs },
+      { args: [...readArgs, '--diagnose'] },
+      { args: ['accounts'], env: noAccountsEnv },
+      { args: ['depot'], env: { ...noAccountsEnv, ...depotEnv } },
+      { args: ['depot', '--diagnose'], env: depotEnv },
+    ];
+    const productEnv = { FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId };
+
+    async function refusedEverywhere(message: string, env: Readonly<Record<string, string | undefined>> = {}) {
+      for (const command of bankCommands) {
+        await refused({ ...command, env: { ...command.env, ...productEnv, ...env } }, message);
+        await refused({ ...command, env: { ...command.env, ...productEnv, ...env }, terminal: new FakeTerminal([], false) }, message);
+        await refused({ ...command, env: { ...command.env, ...productEnv, ...env, CI: 'true' } }, message);
+      }
+    }
+
+    test('a missing config file refuses every bank command before the terminal check and creates no file', async () => {
+      await rm(configPath);
+      await refusedEverywhere(setupMessages.productIdMissing);
+      expect(await Bun.file(configPath).exists()).toBe(false);
+    });
+
+    test('a null product ID refuses every bank command', async () => {
+      await writeFile(configPath, serializeConfigDocument(defaultAppConfig));
+      await refusedEverywhere(setupMessages.productIdMissing);
+    });
+
+    test('a config file that cannot be loaded refuses with its fixed message', async () => {
+      await writeFile(configPath, 'version: 1\nsurprise: SYNTHETIC_CONFIG_CANARY\n');
+      await refusedEverywhere(configProblemMessage({ kind: 'configKeyUnknown' }));
+      await writeFile(configPath, serializeConfigDocument(defaultAppConfig).replace('productId: null', 'productId: "bad!"'));
+      await refusedEverywhere(configProblemMessage({ kind: 'configValueInvalid', path: 'fints.productId' }));
+      await rm(configPath);
+      await mkdir(configPath);
+      await refusedEverywhere(configProblemMessage({ kind: 'configUnreadable' }));
+    });
+
+    test('the environment checks come before the config file', async () => {
+      await rm(configPath);
+      await refused({ env: { FINANCE_TRACKER_IBAN: undefined } }, setupMessages.ibanMissing);
+      await refused({ env: { DATABASE_PASSWORD: undefined } }, setupMessages.databasePasswordMissing);
+      await refused({ args: ['read', '--from=2026-01-01', '--to=2026-02-01'] }, setupMessages.windowInvalid);
+    });
   });
 
   test('stdout is not a TTY', async () => {
