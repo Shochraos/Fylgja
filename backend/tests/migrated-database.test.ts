@@ -29,8 +29,8 @@ describe.skipIf(!databaseAvailable)('openMigratedDatabase', () => {
       if (db === undefined) throw new Error('not opened');
       try {
         await withClient(database, async (sql) => {
-          const rows: { id: number }[] = await sql`select id from app_settings`;
-          expect(rows).toEqual([{ id: 1 }]);
+          expect(await sql`select to_regclass('users') is not null as present`).toEqual([{ present: true }]);
+          expect(await sql`select to_regclass('app_settings') as name`).toEqual([{ name: null }]);
         });
       } finally {
         await closeDatabase(db);

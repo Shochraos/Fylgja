@@ -6,7 +6,6 @@ import { migrateDatabase } from '../src/storage/migrate';
 import {
   accountAccess,
   accounts,
-  appSettings,
   balanceSnapshots,
   bankLoginListing,
   bankLogins,
@@ -30,7 +29,6 @@ import { unusedDatabase } from './fixtures/unused-database';
 const tables = [
   'account_access',
   'accounts',
-  'app_settings',
   'balance_snapshots',
   'bank_login_listing',
   'bank_logins',
@@ -149,7 +147,7 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the eighteen tables', () => {
+test('the schema exports the seventeen tables', () => {
   expect(
     [
       accounts,
@@ -167,7 +165,6 @@ test('the schema exports the eighteen tables', () => {
       userIdentities,
       sessions,
       oidcFlows,
-      appSettings,
       accountAccess,
       depotAccess,
     ].every(Boolean),
@@ -191,7 +188,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the eighteen tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the seventeen tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (database) => {
       await withClient(database, async (sql) => {
         const listTables = async () =>

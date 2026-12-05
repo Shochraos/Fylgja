@@ -68,26 +68,15 @@ describe.skipIf(!databaseAvailable)('the auth migration', () => {
       await withClient(database, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select login_key, user_id from bank_logins`).toEqual([{ login_key: loginKey, user_id: null }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 7 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 8 }]);
       });
     });
   });
 
-  test('seeds exactly one settings row with registration closed', async () => {
+  test('leaves no settings table after migrating', async () => {
     await withTestDatabase(async (database) => {
       await withClient(database, async (sql) => {
-        expect(await sql`select id, registration_open from app_settings`).toEqual([{ id: 1, registration_open: false }]);
-      });
-    });
-  });
-
-  test('refuses a second settings row', async () => {
-    await withTestDatabase(async (database) => {
-      await withClient(database, async (sql) => {
-        await expect(sql`insert into app_settings (id, registration_open, updated_at) values (2, false, now())`).rejects.toThrow(
-          /app_settings_id_check/,
-        );
-        expect(await sql`select count(*)::int as n from app_settings`).toEqual([{ n: 1 }]);
+        expect(await sql`select to_regclass('app_settings') as name`).toEqual([{ name: null }]);
       });
     });
   });

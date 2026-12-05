@@ -229,6 +229,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `alreadyTracked` | You already see an account with this IBAN or a depot with this number. |
 | `kindRequired` | The bank gave no account kind; send `kind`. |
 | `kindInvalid` | The account kind is not `checking`, `savings` or `creditCard`. |
+| `settingsWriteFailed` | The server could not save `config.yaml`. Nothing changed. |
 | `internalError` | The server failed unexpectedly. |
 
 The API runs on Hono. Every response carries browser security headers: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Strict-Transport-Security: max-age=15552000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy` set to `same-origin`. Browsers ignore the `Strict-Transport-Security` header over plain `http://localhost`. Every response also carries `Cache-Control: no-store`. Each response also carries an `X-Request-Id` header with a fresh UUID. The only exception is the last-resort `{ "error": "internalError" }` answer that Bun sends when an error escapes the Hono app; it has no request ID. The server never takes over a request ID that the client sends.

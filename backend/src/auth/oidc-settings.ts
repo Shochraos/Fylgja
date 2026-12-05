@@ -1,5 +1,5 @@
 import { openText, sealText } from '../crypto/sealed-text';
-import type { OidcSettings, SettingsStore } from './auth-store';
+import type { OidcSettings } from './auth-store';
 import type { OidcProvider } from './oidc-client';
 import { isValidOidcClientSecret, parseOidcClientId, parseOidcIssuer, parseOidcLabel } from './oidc-fields';
 
@@ -10,14 +10,15 @@ export interface OidcUpdate {
   readonly label: string;
 }
 
-export type OidcSave = 'saved' | 'invalidRequest' | 'publicUrlMissing' | 'oidcDiscoveryFailed';
+export type OidcPlan =
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'set'; readonly oidc: OidcSettings }
+  | { readonly kind: 'keepSecret'; readonly issuer: string; readonly clientId: string; readonly label: string };
 
-export interface OidcSaveDeps {
-  readonly settings: SettingsStore;
-  readonly discover: (issuer: URL) => Promise<OidcProvider | 'oidcDiscoveryFailed'>;
+export interface OidcPrepareDeps {
   readonly sessionKey: CryptoKey;
   readonly publicUrl: URL | undefined;
-  readonly now: Date;
+  readonly discover: (issuer: URL) => Promise<OidcProvider | 'oidcDiscoveryFailed'>;
 }
 
 const secretAssociatedData = 'oidc-client-secret';
@@ -46,28 +47,41 @@ export async function openClientSecret(key: CryptoKey, oidc: OidcSettings): Prom
   return opened.kind === 'opened' ? opened.text : undefined;
 }
 
-function sameProvider(stored: OidcSettings | null, update: OidcUpdate): stored is OidcSettings {
-  return stored !== null && stored.issuer === update.issuer.href && stored.clientId === update.clientId;
+async function planFor(sessionKey: CryptoKey, update: OidcUpdate): Promise<OidcPlan> {
+  const issuer = update.issuer.href;
+  const { clientId, label, clientSecret } = update;
+  if (clientSecret === undefined) return { kind: 'keepSecret', issuer, clientId, label };
+  const clientSecretCiphertext = await sealText(sessionKey, secretAssociatedData, clientSecret);
+  return { kind: 'set', oidc: { issuer, clientId, clientSecretCiphertext, label } };
 }
 
-async function secretCiphertext(deps: OidcSaveDeps, update: OidcUpdate): Promise<Uint8Array | undefined> {
-  if (update.clientSecret !== undefined) return sealText(deps.sessionKey, secretAssociatedData, update.clientSecret);
-  const stored = (await deps.settings.read()).oidc;
-  if (!sameProvider(stored, update)) return undefined;
-  const readable = (await openClientSecret(deps.sessionKey, stored)) !== undefined;
-  return readable ? stored.clientSecretCiphertext : undefined;
-}
-
-export async function saveOidcSettings(deps: OidcSaveDeps, update: OidcUpdate | null): Promise<OidcSave> {
-  if (update === null) {
-    await deps.settings.setOidc(null, deps.now);
-    return 'saved';
-  }
+export async function prepareOidc(
+  deps: OidcPrepareDeps,
+  update: OidcUpdate | null,
+): Promise<OidcPlan | 'invalidRequest' | 'publicUrlMissing' | 'oidcDiscoveryFailed'> {
+  if (update === null) return { kind: 'clear' };
   if (deps.publicUrl === undefined) return 'publicUrlMissing';
-  const clientSecretCiphertext = await secretCiphertext(deps, update);
-  if (clientSecretCiphertext === undefined) return 'invalidRequest';
   if ((await deps.discover(update.issuer)) === 'oidcDiscoveryFailed') return 'oidcDiscoveryFailed';
-  const oidc = { issuer: update.issuer.href, clientId: update.clientId, clientSecretCiphertext, label: update.label };
-  await deps.settings.setOidc(oidc, deps.now);
-  return 'saved';
+  return planFor(deps.sessionKey, update);
+}
+
+async function keptSecret(
+  sessionKey: CryptoKey,
+  stored: OidcSettings | null,
+  plan: OidcPlan & { kind: 'keepSecret' },
+): Promise<OidcSettings | 'invalidRequest'> {
+  if (stored === null || stored.issuer !== plan.issuer || stored.clientId !== plan.clientId) return 'invalidRequest';
+  if ((await openClientSecret(sessionKey, stored)) === undefined) return 'invalidRequest';
+  const { issuer, clientId, label } = plan;
+  return { issuer, clientId, clientSecretCiphertext: stored.clientSecretCiphertext, label };
+}
+
+export async function applyOidcPlan(
+  sessionKey: CryptoKey,
+  stored: OidcSettings | null,
+  plan: OidcPlan,
+): Promise<OidcSettings | null | 'invalidRequest'> {
+  if (plan.kind === 'clear') return null;
+  if (plan.kind === 'set') return plan.oidc;
+  return keptSecret(sessionKey, stored, plan);
 }

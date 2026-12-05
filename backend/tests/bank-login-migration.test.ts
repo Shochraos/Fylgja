@@ -84,7 +84,7 @@ describe.skipIf(!databaseAvailable)('the bank login configuration migration', ()
       await migrateFully(database);
       await withClient(database, async (sql) => {
         expect(await rowCounts(sql)).toEqual(before);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 7 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 8 }]);
         expect(
           await sql`select login_key, label, credentials_ciphertext, approval_needed_at, last_run_kind, last_run_started_at,
             last_run_finished_at, last_run_result, last_run_reason from bank_logins`,

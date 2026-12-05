@@ -2,7 +2,7 @@ import type { AppConfig } from './app-config';
 import { parseConfigDocument, serializeConfigDocument } from './config-document';
 import { writeConfigText } from './config-file';
 
-type ConfigWriter = (path: string, text: string) => Promise<'written' | 'configUnwritable'>;
+export type ConfigWriter = (path: string, text: string) => Promise<'written' | 'configUnwritable'>;
 type ConfigListener = (config: AppConfig) => unknown;
 
 export class ConfigStore {

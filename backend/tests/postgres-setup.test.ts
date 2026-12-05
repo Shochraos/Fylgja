@@ -13,6 +13,7 @@ const password = 'correct horse battery';
 
 interface Fixture {
   readonly setup: PostgresSetupStore;
+  readonly otherSetup: PostgresSetupStore;
   readonly users: PostgresUserStore;
   readonly sql: SQL;
 }
@@ -20,13 +21,19 @@ interface Fixture {
 async function withSetup(run: (fixture: Fixture) => Promise<void>): Promise<void> {
   await withTestDatabase(async (database) => {
     const db = openDatabase(database);
+    const otherDb = openDatabase(database);
     try {
-      await withClient(database, (sql) => run({ setup: new PostgresSetupStore(db), users: new PostgresUserStore(db), sql }));
+      await withClient(database, (sql) =>
+        run({ setup: new PostgresSetupStore(db), otherSetup: new PostgresSetupStore(otherDb), users: new PostgresUserStore(db), sql }),
+      );
     } finally {
+      await closeDatabase(otherDb);
       await closeDatabase(db);
     }
   });
 }
+
+const setupLock = "select pg_advisory_xact_lock(hashtextextended('finance-tracker-setup', 0))";
 
 async function seedId(rows: Promise<{ id: string }[]>): Promise<string> {
   const [row] = await rows;
@@ -144,6 +151,54 @@ describe.skipIf(!databaseAvailable)('PostgresSetupStore', () => {
       expect(results.filter((result) => result === 'setupClosed')).toHaveLength(9);
       const rows: { username: string; is_admin: boolean }[] = await sql`select username, is_admin from users`;
       expect(rows).toEqual([{ username: admins[0]?.username ?? '', is_admin: true }]);
+    });
+  });
+
+  test('two first admins at once on two connections end with exactly one admin', async () => {
+    await withSetup(async ({ setup, otherSetup, sql }) => {
+      const results = await Promise.all([
+        setup.createFirstAdmin({ username: 'first', displayName: 'First', passwordHash: '$argon2id$x' }, now),
+        otherSetup.createFirstAdmin({ username: 'second', displayName: 'Second', passwordHash: '$argon2id$x' }, now),
+      ]);
+      expect(results.filter((result) => result === 'setupClosed')).toHaveLength(1);
+      expect(results.filter((result) => typeof result !== 'string')).toHaveLength(1);
+      expect(await sql`select count(*)::int as n from users where is_admin`).toEqual([{ n: 1 }]);
+    });
+  });
+
+  test('a first admin waits for the setup lock and then sees the user created under it', async () => {
+    await withSetup(async ({ setup, sql }) => {
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked = () => {};
+      const lockHeld = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const holder = sql.begin(async (tx) => {
+        await tx.unsafe(setupLock);
+        locked();
+        await released;
+        await tx`insert into users (username, display_name, is_admin, created_at, updated_at) values ('holder', 'Holder', true, now(), now())`;
+      });
+      await lockHeld;
+      let settled = false;
+      const waiting = setup.createFirstAdmin({ username: 'admin', displayName: 'Admin', passwordHash: '$argon2id$x' }, now);
+      waiting.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await Bun.sleep(300);
+      expect(settled).toBe(false);
+      release();
+      await holder;
+      expect(await waiting).toBe('setupClosed');
+      expect(await sql`select username from users`).toEqual([{ username: 'holder' }]);
     });
   });
 

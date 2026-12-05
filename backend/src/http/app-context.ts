@@ -4,11 +4,11 @@ import type { IdentityStore, OidcFlowStore, SessionStore, SettingsStore, SetupSt
 import { OidcClient } from '../auth/oidc-client';
 import { SignInThrottle } from '../auth/sign-in-throttle';
 import { createIngTransport } from '../banking/fints/ing-transport';
+import { ConfigSettingsStore } from '../config/config-settings-store';
 import type { ConfigStore } from '../config/config-store';
 import type { Database } from '../storage/database';
 import { PostgresAccessStore } from '../storage/postgres-access';
 import { PostgresAccountReads } from '../storage/postgres-account-reads';
-import { PostgresAppSettingsStore } from '../storage/postgres-app-settings';
 import { PostgresBankCredentials } from '../storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../storage/postgres-bank-logins';
 import { PostgresDepotReads } from '../storage/postgres-depot-reads';
@@ -80,7 +80,7 @@ export function createAppContext(
     users: new PostgresUserStore(db),
     sessions: new PostgresSessionStore(db),
     setup: new PostgresSetupStore(db),
-    appSettings: new PostgresAppSettingsStore(db),
+    appSettings: new ConfigSettingsStore(config),
     throttle: new SignInThrottle(() => clock().getTime()),
     userAdmin: new PostgresUserAdminStore(db),
     access: new PostgresAccessStore(db),

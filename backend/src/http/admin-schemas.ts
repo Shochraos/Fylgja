@@ -11,9 +11,18 @@ const oidcBody = z.strictObject({
   label: z.string(),
 });
 
+const syncBody = z
+  .strictObject({
+    enabled: z.boolean().optional(),
+    time: z.string().optional(),
+  })
+  .refine((sync) => Object.keys(sync).length > 0);
+
 export const settingsBody = z.strictObject({
   registrationOpen: z.boolean().optional(),
   oidc: oidcBody.nullable().optional(),
+  sync: syncBody.optional(),
+  productId: z.string().nullable().optional(),
 });
 
 export const adminUserResponse = z.object({
@@ -34,5 +43,7 @@ export const temporaryPasswordResponse = z.object({ temporaryPassword: z.string(
 export const adminSettingsResponse = z.object({
   registrationOpen: z.boolean(),
   oidc: z.object({ issuer: z.string(), clientId: z.string(), label: z.string(), clientSecretSet: z.boolean() }).nullable(),
+  sync: z.object({ enabled: z.boolean(), time: z.string() }),
+  productId: z.string().nullable(),
   publicUrl: z.string().nullable(),
 });

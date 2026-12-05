@@ -50,6 +50,13 @@
       "when": 1796479747472,
       "tag": "0006_quiet_gressill",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796495841203,
+      "tag": "0007_careless_hulk",
+      "breakpoints": true
     }
   ]
 }

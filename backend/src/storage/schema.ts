@@ -87,20 +87,6 @@ export const oidcFlows = pgTable(
   (table) => [check('oidc_flows_purpose_check', sql`${table.purpose} in ('signIn', 'link')`)],
 );
 
-export const appSettings = pgTable(
-  'app_settings',
-  {
-    id: integer('id').primaryKey(),
-    registrationOpen: boolean('registration_open').notNull().default(false),
-    oidcIssuer: text('oidc_issuer'),
-    oidcClientId: text('oidc_client_id'),
-    oidcClientSecretCiphertext: bytea('oidc_client_secret_ciphertext'),
-    oidcLabel: text('oidc_label'),
-    updatedAt: timestamptz('updated_at').notNull(),
-  },
-  (table) => [check('app_settings_id_check', sql`${table.id} = 1`)],
-);
-
 export const bankLogins = pgTable(
   'bank_logins',
   {

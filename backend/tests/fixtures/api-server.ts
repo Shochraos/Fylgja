@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import type { FinTSTransport } from 'lib-fints';
 import type { OidcClient } from '../../src/auth/oidc-client';
 import type { AppConfig } from '../../src/config/app-config';
+import type { ConfigWriter } from '../../src/config/config-store';
 import type { LogWriter } from '../../src/http/access-log';
 import type { ApiEnv } from '../../src/http/api-env';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
@@ -11,7 +12,7 @@ import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { offlineBankTransport } from './api-routes';
-import { newConfigStore } from './config-store';
+import { newConfigFile } from './config-store';
 import { newKey, withClient } from './postgres-store';
 import { withTestDatabase } from './test-database';
 
@@ -25,6 +26,7 @@ export interface ApiServerOptions {
   readonly clock?: () => Date;
   readonly settings?: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>>;
   readonly config?: Partial<AppConfig>;
+  readonly configWrite?: ConfigWriter;
   readonly oidcClient?: OidcClient;
   readonly bankTransport?: () => FinTSTransport;
 }
@@ -34,6 +36,7 @@ const runSettleMs = 30_000;
 export interface ApiServer {
   readonly app: AppContext;
   readonly sql: SQL;
+  readonly configPath: string;
   readonly base: string;
   readonly origin: string;
   readonly texts: readonly string[];
@@ -62,11 +65,14 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'oidcClient' | 'bankTransport'>;
+export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'configWrite' | 'oidcClient' | 'bankTransport'>;
 
-async function withContext(options: AppContextOptions, run: (app: AppContext, database: DatabaseSettings) => Promise<void>): Promise<void> {
+async function withContext(
+  options: AppContextOptions,
+  run: (app: AppContext, database: DatabaseSettings, configPath: string) => Promise<void>,
+): Promise<void> {
   await withTestDatabase(async (database) => {
-    const config = await newConfigStore(options.config);
+    const { path: configPath, store: config } = await newConfigFile(options.config, options.configWrite);
     const db = openDatabase(database);
     const settings: ServerSettings = {
       database,
@@ -85,7 +91,7 @@ async function withContext(options: AppContextOptions, run: (app: AppContext, da
       options.bankTransport ?? offlineBankTransport,
     );
     try {
-      await run(app, database);
+      await run(app, database, configPath);
     } finally {
       await app.runner.settle(runSettleMs);
       await closeDatabase(db);
@@ -98,7 +104,7 @@ export function withAppContext(run: (app: AppContext) => Promise<void>, options:
 }
 
 export function withServer(run: (server: ApiServer) => Promise<void>, options: ApiServerOptions = {}): Promise<void> {
-  return withContext(options, async (app, database) => {
+  return withContext(options, async (app, database, configPath) => {
     const server = startServer(app, {
       port: 0,
       hostname: '127.0.0.1',
@@ -109,7 +115,7 @@ export function withServer(run: (server: ApiServer) => Promise<void>, options: A
     const origin = app.settings.publicUrl?.origin ?? base;
     const texts: string[] = [];
     try {
-      await withClient(database, (sql) => run({ app, sql, base, origin, texts, ...clients(base, origin, texts) }));
+      await withClient(database, (sql) => run({ app, sql, configPath, base, origin, texts, ...clients(base, origin, texts) }));
     } finally {
       await server.stop(true);
     }
