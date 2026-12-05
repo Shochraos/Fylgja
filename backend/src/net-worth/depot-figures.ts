@@ -1,5 +1,5 @@
-import type { ScaledDecimal } from '../banking/fints/swift-decimal';
 import { addDays } from '../dates/calendar-month';
+import type { ScaledDecimal } from '../decimals/scaled-decimal';
 import { decimalProduct, decimalSum, roundedMinor } from './decimal-product';
 import type { DepotStatementFigures, HoldingFigures } from './figures';
 

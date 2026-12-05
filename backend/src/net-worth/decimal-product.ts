@@ -1,4 +1,4 @@
-import { type ScaledDecimal, scaledDecimal } from '../banking/fints/swift-decimal';
+import { type ScaledDecimal, scaledDecimal } from '../decimals/scaled-decimal';
 
 function rescaled(decimal: ScaledDecimal, scale: number): bigint {
   return decimal.value * 10n ** BigInt(scale - decimal.scale);
