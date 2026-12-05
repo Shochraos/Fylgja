@@ -19,7 +19,7 @@ const storeEnv = {
   FINANCE_TRACKER_IBAN: fakeIng.iban,
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
   DATABASE_URL: 'postgres://postgres@localhost/unused',
-  FINANCE_TRACKER_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
+  FINANCE_TRACKER_SESSION_KEY: 'fixture session passphrase for tests',
 };
 
 function liveCheck(args: string[], home: string, env: Record<string, string> = storeEnv) {
@@ -134,7 +134,7 @@ test.each([
 });
 
 test('refuses an invalid session key before any prompt without echoing it', () => {
-  const canary = 'SYNTHETIC_KEY_CANARY';
+  const canary = 'SHORT_KEY_CANARY';
   const { exitCode, stdout, stderr } = liveCheck(readYesterday(), tmpdir(), { ...storeEnv, FINANCE_TRACKER_SESSION_KEY: canary });
   expect(exitCode).toBe(2);
   expect(stdout.toString()).toBe('');

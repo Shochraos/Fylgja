@@ -6,7 +6,7 @@ import { waitingForDatabase } from '../src/live-check/database-wait';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const script = fileURLToPath(new URL('../scripts/serve.ts', import.meta.url));
-const sessionKey = Buffer.alloc(32, 7).toString('base64');
+const sessionKey = 'fixture session passphrase for tests';
 const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 function freePort(): number {

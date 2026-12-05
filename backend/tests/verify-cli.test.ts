@@ -82,7 +82,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
 
   test('fresh processes resume the fixture session with stdin closed', async () => {
     await withTestDatabase(async (url) => {
-      const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+      const sessionKey = 'fixture session passphrase for tests';
       for (const [scenario, expectedAdded] of [
         ['initial', 2],
         ['repeat', 1],
@@ -94,9 +94,10 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
         import { createIngReader, ingBankCode, ingCurrency } from './src/banking/fints/ing-reader';
         import { closeDatabase, openDatabase } from './src/storage/database';
         import { PostgresAccountStore } from './src/storage/postgres-account-store';
-        import { parseSecretKey } from './src/crypto/sealed-text';
+        import { deriveSessionKey } from './src/crypto/session-key';
         const db = openDatabase(process.env.DATABASE_URL);
-        const key = await parseSecretKey(process.env.FINANCE_TRACKER_SESSION_KEY);
+        const key = await deriveSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY);
+        if (typeof key === 'string') process.exit(1);
         const store = new PostgresAccountStore(db, key, { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency });
         const reader = createIngReader(fakeIng, fakeIngBank('${scenario}').exchange, fakeNow);
         const result = await syncAccount(store, fakeWindow, reader);

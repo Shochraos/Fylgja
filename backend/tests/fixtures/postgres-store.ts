@@ -3,7 +3,6 @@ import type { AccountState, Delivery, StoredBooking } from '../../src/banking/ac
 import type { LoginIdentity } from '../../src/banking/account-store-checks';
 import type { BookedBalance } from '../../src/banking/fints/types';
 import { stateDigest } from '../../src/banking/state-values';
-import { parseSecretKey } from '../../src/crypto/sealed-text';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
 
@@ -14,9 +13,7 @@ export const window = { from: '2026-01-01', to: '2026-01-31' } as const;
 export const big = 9_007_199_254_740_993n;
 
 export async function newKey(): Promise<CryptoKey> {
-  const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
-  if (!key) throw new Error('no key');
-  return key;
+  return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
 export function booking(

@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import type { BankStore, DateRange, LoginState, LoginTransaction } from '../src/banking/account-store';
 import { ValidationError } from '../src/banking/fints/checks';
-import { parseSecretKey } from '../src/crypto/sealed-text';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
+import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const loginKey = '50010517';
@@ -23,12 +23,6 @@ interface Harness {
 }
 
 type WithHarness = (run: (harness: Harness) => Promise<void>) => Promise<void>;
-
-async function newKey(): Promise<CryptoKey> {
-  const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
-  if (!key) throw new Error('no key');
-  return key;
-}
 
 function gate() {
   let open = () => {};

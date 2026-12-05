@@ -3,7 +3,7 @@ import { readServerSettings } from '../src/http/server-settings';
 
 const base = {
   DATABASE_URL: 'postgres://postgres@localhost/finance',
-  FINANCE_TRACKER_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
+  FINANCE_TRACKER_SESSION_KEY: 'fixture session passphrase for tests',
 };
 
 async function settingsFor(extra: Record<string, string>) {

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { failureReasons } from '../src/banking/fints/types';
-import { parseSecretKey } from '../src/crypto/sealed-text';
+import { deriveSessionKey } from '../src/crypto/session-key';
 import type { ImportRefusal } from '../src/live-check/bookings-import';
 import { waitingForDatabase } from '../src/live-check/database-wait';
 import { readLiveConfig, setupMessages } from '../src/live-check/settings';
@@ -236,7 +236,7 @@ describe('.env files', () => {
 
   test('.env.example contains no real-looking secret or account', async () => {
     const entries = readEnvExample();
-    expect(await parseSecretKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
+    expect(await deriveSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBe('sessionKeyInvalid');
     expect(entries.get('FINANCE_TRACKER_ACCOUNTS')).toBe('my-giro=DE00500105170000000000');
     expect(entries.get('FINANCE_TRACKER_DEPOTS')).toBe('my-depot=0000000000');
     expect(readLiveConfig(Object.fromEntries(entries), { requireAccounts: true })).toBe('accountsInvalid');

@@ -20,7 +20,7 @@ import {
 } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
-import { parseSecretKey } from '../src/crypto/sealed-text';
+import { deriveSessionKey } from '../src/crypto/session-key';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
 import { closeDatabase, openDatabase } from '../src/storage/database';
@@ -50,7 +50,8 @@ const accountEnv = {
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
 };
 
-const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+const sessionKey = 'fixture session passphrase for tests';
+const storeKey = deriveSessionKey(sessionKey);
 const unusedDatabase = 'postgres://postgres@localhost/unused';
 
 let scratch: string;
@@ -148,8 +149,8 @@ async function withStore<R>(
   run: (store: PostgresAccountStore) => Promise<R>,
   configured: readonly { readonly accountKey: string; readonly iban: string }[] = [fakeIng],
 ): Promise<R> {
-  const key = await parseSecretKey(sessionKey);
-  if (!database || !key) throw new Error('no test database');
+  const key = await storeKey;
+  if (!database || typeof key === 'string') throw new Error('no test database');
   const db = openDatabase(database.url);
   try {
     const accounts = configured.map(({ accountKey, iban }) => ({ accountKey, bankCode: ingBankCode, iban, currency: ingCurrency }));
@@ -241,7 +242,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
 
   test('a changed session key refuses read and import until reset-auth, which keeps the bookings', async () => {
     expect((await run('initial')).code).toBe(0);
-    const env = { FINANCE_TRACKER_SESSION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') };
+    const env = { FINANCE_TRACKER_SESSION_KEY: 'another fixture session passphrase' };
     const refused = await run('initial', { env });
     expect(refused.code).toBe(1);
     expect(refused.out).toEqual(['failed (sessionUnreadable)', unfinishedRead, sessionUnreadableHint]);
@@ -1205,12 +1206,8 @@ describe('refusals', () => {
     ['DATABASE_URL not a URL', { DATABASE_URL: 'SYNTHETIC_URL_CANARY' }, setupMessages.databaseUrlInvalid],
     ['DATABASE_URL another scheme', { DATABASE_URL: 'mysql://SYNTHETIC_URL_CANARY/db' }, setupMessages.databaseUrlInvalid],
     ['session key missing', { FINANCE_TRACKER_SESSION_KEY: undefined }, setupMessages.sessionKeyMissing],
-    [
-      'session key too short',
-      { FINANCE_TRACKER_SESSION_KEY: Buffer.from('SYNTHETIC_KEY_CANARY').toString('base64') },
-      setupMessages.sessionKeyInvalid,
-    ],
-    ['session key not base64', { FINANCE_TRACKER_SESSION_KEY: 'SYNTHETIC_KEY_CANARY!' }, setupMessages.sessionKeyInvalid],
+    ['session key too short', { FINANCE_TRACKER_SESSION_KEY: 'SHORT_KEY_CANARY' }, setupMessages.sessionKeyInvalid],
+    ['session key too long', { FINANCE_TRACKER_SESSION_KEY: 'SYNTHETIC_KEY_CANARY'.repeat(52) }, setupMessages.sessionKeyInvalid],
   ] as const)('%s', async (_name, env, message) => {
     const importArgs = ['import', `--file=${await writeImportFile('{}')}`];
     for (const args of [readArgs, ['reset-auth'], ['recover'], importArgs]) {

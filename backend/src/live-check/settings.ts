@@ -75,8 +75,8 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   productIdInvalid: 'FINANCE_TRACKER_PRODUCT_ID must be 1 to 25 letters, digits, - or _.',
   databaseUrlMissing: 'Set DATABASE_URL to the PostgreSQL connection URL first.',
   databaseUrlInvalid: 'DATABASE_URL must be a postgres:// or postgresql:// URL.',
-  sessionKeyMissing: 'Set FINANCE_TRACKER_SESSION_KEY first. Generate one with openssl rand -base64 32.',
-  sessionKeyInvalid: 'FINANCE_TRACKER_SESSION_KEY must be 32 bytes in base64. Generate one with openssl rand -base64 32.',
+  sessionKeyMissing: 'Set FINANCE_TRACKER_SESSION_KEY to a passphrase of at least 20 characters first.',
+  sessionKeyInvalid: 'FINANCE_TRACKER_SESSION_KEY must be a passphrase of 20 to 1024 characters.',
   importFileUnreadable:
     'Could not read the file given by --file. It must be a regular UTF-8 file of at most 16 MiB that the user running this command can read; in Docker, that is the container user.',
   databaseUnavailable: 'Could not open or migrate the database at DATABASE_URL. Check that it is running and reachable.',

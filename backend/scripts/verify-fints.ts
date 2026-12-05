@@ -6,7 +6,6 @@ import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/
 import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../src/banking/login-sync';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
-import { parseSecretKey } from '../src/crypto/sealed-text';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { apiSyncCheck } from './support/api-check';
@@ -311,8 +310,7 @@ export function reportLines(checks: ReadonlyMap<CheckSlot, readonly [string, boo
 }
 
 async function verify(serverUrl: string): Promise<boolean> {
-  const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
-  if (!key) return false;
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const checks: Checks = new Map();
   const repeat = await withScratchDatabase(serverUrl, (url) =>
     withStore(url, key, async (store, sql) => {

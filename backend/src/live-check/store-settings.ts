@@ -1,11 +1,11 @@
-import { parseSecretKey } from '../crypto/sealed-text';
+import { deriveSessionKey, type SessionKeyProblem } from '../crypto/session-key';
 
 export interface StoreSettings {
   readonly databaseUrl: string;
   readonly sessionKey: CryptoKey;
 }
 
-export type StoreSettingsProblem = 'databaseUrlMissing' | 'databaseUrlInvalid' | 'sessionKeyMissing' | 'sessionKeyInvalid';
+export type StoreSettingsProblem = 'databaseUrlMissing' | 'databaseUrlInvalid' | SessionKeyProblem;
 
 function isDatabaseUrl(value: string): boolean {
   try {
@@ -20,9 +20,7 @@ export async function readStoreSettings(env: Readonly<Record<string, string | un
   const databaseUrl = env.DATABASE_URL;
   if (!databaseUrl) return 'databaseUrlMissing';
   if (!isDatabaseUrl(databaseUrl)) return 'databaseUrlInvalid';
-  const encodedKey = env.FINANCE_TRACKER_SESSION_KEY;
-  if (!encodedKey) return 'sessionKeyMissing';
-  const sessionKey = await parseSecretKey(encodedKey);
-  if (sessionKey === undefined) return 'sessionKeyInvalid';
+  const sessionKey = await deriveSessionKey(env.FINANCE_TRACKER_SESSION_KEY);
+  if (typeof sessionKey === 'string') return sessionKey;
   return { databaseUrl, sessionKey };
 }

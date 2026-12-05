@@ -45,7 +45,7 @@ const baseEnv = {
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
   FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}`,
 };
-const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+const sessionKey = 'fixture session passphrase for tests';
 const unusedDatabase = 'postgres://postgres@localhost/unused';
 const rejectStatements = `create function test_reject_depot() returns trigger language plpgsql as $$
   begin raise exception 'synthetic storage failure'; end $$;

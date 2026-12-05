@@ -1,16 +1,18 @@
 import { expect, test } from 'bun:test';
-import { openText, parseSecretKey, sealText } from '../src/crypto/sealed-text';
+import { openText, sealText } from '../src/crypto/sealed-text';
 
 const associatedData = 'cipher-test-associated-data';
-const keyText = (bytes: number) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString('base64');
 
-async function key(): Promise<CryptoKey> {
-  const parsed = await parseSecretKey(keyText(32));
-  if (!parsed) throw new Error('no key');
-  return parsed;
+function key(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
-test('a 32-byte base64 key parses and round-trips a text', async () => {
+function goldenKey(): Promise<CryptoKey> {
+  const bytes = Uint8Array.from({ length: 32 }, (_, index) => index);
+  return crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+test('a key round-trips a text', async () => {
   const secretKey = await key();
   const sealed = await sealText(secretKey, associatedData, 'fixture-text');
   expect(await openText(secretKey, associatedData, sealed)).toEqual({ kind: 'opened', text: 'fixture-text' });
@@ -28,12 +30,6 @@ test('a text sealed with one associated data does not open with another', async 
   expect(await openText(secretKey, associatedData, sealed)).toEqual({ kind: 'opened', text: 'fixture-text' });
   expect(await openText(secretKey, 'other-associated-data', sealed)).toEqual({ kind: 'undecryptable' });
   expect(await openText(secretKey, `${associatedData} `, sealed)).toEqual({ kind: 'undecryptable' });
-});
-
-test('missing, malformed or wrong-length keys give undefined', async () => {
-  for (const text of [undefined, '', 'not base64!', keyText(16), keyText(31), keyText(33), keyText(64), ` ${keyText(32)}`]) {
-    expect(await parseSecretKey(text)).toBeUndefined();
-  }
 });
 
 test('the plain text does not appear in the sealed bytes', async () => {
@@ -99,20 +95,18 @@ test('an empty buffer has no version byte and is undecryptable', async () => {
 });
 
 test('opens a frozen ASCII vector byte for byte', async () => {
-  const goldenKey = await parseSecretKey('AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=');
-  if (!goldenKey) throw new Error('no key');
+  const frozenKey = await goldenKey();
   const sealed = new Uint8Array(Buffer.from('ASzh1Su04QYVP79yegS38f2A1dGX9a1ilS52D0FzsE97UQbXHIF+Uky8E5lTAA==', 'base64'));
-  expect(await openText(goldenKey, 'golden-associated-data', sealed)).toEqual({ kind: 'opened', text: 'golden plain text' });
-  expect(await openText(goldenKey, 'other-associated-data', sealed)).toEqual({ kind: 'undecryptable' });
+  expect(await openText(frozenKey, 'golden-associated-data', sealed)).toEqual({ kind: 'opened', text: 'golden plain text' });
+  expect(await openText(frozenKey, 'other-associated-data', sealed)).toEqual({ kind: 'undecryptable' });
 });
 
 test('opens a frozen vector with multi-byte associated data and plain text byte for byte', async () => {
-  const goldenKey = await parseSecretKey('AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=');
-  if (!goldenKey) throw new Error('no key');
+  const frozenKey = await goldenKey();
   const sealed = new Uint8Array(
     Buffer.from('ARYEq4QmxvxDerGOdqlzZMPGMt49TYSg3RTXeox3XZfgWtZdPdYySOvpnvvadxFaiE6y0l0r3vnnSOR7ly/G1+/caQQLnw==', 'base64'),
   );
   const golden = 'zugehörige Daten · 关联数据 🔐';
-  expect(await openText(goldenKey, golden, sealed)).toEqual({ kind: 'opened', text: 'Geheimtext äöü ß · 秘密 · 🗝️' });
-  expect(await openText(goldenKey, golden.normalize('NFD'), sealed)).toEqual({ kind: 'undecryptable' });
+  expect(await openText(frozenKey, golden, sealed)).toEqual({ kind: 'opened', text: 'Geheimtext äöü ß · 秘密 · 🗝️' });
+  expect(await openText(frozenKey, golden.normalize('NFD'), sealed)).toEqual({ kind: 'undecryptable' });
 });

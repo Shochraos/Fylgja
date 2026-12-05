@@ -7,18 +7,19 @@ import { fakeIng, fakeNow, fakeWindow, privateCanary } from '../src/banking/fint
 import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { syncAccount } from '../src/banking/sync';
-import { parseSecretKey } from '../src/crypto/sealed-text';
+import { deriveSessionKey } from '../src/crypto/session-key';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const childScript = fileURLToPath(new URL('./fixtures/ing-process.ts', import.meta.url));
-const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+const sessionKey = 'fixture session passphrase for tests';
+const storeKey = deriveSessionKey(sessionKey);
 const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
 
 async function withStore<R>(url: string, run: (store: PostgresAccountStore) => Promise<R>): Promise<R> {
-  const key = await parseSecretKey(sessionKey);
-  if (!key) throw new Error('fixture key invalid');
+  const key = await storeKey;
+  if (typeof key === 'string') throw new Error(key);
   const db = openDatabase(url);
   try {
     return await run(new PostgresAccountStore(db, key, account));
