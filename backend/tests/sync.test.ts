@@ -48,13 +48,14 @@ function confirmed(
   session = 'session-v1',
   observedAt = balance.observedAt,
   pending: readonly PendingEntry[] = [],
+  day: string = january.to,
 ): ReadResult {
-  const closingBalance = { day: january.to, amountMinor: balance.amountMinor, currency: 'EUR' };
+  const closingBalance = { day, amountMinor: balance.amountMinor, currency: 'EUR' };
   return { kind: 'complete', bookings, pending, balance: { ...balance, observedAt }, closingBalance, session };
 }
 
 function reader(bookings: readonly Booking[], session?: string, observedAt?: string): ReadAccount {
-  return async () => confirmed(bookings, session, observedAt);
+  return async (window) => confirmed(bookings, session, observedAt, [], window.to);
 }
 
 function saved(from: MemoryAccountStore = store) {
@@ -84,7 +85,7 @@ test('carries exact twin counts across overlapping windows and reopened stores',
   const more: ReadAccount = async (window, session) => {
     expect(window).toEqual(overlap);
     expect(session).toBe('session-v1');
-    return confirmed([purchase, purchase, purchase], 'session-v2', overlap.to);
+    return confirmed([purchase, purchase, purchase], 'session-v2', overlap.to, [], overlap.to);
   };
   expect(await syncAccount(freshStore, overlap, more)).toMatchObject({ kind: 'complete', added: 1 });
   expect(await syncAccount(freshStore, overlap, reader([purchase, purchase, purchase], undefined, overlap.to))).toMatchObject({
@@ -320,7 +321,7 @@ test('advancing reads must include the committed frontier even after a historica
   let calls = 0;
   const observe: ReadAccount = async () => {
     calls++;
-    return confirmed([], 'next-session', advance.to);
+    return confirmed([], 'next-session', advance.to, [], advance.to);
   };
   expectSafeDiagnostic(await syncAccount(store, advance, observe)).toEqual({
     kind: 'incomplete',

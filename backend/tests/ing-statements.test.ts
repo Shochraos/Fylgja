@@ -223,6 +223,7 @@ for (const format of formats) {
     const repeat = await read('repeat', first.session);
     expect(repeat.bookings).toEqual([shop, shop, credit]);
     expect(repeat.balance).toEqual(bookedBalance);
+    expect(repeat.closingBalance).toEqual({ day: fakeWindow.to, amountMinor: 7533n, currency: 'EUR' });
   });
 
   test(`${format}: accepts an empty or historical statement with a newer booked balance`, async () => {
@@ -230,6 +231,7 @@ for (const format of formats) {
     complete(empty);
     expect(empty.bookings).toEqual([]);
     expect(empty.balance).toEqual(bookedBalance);
+    expect(empty.closingBalance).toEqual({ day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' });
     const window = { ...fakeWindow, to: '2026-01-28' };
     const bank = fakeIngBank('repeat', format, window);
     let sawHistoricalClosing = false;
@@ -249,12 +251,6 @@ for (const format of formats) {
     expect(historical.bookings).toEqual([shop, shop]);
     expect(historical.balance).toEqual(bookedBalance);
     expect(historical.closingBalance).toEqual({ day: '2026-01-28', amountMinor: 7532n, currency: 'EUR' });
-  });
-
-  test(`${format}: an empty period returns its closing balance`, async () => {
-    const empty = await createIngReader(fakeIng, fakeIngBank('empty', format).exchange, fakeNow)(fakeWindow);
-    complete(empty);
-    expect(empty.closingBalance).toEqual({ day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' });
   });
 
   test(`${format}: returns the last statement's closing balance for ${format === 'mt940' ? 'HKKAZ' : 'HKCAZ'}`, async () => {
