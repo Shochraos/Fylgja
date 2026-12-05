@@ -230,6 +230,36 @@ test('the scheduler follows sync changes in the config until it is stopped', asy
   });
 });
 
+test('the scheduler keeps its armed timer when a save leaves the sync settings unchanged', async () => {
+  await withOfflineContext(async (context) => {
+    const armed: { dueAt: number; cancelled: boolean }[] = [];
+    const timer = {
+      set: (_callback: () => void, ms: number) => {
+        const entry = { dueAt: Date.now() + ms, cancelled: false };
+        armed.push(entry);
+        return () => {
+          entry.cancelled = true;
+        };
+      },
+    };
+    const stop = startScheduler(context, timer);
+    try {
+      expect(armed).toHaveLength(1);
+      const first = armed[0];
+      await context.config.update((current) => ({ ...current, productId: 'SCHEDULERKEEP1' }));
+      await context.config.update((current) => ({ ...current, registrationOpen: true }));
+      await context.config.update((current) => ({ ...current, sync: { ...current.sync } }));
+      expect(armed).toEqual([{ dueAt: first?.dueAt ?? 0, cancelled: false }]);
+      await context.config.update((current) => ({ ...current, sync: { ...current.sync, time: { hour: 7, minute: 30 } } }));
+      expect(armed).toHaveLength(2);
+      expect(first?.cancelled).toBe(true);
+      expect(armed[1]?.cancelled).toBe(false);
+    } finally {
+      await stop();
+    }
+  });
+});
+
 test('a scheduler built from a disabled config arms nothing', async () => {
   await withOfflineContext(async (context) => {
     await context.config.update((current) => ({ ...current, sync: { ...current.sync, enabled: false } }));
@@ -245,7 +275,44 @@ test('a scheduler built from a disabled config arms nothing', async () => {
   });
 });
 
+function portTaken(port: number): boolean {
+  try {
+    Bun.serve({ port, hostname: '0.0.0.0', fetch: () => new Response() }).stop(true);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 describe.skipIf(!databaseAvailable)('serve', () => {
+  test('ignores a leftover database URL and PGOPTIONS that would make the database read-only', async () => {
+    await withTestDatabase(async (database) => {
+      const readOnly = '-c default_transaction_read_only=on';
+      const child = spawnServe({
+        ...databaseEnv(database),
+        FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+        FINANCE_TRACKER_CONFIG_FILE: configPath,
+        DATABASE_URL: `postgres://leftover:leftover@127.0.0.1:1/leftover?options=${encodeURIComponent(readOnly)}`,
+        PGOPTIONS: readOnly,
+      });
+      const stdout = child.stdout.getReader();
+      try {
+        const listening = `Listening on port ${serverPort}.\n`;
+        const printed = await readUntil(stdout, listening, 30_000);
+        if (printed === listening) {
+          child.kill('SIGTERM');
+          expect(await child.exited).toBe(0);
+        } else {
+          expect(await child.exited).toBe(1);
+          expect(await new Response(child.stderr).text()).toBe(`${serverMessages.startFailed}\n`);
+          expect(portTaken(serverPort)).toBe(true);
+        }
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
+  }, 60_000);
+
   test('listens on the given port, answers /api/health and returns 0 when stopped', async () => {
     await withTestDatabase(async (database) => {
       const db = openDatabase(database);

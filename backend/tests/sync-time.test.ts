@@ -3,7 +3,7 @@ import { formatClockTime, nextRunAt, parseClockTime } from '../src/sync-jobs/syn
 
 const six = { hour: 6, minute: 0 };
 
-test('parses HH:MM in 24 hour form', () => {
+test('parses HH:MM in 24 hour form and formats it back', () => {
   const cases: [string, { hour: number; minute: number }][] = [
     ['00:00', { hour: 0, minute: 0 }],
     ['06:00', six],
@@ -11,7 +11,11 @@ test('parses HH:MM in 24 hour form', () => {
     ['13:30', { hour: 13, minute: 30 }],
     ['23:59', { hour: 23, minute: 59 }],
   ];
-  for (const [text, time] of cases) expect(parseClockTime(text)).toEqual(time);
+  for (const [text, time] of cases) {
+    expect(parseClockTime(text)).toEqual(time);
+    expect(formatClockTime(time)).toBe(text);
+  }
+  expect(formatClockTime({ hour: 23, minute: 5 })).toBe('23:05');
 });
 
 test('refuses anything else', () => {
@@ -22,14 +26,6 @@ test('refuses anything else', () => {
 
 test('has no reader for the removed sync time variable', async () => {
   expect(Object.keys(await import('../src/sync-jobs/sync-time'))).not.toContain('parseSyncTime');
-});
-
-test('parses and formats a clock time', () => {
-  expect(parseClockTime('09:05')).toEqual({ hour: 9, minute: 5 });
-  expect(parseClockTime('23:59')).toEqual({ hour: 23, minute: 59 });
-  for (const text of ['6:00', '24:00', 'off', '', '06:00 ']) expect(parseClockTime(text)).toBeUndefined();
-  expect(formatClockTime({ hour: 6, minute: 0 })).toBe('06:00');
-  expect(formatClockTime({ hour: 23, minute: 5 })).toBe('23:05');
 });
 
 function next(now: string, time: { hour: number; minute: number }): string {

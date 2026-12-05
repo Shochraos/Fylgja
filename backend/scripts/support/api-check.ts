@@ -258,8 +258,7 @@ function reported(label: string, synced: Step<SyncCounts>, bodies: readonly stri
   ];
 }
 
-async function configuredStore(directory: string): Promise<ConfigStore | undefined> {
-  const path = join(directory, 'config.yaml');
+async function configuredStore(path: string): Promise<ConfigStore | undefined> {
   const loaded = await loadAppConfig(path, 'createDefault');
   if ('kind' in loaded) return undefined;
   const store = new ConfigStore(path, loaded);
@@ -293,9 +292,10 @@ async function checkedWithConfig(
 export async function apiSyncCheck(database: DatabaseSettings, sessionKey: CryptoKey, label: string): Promise<[string, boolean]> {
   const directory = await mkdtemp(join(tmpdir(), 'ft-verify-config-'));
   try {
-    const config = await configuredStore(directory);
+    const configPath = join(directory, 'config.yaml');
+    const config = await configuredStore(configPath);
     if (config === undefined) return [`${label}: config.yaml not written`, false];
-    return await checkedWithConfig(database, sessionKey, label, join(directory, 'config.yaml'), config);
+    return await checkedWithConfig(database, sessionKey, label, configPath, config);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

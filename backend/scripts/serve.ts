@@ -48,16 +48,21 @@ const realTimer: SyncTimer = {
 };
 
 export function startScheduler(context: AppContext, timer: SyncTimer = realTimer): () => Promise<void> {
+  let applied = context.config.current().sync;
   const scheduler = new ScheduledSync({
     runner: context.runner,
     logins: new PostgresScheduledLogins(context.db),
-    sync: context.config.current().sync,
+    sync: applied,
     clock: context.clock,
     timer,
     log: (line) => process.stdout.write(`${line}\n`),
   });
   scheduler.start();
-  const unsubscribe = context.config.subscribe((config) => scheduler.apply(config.sync));
+  const unsubscribe = context.config.subscribe(({ sync }) => {
+    if (Bun.deepEquals(sync, applied)) return;
+    applied = sync;
+    scheduler.apply(sync);
+  });
   return async () => {
     unsubscribe();
     await scheduler.stop();
