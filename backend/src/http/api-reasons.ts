@@ -34,6 +34,12 @@ export const apiReasons = [
   'runInProgress',
   'bankUnsupported',
   'recoveryFailed',
+  'notInListing',
+  'entryUnsupported',
+  'trackLimitReached',
+  'alreadyTracked',
+  'kindRequired',
+  'kindInvalid',
   'internalError',
 ] as const;
 
@@ -73,5 +79,11 @@ export const apiReasonStatus = {
   runInProgress: 409,
   bankUnsupported: 400,
   recoveryFailed: 500,
+  notInListing: 400,
+  entryUnsupported: 400,
+  trackLimitReached: 409,
+  alreadyTracked: 409,
+  kindRequired: 400,
+  kindInvalid: 400,
   internalError: 500,
 } as const satisfies Record<ApiReason, ContentfulStatusCode>;

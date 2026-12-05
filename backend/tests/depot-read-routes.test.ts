@@ -100,6 +100,23 @@ describe.skipIf(!databaseAvailable)('depot read routes', () => {
     });
   });
 
+  test('a depot in the item list shows its display name, or its key without one, and its login', async () => {
+    await withServer(async (server) => {
+      const alice = await seedReader(server.app, server.sql, 'alice');
+      const named = await seedDepot(server.sql, alice, 'named');
+      await server.sql`update depots set display_name = 'Shares' where id = ${named}`;
+      const listed = (await body(server, '/api/accounts', alice)) as { items: Record<string, unknown>[] };
+      expect(
+        listed.items
+          .filter((item) => item.kind === 'depot')
+          .map(({ id, displayName, loginId, accountKind }) => ({ id, displayName, loginId, accountKind })),
+      ).toEqual([
+        { id: alice.held.depotId, displayName: 'depot-alice-login', loginId: alice.held.loginId, accountKind: undefined },
+        { id: named, displayName: 'Shares', loginId: alice.held.loginId, accountKind: undefined },
+      ]);
+    });
+  });
+
   test('an empty depot has no latest statement', async () => {
     await withServer(async (server) => {
       const alice = await seedReader(server.app, server.sql, 'alice');

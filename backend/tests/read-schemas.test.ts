@@ -58,15 +58,30 @@ test('the account list tells accounts and depots apart by kind', () => {
     bankCode: '50010517',
     iban: 'DE02500105170000000000',
     currency: 'EUR',
+    displayName: 'Giro',
+    accountKind: 'checking',
+    loginId: '00000000-0000-4000-8000-000000000002',
     balance: null,
     through: null,
     lastRun: null,
   };
-  const depot = { kind: 'depot', id: account.id, role: 'owner', bankCode: '50010517', depotNumber: '1', latest: null };
+  const depot = {
+    kind: 'depot',
+    id: account.id,
+    role: 'owner',
+    bankCode: '50010517',
+    depotNumber: '1',
+    displayName: 'Depot',
+    loginId: account.loginId,
+    latest: null,
+  };
   const items: unknown[] = [account, depot];
   expect(JSON.stringify(accountsResponse.parse({ items }))).toBe(JSON.stringify({ items }));
   expect(accountsResponse.safeParse({ items: [{ ...depot, kind: 'account' }] }).success).toBe(false);
   expect(accountsResponse.safeParse({ items: [{ ...account, role: 'admin' }] }).success).toBe(false);
+  expect(accountsResponse.safeParse({ items: [{ ...account, accountKind: null }] }).success).toBe(true);
+  expect(accountsResponse.safeParse({ items: [{ ...account, accountKind: 'loan' }] }).success).toBe(false);
+  expect(accountsResponse.safeParse({ items: [{ ...depot, displayName: null }] }).success).toBe(false);
 });
 
 test('an empty depot has no statement and no holdings', () => {

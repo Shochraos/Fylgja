@@ -5,6 +5,8 @@ import { parseBankCredentials } from '../banking/bank-credentials';
 import { parseDisplayLabel } from '../banking/display-label';
 import { ingBankCode } from '../banking/fints/ing-account-match';
 import { BankLoginReads } from '../read-api/bank-login-reads';
+import { timestamp } from '../read-api/read-json';
+import { PostgresTrackedItems } from '../storage/postgres-tracked-items';
 import { recoverLoginRun } from '../sync-jobs/login-recovery';
 import type { ApiEnv, SignedInEnv } from './api-env';
 import { fail } from './api-failure';
@@ -23,6 +25,7 @@ import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard, signedInFailures } from './session-guard';
+import { chosenKind, listingResponse, trackAccountBody, trackDepotBody, trackedResponse } from './tracked-item-schemas';
 import { writeFailures, writeGuards } from './write-guards';
 
 type LoginParam = { out: { param: { id: string } } };
@@ -33,11 +36,21 @@ const changeFailures = [...writeFailures, ...loginFailures] as const;
 
 const runFailures = [...changeFailures, 'runInProgress'] as const;
 
+const trackFailures = [
+  ...runFailures,
+  'displayNameInvalid',
+  'notInListing',
+  'entryUnsupported',
+  'trackLimitReached',
+  'alreadyTracked',
+] as const;
+
 export function createBankLoginRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
   const signedIn = sessionGuard(context);
   const loginId = notFoundParam(loginIdParam);
   const reads = new BankLoginReads(context.bankLogins, context.runner);
+  const tracked = new PostgresTrackedItems(context.db);
   const held = createMiddleware<SignedInEnv, string, LoginParam>(async (c, next) => {
     if (!(await reads.held(c.var.user.id, c.req.valid('param').id))) return fail(c, 'notFound');
     await next();
@@ -219,6 +232,77 @@ export function createBankLoginRoutes(context: AppContext) {
         if (recovered === 'runInProgress') return fail(c, recovered);
         if (recovered.kind === 'recovered' || recovered.kind === 'notNeeded') return c.json({ result: recovered.kind }, 200);
         return fail(c, recovered.kind === 'busy' ? 'syncRunning' : 'recoveryFailed');
+      },
+    )
+    .get(
+      '/:id/listing',
+      describeRoute({
+        summary: 'Show the accounts and depots of the last listing and which of them you track',
+        responses: { 200: describedJson('The last listing', listingResponse), ...failureResponses(...loginFailures) },
+      }),
+      signedIn,
+      loginId,
+      held,
+      async (c) => {
+        const listing = await tracked.listing(c.var.user.id, c.req.valid('param').id);
+        if (listing === undefined) return fail(c, 'notFound');
+        return c.json({ listedAt: timestamp(listing.listedAt), entries: [...listing.entries] }, 200);
+      },
+    )
+    .post(
+      '/:id/accounts',
+      describeRoute({
+        summary: 'Track an account of the last listing; the next sync reads it from 90 days back',
+        requestBody: requiredJsonBody,
+        responses: {
+          201: describedJson('The tracked account', trackedResponse),
+          ...failureResponses(...trackFailures, 'kindInvalid', 'kindRequired'),
+        },
+      }),
+      writes,
+      signedIn,
+      jsonObject,
+      jsonBody(trackAccountBody),
+      loginId,
+      held,
+      async (c) => {
+        const body = c.req.valid('json');
+        const displayName = parseDisplayLabel(body.displayName);
+        if (displayName === undefined) return fail(c, 'displayNameInvalid');
+        const kind = chosenKind(body.kind);
+        if (kind === 'kindInvalid') return fail(c, kind);
+        const { iban } = body;
+        if (typeof iban !== 'string') return fail(c, 'notInListing');
+        const { id } = c.req.valid('param');
+        const account = { iban, displayName, ...(kind === undefined ? {} : { kind }) };
+        const result = await context.runner.exclusive(id, () => tracked.trackAccount(c.var.user.id, id, account));
+        if (result === 'runInProgress') return fail(c, result);
+        return result.kind === 'tracked' ? c.json({ id: result.id }, 201) : fail(c, result.kind);
+      },
+    )
+    .post(
+      '/:id/depots',
+      describeRoute({
+        summary: 'Track a depot of the last listing',
+        requestBody: requiredJsonBody,
+        responses: { 201: describedJson('The tracked depot', trackedResponse), ...failureResponses(...trackFailures) },
+      }),
+      writes,
+      signedIn,
+      jsonObject,
+      jsonBody(trackDepotBody),
+      loginId,
+      held,
+      async (c) => {
+        const body = c.req.valid('json');
+        const displayName = parseDisplayLabel(body.displayName);
+        if (displayName === undefined) return fail(c, 'displayNameInvalid');
+        const { depotNumber } = body;
+        if (typeof depotNumber !== 'string') return fail(c, 'notInListing');
+        const { id } = c.req.valid('param');
+        const result = await context.runner.exclusive(id, () => tracked.trackDepot(c.var.user.id, id, { depotNumber, displayName }));
+        if (result === 'runInProgress') return fail(c, result);
+        return result.kind === 'tracked' ? c.json({ id: result.id }, 201) : fail(c, result.kind);
       },
     );
 }

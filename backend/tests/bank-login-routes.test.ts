@@ -71,6 +71,9 @@ const loginRoutes: readonly (readonly [Method, string, unknown])[] = [
   ['POST', '/listing', undefined],
   ['POST', '/sync', undefined],
   ['POST', '/recover', undefined],
+  ['GET', '/listing', undefined],
+  ['POST', '/accounts', { iban: fakeIng.iban, displayName: 'Giro' }],
+  ['POST', '/depots', { depotNumber: '0000000045', displayName: 'Depot' }],
 ];
 
 const writeRoutes = loginRoutes.filter(([method]) => method !== 'GET');
@@ -223,6 +226,9 @@ test('serves the bank login routes', async () => {
     'POST /:id/listing',
     'POST /:id/sync',
     'POST /:id/recover',
+    'GET /:id/listing',
+    'POST /:id/accounts',
+    'POST /:id/depots',
   ];
   expect(await withOfflineContext((context) => routeKeys(createBankLoginRoutes(context)))).toEqual(routes);
   expect((await servedRoutes()).filter((route) => route.includes(' /api/bank-logins'))).toEqual(

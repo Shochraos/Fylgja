@@ -176,6 +176,8 @@ These routes need a session:
 - `GET /api/depots/:id/statements`, `GET /api/depots/:id/statements/:statementId` and `GET /api/depots/:id/latest` show the saved snapshots of one depot and their holdings.
 - `GET /api/bank-logins` lists your bank logins and `GET /api/bank-logins/:id` shows one with its current run, its last run and its tracked accounts and depots. `POST /api/bank-logins` adds one with `{ "bank": "ing", "label", "username", "pin" }`; the server stores the username and PIN sealed and never returns them. `PATCH /api/bank-logins/:id` renames it with `{ "label" }`, `PUT /api/bank-logins/:id/credentials` replaces the username and PIN with `{ "username", "pin" }` and `DELETE /api/bank-logins/:id` deletes it with its accounts, depots and their history.
 - `POST /api/bank-logins/:id/listing` and `POST /api/bank-logins/:id/sync` start a background run and answer `202` with the login; poll `GET /api/bank-logins/:id` until `run` is `null`. `POST /api/bank-logins/:id/recover` closes an interrupted run; the login then stays halted until you save its credentials again with `PUT /api/bank-logins/:id/credentials`. These three need no body.
+- `GET /api/bank-logins/:id/listing` shows the accounts and depots of the last listing with `listedAt`, and for each entry its IBAN or depot number, currency, the kind the bank gave, whether the app supports it and whether you already track it. Before the first listing it answers `{ "listedAt": null, "entries": [] }`. `POST /api/bank-logins/:id/accounts` tracks an account of that listing with `{ "iban", "displayName", "kind"? }` and `POST /api/bank-logins/:id/depots` tracks a depot with `{ "depotNumber", "displayName" }`; both answer `201` with `{ "id" }`. `kind` is `checking`, `savings` or `creditCard`; it is required when the bank gave none, and ING gives none today. A login holds at most 10 accounts and 10 depots. The next sync reads a newly tracked account from 90 days back.
+- `PATCH /api/accounts/:id` renames an account or sets its kind with `{ "displayName"?, "kind"? }`, and `PATCH /api/depots/:id` renames a depot with `{ "displayName"? }`. `DELETE /api/accounts/:id` and `DELETE /api/depots/:id` stop tracking it and delete all of its bookings, balances, runs or snapshots; they need no body. Only the owner may change or delete an item; anyone else gets `notFound`. In `GET /api/accounts`, every item shows its `displayName` (the internal key until you name it) and its `loginId`, and every account also its `accountKind`.
 
 These routes need an admin session:
 
@@ -203,7 +205,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `accountDisabled` | The user is disabled. |
 | `tooManyAttempts` | Too many failed sign-ins; wait 15 minutes. |
 | `currentPasswordRejected` | The current password is wrong. |
-| `displayNameInvalid` | The display name is empty or longer than 100 characters. |
+| `displayNameInvalid` | The display name is empty or longer than 100 characters, or the name of an account or depot holds control characters. |
 | `lastAdmin` | The action would leave no enabled admin. |
 | `selfAction` | Admins cannot disable or delete themselves. |
 | `syncRunning` | A live check is using a bank login of this user. |
@@ -220,6 +222,12 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `runInProgress` | A run of this bank login is in progress. |
 | `bankUnsupported` | The bank is not supported; only `ing` is. |
 | `recoveryFailed` | The interrupted run could not be closed, for example because the stored data of the login does not fit together; the run stays interrupted. |
+| `notInListing` | The last listing of this bank login has no account with this IBAN or no depot with this number. |
+| `entryUnsupported` | The app cannot read this account or depot, or the bank gave no currency for it. |
+| `trackLimitReached` | This bank login already tracks 10 accounts or 10 depots. |
+| `alreadyTracked` | You already see an account with this IBAN or a depot with this number. |
+| `kindRequired` | The bank gave no account kind; send `kind`. |
+| `kindInvalid` | The account kind is not `checking`, `savings` or `creditCard`. |
 | `internalError` | The server failed unexpectedly. |
 
 The API runs on Hono. Every response carries browser security headers: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Strict-Transport-Security: max-age=15552000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy` set to `same-origin`. Browsers ignore the `Strict-Transport-Security` header over plain `http://localhost`. Every response also carries `Cache-Control: no-store`. Each response also carries an `X-Request-Id` header with a fresh UUID. The only exception is the last-resort `{ "error": "internalError" }` answer that Bun sends when an error escapes the Hono app; it has no request ID. The server never takes over a request ID that the client sends.

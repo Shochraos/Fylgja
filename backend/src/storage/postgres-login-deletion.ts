@@ -36,7 +36,7 @@ async function idsOf(rows: Promise<readonly { readonly id: string }[]>): Promise
   return (await rows).map((row) => row.id);
 }
 
-async function deleteDepots(tx: Transaction, depotIds: readonly string[]): Promise<void> {
+export async function deleteDepots(tx: Transaction, depotIds: readonly string[]): Promise<void> {
   if (depotIds.length === 0) return;
   const statementIds = tx.select({ id: depotStatements.id }).from(depotStatements).where(inArray(depotStatements.depotId, depotIds));
   await tx.delete(depotHoldings).where(inArray(depotHoldings.statementId, statementIds));
@@ -45,7 +45,7 @@ async function deleteDepots(tx: Transaction, depotIds: readonly string[]): Promi
   await tx.delete(depots).where(inArray(depots.id, depotIds));
 }
 
-async function deleteAccounts(tx: Transaction, accountIds: readonly string[]): Promise<void> {
+export async function deleteAccounts(tx: Transaction, accountIds: readonly string[]): Promise<void> {
   if (accountIds.length === 0) return;
   await tx.delete(pendingBookings).where(inArray(pendingBookings.accountId, accountIds));
   await tx.delete(balanceSnapshots).where(inArray(balanceSnapshots.accountId, accountIds));

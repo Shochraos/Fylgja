@@ -16,6 +16,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { accountKinds } from '../banking/account-kind';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
@@ -134,9 +135,9 @@ export const accounts = pgTable(
       .notNull()
       .references(() => bankLogins.id),
     displayName: text('display_name'),
-    kind: text('kind', { enum: ['checking', 'savings', 'creditCard'] }),
+    kind: text('kind', { enum: accountKinds }),
   },
-  (table) => [check('accounts_kind_check', sql`${table.kind} in ('checking', 'savings', 'creditCard')`)],
+  (table) => [check('accounts_kind_check', sql`${table.kind} in (${sql.raw(accountKinds.map((kind) => `'${kind}'`).join(', '))})`)],
 );
 
 export const bankLoginListing = pgTable(

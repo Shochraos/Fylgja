@@ -10,6 +10,7 @@ import { createDepotReadRoutes } from './depot-read-routes';
 import { createHealthRoutes } from './health-routes';
 import { createOidcRoutes } from './oidc-routes';
 import { createSetupRoutes } from './setup-routes';
+import { createTrackedAccountRoutes, createTrackedDepotRoutes } from './tracked-item-routes';
 
 export function createApi(context: AppContext) {
   return new Hono<ApiEnv>()
@@ -21,7 +22,9 @@ export function createApi(context: AppContext) {
     .route('/admin/users', createAdminUserRoutes(context))
     .route('/admin/settings', createAdminSettingsRoutes(context))
     .route('/accounts', createAccountReadRoutes(context))
+    .route('/accounts', createTrackedAccountRoutes(context))
     .route('/depots', createDepotReadRoutes(context))
+    .route('/depots', createTrackedDepotRoutes(context))
     .route('/bank-logins', createBankLoginRoutes(context));
 }
 

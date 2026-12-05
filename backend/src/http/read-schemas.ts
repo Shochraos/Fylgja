@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { accountKinds } from '../banking/account-kind';
 
 const amountMinor = z.string().regex(/^-?(0|[1-9][0-9]*)$/);
 
@@ -26,6 +27,9 @@ const account = z.object({
   bankCode: z.string(),
   iban: z.string(),
   currency: z.string(),
+  displayName: z.string(),
+  accountKind: z.enum(accountKinds).nullable(),
+  loginId: z.string(),
   balance: balance.nullable(),
   through: calendarDate.nullable(),
   lastRun: lastRun.nullable(),
@@ -37,6 +41,8 @@ const depot = z.object({
   role,
   bankCode: z.string(),
   depotNumber: z.string(),
+  displayName: z.string(),
+  loginId: z.string(),
   latest: z
     .object({ statementDate: calendarDate, observedAt: timestamp, total: amount.nullable(), holdingCount: z.number().int() })
     .nullable(),
