@@ -261,16 +261,44 @@ describe('README.md', () => {
     expect(listed.sort()).toEqual([...new Set([...failureReasons, ...importOnly])].sort());
   });
 
-  test('explains the external database settings and password changes', () => {
-    expect(readme).toContain('remove the `COMPOSE_PROFILES` line');
-    expect(readme).toContain('keep `POSTGRES_PASSWORD` set to any non-empty value');
+  test('explains the own PostgreSQL server settings and the host port override', () => {
+    const lines = readme.split('\n');
+    expect(lines).toContain('    profiles: [disabled]');
+    expect(lines).toContain('    ports: !override');
     expect(readme).toContain('needs the `CREATE` privilege on the database itself');
+    expect(gitIgnores('compose.override.yaml')).toBe(true);
+    for (const [name, fallback] of [
+      ['DATABASE_HOST', 'postgres'],
+      ['DATABASE_PORT', '5432'],
+      ['DATABASE_NAME', 'finance'],
+      ['DATABASE_USER', 'finance'],
+    ])
+      expect(lines.some((line) => line.startsWith(`| \`${name}\` | Optional | \`${fallback}\` | `))).toBe(true);
+  });
+
+  test('names the removed settings only in the upgrade note', () => {
+    const start = readme.indexOf('\n### Upgrading from an earlier version\n');
+    const end = readme.indexOf('\n### ', start + 1);
+    expect(start).toBeGreaterThan(-1);
+    const note = readme.slice(start, end);
+    const rest = (readme.slice(0, start) + readme.slice(end)).replaceAll('FINANCE_TRACKER_TEST_DATABASE_URL', '');
+    const removed = [
+      'COMPOSE_PROFILES',
+      'DATABASE_URL',
+      'POSTGRES_PASSWORD',
+      'FINANCE_TRACKER_SYNC_TIME',
+      'FINANCE_TRACKER_PRODUCT_ID',
+      'FINANCE_TRACKER_PORT',
+    ];
+    for (const name of removed) expect(note).toContain(`\`${name}\``);
+    for (const text of [...removed, 'bundled', 'openssl']) expect(rest).not.toContain(text);
+    expect(note).toContain('live-check reset-auth --discard-session');
   });
 
   test('changes the database password at an interactive prompt, never on the command line', () => {
     const lines = readme.split('\n');
     expect(readme).not.toContain('ALTER ROLE');
-    expect(lines).toContain('docker compose --profile bundled-db exec postgres psql -U finance -d finance');
+    expect(lines).toContain('docker compose exec postgres psql -U finance -d finance');
     expect(readme).toContain('`\\password finance`');
   });
 
@@ -287,7 +315,7 @@ describe('README.md', () => {
 
   test('says reset-auth clears the session and any login halt, nothing else', () => {
     expect(readme).toContain('`reset-auth` clears the stored session and any login halt, and nothing else.');
-    expect(readme).toContain('If the previous key cannot be restored');
+    expect(readme).toContain('If the previous passphrase cannot be restored');
   });
 
   test('describes no manual SQL for a lost session key', () => {
