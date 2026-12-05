@@ -75,6 +75,21 @@ test('refuses an invalid public URL with a fixed message and exit 2', async () =
   }
 });
 
+test('refuses an invalid sync time with a fixed message and exit 2', async () => {
+  const child = spawnServe({
+    DATABASE_URL: 'postgres://postgres@localhost/unused',
+    FINANCE_TRACKER_SESSION_KEY: sessionKey,
+    FINANCE_TRACKER_SYNC_TIME: '6:00',
+  });
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await new Response(child.stderr).text()).toBe('FINANCE_TRACKER_SYNC_TIME must be HH:MM (24-hour, Europe/Berlin) or off.\n');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
 test('refuses a missing database URL with the live check text', async () => {
   const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: sessionKey });
   try {
