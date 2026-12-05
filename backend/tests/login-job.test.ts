@@ -438,15 +438,17 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
     });
   }
 
-  test('a second sync reads from the stored checkpoint day', async () => {
+  test('a second sync a day later reads from the stored checkpoint day to the new yesterday', async () => {
     await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
       const loginId = await seedLogin();
       await trackAccount(loginId);
       expect(await runLoginJob(deps(countingBank('initial')), loginId, 'sync')).toEqual(refused('complete'));
-      const checkpoint = { accountKey: fakeIng.accountKey, from: expectedWindow.to, to: expectedWindow.to };
-      expect(syncWindow(expectedWindow.to, accountDay(fakeNow()))).toEqual({ from: checkpoint.from, to: checkpoint.to });
+      const nextDay = () => new Date(fakeNow().getTime() + 24 * 60 * 60 * 1000);
+      const checkpoint = { accountKey: fakeIng.accountKey, from: expectedWindow.to, to: accountDay(fakeNow()) };
+      expect(syncWindow(expectedWindow.to, accountDay(nextDay()))).toEqual({ from: checkpoint.from, to: checkpoint.to });
+      expect(checkpoint.from < checkpoint.to).toBe(true);
       const second = countingBank('initial', checkpoint);
-      await runLoginJob(deps(second), loginId, 'sync');
+      await runLoginJob(deps(second, { clock: nextDay }), loginId, 'sync');
       expect(second.seen).toContain('HKKAZ');
       const runs: { window_from: string; window_to: string }[] = await sql`
         select window_from::text, window_to::text from sync_runs order by id`;
