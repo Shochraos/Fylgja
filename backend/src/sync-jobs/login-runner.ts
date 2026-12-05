@@ -57,6 +57,10 @@ export class LoginRunner {
     }
   }
 
+  finished(loginId: string): Promise<void> | undefined {
+    return this.#running.get(loginId)?.done;
+  }
+
   running(loginId: string): RunningRun | undefined {
     const job = this.#running.get(loginId);
     return job === undefined ? undefined : { kind: job.kind, startedAt: new Date(job.startedAt.getTime()) };

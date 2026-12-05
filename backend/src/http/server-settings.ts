@@ -1,5 +1,6 @@
 import { isValidProductId } from '../banking/fints/ing-profile';
 import { readStoreSettings, type StoreSettingsProblem } from '../live-check/store-settings';
+import { parseSyncTime, type SyncTime } from '../sync-jobs/sync-time';
 import { type ParsedCidr, parseTrustedProxies } from './trusted-proxy';
 
 export interface ServerSettings {
@@ -9,9 +10,16 @@ export interface ServerSettings {
   readonly trustedProxies: readonly ParsedCidr[];
   readonly port: number;
   readonly productId?: string | undefined;
+  readonly syncTime?: SyncTime | undefined;
 }
 
-export type ServerSettingsProblem = StoreSettingsProblem | 'publicUrlInvalid' | 'trustedProxyInvalid' | 'portInvalid' | 'productIdInvalid';
+export type ServerSettingsProblem =
+  | StoreSettingsProblem
+  | 'publicUrlInvalid'
+  | 'trustedProxyInvalid'
+  | 'portInvalid'
+  | 'productIdInvalid'
+  | 'syncTimeInvalid';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -61,5 +69,7 @@ export async function readServerSettings(env: Env): Promise<ServerSettings | Ser
   if (port === 'portInvalid') return port;
   const productId = readProductId(env.FINANCE_TRACKER_PRODUCT_ID);
   if (productId === 'productIdInvalid') return productId;
-  return { ...store, publicUrl, trustedProxies, port, productId };
+  const syncTime = parseSyncTime(env.FINANCE_TRACKER_SYNC_TIME);
+  if (syncTime === 'syncTimeInvalid') return syncTime;
+  return { ...store, publicUrl, trustedProxies, port, productId, ...(syncTime === 'off' ? {} : { syncTime }) };
 }
