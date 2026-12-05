@@ -59,15 +59,15 @@ export function availableReadOrders(config: FinTSConfig, account: BankAccount, s
   const useCamt = camtSupported && (!camt.tanRequired || !mt940);
   const selected = useCamt ? camt : mt940;
   requireValid(balance && selected, 'ordersUnavailable');
+  const limits: unknown = selected.params;
+  const maxDays = isRecord(limits) ? limits.maxDays : undefined;
+  requireValid(typeof maxDays === 'number' && Number.isInteger(maxDays) && maxDays > 0, 'ordersUnavailable');
   const statementOrder: StatementOrder = useCamt ? 'HKCAZ' : 'HKKAZ';
-  return { statementOrder, selected, tanRequired: balance.tanRequired || selected.tanRequired };
+  return { statementOrder, maxDays, tanRequired: balance.tanRequired || selected.tanRequired };
 }
 
 export function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string, sdk: SdkCall) {
-  const { statementOrder, selected, tanRequired } = availableReadOrders(config, account, sdk);
-  const limits: unknown = selected.params;
-  const limit = isRecord(limits) ? limits.maxDays : undefined;
-  requireValid(typeof limit === 'number' && Number.isInteger(limit) && limit > 0, 'ordersUnavailable');
-  requireValid(from >= daysBefore(today, Math.min(limit, 90)), 'lookbackExceeded');
+  const { statementOrder, maxDays, tanRequired } = availableReadOrders(config, account, sdk);
+  requireValid(from >= daysBefore(today, Math.min(maxDays, 90)), 'lookbackExceeded');
   return { statementOrder, tanRequired };
 }

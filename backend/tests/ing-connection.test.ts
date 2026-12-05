@@ -337,6 +337,11 @@ const editedBank = (edit: (reply: string) => string) => {
 test.each([
   ['the bank parameters lack the balance order', (reply: string) => reply.replace("HISALS:6:6+1+1+0'", ''), 'failed'],
   ['the statement order needs a TAN', (reply: string) => reply.replaceAll(':HKKAZ:N:', ':HKKAZ:J:'), 'actionRequired'],
+  [
+    'the statement order gives no valid day limit',
+    (reply: string) => reply.replace('HIKAZS:7:6+1+1+0+90:N:N', 'HIKAZS:7:6+1+1+0+0:N:N'),
+    'failed',
+  ],
 ] as const)('lists every account as unsupported when %s, as the read stops before sending', async (_case, edit, readKind) => {
   const listing = editedBank(edit);
   const result = await createIngConnection(emptyProfile, listing.exchange, fakeNow).listAccounts();
