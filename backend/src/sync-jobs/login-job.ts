@@ -4,6 +4,7 @@ import type { DepotOutcome, DepotSyncResult } from '../banking/depot-sync';
 import { syncDepots } from '../banking/depot-sync';
 import { accountDay } from '../banking/fints/checks';
 import { createIngConnection, type IngConnection } from '../banking/fints/ing-connection';
+import type { FailureReason } from '../banking/fints/types';
 import { listLogin } from '../banking/login-listing';
 import { type LoginSyncResult, syncLogin } from '../banking/login-sync';
 import { type RunResult, type RunSummary, summarizeListing, summarizeSync } from '../banking/run-summary';
@@ -58,25 +59,30 @@ function depotsMayRun(accounts: LoginSyncResult): boolean {
   return result === 'complete' || result === 'partial';
 }
 
-function depotReason(result: DepotOutcome['result']): string | null {
+function depotReason(result: DepotOutcome['result']): FailureReason | null {
   return 'reason' in result ? result.reason : null;
 }
 
-async function recordDepots(deps: LoginJobDeps, depots: DepotSyncResult): Promise<void> {
+async function recordDepots(deps: LoginJobDeps, loginId: string, depots: DepotSyncResult): Promise<void> {
   if (depots.kind !== 'synced') return;
   const at = deps.clock();
-  for (const { depotKey, result } of depots.depots) await deps.runs.recordDepot(depotKey, result.kind, depotReason(result), at);
+  for (const { depotKey, result } of depots.depots) {
+    try {
+      await deps.runs.recordDepot(loginId, depotKey, result.kind, depotReason(result), at);
+    } catch {}
+  }
 }
 
-async function runSync(deps: LoginJobDeps, stores: LoginStores, connection: IngConnection): Promise<RunSummary> {
+async function runSync(deps: LoginJobDeps, loginId: string, stores: LoginStores, connection: IngConnection): Promise<RunSummary> {
   const today = accountDay(deps.clock());
   const reads = stores.accounts.map(({ accountKey, through }) => ({ accountKey, ...syncWindow(through, today) }));
   const accounts = await syncLogin(stores.bankStore, stores.loginKey, reads, connection);
   if (stores.depots.length === 0 || !depotsMayRun(accounts)) return summarizeSync(accounts, undefined);
   const depotKeys = stores.depots.map(({ depotKey }) => depotKey);
   const depots = await syncDepots(stores.bankStore, stores.depotStore, stores.loginKey, depotKeys, connection);
-  await recordDepots(deps, depots);
-  return summarizeSync(accounts, depots);
+  const summary = summarizeSync(accounts, depots);
+  await recordDepots(deps, loginId, depots);
+  return summary;
 }
 
 async function runWithStoredLogin(deps: LoginJobDeps, loginId: string, kind: RunKind): Promise<RunSummary> {
@@ -87,7 +93,7 @@ async function runWithStoredLogin(deps: LoginJobDeps, loginId: string, kind: Run
   const stores = await loadLoginStores(deps.db, deps.sessionKey, loginId);
   if (stores === undefined) return loginVanished;
   const connection = connect(deps, deps.productId, opened.credentials, stores, kind);
-  return kind === 'listing' ? runListing(deps, loginId, stores, connection) : runSync(deps, stores, connection);
+  return kind === 'listing' ? runListing(deps, loginId, stores, connection) : runSync(deps, loginId, stores, connection);
 }
 
 export async function runLoginJob(deps: LoginJobDeps, loginId: string, kind: RunKind): Promise<RunSummary> {

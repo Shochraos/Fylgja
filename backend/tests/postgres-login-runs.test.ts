@@ -130,11 +130,24 @@ describe.skipIf(!databaseAvailable)('PostgresLoginRuns', () => {
     await withRuns(async ({ sql, runs, loginId }) => {
       await sql`insert into depots (depot_key, bank_code, depot_number, login_id, created_at)
         values ('runs-depot', ${bankCode}, '0000000045', ${loginId}, now()), ('other-depot', ${bankCode}, '0000000046', ${loginId}, now())`;
-      await runs.recordDepot('runs-depot', 'failed', 'depotInvalid', finishedAt);
-      await runs.recordDepot('runs-depot', 'saved', null, laterAt);
+      await runs.recordDepot(loginId, 'runs-depot', 'failed', 'depotInvalid', finishedAt);
+      await runs.recordDepot(loginId, 'runs-depot', 'saved', null, laterAt);
       expect(await sql`select depot_key, last_run_at, last_result, last_reason from depots order by depot_key`).toEqual([
         { depot_key: 'other-depot', last_run_at: null, last_result: null, last_reason: null },
         { depot_key: 'runs-depot', last_run_at: laterAt, last_result: 'saved', last_reason: null },
+      ]);
+    });
+  });
+
+  test('recordDepot leaves a depot of another login untouched', async () => {
+    await withRuns(async ({ sql, runs, loginId }) => {
+      const otherId = crypto.randomUUID();
+      await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${otherId}, ${otherId}, ${bankCode}, now())`;
+      await sql`insert into depots (depot_key, bank_code, depot_number, login_id, created_at)
+        values ('foreign-depot', ${bankCode}, '0000000045', ${otherId}, now())`;
+      await runs.recordDepot(loginId, 'foreign-depot', 'saved', null, laterAt);
+      expect(await sql`select last_run_at, last_result, last_reason from depots`).toEqual([
+        { last_run_at: null, last_result: null, last_reason: null },
       ]);
     });
   });

@@ -351,6 +351,50 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
     });
   });
 
+  test('a depot approval request survives a failing depot bookkeeping write', async () => {
+    await withJobs(async ({ sql, runs, deps, seedLogin, trackDepot }) => {
+      const loginId = await seedLogin();
+      await trackDepot(loginId);
+      const failingDepotWrite = {
+        start: runs.start.bind(runs),
+        finish: runs.finish.bind(runs),
+        replaceListing: runs.replaceListing.bind(runs),
+        recordDepot: () => Promise.reject(new Error('depot write failed')),
+      };
+      expect(await runLoginJob(deps(countingBank('depot-tan'), { runs: failingDepotWrite }), loginId, 'sync')).toEqual({
+        result: 'actionRequired',
+        reason: 'approvalRequired',
+        approvalRequested: true,
+      });
+      expect(await loginRow(sql, loginId)).toMatchObject({
+        last_run_result: 'actionRequired',
+        last_run_reason: 'approvalRequired',
+        approval_needed_at: fakeNow(),
+      });
+    });
+  });
+
+  test('a listing whose storage fails records failed with deliveryFailed and keeps the old listing', async () => {
+    await withJobs(async ({ sql, runs, deps, seedLogin }) => {
+      const loginId = await seedLogin();
+      expect(await runLoginJob(deps(countingBank('several-accounts')), loginId, 'listing')).toEqual(refused('complete'));
+      const before = await sql`select * from bank_login_listing where login_id = ${loginId} order by position`;
+      const failingListing = {
+        start: runs.start.bind(runs),
+        finish: runs.finish.bind(runs),
+        recordDepot: runs.recordDepot.bind(runs),
+        replaceListing: () => Promise.reject(new Error('listing write failed')),
+      };
+      expect(await runLoginJob(deps(countingBank('several-accounts'), { runs: failingListing }), loginId, 'listing')).toEqual({
+        result: 'failed',
+        reason: 'deliveryFailed',
+        approvalRequested: false,
+      });
+      expect(await sql`select * from bank_login_listing where login_id = ${loginId} order by position`).toEqual(before);
+      expect(await loginRow(sql, loginId)).toMatchObject({ last_run_result: 'failed', last_run_reason: 'deliveryFailed' });
+    });
+  });
+
   test('a failing start still finishes the run and a failing finish does not throw', async () => {
     await withJobs(async ({ sql, runs, deps, seedLogin }) => {
       const loginId = await seedLogin();

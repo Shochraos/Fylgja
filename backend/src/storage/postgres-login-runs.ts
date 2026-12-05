@@ -1,4 +1,6 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import type { DepotOutcome } from '../banking/depot-sync';
+import type { FailureReason } from '../banking/fints/types';
 import type { ListedEntry } from '../banking/listed-entry';
 import type { RunSummary } from '../banking/run-summary';
 import type { Database } from './database';
@@ -61,8 +63,18 @@ export class PostgresLoginRuns {
       .where(eq(bankLogins.id, loginId));
   }
 
-  async recordDepot(depotKey: string, result: string, reason: string | null, at: Date): Promise<void> {
-    await this.#db.update(depots).set({ lastRunAt: at, lastResult: result, lastReason: reason }).where(eq(depots.depotKey, depotKey));
+  async recordDepot(
+    loginId: string,
+    depotKey: string,
+    result: DepotOutcome['result']['kind'],
+    reason: FailureReason | null,
+    at: Date,
+  ): Promise<void> {
+    if (!isStoredUuid(loginId)) return;
+    await this.#db
+      .update(depots)
+      .set({ lastRunAt: at, lastResult: result, lastReason: reason })
+      .where(and(eq(depots.loginId, loginId), eq(depots.depotKey, depotKey)));
   }
 
   async replaceListing(loginId: string, entries: readonly ListedEntry<unknown>[], at: Date): Promise<void> {
