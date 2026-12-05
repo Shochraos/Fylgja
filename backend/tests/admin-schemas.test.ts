@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { z } from 'zod';
 import type { UserAdminStore } from '../src/auth/auth-store';
 import { setAdmin } from '../src/auth/user-administration';
 import {
@@ -70,6 +71,10 @@ test('the settings body allows only the known keys and leaves values to the doma
     { productId: 7 },
   ];
   for (const body of refused) expect(settingsBody.safeParse(body).success).toBe(false);
+});
+
+test('the published settings schema says a sync change needs at least one property', () => {
+  expect(z.toJSONSchema(settingsBody, { io: 'input', unrepresentable: 'any' }).properties?.sync).toMatchObject({ minProperties: 1 });
 });
 
 test('response schemas describe the JSON the routes send', () => {

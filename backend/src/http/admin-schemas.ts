@@ -16,7 +16,8 @@ const syncBody = z
     enabled: z.boolean().optional(),
     time: z.string().optional(),
   })
-  .refine((sync) => Object.keys(sync).length > 0);
+  .refine((sync) => Object.keys(sync).length > 0)
+  .meta({ minProperties: 1 });
 
 export const settingsBody = z.strictObject({
   registrationOpen: z.boolean().optional(),

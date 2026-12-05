@@ -367,6 +367,17 @@ describe.skipIf(!databaseAvailable)('admin OIDC settings', () => {
     });
   });
 
+  test('a label with a lone surrogate is refused and the file is unchanged', async () => {
+    await withProvider(async (server, provider, cookie) => {
+      const before = await readFile(server.configPath);
+      const response = await server.send('PUT', '/api/admin/settings', { oidc: oidcBody(provider, { label: 'x\ud800y' }) }, cookie);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'invalidRequest' });
+      expect(await readFile(server.configPath)).toEqual(before);
+      expect(server.app.config.current().oidc).toBeNull();
+    });
+  });
+
   test('an unreachable issuer answers oidcDiscoveryFailed and stores nothing', async () => {
     await withProvider(async (server, provider, cookie) => {
       const body = { registrationOpen: true, oidc: oidcBody(provider, { issuer: 'http://127.0.0.1:1/' }) };

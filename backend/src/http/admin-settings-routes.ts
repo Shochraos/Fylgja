@@ -71,7 +71,7 @@ export function parseSettingsUpdate(body: Body): SettingsUpdate | 'invalidReques
 async function settingsChange(
   context: AppContext,
   update: SettingsUpdate,
-): Promise<SettingsChange | 'invalidRequest' | 'publicUrlMissing' | 'oidcDiscoveryFailed'> {
+): Promise<SettingsChange | 'publicUrlMissing' | 'oidcDiscoveryFailed'> {
   const { oidc, ...rest } = update;
   if (oidc === undefined) return rest;
   const deps = {

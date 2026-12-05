@@ -194,8 +194,11 @@ describe.skipIf(!databaseAvailable)('PostgresSetupStore', () => {
         },
       );
       await Bun.sleep(300);
-      expect(settled).toBe(false);
-      release();
+      try {
+        expect(settled).toBe(false);
+      } finally {
+        release();
+      }
       await holder;
       expect(await waiting).toBe('setupClosed');
       expect(await sql`select username from users`).toEqual([{ username: 'holder' }]);

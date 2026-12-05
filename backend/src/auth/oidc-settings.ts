@@ -58,7 +58,7 @@ async function planFor(sessionKey: CryptoKey, update: OidcUpdate): Promise<OidcP
 export async function prepareOidc(
   deps: OidcPrepareDeps,
   update: OidcUpdate | null,
-): Promise<OidcPlan | 'invalidRequest' | 'publicUrlMissing' | 'oidcDiscoveryFailed'> {
+): Promise<OidcPlan | 'publicUrlMissing' | 'oidcDiscoveryFailed'> {
   if (update === null) return { kind: 'clear' };
   if (deps.publicUrl === undefined) return 'publicUrlMissing';
   if ((await deps.discover(update.issuer)) === 'oidcDiscoveryFailed') return 'oidcDiscoveryFailed';

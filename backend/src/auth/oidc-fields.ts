@@ -3,9 +3,10 @@ const clientIdMaximum = 255;
 const clientSecretMaximum = 1024;
 const labelMaximum = 100;
 const loopbackHosts = ['localhost', '127.0.0.1'];
+const loneSurrogate = /\p{Surrogate}/u;
 
 function boundedText(value: unknown, maximum: number): string | undefined {
-  if (typeof value !== 'string') return undefined;
+  if (typeof value !== 'string' || loneSurrogate.test(value)) return undefined;
   const trimmed = value.trim();
   const length = [...trimmed].length;
   return length >= 1 && length <= maximum ? trimmed : undefined;
