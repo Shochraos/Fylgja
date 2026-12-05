@@ -1,7 +1,7 @@
 import { and, asc, eq, exists, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { ingBankCode } from '../banking/fints/ing-account-match';
 import type { Database } from './database';
-import { accounts, bankLogins, depots } from './schema';
+import { accounts, bankLogins, depots, users } from './schema';
 
 export interface ScheduledLogin {
   readonly id: string;
@@ -22,9 +22,9 @@ export class PostgresScheduledLogins {
     return this.#db
       .select({ id: bankLogins.id, bankCode: bankLogins.bankCode, webSignInConfirmedAt: bankLogins.webSignInConfirmedAt })
       .from(bankLogins)
+      .innerJoin(users, and(eq(users.id, bankLogins.userId), isNull(users.disabledAt)))
       .where(
         and(
-          isNotNull(bankLogins.userId),
           eq(bankLogins.bankCode, ingBankCode),
           isNotNull(bankLogins.credentialsCiphertext),
           eq(bankLogins.authHalted, false),

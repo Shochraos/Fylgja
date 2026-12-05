@@ -117,17 +117,18 @@ describe.skipIf(!databaseAvailable)('the bank login configuration migration', ()
     });
   });
 
-  test('starts the web sign-in timer at the last update only for logins with stored credentials', async () => {
+  test('starts the web sign-in timer at the creation time only for logins with stored credentials', async () => {
     await withDatabaseAtMigration(listingMigration, async (url) => {
+      const added = new Date('2026-02-20T08:15:00.000Z');
       const stored = new Date('2026-03-01T09:30:00.000Z');
       const bare = new Date('2026-03-02T10:45:00.000Z');
       await withClient(url, async (sql) => {
         await sql`
-          insert into bank_logins (login_key, bank_code, auth_halted, updated_at, credentials_ciphertext)
-          values ('with-credentials', ${loginKey}, false, ${stored}, ${new Uint8Array([7, 8, 9])})`;
+          insert into bank_logins (login_key, bank_code, auth_halted, created_at, updated_at, credentials_ciphertext)
+          values ('with-credentials', ${loginKey}, false, ${added}, ${stored}, ${new Uint8Array([7, 8, 9])})`;
         await sql`
-          insert into bank_logins (login_key, bank_code, auth_halted, updated_at)
-          values ('without-credentials', ${loginKey}, true, ${bare})`;
+          insert into bank_logins (login_key, bank_code, auth_halted, created_at, updated_at)
+          values ('without-credentials', ${loginKey}, true, ${added}, ${bare})`;
         expect(
           await sql`select column_name from information_schema.columns
             where table_name = 'bank_logins' and column_name = 'web_sign_in_confirmed_at'`,
@@ -135,9 +136,9 @@ describe.skipIf(!databaseAvailable)('the bank login configuration migration', ()
       });
       await migrateFully(url);
       await withClient(url, async (sql) => {
-        expect(await sql`select login_key, web_sign_in_confirmed_at, updated_at from bank_logins order by login_key`).toEqual([
-          { login_key: 'with-credentials', web_sign_in_confirmed_at: stored, updated_at: stored },
-          { login_key: 'without-credentials', web_sign_in_confirmed_at: null, updated_at: bare },
+        expect(await sql`select login_key, web_sign_in_confirmed_at, created_at, updated_at from bank_logins order by login_key`).toEqual([
+          { login_key: 'with-credentials', web_sign_in_confirmed_at: added, created_at: added, updated_at: stored },
+          { login_key: 'without-credentials', web_sign_in_confirmed_at: null, created_at: added, updated_at: bare },
         ]);
       });
     });

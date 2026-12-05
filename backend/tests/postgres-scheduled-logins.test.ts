@@ -136,6 +136,33 @@ describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
     });
   });
 
+  test('leave out the login of a disabled user until the user is enabled again', async () => {
+    await withTestDatabase(async (url) => {
+      const db = openDatabase(url);
+      try {
+        await withClient(url, async (sql) => {
+          const bob = await seedBareUser(sql, 'bob');
+          const loginId = await seedLogin(sql, {
+            loginKey: 'held-by-bob',
+            createdAt: '2026-01-01T00:00:00Z',
+            userId: bob,
+            confirmedAt: confirmed,
+            account: true,
+          });
+          const logins = new PostgresScheduledLogins(db);
+          const listed = [{ id: loginId, bankCode: ing, webSignInConfirmedAt: confirmed }];
+          expect(await logins.candidates()).toEqual(listed);
+          await sql`update users set disabled_at = now() where id = ${bob}`;
+          expect(await logins.candidates()).toEqual([]);
+          await sql`update users set disabled_at = null where id = ${bob}`;
+          expect(await logins.candidates()).toEqual(listed);
+        });
+      } finally {
+        await closeDatabase(db);
+      }
+    });
+  });
+
   test('order logins created at the same time by id and list none in an empty database', async () => {
     await withTestDatabase(async (url) => {
       const db = openDatabase(url);
