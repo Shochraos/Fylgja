@@ -5,7 +5,9 @@ import { eq } from 'drizzle-orm';
 import type { AccountState, AccountTransaction, CommittedState, Delivery, StoredBooking } from '../src/banking/account-store';
 import type { LoginIdentity } from '../src/banking/account-store-checks';
 import { ValidationError } from '../src/banking/fints/checks';
+import type { Booking, ReadAccount } from '../src/banking/fints/types';
 import { stateDigest } from '../src/banking/state-values';
+import { syncAccount } from '../src/banking/sync';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import type { DatabaseSettings } from '../src/storage/database-settings';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
@@ -39,6 +41,34 @@ import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const acknowledge = { acknowledgeUnknownOutcome: true } as const;
+const readWindow = { accountKey, ...window } as const;
+const purchase: Booking = {
+  entryStatus: 'booked',
+  bookingDate: '2026-01-11',
+  valueDate: '2026-01-12',
+  amountMinor: -155n,
+  currency: 'EUR',
+};
+
+function closingReader(bookings: readonly Booking[], closingMinor: bigint): ReadAccount {
+  return async (request) => ({
+    kind: 'complete',
+    bookings,
+    pending: [],
+    balance,
+    closingBalance: { day: request.to, amountMinor: closingMinor, currency: 'EUR' },
+    session: 'fixture-session',
+  });
+}
+
+async function storedState(sql: SQL) {
+  return {
+    counts: await counts(sql),
+    state: await sql`select window_from::text, window_to::text, through::text from sync_state`,
+    bookings: await sql`select id, last_seen_run::text from bookings order by id`,
+    closings: await sql`select sync_run_id::text, day::text, amount_minor::text, currency from closing_balances order by id`,
+  };
+}
 
 function withCommitted(state: AccountState, patch: Partial<CommittedState>): AccountState {
   if (!state.committed) throw new Error('no committed state');
@@ -97,6 +127,47 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
           expect(runs).toEqual([{ result: 'complete', added: 3, from: window.from, to: window.to }]);
           const ids = await sql`select first_seen_run = last_seen_run as same from bookings`;
           expect(ids).toEqual([{ same: true }, { same: true }, { same: true }]);
+        });
+      });
+    });
+  });
+
+  test('a complete sync writes one closing balance row with its run, the window end, the amount and the currency', async () => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store) => {
+        const result = await syncAccount(store, readWindow, closingReader([purchase], -big));
+        expect(result).toMatchObject({ kind: 'complete', closingBalance: { day: window.to, amountMinor: -big, currency: 'EUR' } });
+        await withClient(database, async (sql) => {
+          expect(
+            await sql`select c.sync_run_id = r.id as same_run, c.day = r.window_to as window_end, c.day::text as day,
+              c.amount_minor::text as amount, c.currency, a.account_key
+              from closing_balances c join sync_runs r on r.id = c.sync_run_id join accounts a on a.id = c.account_id`,
+          ).toEqual([
+            { same_run: true, window_end: true, day: window.to, amount: '-9007199254740993', currency: 'EUR', account_key: accountKey },
+          ]);
+          expect(await sql`select result from sync_runs`).toEqual([{ result: 'complete' }]);
+        });
+      });
+    });
+  });
+
+  test('a sync whose closing insert fails returns deliveryFailed and writes no booking, snapshot or closing row', async () => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store) => {
+        expect(await syncAccount(store, readWindow, closingReader([purchase], 1n))).toMatchObject({ kind: 'complete' });
+        await withClient(database, async (sql) => {
+          const before = await storedState(sql);
+          await sql`create function refuse_closing() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$`;
+          await sql`create trigger refuse_closing before insert on closing_balances for each row execute function refuse_closing()`;
+          const later = { ...purchase, bookingDate: '2026-01-20', valueDate: '2026-01-20' };
+          expectSafeDiagnostic(await syncAccount(store, readWindow, closingReader([purchase, later], 2n))).toEqual({
+            kind: 'deliveryFailed',
+            reason: 'deliveryFailed',
+          });
+          const after = await storedState(sql);
+          expect(after).toEqual({ ...before, counts: { bookings: 1, snapshots: 1, states: 1, runs: 2, open: 0 } });
+          expect(before.counts).toEqual({ bookings: 1, snapshots: 1, states: 1, runs: 1, open: 0 });
+          expect(await sql`select result from sync_runs order by id`).toEqual([{ result: 'complete' }, { result: 'rejected' }]);
         });
       });
     });

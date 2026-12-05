@@ -7,7 +7,8 @@ import { type RunSummary, summarizeListing, summarizeSync } from '../src/banking
 import type { SyncResult } from '../src/banking/sync';
 
 const balance = { kind: 'booked', amountMinor: 0n, currency: 'EUR', observedAt: '2026-03-15T08:00:00.000Z' } as const;
-const completeResult: SyncResult = { kind: 'complete', added: 0, bookings: [], newBookings: [], balance, pending: [] };
+const closingBalance = { day: '2026-03-14', amountMinor: 0n, currency: 'EUR' } as const;
+const completeResult: SyncResult = { kind: 'complete', added: 0, bookings: [], newBookings: [], balance, pending: [], closingBalance };
 const statement = { statementDate: '2026-03-14', holdings: [] };
 
 type DepotRead = Exclude<DepotReadResult, { kind: 'complete' }>;

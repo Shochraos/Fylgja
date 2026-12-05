@@ -250,6 +250,24 @@ export const pendingBookings = pgTable(
   ],
 );
 
+export const closingBalances = pgTable(
+  'closing_balances',
+  {
+    id: runId('id').primaryKey().generatedAlwaysAsIdentity(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    syncRunId: runId('sync_run_id')
+      .notNull()
+      .unique()
+      .references(() => syncRuns.id),
+    day: day('day').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+  },
+  (table) => [index('closing_balances_account_day_idx').on(table.accountId, table.day)],
+);
+
 export const syncState = pgTable('sync_state', {
   accountId: uuid('account_id')
     .primaryKey()

@@ -27,7 +27,7 @@ import {
 } from '../../src/banking/account-store-checks';
 import { type CommitAttempt, runWithSingleCommit } from '../../src/banking/commit-outcome';
 import { ValidationError } from '../../src/banking/fints/checks';
-import type { FailureReason, PendingEntry } from '../../src/banking/fints/types';
+import type { ClosingBalance, FailureReason, PendingEntry } from '../../src/banking/fints/types';
 import { LoginScopes, mayOpenJournal, startLoginWrite } from '../../src/banking/login-scope';
 import { isAccountKey, isSession } from '../../src/banking/state-values';
 
@@ -63,6 +63,7 @@ export interface MemoryAccountData {
   bookings: Map<string, MemoryBooking>;
   balances: MemoryBalance[];
   pending: readonly PendingEntry[];
+  closingBalances: ClosingBalance[];
   runs: MemoryRun[];
 }
 
@@ -72,7 +73,7 @@ export interface MemoryBankData {
 }
 
 type LoginFields = Pick<MemoryLoginData, 'authHalted' | 'session' | 'sessionKey'>;
-type AccountFields = Pick<MemoryAccountData, 'checkpoint' | 'bookings' | 'balances' | 'pending'>;
+type AccountFields = Pick<MemoryAccountData, 'checkpoint' | 'bookings' | 'balances' | 'pending' | 'closingBalances'>;
 type LoginWrite = { readonly kind: 'state'; readonly next: LoginState } | { readonly kind: 'session'; readonly session: string };
 type Saved = 'saved' | 'halted';
 
@@ -207,6 +208,7 @@ export class MemoryAccountStore implements BankStore {
         bookings: new Map(),
         balances: [],
         pending: Object.freeze([]),
+        closingBalances: [],
         runs: [],
       });
     }
@@ -327,6 +329,7 @@ export class MemoryAccountStore implements BankStore {
     const bookings = new Map(target.bookings);
     const balances = [...target.balances];
     let pending = target.pending;
+    const closingBalances = [...target.closingBalances];
     if (delivery === undefined) {
       if (!sameCommitted(next.committed, state.committed)) return rejected;
     } else {
@@ -337,6 +340,10 @@ export class MemoryAccountStore implements BankStore {
         balances.push({ amountMinor, currency: balanceCurrency, observedAt: new Date(observedAt).toISOString() });
       }
       if (delivery.pending !== undefined) pending = pendingRows(delivery.pending);
+      if (delivery.closingBalance !== undefined) {
+        const { day, amountMinor, currency: closingCurrency } = delivery.closingBalance;
+        closingBalances.push(Object.freeze({ day, amountMinor, currency: closingCurrency }));
+      }
     }
     const committed = next.committed;
     const login = { authHalted: next.authHalted, session: next.session, sessionKey: next.session === null ? null : this.#sessionKey };
@@ -345,6 +352,7 @@ export class MemoryAccountStore implements BankStore {
       bookings,
       balances,
       pending,
+      closingBalances,
     };
     try {
       if (!sameState(loadState(login, account, this.#sessionKey), next)) return rejected;

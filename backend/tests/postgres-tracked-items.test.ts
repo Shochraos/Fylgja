@@ -472,6 +472,7 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
           bookings: 1,
           pending_bookings: 1,
           balance_snapshots: 1,
+          closing_balances: 1,
           sync_state: 1,
           account_access: 1,
         }),

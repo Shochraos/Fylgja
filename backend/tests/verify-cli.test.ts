@@ -69,6 +69,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       'PASS  Overlapping read adds one booking',
       'PASS  Replaying the same period adds none',
       'PASS  Delivered bookings stored once by ID',
+      'PASS  Closing balance stored with each complete read',
       'PASS  Confirmed empty period',
       'PASS  challenge: actionRequired (approvalRequired), checkpoint unchanged',
       'PASS  interrupted: incomplete (transportFailed), checkpoint unchanged',

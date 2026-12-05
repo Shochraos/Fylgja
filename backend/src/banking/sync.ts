@@ -2,7 +2,16 @@ import type { AccountState, AccountStore, BookingEvidence, BookingOccurrence, De
 import { bookingEvidence, bookingId, bookingMatchKey } from './booking-identity';
 import { haltsAuthentication } from './fints/auth-halt-reasons';
 import { isRecord, isUnknownArray } from './fints/checks';
-import type { BookedBalance, Booking, FailureReason, PendingEntry, ReadAccount, ReadResult, ReadWindow } from './fints/types';
+import type {
+  BookedBalance,
+  Booking,
+  ClosingBalance,
+  FailureReason,
+  PendingEntry,
+  ReadAccount,
+  ReadResult,
+  ReadWindow,
+} from './fints/types';
 import { isFailureReason } from './fints/types';
 import { isAccountKey, isCurrency, isDate, isObservationTime, isOptionalDate, isSession } from './state-values';
 
@@ -18,6 +27,7 @@ export type SyncResult =
       readonly newBookings: readonly SyncedBooking[];
       readonly balance: BookedBalance;
       readonly pending: readonly PendingEntry[];
+      readonly closingBalance: ClosingBalance;
     }
   | { readonly kind: 'actionRequired'; readonly reason: FailureReason }
   | { readonly kind: 'incomplete'; readonly reason: FailureReason }
@@ -88,6 +98,13 @@ function readBalance(input: unknown, end: string): BookedBalance | undefined {
   if (!isAmount(amountMinor) || !isCurrency(currency)) return;
   if (!isObservationTime(observedAt) || end > observedAt.slice(0, 10)) return;
   return Object.freeze({ kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt).toISOString() });
+}
+
+function readClosingBalance(input: unknown, end: string, balance: BookedBalance): ClosingBalance | undefined {
+  if (!isRecord(input)) return;
+  const { day, amountMinor, currency } = input;
+  if (!isDate(day) || day !== end || !isAmount(amountMinor) || !isCurrency(currency) || currency !== balance.currency) return;
+  return Object.freeze({ day, amountMinor, currency });
 }
 
 interface CurrentOccurrence {
@@ -192,7 +209,7 @@ function reconcile(
 }
 
 type DecodedReadResult =
-  | Omit<Extract<ReadResult, { kind: 'complete' }>, 'closingBalance'>
+  | Extract<ReadResult, { kind: 'complete' }>
   | Extract<SyncResult, { kind: 'actionRequired' | 'incomplete' | 'failed' | 'authHalted' }>;
 
 function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResult {
@@ -222,12 +239,14 @@ function decodeReadResult(result: unknown, request: ReadWindow): DecodedReadResu
         if (!isSession(session)) return invalidComplete;
         const balance = readBalance(result.balance, request.to);
         if (!balance) return invalidComplete;
+        const closingBalance = readClosingBalance(result.closingBalance, request.to, balance);
+        if (!closingBalance) return invalidComplete;
         const bookings = readBookings(result.bookings, request);
         if (!bookings) return invalidComplete;
         const pending = readPending(result.pending);
         if (!pending) return invalidComplete;
 
-        return { kind: 'complete', session, balance, bookings, pending };
+        return { kind: 'complete', session, balance, closingBalance, bookings, pending };
       }
       default:
         return invalidRead;
@@ -284,17 +303,17 @@ export async function syncAccount(store: AccountStore, window: ReadWindow, reade
       return decoded;
     }
     if (decoded.kind !== 'complete') return decoded;
-    const { session, balance, bookings, pending } = decoded;
+    const { session, balance, closingBalance, bookings, pending } = decoded;
 
     const reconciliation = reconcile(state.committed?.rows ?? [], bookings, request);
     if ('kind' in reconciliation) return reconciliation;
     const { bookings: identified, newBookings, rows, stored } = reconciliation;
-    const delivery: Delivery = Object.freeze({ bookings: stored, balance, added: newBookings.length, pending });
+    const delivery: Delivery = Object.freeze({ bookings: stored, balance, added: newBookings.length, pending, closingBalance });
     try {
       await commit(nextState(state, request, session, rows, balance), delivery);
     } catch {
       return { kind: 'deliveryFailed', reason: 'deliveryFailed' };
     }
-    return { kind: 'complete', added: newBookings.length, bookings: identified, newBookings, balance, pending };
+    return { kind: 'complete', added: newBookings.length, bookings: identified, newBookings, balance, pending, closingBalance };
   });
 }

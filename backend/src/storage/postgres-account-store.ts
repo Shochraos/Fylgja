@@ -34,6 +34,7 @@ import type { FailureReason } from '../banking/fints/types';
 import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-scope';
 import { isAccountKey, isCurrency } from '../banking/state-values';
 import type { Database, Transaction } from './database';
+import { insertClosingRow } from './postgres-closing-rows';
 import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy } from './postgres-login-rows';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { replacePendingRows } from './postgres-pending-rows';
@@ -355,6 +356,7 @@ export class PostgresAccountStore implements BankStore {
         .insert(balanceSnapshots)
         .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
     }
+    if (delivery.closingBalance !== undefined) await insertClosingRow(tx, accountId, runId, delivery.closingBalance);
     if (delivery.pending !== undefined) await replacePendingRows(tx, accountId, runId, delivery.pending);
   }
 

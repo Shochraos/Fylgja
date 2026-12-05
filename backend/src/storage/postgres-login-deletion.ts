@@ -7,6 +7,7 @@ import {
   bankLoginListing,
   bankLogins,
   bookings,
+  closingBalances,
   depotAccess,
   depotHoldings,
   depotStatements,
@@ -51,6 +52,7 @@ export async function deleteAccounts(tx: Transaction, accountIds: readonly strin
   await tx.delete(balanceSnapshots).where(inArray(balanceSnapshots.accountId, accountIds));
   await tx.delete(bookings).where(inArray(bookings.accountId, accountIds));
   await tx.delete(syncState).where(inArray(syncState.accountId, accountIds));
+  await tx.delete(closingBalances).where(inArray(closingBalances.accountId, accountIds));
   await tx.delete(syncRuns).where(inArray(syncRuns.accountId, accountIds));
   await tx.delete(accountAccess).where(inArray(accountAccess.accountId, accountIds));
   await tx.delete(accounts).where(inArray(accounts.id, accountIds));

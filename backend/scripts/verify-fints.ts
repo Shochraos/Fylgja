@@ -23,6 +23,7 @@ export const checkOrder = [
   'overlap',
   'replay',
   'stored',
+  'closing',
   'empty',
   'challenge',
   'interrupted',
@@ -42,6 +43,7 @@ const checkNames: Readonly<Record<CheckSlot, string>> = {
   overlap: 'Overlapping read adds one booking',
   replay: 'Replaying the same period adds none',
   stored: 'Delivered bookings stored once by ID',
+  closing: 'Closing balance stored with each complete read',
   empty: 'Confirmed empty period',
   challenge: 'challenge',
   interrupted: 'interrupted',
@@ -76,6 +78,7 @@ const rejectBookings = `
   create trigger verify_reject_bookings before insert or update on bookings
     for each row execute function verify_reject_bookings();`;
 const acceptBookings = 'drop trigger verify_reject_bookings on bookings; drop function verify_reject_bookings();';
+const fixtureClosing = { initial: '7532', repeat: '7533', empty: '10000' } as const;
 
 function fixtureReader(scenario: IngScenario) {
   return createIngReader(fakeIng, fakeIngBank(scenario).exchange, fakeNow);
@@ -100,7 +103,19 @@ async function storedState(sql: SQL): Promise<string> {
   const rows = await sql`select id, booking_date::text, value_date::text, amount_minor::text, currency, description,
     bank_reference, match_key, occurrence, text_digest, reference_digest, last_seen_run::text from bookings order by id`;
   const snapshots = await sql`select count(*)::int as count from balance_snapshots`;
-  return JSON.stringify({ state, rows, snapshots });
+  const closings = await sql`select id::text, sync_run_id::text, day::text, amount_minor::text, currency from closing_balances order by id`;
+  return JSON.stringify({ state, rows, snapshots, closings });
+}
+
+async function closingStored(sql: SQL, scenario: keyof typeof fixtureClosing): Promise<boolean> {
+  const rows: { day: string; amount: string; currency: string; runs: number; closings: number }[] = await sql`
+    select c.day::text as day, c.amount_minor::text as amount, c.currency,
+      (select count(*)::int from sync_runs where result = 'complete') as runs,
+      (select count(*)::int from closing_balances) as closings
+    from closing_balances c join accounts a on a.id = c.account_id
+    where a.account_key = ${account.accountKey} order by c.id desc limit 1`;
+  const [row] = rows;
+  return row?.day === fakeWindow.to && row.amount === fixtureClosing[scenario] && row.currency === ingCurrency && row.runs === row.closings;
 }
 
 async function storedBookings(sql: SQL): Promise<Map<string, SyncedBooking>> {
@@ -174,9 +189,13 @@ async function verifyOverlap(store: PostgresAccountStore, sql: SQL, checks: Chec
     return undefined;
   }
   checks.set('initial', [checkNames.initial, initialHeld(initial)]);
+  const closings = [await closingStored(sql, 'initial')];
   checks.set('delivery', await rejectedRead(store, sql));
   const repeat = await syncAccount(store, fakeWindow, fixtureReader('repeat'));
+  closings.push(await closingStored(sql, 'repeat'));
   const replay = await syncAccount(store, fakeWindow, fixtureReader('repeat'));
+  closings.push(await closingStored(sql, 'repeat'));
+  checks.set('closing', [checkNames.closing, closings.every(Boolean)]);
   const replayHeld =
     replay.kind === 'complete' &&
     replay.added === 0 &&
@@ -217,6 +236,12 @@ async function verifyStops(store: PostgresAccountStore, sql: SQL, checks: Checks
       !('reason' in halted) &&
       !attempted,
   ]);
+}
+
+async function emptyRead(store: PostgresAccountStore, sql: SQL): Promise<[string, boolean]> {
+  const empty = await syncAccount(store, fakeWindow, fixtureReader('empty'));
+  const held = empty.kind === 'complete' && empty.bookings.length === 0 && (await closingStored(sql, 'empty'));
+  return completeCheck(checkNames.empty, empty, held);
 }
 
 async function withStore<R>(
@@ -323,10 +348,7 @@ async function verify(server: DatabaseSettings): Promise<boolean> {
       return result;
     }),
   );
-  const empty = await withScratchDatabase(server, (database) =>
-    withStore(database, key, (store) => syncAccount(store, fakeWindow, fixtureReader('empty'))),
-  );
-  checks.set('empty', completeCheck(checkNames.empty, empty, empty.kind === 'complete' && empty.bookings.length === 0));
+  checks.set('empty', await withScratchDatabase(server, (database) => withStore(database, key, emptyRead)));
   const several = await withScratchDatabase(server, (database) =>
     withStore(
       database,
