@@ -18,13 +18,13 @@ interface Harness {
 }
 
 async function withHarness(run: (harness: Harness) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     let now = start;
-    const settings = { database: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
+    const settings = { database: database, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
     const app = createAppContext(db, settings, () => now);
     try {
-      await withClient(url, (sql) =>
+      await withClient(database, (sql) =>
         run({
           app,
           sql,

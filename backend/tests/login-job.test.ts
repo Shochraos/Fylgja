@@ -52,10 +52,10 @@ interface Context {
 
 async function withJobs(run: (context: Context) => Promise<void>): Promise<void> {
   const key = await newKey();
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, async (sql) => {
+      await withClient(database, async (sql) => {
         const runs = new PostgresLoginRuns(db);
         const stored = new PostgresBankCredentials(db, key);
         const deps = (bank: Bank, overrides: Partial<LoginJobDeps> = {}): LoginJobDeps => ({

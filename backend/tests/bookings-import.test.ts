@@ -113,9 +113,9 @@ async function withMemory(run: (harness: Harness) => Promise<void>): Promise<voi
 }
 
 async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
+  await withTestDatabase(async (database) => {
     const key = await newKey();
-    const db = openDatabase(url);
+    const db = openDatabase(database);
     try {
       const store = new PostgresAccountStore(db, key, account);
       expect(await store.withLogin(account.bankCode, async (tx) => tx.state)).toEqual({ authHalted: false, session: null });
@@ -132,7 +132,7 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
             login: await db.select().from(bankLogins),
           }),
         rejectCommits: async () => {
-          const client = new SQL(sqlOptions(url));
+          const client = new SQL(sqlOptions(database));
           try {
             await client.unsafe(rejectBookings);
           } finally {

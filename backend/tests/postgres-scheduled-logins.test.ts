@@ -60,10 +60,10 @@ async function seedLogin(sql: SQL, input: SeededLogin): Promise<string> {
 
 describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
   test('list only held ING logins with credentials, no halt, no open journal, no approval need and something tracked', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const alice = await seedBareUser(sql, 'alice');
           const started = new Date('2026-03-02T06:00:00.000Z');
           const depotOnly = await seedLogin(sql, { loginKey: 'depot-only', createdAt: '2026-01-03T00:00:00Z', userId: alice, depot: true });
@@ -118,10 +118,10 @@ describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
   });
 
   test('leave out a login of another bank that is otherwise eligible', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const alice = await seedBareUser(sql, 'alice');
           const eligible = { createdAt: '2026-01-01T00:00:00Z', userId: alice, confirmedAt: confirmed, account: true, depot: true };
           await seedLogin(sql, { ...eligible, loginKey: 'other-bank', bankCode: otherBank });
@@ -137,10 +137,10 @@ describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
   });
 
   test('leave out the login of a disabled user until the user is enabled again', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const bob = await seedBareUser(sql, 'bob');
           const loginId = await seedLogin(sql, {
             loginKey: 'held-by-bob',
@@ -164,10 +164,10 @@ describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
   });
 
   test('order logins created at the same time by id and list none in an empty database', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const logins = new PostgresScheduledLogins(db);
           expect(await logins.candidates()).toEqual([]);
           const alice = await seedBareUser(sql, 'alice');

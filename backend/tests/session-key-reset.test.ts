@@ -66,11 +66,11 @@ describe('a lost session key', () => {
       for (const name of ['first', 'second']) {
         keys.set(name, await newKey());
       }
-      await withTestDatabase(async (url) => {
+      await withTestDatabase(async (database) => {
         await lostKeyScenario(async (name, run) => {
           const key = keys.get(name);
           if (!key) throw new Error('unknown key');
-          const db = openDatabase(url);
+          const db = openDatabase(database);
           try {
             return await run(new PostgresAccountStore(db, key, account));
           } finally {

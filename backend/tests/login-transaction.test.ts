@@ -75,10 +75,10 @@ const withMemory: WithHarness = async (run) => {
 };
 
 const withPostgres: WithHarness = async (run) => {
-  await withTestDatabase(async (url) => {
+  await withTestDatabase(async (database) => {
     const keys = { first: await newKey(), second: await newKey() };
-    const db: Database = openDatabase(url);
-    const sql = new SQL(sqlOptions(url));
+    const db: Database = openDatabase(database);
+    const sql = new SQL(sqlOptions(database));
     try {
       const store = (sessionKey: 'first' | 'second' = 'first') => new PostgresAccountStore(db, keys[sessionKey], [first, second]);
       await run({

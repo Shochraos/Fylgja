@@ -24,11 +24,11 @@ interface Fixture {
 }
 
 async function withLogins(run: (fixture: Fixture) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
       const key = await newKey();
-      await withClient(url, (sql) => run({ db, sql, key, logins: new PostgresBankLogins(db, new PostgresBankCredentials(db, key)) }));
+      await withClient(database, (sql) => run({ db, sql, key, logins: new PostgresBankLogins(db, new PostgresBankCredentials(db, key)) }));
     } finally {
       await closeDatabase(db);
     }

@@ -9,10 +9,10 @@ import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 const missing = '00000000-0000-4000-8000-000000000000';
 
 async function withLocks(run: (db: Database, sql: SQL, held: HeldData) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, async (sql) => run(db, sql, await seedHeldData(sql, await seedBareUser(sql, 'alice'), 'alice-login')));
+      await withClient(database, async (sql) => run(db, sql, await seedHeldData(sql, await seedBareUser(sql, 'alice'), 'alice-login')));
     } finally {
       await closeDatabase(db);
     }

@@ -10,10 +10,10 @@ import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 const perLogin = eachTable(1);
 
 async function withDeletion(run: (db: Database, sql: SQL) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run(db, sql));
+      await withClient(database, (sql) => run(db, sql));
     } finally {
       await closeDatabase(db);
     }

@@ -19,11 +19,11 @@ test('answers undefined for a database that cannot be reached', async () => {
 
 describe.skipIf(!databaseAvailable)('openMigratedDatabase', () => {
   test('opens and migrates a fresh database', async () => {
-    await withTestDatabase(async (url) => {
-      const db = await openMigratedDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = await openMigratedDatabase(database);
       if (db === undefined) throw new Error('not opened');
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const rows: { id: number }[] = await sql`select id from app_settings`;
           expect(rows).toEqual([{ id: 1 }]);
         });

@@ -32,14 +32,16 @@ interface Fixture {
 }
 
 async function withCredentials(run: (fixture: Fixture) => Promise<void>, defaultIsolation?: string): Promise<void> {
-  await withTestDatabase(async (url) => {
+  await withTestDatabase(async (database) => {
     if (defaultIsolation !== undefined) {
-      await withClient(url, (sql) => sql.unsafe(`alter database ${url.name} set default_transaction_isolation = '${defaultIsolation}'`));
+      await withClient(database, (sql) =>
+        sql.unsafe(`alter database ${database.name} set default_transaction_isolation = '${defaultIsolation}'`),
+      );
     }
-    const db = openDatabase(url);
+    const db = openDatabase(database);
     try {
       const key = await newKey();
-      await withClient(url, (sql) => run({ db, sql, key, store: new PostgresBankCredentials(db, key) }));
+      await withClient(database, (sql) => run({ db, sql, key, store: new PostgresBankCredentials(db, key) }));
     } finally {
       await closeDatabase(db);
     }

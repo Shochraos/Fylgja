@@ -19,8 +19,8 @@ interface Deps {
 }
 
 async function withRegistration(run: (deps: Deps) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
       await run({ users: new PostgresUserStore(db), settings: new PostgresAppSettingsStore(db), now });
     } finally {

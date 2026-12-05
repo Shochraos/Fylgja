@@ -42,10 +42,10 @@ async function seedLogin(sql: SQL, key = loginKey): Promise<string> {
 }
 
 async function withDepotDatabase(run: (database: DatabaseSettings, db: Database, sql: SQL) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run(url, db, sql));
+      await withClient(database, (sql) => run(database, db, sql));
     } finally {
       await closeDatabase(db);
     }
@@ -70,7 +70,7 @@ const noBankData = { bookings: 0, snapshots: 0, states: 0, runs: 0, open: 0 };
 
 describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   test('stores a snapshot digit for digit and touches no booking table', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       const loginId = await seedLogin(sql);
       const before = Date.now();
       expect(await new PostgresDepotStore(db, loginKey, [depot, other]).saveDepotStatement(depot.depotKey, exact)).toEqual({
@@ -179,7 +179,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('a second read appends a second snapshot to the same depot row', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       const store = new PostgresDepotStore(db, loginKey, [depot]);
       expect(await store.saveDepotStatement(depot.depotKey, fakeDepotStatement)).toEqual({ kind: 'saved' });
@@ -206,7 +206,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('saves an empty statement with no holdings', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       const store = new PostgresDepotStore(db, loginKey, [depot]);
       expect(await store.saveDepotStatement(depot.depotKey, { statementDate: '2026-01-31', holdings: [] })).toEqual({ kind: 'saved' });
@@ -218,7 +218,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
     ['another depot number', { ...depot, depotNumber: '45' }],
     ['another bank code', { ...depot, bankCode: '12345678' }],
   ])('a stored depot with %s refuses the configured one and writes nothing', async (_label, changed) => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       expect(await new PostgresDepotStore(db, loginKey, [depot]).saveDepotStatement(depot.depotKey, fakeDepotStatement)).toEqual({
         kind: 'saved',
@@ -233,7 +233,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('a depot stored under another login refuses the configured one and writes nothing', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       await seedLogin(sql, '12345678');
       expect(await new PostgresDepotStore(db, loginKey, [depot]).saveDepotStatement(depot.depotKey, fakeDepotStatement)).toEqual({
@@ -246,7 +246,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('a depot number already stored under another key on the login, with or without leading zeros, refuses the configured one and writes nothing', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       const loginId = await seedLogin(sql);
       await sql`insert into depots (depot_key, bank_code, depot_number, created_at, login_id) values ('d-api', ${loginKey}, '0000000045', now(), ${loginId})`;
       for (const depotNumber of ['0000000045', '45']) {
@@ -268,7 +268,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('a depot whose bank code differs from its UUID login bank code saves nothing and is accountKeyMismatch', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       const uuidKey = crypto.randomUUID();
       await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${uuidKey}, ${uuidKey}, ${loginKey}, now())`;
       const foreign = new PostgresDepotStore(db, uuidKey, [{ ...depot, bankCode: '12345678' }]);
@@ -283,7 +283,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('an unknown depot key, an invalid profile, an invalid statement or a missing login writes nothing', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       const store = new PostgresDepotStore(db, loginKey, [depot]);
       expect(await store.saveDepotStatement(depot.depotKey, fakeDepotStatement)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
       await seedLogin(sql);
@@ -301,7 +301,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('a database refusal rolls the whole snapshot back and reports deliveryFailed without its text', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       await sql.unsafe(`
         create function refuse_holding() returns trigger language plpgsql as $$
@@ -318,7 +318,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('a read-back that differs from the statement reports stateWriteFailed and writes nothing', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       await sql.unsafe(`
         create function pad_quantity() returns trigger language plpgsql as $$
@@ -334,7 +334,7 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
   });
 
   test('a statement row that differs on read-back reports stateWriteFailed and writes nothing', async () => {
-    await withDepotDatabase(async (_url, db, sql) => {
+    await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       await sql.unsafe(`
         create function shift_date() returns trigger language plpgsql as $$

@@ -34,10 +34,10 @@ function caller(user: UserRecord, sessionId: string): PasswordChangeCaller {
 }
 
 async function withStores(run: (fixture: Fixture) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) =>
+      await withClient(database, (sql) =>
         run({
           users: new PostgresUserStore(db),
           sessions: new PostgresSessionStore(db),

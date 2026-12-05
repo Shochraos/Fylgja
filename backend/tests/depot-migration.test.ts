@@ -59,14 +59,14 @@ function constraints(sql: SQL, table: string) {
 
 describe.skipIf(!databaseAvailable)('the depot migration', () => {
   test('keeps bookings, pending rows and a halted login unchanged and adds three empty depot tables', async () => {
-    await withDatabaseAtMigration(pendingMigration, async (url) => {
-      const before = await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(pendingMigration, async (database) => {
+      const before = await withClient(database, async (sql) => {
         await seedPendingVersion(sql);
         expect(await sql`select to_regclass('public.depots') as name`).toEqual([{ name: null }]);
         return kept(sql);
       });
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select auth_halted from bank_logins`).toEqual([{ auth_halted: true }]);
         expect(

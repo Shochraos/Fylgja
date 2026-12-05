@@ -62,14 +62,14 @@ function kept(sql: SQL) {
 
 describe.skipIf(!databaseAvailable)('the pending bookings migration', () => {
   test('keeps bookings, the checkpoint, a halted login and an unfinished run unchanged and adds an empty pending_bookings table', async () => {
-    await withDatabaseAtMigration(loginMigration, async (url) => {
-      const before = await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(loginMigration, async (database) => {
+      const before = await withClient(database, async (sql) => {
         await seedLoginVersion(sql);
         expect(await sql`select to_regclass('public.pending_bookings') as name`).toEqual([{ name: null }]);
         return kept(sql);
       });
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select count(*)::int as n from pending_bookings`).toEqual([{ n: 0 }]);
         expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 7 }]);
@@ -84,7 +84,7 @@ describe.skipIf(!databaseAvailable)('the pending bookings migration', () => {
           { conname: 'pending_bookings_sync_run_id_sync_runs_id_fk' },
         ]);
       });
-      const db = openDatabase(url);
+      const db = openDatabase(database);
       try {
         const store = new PostgresAccountStore(db, await newKey(), [account, second]);
         const interrupted = { kind: 'recoveryRequired', reason: 'interruptedRun' } as const;

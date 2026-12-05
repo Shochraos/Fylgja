@@ -463,10 +463,10 @@ function countingBank(scenario: 'initial' | 'init-rejected' = 'initial') {
 describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
   test('a halted login is never offered and reaches the bank only after a credential save lifts the halt', async () => {
     const key = await newKey();
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const userId = await seedBareUser(sql, 'alice');
           const loginId = crypto.randomUUID();
           await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at)
@@ -517,10 +517,10 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
 
   test('a login the bank refuses is halted by the first pass and not started by the next', async () => {
     const key = await newKey();
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const userId = await seedBareUser(sql, 'alice');
           const loginId = crypto.randomUUID();
           await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at)

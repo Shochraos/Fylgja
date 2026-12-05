@@ -9,10 +9,10 @@ const now = new Date('2026-12-04T10:00:00.000Z');
 const later = new Date('2026-12-04T11:00:00.000Z');
 
 async function withSettings(run: (store: PostgresAppSettingsStore, sql: SQL) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run(new PostgresAppSettingsStore(db), sql));
+      await withClient(database, (sql) => run(new PostgresAppSettingsStore(db), sql));
     } finally {
       await closeDatabase(db);
     }

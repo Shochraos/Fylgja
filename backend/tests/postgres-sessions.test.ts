@@ -22,10 +22,10 @@ async function seedUser(sql: SQL, username: string): Promise<string> {
 }
 
 async function withSessions(run: (store: PostgresSessionStore, sql: SQL) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run(new PostgresSessionStore(db), sql));
+      await withClient(database, (sql) => run(new PostgresSessionStore(db), sql));
     } finally {
       await closeDatabase(db);
     }

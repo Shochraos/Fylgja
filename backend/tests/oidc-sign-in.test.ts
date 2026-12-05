@@ -21,10 +21,10 @@ interface Stores {
 }
 
 async function withStores(run: (stores: Stores) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) =>
+      await withClient(database, (sql) =>
         run({
           identities: new PostgresIdentityStore(db),
           settings: new PostgresAppSettingsStore(db),
