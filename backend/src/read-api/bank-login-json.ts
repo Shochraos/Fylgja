@@ -41,7 +41,7 @@ export function bankLoginJson(state: LoginState, running: RunningRun | undefined
     credentials: state.credentials,
     authHalted: state.authHalted,
     approvalNeededSince: timestamp(state.approvalNeededSince),
-    interrupted: state.interrupted,
+    interrupted: running === undefined && state.interrupted,
     run: runJson(running),
     lastRun: lastRunJson(state.lastRun),
     accounts: state.accounts.map(trackedAccountJson),

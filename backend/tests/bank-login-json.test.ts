@@ -95,6 +95,13 @@ test('a running run shows the kind and start time the runner keeps, whatever the
   expect(loginResponse.parse(bankLoginJson(state(), running))).toMatchObject({ run: expected });
 });
 
+test('a run of this server is not shown as interrupted, although its journal is open', () => {
+  const running = { kind: 'sync', startedAt: finishedAt } as const;
+  expect(bankLoginJson(state({ lastRun: unfinished, interrupted: true }), running).interrupted).toBe(false);
+  expect(bankLoginJson(state({ lastRun: unfinished, interrupted: true }), undefined).interrupted).toBe(true);
+  expect(bankLoginJson(state({ interrupted: false }), running).interrupted).toBe(false);
+});
+
 test('a stored result or account kind outside the closed sets is shown as null', () => {
   const account = {
     id: 'a1',

@@ -439,6 +439,10 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         expect(((await started.json()) as LoginBody).run).toEqual({ kind: 'listing', startedAt: now });
         const running = await runStartRecorded(harness, login.id, cookie);
         expect(running.run).toEqual({ kind: 'listing', startedAt: now });
+        expect(running.interrupted).toBe(false);
+        expect(await harness.server.sql`select run_started_at is not null as journal from bank_logins where id = ${login.id}`).toEqual([
+          { journal: true },
+        ]);
         expect(running.lastRun).toEqual({ kind: 'listing', startedAt: now, finishedAt: null, result: null, reason: null });
         for (const [method, suffix, body] of [
           ['PUT', '/credentials', otherCredentials],
