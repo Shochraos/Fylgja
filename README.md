@@ -22,7 +22,7 @@ Open `.env` in a text editor and replace every placeholder, so that your values 
 - `FINANCE_TRACKER_ACCOUNTS` lists the ING accounts to read, as `name=IBAN` entries separated by commas, for example `my-giro=DE…,my-extra=DE…`. It takes 1 to 10 entries. Each name is a stable local name for that account; keep it unchanged once any command has used it, and use each name and each IBAN only once. Each IBAN must be an ING IBAN, such as a Girokonto or an Extra-Konto; the live check verifies the ING bank code and checksum before it asks for anything. Run the [`accounts` command](#live-check-on-your-own-machine) to see which accounts your login can read.
 - An older `.env` with `FINANCE_TRACKER_ACCOUNT_KEY` and `FINANCE_TRACKER_IBAN` still works and is read as a list with one entry. Set either `FINANCE_TRACKER_ACCOUNTS` or that pair, not both. When you switch to `FINANCE_TRACKER_ACCOUNTS`, use your old `FINANCE_TRACKER_ACCOUNT_KEY` value, exactly as written, as the name of that account. A new name for an IBAN that the database already knows, from any earlier command, is refused with `failed (accountKeyMismatch)`.
 - `FINANCE_TRACKER_DEPOTS` lists the ING securities depots for the [`depot` command](#live-check-on-your-own-machine) as `name=depot number` entries. Delete the line if you have no depot; the other commands do not need it.
-- `FINANCE_TRACKER_PRODUCT_ID` is the application's registered FinTS product ID. The live check needs it. The API server reads it too, but starts without it; then every listing or sync started through the API ends with `bankAccessUnconfigured` and sends nothing to ING.
+- `FINANCE_TRACKER_PRODUCT_ID` is the application's registered FinTS product ID. The live check needs it. The API server reads it too, but starts without it; then every listing or sync of a login with stored credentials ends with `bankAccessUnconfigured` and sends nothing to ING. An invalid value stops the server from starting.
 - `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session and the OIDC client secret stored in the database. Generate it with `openssl rand -base64 32` and paste the output. Read [the session key](#the-session-key) before you lose or change it.
 - `FINANCE_TRACKER_PUBLIC_URL` is the `https://` address users open through your [reverse proxy](#reverse-proxy), without a path.
 - `FINANCE_TRACKER_TRUSTED_PROXY` is the address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. Delete the line if you do not know the address yet.
@@ -208,7 +208,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `displayNameInvalid` | The display name is empty or longer than 100 characters, or the name of an account or depot holds control characters. |
 | `lastAdmin` | The action would leave no enabled admin. |
 | `selfAction` | Admins cannot disable or delete themselves. |
-| `syncRunning` | A live check is using the bank login, or one of the bank logins of the user being deleted. |
+| `syncRunning` | A live check or a run is using the bank login, or one of the bank logins of the user being deleted. |
 | `oidcNotConfigured` | OIDC sign-in is not set up. |
 | `oidcDiscoveryFailed` | The provider's discovery document could not be read; nothing was saved. |
 | `oidcFlowInvalid` | The OIDC sign-in expired, was already used or started in another browser. |
@@ -281,7 +281,7 @@ Sync now is `POST /api/bank-logins/:id/sync`, polled the same way. It reads ever
 | `complete` | Every tracked account and depot was read and saved. |
 | `partial` | Some accounts or depots failed for a reason that concerns only them, and the others were saved. `lastResult` and `lastReason` of each account and depot show which; `GET /api/accounts/:id/runs` shows the history of an account. |
 | `actionRequired` | ING asked for approval. Nothing was submitted, and the login shows `approvalNeededSince`. |
-| `authHalted` | ING refused the login, or the login was already halted, so nothing was sent. The login shows `authHalted: true`. |
+| `authHalted` | ING refused the login in this run, or the login was already halted, in which case nothing was sent. Either way the login shows `authHalted: true`. |
 | `recoveryRequired` | An earlier run of the login was interrupted, so nothing was sent. The login shows `interrupted: true`. |
 | `busy` | A live check was using the same login. Try again when it has finished. |
 | `failed` | The run stopped for a reason that concerns the whole login, such as a lost connection to ING; `reason` names it. |
@@ -295,7 +295,7 @@ If ING asks for approval, for example for the strong authentication it requires 
 
 If ING refuses the login, for example because the PIN is wrong, the run ends with `authHalted` and the server never tries this login again by itself, because ING locks your online access after repeated wrong PINs. Check your username and PIN in online banking first. Then save them again with `PUT /api/bank-logins/:id/credentials`; saving lifts the halt, even with unchanged values. Start Sync now after that.
 
-If the server stops in the middle of a run, for example because the container was killed or the 30-second wait at stop ran out, the login shows `interrupted: true` and every further run ends with `recoveryRequired`. Run `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The checkpoints from before the run still apply. Like the live check's `recover`, it halts authentication for the login, so save the username and PIN again with `PUT /api/bank-logins/:id/credentials` before the next run. It answers `runInProgress` while a run of the login is in progress, `syncRunning` while a live check uses the login, and `recoveryFailed` if the run could not be closed.
+If the server stops in the middle of a run, for example because the container was killed or the 30-second wait at stop ran out, the login shows `interrupted: true` and every further run ends with `recoveryRequired`. Run `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The checkpoints from before the run still apply. After `recovered`, the login is halted, like after the live check's `recover`, so save the username and PIN again with `PUT /api/bank-logins/:id/credentials` before the next run. It answers `runInProgress` while a run of the login is in progress, `syncRunning` while a live check uses the login, and `recoveryFailed` if the run could not be closed.
 
 `DELETE /api/bank-logins/:id` deletes the login, its username and PIN, its last listing, and every account and depot tracked under it with all their bookings, balances, runs and snapshots. This cannot be undone, so make a [backup](#backups) first if you might need the history. It answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses it. To stop tracking a single account or depot instead, use `DELETE /api/accounts/:id` or `DELETE /api/depots/:id`.
 

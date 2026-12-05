@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { FinTSTransport } from 'lib-fints';
+import { accountDay } from '../src/banking/fints/checks';
 import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngConnection, type IngLoginProfile } from '../src/banking/fints/ing-connection';
 import type { ReadResult } from '../src/banking/fints/types';
+import { syncWindow } from '../src/banking/sync-window';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 import { dialogsOf } from './fixtures/sync-dialog';
 
@@ -357,4 +359,16 @@ test.each([
   expect(read.kind).toBe(readKind);
   expect(reading.bank.seen).not.toContain('HKKAZ');
   expect(reading.bank.seen).not.toContain('HKSAL');
+});
+
+test('refuses a window that ends before it starts, as after the clock went back, before contacting the bank', async () => {
+  const today = accountDay(fakeNow());
+  const window = syncWindow(today, today);
+  const bank = fakeIngBank('initial');
+  const result = await createIngConnection(severalProfile, bank.exchange, fakeNow).readAccount(giro.accountKey, {
+    accountKey: giro.accountKey,
+    ...window,
+  });
+  expectSafeDiagnostic(result).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidWindow' });
+  expect(bank.seen).toEqual([]);
 });
