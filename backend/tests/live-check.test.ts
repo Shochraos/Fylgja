@@ -1236,9 +1236,15 @@ describe.skipIf(!databaseAvailable)('config.yaml', () => {
   test('no command creates or changes the config file', async () => {
     const before = { bytes: await readFile(configPath), mtime: (await stat(configPath)).mtimeMs };
     const depotEnv = { ...noAccountsEnv, FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}` };
-    await run('initial');
-    await run('initial', { args: ['accounts'], env: noAccountsEnv });
-    await run('initial', { args: ['depot'], env: depotEnv });
+    const bankRuns = [
+      await run('initial'),
+      await run('initial', { args: ['accounts'], env: noAccountsEnv }),
+      await run('initial', { args: ['depot'], env: depotEnv }),
+    ];
+    for (const result of bankRuns) {
+      expect(result.err[0]).toBe('ING username: ');
+      expect(result.err.join('')).not.toContain(setupMessages.productIdMissing);
+    }
     await maintenanceRuns();
     expect({ bytes: await readFile(configPath), mtime: (await stat(configPath)).mtimeMs }).toEqual(before);
   });

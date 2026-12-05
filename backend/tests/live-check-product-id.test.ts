@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { afterEach, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultAppConfig } from '../src/config/app-config';
@@ -7,9 +7,17 @@ import { serializeConfigDocument } from '../src/config/config-document';
 import { readProductId } from '../src/live-check/product-id';
 import { newConfigFile } from './fixtures/config-store';
 
+const createdDirectories: string[] = [];
+
 async function emptyDirectory(): Promise<string> {
-  return mkdtemp(join(tmpdir(), 'ft-live-product-id-'));
+  const directory = await mkdtemp(join(tmpdir(), 'ft-live-product-id-'));
+  createdDirectories.push(directory);
+  return directory;
 }
+
+afterEach(async () => {
+  for (const directory of createdDirectories.splice(0)) await rm(directory, { recursive: true, force: true });
+});
 
 test('reads the product ID from the config file named by FINANCE_TRACKER_CONFIG_FILE', async () => {
   const { path } = await newConfigFile({ productId: 'SYNTHETIC-ING-PRODUCT' });

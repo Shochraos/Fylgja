@@ -74,6 +74,7 @@ test('parseOidcUpdate refuses malformed configurations', () => {
     { ...valid, clientSecret: '' },
     { ...valid, clientSecret: 7 },
     { ...valid, clientSecret: 'x'.repeat(1025) },
+    { ...valid, clientSecret: 'x\ud800' },
   ]) {
     expect(parseOidcUpdate(value)).toBe('invalidRequest');
   }

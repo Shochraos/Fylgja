@@ -33,5 +33,5 @@ export function parseOidcLabel(value: unknown): string | undefined {
 }
 
 export function isValidOidcClientSecret(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= clientSecretMaximum;
+  return typeof value === 'string' && !loneSurrogate.test(value) && value.length >= 1 && value.length <= clientSecretMaximum;
 }
