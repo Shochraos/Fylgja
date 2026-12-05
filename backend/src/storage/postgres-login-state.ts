@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, type GetColumnData, inArray, isNull } from 'drizzle-orm';
+import type { RunKind } from '../banking/run-kind';
 import type { Database } from './database';
 import type { CredentialsState, PostgresBankCredentials } from './postgres-bank-credentials';
 import { accounts, bankLogins, depotStatements, depots, syncRuns, syncState } from './schema';
@@ -23,7 +24,7 @@ export interface TrackedDepot {
 }
 
 export interface LastRun {
-  readonly kind: 'listing' | 'sync';
+  readonly kind: RunKind;
   readonly startedAt: Date;
   readonly finishedAt: Date | null;
   readonly result: string | null;

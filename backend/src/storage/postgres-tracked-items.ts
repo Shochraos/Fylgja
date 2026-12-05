@@ -1,7 +1,7 @@
 import { and, asc, count, eq } from 'drizzle-orm';
 import { type AccountKind, accountKindOf } from '../banking/account-kind';
 import { requireValid } from '../banking/fints/checks';
-import type { BankKind } from '../banking/listed-entry';
+import type { BankKind, EntryKind } from '../banking/listed-entry';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import type { Database, Transaction } from './database';
 import { paddedDepotNumber } from './depot-number';
@@ -16,7 +16,7 @@ const lockNotAvailable = { sqlState: '55P03' } as const;
 
 export interface ListingEntry {
   readonly position: number;
-  readonly entryKind: 'account' | 'depot';
+  readonly entryKind: EntryKind;
   readonly iban: string | null;
   readonly depotNumber: string | null;
   readonly currency: string | null;
@@ -125,7 +125,7 @@ async function depotsOn(tx: Transaction, loginId: string): Promise<number> {
   return row?.n ?? 0;
 }
 
-function listedEntries(db: Reader, loginId: string, entryKind: 'account' | 'depot') {
+function listedEntries(db: Reader, loginId: string, entryKind: EntryKind) {
   return db
     .select({
       iban: bankLoginListing.iban,

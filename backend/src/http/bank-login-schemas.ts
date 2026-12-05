@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { accountKinds } from '../banking/account-kind';
+import { runKinds } from '../banking/run-kind';
 import { runResults } from '../banking/run-summary';
 
 export const lowercaseGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -19,7 +20,7 @@ export const credentialsBody = z.strictObject({ username: z.unknown().optional()
 
 const timestamp = z.iso.datetime();
 
-const runKind = z.enum(['listing', 'sync']);
+const runKind = z.enum(runKinds);
 
 const trackedAccount = z.object({
   id: z.string(),

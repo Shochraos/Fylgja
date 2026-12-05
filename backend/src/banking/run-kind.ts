@@ -1,1 +1,3 @@
-export type RunKind = 'listing' | 'sync';
+export const runKinds = ['listing', 'sync'] as const;
+
+export type RunKind = (typeof runKinds)[number];

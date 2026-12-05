@@ -2,9 +2,13 @@ export const bankKinds = ['checking', 'savings', 'depot', 'creditCard'] as const
 
 export type BankKind = (typeof bankKinds)[number];
 
+export const entryKinds = ['account', 'depot'] as const;
+
+export type EntryKind = (typeof entryKinds)[number];
+
 export interface ListedEntry<Labels> {
   readonly labels: Labels;
-  readonly entryKind: 'account' | 'depot';
+  readonly entryKind: EntryKind;
   readonly iban: string | null;
   readonly depotNumber: string | null;
   readonly currency: string | null;

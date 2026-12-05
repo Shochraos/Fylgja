@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { type AccountKind, accountKinds } from '../banking/account-kind';
 import { parseDisplayLabel } from '../banking/display-label';
-import { bankKinds } from '../banking/listed-entry';
+import { bankKinds, entryKinds } from '../banking/listed-entry';
 
 const accountKind = z.enum(accountKinds);
 
@@ -24,7 +24,7 @@ export const listingResponse = z.object({
   entries: z.array(
     z.object({
       position: z.number().int(),
-      entryKind: z.enum(['account', 'depot']),
+      entryKind: z.enum(entryKinds),
       iban: z.string().nullable(),
       depotNumber: z.string().nullable(),
       currency: z.string().nullable(),
