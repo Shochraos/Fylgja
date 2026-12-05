@@ -3,9 +3,11 @@ import type { SQL } from 'bun';
 import type { ListedEntry } from '../src/banking/listed-entry';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
-import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
+import { PostgresTrackedItems, type TrackResult } from '../src/storage/postgres-tracked-items';
+import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { withClient } from './fixtures/postgres-store';
+import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const ing = '50010517';
@@ -70,6 +72,16 @@ async function withItems(run: (fixture: Fixture) => Promise<void>): Promise<void
       await closeDatabase(db);
     }
   });
+}
+
+async function untilAnotherSessionWaitsOnALock(sql: SQL): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const [row]: { n: number }[] = await sql`
+      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+    if ((row?.n ?? 0) > 0) return;
+    await Bun.sleep(25);
+  }
+  throw new Error('no session waited on a lock');
 }
 
 async function trackedId(result: Promise<{ readonly kind: string; readonly id?: string }>): Promise<string> {
@@ -280,6 +292,35 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
       });
       await trackedId(items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' }));
       expect(await rowCounts(sql)).toMatchObject({ accounts: 1, account_access: 1 });
+    });
+  });
+
+  test('tracking answers syncRunning and writes nothing while a sync holds the login lock', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      await withHeldLock(sql, `finance-tracker-login:${loginId}`, async () => {
+        expect(await items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+        expect(await items.trackDepot(alice, loginId, { depotNumber: '45', displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+      });
+      expect(await rowCounts(sql)).toEqual(eachTable(0, { bank_logins: 1 }));
+    });
+  });
+
+  test('deleting the user while tracking holds the login answers syncRunning without a deadlock, and tracking then completes', async () => {
+    await withItems(async ({ db, sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      let tracking: Promise<TrackResult> | undefined;
+      const hooked = withStatementHook(db, async (statement) => {
+        if (tracking !== undefined || !isLoginLockFor(statement, loginId)) return;
+        tracking = items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' });
+        await untilAnotherSessionWaitsOnALock(sql);
+      });
+      expect(await new PostgresUserAdminStore(hooked).deleteUser(alice)).toBe('syncRunning');
+      expect((await tracking)?.kind).toBe('tracked');
+      expect(await rowCounts(sql)).toMatchObject({ bank_logins: 1, accounts: 1, account_access: 1 });
+      expect(await sql`select count(*)::int as n from users`).toEqual([{ n: 1 }]);
     });
   });
 

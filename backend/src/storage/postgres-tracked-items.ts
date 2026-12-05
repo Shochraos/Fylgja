@@ -98,6 +98,13 @@ async function readableDepotNumbers(db: Reader, userId: string): Promise<Readonl
 
 async function lockHeldLogin(tx: Transaction, userId: string, loginId: string): Promise<HeldLogin> {
   await tx.execute(trackingLockQuery(userId));
+  const held = await tx
+    .select({ id: bankLogins.id })
+    .from(bankLogins)
+    .where(and(eq(bankLogins.id, loginId), eq(bankLogins.userId, userId)));
+  if (held.length === 0) return { kind: 'notFound' };
+  const lock = await tryLoginLock(tx, loginId);
+  if (lock !== 'locked') return { kind: lock === 'gone' ? 'notFound' : 'syncRunning' };
   try {
     const [login] = await tx.transaction((savepoint) =>
       savepoint
