@@ -2,21 +2,28 @@ import type { RunKind } from '../banking/run-kind';
 
 export type StartResult = 'started' | 'runInProgress';
 
-interface RunningJob {
+export interface RunningRun {
   readonly kind: RunKind;
+  readonly startedAt: Date;
+}
+
+interface RunningJob extends RunningRun {
   readonly done: Promise<void>;
 }
 
 export class LoginRunner {
   readonly #job: (loginId: string, kind: RunKind) => Promise<unknown>;
+  readonly #clock: () => Date;
   readonly #running = new Map<string, RunningJob>();
 
-  constructor(job: (loginId: string, kind: RunKind) => Promise<unknown>) {
+  constructor(job: (loginId: string, kind: RunKind) => Promise<unknown>, clock: () => Date) {
     this.#job = job;
+    this.#clock = clock;
   }
 
   start(loginId: string, kind: RunKind): StartResult {
     if (this.#running.has(loginId)) return 'runInProgress';
+    const startedAt = this.#clock();
     const done = Promise.resolve()
       .then(() => this.#job(loginId, kind))
       .then(
@@ -26,12 +33,13 @@ export class LoginRunner {
       .finally(() => {
         this.#running.delete(loginId);
       });
-    this.#running.set(loginId, { kind, done });
+    this.#running.set(loginId, { kind, startedAt, done });
     return 'started';
   }
 
-  running(loginId: string): RunKind | undefined {
-    return this.#running.get(loginId)?.kind;
+  running(loginId: string): RunningRun | undefined {
+    const job = this.#running.get(loginId);
+    return job === undefined ? undefined : { kind: job.kind, startedAt: new Date(job.startedAt.getTime()) };
   }
 
   async settle(timeoutMs: number): Promise<void> {

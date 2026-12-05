@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { loginResponse } from '../src/http/bank-login-schemas';
 import { bankLoginJson } from '../src/read-api/bank-login-json';
 import type { LastRun, LoginState } from '../src/storage/postgres-bank-logins';
+import type { RunningRun } from '../src/sync-jobs/login-runner';
 
 const startedAt = new Date('2026-02-01T12:00:00.000Z');
 const finishedAt = new Date('2026-02-01T12:01:00.000Z');
@@ -24,7 +25,7 @@ function state(overrides: Partial<LoginState> = {}): LoginState {
   };
 }
 
-function shown(login: LoginState, running: 'listing' | 'sync' | undefined) {
+function shown(login: LoginState, running: RunningRun | undefined) {
   const json = bankLoginJson(login, running);
   if (json === undefined) throw new Error('not shown');
   return json;
@@ -92,18 +93,16 @@ test('an unfinished last run that is not running is shown as is and not as runni
   });
 });
 
-test('a running run takes its start from the unfinished last run of the same kind', () => {
-  expect(bankLoginJson(state({ lastRun: unfinished }), 'sync')?.run).toEqual({ kind: 'sync', startedAt: '2026-02-01T12:00:00.000Z' });
-});
-
-test('a running run whose start is not recorded yet has no start time', () => {
-  expect(bankLoginJson(state(), 'listing')?.run).toEqual({ kind: 'listing', startedAt: null });
-  expect(bankLoginJson(state({ lastRun: unfinished }), 'listing')?.run).toEqual({ kind: 'listing', startedAt: null });
-  const finished: LastRun = { ...unfinished, finishedAt, result: 'complete' };
-  expect(bankLoginJson(state({ lastRun: finished }), 'sync')?.run).toEqual({ kind: 'sync', startedAt: null });
+test('a running run shows the kind and start time the runner keeps, whatever the last run says', () => {
+  const running = { kind: 'listing', startedAt: finishedAt } as const;
+  const expected = { kind: 'listing', startedAt: '2026-02-01T12:01:00.000Z' } as const;
+  expect(shown(state(), running).run).toEqual(expected);
+  expect(shown(state({ lastRun: unfinished }), running).run).toEqual(expected);
+  expect(shown(state({ lastRun: { ...unfinished, finishedAt, result: 'complete' } }), running).run).toEqual(expected);
+  expect(loginResponse.parse(shown(state(), running))).toMatchObject({ run: expected });
 });
 
 test('a login of another bank code has no JSON instead of being shown as ING', () => {
   expect(bankLoginJson(state({ bankCode: '12345678' }), undefined)).toBeUndefined();
-  expect(bankLoginJson(state({ bankCode: '12345678' }), 'sync')).toBeUndefined();
+  expect(bankLoginJson(state({ bankCode: '12345678' }), { kind: 'sync', startedAt })).toBeUndefined();
 });

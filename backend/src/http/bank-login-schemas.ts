@@ -61,7 +61,7 @@ export const loginResponse = z.object({
   authHalted: z.boolean(),
   approvalNeededSince: timestamp.nullable(),
   interrupted: z.boolean(),
-  run: z.object({ kind: runKind, startedAt: timestamp.nullable() }).nullable(),
+  run: z.object({ kind: runKind, startedAt: timestamp }).nullable(),
   lastRun: z
     .object({
       kind: runKind,

@@ -89,6 +89,6 @@ export function createAppContext(
     bankLogins: new PostgresBankLogins(db, bankCredentials),
     loginRuns,
     bankTransport,
-    runner: new LoginRunner((loginId, kind) => runLoginJob(jobDeps, loginId, kind)),
+    runner: new LoginRunner((loginId, kind) => runLoginJob(jobDeps, loginId, kind), clock),
   };
 }

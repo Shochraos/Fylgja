@@ -1,6 +1,6 @@
 import { ingBankCode } from '../banking/fints/ing-account-match';
-import type { RunKind } from '../banking/run-kind';
 import type { LastRun, LoginState, TrackedAccount, TrackedDepot } from '../storage/postgres-bank-logins';
+import type { RunningRun } from '../sync-jobs/login-runner';
 
 function timestamp(value: Date | null): string | null {
   return value === null ? null : value.toISOString();
@@ -10,10 +10,8 @@ export function isIngLogin(state: Pick<LoginState, 'bankCode'>): boolean {
   return state.bankCode === ingBankCode;
 }
 
-function runJson(running: RunKind | undefined, lastRun: LastRun | null) {
-  if (running === undefined) return null;
-  const recorded = lastRun !== null && lastRun.kind === running && lastRun.finishedAt === null;
-  return { kind: running, startedAt: recorded ? lastRun.startedAt.toISOString() : null };
+function runJson(running: RunningRun | undefined) {
+  return running === undefined ? null : { kind: running.kind, startedAt: running.startedAt.toISOString() };
 }
 
 function lastRunJson(lastRun: LastRun | null) {
@@ -37,7 +35,7 @@ function trackedDepotJson(depot: TrackedDepot) {
   return { id, displayName, depotNumber, through, lastResult, lastReason };
 }
 
-export function bankLoginJson(state: LoginState, running: RunKind | undefined) {
+export function bankLoginJson(state: LoginState, running: RunningRun | undefined) {
   if (!isIngLogin(state)) return undefined;
   return {
     id: state.id,
@@ -47,7 +45,7 @@ export function bankLoginJson(state: LoginState, running: RunKind | undefined) {
     authHalted: state.authHalted,
     approvalNeededSince: timestamp(state.approvalNeededSince),
     interrupted: state.interrupted,
-    run: runJson(running, state.lastRun),
+    run: runJson(running),
     lastRun: lastRunJson(state.lastRun),
     accounts: state.accounts.map(trackedAccountJson),
     depots: state.depots.map(trackedDepotJson),

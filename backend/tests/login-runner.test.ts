@@ -15,6 +15,17 @@ function gate(): Gate {
   return { promise, open };
 }
 
+const firstStart = new Date('2026-02-01T12:00:00.000Z');
+
+function steppingClock() {
+  let ticks = 0;
+  return () => new Date(firstStart.getTime() + 1_000 * ticks++);
+}
+
+function at(seconds: number): Date {
+  return new Date(firstStart.getTime() + 1_000 * seconds);
+}
+
 function gatedRunner() {
   const gates = new Map<string, Gate>();
   const calls: string[] = [];
@@ -23,7 +34,7 @@ function gatedRunner() {
     const opened = gate();
     gates.set(loginId, opened);
     await opened.promise;
-  });
+  }, steppingClock());
   return { runner, calls, release: (loginId: string) => gates.get(loginId)?.open() };
 }
 
@@ -31,7 +42,7 @@ test('a second start of the same login answers runInProgress while the first run
   const { runner, calls, release } = gatedRunner();
   expect(runner.start('login-a', 'sync')).toBe('started');
   expect(runner.start('login-a', 'listing')).toBe('runInProgress');
-  expect(runner.running('login-a')).toBe('sync');
+  expect(runner.running('login-a')).toEqual({ kind: 'sync', startedAt: at(0) });
   await Bun.sleep(0);
   expect(calls).toEqual(['login-a:sync']);
   release('login-a');
@@ -50,12 +61,12 @@ test('another login runs in parallel', async () => {
   expect(runner.start('login-b', 'listing')).toBe('started');
   await Bun.sleep(0);
   expect(calls).toEqual(['login-a:sync', 'login-b:listing']);
-  expect(runner.running('login-a')).toBe('sync');
-  expect(runner.running('login-b')).toBe('listing');
+  expect(runner.running('login-a')).toEqual({ kind: 'sync', startedAt: at(0) });
+  expect(runner.running('login-b')).toEqual({ kind: 'listing', startedAt: at(1) });
   release('login-b');
   await Bun.sleep(0);
   expect(runner.running('login-b')).toBeUndefined();
-  expect(runner.running('login-a')).toBe('sync');
+  expect(runner.running('login-a')).toEqual({ kind: 'sync', startedAt: at(0) });
   release('login-a');
   await runner.settle(1_000);
 });
@@ -79,16 +90,16 @@ test('settle resolves after the running jobs end', async () => {
 });
 
 test('settle resolves after the timeout when a job hangs', async () => {
-  const runner = new LoginRunner(() => new Promise(() => {}));
+  const runner = new LoginRunner(() => new Promise(() => {}), steppingClock());
   runner.start('login-a', 'sync');
   const started = performance.now();
   await runner.settle(50);
   expect(performance.now() - started).toBeGreaterThanOrEqual(45);
-  expect(runner.running('login-a')).toBe('sync');
+  expect(runner.running('login-a')).toEqual({ kind: 'sync', startedAt: at(0) });
 });
 
 test('settle resolves at once without running jobs', async () => {
-  const runner = new LoginRunner(async () => {});
+  const runner = new LoginRunner(async () => {}, steppingClock());
   const started = performance.now();
   await runner.settle(10_000);
   expect(performance.now() - started).toBeLessThan(1_000);
@@ -97,7 +108,7 @@ test('settle resolves at once without running jobs', async () => {
 test('a job rejection is swallowed and frees the login', async () => {
   const runner = new LoginRunner(async () => {
     throw new Error('job failed');
-  });
+  }, steppingClock());
   expect(runner.start('login-a', 'sync')).toBe('started');
   await runner.settle(1_000);
   expect(runner.running('login-a')).toBeUndefined();
@@ -108,8 +119,34 @@ test('a job rejection is swallowed and frees the login', async () => {
 test('a job that throws synchronously is swallowed and frees the login', async () => {
   const runner = new LoginRunner(() => {
     throw new Error('job failed');
-  });
+  }, steppingClock());
   expect(runner.start('login-a', 'sync')).toBe('started');
   await runner.settle(1_000);
   expect(runner.running('login-a')).toBeUndefined();
+});
+
+test('a run keeps the clock time of its start until it ends, and a refused start leaves it unchanged', async () => {
+  const { runner, release } = gatedRunner();
+  expect(runner.running('login-a')).toBeUndefined();
+  expect(runner.start('login-a', 'sync')).toBe('started');
+  expect(runner.start('login-a', 'listing')).toBe('runInProgress');
+  expect(runner.running('login-a')).toEqual({ kind: 'sync', startedAt: at(0) });
+  await Bun.sleep(0);
+  release('login-a');
+  await runner.settle(1_000);
+  expect(runner.start('login-a', 'listing')).toBe('started');
+  expect(runner.running('login-a')).toEqual({ kind: 'listing', startedAt: at(1) });
+  await Bun.sleep(0);
+  release('login-a');
+  await runner.settle(1_000);
+});
+
+test('the start time a caller reads cannot change the running job', async () => {
+  const { runner, release } = gatedRunner();
+  runner.start('login-a', 'sync');
+  runner.running('login-a')?.startedAt.setTime(0);
+  expect(runner.running('login-a')?.startedAt).toEqual(at(0));
+  await Bun.sleep(0);
+  release('login-a');
+  await runner.settle(1_000);
 });

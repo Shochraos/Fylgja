@@ -25,7 +25,7 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 interface RunJson {
   readonly kind: string;
-  readonly startedAt: string | null;
+  readonly startedAt: string;
 }
 
 interface LoginBody {
@@ -172,7 +172,7 @@ async function settled(harness: Harness, id: string, cookie: string): Promise<Lo
 async function runStartRecorded(harness: Harness, id: string, cookie: string): Promise<LoginBody> {
   for (let attempt = 0; attempt < 500; attempt += 1) {
     const login = await loginOf(harness, id, cookie);
-    if (login.run?.startedAt !== null) return login;
+    if (login.lastRun !== null && login.lastRun.finishedAt === null) return login;
     await Bun.sleep(20);
   }
   throw new Error('the run start was not recorded');
@@ -249,7 +249,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       harness.bank.use(fakeIngBank('several-accounts').exchange);
       const listing = await harness.call('POST', `/api/bank-logins/${login.id}/listing`, cookie);
       expect(listing.status).toBe(202);
-      expect(((await listing.json()) as LoginBody).run?.kind).toBe('listing');
+      expect(((await listing.json()) as LoginBody).run).toEqual({ kind: 'listing', startedAt: now });
       expect((await settled(harness, login.id, cookie)).lastRun).toEqual({
         kind: 'listing',
         startedAt: now,
@@ -262,7 +262,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       harness.bank.use(fakeIngBank('initial', 'mt940', { accountKey: fakeIng.accountKey, ...syncedWindow }).exchange);
       const sync = await harness.call('POST', `/api/bank-logins/${login.id}/sync`, cookie);
       expect(sync.status).toBe(202);
-      expect(((await sync.json()) as LoginBody).run?.kind).toBe('sync');
+      expect(((await sync.json()) as LoginBody).run).toEqual({ kind: 'sync', startedAt: now });
       expect(await settled(harness, login.id, cookie)).toEqual({
         ...login,
         lastRun: { kind: 'sync', startedAt: now, finishedAt: now, result: 'complete', reason: null },
@@ -426,7 +426,9 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       harness.bank.use(gate.exchange);
       const base = `/api/bank-logins/${login.id}`;
       try {
-        expect((await harness.call('POST', `${base}/listing`, cookie)).status).toBe(202);
+        const started = await harness.call('POST', `${base}/listing`, cookie);
+        expect(started.status).toBe(202);
+        expect(((await started.json()) as LoginBody).run).toEqual({ kind: 'listing', startedAt: now });
         const running = await runStartRecorded(harness, login.id, cookie);
         expect(running.run).toEqual({ kind: 'listing', startedAt: now });
         expect(running.lastRun).toEqual({ kind: 'listing', startedAt: now, finishedAt: null, result: null, reason: null });
@@ -439,7 +441,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         ] as const)
           await expectFailure(await harness.call(method, `${base}${suffix}`, cookie, body), 409, 'runInProgress');
         expect(await storedUsername(harness.server.app, login.id)).toBe(fakeIng.userId);
-        expect(harness.server.app.runner.running(login.id)).toBe('listing');
+        expect(harness.server.app.runner.running(login.id)).toEqual({ kind: 'listing', startedAt: fakeNow() });
       } finally {
         gate.open();
       }
@@ -510,7 +512,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         for (const suffix of ['/listing', '/sync'])
           await expectFailure(await harness.call('POST', `/api/bank-logins/${upper}${suffix}`, cookie), 404, 'notFound');
         expect(harness.server.app.runner.running(upper)).toBeUndefined();
-        expect(harness.server.app.runner.running(login.id)).toBe('listing');
+        expect(harness.server.app.runner.running(login.id)).toEqual({ kind: 'listing', startedAt: fakeNow() });
       } finally {
         gate.open();
       }
