@@ -59,7 +59,7 @@ async function seedLogin(sql: SQL, input: SeededLogin): Promise<string> {
 }
 
 describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
-  test('list only held logins with credentials, no halt, no open journal, no approval need and something tracked', async () => {
+  test('list only held ING logins with credentials, no halt, no open journal, no approval need and something tracked', async () => {
     await withTestDatabase(async (url) => {
       const db = openDatabase(url);
       try {
@@ -75,7 +75,7 @@ describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
             account: true,
             depot: true,
           });
-          const otherBankLogin = await seedLogin(sql, {
+          await seedLogin(sql, {
             loginKey: 'other-bank',
             createdAt: '2026-01-02T00:00:00Z',
             userId: alice,
@@ -108,9 +108,27 @@ describe.skipIf(!databaseAvailable)('postgres scheduled logins', () => {
           await seedLogin(sql, { loginKey: 'nothing-tracked', createdAt: '2026-01-09T00:00:00Z', userId: alice });
           expect(await new PostgresScheduledLogins(db).candidates()).toEqual([
             { id: eligible, bankCode: ing, webSignInConfirmedAt: confirmed },
-            { id: otherBankLogin, bankCode: otherBank, webSignInConfirmedAt: null },
             { id: depotOnly, bankCode: ing, webSignInConfirmedAt: null },
           ]);
+        });
+      } finally {
+        await closeDatabase(db);
+      }
+    });
+  });
+
+  test('leave out a login of another bank that is otherwise eligible', async () => {
+    await withTestDatabase(async (url) => {
+      const db = openDatabase(url);
+      try {
+        await withClient(url, async (sql) => {
+          const alice = await seedBareUser(sql, 'alice');
+          const eligible = { createdAt: '2026-01-01T00:00:00Z', userId: alice, confirmedAt: confirmed, account: true, depot: true };
+          await seedLogin(sql, { ...eligible, loginKey: 'other-bank', bankCode: otherBank });
+          const logins = new PostgresScheduledLogins(db);
+          expect(await logins.candidates()).toEqual([]);
+          const ingLogin = await seedLogin(sql, { ...eligible, loginKey: 'ing' });
+          expect(await logins.candidates()).toEqual([{ id: ingLogin, bankCode: ing, webSignInConfirmedAt: confirmed }]);
         });
       } finally {
         await closeDatabase(db);

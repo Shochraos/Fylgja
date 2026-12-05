@@ -277,6 +277,33 @@ describe('scheduled sync timer', () => {
     expect(timer.pending()).toHaveLength(1);
   });
 
+  test('a timer that fires during a pass started by hand joins it, logs once and re-arms once', async () => {
+    const timer = fakeTimer();
+    const clock = fakeClock('2026-03-10T10:00:00.000Z');
+    const bank = fakeRunner();
+    const stored = fixedLogins([login('login-a')]);
+    const { sync, logs } = scheduler({ runner: bank.runner, logins: stored.logins, clock: clock.clock, timer: timer.timer });
+    sync.start();
+    clock.set('2026-03-11T04:59:00.000Z');
+    const pass = sync.runPass();
+    await until(() => bank.starts.length === 1);
+    clock.set('2026-03-11T05:00:00.000Z');
+    timer.fire();
+    await Bun.sleep(5);
+    expect(timer.armed).toHaveLength(1);
+    clock.set('2026-03-11T05:10:00.000Z');
+    bank.release('login-a');
+    expect(await pass).toEqual({ started: 1, skipped: 0 });
+    await until(() => timer.armed.length === 2);
+    await Bun.sleep(5);
+    expect(timer.armed).toHaveLength(2);
+    expect(timer.armed[1]?.ms).toBe(dayMs - 10 * 60_000);
+    expect(timer.pending()).toHaveLength(1);
+    expect(bank.starts).toEqual(['login-a:sync']);
+    expect(stored.reads()).toBe(1);
+    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.']);
+  });
+
   test('stop cancels the armed timer and a later start arms nothing', async () => {
     const timer = fakeTimer();
     const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });

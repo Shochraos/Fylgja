@@ -1,4 +1,5 @@
 import { and, asc, eq, exists, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { ingBankCode } from '../banking/fints/ing-account-match';
 import type { Database } from './database';
 import { accounts, bankLogins, depots } from './schema';
 
@@ -24,6 +25,7 @@ export class PostgresScheduledLogins {
       .where(
         and(
           isNotNull(bankLogins.userId),
+          eq(bankLogins.bankCode, ingBankCode),
           isNotNull(bankLogins.credentialsCiphertext),
           eq(bankLogins.authHalted, false),
           isNull(bankLogins.runStartedAt),

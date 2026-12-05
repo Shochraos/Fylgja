@@ -17,6 +17,7 @@ const credentialCanaries = [fakeIng.pin, fakeIng.userId];
 const expectedEntries = 5;
 const expectedBookings = 2;
 const idleTimer: SyncTimer = { set: () => () => undefined };
+const overdueMs = 91 * 86_400_000;
 
 interface LoginJson {
   readonly id: string;
@@ -24,7 +25,7 @@ interface LoginJson {
   readonly run: unknown;
   readonly lastRun: { readonly kind: string; readonly result: string | null } | null;
   readonly authHalted: boolean;
-  readonly webSignIn: { readonly status: string } | null;
+  readonly webSignIn: { readonly confirmedAt: string | null; readonly status: string } | null;
   readonly accounts: readonly { readonly id: string; readonly through: string | null; readonly lastResult: string | null }[];
 }
 
@@ -127,9 +128,13 @@ function accountKeyOf(url: string, accountId: string): Promise<string> {
   });
 }
 
-function haltLogin(url: string, loginId: string): Promise<void> {
+function haltedOverdue(url: string, loginId: string): Promise<boolean> {
+  const confirmedAt = new Date(fakeNow().getTime() - overdueMs);
   return queried(url, async (sql) => {
-    await sql`update bank_logins set auth_halted = true where id = ${loginId}`;
+    const rows: { id: string }[] = await sql`
+      update bank_logins set auth_halted = true, web_sign_in_confirmed_at = ${confirmedAt}
+      where id = ${loginId} returning id`;
+    return rows.length === 1;
   });
 }
 
@@ -202,11 +207,15 @@ async function scheduledPass(context: AppContext, client: Client, url: string, b
 }
 
 async function confirmedWebSignIn(client: Client, url: string, loginId: string): Promise<Step<string>> {
-  await haltLogin(url, loginId);
+  if (!(await haltedOverdue(url, loginId))) return { failed: 'done: login not halted' };
+  const before = await answer<LoginJson>(await client.send('GET', `/api/bank-logins/${loginId}`), 200, 'done');
+  if ('failed' in before) return before;
+  if (!before.value.authHalted || before.value.webSignIn?.status !== 'overdue') return { failed: 'done: login not halted and overdue' };
   const done = await answer<LoginJson>(await client.send('POST', `/api/bank-logins/${loginId}/web-sign-in`), 200, 'done');
   if ('failed' in done) return done;
   if (done.value.authHalted) return { failed: 'done: login still halted' };
-  return { value: done.value.webSignIn?.status ?? 'none' };
+  if (done.value.webSignIn?.confirmedAt !== fakeNow().toISOString()) return { failed: 'done: confirmation time not recorded' };
+  return { value: done.value.webSignIn.status };
 }
 
 async function checkedThroughApi(context: AppContext, client: Client, url: string, bank: Bank): Promise<Step<SyncCounts>> {
