@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import type { DepotStatementFigures } from '../src/net-worth/figures';
-import type { AccountFigures, DepotFigures } from '../src/storage/postgres-net-worth-reads';
+import type { Database } from '../src/storage/database';
+import { type AccountFigures, type DepotFigures, PostgresNetWorthReads } from '../src/storage/postgres-net-worth-reads';
 import { withServer } from './fixtures/api-server';
 import {
   seedAccount,
@@ -30,23 +31,40 @@ async function grantViewer(sql: SQL, userId: string, accountId: string, depotId:
   await sql`insert into depot_access (depot_id, user_id, role) values (${depotId}, ${userId}, 'viewer')`;
 }
 
+describe('PostgresNetWorthReads snapshot', () => {
+  test('reads each item kind inside one read-only repeatable-read transaction', async () => {
+    const configs: unknown[] = [];
+    const db = {
+      transaction: (_: unknown, config: unknown) => {
+        configs.push(config);
+        return Promise.resolve([]);
+      },
+    } as unknown as Database;
+    const reads = new PostgresNetWorthReads(db);
+    expect(await reads.accounts('user', '2026-01-01')).toEqual([]);
+    expect(await reads.depots('user', '2026-01-01')).toEqual([]);
+    const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' };
+    expect(configs).toEqual([snapshotRead, snapshotRead]);
+  });
+});
+
 describe.skipIf(!databaseAvailable)('PostgresNetWorthReads', () => {
   test('a complete run without a closing row extends neither coverage nor current nor the last sync', async () => {
     await withServer(async ({ app, sql }) => {
       const alice = await seedReader(app, sql, 'alice');
       const read = await seedAccount(sql, alice, 'read');
       const imported = await seedAccount(sql, alice, 'imported');
-      const bankRun = await seedClosingRun(sql, read, february);
-      await seedSnapshot(sql, read, bankRun, 1100n, '2026-03-01T06:00:00Z');
+      await seedSnapshot(sql, read, await seedClosingRun(sql, read, february), 1100n, '2026-03-01T06:00:00Z');
+      await seedSnapshot(sql, read, await seedClosingRun(sql, read, march), 1300n, '2026-04-01T06:00:00Z');
       for (const accountId of [read, imported]) {
-        const importRun = await seedRun(sql, accountId, '2026-03-05T10:00:00Z');
-        await seedSnapshot(sql, accountId, importRun, 9999n, '2026-03-05T10:00:00Z');
+        const importRun = await seedRun(sql, accountId, '2026-04-05T10:00:00Z');
+        await seedSnapshot(sql, accountId, importRun, 9999n, '2026-04-05T10:00:00Z');
       }
       const figures = await app.netWorthReads.accounts(alice.userId, '2026-01-01');
       expect(itemOf(figures, read)).toMatchObject({
-        history: { closingDay: '2026-02-28', closingMinor: 1000n, coverageFrom: '2026-02-01' },
-        current: { amountMinor: 1100n, observedAt: new Date('2026-03-01T06:00:00Z') },
-        lastCompleteSync: new Date('2026-03-01T06:00:00Z'),
+        history: { closingDay: '2026-03-31', closingMinor: 2000n, coverageFrom: '2026-02-01' },
+        current: { amountMinor: 1300n, observedAt: new Date('2026-04-01T06:00:00Z') },
+        lastCompleteSync: new Date('2026-04-01T06:00:00Z'),
       });
       expect(itemOf(figures, imported)).toMatchObject({ history: null, current: null, lastCompleteSync: null });
     });
@@ -56,12 +74,12 @@ describe.skipIf(!databaseAvailable)('PostgresNetWorthReads', () => {
     await withServer(async ({ app, sql }) => {
       const alice = await seedReader(app, sql, 'alice');
       const accountId = await seedAccount(sql, alice, 'anchor');
-      await seedClosingRun(sql, accountId, march);
+      await seedClosingRun(sql, accountId, { ...march, finishedAt: '2026-04-05T06:00:00Z' });
       await seedClosingRun(sql, accountId, { ...march, from: '2026-03-15', amountMinor: 2500n, finishedAt: '2026-04-02T06:00:00Z' });
       await seedClosingRun(sql, accountId, { ...february, finishedAt: '2026-04-03T06:00:00Z' });
       const figures = itemOf(await app.netWorthReads.accounts(alice.userId, '2026-01-01'), accountId);
       expect(figures.history).toEqual({ closingDay: '2026-03-31', closingMinor: 2500n, coverageFrom: '2026-02-01', dailySums: [] });
-      expect(figures.lastCompleteSync).toEqual(new Date('2026-04-03T06:00:00Z'));
+      expect(figures.lastCompleteSync).toEqual(new Date('2026-04-05T06:00:00Z'));
     });
   });
 

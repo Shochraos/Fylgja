@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { Database } from './database';
+import { depotDisplayName } from './item-display-name';
 import { depotAccess, depotHoldings, depotStatements, depots } from './schema';
 
 export interface StatementRecord {
@@ -86,8 +87,7 @@ export class PostgresDepotReads {
         role: depotAccess.role,
         bankCode: depots.bankCode,
         depotNumber: depots.depotNumber,
-        depotKey: depots.depotKey,
-        displayName: depots.displayName,
+        displayName: depotDisplayName(),
         loginId: depots.loginId,
       })
       .from(depotAccess)
@@ -96,9 +96,8 @@ export class PostgresDepotReads {
       .orderBy(asc(depots.createdAt), asc(depots.id));
     if (rows.length === 0) return [];
     const latest = await this.#latestStatements(rows.map((row) => row.id));
-    return rows.map(({ depotKey, displayName, ...row }) => ({
+    return rows.map((row) => ({
       ...row,
-      displayName: displayName ?? depotKey,
       latest: latest.get(row.id) ?? null,
     }));
   }

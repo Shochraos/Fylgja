@@ -4,7 +4,8 @@ import type { AccountKind } from '../banking/account-kind';
 import { addDays } from '../dates/calendar-month';
 import { coverageStart } from '../net-worth/account-day-balance';
 import type { AccountHistory, DailySum, DayWindow, DepotStatementFigures, HoldingFigures } from '../net-worth/figures';
-import type { Database } from './database';
+import type { Database, Transaction } from './database';
+import { accountDisplayName, depotDisplayName } from './item-display-name';
 import { newestFirst } from './postgres-depot-reads';
 import {
   accountAccess,
@@ -86,6 +87,8 @@ const holdingColumns = {
   acquisitionCurrency: depotHoldings.acquisitionCurrency,
 };
 
+const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+
 function isNewer(candidate: BankRead, current: BankRead): boolean {
   return candidate.day > current.day || (candidate.day === current.day && candidate.closingId > current.closingId);
 }
@@ -134,8 +137,16 @@ export class PostgresNetWorthReads {
     this.#db = db;
   }
 
-  async accounts(userId: string, since: string): Promise<readonly AccountFigures[]> {
-    const rows = await this.#db
+  accounts(userId: string, since: string): Promise<readonly AccountFigures[]> {
+    return this.#db.transaction((tx) => this.#accounts(tx, userId, since), snapshotRead);
+  }
+
+  depots(userId: string, since: string): Promise<readonly DepotFigures[]> {
+    return this.#db.transaction((tx) => this.#depots(tx, userId, since), snapshotRead);
+  }
+
+  async #accounts(tx: Transaction, userId: string, since: string): Promise<readonly AccountFigures[]> {
+    const rows = await tx
       .select({
         id: accounts.id,
         role: accountAccess.role,
@@ -143,8 +154,7 @@ export class PostgresNetWorthReads {
         bankCode: accounts.bankCode,
         iban: accounts.iban,
         currency: accounts.currency,
-        accountKey: accounts.accountKey,
-        displayName: accounts.displayName,
+        displayName: accountDisplayName(),
         accountKind: accounts.kind,
         through: syncState.through,
       })
@@ -155,12 +165,11 @@ export class PostgresNetWorthReads {
       .orderBy(asc(accounts.createdAt), asc(accounts.id));
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
-    const summaries = summarize(await this.#bankReads(ids));
-    const current = await this.#currentBalances(ids);
-    const sums = await this.#dailySums(ids, since);
-    return rows.map(({ accountKey, displayName, ...row }) => ({
+    const summaries = summarize(await this.#bankReads(tx, ids));
+    const current = await this.#currentBalances(tx, ids);
+    const sums = await this.#dailySums(tx, ids, since);
+    return rows.map((row) => ({
       ...row,
-      displayName: displayName ?? accountKey,
       through: row.through ?? null,
       current: current.get(row.id) ?? null,
       lastCompleteSync: summaries.get(row.id)?.lastCompleteSync ?? null,
@@ -168,16 +177,15 @@ export class PostgresNetWorthReads {
     }));
   }
 
-  async depots(userId: string, since: string): Promise<readonly DepotFigures[]> {
-    const rows = await this.#db
+  async #depots(tx: Transaction, userId: string, since: string): Promise<readonly DepotFigures[]> {
+    const rows = await tx
       .select({
         id: depots.id,
         role: depotAccess.role,
         loginId: depots.loginId,
         bankCode: depots.bankCode,
         depotNumber: depots.depotNumber,
-        depotKey: depots.depotKey,
-        displayName: depots.displayName,
+        displayName: depotDisplayName(),
       })
       .from(depotAccess)
       .innerJoin(depots, eq(depots.id, depotAccess.depotId))
@@ -185,26 +193,28 @@ export class PostgresNetWorthReads {
       .orderBy(asc(depots.createdAt), asc(depots.id));
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
-    const recent = await this.#recentStatements(ids, addDays(since, -6));
-    const newest = await this.#newestStatements(ids);
-    const holdings = await this.#holdings([...recent, ...newest].map((statement) => statement.id));
+    const recent = await this.#recentStatements(tx, ids, addDays(since, -6));
+    const newest = await this.#newestStatements(tx, ids);
+    const holdings = await this.#holdings(
+      tx,
+      [...recent, ...newest].map((statement) => statement.id),
+    );
     const withHoldings = ({ id, depotId: _, ...statement }: StatementRow): DepotStatementFigures => ({
       ...statement,
       holdings: holdings.get(id) ?? [],
     });
     const statements = groupBy(recent, (statement) => statement.depotId);
     const latest = new Map(newest.map((statement) => [statement.depotId, withHoldings(statement)]));
-    return rows.map(({ depotKey, displayName, ...row }) => ({
+    return rows.map((row) => ({
       ...row,
-      displayName: displayName ?? depotKey,
       statements: (statements.get(row.id) ?? []).map(withHoldings),
       latest: latest.get(row.id) ?? null,
       lastCompleteSync: latest.get(row.id)?.observedAt ?? null,
     }));
   }
 
-  async #bankReads(ids: readonly string[]): Promise<BankRead[]> {
-    const rows = await this.#db
+  async #bankReads(tx: Transaction, ids: readonly string[]): Promise<BankRead[]> {
+    const rows = await tx
       .select({
         accountId: closingBalances.accountId,
         closingId: closingBalances.id,
@@ -220,8 +230,8 @@ export class PostgresNetWorthReads {
     return rows.map(({ from, to, ...read }) => ({ ...read, window: { from, to } }));
   }
 
-  async #currentBalances(ids: readonly string[]): Promise<Map<string, { amountMinor: bigint; observedAt: Date }>> {
-    const rows = await this.#db
+  async #currentBalances(tx: Transaction, ids: readonly string[]): Promise<Map<string, { amountMinor: bigint; observedAt: Date }>> {
+    const rows = await tx
       .selectDistinctOn([balanceSnapshots.accountId], {
         accountId: balanceSnapshots.accountId,
         amountMinor: balanceSnapshots.amountMinor,
@@ -234,14 +244,14 @@ export class PostgresNetWorthReads {
     return new Map(rows.map(({ accountId, ...balance }) => [accountId, balance]));
   }
 
-  async #dailySums(ids: readonly string[], since: string): Promise<Map<string, DailySum[]>> {
-    const closingDays = this.#db
+  async #dailySums(tx: Transaction, ids: readonly string[], since: string): Promise<Map<string, DailySum[]>> {
+    const closingDays = tx
       .select({ accountId: closingBalances.accountId, day: max(closingBalances.day).as('closing_day') })
       .from(closingBalances)
       .where(inArray(closingBalances.accountId, [...ids]))
       .groupBy(closingBalances.accountId)
       .as('closing_days');
-    const rows = await this.#db
+    const rows = await tx
       .select({ accountId: bookings.accountId, day: bookings.bookingDate, total: sql<string>`sum(${bookings.amountMinor})::text` })
       .from(bookings)
       .innerJoin(closingDays, eq(closingDays.accountId, bookings.accountId))
@@ -253,25 +263,25 @@ export class PostgresNetWorthReads {
     return new Map([...grouped].map(([accountId, days]) => [accountId, days.map(({ day, amountMinor }) => ({ day, amountMinor }))]));
   }
 
-  #recentStatements(ids: readonly string[], from: string): Promise<StatementRow[]> {
-    return this.#db
+  #recentStatements(tx: Transaction, ids: readonly string[], from: string): Promise<StatementRow[]> {
+    return tx
       .select(statementColumns)
       .from(depotStatements)
       .where(and(inArray(depotStatements.depotId, [...ids]), gte(depotStatements.statementDate, from)))
       .orderBy(asc(depotStatements.statementDate), asc(depotStatements.observedAt), asc(depotStatements.id));
   }
 
-  #newestStatements(ids: readonly string[]): Promise<StatementRow[]> {
-    return this.#db
+  #newestStatements(tx: Transaction, ids: readonly string[]): Promise<StatementRow[]> {
+    return tx
       .selectDistinctOn([depotStatements.depotId], statementColumns)
       .from(depotStatements)
       .where(inArray(depotStatements.depotId, [...ids]))
       .orderBy(depotStatements.depotId, ...newestFirst);
   }
 
-  async #holdings(statementIds: readonly number[]): Promise<Map<number, HoldingFigures[]>> {
+  async #holdings(tx: Transaction, statementIds: readonly number[]): Promise<Map<number, HoldingFigures[]>> {
     if (statementIds.length === 0) return new Map();
-    const rows = await this.#db
+    const rows = await tx
       .select(holdingColumns)
       .from(depotHoldings)
       .where(inArray(depotHoldings.statementId, [...new Set(statementIds)]))

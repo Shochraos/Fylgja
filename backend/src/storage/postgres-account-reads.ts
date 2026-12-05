@@ -3,6 +3,7 @@ import type { AccessRole } from '../access/item-access';
 import type { AccountKind } from '../banking/account-kind';
 import type { BookingCursor } from '../read-api/booking-cursor';
 import type { Database } from './database';
+import { accountDisplayName } from './item-display-name';
 import { accountAccess, accounts, balanceSnapshots, bookings, pendingBookings, syncRuns, syncState } from './schema';
 
 export interface DateRange {
@@ -135,8 +136,7 @@ export class PostgresAccountReads {
         bankCode: accounts.bankCode,
         iban: accounts.iban,
         currency: accounts.currency,
-        accountKey: accounts.accountKey,
-        displayName: accounts.displayName,
+        displayName: accountDisplayName(),
         accountKind: accounts.kind,
         loginId: accounts.loginId,
         through: syncState.through,
@@ -150,9 +150,8 @@ export class PostgresAccountReads {
     const ids = rows.map((row) => row.id);
     const balances = await this.#latestBalances(ids);
     const runs = await this.#latestRuns(ids);
-    return rows.map(({ accountKey, displayName, ...row }) => ({
+    return rows.map((row) => ({
       ...row,
-      displayName: displayName ?? accountKey,
       through: row.through ?? null,
       balance: balances.get(row.id) ?? null,
       lastRun: runs.get(row.id) ?? null,
