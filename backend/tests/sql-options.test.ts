@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSettings } from '../src/storage/database-settings';
 import { sqlOptions } from '../src/storage/sql-options';
@@ -85,4 +87,20 @@ test('leftover connection variables do not reach a socket client', async () => {
     sslMode: 0,
   });
   for (const value of leftoverValues) expect(JSON.stringify(options)).not.toContain(value);
+});
+
+const backendRoot = fileURLToPath(new URL('../', import.meta.url));
+
+function sourceFiles(directory: string): string[] {
+  return readdirSync(join(backendRoot, directory), { recursive: true, encoding: 'utf8' })
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => join(directory, name));
+}
+
+test('every SQL client in src and scripts is built from sqlOptions', () => {
+  const clients = [...sourceFiles('src'), ...sourceFiles('scripts')].flatMap((file) =>
+    [...readFileSync(join(backendRoot, file), 'utf8').matchAll(/new SQL\(([^\n]*)/g)].map((match) => ({ file, call: match[1] ?? '' })),
+  );
+  expect(clients.length).toBeGreaterThan(0);
+  expect(clients.filter(({ call }) => !call.includes('sqlOptions(')).map(({ file }) => file)).toEqual([]);
 });

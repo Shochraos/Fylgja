@@ -81,8 +81,12 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
     ]);
   });
 
-  test('uses the DATABASE_* settings instead of starting its own cluster', async () => {
-    const { exitCode, stdout } = verify([], { ...databaseEnv(testDatabaseServer()), PATH: '' });
+  test('uses the DATABASE_* settings instead of starting its own cluster and ignores leftover client variables', async () => {
+    const leftovers = {
+      DATABASE_URL: 'postgres://old:old@127.0.0.1:1/old?sslmode=require&max=1&options=-c%20search_path%3Dft_missing',
+      PGOPTIONS: '-c search_path=ft_missing',
+    };
+    const { exitCode, stdout } = verify([], { ...databaseEnv(testDatabaseServer()), ...leftovers, PATH: '' });
     expect(exitCode).toBe(0);
     expect(stdout.toString()).toContain('PASS  delivery: deliveryFailed (deliveryFailed), checkpoint and bookings unchanged');
   });

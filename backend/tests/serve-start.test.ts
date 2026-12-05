@@ -128,6 +128,8 @@ describe.skipIf(!databaseAvailable)('serve', () => {
       const port = freePort();
       const child = spawnServe({
         ...databaseEnv(database),
+        DATABASE_URL: 'postgres://old:old@127.0.0.1:1/old?sslmode=require&max=1&options=-c%20default_transaction_read_only%3Don',
+        PGOPTIONS: '-c default_transaction_read_only=on',
         FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
         FINANCE_TRACKER_PORT: String(port),
       });

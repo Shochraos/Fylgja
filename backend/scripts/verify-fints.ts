@@ -8,6 +8,7 @@ import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
 import { setupMessages } from '../src/live-check/settings';
 import { closeDatabase, openDatabase } from '../src/storage/database';
+import { clearDatabaseClientEnvironment } from '../src/storage/database-client-environment';
 import { type DatabaseSettings, readDatabaseSettings } from '../src/storage/database-settings';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { sqlOptions } from '../src/storage/sql-options';
@@ -343,6 +344,7 @@ async function verify(server: DatabaseSettings): Promise<boolean> {
 }
 
 async function main(args: string[]): Promise<number> {
+  clearDatabaseClientEnvironment();
   if (args.length > 1 || (args.length === 1 && args[0] !== '--mode=synthetic')) {
     console.error('Usage: bun run verify:fints [--mode=synthetic]. Live access is not enabled.');
     return 2;

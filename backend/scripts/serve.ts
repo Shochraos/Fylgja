@@ -4,6 +4,7 @@ import { type ServerProblem, serverMessages } from '../src/http/server-messages'
 import { readServerSettings, type ServerSettings } from '../src/http/server-settings';
 import { retryUntilReady, waitingForDatabase } from '../src/live-check/database-wait';
 import { closeDatabase, type Database } from '../src/storage/database';
+import { clearDatabaseClientEnvironment } from '../src/storage/database-client-environment';
 import { openMigratedDatabase } from '../src/storage/migrated-database';
 import { PostgresScheduledLogins } from '../src/storage/postgres-scheduled-logins';
 import { ScheduledSync } from '../src/sync-jobs/scheduled-sync';
@@ -75,6 +76,7 @@ async function serve(db: Database, settings: ServerSettings, signal: StopSignal)
 }
 
 async function main(): Promise<number> {
+  clearDatabaseClientEnvironment();
   const settings = await readServerSettings(process.env);
   if (typeof settings === 'string') {
     report(settings);

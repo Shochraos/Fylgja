@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { fileURLToPath } from 'node:url';
 import { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import type { DatabaseSettings } from '../src/storage/database-settings';
@@ -174,32 +173,7 @@ test('the schema exports the eighteen tables', () => {
   ).toBe(true);
 });
 
-const databaseModule = fileURLToPath(new URL('../src/storage/database.ts', import.meta.url));
 const unusedDatabase = { host: 'localhost', port: 5432, name: 'unused', user: 'postgres', password: 'unused' };
-
-async function openedWithLeftoverPool(max: number): Promise<string> {
-  const code = `import { closeDatabase, openDatabase } from ${JSON.stringify(databaseModule)};
-try {
-  await closeDatabase(openDatabase(JSON.parse(process.argv[1])));
-  console.log('opened');
-} catch (error) {
-  console.log(error instanceof Error ? error.message : 'failed');
-}`;
-  const child = Bun.spawn([process.execPath, '--no-env-file', '-e', code, JSON.stringify(unusedDatabase)], {
-    env: { PATH: process.env.PATH ?? '', DATABASE_URL: `postgres://old@localhost/old?max=${max}` },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [text, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  expect(exitCode).toBe(0);
-  return text.trim();
-}
-
-test('openDatabase refuses a pool smaller than three connections', async () => {
-  expect(await openedWithLeftoverPool(1)).toMatch(/at least three connections/);
-  expect(await openedWithLeftoverPool(2)).toMatch(/at least three connections/);
-  expect(await openedWithLeftoverPool(3)).toBe('opened');
-});
 
 const clientOf = (db: Database) => (db as Database & { $client: SQL }).$client;
 

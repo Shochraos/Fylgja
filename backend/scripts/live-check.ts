@@ -1,7 +1,9 @@
 import { createIngTransport } from '../src/banking/fints/ing-transport';
 import { runLiveCheck } from '../src/live-check/command';
+import { clearDatabaseClientEnvironment } from '../src/storage/database-client-environment';
 
 if (import.meta.main) {
+  clearDatabaseClientEnvironment();
   try {
     process.exitCode = await runLiveCheck({
       args: process.argv.slice(2),

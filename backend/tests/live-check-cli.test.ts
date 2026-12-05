@@ -212,7 +212,8 @@ describe.skipIf(!databaseAvailable)('owner', () => {
   test('import --owner=<admin> saves and the admin owns the account', async () => {
     await withImport(async (database, file, adminId) => {
       const args = ['import', `--file=${file}`, '--owner=Admin'];
-      const { exitCode, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, ...databaseEnv(database) });
+      const readOnly = { PGOPTIONS: '-c default_transaction_read_only=on' };
+      const { exitCode, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, ...databaseEnv(database), ...readOnly });
       expect(stderr.toString()).toBe('');
       expect(exitCode).toBe(0);
       await withClient(database, async (sql) => {
