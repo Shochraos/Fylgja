@@ -199,7 +199,7 @@ describe('scheduled sync timer', () => {
     expect(timer.armed[1]?.ms).toBe(dayMs + 10);
   });
 
-  test('a failing candidate read ends the pass with zero counts, writes the line and re-arms', async () => {
+  test('a failing candidate read ends the pass with zero counts, writes the failure line and re-arms', async () => {
     const timer = fakeTimer();
     const clock = fakeClock('2026-03-10T10:00:00.000Z');
     const bank = fakeRunner();
@@ -214,14 +214,67 @@ describe('scheduled sync timer', () => {
       timer: timer.timer,
     });
     expect(await sync.runPass()).toEqual({ started: 0, skipped: 0 });
+    expect(logs).toEqual(['Scheduled sync failed.']);
+    sync.start();
+    clock.set('2026-03-11T05:00:00.000Z');
+    timer.fire();
+    await until(() => timer.armed.length === 2);
+    expect(logs).toEqual(['Scheduled sync failed.', 'Scheduled sync failed.']);
+    expect(timer.armed[1]?.ms).toBe(dayMs);
+    expect(bank.starts).toEqual([]);
+  });
+
+  test('a runner that throws still writes one log line and the timer re-arms', async () => {
+    const timer = fakeTimer();
+    const clock = fakeClock('2026-03-10T10:00:00.000Z');
+    const runner = {
+      start(): StartResult {
+        throw new Error('runner broken');
+      },
+      finished: (): Promise<void> | undefined => undefined,
+    };
+    const { sync, logs } = scheduler({
+      runner,
+      logins: fixedLogins([login('login-a'), login('login-b')]).logins,
+      clock: clock.clock,
+      timer: timer.timer,
+    });
+    await expect(sync.runPass()).rejects.toThrow('runner broken');
     expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.']);
     sync.start();
     clock.set('2026-03-11T05:00:00.000Z');
     timer.fire();
     await until(() => timer.armed.length === 2);
-    expect(logs).toHaveLength(2);
+    expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.', 'Scheduled sync: 0 started, 0 skipped.']);
     expect(timer.armed[1]?.ms).toBe(dayMs);
-    expect(bank.starts).toEqual([]);
+    expect(timer.pending()).toHaveLength(1);
+  });
+
+  test('a job wait that fails still writes one log line and the timer re-arms', async () => {
+    const timer = fakeTimer();
+    const clock = fakeClock('2026-03-10T10:00:00.000Z');
+    const starts: string[] = [];
+    const runner = {
+      start(loginId: string): StartResult {
+        starts.push(loginId);
+        return 'started';
+      },
+      finished: (): Promise<void> | undefined => Promise.reject(new Error('job wait broken')),
+    };
+    const { sync, logs } = scheduler({
+      runner,
+      logins: fixedLogins([login('login-a'), login('login-b')]).logins,
+      clock: clock.clock,
+      timer: timer.timer,
+    });
+    sync.start();
+    clock.set('2026-03-11T05:00:00.000Z');
+    timer.fire();
+    await until(() => timer.armed.length === 2);
+    expect(starts).toEqual(['login-a']);
+    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.']);
+    expect(timer.armed[1]?.ms).toBe(dayMs);
+    expect(timer.pending()).toHaveLength(1);
   });
 
   test('stop cancels the armed timer and a later start arms nothing', async () => {
@@ -274,6 +327,36 @@ describe('scheduled sync pass', () => {
     expect(bank.starts).toEqual(['due-soon:sync', 'unknown:sync', 'other-bank:sync']);
     expect(logs).toEqual(['Scheduled sync: 3 started, 2 skipped.']);
     expect(stored.reads()).toBe(1);
+  });
+
+  test('a second pass requested while one runs joins it and starts no login twice', async () => {
+    const bank = fakeRunner();
+    const stored = fixedLogins([login('login-a'), login('login-b')]);
+    const { sync, logs } = scheduler({ runner: bank.runner, logins: stored.logins });
+    const first = sync.runPass();
+    await until(() => bank.starts.length === 1);
+    const second = sync.runPass();
+    bank.release('login-a');
+    await until(() => bank.starts.length === 2);
+    bank.release('login-b');
+    expect(await first).toEqual({ started: 2, skipped: 0 });
+    expect(await second).toEqual({ started: 2, skipped: 0 });
+    expect(bank.starts).toEqual(['login-a:sync', 'login-b:sync']);
+    expect(stored.reads()).toBe(1);
+    expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
+  });
+
+  test('a pass requested after the previous one ended runs anew', async () => {
+    const runner = {
+      start: (): StartResult => 'started',
+      finished: (): Promise<void> | undefined => undefined,
+    };
+    const stored = fixedLogins([login('login-a')]);
+    const { sync, logs } = scheduler({ runner, logins: stored.logins });
+    expect(await sync.runPass()).toEqual({ started: 1, skipped: 0 });
+    expect(await sync.runPass()).toEqual({ started: 1, skipped: 0 });
+    expect(stored.reads()).toBe(2);
+    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.', 'Scheduled sync: 1 started, 0 skipped.']);
   });
 
   test('a login whose job ended before the wait is not waited for', async () => {

@@ -54,8 +54,13 @@ export class ScheduledSync {
   }
 
   runPass(): Promise<PassSummary> {
+    if (this.#pass !== undefined) return this.#pass;
     const pass = this.#runPass();
+    const clear = () => {
+      if (this.#pass === pass) this.#pass = undefined;
+    };
     this.#pass = pass;
+    pass.then(clear, clear);
     return pass;
   }
 
@@ -75,26 +80,34 @@ export class ScheduledSync {
   }
 
   async #runPass(): Promise<PassSummary> {
+    const candidates = await this.#candidates();
+    if (candidates === undefined) {
+      this.#deps.log('Scheduled sync failed.');
+      return { started: 0, skipped: 0 };
+    }
     let started = 0;
     let skipped = 0;
-    for (const login of await this.#candidates()) {
-      if (this.#stopped) break;
-      if (this.#overdue(login) || this.#deps.runner.start(login.id, 'sync') === 'runInProgress') {
-        skipped += 1;
-        continue;
+    try {
+      for (const login of candidates) {
+        if (this.#stopped) break;
+        if (this.#overdue(login) || this.#deps.runner.start(login.id, 'sync') === 'runInProgress') {
+          skipped += 1;
+          continue;
+        }
+        started += 1;
+        await Promise.race([this.#deps.runner.finished(login.id) ?? Promise.resolve(), this.#stopSignal]);
       }
-      started += 1;
-      await Promise.race([this.#deps.runner.finished(login.id) ?? Promise.resolve(), this.#stopSignal]);
+    } finally {
+      this.#deps.log(`Scheduled sync: ${started} started, ${skipped} skipped.`);
     }
-    this.#deps.log(`Scheduled sync: ${started} started, ${skipped} skipped.`);
     return { started, skipped };
   }
 
-  async #candidates(): Promise<readonly ScheduledLogin[]> {
+  async #candidates(): Promise<readonly ScheduledLogin[] | undefined> {
     try {
       return await this.#deps.logins.candidates();
     } catch {
-      return [];
+      return undefined;
     }
   }
 
