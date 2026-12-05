@@ -3,12 +3,9 @@ import { accountKinds } from '../banking/account-kind';
 import { isCalendarMonth } from '../dates/calendar-month';
 import { historyMonths } from '../read-api/net-worth-reads';
 import { loginResponse } from './bank-login-schemas';
+import { firstValue } from './read-query';
 
 const maxChosenAccounts = 20;
-
-const firstValue = z
-  .union([z.string(), z.tuple([z.string()], z.string())])
-  .transform((value) => (typeof value === 'string' ? value : value[0]));
 
 const flag = firstValue
   .pipe(z.enum(['true', 'false']))
@@ -75,11 +72,11 @@ const depotItem = z.object({
 
 const items = z.array(z.discriminatedUnion('kind', [accountItem, depotItem]));
 
-const bank = loginResponse.omit({ accounts: true, depots: true }).extend({
-  lastCompleteSync: timestamp.nullable(),
-  subtotals: z.array(amount),
-  items,
-});
+const groupFigures = { lastCompleteSync: timestamp.nullable(), subtotals: z.array(amount), items };
+
+const heldBank = loginResponse.omit({ accounts: true, depots: true }).extend(groupFigures);
+
+const unheldBank = z.object({ id: z.string(), login: z.null(), ...groupFigures });
 
 const split = z.object({
   cash: amount.nullable(),
@@ -90,7 +87,7 @@ const split = z.object({
 });
 
 export const overviewResponse = z.object({
-  banks: z.array(bank),
+  banks: z.array(z.union([heldBank, unheldBank])),
   shared: z.array(z.object({ bankCode: z.string(), items })),
   netWorth: z.object({
     totals: z.array(z.object({ currency: z.string(), total: amount, changeSinceMonthEnd: amount.nullable(), split })),

@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import type { AppContext } from '../src/http/app-context';
 import { BankLoginReads } from '../src/read-api/bank-login-reads';
-import { type CashBalance, NetWorthReads, type Overview, type OverviewEntry } from '../src/read-api/net-worth-reads';
+import type { CashBalance } from '../src/read-api/cash-balance';
+import { NetWorthReads } from '../src/read-api/net-worth-reads';
+import type { Overview, OverviewEntry } from '../src/read-api/overview-groups';
 import { withServer } from './fixtures/api-server';
 import {
   grantViewer,
@@ -149,7 +151,7 @@ describe.skipIf(!databaseAvailable)('NetWorthReads overview', () => {
           ['50010517', [bob.held.accountId, bob.held.depotId]],
         ]);
         expect(overview.shared[0]?.entries.map((entry) => entry.counted)).toEqual([false, false]);
-        expect(overview.banks.map((bank) => [bank.login.id, bank.entries.map(idOf)])).toEqual([
+        expect(overview.banks.map((bank) => [bank.loginId, bank.entries.map(idOf)])).toEqual([
           [alice.held.loginId, [alice.held.accountId, alice.held.depotId]],
         ]);
         expect(totals(overview)).toEqual({ EUR: 600000n });

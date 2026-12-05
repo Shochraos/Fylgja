@@ -31,7 +31,8 @@ export interface Subtotal {
 }
 
 export interface BankGroup {
-  readonly login: BankLoginJson;
+  readonly loginId: string;
+  readonly login: BankLoginJson | null;
   readonly lastCompleteSync: Date | null;
   readonly subtotals: readonly Subtotal[];
   readonly entries: readonly OverviewEntry[];
@@ -91,12 +92,13 @@ function earliestSync(valued: readonly Valued[]): Date | null {
   return earliest;
 }
 
-function bankGroup(login: BankLoginJson, valued: readonly Valued[], options: NetWorthOptions): BankGroup {
+function bankGroup(loginId: string, login: BankLoginJson | null, valued: readonly Valued[], options: NetWorthOptions): BankGroup {
   const totals = netWorth(
     valued.map(({ item }) => figureNow(item)),
     options,
   ).totals;
   return {
+    loginId,
     login,
     lastCompleteSync: earliestSync(valued),
     subtotals: totals.map(({ currency, totalMinor }) => ({ currency, amountMinor: totalMinor })),
@@ -113,6 +115,18 @@ function sharedGroups(valued: readonly Valued[]): SharedGroup[] {
   return [...groups].map(([bankCode, entries]) => ({ bankCode, entries }));
 }
 
+function bankGroups(owned: readonly Valued[], logins: readonly BankLoginJson[], options: NetWorthOptions): BankGroup[] {
+  const loginIds = [...new Set([...logins.map((login) => login.id), ...owned.map(({ item }) => factsOf(item).loginId)])];
+  return loginIds.map((loginId) =>
+    bankGroup(
+      loginId,
+      logins.find((login) => login.id === loginId) ?? null,
+      owned.filter(({ item }) => factsOf(item).loginId === loginId),
+      options,
+    ),
+  );
+}
+
 export function overviewOf(
   items: readonly NetWorthItem[],
   logins: readonly BankLoginJson[],
@@ -120,17 +134,10 @@ export function overviewOf(
   options: NetWorthOptions,
 ): Overview {
   const valued = items.map((item) => ({ item, entry: entryOf(item, monthEnd, options) }));
-  const held = new Set(logins.map((login) => login.id));
-  const inBank = (candidate: Valued) => factsOf(candidate.item).role === 'owner' && held.has(factsOf(candidate.item).loginId);
+  const isOwned = (candidate: Valued) => factsOf(candidate.item).role === 'owner';
   return {
-    banks: logins.map((login) =>
-      bankGroup(
-        login,
-        valued.filter((candidate) => inBank(candidate) && factsOf(candidate.item).loginId === login.id),
-        options,
-      ),
-    ),
-    shared: sharedGroups(valued.filter((candidate) => !inBank(candidate))),
+    banks: bankGroups(valued.filter(isOwned), logins, options),
+    shared: sharedGroups(valued.filter((candidate) => !isOwned(candidate))),
     netWorth: netWorth(items.map(figureNow), options),
     change: netWorthChange(
       items.map(figureNow),

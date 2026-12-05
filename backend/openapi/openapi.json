@@ -9124,547 +9124,904 @@
                   "properties": {
                     "banks": {
                       "items": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "approvalNeededSince": {
-                            "anyOf": [
-                              {
-                                "format": "date-time",
-                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "approvalNeededSince": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "authHalted": {
+                                "type": "boolean"
+                              },
+                              "bank": {
+                                "const": "ing",
                                 "type": "string"
                               },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "authHalted": {
-                            "type": "boolean"
-                          },
-                          "bank": {
-                            "const": "ing",
-                            "type": "string"
-                          },
-                          "credentials": {
-                            "enum": [
-                              "stored",
-                              "missing",
-                              "unreadable"
-                            ],
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": "string"
-                          },
-                          "interrupted": {
-                            "type": "boolean"
-                          },
-                          "items": {
-                            "items": {
-                              "oneOf": [
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "accountKind": {
-                                      "anyOf": [
-                                        {
-                                          "enum": [
-                                            "checking",
-                                            "savings",
-                                            "creditCard"
-                                          ],
+                              "credentials": {
+                                "enum": [
+                                  "stored",
+                                  "missing",
+                                  "unreadable"
+                                ],
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "interrupted": {
+                                "type": "boolean"
+                              },
+                              "items": {
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "accountKind": {
+                                          "anyOf": [
+                                            {
+                                              "enum": [
+                                                "checking",
+                                                "savings",
+                                                "creditCard"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "balance": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                },
+                                                "observedAt": {
+                                                  "format": "date-time",
+                                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency",
+                                                "observedAt"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "counted": {
+                                          "type": "boolean"
+                                        },
+                                        "currency": {
                                           "type": "string"
                                         },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "balance": {
-                                      "anyOf": [
-                                        {
-                                          "additionalProperties": false,
-                                          "properties": {
-                                            "amountMinor": {
-                                              "pattern": "^-?(0|[1-9][0-9]*)$",
-                                              "type": "string"
-                                            },
-                                            "currency": {
-                                              "type": "string"
-                                            },
-                                            "observedAt": {
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "iban": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "const": "account",
+                                          "type": "string"
+                                        },
+                                        "lastCompleteSync": {
+                                          "anyOf": [
+                                            {
                                               "format": "date-time",
                                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                                               "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
                                             }
-                                          },
-                                          "required": [
-                                            "amountMinor",
-                                            "currency",
-                                            "observedAt"
-                                          ],
-                                          "type": "object"
+                                          ]
                                         },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "counted": {
-                                      "type": "boolean"
-                                    },
-                                    "currency": {
-                                      "type": "string"
-                                    },
-                                    "displayName": {
-                                      "type": "string"
-                                    },
-                                    "iban": {
-                                      "type": "string"
-                                    },
-                                    "id": {
-                                      "type": "string"
-                                    },
-                                    "kind": {
-                                      "const": "account",
-                                      "type": "string"
-                                    },
-                                    "lastCompleteSync": {
-                                      "anyOf": [
-                                        {
-                                          "format": "date-time",
-                                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                        "monthChange": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "role": {
+                                          "enum": [
+                                            "owner",
+                                            "viewer"
+                                          ],
                                           "type": "string"
                                         },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "monthChange": {
-                                      "anyOf": [
-                                        {
-                                          "additionalProperties": false,
-                                          "properties": {
-                                            "amountMinor": {
-                                              "pattern": "^-?(0|[1-9][0-9]*)$",
-                                              "type": "string"
-                                            },
-                                            "currency": {
-                                              "type": "string"
-                                            }
-                                          },
-                                          "required": [
-                                            "amountMinor",
-                                            "currency"
-                                          ],
-                                          "type": "object"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "role": {
-                                      "enum": [
-                                        "owner",
-                                        "viewer"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "through": {
-                                      "anyOf": [
-                                        {
-                                          "format": "date",
-                                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "id",
-                                    "accountKind",
-                                    "displayName",
-                                    "iban",
-                                    "currency",
-                                    "role",
-                                    "counted",
-                                    "balance",
-                                    "monthChange",
-                                    "through",
-                                    "lastCompleteSync"
-                                  ],
-                                  "type": "object"
-                                },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "counted": {
-                                      "type": "boolean"
-                                    },
-                                    "depotNumber": {
-                                      "type": "string"
-                                    },
-                                    "displayName": {
-                                      "type": "string"
-                                    },
-                                    "gain": {
-                                      "anyOf": [
-                                        {
-                                          "additionalProperties": false,
-                                          "properties": {
-                                            "amountMinor": {
-                                              "pattern": "^-?(0|[1-9][0-9]*)$",
-                                              "type": "string"
-                                            },
-                                            "currency": {
-                                              "type": "string"
-                                            }
-                                          },
-                                          "required": [
-                                            "amountMinor",
-                                            "currency"
-                                          ],
-                                          "type": "object"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "id": {
-                                      "type": "string"
-                                    },
-                                    "kind": {
-                                      "const": "depot",
-                                      "type": "string"
-                                    },
-                                    "lastCompleteSync": {
-                                      "anyOf": [
-                                        {
-                                          "format": "date-time",
-                                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                                          "type": "string"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "monthChange": {
-                                      "anyOf": [
-                                        {
-                                          "additionalProperties": false,
-                                          "properties": {
-                                            "amountMinor": {
-                                              "pattern": "^-?(0|[1-9][0-9]*)$",
-                                              "type": "string"
-                                            },
-                                            "currency": {
-                                              "type": "string"
-                                            }
-                                          },
-                                          "required": [
-                                            "amountMinor",
-                                            "currency"
-                                          ],
-                                          "type": "object"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "paidIn": {
-                                      "anyOf": [
-                                        {
-                                          "additionalProperties": false,
-                                          "properties": {
-                                            "amountMinor": {
-                                              "pattern": "^-?(0|[1-9][0-9]*)$",
-                                              "type": "string"
-                                            },
-                                            "currency": {
-                                              "type": "string"
-                                            }
-                                          },
-                                          "required": [
-                                            "amountMinor",
-                                            "currency"
-                                          ],
-                                          "type": "object"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    },
-                                    "role": {
-                                      "enum": [
-                                        "owner",
-                                        "viewer"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "value": {
-                                      "anyOf": [
-                                        {
-                                          "additionalProperties": false,
-                                          "properties": {
-                                            "amountMinor": {
-                                              "pattern": "^-?(0|[1-9][0-9]*)$",
-                                              "type": "string"
-                                            },
-                                            "currency": {
-                                              "type": "string"
-                                            },
-                                            "statementDate": {
+                                        "through": {
+                                          "anyOf": [
+                                            {
                                               "format": "date",
                                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                                               "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
                                             }
-                                          },
-                                          "required": [
-                                            "amountMinor",
-                                            "currency",
-                                            "statementDate"
-                                          ],
-                                          "type": "object"
-                                        },
-                                        {
-                                          "type": "null"
+                                          ]
                                         }
-                                      ]
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "id",
+                                        "accountKind",
+                                        "displayName",
+                                        "iban",
+                                        "currency",
+                                        "role",
+                                        "counted",
+                                        "balance",
+                                        "monthChange",
+                                        "through",
+                                        "lastCompleteSync"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "counted": {
+                                          "type": "boolean"
+                                        },
+                                        "depotNumber": {
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "gain": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "const": "depot",
+                                          "type": "string"
+                                        },
+                                        "lastCompleteSync": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date-time",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "monthChange": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "paidIn": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "role": {
+                                          "enum": [
+                                            "owner",
+                                            "viewer"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "value": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                },
+                                                "statementDate": {
+                                                  "format": "date",
+                                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency",
+                                                "statementDate"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "id",
+                                        "displayName",
+                                        "depotNumber",
+                                        "role",
+                                        "counted",
+                                        "value",
+                                        "paidIn",
+                                        "gain",
+                                        "monthChange",
+                                        "lastCompleteSync"
+                                      ],
+                                      "type": "object"
                                     }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "id",
-                                    "displayName",
-                                    "depotNumber",
-                                    "role",
-                                    "counted",
-                                    "value",
-                                    "paidIn",
-                                    "gain",
-                                    "monthChange",
-                                    "lastCompleteSync"
-                                  ],
-                                  "type": "object"
-                                }
-                              ]
-                            },
-                            "type": "array"
-                          },
-                          "label": {
-                            "type": "string"
-                          },
-                          "lastCompleteSync": {
-                            "anyOf": [
-                              {
-                                "format": "date-time",
-                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  ]
+                                },
+                                "type": "array"
+                              },
+                              "label": {
                                 "type": "string"
                               },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "lastRun": {
-                            "anyOf": [
-                              {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "finishedAt": {
-                                    "anyOf": [
-                                      {
-                                        "format": "date-time",
-                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "null"
-                                      }
-                                    ]
-                                  },
-                                  "kind": {
-                                    "enum": [
-                                      "listing",
-                                      "sync"
-                                    ],
+                              "lastCompleteSync": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                                     "type": "string"
                                   },
-                                  "reason": {
-                                    "type": [
-                                      "string",
-                                      "null"
-                                    ]
-                                  },
-                                  "result": {
-                                    "anyOf": [
-                                      {
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "lastRun": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "finishedAt": {
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "kind": {
                                         "enum": [
-                                          "complete",
-                                          "partial",
-                                          "actionRequired",
-                                          "authHalted",
-                                          "recoveryRequired",
-                                          "busy",
-                                          "failed",
-                                          "credentialsMissing",
-                                          "credentialsUnreadable",
-                                          "bankAccessUnconfigured"
+                                          "listing",
+                                          "sync"
                                         ],
                                         "type": "string"
                                       },
-                                      {
-                                        "type": "null"
+                                      "reason": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "result": {
+                                        "anyOf": [
+                                          {
+                                            "enum": [
+                                              "complete",
+                                              "partial",
+                                              "actionRequired",
+                                              "authHalted",
+                                              "recoveryRequired",
+                                              "busy",
+                                              "failed",
+                                              "credentialsMissing",
+                                              "credentialsUnreadable",
+                                              "bankAccessUnconfigured"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "startedAt": {
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                        "type": "string"
                                       }
-                                    ]
-                                  },
-                                  "startedAt": {
-                                    "format": "date-time",
-                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "startedAt",
-                                  "finishedAt",
-                                  "result",
-                                  "reason"
-                                ],
-                                "type": "object"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "run": {
-                            "anyOf": [
-                              {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "kind": {
-                                    "enum": [
-                                      "listing",
-                                      "sync"
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "startedAt",
+                                      "finishedAt",
+                                      "result",
+                                      "reason"
                                     ],
-                                    "type": "string"
+                                    "type": "object"
                                   },
-                                  "startedAt": {
-                                    "format": "date-time",
-                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                                    "type": "string"
+                                  {
+                                    "type": "null"
                                   }
-                                },
-                                "required": [
-                                  "kind",
-                                  "startedAt"
-                                ],
-                                "type": "object"
+                                ]
                               },
-                              {
-                                "type": "null"
+                              "run": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "kind": {
+                                        "enum": [
+                                          "listing",
+                                          "sync"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "startedAt": {
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "startedAt"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "subtotals": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "amountMinor": {
+                                      "pattern": "^-?(0|[1-9][0-9]*)$",
+                                      "type": "string"
+                                    },
+                                    "currency": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "amountMinor",
+                                    "currency"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "webSignIn": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "confirmedAt": {
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "dueAt": {
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "status": {
+                                        "enum": [
+                                          "unknown",
+                                          "ok",
+                                          "dueSoon",
+                                          "overdue"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "confirmedAt",
+                                      "dueAt",
+                                      "status"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
-                            ]
-                          },
-                          "subtotals": {
-                            "items": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "amountMinor": {
-                                  "pattern": "^-?(0|[1-9][0-9]*)$",
-                                  "type": "string"
-                                },
-                                "currency": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "amountMinor",
-                                "currency"
-                              ],
-                              "type": "object"
                             },
-                            "type": "array"
+                            "required": [
+                              "id",
+                              "bank",
+                              "label",
+                              "credentials",
+                              "authHalted",
+                              "approvalNeededSince",
+                              "webSignIn",
+                              "interrupted",
+                              "run",
+                              "lastRun",
+                              "lastCompleteSync",
+                              "subtotals",
+                              "items"
+                            ],
+                            "type": "object"
                           },
-                          "webSignIn": {
-                            "anyOf": [
-                              {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "confirmedAt": {
-                                    "anyOf": [
-                                      {
-                                        "format": "date-time",
-                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "null"
-                                      }
-                                    ]
-                                  },
-                                  "dueAt": {
-                                    "anyOf": [
-                                      {
-                                        "format": "date-time",
-                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "null"
-                                      }
-                                    ]
-                                  },
-                                  "status": {
-                                    "enum": [
-                                      "unknown",
-                                      "ok",
-                                      "dueSoon",
-                                      "overdue"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "confirmedAt",
-                                  "dueAt",
-                                  "status"
-                                ],
-                                "type": "object"
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string"
                               },
-                              {
+                              "items": {
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "accountKind": {
+                                          "anyOf": [
+                                            {
+                                              "enum": [
+                                                "checking",
+                                                "savings",
+                                                "creditCard"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "balance": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                },
+                                                "observedAt": {
+                                                  "format": "date-time",
+                                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency",
+                                                "observedAt"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "counted": {
+                                          "type": "boolean"
+                                        },
+                                        "currency": {
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "iban": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "const": "account",
+                                          "type": "string"
+                                        },
+                                        "lastCompleteSync": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date-time",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "monthChange": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "role": {
+                                          "enum": [
+                                            "owner",
+                                            "viewer"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "through": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "id",
+                                        "accountKind",
+                                        "displayName",
+                                        "iban",
+                                        "currency",
+                                        "role",
+                                        "counted",
+                                        "balance",
+                                        "monthChange",
+                                        "through",
+                                        "lastCompleteSync"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "counted": {
+                                          "type": "boolean"
+                                        },
+                                        "depotNumber": {
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "gain": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "const": "depot",
+                                          "type": "string"
+                                        },
+                                        "lastCompleteSync": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date-time",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "monthChange": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "paidIn": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "role": {
+                                          "enum": [
+                                            "owner",
+                                            "viewer"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "value": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                },
+                                                "statementDate": {
+                                                  "format": "date",
+                                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency",
+                                                "statementDate"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "id",
+                                        "displayName",
+                                        "depotNumber",
+                                        "role",
+                                        "counted",
+                                        "value",
+                                        "paidIn",
+                                        "gain",
+                                        "monthChange",
+                                        "lastCompleteSync"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                },
+                                "type": "array"
+                              },
+                              "lastCompleteSync": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "login": {
                                 "type": "null"
+                              },
+                              "subtotals": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "amountMinor": {
+                                      "pattern": "^-?(0|[1-9][0-9]*)$",
+                                      "type": "string"
+                                    },
+                                    "currency": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "amountMinor",
+                                    "currency"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
                               }
-                            ]
+                            },
+                            "required": [
+                              "id",
+                              "login",
+                              "lastCompleteSync",
+                              "subtotals",
+                              "items"
+                            ],
+                            "type": "object"
                           }
-                        },
-                        "required": [
-                          "id",
-                          "bank",
-                          "label",
-                          "credentials",
-                          "authHalted",
-                          "approvalNeededSince",
-                          "webSignIn",
-                          "interrupted",
-                          "run",
-                          "lastRun",
-                          "lastCompleteSync",
-                          "subtotals",
-                          "items"
-                        ],
-                        "type": "object"
+                        ]
                       },
                       "type": "array"
                     },

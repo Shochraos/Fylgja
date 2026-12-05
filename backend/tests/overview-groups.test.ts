@@ -44,7 +44,7 @@ function account(id: string, overrides: Partial<AccountFigures> = {}): AccountFi
 test('a bank without counted items has no last complete sync and no subtotals', () => {
   const items = netWorthItems([account('card', { accountKind: 'creditCard' })], []);
   const overview = overviewOf(items, [login('login'), login('other')], '2026-01-31', { investments: true, liabilities: false });
-  expect(overview.banks.map((bank) => [bank.login.id, bank.lastCompleteSync, bank.subtotals, bank.entries.length])).toEqual([
+  expect(overview.banks.map((bank) => [bank.loginId, bank.lastCompleteSync, bank.subtotals, bank.entries.length])).toEqual([
     ['login', null, [], 1],
     ['other', null, [], 0],
   ]);
@@ -85,4 +85,26 @@ test('viewer items group by bank code in first-seen order and never enter a bank
   ]);
   expect(overview.banks[0]?.entries).toEqual([]);
   expect(overview.netWorth.totals).toEqual([]);
+});
+
+test('an owned item of a login the user does not hold forms its own bank group without login state and counts', () => {
+  const items = netWorthItems([account('held'), account('unheld', { loginId: 'gone' })], []);
+  const overview = overviewOf(items, [login('login')], '2026-01-31', all);
+  expect(
+    overview.banks.map((bank) => [
+      bank.loginId,
+      bank.login?.id ?? null,
+      bank.entries.map((entry) => entry.kind === 'account' && entry.account.id),
+    ]),
+  ).toEqual([
+    ['login', 'login', ['held']],
+    ['gone', null, ['unheld']],
+  ]);
+  expect(overview.banks.map((bank) => bank.entries.map((entry) => entry.counted))).toEqual([[true], [true]]);
+  expect(overview.shared).toEqual([]);
+  expect(overview.banks.flatMap((bank) => bank.subtotals)).toEqual([
+    { currency: 'EUR', amountMinor: 100n },
+    { currency: 'EUR', amountMinor: 100n },
+  ]);
+  expect(overview.netWorth.totals.map(({ currency, totalMinor }) => [currency, totalMinor])).toEqual([['EUR', 200n]]);
 });

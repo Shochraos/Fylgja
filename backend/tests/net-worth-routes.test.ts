@@ -101,6 +101,77 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
     );
   });
 
+  test('a viewer reads the cash balance of an account shared with them', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const bob = await reader(server.app, server.sql, 'bob');
+        await grantViewer(server.sql, alice.userId, { accountId: bob.held.accountId });
+        expect(await body(server, `/api/cash-balance?month=2026-01&accounts=${bob.held.accountId}`, alice)).toMatchObject({
+          month: '2026-01',
+          currency: 'EUR',
+          current: { amountMinor: '100000', observedAt: '2026-01-31T12:00:00.000Z' },
+        });
+      },
+      { clock },
+    );
+  });
+
+  test('a repeated query parameter uses its first value', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const history = (await body(server, '/api/net-worth/history?months=2&months=40', alice)) as { points: unknown[] };
+        expect(history.points).toHaveLength(3);
+        await expectFailure(server, '/api/net-worth/history?months=40&months=2', alice, 400, 'invalidRequest');
+      },
+      { clock },
+    );
+  });
+
+  test('an owned item under a bank login the user does not hold forms its own group without login state', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const bob = await reader(server.app, server.sql, 'bob');
+        await server.sql`delete from depot_access where depot_id = ${alice.held.depotId}`;
+        await server.sql`update account_access set user_id = ${bob.userId} where account_id = ${alice.held.accountId}`;
+        await server.sql`update account_access set user_id = ${alice.userId} where account_id = ${bob.held.accountId}`;
+        await server.sql`delete from depot_access where depot_id = ${bob.held.depotId}`;
+        const response = await text(server, '/api/overview', alice);
+        const overview = JSON.parse(response) as { banks: { id: string; login?: null }[]; shared: unknown[]; netWorth: unknown };
+        expect(overview.banks).toEqual([
+          expect.objectContaining({ id: alice.held.loginId, label: 'ING', lastCompleteSync: null, subtotals: [], items: [] }),
+          {
+            id: bob.held.loginId,
+            login: null,
+            lastCompleteSync: heldAt,
+            subtotals: [{ amountMinor: '100000', currency: 'EUR' }],
+            items: [
+              {
+                kind: 'account',
+                id: bob.held.accountId,
+                accountKind: null,
+                displayName: 'account-bob-login',
+                iban: 'DE02500105170000000000',
+                currency: 'EUR',
+                role: 'owner',
+                counted: true,
+                balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
+                monthChange: { amountMinor: '500', currency: 'EUR' },
+                through: '2026-01-31',
+                lastCompleteSync: heldAt,
+              },
+            ],
+          },
+        ]);
+        expect(overview.shared).toEqual([]);
+        expect(overview.netWorth).toMatchObject({ totals: [{ currency: 'EUR', total: { amountMinor: '100000', currency: 'EUR' } }] });
+      },
+      { clock },
+    );
+  });
+
   test('a mixed-currency choice answers invalidRequest', async () => {
     await withServer(
       async (server) => {

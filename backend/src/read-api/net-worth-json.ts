@@ -1,6 +1,7 @@
 import { depotValueCurrency } from '../banking/depot-store';
 import type { Bucket, CurrencyTotal } from '../net-worth/figures';
-import type { CashBalance, CashDay, HistoryPoint, NetWorthHistory } from './net-worth-reads';
+import type { CashBalance, CashDay } from './cash-balance';
+import type { HistoryPoint, NetWorthHistory } from './net-worth-reads';
 import type { AccountEntry, BankGroup, DepotEntry, Overview, OverviewEntry, SharedGroup } from './overview-groups';
 import { type AmountJson, amountJson, timestamp } from './read-json';
 
@@ -48,14 +49,15 @@ function entryJson(entry: OverviewEntry) {
   return entry.kind === 'account' ? accountEntryJson(entry) : depotEntryJson(entry);
 }
 
-function bankJson({ login, lastCompleteSync, subtotals, entries }: BankGroup) {
-  const { accounts: _accounts, depots: _depots, ...state } = login;
-  return {
-    ...state,
+function bankJson({ loginId, login, lastCompleteSync, subtotals, entries }: BankGroup) {
+  const figures = {
     lastCompleteSync: timestamp(lastCompleteSync),
     subtotals: subtotals.map(({ currency, amountMinor }) => amountJson(amountMinor, currency)),
     items: entries.map(entryJson),
   };
+  if (login === null) return { id: loginId, login: null, ...figures };
+  const { accounts: _accounts, depots: _depots, ...state } = login;
+  return { ...state, ...figures };
 }
 
 function sharedJson({ bankCode, entries }: SharedGroup) {
