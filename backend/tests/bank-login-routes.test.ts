@@ -16,6 +16,7 @@ const password = 'a long enough passphrase';
 const bankCode = '50010517';
 const newLogin = { bank: 'ing', label: 'Giro login', username: fakeIng.userId, pin: fakeIng.pin };
 const otherCredentials = { username: 'second-customer', pin: 'second-secret' };
+const newCredentials = { username: 'third-customer', pin: 'third-secret' };
 const missing = '00000000-0000-4000-8000-000000000000';
 const now = fakeNow().toISOString();
 const syncedWindow = syncWindow(null, accountDay(fakeNow()));
@@ -495,6 +496,46 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         list.mockRestore();
         second.open();
       }
+    });
+  });
+
+  test('while credentials are being saved no run starts and no other change runs', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await signedInUser(harness, 'alice');
+      const login = await created(harness, cookie);
+      const { app } = harness.server;
+      const base = `/api/bank-logins/${login.id}`;
+      const save = app.bankCredentials.save.bind(app.bankCredentials);
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const held = spyOn(app.bankCredentials, 'save').mockImplementationOnce(async (id, credentials) => {
+        entered.resolve();
+        await release.promise;
+        return save(id, credentials);
+      });
+      try {
+        const saving = harness.call('PUT', `${base}/credentials`, cookie, otherCredentials);
+        await entered.promise;
+        for (const [method, suffix, body] of [
+          ['POST', '/sync', undefined],
+          ['POST', '/listing', undefined],
+          ['PUT', '/credentials', newCredentials],
+          ['DELETE', '', undefined],
+          ['POST', '/recover', undefined],
+        ] as const)
+          await expectFailure(await harness.call(method, `${base}${suffix}`, cookie, body), 409, 'runInProgress');
+        expect(app.runner.running(login.id)).toBeUndefined();
+        release.resolve();
+        const saved = await saving;
+        expect(`${saved.status} ${await saved.text()}`).toBe('204 ');
+      } finally {
+        release.resolve();
+        held.mockRestore();
+      }
+      expect(await storedUsername(app, login.id)).toBe(otherCredentials.username);
+      expect(harness.bank.built()).toBe(0);
+      expect((await harness.call('POST', `${base}/sync`, cookie)).status).toBe(202);
+      expectNoCredentials(harness);
     });
   });
 

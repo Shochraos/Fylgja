@@ -150,3 +150,55 @@ test('the start time a caller reads cannot change the running job', async () => 
   release('login-a');
   await runner.settle(1_000);
 });
+
+test('an exclusive operation refuses runs and other exclusive operations until it ends', async () => {
+  const { runner, calls, release } = gatedRunner();
+  const held = gate();
+  let worked = 0;
+  const saving = runner.exclusive('login-a', async () => {
+    worked += 1;
+    await held.promise;
+    return 'saved';
+  });
+  expect(runner.start('login-a', 'sync')).toBe('runInProgress');
+  expect(await runner.exclusive('login-a', async () => 'second')).toBe('runInProgress');
+  expect(runner.running('login-a')).toBeUndefined();
+  expect(runner.start('login-b', 'sync')).toBe('started');
+  held.open();
+  expect(await saving).toBe('saved');
+  expect(worked).toBe(1);
+  expect(runner.start('login-a', 'listing')).toBe('started');
+  await Bun.sleep(0);
+  release('login-a');
+  release('login-b');
+  await runner.settle(1_000);
+  expect(calls).toEqual(['login-b:sync', 'login-a:listing']);
+});
+
+test('an exclusive operation is refused while a run holds the login and does not run its work', async () => {
+  const { runner, release } = gatedRunner();
+  expect(runner.start('login-a', 'sync')).toBe('started');
+  let worked = 0;
+  expect(
+    await runner.exclusive('login-a', async () => {
+      worked += 1;
+      return 'saved';
+    }),
+  ).toBe('runInProgress');
+  expect(worked).toBe(0);
+  await Bun.sleep(0);
+  release('login-a');
+  await runner.settle(1_000);
+  expect(await runner.exclusive('login-a', async () => 'saved')).toBe('saved');
+});
+
+test('an exclusive operation that throws releases the login and passes the error on', async () => {
+  const runner = new LoginRunner(async () => {}, steppingClock());
+  await expect(
+    runner.exclusive('login-a', async () => {
+      throw new Error('save failed');
+    }),
+  ).rejects.toThrow('save failed');
+  expect(runner.start('login-a', 'sync')).toBe('started');
+  await runner.settle(1_000);
+});

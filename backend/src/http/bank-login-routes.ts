@@ -167,8 +167,7 @@ export function createBankLoginRoutes(context: AppContext) {
         const credentials = parseBankCredentials(c.req.valid('json'));
         if (credentials === undefined) return fail(c, 'credentialsInvalid');
         const { id } = c.req.valid('param');
-        if (context.runner.running(id) !== undefined) return fail(c, 'runInProgress');
-        const saved = await context.bankCredentials.save(id, credentials);
+        const saved = await context.runner.exclusive(id, () => context.bankCredentials.save(id, credentials));
         return saved === 'saved' ? c.body(null, 204) : fail(c, saved);
       },
     )
@@ -185,8 +184,7 @@ export function createBankLoginRoutes(context: AppContext) {
       held,
       async (c) => {
         const { id } = c.req.valid('param');
-        if (context.runner.running(id) !== undefined) return fail(c, 'runInProgress');
-        const removed = await context.bankLogins.remove(c.var.user.id, id);
+        const removed = await context.runner.exclusive(id, () => context.bankLogins.remove(c.var.user.id, id));
         return removed === 'done' ? c.body(null, 204) : fail(c, removed);
       },
     )
@@ -238,8 +236,8 @@ export function createBankLoginRoutes(context: AppContext) {
       held,
       async (c) => {
         const { id } = c.req.valid('param');
-        if (context.runner.running(id) !== undefined) return fail(c, 'runInProgress');
-        const recovered = await recoverLoginRun(context.db, context.sessionKey, id);
+        const recovered = await context.runner.exclusive(id, () => recoverLoginRun(context.db, context.sessionKey, id));
+        if (recovered === 'runInProgress') return fail(c, recovered);
         if (recovered.kind === 'recovered' || recovered.kind === 'notNeeded') return c.json({ result: recovered.kind }, 200);
         return fail(c, recovered.kind === 'busy' ? 'syncRunning' : 'internalError');
       },

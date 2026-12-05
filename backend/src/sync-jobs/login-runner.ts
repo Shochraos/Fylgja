@@ -15,14 +15,19 @@ export class LoginRunner {
   readonly #job: (loginId: string, kind: RunKind) => Promise<unknown>;
   readonly #clock: () => Date;
   readonly #running = new Map<string, RunningJob>();
+  readonly #reserved = new Set<string>();
 
   constructor(job: (loginId: string, kind: RunKind) => Promise<unknown>, clock: () => Date) {
     this.#job = job;
     this.#clock = clock;
   }
 
+  #busy(loginId: string): boolean {
+    return this.#running.has(loginId) || this.#reserved.has(loginId);
+  }
+
   start(loginId: string, kind: RunKind): StartResult {
-    if (this.#running.has(loginId)) return 'runInProgress';
+    if (this.#busy(loginId)) return 'runInProgress';
     const startedAt = this.#clock();
     const done = Promise.resolve()
       .then(() => this.#job(loginId, kind))
@@ -35,6 +40,16 @@ export class LoginRunner {
       });
     this.#running.set(loginId, { kind, startedAt, done });
     return 'started';
+  }
+
+  async exclusive<T>(loginId: string, work: () => Promise<T>): Promise<T | 'runInProgress'> {
+    if (this.#busy(loginId)) return 'runInProgress';
+    this.#reserved.add(loginId);
+    try {
+      return await work();
+    } finally {
+      this.#reserved.delete(loginId);
+    }
   }
 
   running(loginId: string): RunningRun | undefined {
