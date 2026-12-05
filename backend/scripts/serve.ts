@@ -1,10 +1,12 @@
-import { createAppContext } from '../src/http/app-context';
+import { type AppContext, createAppContext } from '../src/http/app-context';
 import { startServer } from '../src/http/server';
 import { type ServerProblem, serverMessages } from '../src/http/server-messages';
 import { readServerSettings, type ServerSettings } from '../src/http/server-settings';
 import { retryUntilReady, waitingForDatabase } from '../src/live-check/database-wait';
 import { closeDatabase, type Database } from '../src/storage/database';
 import { openMigratedDatabase } from '../src/storage/migrated-database';
+import { PostgresScheduledLogins } from '../src/storage/postgres-scheduled-logins';
+import { ScheduledSync } from '../src/sync-jobs/scheduled-sync';
 
 const runSettleMs = 30_000;
 
@@ -32,6 +34,27 @@ function listenForStop(): StopSignal {
   return { stopped, requested: () => requested };
 }
 
+const realTimer = {
+  set: (callback: () => void, ms: number) => {
+    const timer = setTimeout(callback, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+function startScheduler(context: AppContext, settings: ServerSettings): ScheduledSync | undefined {
+  if (settings.syncTime === undefined) return undefined;
+  const scheduler = new ScheduledSync({
+    runner: context.runner,
+    logins: new PostgresScheduledLogins(context.db),
+    time: settings.syncTime,
+    clock: context.clock,
+    timer: realTimer,
+    log: (line) => process.stdout.write(`${line}\n`),
+  });
+  scheduler.start();
+  return scheduler;
+}
+
 async function serve(db: Database, settings: ServerSettings, signal: StopSignal): Promise<number> {
   if (signal.requested()) return 0;
   const context = createAppContext(db, settings, () => new Date());
@@ -43,7 +66,9 @@ async function serve(db: Database, settings: ServerSettings, signal: StopSignal)
     return 1;
   }
   process.stdout.write(`Listening on port ${settings.port}.\n`);
+  const scheduler = startScheduler(context, settings);
   await signal.stopped;
+  await scheduler?.stop();
   await server.stop();
   await context.runner.settle(runSettleMs);
   return 0;

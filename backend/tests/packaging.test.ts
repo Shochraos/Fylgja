@@ -222,11 +222,13 @@ describe('.env files', () => {
       'FINANCE_TRACKER_PRODUCT_ID',
       'FINANCE_TRACKER_PUBLIC_URL',
       'FINANCE_TRACKER_SESSION_KEY',
+      'FINANCE_TRACKER_SYNC_TIME',
       'FINANCE_TRACKER_TRUSTED_PROXY',
       'POSTGRES_PASSWORD',
     ]);
     expect(entries.get('FINANCE_TRACKER_PUBLIC_URL')).toBe('https://finance.example.internal');
     expect(entries.get('FINANCE_TRACKER_TRUSTED_PROXY')).toBe('172.17.0.1');
+    expect(entries.get('FINANCE_TRACKER_SYNC_TIME')).toBe('06:00');
     expect(entries.get('DATABASE_URL')).toBe('postgres://finance:CHANGE_ME@postgres:5432/finance');
     expect(entries.get('POSTGRES_PASSWORD')).toBe('CHANGE_ME');
     expect(entries.get('COMPOSE_PROFILES')).toBe('bundled-db');

@@ -1,7 +1,9 @@
 import { accountKindOf } from '../banking/account-kind';
 import { runResults } from '../banking/run-summary';
+import { webSignIn } from '../banking/web-sign-in';
 import type { LastRun, LoginState, TrackedAccount, TrackedDepot } from '../storage/postgres-bank-logins';
 import type { RunningRun } from '../sync-jobs/login-runner';
+import { webSignInRuleFor } from '../sync-jobs/web-sign-in-rules';
 import { timestamp } from './read-json';
 
 function oneOf<T extends string>(values: readonly T[], value: string | null): T | null {
@@ -23,6 +25,13 @@ function lastRunJson(lastRun: LastRun | null) {
   };
 }
 
+function webSignInJson(state: LoginState, now: Date) {
+  const rule = webSignInRuleFor(state.bankCode);
+  if (rule === undefined) return null;
+  const { confirmedAt, dueAt, status } = webSignIn(state.webSignInConfirmedAt, rule, now);
+  return { confirmedAt: timestamp(confirmedAt), dueAt: timestamp(dueAt), status };
+}
+
 function trackedAccountJson(account: TrackedAccount) {
   const { id, displayName, iban, kind, through, lastResult, lastReason } = account;
   return { id, displayName, iban, kind: accountKindOf(kind), through, lastResult, lastReason };
@@ -33,7 +42,7 @@ function trackedDepotJson(depot: TrackedDepot) {
   return { id, displayName, depotNumber, through, lastResult, lastReason };
 }
 
-export function bankLoginJson(state: LoginState, running: RunningRun | undefined) {
+export function bankLoginJson(state: LoginState, running: RunningRun | undefined, now: Date) {
   return {
     id: state.id,
     bank: 'ing' as const,
@@ -41,6 +50,7 @@ export function bankLoginJson(state: LoginState, running: RunningRun | undefined
     credentials: state.credentials,
     authHalted: state.authHalted,
     approvalNeededSince: timestamp(state.approvalNeededSince),
+    webSignIn: webSignInJson(state, now),
     interrupted: running === undefined && state.interrupted,
     run: runJson(running),
     lastRun: lastRunJson(state.lastRun),

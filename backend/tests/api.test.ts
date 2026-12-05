@@ -47,6 +47,7 @@ const nativeRoutes = [
   'POST /api/bank-logins/:id/listing',
   'POST /api/bank-logins/:id/sync',
   'POST /api/bank-logins/:id/recover',
+  'POST /api/bank-logins/:id/web-sign-in',
   'GET /api/bank-logins/:id/listing',
   'POST /api/bank-logins/:id/accounts',
   'POST /api/bank-logins/:id/depots',

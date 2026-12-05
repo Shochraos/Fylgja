@@ -1,8 +1,8 @@
-import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, ne } from 'drizzle-orm';
 import { type BankCredentials, parseBankCredentials } from '../banking/bank-credentials';
-import { requireValid } from '../banking/fints/checks';
 import { openText, sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
+import { requireReadCommitted } from './read-committed';
 import { bankLogins, users } from './schema';
 import { tryLoginLock } from './sync-locks';
 import { isStoredUuid } from './uuid-text';
@@ -55,13 +55,6 @@ async function sealedHoldsUsername(key: CryptoKey, storedLoginId: string, sealed
   return opened.kind === 'opened' && opened.credentials.username === username;
 }
 
-async function requireReadCommitted(tx: Transaction): Promise<void> {
-  const rows = (await tx.execute(sql`select current_setting('transaction_isolation') as level`)) as unknown as readonly {
-    level: unknown;
-  }[];
-  requireValid(rows.length === 1 && rows[0]?.level === 'read committed', 'stateWriteFailed');
-}
-
 async function lockLoginRow(tx: Transaction, loginId: string): Promise<LockedLogin | undefined> {
   const [login] = await tx
     .select({
@@ -99,12 +92,12 @@ export class PostgresBankCredentials {
     return opened.kind === 'opened' ? 'stored' : opened.kind;
   }
 
-  async save(loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
+  async save(loginId: string, credentials: BankCredentials, at: Date): Promise<SaveCredentialsResult> {
     if (!isStoredUuid(loginId)) return 'notFound';
-    return this.#db.transaction((tx) => this.saveInTransaction(tx, loginId, credentials), { isolationLevel: 'read committed' });
+    return this.#db.transaction((tx) => this.saveInTransaction(tx, loginId, credentials, at), { isolationLevel: 'read committed' });
   }
 
-  async saveInTransaction(tx: Transaction, loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
+  async saveInTransaction(tx: Transaction, loginId: string, credentials: BankCredentials, at: Date): Promise<SaveCredentialsResult> {
     await requireReadCommitted(tx);
     if (!isStoredUuid(loginId)) return 'notFound';
     const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
@@ -124,7 +117,13 @@ export class PostgresBankCredentials {
     );
     await tx
       .update(bankLogins)
-      .set({ credentialsCiphertext, authHalted: false, updatedAt: new Date(), ...(keepSession ? {} : { sessionCiphertext: null }) })
+      .set({
+        credentialsCiphertext,
+        authHalted: false,
+        webSignInConfirmedAt: at,
+        updatedAt: at,
+        ...(keepSession ? {} : { sessionCiphertext: null }),
+      })
       .where(eq(bankLogins.id, login.id));
     return 'saved';
   }

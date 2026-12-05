@@ -4,6 +4,7 @@ import type { UserRecord } from '../src/auth/auth-store';
 import { hashPassword } from '../src/auth/password-hashing';
 import { accountDay } from '../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../src/banking/fints/fake-ing-bank';
+import { ingWebSignInRule } from '../src/banking/fints/ing-web-sign-in';
 import { syncWindow } from '../src/banking/sync-window';
 import type { AppContext } from '../src/http/app-context';
 import { createBankLoginRoutes } from '../src/http/bank-login-routes';
@@ -19,6 +20,8 @@ const otherCredentials = { username: 'second-customer', pin: 'second-secret' };
 const newCredentials = { username: 'third-customer', pin: 'third-secret' };
 const missing = '00000000-0000-4000-8000-000000000000';
 const now = fakeNow().toISOString();
+const dueAt = new Date(fakeNow().getTime() + ingWebSignInRule.intervalDays * 86_400_000).toISOString();
+const earlier = new Date('2026-01-10T08:00:00.000Z');
 const syncedWindow = syncWindow(null, accountDay(fakeNow()));
 const credentialCanaries = [fakeIng.pin, fakeIng.userId];
 
@@ -29,6 +32,12 @@ interface RunJson {
   readonly startedAt: string;
 }
 
+interface WebSignInJson {
+  readonly confirmedAt: string | null;
+  readonly dueAt: string | null;
+  readonly status: string;
+}
+
 interface LoginBody {
   readonly id: string;
   readonly bank: string;
@@ -36,6 +45,7 @@ interface LoginBody {
   readonly credentials: string;
   readonly authHalted: boolean;
   readonly approvalNeededSince: string | null;
+  readonly webSignIn: WebSignInJson | null;
   readonly interrupted: boolean;
   readonly run: RunJson | null;
   readonly lastRun: Record<string, unknown> | null;
@@ -71,6 +81,7 @@ const loginRoutes: readonly (readonly [Method, string, unknown])[] = [
   ['POST', '/listing', undefined],
   ['POST', '/sync', undefined],
   ['POST', '/recover', undefined],
+  ['POST', '/web-sign-in', undefined],
   ['GET', '/listing', undefined],
   ['POST', '/accounts', { iban: fakeIng.iban, displayName: 'Giro' }],
   ['POST', '/depots', { depotNumber: '0000000045', displayName: 'Depot' }],
@@ -210,6 +221,14 @@ function expectNoCredentials(harness: Harness): void {
   }
 }
 
+async function webSignInRow(harness: Harness, id: string): Promise<unknown[]> {
+  return await harness.server.sql`select web_sign_in_confirmed_at as confirmed, auth_halted as halted from bank_logins where id = ${id}`;
+}
+
+async function presetWebSignIn(harness: Harness, id: string): Promise<void> {
+  await harness.server.sql`update bank_logins set web_sign_in_confirmed_at = ${earlier}, auth_halted = true where id = ${id}`;
+}
+
 async function loginCount(harness: Harness): Promise<number> {
   const [row]: { n: number }[] = await harness.server.sql`select count(*)::int as n from bank_logins`;
   return row?.n ?? -1;
@@ -226,6 +245,7 @@ test('serves the bank login routes', async () => {
     'POST /:id/listing',
     'POST /:id/sync',
     'POST /:id/recover',
+    'POST /:id/web-sign-in',
     'GET /:id/listing',
     'POST /:id/accounts',
     'POST /:id/depots',
@@ -248,6 +268,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         credentials: 'stored',
         authHalted: false,
         approvalNeededSince: null,
+        webSignIn: { confirmedAt: now, dueAt, status: 'ok' },
         interrupted: false,
         run: null,
         lastRun: null,
@@ -450,6 +471,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
           ['POST', '/listing', undefined],
           ['POST', '/sync', undefined],
           ['POST', '/recover', undefined],
+          ['POST', '/web-sign-in', undefined],
         ] as const)
           await expectFailure(await harness.call(method, `${base}${suffix}`, cookie, body), 409, 'runInProgress');
         expect(await storedUsername(harness.server.app, login.id)).toBe(fakeIng.userId);
@@ -518,10 +540,10 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       const save = app.bankCredentials.save.bind(app.bankCredentials);
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
-      const held = spyOn(app.bankCredentials, 'save').mockImplementationOnce(async (id, credentials) => {
+      const held = spyOn(app.bankCredentials, 'save').mockImplementationOnce(async (id, credentials, at) => {
         entered.resolve();
         await release.promise;
-        return save(id, credentials);
+        return save(id, credentials, at);
       });
       try {
         const saving = harness.call('PUT', `${base}/credentials`, cookie, otherCredentials);
@@ -532,6 +554,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
           ['PUT', '/credentials', newCredentials],
           ['DELETE', '', undefined],
           ['POST', '/recover', undefined],
+          ['POST', '/web-sign-in', undefined],
         ] as const)
           await expectFailure(await harness.call(method, `${base}${suffix}`, cookie, body), 409, 'runInProgress');
         expect(app.runner.running(login.id)).toBeUndefined();
@@ -577,7 +600,11 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       const alice = await signedInUser(harness, 'alice');
       const bob = await signedInUser(harness, 'bob');
       const root = await signedInUser(harness, 'root', true);
-      const login = await created(harness, alice.cookie);
+      const { id } = await created(harness, alice.cookie);
+      await presetWebSignIn(harness, id);
+      const login = await loginOf(harness, id, alice.cookie);
+      const preset = await webSignInRow(harness, id);
+      expect(preset).toEqual([{ confirmed: earlier, halted: true }]);
       const attempts: readonly (readonly [string, string])[] = [
         [bob.cookie, login.id],
         [root.cookie, login.id],
@@ -597,6 +624,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       for (const cookie of [bob.cookie, root.cookie])
         expect(await (await harness.call('GET', '/api/bank-logins', cookie)).json()).toEqual({ logins: [] });
       expect(await loginOf(harness, login.id, alice.cookie)).toEqual(login);
+      expect(await webSignInRow(harness, login.id)).toEqual(preset);
       expect(await storedUsername(harness.server.app, login.id)).toBe(fakeIng.userId);
       expect(harness.server.app.runner.running(login.id)).toBeUndefined();
       expect(harness.bank.built()).toBe(0);
@@ -609,8 +637,8 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       const login = await created(harness, cookie);
       const otherId = crypto.randomUUID();
       await harness.server.sql`
-        insert into bank_logins (id, login_key, bank_code, label, user_id, updated_at)
-        values (${otherId}, ${otherId}, '12345678', 'Other bank', ${user.id}, now())`;
+        insert into bank_logins (id, login_key, bank_code, label, user_id, auth_halted, updated_at)
+        values (${otherId}, ${otherId}, '12345678', 'Other bank', ${user.id}, true, now())`;
       expect(await (await harness.call('GET', '/api/bank-logins', cookie)).json()).toEqual({ logins: [login] });
       const answers: string[] = [];
       for (const [method, suffix, body] of loginRoutes) {
@@ -621,6 +649,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       expect(await harness.server.sql`select label, credentials_ciphertext is null as bare from bank_logins where id = ${otherId}`).toEqual(
         [{ label: 'Other bank', bare: true }],
       );
+      expect(await webSignInRow(harness, otherId)).toEqual([{ confirmed: null, halted: true }]);
       expect(harness.server.app.runner.running(otherId)).toBeUndefined();
       expect(harness.bank.built()).toBe(0);
     });
@@ -650,22 +679,72 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
     });
   });
 
-  test('a held sync lock refuses credentials, delete and recovery with syncRunning', async () => {
+  test('a held sync lock refuses credentials, delete, recovery and Done with syncRunning', async () => {
     await withHarness(async (harness) => {
       const { cookie } = await signedInUser(harness, 'alice');
       const login = await created(harness, cookie);
       const base = `/api/bank-logins/${login.id}`;
+      await presetWebSignIn(harness, login.id);
       await withHeldLock(harness.server.sql, `finance-tracker-login:${login.id}`, async () => {
         await expectFailure(await harness.call('PUT', `${base}/credentials`, cookie, otherCredentials), 409, 'syncRunning');
         await expectFailure(await harness.call('DELETE', base, cookie), 409, 'syncRunning');
         await expectFailure(await harness.call('POST', `${base}/recover`, cookie), 409, 'syncRunning');
+        await expectFailure(await harness.call('POST', `${base}/web-sign-in`, cookie), 409, 'syncRunning');
       });
+      expect(await webSignInRow(harness, login.id)).toEqual([{ confirmed: earlier, halted: true }]);
+      expect((await loginOf(harness, login.id, cookie)).webSignIn?.confirmedAt).toBe(earlier.toISOString());
       expect(await storedUsername(harness.server.app, login.id)).toBe(fakeIng.userId);
       expect(await loginCount(harness)).toBe(1);
     });
   });
 
-  test('recover closes an interrupted run and halts the login until the credentials are saved again', async () => {
+  test('Done restarts the web sign-in timer and lifts the halt, and the next sync uses the stored login', async () => {
+    await withHarness(async (harness) => {
+      const { user, cookie } = await signedInUser(harness, 'alice');
+      const login = await created(harness, cookie);
+      const accountId = await trackedAccount(harness, login.id, user.id);
+      await harness.server.sql`update bank_logins set auth_halted = true, web_sign_in_confirmed_at = null where id = ${login.id}`;
+      const halted = await loginOf(harness, login.id, cookie);
+      expect(halted).toMatchObject({ authHalted: true, webSignIn: { confirmedAt: null, dueAt: null, status: 'unknown' } });
+      const done = await harness.call('POST', `/api/bank-logins/${login.id}/web-sign-in`, cookie);
+      expect(done.status).toBe(200);
+      const confirmed = { ...halted, authHalted: false, webSignIn: { confirmedAt: now, dueAt, status: 'ok' } };
+      expect(await done.json()).toEqual(confirmed);
+      expect(await loginOf(harness, login.id, cookie)).toEqual(confirmed);
+      expect(await storedUsername(harness.server.app, login.id)).toBe(fakeIng.userId);
+      expect(harness.bank.built()).toBe(0);
+      const wires: string[] = [];
+      const bank = fakeIngBank('initial', 'mt940', { accountKey: fakeIng.accountKey, ...syncedWindow });
+      harness.bank.use((url, wire) => {
+        wires.push(wire);
+        return bank.exchange(url, wire);
+      });
+      expect((await harness.call('POST', `/api/bank-logins/${login.id}/sync`, cookie)).status).toBe(202);
+      const synced = await settled(harness, login.id, cookie);
+      expect(synced.lastRun).toMatchObject({ kind: 'sync', result: 'complete', reason: null });
+      expect(synced.accounts).toMatchObject([{ id: accountId, lastResult: 'complete' }]);
+      expect(synced).toMatchObject({ authHalted: false, credentials: 'stored', webSignIn: confirmed.webSignIn });
+      expect(wires.length).toBeGreaterThan(0);
+      expect(wires.every((wire) => wire.includes(fakeIng.userId))).toBe(true);
+      expect(harness.bank.built()).toBe(1);
+    });
+  });
+
+  test('Done on a login that is not halted only restarts the timer', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await signedInUser(harness, 'alice');
+      const login = await created(harness, cookie);
+      await harness.server.sql`update bank_logins set web_sign_in_confirmed_at = '2025-10-01T00:00:00Z' where id = ${login.id}`;
+      expect((await loginOf(harness, login.id, cookie)).webSignIn?.status).toBe('overdue');
+      const done = await harness.call('POST', `/api/bank-logins/${login.id}/web-sign-in`, cookie);
+      expect(done.status).toBe(200);
+      expect(await done.json()).toEqual({ ...login, webSignIn: { confirmedAt: now, dueAt, status: 'ok' } });
+      expect(await storedUsername(harness.server.app, login.id)).toBe(fakeIng.userId);
+      expect(harness.bank.built()).toBe(0);
+    });
+  });
+
+  test('recover closes an interrupted run and halts the login until Done or a credential save', async () => {
     await withHarness(async (harness) => {
       const { user, cookie } = await signedInUser(harness, 'alice');
       const login = await created(harness, cookie);

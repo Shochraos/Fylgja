@@ -38,6 +38,7 @@ export interface LoginState {
   readonly credentials: CredentialsState;
   readonly authHalted: boolean;
   readonly approvalNeededSince: Date | null;
+  readonly webSignInConfirmedAt: Date | null;
   readonly interrupted: boolean;
   readonly lastRun: LastRun | null;
   readonly accounts: readonly TrackedAccount[];
@@ -50,6 +51,7 @@ export const loginStateColumns = {
   label: bankLogins.label,
   authHalted: bankLogins.authHalted,
   approvalNeededAt: bankLogins.approvalNeededAt,
+  webSignInConfirmedAt: bankLogins.webSignInConfirmedAt,
   runStartedAt: bankLogins.runStartedAt,
   lastRunKind: bankLogins.lastRunKind,
   lastRunStartedAt: bankLogins.lastRunStartedAt,
@@ -95,6 +97,7 @@ export class PostgresLoginState {
       credentials,
       authHalted: row.authHalted,
       approvalNeededSince: row.approvalNeededAt,
+      webSignInConfirmedAt: row.webSignInConfirmedAt,
       interrupted: row.runStartedAt !== null || (await this.#hasUnfinishedRun(tracked.map((account) => account.id))),
       lastRun: lastRunOf(row),
       accounts: tracked,

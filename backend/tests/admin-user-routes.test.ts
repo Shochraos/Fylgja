@@ -221,7 +221,9 @@ describe.skipIf(!databaseAvailable)('admin user routes', () => {
         const bob = await seedUser(server.app, 'bob', false);
         const first = await seedHeldData(server.sql, bob.id, 'bob-login');
         const second = await seedHeldData(server.sql, bob.id, 'bob-second');
-        expect(await server.app.bankCredentials.save(second.loginId, { username: fakeIng.userId, pin: fakeIng.pin })).toBe('saved');
+        expect(await server.app.bankCredentials.save(second.loginId, { username: fakeIng.userId, pin: fakeIng.pin }, new Date())).toBe(
+          'saved',
+        );
         const rootCookie = await signIn(server, 'root');
         const held = Promise.withResolvers<void>();
         const change = server.app.runner.exclusive(first.loginId, () => held.promise);

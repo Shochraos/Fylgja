@@ -72,7 +72,7 @@ async function withJobs(run: (context: Context) => Promise<void>): Promise<void>
           const id = crypto.randomUUID();
           const loginKey = options.loginKey ?? id;
           await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${id}, ${loginKey}, ${bankCode}, now())`;
-          if (options.stored !== false) expect(await stored.save(id, credentials)).toBe('saved');
+          if (options.stored !== false) expect(await stored.save(id, credentials, fakeNow())).toBe('saved');
           return id;
         };
         const trackAccount = async (loginId: string) => {
@@ -258,7 +258,7 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
       await withJobs(async ({ db, sql, deps, seedLogin, trackAccount }) => {
         const loginId = await seedLogin({ stored: false });
         await trackAccount(loginId);
-        expect(await new PostgresBankCredentials(db, await newKey()).save(loginId, credentials)).toBe('saved');
+        expect(await new PostgresBankCredentials(db, await newKey()).save(loginId, credentials, fakeNow())).toBe('saved');
         const bank = countingBank('initial');
         expect(await runLoginJob(deps(bank), loginId, kind)).toEqual(refused('credentialsUnreadable'));
         expect(bank.requests()).toBe(0);

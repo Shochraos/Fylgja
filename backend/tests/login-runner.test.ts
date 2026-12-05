@@ -258,3 +258,30 @@ test('an exclusive operation over several logins that throws releases every logi
   expect(runner.start('login-b', 'sync')).toBe('started');
   await runner.settle(1_000);
 });
+
+test('finished resolves after the running job ends and is undefined when the login is idle', async () => {
+  const { runner, release } = gatedRunner();
+  expect(runner.finished('login-a')).toBeUndefined();
+  expect(runner.start('login-a', 'sync')).toBe('started');
+  let ended = false;
+  const finished = runner.finished('login-a')?.then(() => {
+    ended = true;
+  });
+  expect(finished).toBeDefined();
+  expect(runner.finished('login-b')).toBeUndefined();
+  await Bun.sleep(1);
+  expect(ended).toBe(false);
+  release('login-a');
+  await finished;
+  expect(ended).toBe(true);
+  expect(runner.finished('login-a')).toBeUndefined();
+});
+
+test('finished resolves when the job fails', async () => {
+  const runner = new LoginRunner(async () => {
+    throw new Error('job failed');
+  }, steppingClock());
+  runner.start('login-a', 'sync');
+  await runner.finished('login-a');
+  expect(runner.running('login-a')).toBeUndefined();
+});

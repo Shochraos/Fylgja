@@ -3,10 +3,12 @@ import type { FinTSTransport } from 'lib-fints';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
-import { createAppContext } from '../../src/http/app-context';
+import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
+import { type PassSummary, ScheduledSync, type SyncTimer } from '../../src/sync-jobs/scheduled-sync';
 
 const pollAttempts = 500;
 const pollIntervalMs = 20;
@@ -14,13 +16,17 @@ const runSettleMs = 30_000;
 const credentialCanaries = [fakeIng.pin, fakeIng.userId];
 const expectedEntries = 5;
 const expectedBookings = 2;
+const idleTimer: SyncTimer = { set: () => () => undefined };
+const overdueMs = 91 * 86_400_000;
 
 interface LoginJson {
   readonly id: string;
   readonly credentials: string;
   readonly run: unknown;
-  readonly lastRun: { readonly result: string | null } | null;
-  readonly accounts: readonly { readonly id: string; readonly lastResult: string | null }[];
+  readonly lastRun: { readonly kind: string; readonly result: string | null } | null;
+  readonly authHalted: boolean;
+  readonly webSignIn: { readonly confirmedAt: string | null; readonly status: string } | null;
+  readonly accounts: readonly { readonly id: string; readonly through: string | null; readonly lastResult: string | null }[];
 }
 
 interface ListingJson {
@@ -38,9 +44,19 @@ interface Client {
   readonly send: (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<Response>;
 }
 
+interface Synced {
+  readonly loginId: string;
+  readonly accountId: string;
+  readonly through: string | null;
+  readonly entries: number;
+  readonly bookings: number;
+}
+
 interface SyncCounts {
   readonly entries: number;
   readonly bookings: number;
+  readonly scheduled: PassSummary;
+  readonly webSignIn: string;
 }
 
 type Bank = ReturnType<typeof switchableBank>;
@@ -96,14 +112,30 @@ async function completedRun(client: Client, loginId: string, kind: 'listing' | '
   return result === 'complete' ? login : { failed: `${kind}: ${result}` };
 }
 
-async function accountKeyOf(url: string, accountId: string): Promise<string> {
+async function queried<T>(url: string, query: (sql: SQL) => Promise<T>): Promise<T> {
   const sql = new SQL(url);
   try {
-    const rows: { account_key: string }[] = await sql`select account_key from accounts where id = ${accountId}`;
-    return rows[0]?.account_key ?? '';
+    return await query(sql);
   } finally {
     await sql.close();
   }
+}
+
+function accountKeyOf(url: string, accountId: string): Promise<string> {
+  return queried(url, async (sql) => {
+    const rows: { account_key: string }[] = await sql`select account_key from accounts where id = ${accountId}`;
+    return rows[0]?.account_key ?? '';
+  });
+}
+
+function haltedOverdue(url: string, loginId: string): Promise<boolean> {
+  const confirmedAt = new Date(fakeNow().getTime() - overdueMs);
+  return queried(url, async (sql) => {
+    const rows: { id: string }[] = await sql`
+      update bank_logins set auth_halted = true, web_sign_in_confirmed_at = ${confirmedAt}
+      where id = ${loginId} returning id`;
+    return rows.length === 1;
+  });
 }
 
 async function createdLogin(client: Client): Promise<Step<string>> {
@@ -128,7 +160,7 @@ async function trackedGiro(client: Client, loginId: string): Promise<Step<{ read
   return 'failed' in tracked ? tracked : { value: { accountId: tracked.value.id, entries: entries.length } };
 }
 
-async function syncedThroughApi(client: Client, url: string, bank: Bank): Promise<Step<SyncCounts>> {
+async function syncedThroughApi(client: Client, url: string, bank: Bank): Promise<Step<Synced>> {
   const loginId = await createdLogin(client);
   if ('failed' in loginId) return loginId;
   const giro = await trackedGiro(client, loginId.value);
@@ -138,11 +170,63 @@ async function syncedThroughApi(client: Client, url: string, bank: Bank): Promis
   bank.use(fakeIngBank('initial', 'mt940', { accountKey: await accountKeyOf(url, accountId), ...window }).exchange);
   const synced = await completedRun(client, loginId.value, 'sync');
   if ('failed' in synced) return synced;
-  const accountResult = synced.value.accounts.find((account) => account.id === accountId)?.lastResult ?? 'none';
+  const account = synced.value.accounts.find((entry) => entry.id === accountId);
+  const accountResult = account?.lastResult ?? 'none';
   if (accountResult !== 'complete') return { failed: `sync account: ${accountResult}` };
   const path = `/api/accounts/${accountId}/bookings?from=${window.from}`;
   const page = await answer<{ bookings: readonly unknown[] }>(await client.send('GET', path), 200, 'bookings');
-  return 'failed' in page ? page : { value: { entries, bookings: page.value.bookings.length } };
+  if ('failed' in page) return page;
+  return { value: { loginId: loginId.value, accountId, through: account?.through ?? null, entries, bookings: page.value.bookings.length } };
+}
+
+async function scheduledPass(context: AppContext, client: Client, url: string, bank: Bank, synced: Synced): Promise<Step<PassSummary>> {
+  const window = syncWindow(synced.through, accountDay(fakeNow()));
+  const second = fakeIngBank('empty', 'mt940', { accountKey: await accountKeyOf(url, synced.accountId), ...window });
+  let requests = 0;
+  bank.use((target, wire) => {
+    requests += 1;
+    return second.exchange(target, wire);
+  });
+  const scheduler = new ScheduledSync({
+    runner: context.runner,
+    logins: new PostgresScheduledLogins(context.db),
+    time: { hour: 6, minute: 0 },
+    clock: fakeNow,
+    timer: idleTimer,
+    log: () => undefined,
+  });
+  const pass = await scheduler.runPass();
+  await scheduler.stop();
+  const login = await settledLogin(client, synced.loginId, 'scheduled');
+  if ('failed' in login) return login;
+  if (requests === 0) return { failed: 'scheduled: no bank request' };
+  const { lastRun, accounts } = login.value;
+  if (lastRun?.kind !== 'sync' || lastRun.result !== 'complete') return { failed: `scheduled: ${lastRun?.result ?? 'none'}` };
+  const accountResult = accounts.find((account) => account.id === synced.accountId)?.lastResult ?? 'none';
+  return accountResult === 'complete' ? { value: pass } : { failed: `scheduled account: ${accountResult}` };
+}
+
+async function confirmedWebSignIn(client: Client, url: string, loginId: string): Promise<Step<string>> {
+  if (!(await haltedOverdue(url, loginId))) return { failed: 'done: login not halted' };
+  const before = await answer<LoginJson>(await client.send('GET', `/api/bank-logins/${loginId}`), 200, 'done');
+  if ('failed' in before) return before;
+  if (!before.value.authHalted || before.value.webSignIn?.status !== 'overdue') return { failed: 'done: login not halted and overdue' };
+  const done = await answer<LoginJson>(await client.send('POST', `/api/bank-logins/${loginId}/web-sign-in`), 200, 'done');
+  if ('failed' in done) return done;
+  if (done.value.authHalted) return { failed: 'done: login still halted' };
+  if (done.value.webSignIn?.confirmedAt !== fakeNow().toISOString()) return { failed: 'done: confirmation time not recorded' };
+  return { value: done.value.webSignIn.status };
+}
+
+async function checkedThroughApi(context: AppContext, client: Client, url: string, bank: Bank): Promise<Step<SyncCounts>> {
+  const synced = await syncedThroughApi(client, url, bank);
+  if ('failed' in synced) return synced;
+  const scheduled = await scheduledPass(context, client, url, bank, synced.value);
+  if ('failed' in scheduled) return scheduled;
+  const webSignIn = await confirmedWebSignIn(client, url, synced.value.loginId);
+  if ('failed' in webSignIn) return webSignIn;
+  const { entries, bookings } = synced.value;
+  return { value: { entries, bookings, scheduled: scheduled.value, webSignIn: webSignIn.value } };
 }
 
 function reported(label: string, synced: Step<SyncCounts>, bodies: readonly string[]): [string, boolean] {
@@ -150,10 +234,14 @@ function reported(label: string, synced: Step<SyncCounts>, bodies: readonly stri
     return [`${label}: a response held the credentials`, false];
   }
   if ('failed' in synced) return [`${label}: ${synced.failed}`, false];
-  const { entries, bookings } = synced.value;
+  const { entries, bookings, scheduled, webSignIn } = synced.value;
   return [
-    `${label}: ${entries} listed entries, 1 tracked account, ${bookings} bookings`,
-    entries === expectedEntries && bookings === expectedBookings,
+    `${label}: ${entries} listed entries, 1 tracked account, ${bookings} bookings; scheduled pass: ${scheduled.started} started, ${scheduled.skipped} skipped; Done: web sign-in ${webSignIn}`,
+    entries === expectedEntries &&
+      bookings === expectedBookings &&
+      scheduled.started === 1 &&
+      scheduled.skipped === 0 &&
+      webSignIn === 'ok',
   ];
 }
 
@@ -173,7 +261,7 @@ export async function apiSyncCheck(url: string, sessionKey: CryptoKey, label: st
   try {
     server = startServer(context, { port: 0, hostname: '127.0.0.1', accessLog: () => undefined });
     const client = apiClient(`http://127.0.0.1:${server.port}`);
-    return reported(label, await syncedThroughApi(client, url, bank), client.bodies);
+    return reported(label, await checkedThroughApi(context, client, url, bank), client.bodies);
   } finally {
     await context.runner.settle(runSettleMs);
     await server?.stop(true);

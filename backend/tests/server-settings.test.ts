@@ -18,6 +18,7 @@ test('reads the defaults with only the store settings', async () => {
   expect(settings.trustedProxies).toEqual([]);
   expect(settings.port).toBe(8080);
   expect(settings.productId).toBeUndefined();
+  expect(settings.syncTime).toEqual({ hour: 6, minute: 0 });
 });
 
 test('passes store settings problems through', async () => {
@@ -31,12 +32,14 @@ test('treats empty optional values as unset', async () => {
     FINANCE_TRACKER_TRUSTED_PROXY: '',
     FINANCE_TRACKER_PORT: '',
     FINANCE_TRACKER_PRODUCT_ID: '',
+    FINANCE_TRACKER_SYNC_TIME: '',
   });
   if (typeof settings === 'string') throw new Error(settings);
   expect(settings.productId).toBeUndefined();
   expect(settings.publicUrl).toBeUndefined();
   expect(settings.trustedProxies).toEqual([]);
   expect(settings.port).toBe(8080);
+  expect(settings.syncTime).toEqual({ hour: 6, minute: 0 });
 });
 
 test('accepts an https origin and a local http origin', async () => {
@@ -106,5 +109,30 @@ test('reads FINANCE_TRACKER_PRODUCT_ID like the live check', async () => {
 test('refuses an invalid product ID', async () => {
   for (const value of ['x'.repeat(26), 'with space', 'dot.ted', 'ümlaut', ' lead', 'semi;colon']) {
     expect(await settingsFor({ FINANCE_TRACKER_PRODUCT_ID: value })).toBe('productIdInvalid');
+  }
+});
+
+test('reads FINANCE_TRACKER_SYNC_TIME as a 24-hour wall time', async () => {
+  for (const [value, time] of [
+    ['00:00', { hour: 0, minute: 0 }],
+    ['06:30', { hour: 6, minute: 30 }],
+    ['23:59', { hour: 23, minute: 59 }],
+  ] as const) {
+    const settings = await settingsFor({ FINANCE_TRACKER_SYNC_TIME: value });
+    if (typeof settings === 'string') throw new Error(`${value}: ${settings}`);
+    expect(settings.syncTime).toEqual(time);
+  }
+});
+
+test('leaves the sync time out when FINANCE_TRACKER_SYNC_TIME is off', async () => {
+  const settings = await settingsFor({ FINANCE_TRACKER_SYNC_TIME: 'off' });
+  if (typeof settings === 'string') throw new Error(settings);
+  expect(settings.syncTime).toBeUndefined();
+  expect('syncTime' in settings).toBe(false);
+});
+
+test('refuses an invalid sync time', async () => {
+  for (const value of ['6:00', '24:00', '06:60', '0600', ' 06:00', '06:00 ', 'OFF', 'Off', 'never', '06:00:00', '-1:00']) {
+    expect(await settingsFor({ FINANCE_TRACKER_SYNC_TIME: value })).toBe('syncTimeInvalid');
   }
 });

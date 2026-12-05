@@ -45,16 +45,14 @@ export class PostgresBankLogins {
     this.#states = new PostgresLoginState(db, credentials);
   }
 
-  async create(userId: string, input: NewBankLogin): Promise<CreateBankLoginResult> {
+  async create(userId: string, input: NewBankLogin, at: Date): Promise<CreateBankLoginResult> {
     if (!isUuid(userId)) return { kind: 'notFound' };
     const id = crypto.randomUUID();
     try {
       return await this.#db.transaction(
         async (tx) => {
-          await tx
-            .insert(bankLogins)
-            .values({ id, loginKey: id, bankCode: input.bankCode, label: input.label, userId, updatedAt: new Date() });
-          const saved = await this.#credentials.saveInTransaction(tx, id, input.credentials);
+          await tx.insert(bankLogins).values({ id, loginKey: id, bankCode: input.bankCode, label: input.label, userId, updatedAt: at });
+          const saved = await this.#credentials.saveInTransaction(tx, id, input.credentials, at);
           if (saved === 'loginDuplicate') tx.rollback();
           requireValid(saved === 'saved', 'stateWriteFailed');
           return { kind: 'created', id } as const;

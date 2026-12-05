@@ -90,7 +90,12 @@ test('the bank login section explains every run result, the stop grace period an
   const logins = section('#### Bank logins and Sync now');
   const rows = [...logins.matchAll(/^\| `([A-Za-z]+)` \| [^|]+ \|$/gm)].map((match) => match[1]);
   expect(rows).toEqual([...runResults]);
-  for (const route of ['PUT /api/bank-logins/:id/credentials', 'POST /api/bank-logins/:id/recover', 'DELETE /api/bank-logins/:id'])
+  for (const route of [
+    'PUT /api/bank-logins/:id/credentials',
+    'POST /api/bank-logins/:id/recover',
+    'POST /api/bank-logins/:id/web-sign-in',
+    'DELETE /api/bank-logins/:id',
+  ])
     expect(logins).toContain(`\`${route}\``);
   expect(readme).toContain('(`stop_grace_period: 40s`)');
   expect(readme).toContain('The API server reads it too');
