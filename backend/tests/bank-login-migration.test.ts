@@ -116,7 +116,7 @@ describe.skipIf(!databaseAvailable)('the bank login configuration migration', ()
     });
   });
 
-  test('the new checks refuse an account listing entry without IBAN, unknown kinds and a position below one', async () => {
+  test('the new constraints refuse invalid listing entries, kinds and duplicate positions, and the listing follows its login on delete', async () => {
     await withDatabaseAtMigration(authMigration, async (url) => {
       const loginId = await withClient(url, seedOwnerDatabase);
       await migrateFully(url);
@@ -157,6 +157,7 @@ describe.skipIf(!databaseAvailable)('the bank login configuration migration', ()
         await sql`delete from sync_state`;
         await sql`delete from sync_runs`;
         await sql`delete from accounts`;
+        expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: 2 }]);
         await sql`delete from bank_logins`;
         expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: 0 }]);
       });
