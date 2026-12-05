@@ -44,8 +44,12 @@ export class PostgresDepotStore implements DepotStore {
   }
 
   async #depotId(tx: Transaction, { depotKey, bankCode, depotNumber }: StoreDepot): Promise<string> {
-    const [login] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.loginKey, this.#loginKey));
+    const [login] = await tx
+      .select({ id: bankLogins.id, bankCode: bankLogins.bankCode })
+      .from(bankLogins)
+      .where(eq(bankLogins.loginKey, this.#loginKey));
     requireValid(login, 'stateUnreadable');
+    requireValid(login.bankCode === bankCode, 'accountKeyMismatch');
     await tx
       .insert(depots)
       .values({ depotKey, bankCode, depotNumber, loginId: login.id, createdAt: new Date() })
