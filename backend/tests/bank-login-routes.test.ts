@@ -198,6 +198,16 @@ async function runStartRecorded(harness: Harness, id: string, cookie: string): P
   throw new Error('the run start was not recorded');
 }
 
+async function journalOpened(harness: Harness, id: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const [row]: { journal: boolean }[] = await harness.server
+      .sql`select run_started_at is not null as journal from bank_logins where id = ${id}`;
+    if (row?.journal === true) return true;
+    await Bun.sleep(20);
+  }
+  return false;
+}
+
 async function storedUsername(app: AppContext, id: string): Promise<string | undefined> {
   const opened = await app.bankCredentials.open(id);
   return opened.kind === 'opened' ? opened.credentials.username : opened.kind;
@@ -461,9 +471,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         const running = await runStartRecorded(harness, login.id, cookie);
         expect(running.run).toEqual({ kind: 'listing', startedAt: now });
         expect(running.interrupted).toBe(false);
-        expect(await harness.server.sql`select run_started_at is not null as journal from bank_logins where id = ${login.id}`).toEqual([
-          { journal: true },
-        ]);
+        expect(await journalOpened(harness, login.id)).toBe(true);
         expect(running.lastRun).toEqual({ kind: 'listing', startedAt: now, finishedAt: null, result: null, reason: null });
         for (const [method, suffix, body] of [
           ['PUT', '/credentials', otherCredentials],

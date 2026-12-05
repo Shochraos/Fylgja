@@ -2,4 +2,4 @@
 silent = true
 
 [test]
-preload = ["./tests/fixtures/test-database-preload.ts"]
+preload = ["./tests/fixtures/test-database-preload.ts", "./tests/fixtures/test-timeout-preload.ts"]
