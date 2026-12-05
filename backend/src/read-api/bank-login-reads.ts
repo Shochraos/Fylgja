@@ -21,10 +21,12 @@ function mayHaveFinishedSinceRead(state: LoginState, running: ReturnType<Runner[
 export class BankLoginReads {
   readonly #logins: Logins;
   readonly #runner: Runner;
+  readonly #clock: () => Date;
 
-  constructor(logins: Logins, runner: Runner) {
+  constructor(logins: Logins, runner: Runner, clock: () => Date) {
     this.#logins = logins;
     this.#runner = runner;
+    this.#clock = clock;
   }
 
   async held(userId: string, loginId: string): Promise<boolean> {
@@ -35,7 +37,7 @@ export class BankLoginReads {
   async login(userId: string, loginId: string): Promise<BankLoginJson | undefined> {
     const running = this.#runner.running(loginId);
     const state = await this.#logins.state(userId, loginId);
-    return state === undefined || !isVisibleBank(state.bankCode) ? undefined : bankLoginJson(state, running);
+    return state === undefined || !isVisibleBank(state.bankCode) ? undefined : bankLoginJson(state, running, this.#clock());
   }
 
   async logins(userId: string): Promise<readonly BankLoginJson[]> {
@@ -43,7 +45,7 @@ export class BankLoginReads {
     const logins = await Promise.all(
       states.map((state) => {
         const running = this.#runner.running(state.id);
-        return mayHaveFinishedSinceRead(state, running) ? this.login(userId, state.id) : bankLoginJson(state, running);
+        return mayHaveFinishedSinceRead(state, running) ? this.login(userId, state.id) : bankLoginJson(state, running, this.#clock());
       }),
     );
     return logins.filter((login) => login !== undefined);

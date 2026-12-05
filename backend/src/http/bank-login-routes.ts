@@ -7,6 +7,7 @@ import { ingBankCode } from '../banking/fints/ing-account-match';
 import { BankLoginReads } from '../read-api/bank-login-reads';
 import { timestamp } from '../read-api/read-json';
 import { PostgresTrackedItems } from '../storage/postgres-tracked-items';
+import { PostgresWebSignIn } from '../storage/postgres-web-sign-in';
 import { recoverLoginRun } from '../sync-jobs/login-recovery';
 import type { ApiEnv, SignedInEnv } from './api-env';
 import { fail } from './api-failure';
@@ -50,8 +51,9 @@ export function createBankLoginRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
   const signedIn = sessionGuard(context);
   const loginId = notFoundParam(loginIdParam);
-  const reads = new BankLoginReads(context.bankLogins, context.runner);
+  const reads = new BankLoginReads(context.bankLogins, context.runner, context.clock);
   const tracked = new PostgresTrackedItems(context.db);
+  const webSignIns = new PostgresWebSignIn(context.db);
   const held = createMiddleware<SignedInEnv, string, LoginParam>(async (c, next) => {
     if (!(await reads.held(c.var.user.id, c.req.valid('param').id))) return fail(c, 'notFound');
     await next();
@@ -233,6 +235,25 @@ export function createBankLoginRoutes(context: AppContext) {
         if (recovered === 'runInProgress') return fail(c, recovered);
         if (recovered.kind === 'recovered' || recovered.kind === 'notNeeded') return c.json({ result: recovered.kind }, 200);
         return fail(c, recovered.kind === 'busy' ? 'syncRunning' : 'recoveryFailed');
+      },
+    )
+    .post(
+      '/:id/web-sign-in',
+      describeRoute({
+        summary: 'Confirm that you signed in to online banking; restarts the 90-day timer and lifts an authentication halt',
+        description: bodylessWrite,
+        responses: { 200: describedJson('The bank login', loginResponse), ...failureResponses(...runFailures, 'syncRunning') },
+      }),
+      writes,
+      signedIn,
+      loginId,
+      held,
+      async (c) => {
+        const { id } = c.req.valid('param');
+        const confirmed = await context.runner.exclusive(id, () => webSignIns.confirm(id, context.clock()));
+        if (confirmed !== 'confirmed') return fail(c, confirmed);
+        const login = await reads.login(c.var.user.id, id);
+        return login === undefined ? fail(c, 'notFound') : c.json(login, 200);
       },
     )
     .get(

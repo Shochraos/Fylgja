@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { accountKinds } from '../banking/account-kind';
 import { runKinds } from '../banking/run-kind';
 import { runResults } from '../banking/run-summary';
+import { webSignInStatuses } from '../banking/web-sign-in';
 
 export const lowercaseGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -48,6 +49,7 @@ export const loginResponse = z.object({
   credentials: z.enum(['stored', 'missing', 'unreadable']),
   authHalted: z.boolean(),
   approvalNeededSince: timestamp.nullable(),
+  webSignIn: z.object({ confirmedAt: timestamp.nullable(), dueAt: timestamp.nullable(), status: z.enum(webSignInStatuses) }).nullable(),
   interrupted: z.boolean(),
   run: z.object({ kind: runKind, startedAt: timestamp }).nullable(),
   lastRun: z
