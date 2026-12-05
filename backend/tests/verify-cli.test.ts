@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { type CheckSlot, checkOrder, reportLines } from '../scripts/verify-fints';
 import { fakeDepot, fakeExtraAccounts, fakeIng, fakePending, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, testDatabaseServerUrl, withTestDatabase } from './fixtures/test-database';
 
 const command = fileURLToPath(new URL('../scripts/verify-fints.ts', import.meta.url));
@@ -82,7 +83,6 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
 
   test('fresh processes resume the fixture session with stdin closed', async () => {
     await withTestDatabase(async (url) => {
-      const sessionKey = 'fixture session passphrase for tests';
       for (const [scenario, expectedAdded] of [
         ['initial', 2],
         ['repeat', 1],
@@ -107,7 +107,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       `;
         const child = Bun.spawnSync([process.execPath, '--no-env-file', '--eval', script], {
           cwd: fileURLToPath(new URL('../', import.meta.url)),
-          env: { DATABASE_URL: url, FINANCE_TRACKER_SESSION_KEY: sessionKey },
+          env: { DATABASE_URL: url, FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase },
           stdin: 'ignore',
           stdout: 'pipe',
           stderr: 'pipe',

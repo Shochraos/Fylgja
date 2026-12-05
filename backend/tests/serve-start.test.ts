@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { serverMessages } from '../src/http/server-messages';
 import { waitingForDatabase } from '../src/live-check/database-wait';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const script = fileURLToPath(new URL('../scripts/serve.ts', import.meta.url));
-const sessionKey = 'fixture session passphrase for tests';
 const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 function freePort(): number {
@@ -63,7 +63,7 @@ async function readRest(reader: ReadableStreamDefaultReader<Uint8Array>): Promis
 test('refuses an invalid public URL with a fixed message and exit 2', async () => {
   const child = spawnServe({
     DATABASE_URL: 'postgres://postgres@localhost/unused',
-    FINANCE_TRACKER_SESSION_KEY: sessionKey,
+    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
     FINANCE_TRACKER_PUBLIC_URL: 'http://SERVE_CANARY.example/path',
   });
   try {
@@ -78,7 +78,7 @@ test('refuses an invalid public URL with a fixed message and exit 2', async () =
 test('refuses an invalid sync time with a fixed message and exit 2', async () => {
   const child = spawnServe({
     DATABASE_URL: 'postgres://postgres@localhost/unused',
-    FINANCE_TRACKER_SESSION_KEY: sessionKey,
+    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
     FINANCE_TRACKER_SYNC_TIME: '6:00',
   });
   try {
@@ -91,7 +91,7 @@ test('refuses an invalid sync time with a fixed message and exit 2', async () =>
 });
 
 test('refuses a missing database URL with the live check text', async () => {
-  const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: sessionKey });
+  const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase });
   try {
     expect(await child.exited).toBe(2);
     expect(await new Response(child.stderr).text()).toBe(`${serverMessages.databaseUrlMissing}\n`);
@@ -102,7 +102,10 @@ test('refuses a missing database URL with the live check text', async () => {
 
 test('stops promptly with exit 0 when signalled during the database wait', async () => {
   const port = freePort();
-  const child = spawnServe({ DATABASE_URL: `postgres://postgres@127.0.0.1:${port}/unreachable`, FINANCE_TRACKER_SESSION_KEY: sessionKey });
+  const child = spawnServe({
+    DATABASE_URL: `postgres://postgres@127.0.0.1:${port}/unreachable`,
+    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+  });
   const stderr = child.stderr.getReader();
   try {
     const waiting = await readUntil(stderr, `${waitingForDatabase}\n`, 5_000);
@@ -121,7 +124,11 @@ describe.skipIf(!databaseAvailable)('serve', () => {
   test('starts, answers /api/health and stops on SIGTERM with exit 0', async () => {
     await withTestDatabase(async (url) => {
       const port = freePort();
-      const child = spawnServe({ DATABASE_URL: url, FINANCE_TRACKER_SESSION_KEY: sessionKey, FINANCE_TRACKER_PORT: String(port) });
+      const child = spawnServe({
+        DATABASE_URL: url,
+        FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+        FINANCE_TRACKER_PORT: String(port),
+      });
       try {
         const response = await waitForHealth(`http://127.0.0.1:${port}/api/health`);
         expect(response.status).toBe(200);

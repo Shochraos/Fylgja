@@ -9,6 +9,7 @@ import { fakeExtraAccounts, fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { setupMessages } from '../src/live-check/settings';
 import { expectNoCanaries } from './fixtures/canaries';
 import { withClient } from './fixtures/postgres-store';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const command = fileURLToPath(new URL('../scripts/live-check.ts', import.meta.url));
@@ -19,7 +20,7 @@ const storeEnv = {
   FINANCE_TRACKER_IBAN: fakeIng.iban,
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
   DATABASE_URL: 'postgres://postgres@localhost/unused',
-  FINANCE_TRACKER_SESSION_KEY: 'fixture session passphrase for tests',
+  FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
 };
 
 function liveCheck(args: string[], home: string, env: Record<string, string> = storeEnv) {

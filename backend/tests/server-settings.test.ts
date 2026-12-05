@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { readServerSettings } from '../src/http/server-settings';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 
 const base = {
   DATABASE_URL: 'postgres://postgres@localhost/finance',
-  FINANCE_TRACKER_SESSION_KEY: 'fixture session passphrase for tests',
+  FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
 };
 
 async function settingsFor(extra: Record<string, string>) {

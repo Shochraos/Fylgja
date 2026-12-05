@@ -8,6 +8,7 @@ import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
 import { expectNoCanaries } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
 
 const savedLine = 'Saved to the database.';
@@ -45,7 +46,6 @@ const baseEnv = {
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
   FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}`,
 };
-const sessionKey = 'fixture session passphrase for tests';
 const unusedDatabase = 'postgres://postgres@localhost/unused';
 const rejectStatements = `create function test_reject_depot() returns trigger language plpgsql as $$
   begin raise exception 'synthetic storage failure'; end $$;
@@ -73,7 +73,12 @@ async function run(scenario: Scenario, overrides: Overrides = {}) {
   const terminal = overrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
   const io: LiveCheckIo = {
     args: overrides.args ?? ['depot'],
-    env: { ...baseEnv, DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
+    env: {
+      ...baseEnv,
+      DATABASE_URL: database?.url ?? unusedDatabase,
+      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+      ...overrides.env,
+    },
     cwd: scratch,
     terminal,
     stdoutIsTty: true,

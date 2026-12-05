@@ -13,32 +13,31 @@ export const sessionKeyDerivation = Object.freeze({
 
 const minimumCodePoints = 20;
 const maximumCodePoints = 1024;
+const loneSurrogate = /\p{Surrogate}/u;
 
 function hasValidLength(passphrase: string): boolean {
   const codePoints = [...passphrase].length;
   return codePoints >= minimumCodePoints && codePoints <= maximumCodePoints;
 }
 
-function argon2idBytes(message: Buffer): Promise<Buffer> {
+function argon2idBytes(message: Buffer): Promise<NonSharedBuffer> {
   const { algorithm, nonce, ...cost } = sessionKeyDerivation;
   return new Promise((resolve, reject) => {
     argon2(algorithm, { message, nonce: Buffer.from(nonce, 'ascii'), ...cost }, (error, bytes) => (error ? reject(error) : resolve(bytes)));
   });
 }
 
-async function importAesGcmKey(derived: Buffer): Promise<CryptoKey> {
-  const bytes = Uint8Array.from(derived);
-  derived.fill(0);
+async function importAesGcmKey(derived: NonSharedBuffer): Promise<CryptoKey> {
   try {
-    return await crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    return await crypto.subtle.importKey('raw', derived, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   } finally {
-    bytes.fill(0);
+    derived.fill(0);
   }
 }
 
 export async function deriveSessionKey(passphrase: string | undefined): Promise<CryptoKey | SessionKeyProblem> {
   if (!passphrase) return 'sessionKeyMissing';
-  if (!hasValidLength(passphrase)) return 'sessionKeyInvalid';
+  if (loneSurrogate.test(passphrase) || !hasValidLength(passphrase)) return 'sessionKeyInvalid';
   const message = Buffer.from(passphrase, 'utf8');
   try {
     return await importAesGcmKey(await argon2idBytes(message));

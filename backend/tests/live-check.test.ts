@@ -27,6 +27,7 @@ import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
 import { FakeTerminal } from './fixtures/fake-terminal';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
 
 const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
@@ -50,8 +51,7 @@ const accountEnv = {
   FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
 };
 
-const sessionKey = 'fixture session passphrase for tests';
-const storeKey = deriveSessionKey(sessionKey);
+const storeKey = deriveSessionKey(testSessionPassphrase);
 const unusedDatabase = 'postgres://postgres@localhost/unused';
 
 let scratch: string;
@@ -75,7 +75,12 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   let slept = 0;
   const io: LiveCheckIo = {
     args: overrides.args ?? readArgs,
-    env: { ...accountEnv, DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
+    env: {
+      ...accountEnv,
+      DATABASE_URL: database?.url ?? unusedDatabase,
+      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+      ...overrides.env,
+    },
     cwd: scratch,
     terminal,
     stdoutIsTty: overrides.stdoutIsTty ?? true,

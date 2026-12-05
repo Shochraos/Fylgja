@@ -31,6 +31,17 @@ test('astral characters count as one code point each', async () => {
   expect(await deriveSessionKey('💶'.repeat(19))).toBe('sessionKeyInvalid');
 });
 
+test('a passphrase with a lone surrogate is invalid', async () => {
+  expect(await deriveSessionKey(`${'a'.repeat(19)}\uD800`)).toBe('sessionKeyInvalid');
+  expect(await deriveSessionKey(`${'a'.repeat(12)}\uDC00${'a'.repeat(12)}`)).toBe('sessionKeyInvalid');
+});
+
+test('a fixed passphrase opens a frozen sealed text', async () => {
+  const key = await derivedKey('known answer passphrase for tests');
+  const sealed = new Uint8Array(Buffer.from('ASczQ7kwq7hxPoxtYLMUR6Q2eQJRNxmAABi56olKdLQEsv+Kjvi8X3I=', 'base64'));
+  expect(await openText(key, 'session-key-known-answer', sealed)).toEqual({ kind: 'opened', text: 'known answer' });
+});
+
 test('the passphrase is used as is, without trimming', async () => {
   const spaced = '  spaced passphrase value  ';
   const sealed = await sealText(await derivedKey(spaced), associatedData, 'fixture-text');

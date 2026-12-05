@@ -10,11 +10,11 @@ import { syncAccount } from '../src/banking/sync';
 import { deriveSessionKey } from '../src/crypto/session-key';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const childScript = fileURLToPath(new URL('./fixtures/ing-process.ts', import.meta.url));
-const sessionKey = 'fixture session passphrase for tests';
-const storeKey = deriveSessionKey(sessionKey);
+const storeKey = deriveSessionKey(testSessionPassphrase);
 const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
 
 async function withStore<R>(url: string, run: (store: PostgresAccountStore) => Promise<R>): Promise<R> {
@@ -43,7 +43,7 @@ async function storedState(url: string): Promise<string> {
 function runIng(url: string, scenario: IngScenario, invalidBodyFor?: 'HKSYN' | 'HKKAZ') {
   const args = invalidBodyFor ? [scenario, invalidBodyFor] : [scenario];
   const child = Bun.spawnSync([process.execPath, '--no-env-file', childScript, url, ...args], {
-    env: { TMPDIR: tmpdir(), FINANCE_TRACKER_SESSION_KEY: sessionKey },
+    env: { TMPDIR: tmpdir(), FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
