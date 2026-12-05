@@ -6512,7 +6512,7 @@
             "description": "recoveryFailed"
           }
         },
-        "summary": "Close an interrupted run; the login stays halted until its credentials are saved again"
+        "summary": "Close an interrupted run; the login stays halted until Done or a credential save"
       }
     },
     "/api/bank-logins/{id}/sync": {

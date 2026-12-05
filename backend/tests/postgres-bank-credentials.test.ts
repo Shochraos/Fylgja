@@ -15,6 +15,7 @@ const otherBank = '12030000';
 const login = { username: fakeIng.userId, pin: fakeIng.pin };
 const renamed = { username: `${fakeIng.userId}-renamed`, pin: fakeIng.pin };
 const missingId = '00000000-0000-4000-8000-000000000000';
+const savedAt = new Date('2026-03-01T09:00:00.000Z');
 const session = new Uint8Array([1, 2, 3]);
 
 interface LoginRow {
@@ -103,7 +104,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
   test('open what was saved and report it as stored', async () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first', userId: await seedBareUser(sql, 'alice') });
-      expect(await store.save(loginId, login)).toBe('saved');
+      expect(await store.save(loginId, login, savedAt)).toBe('saved');
       expect(await store.open(loginId)).toEqual({ kind: 'opened', credentials: login });
       expect(await store.state(loginId)).toBe('stored');
     });
@@ -122,7 +123,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
   test('never store the username or the PIN in readable form', async () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first' });
-      await store.save(loginId, login);
+      await store.save(loginId, login, savedAt);
       const stored = Buffer.from((await rowOf(sql, loginId)).credentials_ciphertext ?? new Uint8Array());
       expect(stored.length).toBeGreaterThan(0);
       for (const encoding of ['latin1', 'utf8', 'hex', 'base64'] as const) {
@@ -137,7 +138,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     await withCredentials(async ({ sql, store }) => {
       const first = await seedLogin(sql, { loginKey: 'first' });
       const second = await seedLogin(sql, { loginKey: 'second' });
-      await store.save(first, login);
+      await store.save(first, login, savedAt);
       await setCiphertext(sql, second, (await rowOf(sql, first)).credentials_ciphertext);
       expect(await store.open(second)).toEqual({ kind: 'unreadable' });
       expect(await store.state(second)).toBe('unreadable');
@@ -147,7 +148,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
   test('refuse a ciphertext sealed with another key', async () => {
     await withCredentials(async ({ db, sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first' });
-      await store.save(loginId, login);
+      await store.save(loginId, login, savedAt);
       const rotated = new PostgresBankCredentials(db, await newKey());
       expect(await rotated.open(loginId)).toEqual({ kind: 'unreadable' });
       expect(await rotated.state(loginId)).toBe('unreadable');
@@ -173,7 +174,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
   test('clear the authentication halt when saving', async () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first', halted: true });
-      expect(await store.save(loginId, login)).toBe('saved');
+      expect(await store.save(loginId, login, savedAt)).toBe('saved');
       expect((await rowOf(sql, loginId)).auth_halted).toBe(false);
     });
   });
@@ -182,15 +183,11 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first', halted: true });
       await sql`update bank_logins set updated_at = '2026-01-01T00:00:00Z' where id = ${loginId}`;
-      const before = Date.now();
-      expect(await store.save(loginId, login)).toBe('saved');
-      const after = Date.now();
-      const [row]: { confirmed: Date | null; updated: Date }[] = await sql`
-        select web_sign_in_confirmed_at as confirmed, updated_at as updated from bank_logins where id = ${loginId}`;
-      const confirmed = row?.confirmed?.getTime() ?? -1;
-      expect(confirmed).toBeGreaterThanOrEqual(before);
-      expect(confirmed).toBeLessThanOrEqual(after);
-      expect(row?.updated.getTime()).toBe(confirmed);
+      expect(await store.save(loginId, login, savedAt)).toBe('saved');
+      expect(
+        await sql`
+        select web_sign_in_confirmed_at as confirmed, updated_at as updated from bank_logins where id = ${loginId}`,
+      ).toEqual([{ confirmed: savedAt, updated: savedAt }]);
     });
   });
 
@@ -198,7 +195,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first' });
       await withHeldLock(sql, 'finance-tracker-login:first', async () => {
-        expect(await store.save(loginId, login)).toBe('syncRunning');
+        expect(await store.save(loginId, login, savedAt)).toBe('syncRunning');
       });
       expect(await sql`select web_sign_in_confirmed_at from bank_logins where id = ${loginId}`).toEqual([
         { web_sign_in_confirmed_at: null },
@@ -209,12 +206,12 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
   test('keep the session for the same username and drop it for another', async () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first' });
-      await store.save(loginId, login);
+      await store.save(loginId, login, savedAt);
       await sql`update bank_logins set session_ciphertext = ${session} where id = ${loginId}`;
-      expect(await store.save(loginId, { ...login, pin: `${fakeIng.pin}-new` })).toBe('saved');
+      expect(await store.save(loginId, { ...login, pin: `${fakeIng.pin}-new` }, savedAt)).toBe('saved');
       expect((await rowOf(sql, loginId)).session_ciphertext).toEqual(Buffer.from(session));
       expect(await store.open(loginId)).toEqual({ kind: 'opened', credentials: { ...login, pin: `${fakeIng.pin}-new` } });
-      expect(await store.save(loginId, renamed)).toBe('saved');
+      expect(await store.save(loginId, renamed, savedAt)).toBe('saved');
       expect((await rowOf(sql, loginId)).session_ciphertext).toBeNull();
     });
   });
@@ -222,12 +219,12 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
   test('drop the session when no old credentials open', async () => {
     await withCredentials(async ({ db, sql, store }) => {
       const fresh = await seedLogin(sql, { loginKey: 'fresh' });
-      expect(await store.save(fresh, login)).toBe('saved');
+      expect(await store.save(fresh, login, savedAt)).toBe('saved');
       expect((await rowOf(sql, fresh)).session_ciphertext).toBeNull();
       const rotated = await seedLogin(sql, { loginKey: 'rotated' });
-      await new PostgresBankCredentials(db, await newKey()).save(rotated, login);
+      await new PostgresBankCredentials(db, await newKey()).save(rotated, login, savedAt);
       await sql`update bank_logins set session_ciphertext = ${session} where id = ${rotated}`;
-      expect(await store.save(rotated, login)).toBe('saved');
+      expect(await store.save(rotated, login, savedAt)).toBe('saved');
       expect((await rowOf(sql, rotated)).session_ciphertext).toBeNull();
       expect(await store.state(rotated)).toBe('stored');
     });
@@ -238,15 +235,15 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
       const alice = await seedBareUser(sql, 'alice');
       const first = await seedLogin(sql, { loginKey: 'first', userId: alice });
       const second = await seedLogin(sql, { loginKey: 'second', userId: alice, halted: true });
-      await store.save(first, login);
-      expect(await store.save(second, login)).toBe('loginDuplicate');
+      await store.save(first, login, savedAt);
+      expect(await store.save(second, login, savedAt)).toBe('loginDuplicate');
       expect(await rowOf(sql, second)).toEqual({
         credentials_ciphertext: null,
         session_ciphertext: Buffer.from(session),
         auth_halted: true,
       });
-      expect(await store.save(second, renamed)).toBe('saved');
-      expect(await store.save(first, login)).toBe('saved');
+      expect(await store.save(second, renamed, savedAt)).toBe('saved');
+      expect(await store.save(first, login, savedAt)).toBe('saved');
     });
   });
 
@@ -255,11 +252,13 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
       const alice = await seedBareUser(sql, 'alice');
       const bob = await seedBareUser(sql, 'bob');
       const first = await seedLogin(sql, { loginKey: 'first', userId: alice });
-      await store.save(first, login);
-      expect(await store.save(await seedLogin(sql, { loginKey: 'bob', userId: bob }), login)).toBe('saved');
-      expect(await store.save(await seedLogin(sql, { loginKey: 'other-bank', userId: alice, bankCode: otherBank }), login)).toBe('saved');
-      expect(await store.save(await seedLogin(sql, { loginKey: 'unheld-a' }), login)).toBe('saved');
-      expect(await store.save(await seedLogin(sql, { loginKey: 'unheld-b' }), login)).toBe('saved');
+      await store.save(first, login, savedAt);
+      expect(await store.save(await seedLogin(sql, { loginKey: 'bob', userId: bob }), login, savedAt)).toBe('saved');
+      expect(await store.save(await seedLogin(sql, { loginKey: 'other-bank', userId: alice, bankCode: otherBank }), login, savedAt)).toBe(
+        'saved',
+      );
+      expect(await store.save(await seedLogin(sql, { loginKey: 'unheld-a' }), login, savedAt)).toBe('saved');
+      expect(await store.save(await seedLogin(sql, { loginKey: 'unheld-b' }), login, savedAt)).toBe('saved');
     });
   });
 
@@ -267,8 +266,8 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     await withCredentials(async ({ db, sql, store }) => {
       const alice = await seedBareUser(sql, 'alice');
       const first = await seedLogin(sql, { loginKey: 'first', userId: alice });
-      await new PostgresBankCredentials(db, await newKey()).save(first, login);
-      expect(await store.save(await seedLogin(sql, { loginKey: 'second', userId: alice }), login)).toBe('saved');
+      await new PostgresBankCredentials(db, await newKey()).save(first, login, savedAt);
+      expect(await store.save(await seedLogin(sql, { loginKey: 'second', userId: alice }), login, savedAt)).toBe('saved');
     });
   });
 
@@ -276,20 +275,20 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first', halted: true });
       await withHeldLock(sql, 'finance-tracker-login:first', async () => {
-        expect(await store.save(loginId, login)).toBe('syncRunning');
+        expect(await store.save(loginId, login, savedAt)).toBe('syncRunning');
       });
       expect(await rowOf(sql, loginId)).toEqual({
         credentials_ciphertext: null,
         session_ciphertext: Buffer.from(session),
         auth_halted: true,
       });
-      expect(await store.save(loginId, login)).toBe('saved');
+      expect(await store.save(loginId, login, savedAt)).toBe('saved');
     });
   });
 
   test('answer notFound for a login that does not exist', async () => {
     await withCredentials(async ({ store }) => {
-      expect(await store.save(missingId, login)).toBe('notFound');
+      expect(await store.save(missingId, login, savedAt)).toBe('notFound');
     });
   });
 
@@ -307,7 +306,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
         }),
         key,
       );
-      expect(await hooked.save(loginId, login)).toBe('notFound');
+      expect(await hooked.save(loginId, login, savedAt)).toBe('notFound');
       expect(lockQueries).toBe(1);
       expect(deletions).toBe(1);
       expect(await sql`select id from bank_logins`).toEqual([]);
@@ -319,7 +318,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
       const loginId = await seedLogin(sql, { loginKey: 'first', halted: true });
       let refusal: unknown;
       try {
-        await db.transaction((tx) => store.saveInTransaction(tx, loginId, login), { isolationLevel: 'repeatable read' });
+        await db.transaction((tx) => store.saveInTransaction(tx, loginId, login, savedAt), { isolationLevel: 'repeatable read' });
       } catch (error) {
         refusal = error;
       }
@@ -330,7 +329,9 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
         session_ciphertext: Buffer.from(session),
         auth_halted: true,
       });
-      expect(await db.transaction((tx) => store.saveInTransaction(tx, loginId, login), { isolationLevel: 'read committed' })).toBe('saved');
+      expect(await db.transaction((tx) => store.saveInTransaction(tx, loginId, login, savedAt), { isolationLevel: 'read committed' })).toBe(
+        'saved',
+      );
     });
   });
 
@@ -338,12 +339,12 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first' });
       for (const variant of [loginId.toUpperCase(), `{${loginId}}`, loginId.replaceAll('-', '')]) {
-        expect(await store.save(variant, login)).toBe('notFound');
+        expect(await store.save(variant, login, savedAt)).toBe('notFound');
         expect(await store.open(variant)).toEqual({ kind: 'missing' });
         expect(await store.state(variant)).toBe('missing');
       }
       expect((await rowOf(sql, loginId)).credentials_ciphertext).toBeNull();
-      expect(await store.save(loginId, login)).toBe('saved');
+      expect(await store.save(loginId, login, savedAt)).toBe('saved');
       const [row]: { id: string }[] = await sql`select id::text as id from bank_logins where login_key = 'first'`;
       expect(await store.open(row?.id ?? '')).toEqual({ kind: 'opened', credentials: login });
       expect(await store.open(loginId.toUpperCase())).toEqual({ kind: 'missing' });
@@ -355,7 +356,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
       for (const id of ['', 'not-a-uuid', `${missingId}x`]) {
         expect(await store.open(id)).toEqual({ kind: 'missing' });
         expect(await store.state(id)).toBe('missing');
-        expect(await store.save(id, login)).toBe('notFound');
+        expect(await store.save(id, login, savedAt)).toBe('notFound');
       }
     });
   });
@@ -370,7 +371,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
           await connection`select id from bank_logins where id = ${loginId} for update`;
         },
         async () => {
-          expect(await within(store.save(loginId, login), 2000)).toBe('syncRunning');
+          expect(await within(store.save(loginId, login, savedAt), 2000)).toBe('syncRunning');
         },
       );
       expect(await rowOf(sql, loginId)).toEqual({
@@ -394,7 +395,7 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
             await connection`select id from users where id = ${alice} for update`;
           },
           async () => {
-            saves = [store.save(first, login), store.save(second, login)];
+            saves = [store.save(first, login, savedAt), store.save(second, login, savedAt)];
             await waitForLockWaiters(sql, 2);
           },
         );

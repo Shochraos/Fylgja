@@ -92,12 +92,12 @@ export class PostgresBankCredentials {
     return opened.kind === 'opened' ? 'stored' : opened.kind;
   }
 
-  async save(loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
+  async save(loginId: string, credentials: BankCredentials, at: Date): Promise<SaveCredentialsResult> {
     if (!isStoredUuid(loginId)) return 'notFound';
-    return this.#db.transaction((tx) => this.saveInTransaction(tx, loginId, credentials), { isolationLevel: 'read committed' });
+    return this.#db.transaction((tx) => this.saveInTransaction(tx, loginId, credentials, at), { isolationLevel: 'read committed' });
   }
 
-  async saveInTransaction(tx: Transaction, loginId: string, credentials: BankCredentials): Promise<SaveCredentialsResult> {
+  async saveInTransaction(tx: Transaction, loginId: string, credentials: BankCredentials, at: Date): Promise<SaveCredentialsResult> {
     await requireReadCommitted(tx);
     if (!isStoredUuid(loginId)) return 'notFound';
     const [present] = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.id, loginId));
@@ -115,14 +115,13 @@ export class PostgresBankCredentials {
       credentialsAssociatedData(login.id),
       JSON.stringify([credentials.username, credentials.pin]),
     );
-    const savedAt = new Date();
     await tx
       .update(bankLogins)
       .set({
         credentialsCiphertext,
         authHalted: false,
-        webSignInConfirmedAt: savedAt,
-        updatedAt: savedAt,
+        webSignInConfirmedAt: at,
+        updatedAt: at,
         ...(keepSession ? {} : { sessionCiphertext: null }),
       })
       .where(eq(bankLogins.id, login.id));

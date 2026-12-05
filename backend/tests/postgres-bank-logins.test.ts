@@ -13,6 +13,7 @@ const ing = '50010517';
 const login = { username: fakeIng.userId, pin: fakeIng.pin };
 const other = { username: `${fakeIng.userId}-other`, pin: fakeIng.pin };
 const missingId = '00000000-0000-4000-8000-000000000000';
+const createdAt = new Date('2026-03-01T09:00:00.000Z');
 const notUuids = ['', 'not-a-uuid', `${missingId}x`];
 
 interface Fixture {
@@ -35,7 +36,7 @@ async function withLogins(run: (fixture: Fixture) => Promise<void>): Promise<voi
 }
 
 async function created(logins: PostgresBankLogins, userId: string, label: string, credentials = login): Promise<string> {
-  const result = await logins.create(userId, { bankCode: ing, label, credentials });
+  const result = await logins.create(userId, { bankCode: ing, label, credentials }, createdAt);
   if (result.kind !== 'created') throw new Error('not created');
   return result.id;
 }
@@ -70,9 +71,7 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
   test('create a login with stored credentials and no tracked items', async () => {
     await withLogins(async ({ sql, logins }) => {
       const alice = await seedBareUser(sql, 'alice');
-      const before = Date.now();
       const id = await created(logins, alice, 'Girokonto');
-      const after = Date.now();
       expect(await sql`select login_key, bank_code, label, user_id from bank_logins where id = ${id}`).toEqual([
         { login_key: id, bank_code: ing, label: 'Girokonto', user_id: alice },
       ]);
@@ -83,15 +82,15 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
         credentials: 'stored',
         authHalted: false,
         approvalNeededSince: null,
-        webSignInConfirmedAt: expect.any(Date),
+        webSignInConfirmedAt: createdAt,
         interrupted: false,
         lastRun: null,
         accounts: [],
         depots: [],
       });
-      const confirmed = (await logins.state(alice, id))?.webSignInConfirmedAt?.getTime() ?? -1;
-      expect(confirmed).toBeGreaterThanOrEqual(before);
-      expect(confirmed).toBeLessThanOrEqual(after);
+      expect(await sql`select web_sign_in_confirmed_at as confirmed, updated_at as updated from bank_logins where id = ${id}`).toEqual([
+        { confirmed: createdAt, updated: createdAt },
+      ]);
     });
   });
 
@@ -99,7 +98,9 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
     await withLogins(async ({ sql, logins }) => {
       const alice = await seedBareUser(sql, 'alice');
       await created(logins, alice, 'First');
-      expect(await logins.create(alice, { bankCode: ing, label: 'Second', credentials: login })).toEqual({ kind: 'loginDuplicate' });
+      expect(await logins.create(alice, { bankCode: ing, label: 'Second', credentials: login }, createdAt)).toEqual({
+        kind: 'loginDuplicate',
+      });
       expect(await loginCount(sql)).toBe(1);
       await created(logins, alice, 'Second', other);
       await created(logins, await seedBareUser(sql, 'bob'), 'Bob', login);
@@ -116,8 +117,8 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
         await connection`begin`;
         await connection`select id from users where id = ${alice} for update`;
         creates = [
-          logins.create(alice, { bankCode: ing, label: 'First', credentials: login }),
-          logins.create(alice, { bankCode: ing, label: 'Second', credentials: login }),
+          logins.create(alice, { bankCode: ing, label: 'First', credentials: login }, createdAt),
+          logins.create(alice, { bankCode: ing, label: 'Second', credentials: login }, createdAt),
         ];
         await waitForLockWaiters(sql, 2);
       } finally {
@@ -134,9 +135,9 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
     await withLogins(async ({ sql, logins }) => {
       const gone = await seedBareUser(sql, 'gone');
       await sql`delete from users where id = ${gone}`;
-      expect(await logins.create(gone, { bankCode: ing, label: 'Gone', credentials: login })).toEqual({ kind: 'notFound' });
+      expect(await logins.create(gone, { bankCode: ing, label: 'Gone', credentials: login }, createdAt)).toEqual({ kind: 'notFound' });
       for (const id of notUuids) {
-        expect(await logins.create(id, { bankCode: ing, label: 'Bad', credentials: login })).toEqual({ kind: 'notFound' });
+        expect(await logins.create(id, { bankCode: ing, label: 'Bad', credentials: login }, createdAt)).toEqual({ kind: 'notFound' });
       }
       expect(await loginCount(sql)).toBe(0);
     });
@@ -345,7 +346,7 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
       const held = await seedHeldData(sql, alice, 'alice-login');
       const kept = await seedHeldData(sql, bob, 'bob-login');
       const credentials = new PostgresBankCredentials(db, key);
-      expect(await credentials.save(held.loginId, login)).toBe('saved');
+      expect(await credentials.save(held.loginId, login, createdAt)).toBe('saved');
       await seedListing(sql, held.loginId);
       await seedListing(sql, kept.loginId);
       expect(await logins.remove(bob, held.loginId)).toBe('notFound');

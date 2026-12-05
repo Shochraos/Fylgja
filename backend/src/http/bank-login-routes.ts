@@ -96,7 +96,7 @@ export function createBankLoginRoutes(context: AppContext) {
         if (label === undefined) return fail(c, 'labelInvalid');
         const credentials = parseBankCredentials({ username: body.username, pin: body.pin });
         if (credentials === undefined) return fail(c, 'credentialsInvalid');
-        const created = await context.bankLogins.create(c.var.user.id, { bankCode: ingBankCode, label, credentials });
+        const created = await context.bankLogins.create(c.var.user.id, { bankCode: ingBankCode, label, credentials }, context.clock());
         if (created.kind === 'notFound') return fail(c, 'signInRequired');
         if (created.kind === 'loginDuplicate') return fail(c, 'loginDuplicate');
         const login = await reads.login(c.var.user.id, created.id);
@@ -162,7 +162,7 @@ export function createBankLoginRoutes(context: AppContext) {
         const credentials = parseBankCredentials(c.req.valid('json'));
         if (credentials === undefined) return fail(c, 'credentialsInvalid');
         const { id } = c.req.valid('param');
-        const saved = await context.runner.exclusive(id, () => context.bankCredentials.save(id, credentials));
+        const saved = await context.runner.exclusive(id, () => context.bankCredentials.save(id, credentials, context.clock()));
         return saved === 'saved' ? c.body(null, 204) : fail(c, saved);
       },
     )
@@ -218,7 +218,7 @@ export function createBankLoginRoutes(context: AppContext) {
     .post(
       '/:id/recover',
       describeRoute({
-        summary: 'Close an interrupted run; the login stays halted until its credentials are saved again',
+        summary: 'Close an interrupted run; the login stays halted until Done or a credential save',
         description: bodylessWrite,
         responses: {
           200: describedJson('Whether a run was recovered', recoverResponse),

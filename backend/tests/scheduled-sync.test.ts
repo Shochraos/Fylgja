@@ -363,7 +363,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
             values (${loginId}, ${loginId}, ${ingBankCode}, ${userId}, now())`;
           const credentials = new PostgresBankCredentials(db, key);
           const secret = { username: fakeIng.userId, pin: fakeIng.pin };
-          expect(await credentials.save(loginId, secret)).toBe('saved');
+          expect(await credentials.save(loginId, secret, fakeNow())).toBe('saved');
           await sql`insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
             values (${fakeIng.accountKey}, ${ingBankCode}, ${fakeIng.iban}, 'EUR', ${loginId}, now())`;
           await sql`update bank_logins set auth_halted = true where id = ${loginId}`;
@@ -393,7 +393,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
           await runner.settle(1_000);
           expect(bank.requests()).toBe(0);
           expect(await lastRun(sql, loginId)).toEqual(before);
-          expect(await credentials.save(loginId, secret)).toBe('saved');
+          expect(await credentials.save(loginId, secret, fakeNow())).toBe('saved');
           expect(await sync.runPass()).toEqual({ started: 1, skipped: 0 });
           expect(bank.requests()).toBeGreaterThan(0);
           expect(await lastRun(sql, loginId)).toMatchObject({ auth_halted: false, last_run_kind: 'sync', last_run_result: 'complete' });

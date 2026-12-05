@@ -22,7 +22,7 @@ function countingTransport() {
 async function storedLogin(app: AppContext): Promise<string> {
   const id = crypto.randomUUID();
   await app.db.insert(bankLogins).values({ id, loginKey: id, bankCode: '50010517', updatedAt: new Date() });
-  expect(await app.bankCredentials.save(id, { username: fakeIng.userId, pin: fakeIng.pin })).toBe('saved');
+  expect(await app.bankCredentials.save(id, { username: fakeIng.userId, pin: fakeIng.pin }, new Date())).toBe('saved');
   return id;
 }
 
