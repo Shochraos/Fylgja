@@ -1366,11 +1366,17 @@ describe('refusals', () => {
       await refusedEverywhere(setupMessages.productIdMissing);
     });
 
-    test('a config file that cannot be loaded refuses with its fixed message', async () => {
+    test('a config file with an unknown key refuses with its fixed message', async () => {
       await writeFile(configPath, 'version: 1\nsurprise: SYNTHETIC_CONFIG_CANARY\n');
       await refusedEverywhere(configProblemMessage({ kind: 'configKeyUnknown' }));
+    });
+
+    test('a config file with an invalid product ID refuses with its fixed message', async () => {
       await writeFile(configPath, serializeConfigDocument(defaultAppConfig).replace('productId: null', 'productId: "bad!"'));
       await refusedEverywhere(configProblemMessage({ kind: 'configValueInvalid', path: 'fints.productId' }));
+    });
+
+    test('a config path that is a directory refuses with its fixed message', async () => {
       await rm(configPath);
       await mkdir(configPath);
       await refusedEverywhere(configProblemMessage({ kind: 'configUnreadable' }));
