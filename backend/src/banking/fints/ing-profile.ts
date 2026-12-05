@@ -1,3 +1,5 @@
+import { isValidCredential } from '../bank-credentials';
+import { maxAccountsPerLogin, maxDepotsPerLogin } from '../login-limits';
 import { isUnknownArray, requireValid } from './checks';
 
 export interface IngAccount {
@@ -18,8 +20,11 @@ export interface IngLoginProfile {
   readonly depots?: readonly IngDepot[];
 }
 
-const maxAccounts = 10;
-const maxDepots = 10;
+const productIdPattern = /^[A-Za-z0-9_-]{1,25}$/;
+
+export function isValidProductId(productId: unknown): productId is string {
+  return typeof productId === 'string' && productIdPattern.test(productId);
+}
 
 function isValidKey(key: unknown): key is string {
   return typeof key === 'string' && key.trim().length > 0 && key.length <= 256;
@@ -31,18 +36,13 @@ export function isValidIngSettings({ accountKey, iban, productId }: { accountKey
     typeof iban === 'string' &&
     /^DE\d{2}50010517\d{10}$/.test(iban) &&
     BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n &&
-    typeof productId === 'string' &&
-    /^[A-Za-z0-9_-]{1,25}$/.test(productId)
+    isValidProductId(productId)
   );
-}
-
-function isValidCredential(value: unknown, maxLength: number): boolean {
-  return typeof value === 'string' && new RegExp(`^[\\x20-\\x7e\\xa0-\\xff]{1,${maxLength}}$`).test(value) && value.trim().length > 0;
 }
 
 function validateDepots(depots: readonly IngDepot[] | undefined, accounts: readonly IngAccount[]) {
   if (depots === undefined) return;
-  requireValid(isUnknownArray(depots) && depots.length <= maxDepots, 'invalidProfile');
+  requireValid(isUnknownArray(depots) && depots.length <= maxDepotsPerLogin, 'invalidProfile');
   for (const { depotKey, depotNumber } of depots) {
     requireValid(isValidKey(depotKey) && typeof depotNumber === 'string' && /^\d{1,10}$/.test(depotNumber), 'invalidProfile');
   }
@@ -53,8 +53,8 @@ function validateDepots(depots: readonly IngDepot[] | undefined, accounts: reado
 }
 
 export function validateLoginProfile({ productId, userId, pin, accounts, depots }: IngLoginProfile) {
-  requireValid(typeof productId === 'string' && /^[A-Za-z0-9_-]{1,25}$/.test(productId), 'invalidProfile');
-  requireValid(isUnknownArray(accounts) && accounts.length <= maxAccounts, 'invalidProfile');
+  requireValid(isValidProductId(productId), 'invalidProfile');
+  requireValid(isUnknownArray(accounts) && accounts.length <= maxAccountsPerLogin, 'invalidProfile');
   for (const { accountKey, iban } of accounts) requireValid(isValidIngSettings({ accountKey, iban, productId }), 'invalidProfile');
   requireValid(new Set(accounts.map((account) => account.accountKey)).size === accounts.length, 'invalidProfile');
   requireValid(new Set(accounts.map((account) => account.iban)).size === accounts.length, 'invalidProfile');

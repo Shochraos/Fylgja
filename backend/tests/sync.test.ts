@@ -5,6 +5,7 @@ import type { BookedBalance, Booking, PendingEntry, ReadAccount, ReadResult, Rea
 import { stateDigest } from '../src/banking/state-values';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
+import { syncWindow } from '../src/banking/sync-window';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 
@@ -659,6 +660,18 @@ test('a throwing reader fails and finishes its run', async () => {
   expect(saved()).toEqual(before);
   expect(lastRun()).toBe('noChange');
   expect(await syncAccount(store.reopen(), january, reader([purchase, later]))).toMatchObject({ kind: 'complete', added: 1 });
+});
+
+test('a window from a checkpoint after yesterday, as after the clock went back, fails with invalidWindow without calling the reader', async () => {
+  let calls = 0;
+  const window = { accountKey: january.accountKey, ...syncWindow('2026-03-15', '2026-03-15') };
+  const result = await syncAccount(store, window, async () => {
+    calls++;
+    return confirmed([]);
+  });
+  expectSafeDiagnostic(result).toEqual({ kind: 'failed', reason: 'invalidWindow' });
+  expect(calls).toBe(0);
+  expect(store.data.runs).toEqual([]);
 });
 
 test('invalid windows do not call the reader or start a run', async () => {

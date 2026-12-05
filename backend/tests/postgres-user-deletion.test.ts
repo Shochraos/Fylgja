@@ -4,6 +4,7 @@ import { closeDatabase, type Database, openDatabase } from '../src/storage/datab
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { withClient } from './fixtures/postgres-store';
+import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const perLogin = eachTable(1);
@@ -90,6 +91,30 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
         values (${held.accountId}, now(), '2026-02-01', '2026-02-28')`;
       expect(await remove(db, alice)).toBe('done');
       expect(await rowCounts(sql)).toEqual(eachTable(0));
+    });
+  });
+
+  test('treats a login that vanished before its lock as already deleted', async () => {
+    await withDeletion(async (db, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      await seedHeldData(sql, alice, 'alice-login');
+      const [bare]: { id: string }[] = await sql`
+        insert into bank_logins (login_key, bank_code, auth_halted, updated_at, user_id)
+        values ('alice-bare', '50010517', false, now(), ${alice}) returning id`;
+      const bareId = bare?.id ?? '';
+      let lockQueries = 0;
+      let deletions = 0;
+      const hooked = withStatementHook(db, async (statement) => {
+        if (!isLoginLockFor(statement, bareId)) return;
+        lockQueries += 1;
+        const deleted = await sql`delete from bank_logins where id = ${bareId} returning id`;
+        deletions += deleted.length;
+      });
+      expect(await hooked.transaction((tx) => deleteUserWithData(tx, alice))).toBe('done');
+      expect(lockQueries).toBe(1);
+      expect(deletions).toBe(1);
+      expect(await rowCounts(sql)).toEqual(eachTable(0));
+      expect(await userIds(sql)).toEqual([]);
     });
   });
 });

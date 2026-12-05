@@ -17,6 +17,8 @@ export interface DepotSummary {
   readonly role: AccessRole;
   readonly bankCode: string;
   readonly depotNumber: string;
+  readonly displayName: string;
+  readonly loginId: string;
   readonly latest: StatementRecord | null;
 }
 
@@ -79,14 +81,26 @@ export class PostgresDepotReads {
 
   async list(userId: string): Promise<readonly DepotSummary[]> {
     const rows = await this.#db
-      .select({ id: depots.id, role: depotAccess.role, bankCode: depots.bankCode, depotNumber: depots.depotNumber })
+      .select({
+        id: depots.id,
+        role: depotAccess.role,
+        bankCode: depots.bankCode,
+        depotNumber: depots.depotNumber,
+        depotKey: depots.depotKey,
+        displayName: depots.displayName,
+        loginId: depots.loginId,
+      })
       .from(depotAccess)
       .innerJoin(depots, eq(depots.id, depotAccess.depotId))
       .where(eq(depotAccess.userId, userId))
       .orderBy(asc(depots.createdAt), asc(depots.id));
     if (rows.length === 0) return [];
     const latest = await this.#latestStatements(rows.map((row) => row.id));
-    return rows.map((row) => ({ ...row, latest: latest.get(row.id) ?? null }));
+    return rows.map(({ depotKey, displayName, ...row }) => ({
+      ...row,
+      displayName: displayName ?? depotKey,
+      latest: latest.get(row.id) ?? null,
+    }));
   }
 
   statements(depotId: string, limit: number): Promise<readonly StatementRecord[]> {

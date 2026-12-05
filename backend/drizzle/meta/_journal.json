@@ -36,6 +36,13 @@
       "when": 1796396167446,
       "tag": "0004_rich_red_ghost",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796426658643,
+      "tag": "0005_silent_lyja",
+      "breakpoints": true
     }
   ]
 }

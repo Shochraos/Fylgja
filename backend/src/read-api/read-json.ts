@@ -14,7 +14,7 @@ function optionalAmount(minor: bigint | null, currency: string | null): AmountJs
   return minor === null || currency === null ? null : amountJson(minor, currency);
 }
 
-function timestamp(value: Date | null): string | null {
+export function timestamp(value: Date | null): string | null {
   return value === null ? null : value.toISOString();
 }
 
@@ -31,6 +31,9 @@ export function accountJson(account: AccountSummary) {
     bankCode: account.bankCode,
     iban: account.iban,
     currency: account.currency,
+    displayName: account.displayName,
+    accountKind: account.accountKind,
+    loginId: account.loginId,
     balance: account.balance === null ? null : balanceJson(account.balance),
     through: account.through,
     lastRun:
@@ -85,6 +88,8 @@ export function depotJson(depot: DepotSummary) {
     role: depot.role,
     bankCode: depot.bankCode,
     depotNumber: depot.depotNumber,
+    displayName: depot.displayName,
+    loginId: depot.loginId,
     latest:
       latest === null
         ? null

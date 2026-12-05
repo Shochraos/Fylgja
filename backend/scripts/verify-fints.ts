@@ -9,6 +9,7 @@ import { syncAccount } from '../src/banking/sync';
 import { parseSecretKey } from '../src/crypto/sealed-text';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { apiSyncCheck } from './support/api-check';
 import { depotHoldingsCheck } from './support/depot-check';
 import { type EphemeralPostgres, startEphemeralPostgres, withScratchDatabase } from './support/ephemeral-postgres';
 
@@ -27,6 +28,7 @@ export const checkOrder = [
   'several',
   'pending',
   'depot',
+  'api',
 ] as const;
 export type CheckSlot = (typeof checkOrder)[number];
 type Checks = Map<CheckSlot, [string, boolean]>;
@@ -45,6 +47,7 @@ const checkNames: Readonly<Record<CheckSlot, string>> = {
   several: 'Several accounts read with one login',
   pending: 'Pending entries stored and replaced',
   depot: 'Depot holdings stored',
+  api: 'Bank login synced through the API',
 };
 interface StoredRow {
   readonly id: string;
@@ -249,7 +252,8 @@ async function severalRead(store: PostgresAccountStore, sql: SQL): Promise<[stri
   const profile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: severalAccounts };
   const connection = createIngConnection(profile, bank.exchange, fakeNow);
   const keys = severalAccounts.map(({ accountKey }) => accountKey);
-  const result = await syncLogin(store, ingBankCode, keys, { from: fakeWindow.from, to: fakeWindow.to }, connection);
+  const reads = keys.map((accountKey) => ({ accountKey, from: fakeWindow.from, to: fakeWindow.to }));
+  const result = await syncLogin(store, ingBankCode, reads, connection);
   const failure = severalOutcome(result);
   if (failure !== undefined) return [`${checkNames.several}: ${failure}`, false];
   const once = (segment: string) => bank.seen.filter((request) => request === segment).length === 1;
@@ -322,11 +326,17 @@ async function verify(serverUrl: string): Promise<boolean> {
   );
   checks.set('empty', completeCheck(checkNames.empty, empty, empty.kind === 'complete' && empty.bookings.length === 0));
   const several = await withScratchDatabase(serverUrl, (url) =>
-    withStore(url, key, severalRead, (db) => new PostgresAccountStore(db, key, severalAccounts.map(storeAccount), ingBankCode)),
+    withStore(
+      url,
+      key,
+      severalRead,
+      (db) => new PostgresAccountStore(db, key, severalAccounts.map(storeAccount), { loginKey: ingBankCode, bankCode: ingBankCode }),
+    ),
   );
   checks.set('several', several);
   checks.set('pending', await withScratchDatabase(serverUrl, (url) => withStore(url, key, pendingRead)));
   checks.set('depot', await withScratchDatabase(serverUrl, (url) => depotHoldingsCheck(url, key, checkNames.depot)));
+  checks.set('api', await withScratchDatabase(serverUrl, (url) => apiSyncCheck(url, key, checkNames.api)));
   for (const line of reportLines(checks, repeat)) console.log(line);
   return checkOrder.every((slot) => checks.get(slot)?.[1] === true);
 }

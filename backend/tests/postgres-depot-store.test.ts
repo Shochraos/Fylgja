@@ -244,6 +244,43 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
     });
   });
 
+  test('a depot number already stored under another key on the login, with or without leading zeros, refuses the configured one and writes nothing', async () => {
+    await withDepotDatabase(async (_url, db, sql) => {
+      const loginId = await seedLogin(sql);
+      await sql`insert into depots (depot_key, bank_code, depot_number, created_at, login_id) values ('d-api', ${loginKey}, '0000000045', now(), ${loginId})`;
+      for (const depotNumber of ['0000000045', '45']) {
+        const configured = { ...depot, depotNumber };
+        const store = new PostgresDepotStore(db, loginKey, [configured]);
+        expect(await store.saveDepotStatement(depot.depotKey, fakeDepotStatement)).toEqual({
+          kind: 'failed',
+          reason: 'accountKeyMismatch',
+        });
+      }
+      expect(await depotCounts(sql)).toEqual({ depots: 1, statements: 0, holdings: 0, pending: 0 });
+      expect(await new PostgresDepotStore(db, loginKey, [other]).saveDepotStatement(other.depotKey, fakeDepotStatement)).toEqual({
+        kind: 'saved',
+      });
+      expect(await new PostgresDepotStore(db, loginKey, [other]).saveDepotStatement(other.depotKey, fakeDepotStatement)).toEqual({
+        kind: 'saved',
+      });
+    });
+  });
+
+  test('a depot whose bank code differs from its UUID login bank code saves nothing and is accountKeyMismatch', async () => {
+    await withDepotDatabase(async (_url, db, sql) => {
+      const uuidKey = crypto.randomUUID();
+      await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${uuidKey}, ${uuidKey}, ${loginKey}, now())`;
+      const foreign = new PostgresDepotStore(db, uuidKey, [{ ...depot, bankCode: '12345678' }]);
+      expect(await foreign.saveDepotStatement(depot.depotKey, fakeDepotStatement)).toEqual({
+        kind: 'failed',
+        reason: 'accountKeyMismatch',
+      });
+      expect(await depotCounts(sql)).toEqual(empty);
+      const matching = new PostgresDepotStore(db, uuidKey, [depot]);
+      expect(await matching.saveDepotStatement(depot.depotKey, fakeDepotStatement)).toEqual({ kind: 'saved' });
+    });
+  });
+
   test('an unknown depot key, an invalid profile, an invalid statement or a missing login writes nothing', async () => {
     await withDepotDatabase(async (_url, db, sql) => {
       const store = new PostgresDepotStore(db, loginKey, [depot]);

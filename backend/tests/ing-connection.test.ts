@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { FinTSTransport } from 'lib-fints';
-import { fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { accountDay } from '../src/banking/fints/checks';
+import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
 import { createIngConnection, type IngLoginProfile } from '../src/banking/fints/ing-connection';
 import type { ReadResult } from '../src/banking/fints/types';
+import { syncWindow } from '../src/banking/sync-window';
 import { expectSafeDiagnostic } from './fixtures/reason-privacy';
 import { dialogsOf } from './fixtures/sync-dialog';
 
@@ -269,4 +271,109 @@ test('checks a balance reply against the account being read, not the giro', asyn
   expect(amountsOf(giroResult ?? { kind: 'failed', authRejected: false, reason: 'unexpectedError' })).toEqual([-1234n, -1234n, 8000n]);
   expectSafeDiagnostic(savings ?? { kind: 'complete' }).toEqual({ kind: 'failed', authRejected: false, reason: 'balanceInvalid' });
   expect(amountsOf(discovered ?? { kind: 'failed', authRejected: false, reason: 'unexpectedError' })).toEqual([-750n, -750n, 4400n]);
+});
+
+const emptyProfile: IngLoginProfile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: [], depots: [] };
+const giroEntry = { entryKind: 'account', iban: fakeIng.iban, depotNumber: null, currency: 'EUR', bankKind: 'checking', supported: true };
+const otherEntry = { ...giroEntry, iban: 'DE43500105170000000041' };
+
+test('the depot scenario lists the depot by its number as supported', async () => {
+  const bank = fakeIngBank('depot');
+  const connection = createIngConnection(emptyProfile, bank.exchange, fakeNow);
+  const result = await connection.listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts).toMatchObject([
+    otherEntry,
+    giroEntry,
+    { entryKind: 'depot', iban: null, depotNumber: fakeDepot.depotNumber, currency: 'EUR', bankKind: 'depot', supported: true },
+  ]);
+  expect(result.accounts.map((listed) => listed.labels.configured)).toEqual([undefined, undefined, undefined]);
+  expect(result.accounts[2]?.labels).toMatchObject({ depot: true, supported: false });
+  expect(JSON.stringify(result.accounts)).not.toContain(privateCanary);
+  expect(bank.seen).not.toContain('HKWPD');
+});
+
+test('a depot entry without the depot order is an unsupported account without IBAN', async () => {
+  const result = await createIngConnection(emptyProfile, fakeIngBank('depot-unsupported').exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts[2]).toMatchObject({
+    entryKind: 'account',
+    iban: null,
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: 'depot',
+    supported: false,
+  });
+});
+
+test.each(['depot-tan', 'depot-no-order'] as const)(
+  '%s: lists the depot as unsupported because its read would not be sent',
+  async (scenario) => {
+    const bank = fakeIngBank(scenario);
+    const result = await createIngConnection(emptyProfile, bank.exchange, fakeNow).listAccounts();
+    expect(result.kind).toBe('listed');
+    if (result.kind !== 'listed') return;
+    expect(result.accounts[2]).toMatchObject({
+      entryKind: 'depot',
+      depotNumber: fakeDepot.depotNumber,
+      bankKind: 'depot',
+      supported: false,
+    });
+    expect(bank.seen).not.toContain('HKWPD');
+  },
+);
+
+const editedBank = (edit: (reply: string) => string) => {
+  const bank = fakeIngBank('several-accounts');
+  const exchange: FinTSTransport = async (url, wire) => {
+    const reply = edit(await bank.exchange(url, wire));
+    return reply.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(reply.length).padStart(12, '0')}`);
+  };
+  return { bank, exchange };
+};
+
+test.each([
+  ['the bank parameters lack the balance order', (reply: string) => reply.replace("HISALS:6:6+1+1+0'", ''), 'failed'],
+  ['the statement order needs a TAN', (reply: string) => reply.replaceAll(':HKKAZ:N:', ':HKKAZ:J:'), 'actionRequired'],
+  [
+    'the statement order gives no valid day limit',
+    (reply: string) => reply.replace('HIKAZS:7:6+1+1+0+90:N:N', 'HIKAZS:7:6+1+1+0+0:N:N'),
+    'failed',
+  ],
+] as const)('lists every account as unsupported when %s, as the read stops before sending', async (_case, edit, readKind) => {
+  const listing = editedBank(edit);
+  const result = await createIngConnection(emptyProfile, listing.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts.map((listed) => listed.supported)).toEqual([false, false, false, false, false]);
+  expect(result.accounts.map((listed) => listed.labels.supported)).toEqual([true, true, true, true, false]);
+  expect(result.accounts.map((listed) => listed.iban)).toEqual([
+    'DE43500105170000000041',
+    fakeIng.iban,
+    fakeExtraAccounts.listed.iban,
+    fakeExtraAccounts.discovered.iban,
+    null,
+  ]);
+  const reading = editedBank(edit);
+  const read = await createIngConnection(severalProfile, reading.exchange, fakeNow).readAccount(
+    giro.accountKey,
+    windowFor(giro.accountKey),
+  );
+  expect(read.kind).toBe(readKind);
+  expect(reading.bank.seen).not.toContain('HKKAZ');
+  expect(reading.bank.seen).not.toContain('HKSAL');
+});
+
+test('refuses a window that ends before it starts, as after the clock went back, before contacting the bank', async () => {
+  const today = accountDay(fakeNow());
+  const window = syncWindow(today, today);
+  const bank = fakeIngBank('initial');
+  const result = await createIngConnection(severalProfile, bank.exchange, fakeNow).readAccount(giro.accountKey, {
+    accountKey: giro.accountKey,
+    ...window,
+  });
+  expectSafeDiagnostic(result).toEqual({ kind: 'failed', authRejected: false, reason: 'invalidWindow' });
+  expect(bank.seen).toEqual([]);
 });

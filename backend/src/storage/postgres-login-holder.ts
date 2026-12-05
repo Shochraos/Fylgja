@@ -1,14 +1,10 @@
 import { and, eq, isNull } from 'drizzle-orm';
+import type { LoginIdentity } from '../banking/account-store-checks';
 import { requireValid } from '../banking/fints/checks';
 import type { Database, Transaction } from './database';
 import { bankLogins, users } from './schema';
 
 export type HolderResult = 'ready' | 'loginUnowned' | 'ownerUnknown';
-
-export interface HeldLogin {
-  readonly loginKey: string;
-  readonly bankCode: string;
-}
 
 interface HolderFacts {
   readonly anyUser: boolean;
@@ -33,7 +29,7 @@ class HolderRefused extends Error {
   }
 }
 
-async function lockLogin(tx: Transaction, { loginKey, bankCode }: HeldLogin): Promise<{ id: string; userId: string | null }> {
+async function lockLogin(tx: Transaction, { loginKey, bankCode }: LoginIdentity): Promise<{ id: string; userId: string | null }> {
   await tx.insert(bankLogins).values({ loginKey, bankCode, updatedAt: new Date() }).onConflictDoNothing({ target: bankLogins.loginKey });
   const [row] = await tx
     .select({ id: bankLogins.id, bankCode: bankLogins.bankCode, userId: bankLogins.userId })
@@ -59,7 +55,7 @@ async function readFacts(tx: Transaction, owner: string | undefined): Promise<Ho
   return { anyUser, owner, ownerId: anyUser ? await enabledUserId(tx, owner) : undefined };
 }
 
-export async function prepareLoginHolder(db: Database, login: HeldLogin, owner: string | undefined): Promise<HolderResult> {
+export async function prepareLoginHolder(db: Database, login: LoginIdentity, owner: string | undefined): Promise<HolderResult> {
   const username = owner?.toLowerCase();
   try {
     await db.transaction(async (tx) => {

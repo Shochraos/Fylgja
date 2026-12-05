@@ -1,18 +1,25 @@
+import type { FinTSTransport } from 'lib-fints';
 import type { AccessStore } from '../access/item-access';
 import type { IdentityStore, OidcFlowStore, SessionStore, SettingsStore, SetupStore, UserAdminStore, UserStore } from '../auth/auth-store';
 import { OidcClient } from '../auth/oidc-client';
 import { SignInThrottle } from '../auth/sign-in-throttle';
+import { createIngTransport } from '../banking/fints/ing-transport';
 import type { Database } from '../storage/database';
 import { PostgresAccessStore } from '../storage/postgres-access';
 import { PostgresAccountReads } from '../storage/postgres-account-reads';
 import { PostgresAppSettingsStore } from '../storage/postgres-app-settings';
+import { PostgresBankCredentials } from '../storage/postgres-bank-credentials';
+import { PostgresBankLogins } from '../storage/postgres-bank-logins';
 import { PostgresDepotReads } from '../storage/postgres-depot-reads';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
+import { PostgresLoginRuns } from '../storage/postgres-login-runs';
 import { PostgresOidcFlowStore } from '../storage/postgres-oidc-flows';
 import { PostgresSessionStore } from '../storage/postgres-sessions';
 import { PostgresSetupStore } from '../storage/postgres-setup';
 import { PostgresUserAdminStore } from '../storage/postgres-user-admin';
 import { PostgresUserStore } from '../storage/postgres-users';
+import { runLoginJob } from '../sync-jobs/login-job';
+import { LoginRunner } from '../sync-jobs/login-runner';
 import type { ServerSettings } from './server-settings';
 
 export interface AppContext {
@@ -32,6 +39,15 @@ export interface AppContext {
   readonly flows: OidcFlowStore;
   readonly identities: IdentityStore;
   readonly oidc: OidcClient;
+  readonly bankCredentials: PostgresBankCredentials;
+  readonly bankLogins: PostgresBankLogins;
+  readonly loginRuns: PostgresLoginRuns;
+  readonly bankTransport: () => FinTSTransport;
+  readonly runner: LoginRunner;
+}
+
+function productionTransport(): FinTSTransport {
+  return createIngTransport();
 }
 
 export function createAppContext(
@@ -39,7 +55,19 @@ export function createAppContext(
   settings: ServerSettings,
   clock: () => Date,
   oidc: OidcClient = new OidcClient(),
+  bankTransport: () => FinTSTransport = productionTransport,
 ): AppContext {
+  const bankCredentials = new PostgresBankCredentials(db, settings.sessionKey);
+  const loginRuns = new PostgresLoginRuns(db);
+  const jobDeps = {
+    db,
+    sessionKey: settings.sessionKey,
+    credentials: bankCredentials,
+    runs: loginRuns,
+    productId: settings.productId,
+    transport: bankTransport,
+    clock,
+  };
   return {
     db,
     sessionKey: settings.sessionKey,
@@ -57,5 +85,10 @@ export function createAppContext(
     flows: new PostgresOidcFlowStore(db),
     identities: new PostgresIdentityStore(db),
     oidc,
+    bankCredentials,
+    bankLogins: new PostgresBankLogins(db, bankCredentials),
+    loginRuns,
+    bankTransport,
+    runner: new LoginRunner((loginId, kind) => runLoginJob(jobDeps, loginId, kind), clock),
   };
 }

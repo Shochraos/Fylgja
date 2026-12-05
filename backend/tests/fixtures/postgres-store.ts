@@ -1,5 +1,6 @@
 import { SQL } from 'bun';
 import type { AccountState, Delivery, StoredBooking } from '../../src/banking/account-store';
+import type { LoginIdentity } from '../../src/banking/account-store-checks';
 import type { BookedBalance } from '../../src/banking/fints/types';
 import { stateDigest } from '../../src/banking/state-values';
 import { parseSecretKey } from '../../src/crypto/sealed-text';
@@ -121,11 +122,11 @@ export async function withLoginStore(
   key: CryptoKey,
   run: (store: PostgresAccountStore, db: Database) => Promise<void>,
   accounts: readonly (typeof account)[] = [account, secondAccount],
-  loginBankCode?: string,
+  login?: LoginIdentity,
 ) {
   const db = openDatabase(url);
   try {
-    await run(new PostgresAccountStore(db, key, accounts, loginBankCode), db);
+    await run(new PostgresAccountStore(db, key, accounts, login), db);
   } finally {
     await closeDatabase(db);
   }

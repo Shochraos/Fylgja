@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import type { SQL } from 'bun';
 import { eq } from 'drizzle-orm';
 import type { AccountState, AccountTransaction, CommittedState, Delivery, StoredBooking } from '../src/banking/account-store';
+import type { LoginIdentity } from '../src/banking/account-store-checks';
 import { ValidationError } from '../src/banking/fints/checks';
 import { stateDigest } from '../src/banking/state-values';
 import { closeDatabase, openDatabase } from '../src/storage/database';
@@ -97,6 +98,33 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
           expect(ids).toEqual([{ same: true }, { same: true }, { same: true }]);
         });
       });
+    });
+  });
+
+  test('the live check store creates its login row, a store for an existing login never does', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, async (store) => {
+        expect(await store.withLogin(loginKey, async () => 'ran')).toBe('ran');
+      });
+      expect(await withClient(url, (sql) => sql`select login_key from bank_logins`)).toEqual([{ login_key: loginKey }]);
+      await withClient(url, async (sql) => {
+        await sql`delete from account_access`;
+        await sql`delete from accounts`;
+        await sql`delete from bank_logins`;
+      });
+      const existing: LoginIdentity = { loginKey, bankCode: loginKey, existing: true };
+      await withLoginStore(
+        url,
+        key,
+        async (store) => {
+          expect(await store.withLogin(loginKey, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+          expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        },
+        [account],
+        existing,
+      );
+      expect(await withClient(url, (sql) => sql`select count(*)::int as n from bank_logins`)).toEqual([{ n: 0 }]);
     });
   });
 
@@ -877,7 +905,11 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         await withClient(url, (sql) => sql`delete from sync_state`);
         await withClient(url, (sql) => sql`delete from accounts`);
         expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
-        await withClient(url, (sql) => sql`delete from bank_logins`);
+        await withClient(url, async (sql) => {
+          await sql`delete from account_access`;
+          await sql`delete from accounts`;
+          await sql`delete from bank_logins`;
+        });
         expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
         expect(await store.resetAuth(loginKey)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
       });
@@ -1032,7 +1064,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
           expect(await store.withLogin(loginKey, async (tx) => tx.interrupted)).toBe(true);
         },
         [],
-        loginKey,
+        { loginKey, bankCode: loginKey },
       );
     });
   });
@@ -1188,19 +1220,20 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
   });
 
   test('constructor misuse gives invalidProfile for every operation and writes nothing', async () => {
-    const misuses: [string, readonly (typeof account)[], string | undefined][] = [
+    const misuses: [string, readonly (typeof account)[], LoginIdentity | undefined][] = [
       ['duplicate account keys', [account, { ...secondAccount, accountKey }], undefined],
       ['mixed bank codes', [account, otherLoginAccount], undefined],
-      ['login bank code differs from the accounts', [account], otherLogin],
+      ['login bank code differs from the accounts', [account], { loginKey: otherLogin, bankCode: otherLogin }],
       ['empty list without a login bank code', [], undefined],
-      ['malformed login bank code', [], '5001051'],
+      ['malformed login bank code', [], { loginKey: '5001051', bankCode: '5001051' }],
+      ['blank login key', [account], { loginKey: ' ', bankCode: '50010517' }],
     ];
     await withTestDatabase(async (url) => {
       const key = await newKey();
       const db = openDatabase(url);
       try {
-        for (const [name, accounts, loginBankCode] of misuses) {
-          const store = new PostgresAccountStore(db, key, accounts, loginBankCode);
+        for (const [name, accounts, login] of misuses) {
+          const store = new PostgresAccountStore(db, key, accounts, login);
           const outcomes = {
             account: await store.withAccount(accountKey, window, async () => 'ran'),
             login: await store.withLogin(loginKey, async () => 'ran'),
@@ -1239,11 +1272,100 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore login', () => {
           expect(await store.withAccount(accountKey, null, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
         },
         [],
-        loginKey,
+        { loginKey, bankCode: loginKey },
       );
       await withClient(url, async (sql) => {
         expect(await sql`select login_key, bank_code from bank_logins`).toEqual([{ login_key: loginKey, bank_code: loginKey }]);
         expect(await sql`select count(*)::int as n from accounts`).toEqual([{ n: 0 }]);
+      });
+    });
+  });
+
+  test('a UUID login key with its own bank code reads and commits like the bank-code key', async () => {
+    const login = { loginKey: crypto.randomUUID(), bankCode: '50010517' };
+    await withTestDatabase(async (url) => {
+      await withLoginStore(
+        url,
+        await newKey(),
+        async (store) => {
+          expect(await store.withLogin(login.loginKey, async (tx) => tx.state)).toEqual({ authHalted: false, session: null });
+          expect(await store.withLogin(loginKey, async () => 'ran')).toEqual({ kind: 'failed', reason: 'accountKeyMismatch' });
+          await commitInitial(store, [first]);
+        },
+        [account],
+        login,
+      );
+      await withClient(url, async (sql) => {
+        expect(await sql`select login_key, bank_code from bank_logins`).toEqual([{ login_key: login.loginKey, bank_code: '50010517' }]);
+        expect(
+          await sql`select accounts.account_key, sync_state.through::text as through from accounts
+            join bank_logins on bank_logins.id = accounts.login_id
+            join sync_state on sync_state.account_id = accounts.id
+            where bank_logins.login_key = ${login.loginKey}`,
+        ).toEqual([{ account_key: accountKey, through: window.to }]);
+      });
+    });
+  });
+
+  test('a login identity whose bank code differs from an account bank code is invalidProfile', async () => {
+    const login = { loginKey: crypto.randomUUID(), bankCode: otherLogin };
+    await withTestDatabase(async (url) => {
+      await withLoginStore(
+        url,
+        await newKey(),
+        async (store) => {
+          const invalid = { kind: 'failed', reason: 'invalidProfile' } as const;
+          expect(await store.withLogin(login.loginKey, async () => 'ran')).toEqual(invalid);
+          expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual(invalid);
+        },
+        [account],
+        login,
+      );
+      await withClient(url, async (sql) => {
+        expect(
+          await sql`select (select count(*)::int from bank_logins) as logins, (select count(*)::int from accounts) as accounts`,
+        ).toEqual([{ logins: 0, accounts: 0 }]);
+      });
+    });
+  });
+
+  test('a stored login whose bank code differs from the identity bank code gives accountKeyMismatch and writes no account', async () => {
+    const login = { loginKey: crypto.randomUUID(), bankCode: '50010517' };
+    await withTestDatabase(async (url) => {
+      await withClient(
+        url,
+        (sql) => sql`insert into bank_logins (login_key, bank_code, updated_at) values (${login.loginKey}, ${otherLogin}, now())`,
+      );
+      await withLoginStore(
+        url,
+        await newKey(),
+        async (store) => {
+          const mismatch = { kind: 'failed', reason: 'accountKeyMismatch' } as const;
+          expect(await store.withLogin(login.loginKey, async () => 'ran')).toEqual(mismatch);
+          expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual(mismatch);
+        },
+        [account],
+        login,
+      );
+      await withClient(url, async (sql) => {
+        expect(await sql`select login_key, bank_code from bank_logins`).toEqual([{ login_key: login.loginKey, bank_code: otherLogin }]);
+        expect(await sql`select count(*)::int as n from accounts`).toEqual([{ n: 0 }]);
+      });
+    });
+  });
+
+  test('the bank-code login key keeps working without an identity', async () => {
+    await withTestDatabase(async (url) => {
+      await withLoginStore(url, await newKey(), async (store) => {
+        expect(await store.withLogin(loginKey, async (tx) => tx.state)).toEqual({ authHalted: false, session: null });
+        await commitInitial(store, [first]);
+      });
+      await withClient(url, async (sql) => {
+        expect(await sql`select login_key, bank_code from bank_logins`).toEqual([{ login_key: loginKey, bank_code: loginKey }]);
+        expect(await sql`select account_key from accounts order by account_key`).toEqual([
+          { account_key: accountKey },
+          { account_key: secondKey },
+        ]);
       });
     });
   });

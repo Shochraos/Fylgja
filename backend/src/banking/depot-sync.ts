@@ -23,7 +23,7 @@ export type DepotSyncResult =
   | { readonly kind: 'authHalted' }
   | StoreFailure;
 
-export const depotScopedReasons: ReadonlySet<FailureReason> = new Set<FailureReason>([
+const depotScopedReasons: ReadonlySet<FailureReason> = new Set<FailureReason>([
   'accountNotFound',
   'accountNotSupported',
   'ordersUnavailable',
@@ -33,7 +33,7 @@ export const depotScopedReasons: ReadonlySet<FailureReason> = new Set<FailureRea
   'depotIncomplete',
 ]);
 
-function continuesAfter(result: DepotOutcome['result']): boolean {
+export function continuesAfter(result: DepotOutcome['result']): boolean {
   switch (result.kind) {
     case 'saved':
     case 'deliveryFailed':

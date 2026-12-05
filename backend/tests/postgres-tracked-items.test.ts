@@ -1,0 +1,509 @@
+import { describe, expect, test } from 'bun:test';
+import type { SQL } from 'bun';
+import type { ListedEntry } from '../src/banking/listed-entry';
+import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
+import { PostgresTrackedItems, type TrackResult } from '../src/storage/postgres-tracked-items';
+import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
+import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
+import { withClient } from './fixtures/postgres-store';
+import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
+import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+
+const ing = '50010517';
+const listedAt = new Date('2026-02-01T10:00:00.000Z');
+const giro = 'DE57500105170000000042';
+const savings = 'DE30500105170000000043';
+const missing = '00000000-0000-4000-8000-000000000000';
+
+interface Fixture {
+  readonly db: Database;
+  readonly sql: SQL;
+  readonly items: PostgresTrackedItems;
+  readonly login: (userId: string, entries?: readonly ListedEntry<unknown>[]) => Promise<string>;
+}
+
+function account(iban: string, overrides: Partial<ListedEntry<unknown>> = {}): ListedEntry<unknown> {
+  return {
+    labels: {},
+    entryKind: 'account',
+    iban,
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: 'checking',
+    supported: true,
+    ...overrides,
+  };
+}
+
+function depot(depotNumber: string, overrides: Partial<ListedEntry<unknown>> = {}): ListedEntry<unknown> {
+  return { labels: {}, entryKind: 'depot', iban: null, depotNumber, currency: 'EUR', bankKind: 'depot', supported: true, ...overrides };
+}
+
+function numbered(index: number): string {
+  return `DE00500105170000${String(index).padStart(6, '0')}`;
+}
+
+const standardListing = [
+  account(giro),
+  account(savings, { bankKind: 'savings' }),
+  account('DE03500105170000000044', { bankKind: null }),
+  account('DE43500105170000000041', { supported: false }),
+  account('DE73500105170000000046', { currency: null }),
+  depot('0000000045'),
+  depot('0000000047', { supported: false }),
+];
+
+async function withItems(run: (fixture: Fixture) => Promise<void>): Promise<void> {
+  await withTestDatabase(async (url) => {
+    const db = openDatabase(url);
+    try {
+      await withClient(url, async (sql) => {
+        const runs = new PostgresLoginRuns(db);
+        const login = async (userId: string, entries: readonly ListedEntry<unknown>[] = standardListing): Promise<string> => {
+          const id = crypto.randomUUID();
+          await sql`insert into bank_logins (id, login_key, bank_code, updated_at, user_id) values (${id}, ${id}, ${ing}, now(), ${userId})`;
+          await runs.replaceListing(id, entries, listedAt);
+          return id;
+        };
+        await run({ db, sql, items: new PostgresTrackedItems(db), login });
+      });
+    } finally {
+      await closeDatabase(db);
+    }
+  });
+}
+
+async function untilAnotherSessionWaitsOnALock(sql: SQL): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const [row]: { n: number }[] = await sql`
+      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+    if ((row?.n ?? 0) > 0) return;
+    await Bun.sleep(25);
+  }
+  throw new Error('no session waited on a lock');
+}
+
+async function trackedId(result: Promise<{ readonly kind: string; readonly id?: string }>): Promise<string> {
+  const tracked = await result;
+  if (tracked.kind !== 'tracked' || tracked.id === undefined) throw new Error(`not tracked: ${tracked.kind}`);
+  return tracked.id;
+}
+
+describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
+  test('the listing is empty before the first listing and marks the entries the user tracks', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bare = await login(alice, []);
+      expect(await items.listing(alice, bare)).toEqual({ listedAt: null, entries: [] });
+      const loginId = await login(alice);
+      await trackedId(items.trackAccount(alice, loginId, { iban: giro, displayName: 'Giro' }));
+      await trackedId(items.trackDepot(alice, loginId, { depotNumber: '45', displayName: 'Depot' }));
+      const listing = await items.listing(alice, loginId);
+      expect(listing?.listedAt).toEqual(listedAt);
+      expect(listing?.entries).toEqual([
+        {
+          position: 1,
+          entryKind: 'account',
+          iban: giro,
+          depotNumber: null,
+          currency: 'EUR',
+          bankKind: 'checking',
+          supported: true,
+          tracked: true,
+        },
+        {
+          position: 2,
+          entryKind: 'account',
+          iban: savings,
+          depotNumber: null,
+          currency: 'EUR',
+          bankKind: 'savings',
+          supported: true,
+          tracked: false,
+        },
+        {
+          position: 3,
+          entryKind: 'account',
+          iban: 'DE03500105170000000044',
+          depotNumber: null,
+          currency: 'EUR',
+          bankKind: null,
+          supported: true,
+          tracked: false,
+        },
+        {
+          position: 4,
+          entryKind: 'account',
+          iban: 'DE43500105170000000041',
+          depotNumber: null,
+          currency: 'EUR',
+          bankKind: 'checking',
+          supported: false,
+          tracked: false,
+        },
+        {
+          position: 5,
+          entryKind: 'account',
+          iban: 'DE73500105170000000046',
+          depotNumber: null,
+          currency: null,
+          bankKind: 'checking',
+          supported: true,
+          tracked: false,
+        },
+        {
+          position: 6,
+          entryKind: 'depot',
+          iban: null,
+          depotNumber: '0000000045',
+          currency: 'EUR',
+          bankKind: 'depot',
+          supported: true,
+          tracked: true,
+        },
+        {
+          position: 7,
+          entryKind: 'depot',
+          iban: null,
+          depotNumber: '0000000047',
+          currency: 'EUR',
+          bankKind: 'depot',
+          supported: false,
+          tracked: false,
+        },
+      ]);
+      const bob = await seedBareUser(sql, 'bob');
+      expect(await items.listing(bob, loginId)).toBeUndefined();
+      expect(await items.listing(alice, missing)).toBeUndefined();
+    });
+  });
+
+  test('tracking an account inserts it under a new key with the login bank code and the listed currency and makes the user its owner', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      const id = await trackedId(items.trackAccount(alice, loginId, { iban: giro, displayName: 'Giro' }));
+      const kinded = await trackedId(items.trackAccount(alice, loginId, { iban: savings, displayName: 'Savings', kind: 'checking' }));
+      const chosen = await trackedId(
+        items.trackAccount(alice, loginId, { iban: 'DE03500105170000000044', displayName: 'Card', kind: 'creditCard' }),
+      );
+      const rows: Record<string, unknown>[] = await sql`
+        select a.id, a.account_key, a.bank_code, a.iban, a.currency, a.login_id, a.display_name, a.kind, x.user_id, x.role
+        from accounts a join account_access x on x.account_id = a.id order by a.created_at, a.id`;
+      expect(rows.map((row) => row.id).sort()).toEqual([id, kinded, chosen].sort());
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      expect(byId.get(id)).toEqual({
+        id,
+        account_key: expect.stringMatching(/^a-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+        bank_code: ing,
+        iban: giro,
+        currency: 'EUR',
+        login_id: loginId,
+        display_name: 'Giro',
+        kind: 'checking',
+        user_id: alice,
+        role: 'owner',
+      });
+      expect(byId.get(kinded)).toMatchObject({ kind: 'checking', display_name: 'Savings' });
+      expect(byId.get(chosen)).toMatchObject({ kind: 'creditCard', display_name: 'Card' });
+      expect(new Set(rows.map((row) => row.account_key)).size).toBe(3);
+    });
+  });
+
+  test('tracking a depot inserts it under a new key and finds the listed number with or without leading zeros', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      const id = await trackedId(items.trackDepot(alice, loginId, { depotNumber: '45', displayName: 'Depot' }));
+      expect(
+        await sql`select d.depot_key ~ '^d-[0-9a-f-]{36}$' as keyed, d.bank_code, d.depot_number, d.login_id, d.display_name, x.user_id, x.role
+          from depots d join depot_access x on x.depot_id = d.id where d.id = ${id}`,
+      ).toEqual([
+        {
+          keyed: true,
+          bank_code: ing,
+          depot_number: '0000000045',
+          login_id: loginId,
+          display_name: 'Depot',
+          user_id: alice,
+          role: 'owner',
+        },
+      ]);
+    });
+  });
+
+  test('tracking refuses entries outside the listing, of the other kind, unsupported or without currency, and an account without a kind', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      const attempts = [
+        items.trackAccount(alice, loginId, { iban: 'DE89370400440532013000', displayName: 'x' }),
+        items.trackAccount(alice, loginId, { iban: '0000000045', displayName: 'x' }),
+        items.trackAccount(alice, loginId, { iban: giro.toLowerCase(), displayName: 'x' }),
+        items.trackDepot(alice, loginId, { depotNumber: '0000000042', displayName: 'x' }),
+        items.trackDepot(alice, loginId, { depotNumber: giro, displayName: 'x' }),
+        items.trackDepot(alice, loginId, { depotNumber: '00000000045', displayName: 'x' }),
+        items.trackDepot(alice, loginId, { depotNumber: '', displayName: 'x' }),
+        items.trackAccount(alice, loginId, { iban: 'DE43500105170000000041', displayName: 'x', kind: 'checking' }),
+        items.trackAccount(alice, loginId, { iban: 'DE73500105170000000046', displayName: 'x', kind: 'checking' }),
+        items.trackDepot(alice, loginId, { depotNumber: '47', displayName: 'x' }),
+        items.trackAccount(alice, loginId, { iban: 'DE03500105170000000044', displayName: 'x' }),
+      ];
+      const results: { kind: string }[] = [];
+      for (const attempt of attempts) results.push(await attempt);
+      expect(results.map((result) => result.kind)).toEqual([
+        'notInListing',
+        'notInListing',
+        'notInListing',
+        'notInListing',
+        'notInListing',
+        'notInListing',
+        'notInListing',
+        'entryUnsupported',
+        'entryUnsupported',
+        'entryUnsupported',
+        'kindRequired',
+      ]);
+      expect(await rowCounts(sql)).toEqual(eachTable(0, { bank_logins: 1 }));
+    });
+  });
+
+  test('a listed depot whose number cannot be padded is unsupported, matched by its raw number', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice, [depot('12-AB')]);
+      expect(await items.trackDepot(alice, loginId, { depotNumber: '12-AB', displayName: 'x' })).toEqual({ kind: 'entryUnsupported' });
+      expect(await items.trackDepot(alice, loginId, { depotNumber: '12', displayName: 'x' })).toEqual({ kind: 'notInListing' });
+      expect(await rowCounts(sql)).toEqual(eachTable(0, { bank_logins: 1 }));
+    });
+  });
+
+  test('tracking answers syncRunning at once while another transaction holds the login row', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      await sql.begin(async (tx) => {
+        await tx`select id from bank_logins where id = ${loginId} for update`;
+        const started = performance.now();
+        expect(await items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+        expect(await items.trackDepot(alice, loginId, { depotNumber: '45', displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+        expect(performance.now() - started).toBeLessThan(2000);
+      });
+      await trackedId(items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' }));
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1, account_access: 1 });
+    });
+  });
+
+  test('tracking answers syncRunning and writes nothing while a sync holds the login lock', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      await withHeldLock(sql, `finance-tracker-login:${loginId}`, async () => {
+        expect(await items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+        expect(await items.trackDepot(alice, loginId, { depotNumber: '45', displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+      });
+      expect(await rowCounts(sql)).toEqual(eachTable(0, { bank_logins: 1 }));
+    });
+  });
+
+  test('deleting the user while tracking holds the login answers syncRunning without a deadlock, and tracking then completes', async () => {
+    await withItems(async ({ db, sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      let tracking: Promise<TrackResult> | undefined;
+      const hooked = withStatementHook(db, async (statement) => {
+        if (tracking !== undefined || !isLoginLockFor(statement, loginId)) return;
+        tracking = items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' });
+        await untilAnotherSessionWaitsOnALock(sql);
+      });
+      expect(await new PostgresUserAdminStore(hooked).deleteUser(alice)).toBe('syncRunning');
+      expect((await tracking)?.kind).toBe('tracked');
+      expect(await rowCounts(sql)).toMatchObject({ bank_logins: 1, accounts: 1, account_access: 1 });
+      expect(await sql`select count(*)::int as n from users`).toEqual([{ n: 1 }]);
+    });
+  });
+
+  test('a login of another user or a missing login answers notFound', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const loginId = await login(alice);
+      for (const [userId, id] of [
+        [bob, loginId],
+        [alice, missing],
+        [alice, 'not-a-uuid'],
+        ['not-a-uuid', loginId],
+      ] as const) {
+        expect(await items.trackAccount(userId, id, { iban: giro, displayName: 'x' })).toEqual({ kind: 'notFound' });
+        expect(await items.trackDepot(userId, id, { depotNumber: '45', displayName: 'x' })).toEqual({ kind: 'notFound' });
+      }
+      expect(await rowCounts(sql)).toEqual(eachTable(0, { bank_logins: 1 }));
+    });
+  });
+
+  test('a login holds at most 10 accounts and 10 depots', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const entries = [
+        ...Array.from({ length: 11 }, (_, index) => account(numbered(index))),
+        ...Array.from({ length: 11 }, (_, index) => depot(String(100 + index))),
+      ];
+      const loginId = await login(alice, entries);
+      for (let index = 0; index < 10; index += 1) {
+        await trackedId(items.trackAccount(alice, loginId, { iban: numbered(index), displayName: `a${index}` }));
+        await trackedId(items.trackDepot(alice, loginId, { depotNumber: String(100 + index), displayName: `d${index}` }));
+      }
+      expect(await items.trackAccount(alice, loginId, { iban: numbered(10), displayName: 'x' })).toEqual({ kind: 'trackLimitReached' });
+      expect(await items.trackDepot(alice, loginId, { depotNumber: '110', displayName: 'x' })).toEqual({ kind: 'trackLimitReached' });
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 10, depots: 10, account_access: 10, depot_access: 10 });
+    });
+  });
+
+  test('parallel tracking never exceeds the cap', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(
+        alice,
+        Array.from({ length: 11 }, (_, index) => account(numbered(index))),
+      );
+      for (let index = 0; index < 9; index += 1)
+        await trackedId(items.trackAccount(alice, loginId, { iban: numbered(index), displayName: `a${index}` }));
+      const results = await Promise.all([
+        items.trackAccount(alice, loginId, { iban: numbered(9), displayName: 'x' }),
+        items.trackAccount(alice, loginId, { iban: numbered(10), displayName: 'y' }),
+      ]);
+      expect(results.map((result) => result.kind).sort()).toEqual(['trackLimitReached', 'tracked']);
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 10 });
+    });
+  });
+
+  test('one user cannot track an IBAN or depot number twice across logins, another user can', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const first = await login(alice);
+      const second = await login(alice);
+      await trackedId(items.trackAccount(alice, first, { iban: giro, displayName: 'Giro' }));
+      await trackedId(items.trackDepot(alice, first, { depotNumber: '0000000045', displayName: 'Depot' }));
+      expect(await items.trackAccount(alice, first, { iban: giro, displayName: 'again' })).toEqual({ kind: 'alreadyTracked' });
+      expect(await items.trackAccount(alice, second, { iban: giro, displayName: 'again' })).toEqual({ kind: 'alreadyTracked' });
+      expect(await items.trackDepot(alice, second, { depotNumber: '45', displayName: 'again' })).toEqual({ kind: 'alreadyTracked' });
+      const bobs = await login(bob);
+      await trackedId(items.trackAccount(bob, bobs, { iban: giro, displayName: 'Giro' }));
+      await trackedId(items.trackDepot(bob, bobs, { depotNumber: '45', displayName: 'Depot' }));
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 2, depots: 2 });
+    });
+  });
+
+  test('an IBAN or depot number the user already reads as a viewer, even with other zeros, counts as tracked', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const bobs = await login(bob);
+      const account = await trackedId(items.trackAccount(bob, bobs, { iban: giro, displayName: 'Giro' }));
+      const [shared]: { id: string }[] = await sql`
+        insert into depots (depot_key, bank_code, depot_number, created_at, login_id)
+        values ('legacy-depot', ${ing}, '45', now(), ${bobs}) returning id`;
+      await sql`insert into account_access (account_id, user_id, role) values (${account}, ${alice}, 'viewer')`;
+      await sql`insert into depot_access (depot_id, user_id, role) values (${shared?.id ?? ''}, ${alice}, 'viewer')`;
+      const loginId = await login(alice);
+      expect(await items.trackAccount(alice, loginId, { iban: giro, displayName: 'Giro' })).toEqual({ kind: 'alreadyTracked' });
+      expect(await items.trackDepot(alice, loginId, { depotNumber: '0000000045', displayName: 'Depot' })).toEqual({
+        kind: 'alreadyTracked',
+      });
+      expect((await items.listing(alice, loginId))?.entries.filter((entry) => entry.tracked).map((entry) => entry.position)).toEqual([
+        1, 6,
+      ]);
+    });
+  });
+
+  test('parallel tracking of one IBAN on two logins of one user tracks it once', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const first = await login(alice);
+      const second = await login(alice);
+      const results = await Promise.all([
+        items.trackAccount(alice, first, { iban: giro, displayName: 'one' }),
+        items.trackAccount(alice, second, { iban: giro, displayName: 'two' }),
+        items.trackDepot(alice, first, { depotNumber: '45', displayName: 'one' }),
+        items.trackDepot(alice, second, { depotNumber: '0000000045', displayName: 'two' }),
+      ]);
+      expect(results.map((result) => result.kind).sort()).toEqual(['alreadyTracked', 'alreadyTracked', 'tracked', 'tracked']);
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1, depots: 1 });
+    });
+  });
+
+  test('updates change the display name and the kind and leave the rest', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      const account = await trackedId(items.trackAccount(alice, loginId, { iban: giro, displayName: 'Giro' }));
+      const depotId = await trackedId(items.trackDepot(alice, loginId, { depotNumber: '45', displayName: 'Depot' }));
+      expect(await items.updateAccount(account, { kind: 'savings' })).toBe('done');
+      expect(await items.updateAccount(account, { displayName: 'Daily' })).toBe('done');
+      expect(await items.updateAccount(account, {})).toBe('done');
+      expect(await items.updateDepot(depotId, { displayName: 'Shares' })).toBe('done');
+      expect(await items.updateDepot(depotId, {})).toBe('done');
+      expect(await sql`select display_name, kind from accounts`).toEqual([{ display_name: 'Daily', kind: 'savings' }]);
+      expect(await sql`select display_name from depots`).toEqual([{ display_name: 'Shares' }]);
+      for (const id of [missing, 'not-a-uuid']) {
+        expect(await items.updateAccount(id, { displayName: 'x' })).toBe('notFound');
+        expect(await items.updateAccount(id, {})).toBe('notFound');
+        expect(await items.updateDepot(id, { displayName: 'x' })).toBe('notFound');
+        expect(await items.updateDepot(id, {})).toBe('notFound');
+      }
+    });
+  });
+
+  test('removing an account or a depot deletes its history and nothing else', async () => {
+    await withItems(async ({ db, sql, items }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const held = await seedHeldData(sql, alice, 'first');
+      const other = await seedHeldData(sql, alice, 'second');
+      await new PostgresLoginRuns(db).replaceListing(held.loginId, standardListing, listedAt);
+      expect(await items.accountLogin(held.accountId)).toBe(held.loginId);
+      expect(await items.depotLogin(held.depotId)).toBe(held.loginId);
+      expect(await items.removeAccount(held.accountId)).toBe('done');
+      expect(await rowCounts(sql)).toEqual(
+        eachTable(2, {
+          accounts: 1,
+          sync_runs: 1,
+          bookings: 1,
+          pending_bookings: 1,
+          balance_snapshots: 1,
+          sync_state: 1,
+          account_access: 1,
+        }),
+      );
+      expect(await items.removeDepot(held.depotId)).toBe('done');
+      expect(await rowCounts(sql)).toEqual(eachTable(1, { bank_logins: 2 }));
+      expect(await sql`select id from accounts`).toEqual([{ id: other.accountId }]);
+      expect(await sql`select id from depots`).toEqual([{ id: other.depotId }]);
+      expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: standardListing.length }]);
+      for (const id of [held.accountId, missing, 'not-a-uuid']) {
+        expect(await items.removeAccount(id)).toBe('notFound');
+        expect(await items.accountLogin(id)).toBeUndefined();
+      }
+      for (const id of [held.depotId, missing, 'not-a-uuid']) {
+        expect(await items.removeDepot(id)).toBe('notFound');
+        expect(await items.depotLogin(id)).toBeUndefined();
+      }
+    });
+  });
+
+  test('removal answers syncRunning while a sync holds the login or account lock', async () => {
+    await withItems(async ({ sql, items }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const held = await seedHeldData(sql, alice, 'first');
+      await withHeldLock(sql, `finance-tracker-login:${held.loginKey}`, async () => {
+        expect(await items.removeAccount(held.accountId)).toBe('syncRunning');
+        expect(await items.removeDepot(held.depotId)).toBe('syncRunning');
+      });
+      await withHeldLock(sql, `finance-tracker:${held.accountKey}`, async () => {
+        expect(await items.removeAccount(held.accountId)).toBe('syncRunning');
+      });
+      expect(await rowCounts(sql)).toEqual(eachTable(1));
+    });
+  });
+});

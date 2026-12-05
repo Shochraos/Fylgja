@@ -7,6 +7,7 @@ import {
   accounts,
   appSettings,
   balanceSnapshots,
+  bankLoginListing,
   bankLogins,
   bookings,
   depotAccess,
@@ -28,6 +29,7 @@ const tables = [
   'accounts',
   'app_settings',
   'balance_snapshots',
+  'bank_login_listing',
   'bank_logins',
   'bookings',
   'depot_access',
@@ -144,11 +146,12 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the seventeen tables', () => {
+test('the schema exports the eighteen tables', () => {
   expect(
     [
       accounts,
       bankLogins,
+      bankLoginListing,
       bookings,
       balanceSnapshots,
       pendingBookings,
@@ -192,7 +195,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the seventeen tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the eighteen tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (url) => {
       await withClient(url, async (sql) => {
         const listTables = async () =>

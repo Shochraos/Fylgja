@@ -16,6 +16,9 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { accountKinds } from '../banking/account-kind';
+import { bankKinds, entryKinds } from '../banking/listed-entry';
+import { runKinds } from '../banking/run-kind';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
@@ -24,6 +27,10 @@ const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const day = (name: string) => date(name, { mode: 'string' });
 const runId = (name: string) => bigint(name, { mode: 'number' });
+
+function quotedList(values: readonly string[]) {
+  return sql.raw(values.map((value) => `'${value}'`).join(', '));
+}
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -94,28 +101,77 @@ export const appSettings = pgTable(
   (table) => [check('app_settings_id_check', sql`${table.id} = 1`)],
 );
 
-export const bankLogins = pgTable('bank_logins', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  loginKey: text('login_key').notNull().unique(),
-  bankCode: char('bank_code', { length: 8 }).notNull(),
-  authHalted: boolean('auth_halted').notNull().default(false),
-  sessionCiphertext: bytea('session_ciphertext'),
-  runStartedAt: timestamptz('run_started_at'),
-  updatedAt: timestamptz('updated_at').notNull(),
-  userId: uuid('user_id').references(() => users.id),
-});
+export const bankLogins = pgTable(
+  'bank_logins',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    loginKey: text('login_key').notNull().unique(),
+    bankCode: char('bank_code', { length: 8 }).notNull(),
+    authHalted: boolean('auth_halted').notNull().default(false),
+    sessionCiphertext: bytea('session_ciphertext'),
+    runStartedAt: timestamptz('run_started_at'),
+    updatedAt: timestamptz('updated_at').notNull(),
+    userId: uuid('user_id').references(() => users.id),
+    label: text('label').notNull().default('ING'),
+    credentialsCiphertext: bytea('credentials_ciphertext'),
+    approvalNeededAt: timestamptz('approval_needed_at'),
+    lastRunKind: text('last_run_kind', { enum: runKinds }),
+    lastRunStartedAt: timestamptz('last_run_started_at'),
+    lastRunFinishedAt: timestamptz('last_run_finished_at'),
+    lastRunResult: text('last_run_result'),
+    lastRunReason: text('last_run_reason'),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    check('bank_logins_last_run_kind_check', sql`${table.lastRunKind} in (${quotedList(runKinds)})`),
+    index('bank_logins_user_id_idx').on(table.userId),
+  ],
+);
 
-export const accounts = pgTable('accounts', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  accountKey: text('account_key').notNull().unique(),
-  bankCode: char('bank_code', { length: 8 }).notNull(),
-  iban: text('iban').notNull(),
-  currency: char('currency', { length: 3 }).notNull(),
-  createdAt: timestamptz('created_at').notNull(),
-  loginId: uuid('login_id')
-    .notNull()
-    .references(() => bankLogins.id),
-});
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountKey: text('account_key').notNull().unique(),
+    bankCode: char('bank_code', { length: 8 }).notNull(),
+    iban: text('iban').notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+    loginId: uuid('login_id')
+      .notNull()
+      .references(() => bankLogins.id),
+    displayName: text('display_name'),
+    kind: text('kind', { enum: accountKinds }),
+  },
+  (table) => [check('accounts_kind_check', sql`${table.kind} in (${quotedList(accountKinds)})`)],
+);
+
+export const bankLoginListing = pgTable(
+  'bank_login_listing',
+  {
+    loginId: uuid('login_id')
+      .notNull()
+      .references(() => bankLogins.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    entryKind: text('entry_kind', { enum: entryKinds }).notNull(),
+    iban: text('iban'),
+    depotNumber: text('depot_number'),
+    currency: char('currency', { length: 3 }),
+    bankKind: text('bank_kind', { enum: bankKinds }),
+    supported: boolean('supported').notNull(),
+    listedAt: timestamptz('listed_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.loginId, table.position] }),
+    check('bank_login_listing_position_check', sql`${table.position} >= 1`),
+    check('bank_login_listing_entry_kind_check', sql`${table.entryKind} in (${quotedList(entryKinds)})`),
+    check('bank_login_listing_bank_kind_check', sql`${table.bankKind} in (${quotedList(bankKinds)})`),
+    check(
+      'bank_login_listing_entry_check',
+      sql`(${table.entryKind} = 'account' and ${table.iban} is not null and ${table.depotNumber} is null) or (${table.entryKind} = 'depot' and ${table.depotNumber} is not null)`,
+    ),
+  ],
+);
 
 export const syncRuns = pgTable('sync_runs', {
   id: runId('id').primaryKey().generatedAlwaysAsIdentity(),
@@ -226,6 +282,10 @@ export const depots = pgTable('depots', {
   loginId: uuid('login_id')
     .notNull()
     .references(() => bankLogins.id),
+  displayName: text('display_name'),
+  lastRunAt: timestamptz('last_run_at'),
+  lastResult: text('last_result'),
+  lastReason: text('last_reason'),
 });
 
 export const accountAccess = pgTable(

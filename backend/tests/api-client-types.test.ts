@@ -160,6 +160,90 @@ export async function statementDates(client: ApiClient, id: string): Promise<rea
   return response.status === 200 ? (await response.json()).statements.map((statement) => statement.statementDate) : undefined;
 }
 
+export async function bankLoginLabels(client: ApiClient): Promise<readonly string[] | undefined> {
+  const response = await client.api['bank-logins'].$get();
+  if (response.status === 200)
+    return (await response.json()).logins.map((login) => `${login.bank} ${login.label} ${login.run?.kind ?? 'idle'}`);
+  return undefined;
+}
+
+export async function createdLoginId(client: ApiClient): Promise<string | undefined> {
+  const response = await client.api['bank-logins'].$post({ json: { bank: 'ing', label: 'Giro', username: 'user', pin: 'pin' } });
+  if (response.status === 201) return (await response.json()).id;
+  if (response.status === 400 || response.status === 409) return (await response.json()).error;
+  return undefined;
+}
+
+export async function renamedLabel(client: ApiClient, id: string): Promise<string | undefined> {
+  const response = await client.api['bank-logins'][':id'].$patch({ param: { id }, json: { label: 'Joint' } });
+  return response.status === 200 ? (await response.json()).label : undefined;
+}
+
+export async function credentialsReplaced(client: ApiClient, id: string): Promise<boolean> {
+  return (
+    (await client.api['bank-logins'][':id'].credentials.$put({ param: { id }, json: { username: 'user', pin: 'pin' } })).status === 204
+  );
+}
+
+export async function startedRunKind(client: ApiClient, id: string): Promise<string | undefined> {
+  const response = await client.api['bank-logins'][':id'].sync.$post({ param: { id } }, jsonType);
+  if (response.status === 202) return (await response.json()).run?.kind;
+  if (response.status === 409) return (await response.json()).error;
+  return undefined;
+}
+
+export async function listingStarted(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api['bank-logins'][':id'].listing.$post({ param: { id } }, jsonType)).status === 202;
+}
+
+export async function recoveryResult(client: ApiClient, id: string): Promise<string | undefined> {
+  const response = await client.api['bank-logins'][':id'].recover.$post({ param: { id } }, jsonType);
+  return response.status === 200 ? (await response.json()).result : undefined;
+}
+
+export async function loginDeleted(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api['bank-logins'][':id'].$delete({ param: { id } }, jsonType)).status === 204;
+}
+
+export async function listedIbans(client: ApiClient, id: string): Promise<readonly (string | null)[] | undefined> {
+  const response = await client.api['bank-logins'][':id'].listing.$get({ param: { id } });
+  return response.status === 200 ? (await response.json()).entries.map((entry) => entry.iban) : undefined;
+}
+
+export async function trackedAccountId(client: ApiClient, id: string): Promise<string | undefined> {
+  const json = { iban: 'DE02500105170000000000', displayName: 'Giro', kind: 'checking' };
+  const response = await client.api['bank-logins'][':id'].accounts.$post({ param: { id }, json });
+  if (response.status === 201) return (await response.json()).id;
+  if (response.status === 400 || response.status === 409) return (await response.json()).error;
+  return undefined;
+}
+
+export async function trackedDepotId(client: ApiClient, id: string): Promise<string | undefined> {
+  const response = await client.api['bank-logins'][':id'].depots.$post({
+    param: { id },
+    json: { depotNumber: '45', displayName: 'Depot' },
+  });
+  if (response.status === 201) return (await response.json()).id;
+  if (response.status === 400 || response.status === 409) return (await response.json()).error;
+  return undefined;
+}
+
+export async function accountChanged(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api.accounts[':id'].$patch({ param: { id }, json: { displayName: 'Giro', kind: 'savings' } })).status === 204;
+}
+
+export async function accountRemoved(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api.accounts[':id'].$delete({ param: { id } }, jsonType)).status === 204;
+}
+
+export async function depotChanged(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api.depots[':id'].$patch({ param: { id }, json: { displayName: 'Depot' } })).status === 204;
+}
+
+export async function depotRemoved(client: ApiClient, id: string): Promise<boolean> {
+  return (await client.api.depots[':id'].$delete({ param: { id } }, jsonType)).status === 204;
+}
+
 test('the typed client narrows the health body by status', async () => {
   await withOfflineContext(async (context) => {
     const api = createApi(context);
@@ -186,6 +270,12 @@ test('body-less writes send Content-Type: application/json through the headers o
   await disabled(client, id);
   await enabled(client, id);
   await deleted(client, id);
+  await listingStarted(client, id);
+  await startedRunKind(client, id);
+  await recoveryResult(client, id);
+  await loginDeleted(client, id);
+  await accountRemoved(client, id);
+  await depotRemoved(client, id);
   expect(sent).toEqual([
     'POST /api/auth/logout application/json',
     'POST /api/auth/oidc/link application/json',
@@ -194,5 +284,11 @@ test('body-less writes send Content-Type: application/json through the headers o
     `POST /api/admin/users/${id}/disable application/json`,
     `POST /api/admin/users/${id}/enable application/json`,
     `DELETE /api/admin/users/${id} application/json`,
+    `POST /api/bank-logins/${id}/listing application/json`,
+    `POST /api/bank-logins/${id}/sync application/json`,
+    `POST /api/bank-logins/${id}/recover application/json`,
+    `DELETE /api/bank-logins/${id} application/json`,
+    `DELETE /api/accounts/${id} application/json`,
+    `DELETE /api/depots/${id} application/json`,
   ]);
 });

@@ -40,10 +40,10 @@ async function seedBooking(sql: SQL, accountId: string): Promise<void> {
 function kept(sql: SQL) {
   return Promise.all([
     sql`select id, login_key, bank_code, auth_halted, session_ciphertext, run_started_at, updated_at from bank_logins order by id`,
-    sql`select * from accounts order by id`,
+    sql`select id, account_key, bank_code, iban, currency, created_at, login_id from accounts order by id`,
     sql`select * from bookings order by id`,
     sql`select * from sync_runs order by id`,
-    sql`select * from depots order by id`,
+    sql`select id, depot_key, bank_code, depot_number, created_at, login_id from depots order by id`,
   ]);
 }
 
@@ -68,7 +68,7 @@ describe.skipIf(!databaseAvailable)('the auth migration', () => {
       await withClient(url, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select login_key, user_id from bank_logins`).toEqual([{ login_key: loginKey, user_id: null }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 5 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 6 }]);
       });
     });
   });

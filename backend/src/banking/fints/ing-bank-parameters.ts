@@ -46,9 +46,8 @@ export function listingAwaitsSepaDiscovery(config: FinTSConfig, sdk: SdkCall): b
   return !!permission && !permission.tanRequired;
 }
 
-export function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string, sdk: SdkCall) {
-  const { bpd } = config.bankingInformation;
-  const transactions = bpd?.allowedTransactions;
+export function availableReadOrders(config: FinTSConfig, account: BankAccount, sdk: SdkCall) {
+  const transactions = config.bankingInformation.bpd?.allowedTransactions;
   requireValid(isUnknownArray(transactions), 'ordersUnavailable');
   const permission = (id: string) => bankPermission(config, id, sdk, account);
   const balance = permission('HKSAL');
@@ -60,10 +59,15 @@ export function getReadOrders(config: FinTSConfig, account: BankAccount, today: 
   const useCamt = camtSupported && (!camt.tanRequired || !mt940);
   const selected = useCamt ? camt : mt940;
   requireValid(balance && selected, 'ordersUnavailable');
-  const statementOrder: StatementOrder = useCamt ? 'HKCAZ' : 'HKKAZ';
   const limits: unknown = selected.params;
-  const limit = isRecord(limits) ? limits.maxDays : undefined;
-  requireValid(typeof limit === 'number' && Number.isInteger(limit) && limit > 0, 'ordersUnavailable');
-  requireValid(from >= daysBefore(today, Math.min(limit, 90)), 'lookbackExceeded');
-  return { statementOrder, tanRequired: balance.tanRequired || selected.tanRequired };
+  const maxDays = isRecord(limits) ? limits.maxDays : undefined;
+  requireValid(typeof maxDays === 'number' && Number.isInteger(maxDays) && maxDays > 0, 'ordersUnavailable');
+  const statementOrder: StatementOrder = useCamt ? 'HKCAZ' : 'HKKAZ';
+  return { statementOrder, maxDays, tanRequired: balance.tanRequired || selected.tanRequired };
+}
+
+export function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string, sdk: SdkCall) {
+  const { statementOrder, maxDays, tanRequired } = availableReadOrders(config, account, sdk);
+  requireValid(from >= daysBefore(today, Math.min(maxDays, 90)), 'lookbackExceeded');
+  return { statementOrder, tanRequired };
 }

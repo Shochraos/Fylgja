@@ -117,8 +117,8 @@ async function readPeriod(io: LiveCheckIo, command: ReadCommand, config: LiveCon
   const events: DiagnosticEvent[] = [];
   const connection = await connect(io, config, command.diagnose ? events : undefined);
   if (connection === undefined) return refuse(io, cancelled);
-  const accountKeys = config.accounts.map((account) => account.accountKey);
-  const result = await syncLogin(store, ingBankCode, accountKeys, { from: command.from, to: command.to }, connection);
+  const reads = config.accounts.map(({ accountKey }) => ({ accountKey, from: command.from, to: command.to }));
+  const result = await syncLogin(store, ingBankCode, reads, connection);
   const code = result.kind === 'synced' ? reportAccounts(io, command, result.accounts) : report(io, result, unfinishedRead);
   if (command.diagnose) for (const line of diagnosticTrace(events, result)) io.out(line);
   return code;
@@ -166,7 +166,7 @@ async function listConfigured(io: LiveCheckIo, config: LiveConfig, store: BankSt
   if (connection === undefined) return refuse(io, cancelled);
   const result = await listLogin(store, ingBankCode, connection);
   if (result.kind !== 'listed') return report(io, result, unfinishedListing);
-  for (const labels of result.accounts) io.out(describeAccount(labels));
+  for (const entry of result.accounts) io.out(describeAccount(entry.labels));
   io.out(sessionSaved);
   return 0;
 }

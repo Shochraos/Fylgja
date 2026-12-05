@@ -187,7 +187,10 @@ export class MemoryAccountStore implements BankStore {
   ) {
     this.#configured = configuredAccounts(accounts);
     this.#loginBankCode = loginBankCode;
-    this.#profile = loginProfile(this.#configured, loginBankCode);
+    this.#profile = loginProfile(
+      this.#configured,
+      loginBankCode === undefined ? undefined : { loginKey: loginBankCode, bankCode: loginBankCode },
+    );
     this.bank = data;
     this.#sessionKey = sessionKey;
     if (!this.#profile.valid) return;

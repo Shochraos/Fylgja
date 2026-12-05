@@ -5,10 +5,10 @@ import { accountJson, balanceJson, bookingJson, depotJson, pendingJson, runJson 
 import type { ApiEnv } from './api-env';
 import type { AppContext } from './app-context';
 import { notFoundParam } from './item-param';
+import { readableItem } from './item-role-guards';
 import { describedJson, failureResponses } from './openapi-responses';
 import { balanceQuery, bookingQuery, itemIdParam, readQuery, runQuery } from './read-query';
 import { accountsResponse, balancesResponse, bookingPageResponse, pendingResponse, runsResponse } from './read-schemas';
-import { readableItem } from './readable-item';
 import { sessionGuard, signedInFailures } from './session-guard';
 
 const accountFailures = [...signedInFailures, 'notFound'] as const;

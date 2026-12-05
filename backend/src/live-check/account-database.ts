@@ -40,7 +40,7 @@ export async function withBankStores<R>(
     const accounts = configured.map(({ accountKey, iban }) => ({ accountKey, bankCode: ingBankCode, iban, currency: ingCurrency }));
     const depots = configuredDepots.map(({ depotKey, depotNumber }) => ({ depotKey, bankCode: ingBankCode, depotNumber }));
     return await run(
-      new PostgresAccountStore(db, settings.sessionKey, accounts, ingBankCode),
+      new PostgresAccountStore(db, settings.sessionKey, accounts, { loginKey: ingBankCode, bankCode: ingBankCode }),
       new PostgresDepotStore(db, ingBankCode, depots),
     );
   } finally {

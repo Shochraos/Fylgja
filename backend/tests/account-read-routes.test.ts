@@ -31,10 +31,11 @@ test('serves the account read routes as GET routes', async () => {
 });
 
 describe.skipIf(!databaseAvailable)('account read routes', () => {
-  test('lists accounts then depots with balance, checkpoint, last run and latest statement', async () => {
+  test('lists accounts then depots with name, kind, login, balance, checkpoint, last run and latest statement', async () => {
     await withServer(async (server) => {
       const alice = await seedReader(server.app, server.sql, 'alice');
       const empty = await seedAccount(server.sql, alice, 'empty');
+      await server.sql`update accounts set display_name = 'Daily', kind = 'checking' where id = ${empty}`;
       expect(await body(server, '/api/accounts', alice)).toEqual({
         items: [
           {
@@ -44,6 +45,9 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             bankCode: '50010517',
             iban: 'DE02500105170000000000',
             currency: 'EUR',
+            displayName: 'account-alice-login',
+            accountKind: null,
+            loginId: alice.held.loginId,
             balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
             through: '2026-01-31',
             lastRun: { startedAt: expect.any(String), finishedAt: expect.any(String), result: 'complete', reason: null },
@@ -55,6 +59,9 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             bankCode: '50010517',
             iban: 'DE89370400440532013000',
             currency: 'EUR',
+            displayName: 'Daily',
+            accountKind: 'checking',
+            loginId: alice.held.loginId,
             balance: null,
             through: null,
             lastRun: null,
@@ -65,6 +72,8 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             role: 'owner',
             bankCode: '50010517',
             depotNumber: '0000000045',
+            displayName: 'depot-alice-login',
+            loginId: alice.held.loginId,
             latest: {
               statementDate: '2026-01-31',
               observedAt: expect.any(String),

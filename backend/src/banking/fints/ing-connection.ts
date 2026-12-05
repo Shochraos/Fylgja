@@ -1,13 +1,15 @@
 import type { FinTSTransport } from 'lib-fints';
 import { Dialog, FinTSClient, FinTSConfig } from 'lib-fints';
+import type { ListedEntry } from '../listed-entry';
 import { accountDay, daysBefore, failureReason, isIngDate, isRecord, isUnknownArray, requireValid, ValidationError } from './checks';
-import { type AccountLabels, ibansBeforeDiscovery, type ListedIbans, labelAccounts } from './ing-account-labels';
+import { type AccountLabels, ibansBeforeDiscovery, type ListedIbans } from './ing-account-labels';
 import { ingBankCode } from './ing-account-match';
 import { checkSdkSuccess, type LoggedInBank, readAccountOver } from './ing-account-read';
 import { awaitsSepaDiscovery, bankPermission, checkedBankParameters, listingAwaitsSepaDiscovery } from './ing-bank-parameters';
 import { createCheckedTransport, type ExchangeContext } from './ing-checked-exchange';
 import { readDepotOver } from './ing-depot-read';
 import type { Diagnostics } from './ing-diagnostic-events';
+import { listEntries } from './ing-listed-entries';
 import { type IngLoginProfile, validateLoginProfile } from './ing-profile';
 import { haltsConnection, type LoginFailure, loginScopedResult, readResult, reportFailure, type SetupPhase } from './ing-read-result';
 import { isValidSystemId, restoredSystemId, type SessionOwner, sessionToken } from './ing-session-token';
@@ -18,7 +20,7 @@ import type { DepotReadResult, ReadResult, ReadWindow } from './types';
 export type { IngAccount, IngDepot, IngLoginProfile } from './ing-profile';
 
 export type AccountListResult =
-  | { readonly kind: 'listed'; readonly session: string; readonly accounts: readonly AccountLabels[] }
+  | { readonly kind: 'listed'; readonly session: string; readonly accounts: readonly ListedEntry<AccountLabels>[] }
   | LoginFailure;
 
 export interface IngConnection {
@@ -244,8 +246,8 @@ export function createIngConnection(
         const { accounts, depots = [] } = checkedProfile();
         checkSession(previousSession);
         const current = await loggedIn(previousSession, 'list', progress);
-        const labels = labelAccounts(current.config, { accounts, depots }, current.listed, context.discoveries, context.calls.sdk);
-        return { kind: 'listed', session: sessionToken(owner(), current.systemId), accounts: labels };
+        const entries = listEntries(current.config, { accounts, depots }, current.listed, context.discoveries, context.calls.sdk);
+        return { kind: 'listed', session: sessionToken(owner(), current.systemId), accounts: entries };
       },
       (result) => result,
       (result) => (result.kind === 'complete' || result.kind === 'incomplete' ? loginScopedResult('unexpectedError') : result),

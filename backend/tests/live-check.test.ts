@@ -153,7 +153,7 @@ async function withStore<R>(
   const db = openDatabase(database.url);
   try {
     const accounts = configured.map(({ accountKey, iban }) => ({ accountKey, bankCode: ingBankCode, iban, currency: ingCurrency }));
-    return await run(new PostgresAccountStore(db, key, accounts, ingBankCode));
+    return await run(new PostgresAccountStore(db, key, accounts, { loginKey: ingBankCode, bankCode: ingBankCode }));
   } finally {
     await closeDatabase(db);
   }

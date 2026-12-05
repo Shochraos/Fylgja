@@ -17,6 +17,7 @@ test('reads the defaults with only the store settings', async () => {
   expect(settings.publicUrl).toBeUndefined();
   expect(settings.trustedProxies).toEqual([]);
   expect(settings.port).toBe(8080);
+  expect(settings.productId).toBeUndefined();
 });
 
 test('passes store settings problems through', async () => {
@@ -25,8 +26,14 @@ test('passes store settings problems through', async () => {
 });
 
 test('treats empty optional values as unset', async () => {
-  const settings = await settingsFor({ FINANCE_TRACKER_PUBLIC_URL: '', FINANCE_TRACKER_TRUSTED_PROXY: '', FINANCE_TRACKER_PORT: '' });
+  const settings = await settingsFor({
+    FINANCE_TRACKER_PUBLIC_URL: '',
+    FINANCE_TRACKER_TRUSTED_PROXY: '',
+    FINANCE_TRACKER_PORT: '',
+    FINANCE_TRACKER_PRODUCT_ID: '',
+  });
   if (typeof settings === 'string') throw new Error(settings);
+  expect(settings.productId).toBeUndefined();
   expect(settings.publicUrl).toBeUndefined();
   expect(settings.trustedProxies).toEqual([]);
   expect(settings.port).toBe(8080);
@@ -85,5 +92,19 @@ test('reads FINANCE_TRACKER_PORT and ignores PORT', async () => {
 test('refuses ports outside 1 to 65535', async () => {
   for (const value of ['0', '65536', '-1', '80a', '8080.5', ' 80']) {
     expect(await settingsFor({ FINANCE_TRACKER_PORT: value })).toBe('portInvalid');
+  }
+});
+
+test('reads FINANCE_TRACKER_PRODUCT_ID like the live check', async () => {
+  for (const value of ['SYNTHETIC-ING-PRODUCT', 'a', 'A_b-9', 'x'.repeat(25)]) {
+    const settings = await settingsFor({ FINANCE_TRACKER_PRODUCT_ID: value });
+    if (typeof settings === 'string') throw new Error(`${value}: ${settings}`);
+    expect(settings.productId).toBe(value);
+  }
+});
+
+test('refuses an invalid product ID', async () => {
+  for (const value of ['x'.repeat(26), 'with space', 'dot.ted', 'ümlaut', ' lead', 'semi;colon']) {
+    expect(await settingsFor({ FINANCE_TRACKER_PRODUCT_ID: value })).toBe('productIdInvalid');
   }
 });
