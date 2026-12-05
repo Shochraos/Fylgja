@@ -5,10 +5,10 @@ import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { notFoundParam } from './item-param';
+import { readableItem } from './item-role-guards';
 import { describedJson, failureResponses } from './openapi-responses';
 import { itemIdParam, readQuery, statementListQuery, statementParam } from './read-query';
 import { statementDetailResponse, statementsResponse } from './read-schemas';
-import { readableItem } from './readable-item';
 import { sessionGuard, signedInFailures } from './session-guard';
 
 const depotFailures = [...signedInFailures, 'notFound'] as const;

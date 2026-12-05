@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { type AccountKind, accountKinds } from '../banking/account-kind';
 import { parseDisplayLabel } from '../banking/display-label';
+import { bankKinds } from '../banking/listed-entry';
 
 const accountKind = z.enum(accountKinds);
 
@@ -27,7 +28,7 @@ export const listingResponse = z.object({
       iban: z.string().nullable(),
       depotNumber: z.string().nullable(),
       currency: z.string().nullable(),
-      bankKind: z.enum(['checking', 'savings', 'depot', 'creditCard']).nullable(),
+      bankKind: z.enum(bankKinds).nullable(),
       supported: z.boolean(),
       tracked: z.boolean(),
     }),

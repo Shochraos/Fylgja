@@ -6,7 +6,7 @@ import type { AccessRole } from '../src/access/item-access';
 import type { UserRecord } from '../src/auth/auth-store';
 import type { SignedInEnv } from '../src/http/api-env';
 import { notFoundParam } from '../src/http/item-param';
-import { readableItem } from '../src/http/readable-item';
+import { type ItemRole, ownedItem, readableItem } from '../src/http/item-role-guards';
 
 const createdAt = new Date('2026-12-01T00:00:00.000Z');
 const user: UserRecord = {
@@ -20,13 +20,17 @@ const user: UserRecord = {
   createdAt,
 };
 
-function itemApp(role: AccessRole | undefined, asked: string[]): Hono<SignedInEnv> {
+function itemApp(
+  role: AccessRole | undefined,
+  asked: string[],
+  guard: (itemRole: ItemRole) => ReturnType<typeof readableItem> = readableItem,
+): Hono<SignedInEnv> {
   const signIn = createMiddleware<SignedInEnv>(async (c, next) => {
     c.set('user', user);
     c.set('session', { id: 's', userId: user.id, createdAt, lastSeenAt: createdAt });
     await next();
   });
-  const readable = readableItem(async (userId, itemId) => {
+  const readable = guard(async (userId, itemId) => {
     asked.push(`${userId} ${itemId}`);
     return role;
   });
@@ -49,4 +53,15 @@ test('a user without a role gets 404 notFound', async () => {
   const response = await itemApp(undefined, []).request('/items/item-1');
   expect(response.status).toBe(404);
   expect(await response.json()).toEqual({ error: 'notFound' });
+});
+
+test('only an owner reaches a handler behind the owner guard; a viewer and a stranger get 404 notFound', async () => {
+  const answers: string[] = [];
+  for (const role of ['owner', 'viewer', undefined] as const) {
+    const asked: string[] = [];
+    const response = await itemApp(role, asked, ownedItem).request('/items/item-1');
+    answers.push(`${role} ${response.status} ${await response.text()}`);
+    expect(asked).toEqual([`${user.id} item-1`]);
+  }
+  expect(answers).toEqual(['owner 200 {"id":"item-1"}', 'viewer 404 {"error":"notFound"}', 'undefined 404 {"error":"notFound"}']);
 });

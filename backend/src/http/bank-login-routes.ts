@@ -43,6 +43,7 @@ const trackFailures = [
   'entryUnsupported',
   'trackLimitReached',
   'alreadyTracked',
+  'syncRunning',
 ] as const;
 
 export function createBankLoginRoutes(context: AppContext) {

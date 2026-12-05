@@ -71,9 +71,9 @@ function withHarness(run: (harness: Harness) => Promise<void>): Promise<void> {
   );
 }
 
-async function signedIn(harness: Harness, username: string): Promise<{ userId: string; cookie: string }> {
+async function signedIn(harness: Harness, username: string, isAdmin = false): Promise<{ userId: string; cookie: string }> {
   const user = await harness.server.app.users.create(
-    { username, displayName: username, passwordHash: await hashPassword(password), isAdmin: false },
+    { username, displayName: username, passwordHash: await hashPassword(password), isAdmin },
     fakeNow(),
   );
   if (user === 'usernameTaken') throw new Error('taken');
@@ -356,11 +356,27 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
     });
   });
 
-  test('a viewer and a stranger get 404 on every item write and change nothing', async () => {
+  test('tracking answers syncRunning at once while a live check holds the login row', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await signedIn(harness, 'alice');
+      const loginId = await listedLogin(harness, cookie);
+      await harness.server.sql.begin(async (tx) => {
+        await tx`select id from bank_logins where id = ${loginId} for update`;
+        const accounts = `/api/bank-logins/${loginId}/accounts`;
+        const depots = `/api/bank-logins/${loginId}/depots`;
+        await expectFailure(await harness.call('POST', accounts, cookie, { iban: fakeIng.iban, displayName: 'Giro' }), 409, 'syncRunning');
+        await expectFailure(await harness.call('POST', depots, cookie, { depotNumber: '45', displayName: 'Depot' }), 409, 'syncRunning');
+      });
+      expect(await rowCounts(harness.server.sql)).toMatchObject({ accounts: 0, depots: 0, account_access: 0, depot_access: 0 });
+    });
+  });
+
+  test('a viewer, a stranger and an admin get 404 on every item write and change nothing', async () => {
     await withHarness(async (harness) => {
       const alice = await signedIn(harness, 'alice');
       const bob = await signedIn(harness, 'bob');
       const carol = await signedIn(harness, 'carol');
+      const dave = await signedIn(harness, 'dave', true);
       const loginId = await listedLogin(harness, alice.cookie);
       const accountId = await trackedId(
         await harness.call('POST', `/api/bank-logins/${loginId}/accounts`, alice.cookie, { iban: fakeIng.iban, displayName: 'Giro' }),
@@ -380,12 +396,12 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
         ['DELETE', '/api/accounts/not-a-uuid', undefined],
       ];
       const answers: string[] = [];
-      for (const cookie of [bob.cookie, carol.cookie])
+      for (const cookie of [bob.cookie, carol.cookie, dave.cookie])
         for (const [method, path, body] of writes) {
           const response = await harness.call(method, path, cookie, body);
           answers.push(`${method} ${response.status} ${await response.text()}`);
         }
-      expect(answers).toEqual([...writes, ...writes].map(([method]) => `${method} 404 {"error":"notFound"}`));
+      expect(answers).toEqual([...writes, ...writes, ...writes].map(([method]) => `${method} 404 {"error":"notFound"}`));
       expect((await items(harness, bob.cookie)).map((item) => [item.role, item.displayName])).toEqual([
         ['viewer', 'Giro'],
         ['viewer', 'Depot'],

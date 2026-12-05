@@ -5145,7 +5145,8 @@
                       "enum": [
                         "runInProgress",
                         "trackLimitReached",
-                        "alreadyTracked"
+                        "alreadyTracked",
+                        "syncRunning"
                       ],
                       "type": "string"
                     }
@@ -5157,7 +5158,7 @@
                 }
               }
             },
-            "description": "runInProgress, trackLimitReached, alreadyTracked"
+            "description": "runInProgress, trackLimitReached, alreadyTracked, syncRunning"
           }
         },
         "summary": "Track an account of the last listing; the next sync reads it from 90 days back"
@@ -5465,7 +5466,8 @@
                       "enum": [
                         "runInProgress",
                         "trackLimitReached",
-                        "alreadyTracked"
+                        "alreadyTracked",
+                        "syncRunning"
                       ],
                       "type": "string"
                     }
@@ -5477,7 +5479,7 @@
                 }
               }
             },
-            "description": "runInProgress, trackLimitReached, alreadyTracked"
+            "description": "runInProgress, trackLimitReached, alreadyTracked, syncRunning"
           }
         },
         "summary": "Track a depot of the last listing"
