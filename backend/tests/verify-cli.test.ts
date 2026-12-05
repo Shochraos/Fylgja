@@ -199,6 +199,7 @@ describe('report', () => {
       'FAIL  Overlapping read adds one booking: not run',
       'FAIL  Replaying the same period adds none: not run',
       'FAIL  Delivered bookings stored once by ID: not run',
+      'FAIL  Closing balance stored with each complete read: not run',
       'FAIL  Confirmed empty period: not run',
       'FAIL  challenge: not run',
       'FAIL  interrupted: not run',
