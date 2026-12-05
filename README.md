@@ -151,7 +151,7 @@ Admins can:
 - make another user an admin or take that role away;
 - disable and enable users; disabling ends their sessions;
 - reset a user's password: the answer shows a temporary password once, and the user must change it at the next sign-in;
-- delete a user together with every bank login, account and depot they own. This is refused while a live check uses one of these logins.
+- delete a user together with every bank login, account and depot they own. This is refused while a live check or a run uses one of these logins.
 
 At least one enabled admin always remains, and admins cannot disable or delete themselves.
 
@@ -295,18 +295,19 @@ If ING asks for approval, for example for the strong authentication it requires 
 
 If ING refuses the login, for example because the PIN is wrong, the run ends with `authHalted` and the server never tries this login again by itself, because ING locks your online access after repeated wrong PINs. Check your username and PIN in online banking first. Then save them again with `PUT /api/bank-logins/:id/credentials`; saving lifts the halt, even with unchanged values. Start Sync now after that.
 
-If the server stops in the middle of a run, for example because the container was killed or the 30-second wait at stop ran out, the login shows `interrupted: true` and every further run ends with `recoveryRequired`. Run `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The checkpoints from before the run still apply. After `recovered`, the login is halted, like after the live check's `recover`, so save the username and PIN again with `PUT /api/bank-logins/:id/credentials` before the next run. It answers `runInProgress` while a run of the login is in progress, `syncRunning` while a live check uses the login, and `recoveryFailed` if the run could not be closed.
+If the server stops in the middle of a run, for example because the container was killed or the 30-second wait at stop ran out, the login shows `interrupted: true` and every further run ends with `recoveryRequired`. `interrupted` also reads `true` while a live check is reading with the login, and `recover` then answers `syncRunning`; wait until the live check has finished. A run of this server never shows as interrupted while it is in progress. Run `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The checkpoints from before the run still apply. After `recovered`, the login is halted, like after the live check's `recover`, so save the username and PIN again with `PUT /api/bank-logins/:id/credentials` before the next run. It answers `runInProgress` while a run of the login is in progress, `syncRunning` while a live check uses the login, and `recoveryFailed` if the run could not be closed.
 
 `DELETE /api/bank-logins/:id` deletes the login, its username and PIN, its last listing, and every account and depot tracked under it with all their bookings, balances, runs and snapshots. This cannot be undone, so make a [backup](#backups) first if you might need the history. It answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses it. To stop tracking a single account or depot instead, use `DELETE /api/accounts/:id` or `DELETE /api/depots/:id`.
 
-The bank login of the live check also appears in `GET /api/bank-logins` for the user who holds it. It is labelled `ING` and shows `credentials: "missing"`, because the live check never stores your PIN, and it lists the accounts and depots that the live check saved. Sync now on it ends with `credentialsMissing` until you store the username and PIN with `PUT /api/bank-logins/:id/credentials`. After that, Sync now reads the same accounts and depots and continues their history from their checkpoints. The live check keeps working next to it; while one of them is reading, the other ends with `busy`.
+The bank login of the live check also appears in `GET /api/bank-logins` for the user who holds it. It is labelled `ING` and shows `credentials: "missing"`, because the live check never stores your PIN, and it lists the accounts and depots that the live check saved. Sync now on it ends with `credentialsMissing` until you store the username and PIN with `PUT /api/bank-logins/:id/credentials`. After that, Sync now reads the same accounts and depots and continues their history from their checkpoints. Store the username and PIN on this existing `ING` login; do not add a second bank login for the same ING access, because the duplicate check cannot see the live check's username, and the two logins would then log in in parallel. The live check keeps working next to it; while one of them is reading, the other ends with `busy`.
 
 Known limits:
 
 - The API path has not run against ING yet, only against the simulated bank. The first live listing or sync may stop with `actionRequired` if ING treats the server like a new device. Approve as described above and start again.
-- An account first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives the account its own internal name, and the live check refuses the same IBAN under another name with `failed (accountKeyMismatch)`.
+- An account or depot first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives it its own internal name, and the live check refuses the same IBAN or depot number on that login under another name with `accountKeyMismatch`.
 - Only ING is supported, and the step that opens the bank connection for a listing or sync is still specific to ING. It becomes bank-neutral when a second bank is added.
 - Runs start only on request, at most one per login at a time. There is no schedule yet.
+- Run one API server per database; runs and changes of a login are kept apart only inside that process.
 - If another user tracks the same IBAN, that user gets a separate account with its own history.
 
 ### Live check on your own machine
