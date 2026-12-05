@@ -2,7 +2,7 @@
 
 ## Summary
 
-A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Unattended sync is unverified, and there is no dashboard yet.
+A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request; that path has run only against the simulated bank so far. Unattended sync is unverified, and there is no dashboard yet.
 
 ## Installation
 
@@ -22,7 +22,7 @@ Open `.env` in a text editor and replace every placeholder, so that your values 
 - `FINANCE_TRACKER_ACCOUNTS` lists the ING accounts to read, as `name=IBAN` entries separated by commas, for example `my-giro=DE…,my-extra=DE…`. It takes 1 to 10 entries. Each name is a stable local name for that account; keep it unchanged once any command has used it, and use each name and each IBAN only once. Each IBAN must be an ING IBAN, such as a Girokonto or an Extra-Konto; the live check verifies the ING bank code and checksum before it asks for anything. Run the [`accounts` command](#live-check-on-your-own-machine) to see which accounts your login can read.
 - An older `.env` with `FINANCE_TRACKER_ACCOUNT_KEY` and `FINANCE_TRACKER_IBAN` still works and is read as a list with one entry. Set either `FINANCE_TRACKER_ACCOUNTS` or that pair, not both. When you switch to `FINANCE_TRACKER_ACCOUNTS`, use your old `FINANCE_TRACKER_ACCOUNT_KEY` value, exactly as written, as the name of that account. A new name for an IBAN that the database already knows, from any earlier command, is refused with `failed (accountKeyMismatch)`.
 - `FINANCE_TRACKER_DEPOTS` lists the ING securities depots for the [`depot` command](#live-check-on-your-own-machine) as `name=depot number` entries. Delete the line if you have no depot; the other commands do not need it.
-- `FINANCE_TRACKER_PRODUCT_ID` is the application's registered FinTS product ID.
+- `FINANCE_TRACKER_PRODUCT_ID` is the application's registered FinTS product ID. The live check needs it. The API server reads it too, but starts without it; then every listing or sync started through the API ends with `bankAccessUnconfigured` and sends nothing to ING.
 - `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session and the OIDC client secret stored in the database. Generate it with `openssl rand -base64 32` and paste the output. Read [the session key](#the-session-key) before you lose or change it.
 - `FINANCE_TRACKER_PUBLIC_URL` is the `https://` address users open through your [reverse proxy](#reverse-proxy), without a path.
 - `FINANCE_TRACKER_TRUSTED_PROXY` is the address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. Delete the line if you do not know the address yet.
@@ -30,7 +30,7 @@ Open `.env` in a text editor and replace every placeholder, so that your values 
 - `DATABASE_URL` tells the live check where its database is. For the bundled database, keep `postgres://finance:CHANGE_ME@postgres:5432/finance` and replace `CHANGE_ME` with the same password as `POSTGRES_PASSWORD`.
 - `COMPOSE_PROFILES=bundled-db` makes every `docker compose` command include the bundled database, so `docker compose up` starts it.
 
-Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read.
+Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
 
 Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, and the database migrations. Then start the bundled database and the API server:
 
@@ -52,7 +52,7 @@ docker compose --profile bundled-db exec postgres psql -U finance -d finance
 
 At the `finance=#` prompt, type `\password finance`, enter the new value twice at the hidden prompts, for example from `openssl rand -hex 24`, then type `\q`. The password never appears on a command line or in your shell history.
 
-The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. Every start of the server or of a live check command applies pending migrations first.
+The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. It also waits up to 30 seconds for a listing or sync started through the API to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it. A run that is still going when the server stops counts as interrupted; see [Bank logins and Sync now](#bank-logins-and-sync-now). Every start of the server or of a live check command applies pending migrations first.
 
 ### External database
 
@@ -101,7 +101,7 @@ The tests need PostgreSQL. In the development shell, `bun test --no-env-file` st
 
 ## Usage
 
-Run `bun run --no-env-file verify:fints --mode=synthetic` from `backend/` in the development shell. The verifier starts with two identical purchases, then reads the same period after a one-cent refund. It should add two bookings, then one, then none on replay, and the database then holds three bookings. All displayed rows and balances are invented. An interrupted or incomplete read or a failed commit must leave the saved checkpoint unchanged. A passing run does not establish that ING will return the same data or allow unattended access.
+Run `bun run --no-env-file verify:fints --mode=synthetic` from `backend/` in the development shell. The verifier starts with two identical purchases, then reads the same period after a one-cent refund. It should add two bookings, then one, then none on replay, and the database then holds three bookings. All displayed rows and balances are invented. The last check runs the same reader through the API server on its own scratch database: it creates the first admin, adds a bank login with the simulated credentials, lists it, tracks the giro account, starts a sync, waits for it and reads the bookings. Its line names only counts. An interrupted or incomplete read or a failed commit must leave the saved checkpoint unchanged. A passing run does not establish that ING will return the same data or allow unattended access.
 
 Without `DATABASE_URL`, the verifier starts its own throwaway PostgreSQL cluster in the local temporary directory and removes it afterwards. If `TMPDIR` points into a shared checkout, choose a private local temporary directory instead. With `DATABASE_URL` set, the verifier uses that server instead: it creates and drops its own `ft_test_` databases there and never touches other databases. That role needs the `CREATEDB` privilege. Point it at a test server, not at the database that holds your bookings.
 
@@ -157,7 +157,7 @@ At least one enabled admin always remains, and admins cannot disable or delete t
 
 ### API
 
-All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. This also holds for writes without a body: `POST /api/auth/logout`, `POST /api/auth/oidc/link`, `DELETE /api/auth/oidc/link`, and the admin routes that disable, enable, reset the password of and delete a user. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`. When a query parameter appears more than once, the API uses its first value, so the array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
+All routes answer with JSON under `/api/`. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `FINANCE_TRACKER_PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. This also holds for writes without a body: `POST /api/auth/logout`, `POST /api/auth/oidc/link`, `DELETE /api/auth/oidc/link`, the admin routes that disable, enable, reset the password of and delete a user, `POST /api/bank-logins/:id/listing`, `POST /api/bank-logins/:id/sync`, `POST /api/bank-logins/:id/recover`, `DELETE /api/bank-logins/:id`, `DELETE /api/accounts/:id` and `DELETE /api/depots/:id`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist and an item of another user both answer `notFound`. When a query parameter appears more than once, the API uses its first value, so the array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
 
 These routes need no session:
 
@@ -174,10 +174,10 @@ These routes need a session:
 - `GET /api/accounts` lists the accounts and depots you can see.
 - `GET /api/accounts/:id/bookings`, `GET /api/accounts/:id/pending`, `GET /api/accounts/:id/balances` and `GET /api/accounts/:id/runs` show the bookings, the pending entries, the booked balances and the recent runs of one account.
 - `GET /api/depots/:id/statements`, `GET /api/depots/:id/statements/:statementId` and `GET /api/depots/:id/latest` show the saved snapshots of one depot and their holdings.
-- `GET /api/bank-logins` lists your bank logins and `GET /api/bank-logins/:id` shows one with its current run, its last run and its tracked accounts and depots. `POST /api/bank-logins` adds one with `{ "bank": "ing", "label", "username", "pin" }`; the server stores the username and PIN sealed and never returns them. `PATCH /api/bank-logins/:id` renames it with `{ "label" }`, `PUT /api/bank-logins/:id/credentials` replaces the username and PIN with `{ "username", "pin" }` and `DELETE /api/bank-logins/:id` deletes it with its accounts, depots and their history.
+- `GET /api/bank-logins` lists your bank logins and `GET /api/bank-logins/:id` shows one with its current run, its last run and its tracked accounts and depots. `POST /api/bank-logins` adds one with `{ "bank": "ing", "label", "username", "pin" }`; the server stores the username and PIN sealed and never returns them. `PATCH /api/bank-logins/:id` renames it with `{ "label" }`, `PUT /api/bank-logins/:id/credentials` replaces the username and PIN with `{ "username", "pin" }` and lifts an authentication halt, and `DELETE /api/bank-logins/:id` deletes it with its accounts, depots and their history. [Bank logins and Sync now](#bank-logins-and-sync-now) walks through them.
 - `POST /api/bank-logins/:id/listing` and `POST /api/bank-logins/:id/sync` start a background run and answer `202` with the login; poll `GET /api/bank-logins/:id` until `run` is `null`. `POST /api/bank-logins/:id/recover` closes an interrupted run; the login then stays halted until you save its credentials again with `PUT /api/bank-logins/:id/credentials`. These three need no body.
-- `GET /api/bank-logins/:id/listing` shows the accounts and depots of the last listing with `listedAt`, and for each entry its IBAN or depot number, currency, the kind the bank gave, whether the app supports it and whether you already track it. Before the first listing it answers `{ "listedAt": null, "entries": [] }`. `POST /api/bank-logins/:id/accounts` tracks an account of that listing with `{ "iban", "displayName", "kind"? }` and `POST /api/bank-logins/:id/depots` tracks a depot with `{ "depotNumber", "displayName" }`; both answer `201` with `{ "id" }`. `kind` is `checking`, `savings` or `creditCard`; it is required when the bank gave none, and ING gives none today. A login holds at most 10 accounts and 10 depots. The next sync reads a newly tracked account from 90 days back.
-- `PATCH /api/accounts/:id` renames an account or sets its kind with `{ "displayName"?, "kind"? }`, and `PATCH /api/depots/:id` renames a depot with `{ "displayName"? }`. `DELETE /api/accounts/:id` and `DELETE /api/depots/:id` stop tracking it and delete all of its bookings, balances, runs or snapshots; they need no body. Only the owner may change or delete an item; anyone else gets `notFound`. In `GET /api/accounts`, every item shows its `displayName` (the internal key until you name it) and its `loginId`, and every account also its `accountKind`.
+- `GET /api/bank-logins/:id/listing` shows the accounts and depots of the last listing with `listedAt`, and for each entry its IBAN or depot number, currency, the kind the bank gave, whether the app supports it and whether you already track it. Before the first listing it answers `{ "listedAt": null, "entries": [] }`. `POST /api/bank-logins/:id/accounts` tracks an account of that listing with `{ "iban", "displayName", "kind"? }` and `POST /api/bank-logins/:id/depots` tracks a depot with `{ "depotNumber", "displayName" }`; both answer `201` with `{ "id" }`. `kind` is `checking`, `savings` or `creditCard`; it is required when the bank gave none, and ING gives none today. A login holds at most 10 accounts and 10 depots. The next sync reads a newly tracked account from 90 days back. Tracking answers `syncRunning` while a live check uses the login.
+- `PATCH /api/accounts/:id` renames an account or sets its kind with `{ "displayName"?, "kind"? }`, and `PATCH /api/depots/:id` renames a depot with `{ "displayName"? }`. `DELETE /api/accounts/:id` and `DELETE /api/depots/:id` stop tracking it and delete all of its bookings, balances, runs or snapshots; they need no body. All four answer `204` without a body. The deletes are refused with `runInProgress` while a run of the item's bank login is in progress and with `syncRunning` while a live check uses that login. Only the owner may change or delete an item; anyone else, admins included, gets `notFound`. In `GET /api/accounts`, every item shows its `displayName` (the internal key until you name it) and its `loginId`, and every account also its `accountKind`.
 
 These routes need an admin session:
 
@@ -208,7 +208,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `displayNameInvalid` | The display name is empty or longer than 100 characters, or the name of an account or depot holds control characters. |
 | `lastAdmin` | The action would leave no enabled admin. |
 | `selfAction` | Admins cannot disable or delete themselves. |
-| `syncRunning` | A live check is using a bank login of this user. |
+| `syncRunning` | A live check is using the bank login, or one of the bank logins of the user being deleted. |
 | `oidcNotConfigured` | OIDC sign-in is not set up. |
 | `oidcDiscoveryFailed` | The provider's discovery document could not be read; nothing was saved. |
 | `oidcFlowInvalid` | The OIDC sign-in expired, was already used or started in another browser. |
@@ -219,7 +219,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `credentialsInvalid` | The bank username or PIN is empty, too long or holds characters the bank does not accept. |
 | `labelInvalid` | The bank login name is empty, longer than 100 characters or holds control characters. |
 | `loginDuplicate` | You already stored this bank username in another bank login. |
-| `runInProgress` | A run of this bank login is in progress. |
+| `runInProgress` | A run or another change of this bank login is in progress. |
 | `bankUnsupported` | The bank is not supported; only `ing` is. |
 | `recoveryFailed` | The interrupted run could not be closed, for example because the stored data of the login does not fit together; the run stays interrupted. |
 | `notInListing` | The last listing of this bank login has no account with this IBAN or no depot with this number. |
@@ -248,6 +248,66 @@ const jsonType = { headers: { 'Content-Type': 'application/json' } };
 await client.api.auth.logout.$post(undefined, jsonType);
 await client.api.admin.users[':id'].disable.$post({ param: { id } }, jsonType);
 ```
+
+#### Bank logins and Sync now
+
+A bank login holds your ING username and PIN so that the server can read your accounts when you ask. Only you can see, use or change your bank logins; admins cannot. The commands below continue the bash session from [Users and sign-in](#users-and-sign-in), with `URL` and `JAR` set. Both prompts are hidden:
+
+```bash
+printf 'ING username: ' && read -rs ING_USER && echo
+printf 'ING PIN: ' && read -rs ING_PIN && echo
+ING_USER="$ING_USER" ING_PIN="$ING_PIN" jq -n '{bank: "ing", label: "ING", username: env.ING_USER, pin: env.ING_PIN}' | curl -fsS -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" --data-binary @- "$URL/api/bank-logins"
+unset ING_USER ING_PIN
+```
+
+The answer is the new login. Keep its `id`, for example as `LOGIN=<id>`. Saving checks only the form of the username and PIN and never contacts ING. The server encrypts both with `FINANCE_TRACKER_SESSION_KEY`, bound to this login, and no answer, log line or error ever contains them; the login shows only whether they are `stored`, `missing` or `unreadable`. You cannot store the same ING username in two of your bank logins (`loginDuplicate`), because two logins with one access would log in twice with a wrong PIN.
+
+Next, ask the server to list what ING shows for the login, and track the accounts and depots you want. `POST` starts a run in the background and answers `202` at once; poll `GET /api/bank-logins/:id` every few seconds until `run` is `null`, then read `lastRun`:
+
+```bash
+JSON=(-H 'Content-Type: application/json' -H "Origin: $URL")
+curl -fsS -b "$JAR" "${JSON[@]}" -X POST "$URL/api/bank-logins/$LOGIN/listing"
+curl -fsS -b "$JAR" "$URL/api/bank-logins/$LOGIN"
+curl -fsS -b "$JAR" "$URL/api/bank-logins/$LOGIN/listing"
+curl -fsS -b "$JAR" "${JSON[@]}" -d '{"iban": "DE…", "displayName": "Giro"}' "$URL/api/bank-logins/$LOGIN/accounts"
+```
+
+Replace `DE…` with an IBAN from the listing. Tracking takes only entries of the last listing that the app can read. If the listing shows no `bankKind` for the account, also send `"kind"` with `checking`, `savings` or `creditCard`.
+
+Sync now is `POST /api/bank-logins/:id/sync`, polled the same way. It reads every tracked account of the login, each from its checkpoint day to yesterday, or the last 90 days for an account without a checkpoint, and then every tracked depot. Each account keeps its own checkpoint, as with the live check. When `run` is `null` again, `lastRun.result` is one of these:
+
+| Result | Meaning |
+| --- | --- |
+| `complete` | Every tracked account and depot was read and saved. |
+| `partial` | Some accounts or depots failed for a reason that concerns only them, and the others were saved. `lastResult` and `lastReason` of each account and depot show which; `GET /api/accounts/:id/runs` shows the history of an account. |
+| `actionRequired` | ING asked for approval. Nothing was submitted, and the login shows `approvalNeededSince`. |
+| `authHalted` | ING refused the login, or the login was already halted, so nothing was sent. The login shows `authHalted: true`. |
+| `recoveryRequired` | An earlier run of the login was interrupted, so nothing was sent. The login shows `interrupted: true`. |
+| `busy` | A live check was using the same login. Try again when it has finished. |
+| `failed` | The run stopped for a reason that concerns the whole login, such as a lost connection to ING; `reason` names it. |
+| `credentialsMissing` | No username and PIN are stored for the login. Nothing was sent. |
+| `credentialsUnreadable` | The stored username and PIN cannot be decrypted, for example after a change of the session key. Nothing was sent; save them again. |
+| `bankAccessUnconfigured` | `FINANCE_TRACKER_PRODUCT_ID` is not set on the server. Nothing was sent. |
+
+`lastRun.reason` is one of the fixed codes from [Sync diagnostics](#sync-diagnostics), or `null`. A listing ends with the same results, except `partial`. A second start while a run of the same login is in progress answers `runInProgress`.
+
+If ING asks for approval, for example for the strong authentication it requires every 90 days, the run stops and the login shows the time in `approvalNeededSince`. The app cannot approve yet. Log in to ING online banking or the ING app once and confirm what it asks for, then start Sync now again. The next listing or sync that ends with `complete` or `partial` clears `approvalNeededSince`.
+
+If ING refuses the login, for example because the PIN is wrong, the run ends with `authHalted` and the server never tries this login again by itself, because ING locks your online access after repeated wrong PINs. Check your username and PIN in online banking first. Then save them again with `PUT /api/bank-logins/:id/credentials`; saving lifts the halt, even with unchanged values. Start Sync now after that.
+
+If the server stops in the middle of a run, for example because the container was killed or the 30-second wait at stop ran out, the login shows `interrupted: true` and every further run ends with `recoveryRequired`. Run `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The checkpoints from before the run still apply. Like the live check's `recover`, it halts authentication for the login, so save the username and PIN again with `PUT /api/bank-logins/:id/credentials` before the next run. It answers `runInProgress` while a run of the login is in progress, `syncRunning` while a live check uses the login, and `recoveryFailed` if the run could not be closed.
+
+`DELETE /api/bank-logins/:id` deletes the login, its username and PIN, its last listing, and every account and depot tracked under it with all their bookings, balances, runs and snapshots. This cannot be undone, so make a [backup](#backups) first if you might need the history. It answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses it. To stop tracking a single account or depot instead, use `DELETE /api/accounts/:id` or `DELETE /api/depots/:id`.
+
+The bank login of the live check also appears in `GET /api/bank-logins` for the user who holds it. It is labelled `ING` and shows `credentials: "missing"`, because the live check never stores your PIN, and it lists the accounts and depots that the live check saved. Sync now on it ends with `credentialsMissing` until you store the username and PIN with `PUT /api/bank-logins/:id/credentials`. After that, Sync now reads the same accounts and depots and continues their history from their checkpoints. The live check keeps working next to it; while one of them is reading, the other ends with `busy`.
+
+Known limits:
+
+- The API path has not run against ING yet, only against the simulated bank. The first live listing or sync may stop with `actionRequired` if ING treats the server like a new device. Approve as described above and start again.
+- An account first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives the account its own internal name, and the live check refuses the same IBAN under another name with `failed (accountKeyMismatch)`.
+- Only ING is supported, and the step that opens the bank connection for a listing or sync is still specific to ING. It becomes bank-neutral when a second bank is added.
+- Runs start only on request, at most one per login at a time. There is no schedule yet.
+- If another user tracks the same IBAN, that user gets a separate account with its own history.
 
 ### Live check on your own machine
 
@@ -324,7 +384,7 @@ The bookings, balances and checkpoints exist only in the database. Back it up wi
 
 Delete or move an older `finance-backup.dump` first: the shell writes into an existing file without changing its permissions, so only a new file gets the private permissions.
 
-Store the dump privately: it contains your bookings in plain text and the encrypted FinTS session. To restore it into the bundled database, stop the server first with `docker compose stop app`, which also ends any running live check, and start it again with `docker compose up -d` afterwards:
+Store the dump privately: it contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login added through the API. To restore it into the bundled database, stop the server first with `docker compose stop app`, which also ends any running live check, and start it again with `docker compose up -d` afterwards:
 
 ```sh
 docker compose --profile bundled-db exec -T postgres pg_restore -U finance -d finance --clean --if-exists < finance-backup.dump
@@ -335,6 +395,8 @@ For an external database, run `pg_dump` and `pg_restore` against your own server
 ### The session key
 
 `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
+
+The key also encrypts the username and PIN of every bank login added through the API. After a key change they cannot be decrypted: the login shows `credentials: "unreadable"`, Sync now ends with `credentialsUnreadable`, and you save them again with `PUT /api/bank-logins/:id/credentials`.
 
 The key also encrypts the OIDC client secret. After a key change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
 

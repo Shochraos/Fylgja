@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { runResults } from '../src/banking/run-summary';
 import { apiReasons } from '../src/http/api-reasons';
 import { createServerApp } from '../src/http/server-app';
 import { servedRoutes, withOfflineContext } from './fixtures/api-routes';
@@ -83,4 +84,15 @@ test('the reverse proxy section states the proxy requirements and how to find it
 
 test('the sign-in section gives the OIDC redirect URI', () => {
   expect(section('### Users and sign-in')).toContain('`<FINANCE_TRACKER_PUBLIC_URL>/api/auth/oidc/callback`');
+});
+
+test('the bank login section explains every run result, the stop grace period and the product ID on the server', () => {
+  const logins = section('#### Bank logins and Sync now');
+  const rows = [...logins.matchAll(/^\| `([A-Za-z]+)` \| [^|]+ \|$/gm)].map((match) => match[1]);
+  expect(rows).toEqual([...runResults]);
+  for (const route of ['PUT /api/bank-logins/:id/credentials', 'POST /api/bank-logins/:id/recover', 'DELETE /api/bank-logins/:id'])
+    expect(logins).toContain(`\`${route}\``);
+  expect(readme).toContain('(`stop_grace_period: 40s`)');
+  expect(readme).toContain('The API server reads it too');
+  expect(readme).toContain('`DELETE /api/accounts/:id` and `DELETE /api/depots/:id`.');
 });
