@@ -169,13 +169,14 @@ export async function apiSyncCheck(url: string, sessionKey: CryptoKey, label: st
     productId: fakeIng.productId,
   };
   const context = createAppContext(db, settings, fakeNow, undefined, bank.transport);
-  const server = startServer(context, { port: 0, hostname: '127.0.0.1', accessLog: () => undefined });
-  const client = apiClient(`http://127.0.0.1:${server.port}`);
+  let server: ReturnType<typeof startServer> | undefined;
   try {
+    server = startServer(context, { port: 0, hostname: '127.0.0.1', accessLog: () => undefined });
+    const client = apiClient(`http://127.0.0.1:${server.port}`);
     return reported(label, await syncedThroughApi(client, url, bank), client.bodies);
   } finally {
     await context.runner.settle(runSettleMs);
-    await server.stop(true);
+    await server?.stop(true);
     await closeDatabase(db);
   }
 }

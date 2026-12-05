@@ -3,6 +3,7 @@ import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { isValidProductId } from '../banking/fints/ing-profile';
 import { isValidIngSettings } from '../banking/fints/ing-reader';
+import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import { isAccountKey } from '../banking/state-values';
 import type { StoreSettingsProblem } from './store-settings';
 
@@ -53,8 +54,6 @@ const windowDays = 90;
 const diagnoseFlag = '--diagnose';
 const discardSessionFlag = '--discard-session';
 const maxAccountKeyLength = 256;
-const maxAccounts = 10;
-const maxDepots = 10;
 const ownerPrefix = '--owner=';
 
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
@@ -170,7 +169,7 @@ function unique(values: readonly string[]): boolean {
 
 function parseAccountList(list: string): readonly IngAccount[] | 'accountsInvalid' {
   const entries = list.split(',');
-  if (entries.length > maxAccounts) return 'accountsInvalid';
+  if (entries.length > maxAccountsPerLogin) return 'accountsInvalid';
   const accounts = entries.map(parseEntry);
   if (!accounts.every((account) => account !== undefined)) return 'accountsInvalid';
   if (!unique(accounts.map((account) => account.accountKey)) || !unique(accounts.map((account) => account.iban))) return 'accountsInvalid';
@@ -213,7 +212,7 @@ function readDepots(
   const list = env.FINANCE_TRACKER_DEPOTS;
   if (!list) return options.requireDepots ? 'depotsMissing' : [];
   const entries = list.split(',');
-  if (entries.length > maxDepots) return 'depotsInvalid';
+  if (entries.length > maxDepotsPerLogin) return 'depotsInvalid';
   const depots = entries.map(parseDepotEntry);
   if (!depots.every((depot) => depot !== undefined)) return 'depotsInvalid';
   const names = [...accounts.map((account) => account.accountKey), ...depots.map((depot) => depot.depotKey)];

@@ -23,7 +23,7 @@ export type DepotSyncResult =
   | { readonly kind: 'authHalted' }
   | StoreFailure;
 
-export const depotScopedReasons: ReadonlySet<FailureReason> = new Set<FailureReason>([
+const depotScopedReasons: ReadonlySet<FailureReason> = new Set<FailureReason>([
   'accountNotFound',
   'accountNotSupported',
   'ordersUnavailable',
