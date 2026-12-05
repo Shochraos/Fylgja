@@ -48,4 +48,5 @@ From `backend/`, run `bun install --no-env-file --frozen-lockfile`, `bun run --n
 - Scope each issue to one process or feature. List its smaller steps or related findings as a task list in the issue body rather than as separate issues.
 - Use sub-issues only for a large piece of work that splits into substantial parts, such as the pages of a new frontend.
 - Reference the issue in the branch's pull request so that merging it closes the issue.
+- Keep pull request descriptions to the change itself: what changed, the decisions to review and the known limits of the code. Give verification results, live-test steps and notes on what has not been run yet, such as an untested live read, to the owner in the chat, never in the pull request.
 - Keep issues free of private data: no credentials, IBANs, amounts, booking text or raw FinTS messages.
