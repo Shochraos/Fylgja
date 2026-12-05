@@ -6,6 +6,7 @@ import { isDepotProfile, isDepotStatement } from '../banking/depot-store-checks'
 import { requireValid } from '../banking/fints/checks';
 import type { DepotStatement, FailureReason } from '../banking/fints/types';
 import type { Database, Transaction } from './database';
+import { sameDepotNumber } from './depot-number';
 import { insertDepotSnapshot } from './postgres-depot-rows';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { bankLogins, depots } from './schema';
@@ -50,6 +51,11 @@ export class PostgresDepotStore implements DepotStore {
       .where(eq(bankLogins.loginKey, this.#loginKey));
     requireValid(login, 'stateUnreadable');
     requireValid(login.bankCode === bankCode, 'accountKeyMismatch');
+    const [known] = await tx.select({ id: depots.id }).from(depots).where(eq(depots.depotKey, depotKey));
+    if (!known) {
+      const onLogin = await tx.select({ depotNumber: depots.depotNumber }).from(depots).where(eq(depots.loginId, login.id));
+      requireValid(!onLogin.some((row) => sameDepotNumber(row.depotNumber, depotNumber)), 'accountKeyMismatch');
+    }
     await tx
       .insert(depots)
       .values({ depotKey, bankCode, depotNumber, loginId: login.id, createdAt: new Date() })

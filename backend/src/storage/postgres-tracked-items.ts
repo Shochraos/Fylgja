@@ -4,14 +4,13 @@ import { requireValid } from '../banking/fints/checks';
 import type { BankKind } from '../banking/listed-entry';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import type { Database, Transaction } from './database';
+import { paddedDepotNumber } from './depot-number';
 import { hasPostgresError } from './postgres-errors';
 import { deleteAccounts, deleteDepots } from './postgres-login-deletion';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { accountAccess, accounts, bankLoginListing, bankLogins, depotAccess, depots } from './schema';
 import { accountLockQuery, trackingLockQuery, tryAdvisoryXactLock, tryLoginLock } from './sync-locks';
 import { isStoredUuid, isUuid } from './uuid-text';
-
-const depotNumberDigits = 10;
 
 const lockNotAvailable = { sqlState: '55P03' } as const;
 
@@ -72,10 +71,6 @@ const readCommitted = { isolationLevel: 'read committed' } as const;
 
 function refused(kind: TrackRefusal): TrackResult {
   return { kind };
-}
-
-function paddedDepotNumber(depotNumber: string): string | undefined {
-  return /^\d{1,10}$/.test(depotNumber) ? depotNumber.padStart(depotNumberDigits, '0') : undefined;
 }
 
 async function readableIbans(db: Reader, userId: string): Promise<ReadonlySet<string>> {
