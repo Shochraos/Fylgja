@@ -1,0 +1,255 @@
+import { describe, expect, test } from 'bun:test';
+import type { SQL } from 'bun';
+import { daysOfMonth } from '../src/dates/calendar-month';
+import type { AppContext } from '../src/http/app-context';
+import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } from '../src/http/net-worth-routes';
+import { routeKeys, withOfflineContext } from './fixtures/api-routes';
+import { type ApiServer, withServer } from './fixtures/api-server';
+import {
+  body,
+  expectFailure,
+  grantViewer,
+  pinHeldTimes,
+  type Reader,
+  seedAccount,
+  seedClosingRun,
+  seedReader,
+  seedSnapshot,
+} from './fixtures/read-api-data';
+import { databaseAvailable } from './fixtures/test-database';
+
+const clock = () => new Date('2026-02-10T09:00:00.000Z');
+const heldAt = '2026-02-01T06:00:00.000Z';
+const routes = ['/api/overview', '/api/net-worth/history', '/api/cash-balance'];
+
+async function reader(app: AppContext, sql: SQL, name: string): Promise<Reader> {
+  const seeded = await seedReader(app, sql, name);
+  await pinHeldTimes(sql, seeded.held, heldAt);
+  return seeded;
+}
+
+async function seedChecking(sql: SQL, owner: Reader): Promise<string> {
+  const id = await seedAccount(sql, owner, 'checking');
+  await sql`update accounts set kind = 'checking', display_name = 'Daily' where id = ${id}`;
+  const run = { from: '2026-01-01', to: '2026-02-08', day: '2026-02-08', amountMinor: 10000n, finishedAt: heldAt };
+  await seedSnapshot(sql, id, await seedClosingRun(sql, id, run), 10001n, heldAt);
+  return id;
+}
+
+async function text(server: ApiServer, path: string, owner: Reader): Promise<string> {
+  const response = await server.get(path, owner.cookie);
+  expect(`${path} ${response.status}`).toBe(`${path} 200`);
+  return response.text();
+}
+
+test('serves the overview, net worth and cash balance routes as GET routes', async () => {
+  await withOfflineContext((context) => {
+    expect(routeKeys(createOverviewRoutes(context))).toEqual(['GET /']);
+    expect(routeKeys(createNetWorthRoutes(context))).toEqual(['GET /history']);
+    expect(routeKeys(createCashBalanceRoutes(context))).toEqual(['GET /']);
+  });
+});
+
+describe.skipIf(!databaseAvailable)('net worth routes', () => {
+  test('every route answers signInRequired without a session', async () => {
+    await withServer(async (server) => {
+      for (const path of routes) {
+        const response = await server.get(path);
+        expect(`${path} ${response.status} ${await response.text()}`).toBe(`${path} 401 {"error":"signInRequired"}`);
+      }
+    });
+  });
+
+  test('an account of another user answers the same notFound as a missing one', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const bob = await reader(server.app, server.sql, 'bob');
+        await expectFailure(server, `/api/cash-balance?accounts=${bob.held.accountId}`, alice, 404, 'notFound');
+        await expectFailure(server, `/api/cash-balance?accounts=${alice.held.accountId},${bob.held.accountId}`, alice, 404, 'notFound');
+        await expectFailure(server, '/api/cash-balance?accounts=00000000-0000-4000-8000-000000000000', alice, 404, 'notFound');
+      },
+      { clock },
+    );
+  });
+
+  test('refuses invalid query values with invalidRequest', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const ids = (count: number) => Array.from({ length: count }, () => alice.held.accountId).join(',');
+        for (const path of [
+          '/api/net-worth/history?months=0',
+          '/api/net-worth/history?months=37',
+          '/api/net-worth/history?months=012',
+          '/api/net-worth/history?investments=yes',
+          '/api/overview?investments=yes',
+          '/api/overview?liabilities=1',
+          '/api/overview?investments=TRUE',
+          '/api/cash-balance?month=2026-13',
+          '/api/cash-balance?month=1999-12',
+          '/api/cash-balance?month=2026-2',
+          '/api/cash-balance?accounts=',
+          '/api/cash-balance?accounts=not-a-guid',
+          `/api/cash-balance?accounts=${alice.held.accountId},`,
+          `/api/cash-balance?accounts=${ids(21)}`,
+        ])
+          await expectFailure(server, path, alice, 400, 'invalidRequest');
+        await body(server, `/api/cash-balance?accounts=${ids(20)}`, alice);
+      },
+      { clock },
+    );
+  });
+
+  test('a mixed-currency choice answers invalidRequest', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const dollars = await seedAccount(server.sql, alice, 'dollars');
+        await server.sql`update accounts set currency = 'USD' where id = ${dollars}`;
+        await expectFailure(server, `/api/cash-balance?accounts=${alice.held.accountId},${dollars}`, alice, 400, 'invalidRequest');
+      },
+      { clock },
+    );
+  });
+
+  test('GET /api/overview answers banks with login state, shared items and the net worth', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const bob = await reader(server.app, server.sql, 'bob');
+        await grantViewer(server.sql, alice.userId, { accountId: bob.held.accountId });
+        await server.sql`update depot_holdings set acquisition_price = '450.125', acquisition_currency = 'EUR' where statement_id in (
+        select id from depot_statements where depot_id = ${alice.held.depotId})`;
+        const response = await text(server, '/api/overview?investments=true&liabilities=false', alice);
+        const account = (id: string, role: string, counted: boolean, displayName: string) => ({
+          kind: 'account',
+          id,
+          accountKind: null,
+          displayName,
+          iban: 'DE02500105170000000000',
+          currency: 'EUR',
+          role,
+          counted,
+          balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
+          monthChange: { amountMinor: '500', currency: 'EUR' },
+          through: '2026-01-31',
+          lastCompleteSync: heldAt,
+        });
+        expect(JSON.parse(response)).toEqual({
+          banks: [
+            {
+              id: alice.held.loginId,
+              bank: 'ing',
+              label: 'ING',
+              credentials: 'missing',
+              authHalted: false,
+              approvalNeededSince: null,
+              webSignIn: { confirmedAt: null, dueAt: null, status: 'unknown' },
+              interrupted: false,
+              run: null,
+              lastRun: null,
+              lastCompleteSync: heldAt,
+              subtotals: [{ amountMinor: '600000', currency: 'EUR' }],
+              items: [
+                account(alice.held.accountId, 'owner', true, 'account-alice-login'),
+                {
+                  kind: 'depot',
+                  id: alice.held.depotId,
+                  displayName: 'depot-alice-login',
+                  depotNumber: '0000000045',
+                  role: 'owner',
+                  counted: true,
+                  value: { amountMinor: '500000', currency: 'EUR', statementDate: '2026-01-31' },
+                  paidIn: { amountMinor: '450125', currency: 'EUR' },
+                  gain: { amountMinor: '49875', currency: 'EUR' },
+                  monthChange: { amountMinor: '0', currency: 'EUR' },
+                  lastCompleteSync: heldAt,
+                },
+              ],
+            },
+          ],
+          shared: [{ bankCode: '50010517', items: [account(bob.held.accountId, 'viewer', false, 'account-bob-login')] }],
+          netWorth: {
+            totals: [
+              {
+                currency: 'EUR',
+                total: { amountMinor: '600000', currency: 'EUR' },
+                changeSinceMonthEnd: { amountMinor: '500', currency: 'EUR' },
+                split: {
+                  cash: null,
+                  savings: null,
+                  investments: { amountMinor: '500000', currency: 'EUR' },
+                  liabilities: null,
+                  other: { amountMinor: '100000', currency: 'EUR' },
+                },
+              },
+            ],
+            missing: [],
+            changeMissing: [],
+          },
+        });
+      },
+      { clock },
+    );
+  });
+
+  test('GET /api/net-worth/history answers month ends oldest first and today, twelve months by default', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const response = await text(server, '/api/net-worth/history?months=2&investments=false', alice);
+        expect(JSON.parse(response)).toEqual({
+          points: [
+            { day: '2025-12-31', totals: [], missing: [alice.held.accountId] },
+            { day: '2026-01-31', totals: [{ currency: 'EUR', amountMinor: '99500' }], missing: [] },
+            { day: '2026-02-10', totals: [{ currency: 'EUR', amountMinor: '100000' }], missing: [] },
+          ],
+        });
+        const defaults = (await body(server, '/api/net-worth/history', alice)) as { points: { day: string }[] };
+        expect(defaults.points.map((point) => point.day)).toEqual([
+          '2025-02-28',
+          '2025-03-31',
+          '2025-04-30',
+          '2025-05-31',
+          '2025-06-30',
+          '2025-07-31',
+          '2025-08-31',
+          '2025-09-30',
+          '2025-10-31',
+          '2025-11-30',
+          '2025-12-31',
+          '2026-01-31',
+          '2026-02-10',
+        ]);
+      },
+      { clock },
+    );
+  });
+
+  test('GET /api/cash-balance answers the daily cash of the owned checking accounts', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        await seedChecking(server.sql, alice);
+        const response = await text(server, '/api/cash-balance', alice);
+        expect(JSON.parse(response)).toEqual({
+          month: '2026-02',
+          currency: 'EUR',
+          days: daysOfMonth('2026-02').map((day) => ({ day, amountMinor: day <= '2026-02-08' ? '10000' : null })),
+          previousDays: daysOfMonth('2026-01').map((day) => ({ day, amountMinor: '10000' })),
+          current: { amountMinor: '10001', observedAt: heldAt },
+        });
+        const empty = await reader(server.app, server.sql, 'carol');
+        expect(await body(server, '/api/cash-balance?month=2025-12', empty)).toEqual({
+          month: '2025-12',
+          currency: null,
+          days: daysOfMonth('2025-12').map((day) => ({ day, amountMinor: null })),
+          previousDays: daysOfMonth('2025-11').map((day) => ({ day, amountMinor: null })),
+          current: null,
+        });
+      },
+      { clock },
+    );
+  });
+});

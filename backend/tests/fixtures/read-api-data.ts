@@ -113,6 +113,22 @@ export function seedSnapshot(sql: SQL, accountId: string, runId: string, amountM
     returning id`);
 }
 
+export async function grantViewer(
+  sql: SQL,
+  userId: string,
+  item: { readonly accountId?: string; readonly depotId?: string },
+): Promise<void> {
+  if (item.accountId !== undefined)
+    await sql`insert into account_access (account_id, user_id, role) values (${item.accountId}, ${userId}, 'viewer')`;
+  if (item.depotId !== undefined)
+    await sql`insert into depot_access (depot_id, user_id, role) values (${item.depotId}, ${userId}, 'viewer')`;
+}
+
+export async function pinHeldTimes(sql: SQL, held: HeldData, at: string): Promise<void> {
+  await sql`update sync_runs set started_at = ${at}, finished_at = ${at} where account_id = ${held.accountId}`;
+  await sql`update depot_statements set observed_at = ${at} where depot_id = ${held.depotId}`;
+}
+
 export function bookingId(accountId: string, index: number): string {
   return stateDigest(['read-api-booking', accountId, index]);
 }

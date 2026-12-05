@@ -1,0 +1,116 @@
+import { z } from 'zod';
+import { accountKinds } from '../banking/account-kind';
+import { isCalendarMonth } from '../dates/calendar-month';
+import { historyMonths } from '../read-api/net-worth-reads';
+import { loginResponse } from './bank-login-schemas';
+
+const maxChosenAccounts = 20;
+
+const firstValue = z
+  .union([z.string(), z.tuple([z.string()], z.string())])
+  .transform((value) => (typeof value === 'string' ? value : value[0]));
+
+const flag = firstValue
+  .pipe(z.enum(['true', 'false']))
+  .transform((value) => value === 'true')
+  .default(true);
+
+const months = firstValue
+  .pipe(z.string().regex(/^[1-9][0-9]?$/))
+  .transform(Number)
+  .pipe(z.number().min(historyMonths.min).max(historyMonths.max))
+  .default(historyMonths.fallback);
+
+const month = firstValue.pipe(z.string().refine(isCalendarMonth)).optional();
+
+const accountIds = firstValue
+  .transform((value) => value.split(','))
+  .pipe(z.array(z.guid()).min(1).max(maxChosenAccounts))
+  .optional();
+
+export const overviewQuery = z.object({ investments: flag, liabilities: flag });
+
+export const historyQuery = z.object({ months, investments: flag, liabilities: flag });
+
+export const cashBalanceQuery = z.object({ month, accounts: accountIds });
+
+const amountMinor = z.string().regex(/^-?(0|[1-9][0-9]*)$/);
+
+const amount = z.object({ amountMinor, currency: z.string() });
+
+const calendarDate = z.iso.date();
+
+const timestamp = z.iso.datetime();
+
+const role = z.enum(['owner', 'viewer']);
+
+const accountItem = z.object({
+  kind: z.literal('account'),
+  id: z.string(),
+  accountKind: z.enum(accountKinds).nullable(),
+  displayName: z.string(),
+  iban: z.string(),
+  currency: z.string(),
+  role,
+  counted: z.boolean(),
+  balance: z.object({ amountMinor, currency: z.string(), observedAt: timestamp }).nullable(),
+  monthChange: amount.nullable(),
+  through: calendarDate.nullable(),
+  lastCompleteSync: timestamp.nullable(),
+});
+
+const depotItem = z.object({
+  kind: z.literal('depot'),
+  id: z.string(),
+  displayName: z.string(),
+  depotNumber: z.string(),
+  role,
+  counted: z.boolean(),
+  value: z.object({ amountMinor, currency: z.string(), statementDate: calendarDate }).nullable(),
+  paidIn: amount.nullable(),
+  gain: amount.nullable(),
+  monthChange: amount.nullable(),
+  lastCompleteSync: timestamp.nullable(),
+});
+
+const items = z.array(z.discriminatedUnion('kind', [accountItem, depotItem]));
+
+const bank = loginResponse.omit({ accounts: true, depots: true }).extend({
+  lastCompleteSync: timestamp.nullable(),
+  subtotals: z.array(amount),
+  items,
+});
+
+const split = z.object({
+  cash: amount.nullable(),
+  savings: amount.nullable(),
+  investments: amount.nullable(),
+  liabilities: amount.nullable(),
+  other: amount.nullable(),
+});
+
+export const overviewResponse = z.object({
+  banks: z.array(bank),
+  shared: z.array(z.object({ bankCode: z.string(), items })),
+  netWorth: z.object({
+    totals: z.array(z.object({ currency: z.string(), total: amount, changeSinceMonthEnd: amount.nullable(), split })),
+    missing: z.array(z.string()),
+    changeMissing: z.array(z.string()),
+  }),
+});
+
+export const historyResponse = z.object({
+  points: z.array(
+    z.object({ day: calendarDate, totals: z.array(z.object({ currency: z.string(), amountMinor })), missing: z.array(z.string()) }),
+  ),
+});
+
+const cashDay = z.object({ day: calendarDate, amountMinor: amountMinor.nullable() });
+
+export const cashBalanceResponse = z.object({
+  month: z.string(),
+  currency: z.string().nullable(),
+  days: z.array(cashDay),
+  previousDays: z.array(cashDay),
+  current: z.object({ amountMinor, observedAt: timestamp }).nullable(),
+});

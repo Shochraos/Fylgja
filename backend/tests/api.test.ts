@@ -51,6 +51,9 @@ const nativeRoutes = [
   'GET /api/bank-logins/:id/listing',
   'POST /api/bank-logins/:id/accounts',
   'POST /api/bank-logins/:id/depots',
+  'GET /api/overview',
+  'GET /api/net-worth/history',
+  'GET /api/cash-balance',
 ];
 
 const queryParameters: Record<string, readonly string[]> = {
@@ -59,6 +62,9 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/accounts/:id/runs': ['limit'],
   'GET /api/depots/:id/statements': ['limit'],
   'GET /api/auth/oidc/callback': ['code', 'state'],
+  'GET /api/overview': ['investments', 'liabilities'],
+  'GET /api/net-worth/history': ['months', 'investments', 'liabilities'],
+  'GET /api/cash-balance': ['month', 'accounts'],
 };
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];
@@ -74,7 +80,7 @@ interface Operation {
   readonly responses?: Record<string, DescribedResponse>;
 }
 
-test('mounts the health, setup, auth, OIDC, admin, read and bank login sub-apps under /api', async () => {
+test('mounts the health, setup, auth, OIDC, admin, read, bank login and net worth sub-apps under /api', async () => {
   await withOfflineContext((context) => {
     expect([...routeKeys(createApi(context))].sort()).toEqual([...nativeRoutes].sort());
   });
