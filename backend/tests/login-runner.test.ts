@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { RunKind } from '../src/storage/postgres-login-runs';
+import type { RunKind } from '../src/banking/run-kind';
 import { LoginRunner } from '../src/sync-jobs/login-runner';
 
 interface Gate {

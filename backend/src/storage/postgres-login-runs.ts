@@ -2,12 +2,11 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { DepotOutcome } from '../banking/depot-sync';
 import type { FailureReason } from '../banking/fints/types';
 import type { ListedEntry } from '../banking/listed-entry';
+import type { RunKind } from '../banking/run-kind';
 import type { RunSummary } from '../banking/run-summary';
 import type { Database } from './database';
 import { bankLoginListing, bankLogins, depots } from './schema';
 import { isStoredUuid } from './uuid-text';
-
-export type RunKind = 'listing' | 'sync';
 
 type ListingRow = typeof bankLoginListing.$inferInsert;
 

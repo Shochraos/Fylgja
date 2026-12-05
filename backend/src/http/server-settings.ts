@@ -1,3 +1,4 @@
+import { isValidProductId } from '../banking/fints/ing-profile';
 import { readStoreSettings, type StoreSettingsProblem } from '../live-check/store-settings';
 import { type ParsedCidr, parseTrustedProxies } from './trusted-proxy';
 
@@ -16,7 +17,6 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 const defaultPort = 8080;
 const localHosts = ['localhost', '127.0.0.1'];
-const productIdPattern = /^[A-Za-z0-9_-]{1,25}$/;
 
 function parseUrl(text: string): URL | undefined {
   try {
@@ -46,7 +46,7 @@ function readPort(text: string | undefined): number | 'portInvalid' {
 
 function readProductId(text: string | undefined): string | undefined | 'productIdInvalid' {
   if (!text) return undefined;
-  return productIdPattern.test(text) ? text : 'productIdInvalid';
+  return isValidProductId(text) ? text : 'productIdInvalid';
 }
 
 export async function readServerSettings(env: Env): Promise<ServerSettings | ServerSettingsProblem> {

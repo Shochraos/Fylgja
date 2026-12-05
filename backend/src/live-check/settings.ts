@@ -1,6 +1,7 @@
 import { normalizeUsername } from '../auth/username-policy';
 import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
+import { isValidProductId } from '../banking/fints/ing-profile';
 import { isValidIngSettings } from '../banking/fints/ing-reader';
 import { isAccountKey } from '../banking/state-values';
 import type { StoreSettingsProblem } from './store-settings';
@@ -227,7 +228,7 @@ export function readLiveConfig(env: Readonly<Record<string, string | undefined>>
   if (typeof depots === 'string') return depots;
   const productId = env.FINANCE_TRACKER_PRODUCT_ID;
   if (!productId) return 'productIdMissing';
-  if (!/^[A-Za-z0-9_-]{1,25}$/.test(productId)) return 'productIdInvalid';
+  if (!isValidProductId(productId)) return 'productIdInvalid';
   const invalid = env.FINANCE_TRACKER_ACCOUNTS ? 'accountsInvalid' : 'ibanInvalid';
   if (!accounts.every(({ accountKey, iban }) => isValidIngSettings({ accountKey, iban, productId }))) return invalid;
   return { productId, accounts, depots };

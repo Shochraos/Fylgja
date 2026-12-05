@@ -1,4 +1,4 @@
-import type { RunKind } from '../storage/postgres-login-runs';
+import type { RunKind } from '../banking/run-kind';
 
 export type StartResult = 'started' | 'runInProgress';
 

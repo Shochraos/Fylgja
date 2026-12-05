@@ -7,11 +7,12 @@ import { createIngConnection, type IngConnection } from '../banking/fints/ing-co
 import type { FailureReason } from '../banking/fints/types';
 import { listLogin } from '../banking/login-listing';
 import { type LoginSyncResult, syncLogin } from '../banking/login-sync';
+import type { RunKind } from '../banking/run-kind';
 import { type RunResult, type RunSummary, summarizeListing, summarizeSync } from '../banking/run-summary';
 import { syncWindow } from '../banking/sync-window';
 import type { Database } from '../storage/database';
 import type { PostgresBankCredentials } from '../storage/postgres-bank-credentials';
-import type { PostgresLoginRuns, RunKind } from '../storage/postgres-login-runs';
+import type { PostgresLoginRuns } from '../storage/postgres-login-runs';
 import { type LoginStores, loadLoginStores } from './login-stores';
 
 type LoginRuns = Pick<PostgresLoginRuns, 'start' | 'finish' | 'recordDepot' | 'replaceListing'>;
