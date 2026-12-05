@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { maxConfigBytes, readConfigText, writeConfigText } from '../src/config/config-file';
@@ -76,6 +76,19 @@ test('reports a missing directory and leaves no temporary file', async () => {
   const missing = join(folder, 'absent', 'config.yaml');
   expect(await writeConfigText(missing, 'version: 1\n')).toBe('configUnwritable');
   expect(await readdir(folder)).toEqual([]);
+});
+
+test('reports a completed rename as written when the directory cannot be synced', async () => {
+  await writeFile(configPath, 'old\n');
+  await chmod(folder, 0o300);
+  try {
+    if (process.getuid?.() !== 0) await expect(open(folder, 'r')).rejects.toThrow();
+    expect(await writeConfigText(configPath, 'new\n')).toBe('written');
+  } finally {
+    await chmod(folder, 0o700);
+  }
+  expect(await readFile(configPath, 'utf8')).toBe('new\n');
+  expect(await temporaryFiles(folder)).toEqual([]);
 });
 
 test('keeps the old content and leaves no temporary file when the rename fails', async () => {

@@ -69,10 +69,10 @@ export async function writeConfigText(path: string, text: string): Promise<'writ
   try {
     await writeDurably(temporaryPath, text);
     await rename(temporaryPath, path);
-    await syncDirectory(directory);
-    return 'written';
   } catch {
     await unlink(temporaryPath).catch(() => undefined);
     return 'configUnwritable';
   }
+  await syncDirectory(directory).catch(() => undefined);
+  return 'written';
 }
