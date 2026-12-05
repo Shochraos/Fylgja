@@ -1,6 +1,9 @@
 import { z } from 'zod';
+import { accountKinds, runResults } from '../read-api/bank-login-json';
 
-export const loginIdParam = z.object({ id: z.guid().refine((id) => id === id.toLowerCase()) });
+export const lowercaseGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const loginIdParam = z.object({ id: z.string().regex(lowercaseGuid) });
 
 export const newLoginBody = z.strictObject({
   bank: z.unknown().optional(),
@@ -21,7 +24,7 @@ const trackedAccount = z.object({
   id: z.string(),
   displayName: z.string(),
   iban: z.string(),
-  kind: z.string().nullable(),
+  kind: z.enum(accountKinds).nullable(),
   through: z.iso.date().nullable(),
   lastResult: z.string().nullable(),
   lastReason: z.string().nullable(),
@@ -50,7 +53,7 @@ export const loginResponse = z.object({
       kind: runKind,
       startedAt: timestamp,
       finishedAt: timestamp.nullable(),
-      result: z.string().nullable(),
+      result: z.enum(runResults).nullable(),
       reason: z.string().nullable(),
     })
     .nullable(),

@@ -35,6 +35,7 @@ test('lists the reasons in order', () => {
     'loginDuplicate',
     'runInProgress',
     'bankUnsupported',
+    'recoveryFailed',
     'internalError',
   ]);
 });
@@ -73,6 +74,6 @@ test('maps every reason to its status', () => {
     409: ['usernameTaken', 'syncRunning', 'identityInUse', 'lastSignInMethod', 'loginDuplicate', 'runInProgress'],
     429: ['tooManyAttempts'],
     502: ['oidcDiscoveryFailed'],
-    500: ['internalError'],
+    500: ['recoveryFailed', 'internalError'],
   });
 });

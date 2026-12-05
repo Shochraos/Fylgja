@@ -3090,9 +3090,18 @@
                                   "type": "string"
                                 },
                                 "kind": {
-                                  "type": [
-                                    "string",
-                                    "null"
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "checking",
+                                        "savings",
+                                        "creditCard"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
                                   ]
                                 },
                                 "lastReason": {
@@ -3250,9 +3259,25 @@
                                     ]
                                   },
                                   "result": {
-                                    "type": [
-                                      "string",
-                                      "null"
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "complete",
+                                          "partial",
+                                          "actionRequired",
+                                          "authHalted",
+                                          "recoveryRequired",
+                                          "busy",
+                                          "failed",
+                                          "credentialsMissing",
+                                          "credentialsUnreadable",
+                                          "bankAccessUnconfigured"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
                                     ]
                                   },
                                   "startedAt": {
@@ -3419,9 +3444,18 @@
                             "type": "string"
                           },
                           "kind": {
-                            "type": [
-                              "string",
-                              "null"
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "checking",
+                                  "savings",
+                                  "creditCard"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "lastReason": {
@@ -3579,9 +3613,25 @@
                               ]
                             },
                             "result": {
-                              "type": [
-                                "string",
-                                "null"
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "complete",
+                                    "partial",
+                                    "actionRequired",
+                                    "authHalted",
+                                    "recoveryRequired",
+                                    "busy",
+                                    "failed",
+                                    "credentialsMissing",
+                                    "credentialsUnreadable",
+                                    "bankAccessUnconfigured"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
                               ]
                             },
                             "startedAt": {
@@ -3759,8 +3809,7 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -3892,8 +3941,7 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -3919,9 +3967,18 @@
                             "type": "string"
                           },
                           "kind": {
-                            "type": [
-                              "string",
-                              "null"
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "checking",
+                                  "savings",
+                                  "creditCard"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "lastReason": {
@@ -4079,9 +4136,25 @@
                               ]
                             },
                             "result": {
-                              "type": [
-                                "string",
-                                "null"
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "complete",
+                                    "partial",
+                                    "actionRequired",
+                                    "authHalted",
+                                    "recoveryRequired",
+                                    "busy",
+                                    "failed",
+                                    "credentialsMissing",
+                                    "credentialsUnreadable",
+                                    "bankAccessUnconfigured"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
                               ]
                             },
                             "startedAt": {
@@ -4230,8 +4303,7 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -4271,9 +4343,18 @@
                             "type": "string"
                           },
                           "kind": {
-                            "type": [
-                              "string",
-                              "null"
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "checking",
+                                  "savings",
+                                  "creditCard"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "lastReason": {
@@ -4431,9 +4512,25 @@
                               ]
                             },
                             "result": {
-                              "type": [
-                                "string",
-                                "null"
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "complete",
+                                    "partial",
+                                    "actionRequired",
+                                    "authHalted",
+                                    "recoveryRequired",
+                                    "busy",
+                                    "failed",
+                                    "credentialsMissing",
+                                    "credentialsUnreadable",
+                                    "bankAccessUnconfigured"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
                               ]
                             },
                             "startedAt": {
@@ -4608,8 +4705,7 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -4761,8 +4857,7 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -4788,9 +4883,18 @@
                             "type": "string"
                           },
                           "kind": {
-                            "type": [
-                              "string",
-                              "null"
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "checking",
+                                  "savings",
+                                  "creditCard"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "lastReason": {
@@ -4948,9 +5052,25 @@
                               ]
                             },
                             "result": {
-                              "type": [
-                                "string",
-                                "null"
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "complete",
+                                    "partial",
+                                    "actionRequired",
+                                    "authHalted",
+                                    "recoveryRequired",
+                                    "busy",
+                                    "failed",
+                                    "credentialsMissing",
+                                    "credentialsUnreadable",
+                                    "bankAccessUnconfigured"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
                               ]
                             },
                             "startedAt": {
@@ -5147,8 +5267,7 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -5297,7 +5416,7 @@
                   "properties": {
                     "error": {
                       "enum": [
-                        "internalError"
+                        "recoveryFailed"
                       ],
                       "type": "string"
                     }
@@ -5309,7 +5428,7 @@
                 }
               }
             },
-            "description": "internalError"
+            "description": "recoveryFailed"
           }
         },
         "summary": "Close an interrupted run; the login stays halted until its credentials are saved again"
@@ -5325,8 +5444,7 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             }
           }
@@ -5352,9 +5470,18 @@
                             "type": "string"
                           },
                           "kind": {
-                            "type": [
-                              "string",
-                              "null"
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "checking",
+                                  "savings",
+                                  "creditCard"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "lastReason": {
@@ -5512,9 +5639,25 @@
                               ]
                             },
                             "result": {
-                              "type": [
-                                "string",
-                                "null"
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "complete",
+                                    "partial",
+                                    "actionRequired",
+                                    "authHalted",
+                                    "recoveryRequired",
+                                    "busy",
+                                    "failed",
+                                    "credentialsMissing",
+                                    "credentialsUnreadable",
+                                    "bankAccessUnconfigured"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
                               ]
                             },
                             "startedAt": {

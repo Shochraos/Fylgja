@@ -94,3 +94,19 @@ test('a running run shows the kind and start time the runner keeps, whatever the
   expect(bankLoginJson(state({ lastRun: { ...unfinished, finishedAt, result: 'complete' } }), running).run).toEqual(expected);
   expect(loginResponse.parse(bankLoginJson(state(), running))).toMatchObject({ run: expected });
 });
+
+test('a stored result or account kind outside the closed sets is shown as null', () => {
+  const account = {
+    id: 'a1',
+    displayName: 'Giro',
+    iban: 'DE57500105170000000042',
+    kind: 'loan',
+    through: null,
+    lastResult: null,
+    lastReason: null,
+  };
+  const json = bankLoginJson(state({ lastRun: { ...unfinished, finishedAt, result: 'exploded' }, accounts: [account] }), undefined);
+  expect(json.lastRun?.result).toBeNull();
+  expect(json.accounts[0]?.kind).toBeNull();
+  expect(loginResponse.parse(json)).toEqual(json);
+});

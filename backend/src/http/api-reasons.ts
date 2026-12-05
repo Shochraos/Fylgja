@@ -33,6 +33,7 @@ export const apiReasons = [
   'loginDuplicate',
   'runInProgress',
   'bankUnsupported',
+  'recoveryFailed',
   'internalError',
 ] as const;
 
@@ -71,5 +72,6 @@ export const apiReasonStatus = {
   loginDuplicate: 409,
   runInProgress: 409,
   bankUnsupported: 400,
+  recoveryFailed: 500,
   internalError: 500,
 } as const satisfies Record<ApiReason, ContentfulStatusCode>;

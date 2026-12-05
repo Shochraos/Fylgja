@@ -1,6 +1,26 @@
+import type { RunResult } from '../banking/run-summary';
 import type { LastRun, LoginState, TrackedAccount, TrackedDepot } from '../storage/postgres-bank-logins';
 import type { RunningRun } from '../sync-jobs/login-runner';
 import { timestamp } from './read-json';
+
+export const runResults = [
+  'complete',
+  'partial',
+  'actionRequired',
+  'authHalted',
+  'recoveryRequired',
+  'busy',
+  'failed',
+  'credentialsMissing',
+  'credentialsUnreadable',
+  'bankAccessUnconfigured',
+] as const satisfies readonly RunResult[];
+
+export const accountKinds = ['checking', 'savings', 'creditCard'] as const;
+
+function oneOf<T extends string>(values: readonly T[], value: string | null): T | null {
+  return values.find((candidate) => candidate === value) ?? null;
+}
 
 function runJson(running: RunningRun | undefined) {
   return running === undefined ? null : { kind: running.kind, startedAt: running.startedAt.toISOString() };
@@ -12,14 +32,14 @@ function lastRunJson(lastRun: LastRun | null) {
     kind: lastRun.kind,
     startedAt: lastRun.startedAt.toISOString(),
     finishedAt: timestamp(lastRun.finishedAt),
-    result: lastRun.result,
+    result: oneOf(runResults, lastRun.result),
     reason: lastRun.reason,
   };
 }
 
 function trackedAccountJson(account: TrackedAccount) {
   const { id, displayName, iban, kind, through, lastResult, lastReason } = account;
-  return { id, displayName, iban, kind, through, lastResult, lastReason };
+  return { id, displayName, iban, kind: oneOf(accountKinds, kind), through, lastResult, lastReason };
 }
 
 function trackedDepotJson(depot: TrackedDepot) {

@@ -676,6 +676,22 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
     });
   });
 
+  test('a recovery that cannot close the run answers recoveryFailed every time and leaves the run interrupted', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await signedInUser(harness, 'alice');
+      const login = await created(harness, cookie);
+      await harness.server.sql`
+        insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
+        values ('foreign-bank-account', '12345678', ${fakeIng.iban}, 'EUR', ${login.id}, now())`;
+      await harness.server.sql`update bank_logins set run_started_at = now() where id = ${login.id}`;
+      for (let attempt = 0; attempt < 2; attempt += 1)
+        await expectFailure(await harness.call('POST', `/api/bank-logins/${login.id}/recover`, cookie), 500, 'recoveryFailed');
+      expect(await loginOf(harness, login.id, cookie)).toMatchObject({ interrupted: true, authHalted: false });
+      expect(harness.bank.built()).toBe(0);
+      expectNoCredentials(harness);
+    });
+  });
+
   test('a started run that never finished and is not running is shown as is, not as running', async () => {
     await withHarness(async (harness) => {
       const { cookie } = await signedInUser(harness, 'alice');

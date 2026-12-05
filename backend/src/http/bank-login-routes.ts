@@ -206,7 +206,7 @@ export function createBankLoginRoutes(context: AppContext) {
         description: bodylessWrite,
         responses: {
           200: describedJson('Whether a run was recovered', recoverResponse),
-          ...failureResponses(...runFailures, 'syncRunning', 'internalError'),
+          ...failureResponses(...runFailures, 'syncRunning', 'recoveryFailed'),
         },
       }),
       writes,
@@ -218,7 +218,7 @@ export function createBankLoginRoutes(context: AppContext) {
         const recovered = await context.runner.exclusive(id, () => recoverLoginRun(context.db, context.sessionKey, id));
         if (recovered === 'runInProgress') return fail(c, recovered);
         if (recovered.kind === 'recovered' || recovered.kind === 'notNeeded') return c.json({ result: recovered.kind }, 200);
-        return fail(c, recovered.kind === 'busy' ? 'syncRunning' : 'internalError');
+        return fail(c, recovered.kind === 'busy' ? 'syncRunning' : 'recoveryFailed');
       },
     );
 }
