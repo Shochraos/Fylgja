@@ -17,6 +17,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { accountKinds } from '../banking/account-kind';
+import { bankKinds } from '../banking/listed-entry';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
@@ -151,7 +152,7 @@ export const bankLoginListing = pgTable(
     iban: text('iban'),
     depotNumber: text('depot_number'),
     currency: char('currency', { length: 3 }),
-    bankKind: text('bank_kind', { enum: ['checking', 'savings', 'depot', 'creditCard'] }),
+    bankKind: text('bank_kind', { enum: bankKinds }),
     supported: boolean('supported').notNull(),
     listedAt: timestamptz('listed_at').notNull(),
   },
@@ -159,7 +160,7 @@ export const bankLoginListing = pgTable(
     primaryKey({ columns: [table.loginId, table.position] }),
     check('bank_login_listing_position_check', sql`${table.position} >= 1`),
     check('bank_login_listing_entry_kind_check', sql`${table.entryKind} in ('account', 'depot')`),
-    check('bank_login_listing_bank_kind_check', sql`${table.bankKind} in ('checking', 'savings', 'depot', 'creditCard')`),
+    check('bank_login_listing_bank_kind_check', sql`${table.bankKind} in (${sql.raw(bankKinds.map((kind) => `'${kind}'`).join(', '))})`),
     check(
       'bank_login_listing_entry_check',
       sql`(${table.entryKind} = 'account' and ${table.iban} is not null and ${table.depotNumber} is null) or (${table.entryKind} = 'depot' and ${table.depotNumber} is not null)`,

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, type GetColumnData, inArray, isNull } from 'drizzle-orm';
 import type { Database } from './database';
 import type { CredentialsState, PostgresBankCredentials } from './postgres-bank-credentials';
 import { accounts, bankLogins, depotStatements, depots, syncRuns, syncState } from './schema';
@@ -57,20 +57,9 @@ export const loginStateColumns = {
   lastRunReason: bankLogins.lastRunReason,
 };
 
-export type LoginStateRow = Pick<
-  typeof bankLogins.$inferSelect,
-  | 'id'
-  | 'bankCode'
-  | 'label'
-  | 'authHalted'
-  | 'approvalNeededAt'
-  | 'runStartedAt'
-  | 'lastRunKind'
-  | 'lastRunStartedAt'
-  | 'lastRunFinishedAt'
-  | 'lastRunResult'
-  | 'lastRunReason'
->;
+export type LoginStateRow = {
+  readonly [Column in keyof typeof loginStateColumns]: GetColumnData<(typeof loginStateColumns)[Column]>;
+};
 
 function lastRunOf(row: LoginStateRow): LastRun | null {
   if (row.lastRunStartedAt === null || row.lastRunKind === null) return null;

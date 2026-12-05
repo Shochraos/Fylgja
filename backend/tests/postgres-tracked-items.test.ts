@@ -257,6 +257,32 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
     });
   });
 
+  test('a listed depot whose number cannot be padded is unsupported, matched by its raw number', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice, [depot('12-AB')]);
+      expect(await items.trackDepot(alice, loginId, { depotNumber: '12-AB', displayName: 'x' })).toEqual({ kind: 'entryUnsupported' });
+      expect(await items.trackDepot(alice, loginId, { depotNumber: '12', displayName: 'x' })).toEqual({ kind: 'notInListing' });
+      expect(await rowCounts(sql)).toEqual(eachTable(0, { bank_logins: 1 }));
+    });
+  });
+
+  test('tracking answers syncRunning at once while another transaction holds the login row', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const loginId = await login(alice);
+      await sql.begin(async (tx) => {
+        await tx`select id from bank_logins where id = ${loginId} for update`;
+        const started = performance.now();
+        expect(await items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+        expect(await items.trackDepot(alice, loginId, { depotNumber: '45', displayName: 'x' })).toEqual({ kind: 'syncRunning' });
+        expect(performance.now() - started).toBeLessThan(2000);
+      });
+      await trackedId(items.trackAccount(alice, loginId, { iban: giro, displayName: 'x' }));
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1, account_access: 1 });
+    });
+  });
+
   test('a login of another user or a missing login answers notFound', async () => {
     await withItems(async ({ sql, items, login }) => {
       const alice = await seedBareUser(sql, 'alice');

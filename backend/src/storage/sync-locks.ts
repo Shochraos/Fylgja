@@ -12,6 +12,10 @@ export function accountLockQuery(accountId: string): SQL {
             from accounts where id = ${accountId}`;
 }
 
+export function trackingLockQuery(userId: string): SQL {
+  return sql`select pg_advisory_xact_lock(hashtextextended(${`finance-tracker-tracking:${userId}`}, 0))`;
+}
+
 export type LoginLock = 'locked' | 'busy' | 'gone';
 
 export async function tryLoginLock(tx: Transaction, loginId: string): Promise<LoginLock> {

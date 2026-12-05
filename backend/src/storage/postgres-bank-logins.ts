@@ -3,6 +3,7 @@ import type { BankCredentials } from '../banking/bank-credentials';
 import { requireValid } from '../banking/fints/checks';
 import type { Database } from './database';
 import type { PostgresBankCredentials } from './postgres-bank-credentials';
+import { hasPostgresError } from './postgres-errors';
 import { deleteLoginsWithData } from './postgres-login-deletion';
 import { type LoginState, loginStateColumns, PostgresLoginState } from './postgres-login-state';
 import { bankLogins } from './schema';
@@ -22,18 +23,7 @@ export type CreateBankLoginResult =
   | { readonly kind: 'loginDuplicate' }
   | { readonly kind: 'notFound' };
 
-const foreignKeyViolation = '23503';
-const maxCauseDepth = 5;
-
-function isForeignKeyViolation(error: unknown): boolean {
-  let current = error;
-  for (let depth = 0; depth < maxCauseDepth && typeof current === 'object' && current !== null; depth += 1) {
-    const { errno, code, cause } = current as { readonly errno?: unknown; readonly code?: unknown; readonly cause?: unknown };
-    if (errno === foreignKeyViolation || code === foreignKeyViolation) return true;
-    current = cause;
-  }
-  return false;
-}
+const missingHolder = { sqlState: '23503', constraint: 'bank_logins_user_id_users_id_fk' } as const;
 
 function selectLogins(db: Database, userId: string, loginId?: string) {
   const held = eq(bankLogins.userId, userId);
@@ -73,7 +63,7 @@ export class PostgresBankLogins {
       );
     } catch (error) {
       if (error instanceof TransactionRollbackError) return { kind: 'loginDuplicate' };
-      if (isForeignKeyViolation(error)) return { kind: 'notFound' };
+      if (hasPostgresError(error, missingHolder)) return { kind: 'notFound' };
       throw error;
     }
   }

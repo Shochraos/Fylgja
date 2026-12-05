@@ -1,4 +1,6 @@
-export type BankKind = 'checking' | 'savings' | 'depot' | 'creditCard';
+export const bankKinds = ['checking', 'savings', 'depot', 'creditCard'] as const;
+
+export type BankKind = (typeof bankKinds)[number];
 
 export interface ListedEntry<Labels> {
   readonly labels: Labels;

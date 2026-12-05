@@ -1,4 +1,5 @@
 import { isValidCredential } from '../bank-credentials';
+import { maxAccountsPerLogin, maxDepotsPerLogin } from '../login-limits';
 import { isUnknownArray, requireValid } from './checks';
 
 export interface IngAccount {
@@ -19,8 +20,6 @@ export interface IngLoginProfile {
   readonly depots?: readonly IngDepot[];
 }
 
-const maxAccounts = 10;
-const maxDepots = 10;
 const productIdPattern = /^[A-Za-z0-9_-]{1,25}$/;
 
 export function isValidProductId(productId: unknown): productId is string {
@@ -43,7 +42,7 @@ export function isValidIngSettings({ accountKey, iban, productId }: { accountKey
 
 function validateDepots(depots: readonly IngDepot[] | undefined, accounts: readonly IngAccount[]) {
   if (depots === undefined) return;
-  requireValid(isUnknownArray(depots) && depots.length <= maxDepots, 'invalidProfile');
+  requireValid(isUnknownArray(depots) && depots.length <= maxDepotsPerLogin, 'invalidProfile');
   for (const { depotKey, depotNumber } of depots) {
     requireValid(isValidKey(depotKey) && typeof depotNumber === 'string' && /^\d{1,10}$/.test(depotNumber), 'invalidProfile');
   }
@@ -55,7 +54,7 @@ function validateDepots(depots: readonly IngDepot[] | undefined, accounts: reado
 
 export function validateLoginProfile({ productId, userId, pin, accounts, depots }: IngLoginProfile) {
   requireValid(isValidProductId(productId), 'invalidProfile');
-  requireValid(isUnknownArray(accounts) && accounts.length <= maxAccounts, 'invalidProfile');
+  requireValid(isUnknownArray(accounts) && accounts.length <= maxAccountsPerLogin, 'invalidProfile');
   for (const { accountKey, iban } of accounts) requireValid(isValidIngSettings({ accountKey, iban, productId }), 'invalidProfile');
   requireValid(new Set(accounts.map((account) => account.accountKey)).size === accounts.length, 'invalidProfile');
   requireValid(new Set(accounts.map((account) => account.iban)).size === accounts.length, 'invalidProfile');

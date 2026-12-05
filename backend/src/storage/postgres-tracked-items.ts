@@ -1,17 +1,19 @@
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import { type AccountKind, accountKindOf } from '../banking/account-kind';
 import { requireValid } from '../banking/fints/checks';
 import type { BankKind } from '../banking/listed-entry';
+import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import type { Database, Transaction } from './database';
+import { hasPostgresError } from './postgres-errors';
 import { deleteAccounts, deleteDepots } from './postgres-login-deletion';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { accountAccess, accounts, bankLoginListing, bankLogins, depotAccess, depots } from './schema';
-import { accountLockQuery, tryAdvisoryXactLock, tryLoginLock } from './sync-locks';
+import { accountLockQuery, trackingLockQuery, tryAdvisoryXactLock, tryLoginLock } from './sync-locks';
 import { isStoredUuid, isUuid } from './uuid-text';
 
-export const trackLimit = 10;
-
 const depotNumberDigits = 10;
+
+const lockNotAvailable = { sqlState: '55P03' } as const;
 
 export interface ListingEntry {
   readonly position: number;
@@ -29,7 +31,14 @@ export interface Listing {
   readonly entries: readonly ListingEntry[];
 }
 
-export type TrackRefusal = 'notFound' | 'notInListing' | 'entryUnsupported' | 'trackLimitReached' | 'alreadyTracked' | 'kindRequired';
+export type TrackRefusal =
+  | 'notFound'
+  | 'syncRunning'
+  | 'notInListing'
+  | 'entryUnsupported'
+  | 'trackLimitReached'
+  | 'alreadyTracked'
+  | 'kindRequired';
 
 export type TrackResult = { readonly kind: 'tracked'; readonly id: string } | { readonly kind: TrackRefusal };
 
@@ -56,6 +65,8 @@ export interface DepotChange {
 export type RemoveResult = 'done' | 'notFound' | 'syncRunning';
 
 type Reader = Database | Transaction;
+
+type HeldLogin = { readonly kind: 'held'; readonly bankCode: string } | { readonly kind: 'notFound' | 'syncRunning' };
 
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
@@ -85,14 +96,21 @@ async function readableDepotNumbers(db: Reader, userId: string): Promise<Readonl
   return new Set(rows.map((row) => paddedDepotNumber(row.depotNumber) ?? row.depotNumber));
 }
 
-async function lockHeldLogin(tx: Transaction, userId: string, loginId: string): Promise<string | undefined> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`finance-tracker-tracking:${userId}`}, 0))`);
-  const [login] = await tx
-    .select({ bankCode: bankLogins.bankCode })
-    .from(bankLogins)
-    .where(and(eq(bankLogins.id, loginId), eq(bankLogins.userId, userId)))
-    .for('update');
-  return login?.bankCode;
+async function lockHeldLogin(tx: Transaction, userId: string, loginId: string): Promise<HeldLogin> {
+  await tx.execute(trackingLockQuery(userId));
+  try {
+    const [login] = await tx.transaction((savepoint) =>
+      savepoint
+        .select({ bankCode: bankLogins.bankCode })
+        .from(bankLogins)
+        .where(and(eq(bankLogins.id, loginId), eq(bankLogins.userId, userId)))
+        .for('update', { noWait: true }),
+    );
+    return login === undefined ? { kind: 'notFound' } : { kind: 'held', bankCode: login.bankCode };
+  } catch (error) {
+    if (hasPostgresError(error, lockNotAvailable)) return { kind: 'syncRunning' };
+    throw error;
+  }
 }
 
 async function accountsOn(tx: Transaction, loginId: string): Promise<number> {
@@ -117,6 +135,18 @@ function listedEntries(db: Reader, loginId: string, entryKind: 'account' | 'depo
     .from(bankLoginListing)
     .where(and(eq(bankLoginListing.loginId, loginId), eq(bankLoginListing.entryKind, entryKind)))
     .orderBy(asc(bankLoginListing.position));
+}
+
+function listedDepot<Entry extends { readonly depotNumber: string | null }>(
+  entries: readonly Entry[],
+  depotNumber: string,
+): Entry | undefined {
+  const wanted = paddedDepotNumber(depotNumber);
+  return entries.find(
+    (candidate) =>
+      candidate.depotNumber !== null &&
+      (candidate.depotNumber === depotNumber || (wanted !== undefined && paddedDepotNumber(candidate.depotNumber) === wanted)),
+  );
 }
 
 function canTrack(userId: string, loginId: string): boolean {
@@ -165,12 +195,12 @@ export class PostgresTrackedItems {
   async trackAccount(userId: string, loginId: string, input: AccountToTrack): Promise<TrackResult> {
     if (!canTrack(userId, loginId)) return refused('notFound');
     return this.#db.transaction(async (tx) => {
-      const bankCode = await lockHeldLogin(tx, userId, loginId);
-      if (bankCode === undefined) return refused('notFound');
+      const login = await lockHeldLogin(tx, userId, loginId);
+      if (login.kind !== 'held') return refused(login.kind);
       const entry = (await listedEntries(tx, loginId, 'account')).find((candidate) => candidate.iban === input.iban);
       if (entry === undefined || entry.iban === null) return refused('notInListing');
       if (!entry.supported || entry.currency === null) return refused('entryUnsupported');
-      if ((await accountsOn(tx, loginId)) >= trackLimit) return refused('trackLimitReached');
+      if ((await accountsOn(tx, loginId)) >= maxAccountsPerLogin) return refused('trackLimitReached');
       if ((await readableIbans(tx, userId)).has(entry.iban)) return refused('alreadyTracked');
       const kind = input.kind ?? accountKindOf(entry.bankKind);
       if (kind === null) return refused('kindRequired');
@@ -178,7 +208,7 @@ export class PostgresTrackedItems {
         .insert(accounts)
         .values({
           accountKey: `a-${crypto.randomUUID()}`,
-          bankCode,
+          bankCode: login.bankCode,
           iban: entry.iban,
           currency: entry.currency,
           createdAt: new Date(),
@@ -195,22 +225,20 @@ export class PostgresTrackedItems {
 
   async trackDepot(userId: string, loginId: string, input: DepotToTrack): Promise<TrackResult> {
     if (!canTrack(userId, loginId)) return refused('notFound');
-    const wanted = paddedDepotNumber(input.depotNumber);
     return this.#db.transaction(async (tx) => {
-      const bankCode = await lockHeldLogin(tx, userId, loginId);
-      if (bankCode === undefined) return refused('notFound');
-      const entry = (await listedEntries(tx, loginId, 'depot')).find(
-        (candidate) => wanted !== undefined && candidate.depotNumber !== null && paddedDepotNumber(candidate.depotNumber) === wanted,
-      );
-      if (entry === undefined || entry.depotNumber === null || wanted === undefined) return refused('notInListing');
-      if (!entry.supported) return refused('entryUnsupported');
-      if ((await depotsOn(tx, loginId)) >= trackLimit) return refused('trackLimitReached');
-      if ((await readableDepotNumbers(tx, userId)).has(wanted)) return refused('alreadyTracked');
+      const login = await lockHeldLogin(tx, userId, loginId);
+      if (login.kind !== 'held') return refused(login.kind);
+      const entry = listedDepot(await listedEntries(tx, loginId, 'depot'), input.depotNumber);
+      if (entry === undefined || entry.depotNumber === null) return refused('notInListing');
+      const number = paddedDepotNumber(entry.depotNumber);
+      if (!entry.supported || number === undefined) return refused('entryUnsupported');
+      if ((await depotsOn(tx, loginId)) >= maxDepotsPerLogin) return refused('trackLimitReached');
+      if ((await readableDepotNumbers(tx, userId)).has(number)) return refused('alreadyTracked');
       const [row] = await tx
         .insert(depots)
         .values({
           depotKey: `d-${crypto.randomUUID()}`,
-          bankCode,
+          bankCode: login.bankCode,
           depotNumber: entry.depotNumber,
           createdAt: new Date(),
           loginId,
