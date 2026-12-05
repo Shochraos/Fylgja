@@ -255,7 +255,7 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
       });
     });
 
-    test(`a ${kind} after a server-key change records credentialsUnreadable and sends nothing`, async () => {
+    test(`a ${kind} after a session passphrase change records credentialsUnreadable and sends nothing`, async () => {
       await withJobs(async ({ db, sql, deps, seedLogin, trackAccount }) => {
         const loginId = await seedLogin({ stored: false });
         await trackAccount(loginId);

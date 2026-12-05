@@ -29,6 +29,16 @@
           }
         }
       }
+    },
+    {
+      "includes": ["tests/packaging.test.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noTemplateCurlyInString": "off"
+          }
+        }
+      }
     }
   ]
 }

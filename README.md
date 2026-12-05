@@ -409,7 +409,7 @@ Known limits:
 - An account or depot first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives it its own internal name, and the live check refuses the same IBAN or depot number on that login under another name with `accountKeyMismatch`.
 - Only ING is supported, and the step that opens the bank connection for a listing or sync is still specific to ING. It becomes bank-neutral when a second bank is added.
 - At most one run per login runs at a time, whether you started it or the scheduled sync did.
-- Run one API server per database; runs and changes of a login are kept apart only inside that process.
+- Run one API server per database and per `config` volume. Runs and changes of a login, and changes of `config.yaml`, are kept apart only inside that process; a second server would overwrite the settings changes of the first.
 - If another user tracks the same IBAN, that user gets a separate account with its own history.
 
 ### Live check on your own machine
