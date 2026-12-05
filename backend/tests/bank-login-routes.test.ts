@@ -49,6 +49,7 @@ interface Harness {
   readonly lines: readonly string[];
   readonly bodies: readonly string[];
   readonly call: (method: Method, path: string, cookie: string, body?: unknown) => Promise<Response>;
+  readonly raw: (path: string, init: RequestInit) => Promise<Response>;
 }
 
 interface SwitchableBank {
@@ -104,18 +105,22 @@ function withHarness(run: (harness: Harness) => Promise<void>): Promise<void> {
   const bank = switchableBank();
   return withServer(
     async (server) => {
-      const call = async (method: Method, path: string, cookie: string, body?: unknown): Promise<Response> => {
+      const raw = async (path: string, init: RequestInit): Promise<Response> => {
+        const response = await fetch(`${server.base}${path}`, init);
+        bodies.push(await response.clone().text());
+        return response;
+      };
+      const call = (method: Method, path: string, cookie: string, body?: unknown): Promise<Response> => {
         const headers: Record<string, string> = { cookie };
         if (method !== 'GET') {
           headers.origin = server.origin;
           headers['content-type'] = 'application/json';
         }
-        const init: RequestInit = { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
-        const response = await fetch(`${server.base}${path}`, init);
-        bodies.push(await response.clone().text());
-        return response;
+        return raw(path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       };
-      await run({ server, bank, lines, bodies, call });
+      const harness = { server, bank, lines, bodies, call, raw };
+      await run(harness);
+      expectNoCredentials(harness);
     },
     {
       clock: fakeNow,
@@ -284,7 +289,6 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       const bookings = await harness.call('GET', `/api/accounts/${accountId}/bookings?from=2025-01-01`, cookie);
       expect(bookings.status).toBe(200);
       expect(((await bookings.json()) as { bookings: unknown[] }).bookings.length).toBeGreaterThan(0);
-      expectNoCredentials(harness);
     });
   });
 
@@ -323,14 +327,13 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         '400 {"error":"bankUnsupported"}',
         '400 {"error":"labelInvalid"}',
       ]);
-      const array = await fetch(`${harness.server.base}/api/bank-logins`, {
+      const array = await harness.raw('/api/bank-logins', {
         method: 'POST',
         headers: { origin: harness.server.origin, 'content-type': 'application/json', cookie },
         body: '[]',
       });
       await expectFailure(array, 400, 'invalidRequest');
       expect(await loginCount(harness)).toBe(0);
-      expectNoCredentials(harness);
     });
   });
 
@@ -354,7 +357,6 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       await created(harness, bob.cookie);
       const listed = (await (await harness.call('GET', '/api/bank-logins', alice.cookie)).json()) as { logins: LoginBody[] };
       expect(listed.logins.map((login) => login.id)).toEqual([first.id, second.id]);
-      expectNoCredentials(harness);
     });
   });
 
@@ -401,7 +403,6 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       expect(`${replaced.status} ${await replaced.text()}`).toBe('204 ');
       expect(await storedUsername(harness.server.app, login.id)).toBe(otherCredentials.username);
       expect(await loginOf(harness, login.id, cookie)).toMatchObject({ authHalted: false, credentials: 'stored' });
-      expectNoCredentials(harness);
     });
   });
 
@@ -449,7 +450,6 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       expect((await settled(harness, login.id, cookie)).lastRun).toMatchObject({ result: 'failed', reason: 'transportFailed' });
       expect(harness.bank.built()).toBe(1);
       expect((await harness.call('PUT', `${base}/credentials`, cookie, otherCredentials)).status).toBe(204);
-      expectNoCredentials(harness);
     });
   });
 
@@ -535,7 +535,6 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       expect(await storedUsername(app, login.id)).toBe(otherCredentials.username);
       expect(harness.bank.built()).toBe(0);
       expect((await harness.call('POST', `${base}/sync`, cookie)).status).toBe(202);
-      expectNoCredentials(harness);
     });
   });
 
@@ -591,7 +590,6 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       expect(await storedUsername(harness.server.app, login.id)).toBe(fakeIng.userId);
       expect(harness.server.app.runner.running(login.id)).toBeUndefined();
       expect(harness.bank.built()).toBe(0);
-      expectNoCredentials(harness);
     });
   });
 
@@ -629,7 +627,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       const answers: string[] = [];
       for (const [method, path, body] of routes) {
         const send = (headers: Record<string, string>) =>
-          fetch(`${harness.server.base}${path}`, { method, headers: { cookie, ...headers }, body: JSON.stringify(body ?? {}) });
+          harness.raw(path, { method, headers: { cookie, ...headers }, body: JSON.stringify(body ?? {}) });
         const foreign = await send({ origin: 'http://evil.test', 'content-type': 'application/json' });
         const plain = await send({ origin: harness.server.origin, 'content-type': 'text/plain' });
         answers.push(`${method} ${foreign.status} ${await foreign.text()} ${plain.status} ${await plain.text()}`);
@@ -688,7 +686,6 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
         await expectFailure(await harness.call('POST', `/api/bank-logins/${login.id}/recover`, cookie), 500, 'recoveryFailed');
       expect(await loginOf(harness, login.id, cookie)).toMatchObject({ interrupted: true, authHalted: false });
       expect(harness.bank.built()).toBe(0);
-      expectNoCredentials(harness);
     });
   });
 
