@@ -7,14 +7,16 @@ export interface ServerSettings {
   readonly publicUrl: URL | undefined;
   readonly trustedProxies: readonly ParsedCidr[];
   readonly port: number;
+  readonly productId?: string | undefined;
 }
 
-export type ServerSettingsProblem = StoreSettingsProblem | 'publicUrlInvalid' | 'trustedProxyInvalid' | 'portInvalid';
+export type ServerSettingsProblem = StoreSettingsProblem | 'publicUrlInvalid' | 'trustedProxyInvalid' | 'portInvalid' | 'productIdInvalid';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 const defaultPort = 8080;
 const localHosts = ['localhost', '127.0.0.1'];
+const productIdPattern = /^[A-Za-z0-9_-]{1,25}$/;
 
 function parseUrl(text: string): URL | undefined {
   try {
@@ -42,6 +44,11 @@ function readPort(text: string | undefined): number | 'portInvalid' {
   return port >= 1 && port <= 65_535 ? port : 'portInvalid';
 }
 
+function readProductId(text: string | undefined): string | undefined | 'productIdInvalid' {
+  if (!text) return undefined;
+  return productIdPattern.test(text) ? text : 'productIdInvalid';
+}
+
 export async function readServerSettings(env: Env): Promise<ServerSettings | ServerSettingsProblem> {
   const store = await readStoreSettings(env);
   if (typeof store === 'string') return store;
@@ -52,5 +59,7 @@ export async function readServerSettings(env: Env): Promise<ServerSettings | Ser
   if (trustedProxies === undefined) return 'trustedProxyInvalid';
   const port = readPort(env.FINANCE_TRACKER_PORT);
   if (port === 'portInvalid') return port;
-  return { ...store, publicUrl, trustedProxies, port };
+  const productId = readProductId(env.FINANCE_TRACKER_PRODUCT_ID);
+  if (productId === 'productIdInvalid') return productId;
+  return { ...store, publicUrl, trustedProxies, port, productId };
 }

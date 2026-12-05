@@ -6,6 +6,8 @@ import { retryUntilReady, waitingForDatabase } from '../src/live-check/database-
 import { closeDatabase, type Database } from '../src/storage/database';
 import { openMigratedDatabase } from '../src/storage/migrated-database';
 
+const runSettleMs = 30_000;
+
 interface StopSignal {
   readonly stopped: Promise<void>;
   readonly requested: () => boolean;
@@ -32,12 +34,10 @@ function listenForStop(): StopSignal {
 
 async function serve(db: Database, settings: ServerSettings, signal: StopSignal): Promise<number> {
   if (signal.requested()) return 0;
+  const context = createAppContext(db, settings, () => new Date());
   let server: ReturnType<typeof startServer>;
   try {
-    server = startServer(
-      createAppContext(db, settings, () => new Date()),
-      { port: settings.port, hostname: '0.0.0.0' },
-    );
+    server = startServer(context, { port: settings.port, hostname: '0.0.0.0' });
   } catch {
     report('startFailed');
     return 1;
@@ -45,6 +45,7 @@ async function serve(db: Database, settings: ServerSettings, signal: StopSignal)
   process.stdout.write(`Listening on port ${settings.port}.\n`);
   await signal.stopped;
   await server.stop();
+  await context.runner.settle(runSettleMs);
   return 0;
 }
 

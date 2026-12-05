@@ -9,6 +9,7 @@ test('reuses the live check texts for store settings', () => {
     'sessionKeyMissing',
     'sessionKeyInvalid',
     'databaseUnavailable',
+    'productIdInvalid',
   ] as const) {
     expect(serverMessages[problem]).toBe(setupMessages[problem]);
   }

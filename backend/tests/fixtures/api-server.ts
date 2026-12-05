@@ -1,5 +1,6 @@
 import type { SQL } from 'bun';
 import type { Hono } from 'hono';
+import type { FinTSTransport } from 'lib-fints';
 import type { OidcClient } from '../../src/auth/oidc-client';
 import type { LogWriter } from '../../src/http/access-log';
 import type { ApiEnv } from '../../src/http/api-env';
@@ -7,6 +8,7 @@ import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { offlineBankTransport } from './api-routes';
 import { newKey, withClient } from './postgres-store';
 import { withTestDatabase } from './test-database';
 
@@ -18,9 +20,12 @@ export interface ApiServerOptions {
   readonly testRoutes?: (app: AppContext) => Hono<ApiEnv>;
   readonly accessLog?: LogWriter;
   readonly clock?: () => Date;
-  readonly settings?: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies'>>;
+  readonly settings?: Partial<Pick<ServerSettings, 'publicUrl' | 'trustedProxies' | 'productId'>>;
   readonly oidcClient?: OidcClient;
+  readonly bankTransport?: () => FinTSTransport;
 }
+
+const runSettleMs = 30_000;
 
 export interface ApiServer {
   readonly app: AppContext;
@@ -53,7 +58,7 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'oidcClient'>;
+export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'oidcClient' | 'bankTransport'>;
 
 async function withContext(options: AppContextOptions, run: (app: AppContext, url: string) => Promise<void>): Promise<void> {
   await withTestDatabase(async (url) => {
@@ -66,9 +71,17 @@ async function withContext(options: AppContextOptions, run: (app: AppContext, ur
       port: 0,
       ...options.settings,
     };
+    const app = createAppContext(
+      db,
+      settings,
+      options.clock ?? (() => apiServerStart),
+      options.oidcClient,
+      options.bankTransport ?? offlineBankTransport,
+    );
     try {
-      await run(createAppContext(db, settings, options.clock ?? (() => apiServerStart), options.oidcClient), url);
+      await run(app, url);
     } finally {
+      await app.runner.settle(runSettleMs);
       await closeDatabase(db);
     }
   });

@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import type { FinTSTransport } from 'lib-fints';
 import type { ApiEnv } from '../../src/http/api-env';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { createServerApp } from '../../src/http/server-app';
@@ -16,6 +17,8 @@ export const publicRoutes: readonly string[] = [
   'GET /api/auth/oidc/callback',
 ];
 
+export const offlineBankTransport = (): FinTSTransport => () => Promise.reject(new Error('offline test transport'));
+
 export function routeKeys(app: Hono<ApiEnv>): readonly string[] {
   return [...new Set(app.routes.filter((route) => route.method !== 'ALL').map((route) => `${route.method} ${route.path}`))];
 }
@@ -25,7 +28,7 @@ export async function withOfflineContext<T>(run: (context: AppContext) => T | Pr
   const db = openDatabase(url);
   const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
   try {
-    return await run(createAppContext(db, settings, () => new Date()));
+    return await run(createAppContext(db, settings, () => new Date(), undefined, offlineBankTransport));
   } finally {
     await closeDatabase(db);
   }
