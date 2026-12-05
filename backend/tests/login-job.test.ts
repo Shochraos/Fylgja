@@ -3,6 +3,7 @@ import type { SQL } from 'bun';
 import type { FinTSTransport } from 'lib-fints';
 import { accountDay } from '../src/banking/fints/checks';
 import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow } from '../src/banking/fints/fake-ing-bank';
+import type { ReadWindow } from '../src/banking/fints/types';
 import type { RunSummary } from '../src/banking/run-summary';
 import { syncWindow } from '../src/banking/sync-window';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
@@ -23,16 +24,17 @@ type Scenario = Parameters<typeof fakeIngBank>[0];
 interface Bank {
   readonly transport: () => FinTSTransport;
   readonly requests: () => number;
+  readonly seen?: readonly string[];
 }
 
-function countingBank(scenario: Scenario): Bank {
-  const bank = fakeIngBank(scenario, 'mt940', expectedWindow);
+function countingBank(scenario: Scenario, window: ReadWindow = expectedWindow): Bank {
+  const bank = fakeIngBank(scenario, 'mt940', window);
   let requests = 0;
   const exchange: FinTSTransport = (url, wire) => {
     requests += 1;
     return bank.exchange(url, wire);
   };
-  return { transport: () => exchange, requests: () => requests };
+  return { transport: () => exchange, requests: () => requests, seen: bank.seen };
 }
 
 interface Context {
@@ -123,6 +125,32 @@ async function storedText(sql: SQL): Promise<string> {
   return texts.join('\n');
 }
 
+const unreachableBank = (): Bank => {
+  let requests = 0;
+  return {
+    transport: () => () => {
+      requests += 1;
+      return Promise.reject(new Error('bank unreachable'));
+    },
+    requests: () => requests,
+  };
+};
+
+async function requestsOfRun(bank: Bank, withDepot: boolean): Promise<{ summary: RunSummary; requests: number; depotResults: unknown }> {
+  let observed: { summary: RunSummary; requests: number; depotResults: unknown } | undefined;
+  await withJobs(async ({ sql, deps, seedLogin, trackAccount, trackDepot }) => {
+    const loginId = await seedLogin();
+    await trackAccount(loginId);
+    if (withDepot) await trackDepot(loginId);
+    const summary = await runLoginJob(deps(bank), loginId, 'sync');
+    const depotResults = await sql`select last_result, last_run_at from depots`;
+    expect(await bankData(sql)).toMatchObject({ statements: 0 });
+    observed = { summary, requests: bank.requests(), depotResults };
+  });
+  if (observed === undefined) throw new Error('no run');
+  return observed;
+}
+
 function refused(result: RunSummary['result']): RunSummary {
   return { result, reason: null, approvalRequested: false };
 }
@@ -202,8 +230,7 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
       const loginId = await seedLogin();
       expect(await runLoginJob(deps(countingBank('several-accounts')), loginId, 'listing')).toEqual(refused('complete'));
       const before = await sql`select * from bank_login_listing where login_id = ${loginId} order by position`;
-      const unreachable: Bank = { transport: () => () => Promise.reject(new Error('bank unreachable')), requests: () => 0 };
-      expect(await runLoginJob(deps(unreachable), loginId, 'listing')).toEqual({
+      expect(await runLoginJob(deps(unreachableBank()), loginId, 'listing')).toEqual({
         result: 'failed',
         reason: 'transportFailed',
         approvalRequested: false,
@@ -392,6 +419,41 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
       });
       expect(await sql`select * from bank_login_listing where login_id = ${loginId} order by position`).toEqual(before);
       expect(await loginRow(sql, loginId)).toMatchObject({ last_run_result: 'failed', last_run_reason: 'deliveryFailed' });
+    });
+  });
+
+  for (const [name, bank] of [
+    ['an account approval request', () => countingBank('challenge')],
+    ['a rejected login', () => countingBank('rejected')],
+    ['an unreachable bank', unreachableBank],
+  ] as const) {
+    test(`${name} with a tracked depot leaves the depot unread`, async () => {
+      const accountOnly = await requestsOfRun(bank(), false);
+      const withDepot = await requestsOfRun(bank(), true);
+      expect(withDepot.summary).toEqual(accountOnly.summary);
+      expect(['actionRequired', 'authHalted', 'failed']).toContain(withDepot.summary.result);
+      expect(withDepot.requests).toBeGreaterThan(0);
+      expect(withDepot.requests).toBe(accountOnly.requests);
+      expect(withDepot.depotResults).toEqual([{ last_result: null, last_run_at: null }]);
+    });
+  }
+
+  test('a second sync reads from the stored checkpoint day', async () => {
+    await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
+      const loginId = await seedLogin();
+      await trackAccount(loginId);
+      expect(await runLoginJob(deps(countingBank('initial')), loginId, 'sync')).toEqual(refused('complete'));
+      const checkpoint = { accountKey: fakeIng.accountKey, from: expectedWindow.to, to: expectedWindow.to };
+      expect(syncWindow(expectedWindow.to, accountDay(fakeNow()))).toEqual({ from: checkpoint.from, to: checkpoint.to });
+      const second = countingBank('initial', checkpoint);
+      await runLoginJob(deps(second), loginId, 'sync');
+      expect(second.seen).toContain('HKKAZ');
+      const runs: { window_from: string; window_to: string }[] = await sql`
+        select window_from::text, window_to::text from sync_runs order by id`;
+      expect(runs).toEqual([
+        { window_from: expectedWindow.from, window_to: expectedWindow.to },
+        { window_from: checkpoint.from, window_to: checkpoint.to },
+      ]);
     });
   });
 
