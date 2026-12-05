@@ -75,7 +75,8 @@ test('replaces an existing file', async () => {
 test('reports a missing directory and leaves no temporary file', async () => {
   const missing = join(folder, 'absent', 'config.yaml');
   expect(await writeConfigText(missing, 'version: 1\n')).toBe('configUnwritable');
-  expect(await readdir(folder)).toEqual([]);
+  await expect(stat(join(folder, 'absent'))).rejects.toThrow();
+  expect(await readdir(folder, { recursive: true })).toEqual([]);
 });
 
 test('reports a completed rename as written when the directory cannot be synced', async () => {

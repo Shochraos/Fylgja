@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { type AppConfig, defaultAppConfig } from '../src/config/app-config';
-import { type ConfigPath, parseConfigDocument, serializeConfigDocument } from '../src/config/config-document';
+import { type ConfigDocumentProblem, type ConfigPath, parseConfigDocument, serializeConfigDocument } from '../src/config/config-document';
+import { configProblemMessage } from '../src/config/config-messages';
 
 const canonicalDefault = [
   'version: 1',
@@ -115,6 +116,7 @@ describe('unknown keys', () => {
       const problem = parsed(document);
       expect(problem).toEqual({ kind: 'configKeyUnknown' });
       expect(JSON.stringify(problem)).not.toContain('leakedsecretkey');
+      expect(configProblemMessage(problem as ConfigDocumentProblem)).not.toContain('leakedsecretkey');
     }
   });
 });

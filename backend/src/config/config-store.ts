@@ -1,9 +1,9 @@
 import type { AppConfig } from './app-config';
-import { serializeConfigDocument } from './config-document';
+import { parseConfigDocument, serializeConfigDocument } from './config-document';
 import { writeConfigText } from './config-file';
 
 type ConfigWriter = (path: string, text: string) => Promise<'written' | 'configUnwritable'>;
-type ConfigListener = (config: AppConfig) => void;
+type ConfigListener = (config: AppConfig) => unknown;
 
 export class ConfigStore {
   readonly #path: string;
@@ -43,7 +43,9 @@ export class ConfigStore {
   ): Promise<'saved' | F | 'settingsWriteFailed'> {
     const next = await change(this.#current);
     if (typeof next === 'string') return next;
-    const written = await this.#write(this.#path, serializeConfigDocument(next));
+    const text = serializeConfigDocument(next);
+    if (!Bun.deepEquals(parseConfigDocument(text), next)) return 'settingsWriteFailed';
+    const written = await this.#write(this.#path, text);
     if (written !== 'written') return 'settingsWriteFailed';
     this.#current = next;
     this.#notify(next);
@@ -53,7 +55,8 @@ export class ConfigStore {
   #notify(config: AppConfig): void {
     for (const { listener } of [...this.#listeners]) {
       try {
-        listener(config);
+        const result = listener(config);
+        if (result instanceof Promise) result.catch(() => undefined);
       } catch {}
     }
   }

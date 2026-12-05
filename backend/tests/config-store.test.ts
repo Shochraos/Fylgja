@@ -120,3 +120,39 @@ test('an unsubscribed listener is not notified', async () => {
   await store.update((current) => ({ ...current, registrationOpen: true }));
   expect(notified).toEqual([]);
 });
+
+test('an async listener that rejects does not affect the save or other listeners', async () => {
+  const store = new ConfigStore(configPath, defaultAppConfig, recordingWriter().write);
+  const unhandled: unknown[] = [];
+  const recordUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', recordUnhandled);
+  try {
+    const notified: AppConfig[] = [];
+    store.subscribe(async () => {
+      throw new Error('x');
+    });
+    store.subscribe((config) => notified.push(config));
+    expect(await store.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
+    await Bun.sleep(10);
+    expect(notified).toHaveLength(1);
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', recordUnhandled);
+  }
+});
+
+test('a config that does not survive a round trip writes nothing', async () => {
+  const { writes, write } = recordingWriter();
+  const store = new ConfigStore(configPath, defaultAppConfig, write);
+  const notified: AppConfig[] = [];
+  store.subscribe((config) => notified.push(config));
+  const changes: ((current: AppConfig) => AppConfig)[] = [
+    (current) => ({ ...current, productId: 'bad!' }),
+    (current) => ({ ...current, sync: { enabled: true, time: { hour: 25, minute: 0 } } }),
+    (current) => ({ ...current, sync: { enabled: true, time: { hour: 6.5, minute: 0 } } }),
+  ];
+  for (const change of changes) expect(await store.update(change)).toBe('settingsWriteFailed');
+  expect(writes).toEqual([]);
+  expect(notified).toEqual([]);
+  expect(store.current()).toEqual(defaultAppConfig);
+});
