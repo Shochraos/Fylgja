@@ -34,6 +34,15 @@ const nativeRoutes = [
   'GET /api/depots/:id/statements',
   'GET /api/depots/:id/statements/:statementId',
   'GET /api/depots/:id/latest',
+  'GET /api/bank-logins',
+  'POST /api/bank-logins',
+  'GET /api/bank-logins/:id',
+  'PATCH /api/bank-logins/:id',
+  'PUT /api/bank-logins/:id/credentials',
+  'DELETE /api/bank-logins/:id',
+  'POST /api/bank-logins/:id/listing',
+  'POST /api/bank-logins/:id/sync',
+  'POST /api/bank-logins/:id/recover',
 ];
 
 const queryParameters: Record<string, readonly string[]> = {
@@ -57,7 +66,7 @@ interface Operation {
   readonly responses?: Record<string, DescribedResponse>;
 }
 
-test('mounts the health, setup, auth, OIDC, admin and read sub-apps under /api', async () => {
+test('mounts the health, setup, auth, OIDC, admin, read and bank login sub-apps under /api', async () => {
   await withOfflineContext((context) => {
     expect([...routeKeys(createApi(context))].sort()).toEqual([...nativeRoutes].sort());
   });

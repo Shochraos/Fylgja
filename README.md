@@ -174,6 +174,8 @@ These routes need a session:
 - `GET /api/accounts` lists the accounts and depots you can see.
 - `GET /api/accounts/:id/bookings`, `GET /api/accounts/:id/pending`, `GET /api/accounts/:id/balances` and `GET /api/accounts/:id/runs` show the bookings, the pending entries, the booked balances and the recent runs of one account.
 - `GET /api/depots/:id/statements`, `GET /api/depots/:id/statements/:statementId` and `GET /api/depots/:id/latest` show the saved snapshots of one depot and their holdings.
+- `GET /api/bank-logins` lists your bank logins and `GET /api/bank-logins/:id` shows one with its current run, its last run and its tracked accounts and depots. `POST /api/bank-logins` adds one with `{ "bank": "ing", "label", "username", "pin" }`; the server stores the username and PIN sealed and never returns them. `PATCH /api/bank-logins/:id` renames it with `{ "label" }`, `PUT /api/bank-logins/:id/credentials` replaces the username and PIN with `{ "username", "pin" }` and `DELETE /api/bank-logins/:id` deletes it with its accounts, depots and their history.
+- `POST /api/bank-logins/:id/listing` and `POST /api/bank-logins/:id/sync` start a background run and answer `202` with the login; poll `GET /api/bank-logins/:id` until `run` is `null`. `POST /api/bank-logins/:id/recover` closes an interrupted run. These three need no body.
 
 These routes need an admin session:
 
@@ -212,6 +214,11 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `publicUrlMissing` | OIDC needs `FINANCE_TRACKER_PUBLIC_URL`. |
 | `identityInUse` | This provider identity is linked to another user. |
 | `lastSignInMethod` | The user has no password, so the identity cannot be unlinked. |
+| `credentialsInvalid` | The bank username or PIN is empty, too long or holds characters the bank does not accept. |
+| `labelInvalid` | The bank login name is empty, longer than 100 characters or holds control characters. |
+| `loginDuplicate` | You already stored this bank username in another bank login. |
+| `runInProgress` | A run of this bank login is in progress. |
+| `bankUnsupported` | The bank is not supported; only `ing` is. |
 | `internalError` | The server failed unexpectedly. |
 
 The API runs on Hono. Every response carries browser security headers: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Strict-Transport-Security: max-age=15552000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy` set to `same-origin`. Browsers ignore the `Strict-Transport-Security` header over plain `http://localhost`. Every response also carries `Cache-Control: no-store`. Each response also carries an `X-Request-Id` header with a fresh UUID. The only exception is the last-resort `{ "error": "internalError" }` answer that Bun sends when an error escapes the Hono app; it has no request ID. The server never takes over a request ID that the client sends.

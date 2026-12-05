@@ -28,6 +28,11 @@ export const apiReasons = [
   'publicUrlMissing',
   'identityInUse',
   'lastSignInMethod',
+  'credentialsInvalid',
+  'labelInvalid',
+  'loginDuplicate',
+  'runInProgress',
+  'bankUnsupported',
   'internalError',
 ] as const;
 
@@ -61,5 +66,10 @@ export const apiReasonStatus = {
   publicUrlMissing: 400,
   identityInUse: 409,
   lastSignInMethod: 409,
+  credentialsInvalid: 400,
+  labelInvalid: 400,
+  loginDuplicate: 409,
+  runInProgress: 409,
+  bankUnsupported: 400,
   internalError: 500,
 } as const satisfies Record<ApiReason, ContentfulStatusCode>;
