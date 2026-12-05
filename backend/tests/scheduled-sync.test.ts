@@ -449,9 +449,9 @@ async function lastRun(sql: SQL, loginId: string): Promise<LastRun | undefined> 
   return row;
 }
 
-function countingBank() {
+function countingBank(scenario: 'initial' | 'init-rejected' = 'initial') {
   const window = { accountKey: fakeIng.accountKey, ...syncWindow(null, accountDay(fakeNow())) };
-  const bank = fakeIngBank('initial', 'mt940', window);
+  const bank = fakeIngBank(scenario, 'mt940', window);
   let requests = 0;
   const exchange: FinTSTransport = (url, wire) => {
     requests += 1;
@@ -508,6 +508,57 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
           expect(bank.requests()).toBeGreaterThan(0);
           expect(await lastRun(sql, loginId)).toMatchObject({ auth_halted: false, last_run_kind: 'sync', last_run_result: 'complete' });
           expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.', 'Scheduled sync: 1 started, 0 skipped.']);
+        });
+      } finally {
+        await closeDatabase(db);
+      }
+    });
+  });
+
+  test('a login the bank refuses is halted by the first pass and not started by the next', async () => {
+    const key = await newKey();
+    await withTestDatabase(async (url) => {
+      const db = openDatabase(url);
+      try {
+        await withClient(url, async (sql) => {
+          const userId = await seedBareUser(sql, 'alice');
+          const loginId = crypto.randomUUID();
+          await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at)
+            values (${loginId}, ${loginId}, ${ingBankCode}, ${userId}, now())`;
+          const credentials = new PostgresBankCredentials(db, key);
+          expect(await credentials.save(loginId, { username: fakeIng.userId, pin: fakeIng.pin }, fakeNow())).toBe('saved');
+          await sql`insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
+            values (${fakeIng.accountKey}, ${ingBankCode}, ${fakeIng.iban}, 'EUR', ${loginId}, now())`;
+          const bank = countingBank('init-rejected');
+          const jobDeps = {
+            db,
+            sessionKey: key,
+            credentials,
+            runs: new PostgresLoginRuns(db),
+            productId: fakeIng.productId,
+            transport: bank.transport,
+            clock: fakeNow,
+          };
+          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow);
+          const logs: string[] = [];
+          const sync = new ScheduledSync({
+            runner,
+            logins: new PostgresScheduledLogins(db),
+            time: sixAm,
+            clock: fakeNow,
+            timer: fakeTimer().timer,
+            log: (line) => logs.push(line),
+          });
+          expect(await sync.runPass()).toEqual({ started: 1, skipped: 0 });
+          const refused = await lastRun(sql, loginId);
+          expect(refused).toMatchObject({ auth_halted: true, last_run_kind: 'sync', last_run_result: 'authHalted' });
+          const requests = bank.requests();
+          expect(requests).toBeGreaterThan(0);
+          expect(await sync.runPass()).toEqual({ started: 0, skipped: 0 });
+          await runner.settle(1_000);
+          expect(bank.requests()).toBe(requests);
+          expect(await lastRun(sql, loginId)).toEqual(refused);
+          expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.', 'Scheduled sync: 0 started, 0 skipped.']);
         });
       } finally {
         await closeDatabase(db);
