@@ -4,9 +4,11 @@ import type { UserRecord } from '../src/auth/auth-store';
 import type { NewUserInput } from '../src/auth/new-user-input';
 import { verifyPassword } from '../src/auth/password-hashing';
 import { registerLocalUser } from '../src/auth/registration';
+import { ConfigSettingsStore } from '../src/config/config-settings-store';
+import type { ConfigStore } from '../src/config/config-store';
 import { closeDatabase, openDatabase } from '../src/storage/database';
-import { PostgresAppSettingsStore } from '../src/storage/postgres-app-settings';
 import { PostgresUserStore } from '../src/storage/postgres-users';
+import { newConfigStore } from './fixtures/config-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const now = new Date('2026-12-04T10:00:00.000Z');
@@ -14,15 +16,17 @@ const password = 'correct horse battery';
 
 interface Deps {
   readonly users: PostgresUserStore;
-  readonly settings: PostgresAppSettingsStore;
+  readonly settings: ConfigSettingsStore;
+  readonly config: ConfigStore;
   readonly now: Date;
 }
 
 async function withRegistration(run: (deps: Deps) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await run({ users: new PostgresUserStore(db), settings: new PostgresAppSettingsStore(db), now });
+      const config = await newConfigStore();
+      await run({ users: new PostgresUserStore(db), settings: new ConfigSettingsStore(config), config, now });
     } finally {
       await closeDatabase(db);
     }
@@ -31,7 +35,7 @@ async function withRegistration(run: (deps: Deps) => Promise<void>): Promise<voi
 
 async function opened(run: (deps: Deps) => Promise<void>): Promise<void> {
   await withRegistration(async (deps) => {
-    await deps.settings.setRegistrationOpen(true, now);
+    await deps.config.update((current) => ({ ...current, registrationOpen: true }));
     await run(deps);
   });
 }

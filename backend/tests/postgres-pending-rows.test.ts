@@ -93,13 +93,13 @@ function attemptPending(store: PostgresAccountStore, pending: readonly PendingEn
 
 describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () => {
   test('two complete commits keep only the pending rows of the second, in delivered order and tagged with its run', async () => {
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [reserved, undated]);
         expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1), pendingRow(undated, 2, 1)]);
         await commitPending(store, [undated, blank, reserved]);
         expect(await storedPending(db)).toEqual([pendingRow(undated, 1, 2), pendingRow(blank, 2, 2), pendingRow(reserved, 3, 2)]);
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           expect(await sql`select result from sync_runs order by id`).toEqual([{ result: 'complete' }, { result: 'complete' }]);
         });
       });
@@ -107,19 +107,21 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
   });
 
   test('an empty pending list deletes the stored pending rows', async () => {
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [reserved, undated]);
         await commitPending(store, []);
         expect(await storedPending(db)).toEqual([]);
-        await withClient(url, async (sql) => expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 2, states: 1, runs: 2, open: 0 }));
+        await withClient(database, async (sql) =>
+          expect(await counts(sql)).toEqual({ bookings: 3, snapshots: 2, states: 1, runs: 2, open: 0 }),
+        );
       });
     });
   });
 
   test('a delivery without pending entries, a run without a commit and a state-only commit leave the pending rows', async () => {
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [reserved, undated]);
         const kept = [pendingRow(reserved, 1, 1), pendingRow(undated, 2, 1)];
         const fourth = booking({ bookingDate: '2026-01-21', amountMinor: 7n, occurrence: 1 });
@@ -135,7 +137,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
         expect(await storedPending(db)).toEqual(kept);
         expect(await halt(store, accountKey)).toBe('halted');
         expect(await storedPending(db)).toEqual(kept);
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           expect(await sql`select result from sync_runs order by id`).toEqual([
             { result: 'complete' },
             { result: 'complete' },
@@ -147,22 +149,22 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
   });
 
   test('a rejected commit leaves the pending rows, the bookings and the checkpoint', async () => {
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [reserved], [first, second]);
         const clash = { ...booking({ bookingDate: '2026-01-20', amountMinor: 1n, occurrence: 1 }), matchKey: first.matchKey };
         expect(await attemptPending(store, [undated, blank], [first, second, third, clash])).toEqual({
           reason: 'stateWriteFailed',
           message: '',
         });
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           await sql`create function refuse_pending() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$`;
           await sql`create trigger refuse_pending before insert on pending_bookings for each row execute function refuse_pending()`;
         });
         expect(await attemptPending(store, [undated], [first, second, third])).toEqual({ reason: 'stateWriteFailed', message: '' });
         expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1)]);
         expect(await store.withAccount(accountKey, window, async (tx) => tx.state)).toEqual(committedState([first, second]));
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           expect(await counts(sql)).toEqual({ bookings: 2, snapshots: 1, states: 1, runs: 4, open: 0 });
           expect(await sql`select result from sync_runs order by id`).toEqual([
             { result: 'complete' },
@@ -176,14 +178,14 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
   });
 
   test('a commit on a lost connection leaves the pending rows', async () => {
-    await withTestDatabase(async (url) => {
+    await withTestDatabase(async (database) => {
       const key = await newKey();
-      await withStore(url, key, async (store, db) => {
+      await withStore(database, key, async (store, db) => {
         await commitPending(store, [reserved]);
         let rejection: unknown;
         await store.withAccount(accountKey, window, async (tx) => {
           await withClient(
-            url,
+            database,
             (sql) => sql`select pg_terminate_backend(pid, 5000) from pg_locks
               where locktype = 'advisory' and granted and database = (select oid from pg_database where datname = current_database())`,
           );
@@ -220,25 +222,25 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
           values (new.account_id, new.sync_run_id, 99, date '2026-02-02', 1, 'EUR'); end if`,
       ],
     ];
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [undated]);
         for (const [, statement] of tampering) {
-          await withClient(url, async (sql) => {
+          await withClient(database, async (sql) => {
             await sql.unsafe(
               `create function tamper_pending() returns trigger language plpgsql as $$ begin ${statement}; return new; end $$`,
             );
             await sql`create trigger tamper_pending before insert on pending_bookings for each row execute function tamper_pending()`;
           });
           const rejection = await attemptPending(store, [reserved, undated, blank]);
-          await withClient(url, async (sql) => {
+          await withClient(database, async (sql) => {
             await sql`drop trigger tamper_pending on pending_bookings`;
             await sql`drop function tamper_pending`;
           });
           expect(rejection).toEqual({ reason: 'stateWriteFailed', message: '' });
           expect(await storedPending(db)).toEqual([pendingRow(undated, 1, 1)]);
         }
-        await withClient(url, async (sql) => expect(await counts(sql)).toMatchObject({ bookings: 3, snapshots: 1, open: 0 }));
+        await withClient(database, async (sql) => expect(await counts(sql)).toMatchObject({ bookings: 3, snapshots: 1, open: 0 }));
         await commitPending(store, [reserved, undated, blank]);
         const runs = tampering.length + 2;
         expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, runs), pendingRow(undated, 2, runs), pendingRow(blank, 3, runs)]);
@@ -263,13 +265,13 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
       ['a list object', { 0: reserved, length: 1 }],
       ['null list', null],
     ];
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [reserved]);
         for (const [, pending] of cases) {
           expect(await attemptPending(store, pending as readonly PendingEntry[])).toEqual({ reason: 'stateWriteFailed', message: '' });
           expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1)]);
-          await withClient(url, async (sql) => {
+          await withClient(database, async (sql) => {
             expect(await counts(sql)).toMatchObject({ bookings: 3, snapshots: 1, open: 0 });
             expect(await sql`select result from sync_runs order by id desc limit 1`).toEqual([{ result: 'rejected' }]);
           });
@@ -279,8 +281,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
   });
 
   test('extra fields on a pending entry are dropped', async () => {
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         const extra = { ...reserved, entryStatus: 'pending', note: 'fixture extra field' } as PendingEntry;
         await commitPending(store, [extra, undated]);
         expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1), pendingRow(undated, 2, 1)]);
@@ -289,8 +291,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
   });
 
   test('a commit whose state does not read back leaves the pending rows', async () => {
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [reserved]);
         const rows = [first, second, third];
         const outcome = await store.withAccount(accountKey, window, (tx) =>
@@ -298,7 +300,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
         );
         expect(outcome).toEqual({ reason: 'stateWriteFailed', message: '' });
         expect(await storedPending(db)).toEqual([pendingRow(reserved, 1, 1)]);
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           expect(await sql`select result from sync_runs order by id`).toEqual([{ result: 'complete' }, { result: 'rejected' }]);
         });
       });
@@ -306,8 +308,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
   });
 
   test('pending amounts round-trip exactly and never land in bookings or balance snapshots', async () => {
-    await withTestDatabase(async (url) => {
-      await withStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withStore(database, await newKey(), async (store, db) => {
         const huge = { ...undated, amountMinor: big };
         const negative = { ...reserved, amountMinor: -big };
         const rows = [first, second];
@@ -328,7 +330,7 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
         expect(stored.map((row) => row.amountMinor)).toEqual([big, -big, -1999n, -424_242n]);
         expect(stored[0]?.amountMinor).toBe(big);
         expect(stored[1]?.amountMinor).toBe(-big);
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           expect(await sql`select amount_minor::text as amount from pending_bookings order by position`).toEqual([
             { amount: '9007199254740993' },
             { amount: '-9007199254740993' },
@@ -349,14 +351,14 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries', () =
 
 describe.skipIf(!databaseAvailable)('PostgresAccountStore pending entries per account', () => {
   test('replacing the pending rows of one account leaves those of another account of the login', async () => {
-    await withTestDatabase(async (url) => {
-      await withLoginStore(url, await newKey(), async (store, db) => {
+    await withTestDatabase(async (database) => {
+      await withLoginStore(database, await newKey(), async (store, db) => {
         await commitPending(store, [reserved], [first]);
         await commitPending(store, [undated, blank], [secondFirst], secondKey);
         await commitPending(store, [], [first]);
         const [other] = await db.select({ id: pendingBookings.accountId }).from(pendingBookings).limit(1);
         expect(await storedPending(db)).toEqual([pendingRow(undated, 1, 2), pendingRow(blank, 2, 2)]);
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           expect(await sql`select account_key from accounts where id = ${other?.id}`).toEqual([{ account_key: secondKey }]);
         });
       });

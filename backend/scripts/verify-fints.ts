@@ -6,12 +6,15 @@ import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/
 import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../src/banking/login-sync';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
-import { parseSecretKey } from '../src/crypto/sealed-text';
+import { setupMessages } from '../src/live-check/settings';
 import { closeDatabase, openDatabase } from '../src/storage/database';
+import { clearDatabaseClientEnvironment } from '../src/storage/database-client-environment';
+import { type DatabaseSettings, readDatabaseSettings } from '../src/storage/database-settings';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { sqlOptions } from '../src/storage/sql-options';
 import { apiSyncCheck } from './support/api-check';
 import { depotHoldingsCheck } from './support/depot-check';
-import { type EphemeralPostgres, startEphemeralPostgres, withScratchDatabase } from './support/ephemeral-postgres';
+import { startEphemeralPostgres, withScratchDatabase } from './support/ephemeral-postgres';
 
 type Complete = Extract<SyncResult, { kind: 'complete' }>;
 export const checkOrder = [
@@ -217,13 +220,13 @@ async function verifyStops(store: PostgresAccountStore, sql: SQL, checks: Checks
 }
 
 async function withStore<R>(
-  url: string,
+  database: DatabaseSettings,
   key: CryptoKey,
   run: (store: PostgresAccountStore, sql: SQL) => Promise<R>,
   open: (db: ReturnType<typeof openDatabase>) => PostgresAccountStore = (db) => new PostgresAccountStore(db, key, account),
 ): Promise<R> {
-  const db = openDatabase(url);
-  const sql = new SQL(url);
+  const db = openDatabase(database);
+  const sql = new SQL(sqlOptions(database));
   try {
     return await run(open(db), sql);
   } finally {
@@ -310,49 +313,53 @@ export function reportLines(checks: ReadonlyMap<CheckSlot, readonly [string, boo
   return lines;
 }
 
-async function verify(serverUrl: string): Promise<boolean> {
-  const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
-  if (!key) return false;
+async function verify(server: DatabaseSettings): Promise<boolean> {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const checks: Checks = new Map();
-  const repeat = await withScratchDatabase(serverUrl, (url) =>
-    withStore(url, key, async (store, sql) => {
+  const repeat = await withScratchDatabase(server, (database) =>
+    withStore(database, key, async (store, sql) => {
       const result = await verifyOverlap(store, sql, checks);
       if (result) await verifyStops(store, sql, checks);
       return result;
     }),
   );
-  const empty = await withScratchDatabase(serverUrl, (url) =>
-    withStore(url, key, (store) => syncAccount(store, fakeWindow, fixtureReader('empty'))),
+  const empty = await withScratchDatabase(server, (database) =>
+    withStore(database, key, (store) => syncAccount(store, fakeWindow, fixtureReader('empty'))),
   );
   checks.set('empty', completeCheck(checkNames.empty, empty, empty.kind === 'complete' && empty.bookings.length === 0));
-  const several = await withScratchDatabase(serverUrl, (url) =>
+  const several = await withScratchDatabase(server, (database) =>
     withStore(
-      url,
+      database,
       key,
       severalRead,
       (db) => new PostgresAccountStore(db, key, severalAccounts.map(storeAccount), { loginKey: ingBankCode, bankCode: ingBankCode }),
     ),
   );
   checks.set('several', several);
-  checks.set('pending', await withScratchDatabase(serverUrl, (url) => withStore(url, key, pendingRead)));
-  checks.set('depot', await withScratchDatabase(serverUrl, (url) => depotHoldingsCheck(url, key, checkNames.depot)));
-  checks.set('api', await withScratchDatabase(serverUrl, (url) => apiSyncCheck(url, key, checkNames.api)));
+  checks.set('pending', await withScratchDatabase(server, (database) => withStore(database, key, pendingRead)));
+  checks.set('depot', await withScratchDatabase(server, (database) => depotHoldingsCheck(database, key, checkNames.depot)));
+  checks.set('api', await withScratchDatabase(server, (database) => apiSyncCheck(database, key, checkNames.api)));
   for (const line of reportLines(checks, repeat)) console.log(line);
   return checkOrder.every((slot) => checks.get(slot)?.[1] === true);
 }
 
 async function main(args: string[]): Promise<number> {
+  clearDatabaseClientEnvironment();
   if (args.length > 1 || (args.length === 1 && args[0] !== '--mode=synthetic')) {
     console.error('Usage: bun run verify:fints [--mode=synthetic]. Live access is not enabled.');
     return 2;
   }
-  const configured = process.env.DATABASE_URL || undefined;
-  let server: EphemeralPostgres | undefined;
+  const configured = process.env.DATABASE_PASSWORD ? readDatabaseSettings(process.env) : undefined;
+  if (typeof configured === 'string') {
+    console.error(setupMessages[configured]);
+    return 2;
+  }
+  if (configured !== undefined) return (await verify(configured)) ? 0 : 1;
+  const cluster = startEphemeralPostgres();
   try {
-    if (configured === undefined) server = startEphemeralPostgres();
-    return (await verify(configured ?? server?.url ?? '')) ? 0 : 1;
+    return (await verify(cluster.database)) ? 0 : 1;
   } finally {
-    server?.stop();
+    cluster.stop();
   }
 }
 

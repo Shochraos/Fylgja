@@ -7,19 +7,23 @@ import { fakeIng, fakeNow, fakeWindow, privateCanary } from '../src/banking/fint
 import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
 import { syncAccount } from '../src/banking/sync';
-import { parseSecretKey } from '../src/crypto/sealed-text';
+import { deriveSessionKey } from '../src/crypto/session-key';
 import { closeDatabase, openDatabase } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { sqlOptions } from '../src/storage/sql-options';
+import { databaseEnv } from './fixtures/database-env';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const childScript = fileURLToPath(new URL('./fixtures/ing-process.ts', import.meta.url));
-const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+const storeKey = deriveSessionKey(testSessionPassphrase);
 const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
 
-async function withStore<R>(url: string, run: (store: PostgresAccountStore) => Promise<R>): Promise<R> {
-  const key = await parseSecretKey(sessionKey);
-  if (!key) throw new Error('fixture key invalid');
-  const db = openDatabase(url);
+async function withStore<R>(database: DatabaseSettings, run: (store: PostgresAccountStore) => Promise<R>): Promise<R> {
+  const key = await storeKey;
+  if (typeof key === 'string') throw new Error(key);
+  const db = openDatabase(database);
   try {
     return await run(new PostgresAccountStore(db, key, account));
   } finally {
@@ -27,8 +31,8 @@ async function withStore<R>(url: string, run: (store: PostgresAccountStore) => P
   }
 }
 
-async function storedState(url: string): Promise<string> {
-  const sql = new SQL(url);
+async function storedState(database: DatabaseSettings): Promise<string> {
+  const sql = new SQL(sqlOptions(database));
   try {
     const state = await sql`select l.auth_halted, encode(l.session_ciphertext, 'hex') as session, s.window_from::text,
       s.window_to::text, s.through::text from sync_state s join accounts a on a.id = s.account_id join bank_logins l on l.id = a.login_id`;
@@ -39,10 +43,10 @@ async function storedState(url: string): Promise<string> {
   }
 }
 
-function runIng(url: string, scenario: IngScenario, invalidBodyFor?: 'HKSYN' | 'HKKAZ') {
+function runIng(database: DatabaseSettings, scenario: IngScenario, invalidBodyFor?: 'HKSYN' | 'HKKAZ') {
   const args = invalidBodyFor ? [scenario, invalidBodyFor] : [scenario];
-  const child = Bun.spawnSync([process.execPath, '--no-env-file', childScript, url, ...args], {
-    env: { TMPDIR: tmpdir(), FINANCE_TRACKER_SESSION_KEY: sessionKey },
+  const child = Bun.spawnSync([process.execPath, '--no-env-file', childScript, ...args], {
+    env: { TMPDIR: tmpdir(), FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase, ...databaseEnv(database) },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { z } from 'zod';
 import type { UserAdminStore } from '../src/auth/auth-store';
 import { setAdmin } from '../src/auth/user-administration';
 import {
@@ -39,7 +40,17 @@ test('the admin flag must be a boolean', () => {
 
 test('the settings body allows only the known keys and leaves values to the domain', () => {
   const oidc = { issuer: ' https://id.example.test ', clientId: 'a', label: 'L' };
-  for (const body of [{}, { registrationOpen: true }, { oidc: null }, { oidc }, { oidc: { ...oidc, clientSecret: '' } }]) {
+  for (const body of [
+    {},
+    { registrationOpen: true },
+    { oidc: null },
+    { oidc },
+    { oidc: { ...oidc, clientSecret: '' } },
+    { sync: { enabled: false } },
+    { sync: { time: 'later' } },
+    { productId: null },
+    { productId: 'bad!' },
+  ]) {
     expect(settingsBody.safeParse(body)).toEqual({ success: true, data: body });
   }
   const refused = [
@@ -52,8 +63,18 @@ test('the settings body allows only the known keys and leaves values to the doma
     { oidc: { ...oidc, extra: 1 } },
     { oidc: { ...oidc, clientSecret: 7 } },
     { oidc: { ...oidc, issuer: 7 } },
+    { sync: {} },
+    { sync: null },
+    { sync: { enabled: 'yes' } },
+    { sync: { time: 730 } },
+    { sync: { enabled: true, extra: 1 } },
+    { productId: 7 },
   ];
   for (const body of refused) expect(settingsBody.safeParse(body).success).toBe(false);
+});
+
+test('the published settings schema says a sync change needs at least one property', () => {
+  expect(z.toJSONSchema(settingsBody, { io: 'input', unrepresentable: 'any' }).properties?.sync).toMatchObject({ minProperties: 1 });
 });
 
 test('response schemas describe the JSON the routes send', () => {
@@ -72,20 +93,37 @@ test('response schemas describe the JSON the routes send', () => {
   expect(adminUsersResponse.safeParse({ users: [{ ...user, createdAt: 'yesterday' }] }).success).toBe(false);
   expect(temporaryPasswordResponse.safeParse({ temporaryPassword: 'abc' }).success).toBe(true);
   const oidc = { issuer: 'https://id.example.test/', clientId: 'a', label: 'L', clientSecretSet: false };
+  const sync = { enabled: true, time: '06:00' };
   for (const settings of [
-    { registrationOpen: false, oidc: null, publicUrl: null },
-    { registrationOpen: true, oidc, publicUrl: 'https://finance.example.test' },
+    { registrationOpen: false, oidc: null, sync, productId: null, publicUrl: null },
+    { registrationOpen: true, oidc, sync: { enabled: false, time: '23:59' }, productId: 'ABC', publicUrl: 'https://finance.example.test' },
   ]) {
     expect(adminSettingsResponse.parse(settings)).toEqual(settings);
   }
   expect(
-    adminSettingsResponse.safeParse({ registrationOpen: true, oidc: { ...oidc, clientSecretSet: 'yes' }, publicUrl: null }).success,
+    adminSettingsResponse.safeParse({
+      registrationOpen: true,
+      oidc: { ...oidc, clientSecretSet: 'yes' },
+      sync,
+      productId: null,
+      publicUrl: null,
+    }).success,
   ).toBe(false);
 });
 
 test('the settings schema and the domain parser agree on every accepted and refused body', () => {
   const oidc = { issuer: 'https://id.example.test', clientId: 'a', label: 'L' };
-  const accepted = [{}, { registrationOpen: false }, { oidc: null }, { oidc }, { oidc: { ...oidc, clientSecret: 's' } }];
+  const accepted = [
+    {},
+    { registrationOpen: false },
+    { oidc: null },
+    { oidc },
+    { oidc: { ...oidc, clientSecret: 's' } },
+    { sync: { enabled: false } },
+    { sync: { time: '07:30' } },
+    { productId: null },
+    { productId: 'GOOD_1' },
+  ];
   const refused = [
     { registrationOpen: 'true' },
     { registrationOpen: null },
@@ -96,6 +134,12 @@ test('the settings schema and the domain parser agree on every accepted and refu
     { oidc: { ...oidc, extra: 1 } },
     { oidc: { ...oidc, clientSecret: 7 } },
     { oidc: { ...oidc, issuer: 7 } },
+    { sync: {} },
+    { sync: null },
+    { sync: { enabled: 'yes' } },
+    { sync: { time: 730 } },
+    { sync: { enabled: true, extra: 1 } },
+    { productId: 7 },
   ];
   const verdicts = (bodies: readonly Record<string, unknown>[]) =>
     bodies.map(

@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { migrateDatabase } from '../../src/storage/migrate';
+import { sqlOptions } from '../../src/storage/sql-options';
+import { defaultDatabasePort, unusedDatabasePassword } from './test-database-defaults';
 
 export interface EphemeralPostgres {
-  readonly url: string;
+  readonly database: DatabaseSettings;
   stop(): void;
 }
 
@@ -40,23 +43,20 @@ export function startEphemeralPostgres(): EphemeralPostgres {
     stop();
     throw error;
   }
-  return { url: `postgres://postgres@localhost/postgres?host=${encodeURIComponent(root)}`, stop };
-}
-
-function databaseUrl(base: string, name: string): string {
-  const url = new URL(base);
-  url.pathname = `/${name}`;
-  return url.toString();
+  return {
+    database: { host: root, port: defaultDatabasePort, name: 'postgres', user: 'postgres', password: unusedDatabasePassword },
+    stop,
+  };
 }
 
 export interface ScratchDatabase {
-  readonly url: string;
+  readonly database: DatabaseSettings;
   drop(): Promise<void>;
 }
 
-export async function createScratchDatabase(serverUrl: string): Promise<ScratchDatabase> {
+export async function createScratchDatabase(server: DatabaseSettings): Promise<ScratchDatabase> {
   const name = `ft_test_${randomBytes(8).toString('hex')}`;
-  const admin = new SQL(serverUrl);
+  const admin = new SQL(sqlOptions(server));
   const drop = async () => {
     try {
       await admin.unsafe(`drop database if exists ${name} with (force)`);
@@ -66,25 +66,25 @@ export async function createScratchDatabase(serverUrl: string): Promise<ScratchD
   };
   try {
     await admin.unsafe(`create database ${name}`);
-    const url = databaseUrl(serverUrl, name);
-    const db = openDatabase(url);
+    const database = { ...server, name };
+    const db = openDatabase(database);
     try {
       await migrateDatabase(db);
     } finally {
       await closeDatabase(db);
     }
-    return { url, drop };
+    return { database, drop };
   } catch (error) {
     await drop();
     throw error;
   }
 }
 
-export async function withScratchDatabase<R>(serverUrl: string, run: (url: string) => Promise<R>): Promise<R> {
-  const database = await createScratchDatabase(serverUrl);
+export async function withScratchDatabase<R>(server: DatabaseSettings, run: (database: DatabaseSettings) => Promise<R>): Promise<R> {
+  const scratch = await createScratchDatabase(server);
   try {
-    return await run(database.url);
+    return await run(scratch.database);
   } finally {
-    await database.drop();
+    await scratch.drop();
   }
 }

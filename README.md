@@ -17,54 +17,136 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Open `.env` in a text editor and replace every placeholder, so that your values never become shell commands or land in your shell history. The live check refuses the placeholder IBAN and the placeholder key.
+Open `.env` in a text editor and replace every placeholder, so that your values never become shell commands or land in your shell history. Every value is plain text that you type yourself; no line needs a generated key or a connection URL. The server and the live check refuse the placeholder passphrase, and the live check refuses the placeholder IBAN. Nothing checks the placeholder password, so replace `CHANGE_ME` in `DATABASE_PASSWORD` too: the PostgreSQL container takes whatever value it finds on its first start.
+
+| Setting | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_PASSWORD` | Required | none | Password of the database user. The PostgreSQL container sets it on its first start. |
+| `FINANCE_TRACKER_SESSION_KEY` | Required | none | A passphrase of 20 to 1024 characters that encrypts the stored username and PIN of each bank login, the FinTS session and the OIDC client secret. Read [the session passphrase](#the-session-passphrase) before you lose or change it. |
+| `FINANCE_TRACKER_PUBLIC_URL` | Optional | none | The `https://` address users open through your [reverse proxy](#reverse-proxy), without a path. OIDC needs it. |
+| `FINANCE_TRACKER_TRUSTED_PROXY` | Optional | none | The address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. Delete the line if you do not know the address yet. |
+| `DATABASE_HOST` | Optional | `postgres` | Host name or address of the database server. An absolute path, such as `/run/postgresql`, names the directory of its Unix socket. |
+| `DATABASE_PORT` | Optional | `5432` | Port of the database server, 1 to 65535. |
+| `DATABASE_NAME` | Optional | `finance` | Name of the database. |
+| `DATABASE_USER` | Optional | `finance` | Database user. |
+
+Leave out the four `DATABASE_HOST` to `DATABASE_USER` lines for the PostgreSQL container; you need them only for your [own PostgreSQL server](#own-postgresql-server). An empty line counts as missing and gets the default.
+
+Compose reads `.env` line by line and treats a few characters in an unquoted value specially. A password or passphrase must therefore not contain `$`, must not contain a space followed by `#`, must not start or end with whitespace such as a space or a tab, and must not start with a quote (`'` or `"`). Everything else, including letters, digits, `@`, `:`, `/`, `#`, `%`, `?`, `&` and other punctuation, reaches the app unchanged. Do not put quotes around a value. Do not export `DATABASE_PASSWORD` in the shell you run `docker compose` from: Compose then gives the shell value to the PostgreSQL container, while the app reads the value in `.env`.
+
+The live check also reads these lines:
 
 - `FINANCE_TRACKER_ACCOUNTS` lists the ING accounts to read, as `name=IBAN` entries separated by commas, for example `my-giro=DE…,my-extra=DE…`. It takes 1 to 10 entries. Each name is a stable local name for that account; keep it unchanged once any command has used it, and use each name and each IBAN only once. Each IBAN must be an ING IBAN, such as a Girokonto or an Extra-Konto; the live check verifies the ING bank code and checksum before it asks for anything. Run the [`accounts` command](#live-check-on-your-own-machine) to see which accounts your login can read.
 - An older `.env` with `FINANCE_TRACKER_ACCOUNT_KEY` and `FINANCE_TRACKER_IBAN` still works and is read as a list with one entry. Set either `FINANCE_TRACKER_ACCOUNTS` or that pair, not both. When you switch to `FINANCE_TRACKER_ACCOUNTS`, use your old `FINANCE_TRACKER_ACCOUNT_KEY` value, exactly as written, as the name of that account. A new name for an IBAN that the database already knows, from any earlier command, is refused with `failed (accountKeyMismatch)`.
 - `FINANCE_TRACKER_DEPOTS` lists the ING securities depots for the [`depot` command](#live-check-on-your-own-machine) as `name=depot number` entries. Delete the line if you have no depot; the other commands do not need it.
-- `FINANCE_TRACKER_PRODUCT_ID` is the application's registered FinTS product ID. The live check needs it. The API server reads it too, but starts without it; then every listing or sync of a login with stored credentials ends with `bankAccessUnconfigured` and sends nothing to ING. An invalid value stops the server from starting.
-- `FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session and the OIDC client secret stored in the database. Generate it with `openssl rand -base64 32` and paste the output. Read [the session key](#the-session-key) before you lose or change it.
-- `FINANCE_TRACKER_PUBLIC_URL` is the `https://` address users open through your [reverse proxy](#reverse-proxy), without a path.
-- `FINANCE_TRACKER_TRUSTED_PROXY` is the address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. Delete the line if you do not know the address yet.
-- `FINANCE_TRACKER_SYNC_TIME` sets the daily time of the [scheduled sync](#bank-logins-and-sync-now) as `HH:MM`, two digits each, in 24-hour Europe/Berlin time, for example `06:00`. `06:00` is also the default when the line is missing or empty. Set it to `off` to turn the scheduled sync off. Any other value stops the server with `FINANCE_TRACKER_SYNC_TIME must be HH:MM (24-hour, Europe/Berlin) or off.`
-- `POSTGRES_PASSWORD` is the password of the bundled database. Generate it with `openssl rand -hex 24`. Hexadecimal characters keep the connection URL valid.
-- `DATABASE_URL` tells the live check where its database is. For the bundled database, keep `postgres://finance:CHANGE_ME@postgres:5432/finance` and replace `CHANGE_ME` with the same password as `POSTGRES_PASSWORD`.
-- `COMPOSE_PROFILES=bundled-db` makes every `docker compose` command include the bundled database, so `docker compose up` starts it.
+
+The FinTS product ID, the scheduled sync, registration and OIDC are not in `.env`. They live in [`config.yaml`](#app-settings-in-configyaml), and an admin changes them through the API.
 
 Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
 
-Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, and the database migrations. Then start the bundled database and the API server:
+Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, and the database migrations. Then start the PostgreSQL container and the API server:
 
 ```sh
 docker compose up -d
 ```
 
-The server waits for the database, applies pending migrations, then prints `Listening on port 8080.` Read its messages with `docker compose logs app`. While the database is not reachable yet, it prints `Waiting up to 30 seconds for the database.` If a setting in `.env` is missing or invalid, the server prints one message that names the setting and stops; fix the value and run `docker compose up -d` again. Compose publishes the server only on `127.0.0.1:8080` of your machine. Other machines reach it through your [reverse proxy](#reverse-proxy). Then create the first admin, as described in [Users and sign-in](#users-and-sign-in). Do this right after the first start: whoever completes the setup first becomes the admin.
+The server reads `.env`, then reads `config.yaml` or writes the default file on the first start, waits for the database, applies pending migrations, then prints `Listening on port 8080.` Read its messages with `docker compose logs app`. While the database is not reachable yet, it prints `Waiting up to 30 seconds for the database.` If a setting in `.env` is missing or invalid, the server prints one message that names the setting and stops; fix the value and run `docker compose up -d` again. A problem with `config.yaml` stops it the same way, as described in [App settings in config.yaml](#app-settings-in-configyaml). Compose publishes the server only on `127.0.0.1:8080` of your machine; you can [choose another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy). Then create the first admin, as described in [Users and sign-in](#users-and-sign-in). Do this right after the first start: whoever completes the setup first becomes the admin.
 
-The database runs in its own container and keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port, so only the other containers of this project can reach it, under the name `postgres`. `docker compose --profile bundled-db down` stops it and keeps the volume. Adding `--volumes` to that command deletes all saved bookings.
+The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port, so only the other containers of this project can reach it, under the name `postgres`. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
 
-The live check waits up to 30 seconds for the database before it reports that the database is unavailable, and so does the server. This applies to the bundled database and to an [external database](#external-database).
+The live check waits up to 30 seconds for the database before it reports that the database is unavailable, and so does the server. This applies to the PostgreSQL container and to your [own PostgreSQL server](#own-postgresql-server).
 
-PostgreSQL reads `POSTGRES_PASSWORD` only when it creates the volume for the first time. Changing the value in `.env` later does not change the password. To change it, set the new password in the database first, then put it into both `POSTGRES_PASSWORD` and `DATABASE_URL`. Open an interactive `psql` session:
+The PostgreSQL container reads `DATABASE_PASSWORD` only when it creates the volume for the first time. Changing the value in `.env` later does not change the password. To change it, set the new password in the database first, then put it into `DATABASE_PASSWORD` and run `docker compose up -d --force-recreate app`. Open an interactive `psql` session:
 
 ```sh
-docker compose --profile bundled-db exec postgres psql -U finance -d finance
+docker compose exec postgres psql -U finance -d finance
 ```
 
-At the `finance=#` prompt, type `\password finance`, enter the new value twice at the hidden prompts, for example from `openssl rand -hex 24`, then type `\q`. The password never appears on a command line or in your shell history.
+At the `finance=#` prompt, type `\password finance`, enter the new value twice at the hidden prompts, then type `\q`. The password never appears on a command line or in your shell history. Follow the `.env` rules above when you choose it.
 
-The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. It also waits up to 30 seconds for a listing or sync started through the API to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it. A run that is still going when the server stops counts as interrupted; see [Bank logins and Sync now](#bank-logins-and-sync-now). Every start of the server or of a live check command applies pending migrations first.
+The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation; it can write only to `/tmp` and to the `config` volume. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. It also waits up to 30 seconds for a listing or sync started through the API to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it. A run that is still going when the server stops counts as interrupted; see [Bank logins and Sync now](#bank-logins-and-sync-now). Every start of the server or of a live check command applies pending migrations first.
 
-### External database
+### App settings in config.yaml
 
-You can use your own PostgreSQL server instead of the bundled one. Set `DATABASE_URL` in `.env` to a database on that server, remove the `COMPOSE_PROFILES` line and do not start the `bundled-db` profile. Compose still reads the whole file, so keep `POSTGRES_PASSWORD` set to any non-empty value; it is otherwise unused. Each start applies the migrations, and the migration tool first runs `CREATE SCHEMA IF NOT EXISTS "drizzle"`. The role in the URL therefore needs the `CREATE` privilege on the database itself, not only on a schema, on every start, and must be allowed to create tables in that database. Inside the container, `localhost` is the container itself, so use a host name or address that the container can reach.
+The settings that an admin changes live in `config.yaml`: the scheduled sync, the FinTS product ID, registration and OIDC. Under Compose the file is `/config/config.yaml` in the `config` volume, which Compose names after the project, for example `finance-tracker_config`. `FINANCE_TRACKER_CONFIG_FILE` sets another full path; Compose does not need it. When the file does not exist, the server writes this default on its first start:
+
+```yaml
+version: 1
+sync:
+  enabled: true
+  time: 06:00
+fints:
+  productId: null
+registration:
+  open: false
+oidc: null
+```
+
+Every key must be present:
+
+- `version` is the format of the file. Only `1` exists.
+- `sync.enabled` switches the [scheduled sync](#bank-logins-and-sync-now) on (`true`) or off (`false`). `sync.time` is its daily time as `HH:MM`, two digits each, in 24-hour Europe/Berlin time.
+- `fints.productId` is the application's registered FinTS product ID: 1 to 25 letters, digits, `_` or `-`, or `null`. While `fints.productId` is `null`, the server still starts, but every listing or sync of a login with stored credentials ends with `bankAccessUnconfigured` and sends nothing to ING. The live check uses only this key, and only for `read`, `accounts` and `depot`. For these three it still checks the whole file and stops with the same message as the server if the file is invalid. Without a product ID, or before the app has created the file, they stop with `Set the FinTS product ID first: start the app once, then set productId through PUT /api/admin/settings.`
+- `registration.open` says whether anyone who can reach the app may [register](#users-and-sign-in).
+- `oidc` is `null` or the OIDC provider with `issuer`, `clientId`, `label` and `clientSecret`. The server encrypts `clientSecret` with the [session passphrase](#the-session-passphrase) before it writes it, so set OIDC only through the API.
+
+An admin shows the settings with `GET /api/admin/settings` and changes them with `PUT /api/admin/settings`; the [API section](#api) lists the fields. The server checks every part of a change first and then writes the file once: it writes a new file next to the old one and renames it over `config.yaml`, so a failed or interrupted write leaves the old file complete. A change with one invalid part changes nothing. A change applies without a restart: the next listing or sync uses the new product ID, and the scheduled sync plans its next pass at the new time. If the file cannot be written, the answer is `settingsWriteFailed` and nothing changes. Before the frontend exists, set the product ID and the sync with `curl`, in the bash session from [Users and sign-in](#users-and-sign-in) with `URL` and `JAR` set and signed in as an admin. Replace `<product ID>` with your product ID:
+
+```bash
+curl -fsS -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" -X PUT -d '{"productId": "<product ID>", "sync": {"enabled": true, "time": "06:00"}}' "$URL/api/admin/settings"
+curl -fsS -b "$JAR" "$URL/api/admin/settings"
+```
+
+The first command answers `204` without a body. The second shows the saved settings; it shows whether a client secret is set, but never the secret.
+
+You can also edit the file by hand. The server reads it only when it starts, so a hand edit applies at the next start. A change through the API rewrites the whole file from the settings the server holds and overwrites a hand edit made while it runs. That rewrite also drops comments. The file must be a regular file. The server follows a symbolic link when it reads, but the first change through the API replaces the link with a regular file, and the link's old target keeps its old content. If a key appears twice, the server does not notice and uses the last one. Under Compose the file is inside the volume. Stop the app with `docker compose stop app`, copy the file out with the `config.yaml` backup command from [Backups](#backups), edit `config-backup.yaml`, copy it back with the `config.yaml` restore command from the same section, and start the app with `docker compose up -d`.
+
+At every start the server checks the whole file. Any problem stops it with exit code 2 and one of these messages, which never show a value from the file:
+
+- `Could not read config.yaml. It must be a regular UTF-8 file of at most 64 KiB that the app can read.`
+- `Could not create config.yaml. The app needs write access to its directory.` The directory must be writable by the container user `bun`; the `config` volume is.
+- `config.yaml is not valid YAML with settings at the top level.`
+- `config.yaml contains a setting the app does not know. Remove it.` The message does not name the setting.
+- `config.yaml has a version this app does not support.` An empty `version:` counts as an unsupported version.
+- `config.yaml: sync.time is missing or has an invalid value.` names the key, here `sync.time`.
+
+An OIDC client secret that the current passphrase cannot decrypt does not stop the server; OIDC is then off until an admin saves the secret again.
+
+### Own PostgreSQL server
+
+You can use your own PostgreSQL server instead of the PostgreSQL container. Create `compose.override.yaml` next to `docker-compose.yml`. Compose reads it with every command, and Git ignores it:
+
+```yaml
+services:
+  postgres:
+    profiles: [disabled]
+```
+
+Compose starts a service with a profile only when that profile is active or you name the service, so `docker compose up -d` without a service name starts only the app. Then set `DATABASE_HOST`, and if they differ from the defaults `DATABASE_PORT`, `DATABASE_NAME` and `DATABASE_USER`, in `.env`, and set `DATABASE_PASSWORD` to the password of that user. Inside the container, `localhost` is the container itself, so use a host name or address that the container can reach. If the server runs in a container on another network, add that network to the app in the same file; the steps for the own server in `.github/workflows/backend.yml` show such a file.
+
+Each start applies the migrations, and the migration tool first runs `CREATE SCHEMA IF NOT EXISTS "drizzle"`. The user therefore needs the `CREATE` privilege on the database itself, not only on a schema, on every start, and must be allowed to create tables in that database.
+
+The app always connects without TLS, so use a server on the same machine or on a network you trust. It removes `PGHOST`, `PGSSLMODE` and every other variable that starts with `PG` from its environment before it connects, and reads only the `DATABASE_` settings above.
+
+### Another host port
+
+The app always listens on port 8080 inside its container, and Compose publishes that port on `127.0.0.1:8080`. To publish another port of your machine, for example 9090, put this into `compose.override.yaml`, in the same file as the lines for an own server if you have them:
+
+```yaml
+services:
+  app:
+    ports: !override
+      - '127.0.0.1:9090:8080'
+```
+
+`!override` replaces the port list; without it, Compose adds the new entry and also keeps `127.0.0.1:8080`. It needs Compose 2.24.4 or later. Run `docker compose up -d` again, then point your reverse proxy at the new port. Without a public URL, open the app as `http://localhost:9090`.
 
 ### Reverse proxy
 
 Users reach the app over HTTPS through your own reverse proxy. The proxy must:
 
 - terminate TLS for the address users open, for example `https://finance.example.internal`;
-- forward every request under `/api/` over plain HTTP to `127.0.0.1:8080`, with its path, its `Origin`, `Cookie` and `Content-Type` headers and the `Set-Cookie` header of the answer unchanged;
+- forward every request under `/api/` over plain HTTP to `127.0.0.1:8080`, or to the [host port](#another-host-port) you chose, with its path, its `Origin`, `Cookie` and `Content-Type` headers and the `Set-Cookie` header of the answer unchanged;
 - set `X-Forwarded-For` to the address of the client.
 
 Set `FINANCE_TRACKER_PUBLIC_URL` to the `https://` address users open, without a path. The server accepts a write only when its `Origin` header equals this address, and it builds the OIDC redirect address from it. An `http://` address is accepted only for `localhost` and `127.0.0.1`. The server never reads `X-Forwarded-Proto` or `X-Forwarded-Host`.
@@ -74,6 +156,18 @@ Set `FINANCE_TRACKER_TRUSTED_PROXY` to the address from which the container sees
 Under Docker, a proxy on the same machine reaches the container through the gateway of the project's network. Show that address with `docker network inspect finance-tracker_default --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`; Compose names the network after the project directory. The value `172.17.0.1` in `.env.example` is the gateway of Docker's default network and is only a placeholder. If the proxy runs in a container on the same network, use that container's address instead. Under rootless Podman, the address the app sees depends on the rootless network setup and can be the same for every client. Use the address the app actually sees for the proxy's connections. If you cannot confirm it, delete the line; sign-in limits then count all clients together.
 
 Both settings are read when the server starts. After changing them, run `docker compose up -d --force-recreate app`. An invalid value stops the server with a message that names the setting.
+
+### Upgrading from an earlier version
+
+This version keeps the app settings in `config.yaml` and starts them fresh: it copies nothing from the old `.env` or from the database. After the upgrade, registration and OIDC are off, no FinTS product ID is set, and the scheduled sync runs at 06:00. Bookings, balances, checkpoints, users and bank logins stay in the database. Upgrade like this:
+
+1. Rewrite `.env` from `.env.example`, as described in [Docker](#docker). If you edit your old file instead, delete the lines `COMPOSE_PROFILES`, `DATABASE_URL`, `POSTGRES_PASSWORD`, `FINANCE_TRACKER_SYNC_TIME`, `FINANCE_TRACKER_PRODUCT_ID` and `FINANCE_TRACKER_PORT`; the app ignores them. Carry over `FINANCE_TRACKER_PUBLIC_URL`, `FINANCE_TRACKER_TRUSTED_PROXY` and the live check's account and depot lines.
+2. Set `DATABASE_PASSWORD` to your old `POSTGRES_PASSWORD` value. The PostgreSQL container keeps the password from its first start; change it afterwards as described in [Docker](#docker) if you like. With your own server, copy the host, port, database name, user and password from your old `DATABASE_URL` into the `DATABASE_` lines, without the percent-encoding of the URL, and create `compose.override.yaml` as described in [Own PostgreSQL server](#own-postgresql-server). An `sslmode` in the old URL has no replacement: the app connects without TLS.
+3. Set `FINANCE_TRACKER_SESSION_KEY` to a passphrase of at least 20 characters. The app now reads every value as a passphrase, so even your old `openssl` key gives a different encryption key, and everything encrypted with the old key becomes unreadable once.
+4. Rebuild the image with `docker compose build app` and start with `docker compose up -d`.
+5. Sign in as an admin and set the product ID and the scheduled sync with `PUT /api/admin/settings`, as shown in [App settings in config.yaml](#app-settings-in-configyaml). Switch registration on again if you used it. If you use OIDC, save its settings again, including the client secret.
+6. Save the username and PIN of every bank login again with `PUT /api/bank-logins/:id/credentials`. Until then the login shows `credentials: "unreadable"`.
+7. For the live check's login, run `docker compose exec -it app live-check reset-auth --discard-session`. The next `read` or `accounts` logs in as a new installation, and ING registers it as a new device.
 
 ### Development
 
@@ -96,7 +190,7 @@ Run the same command again after every `git pull`. The backend patches one depen
 
 The backend uses Biome for lint and formatting. Run `bun run --no-env-file lint` from `backend/` to run the same check as CI.
 
-To run the server in the development shell without a reverse proxy, set `DATABASE_URL` and `FINANCE_TRACKER_SESSION_KEY` in your environment, leave `FINANCE_TRACKER_PUBLIC_URL` unset or set it to `http://localhost:8080`, and run `bun run --no-env-file scripts/serve.ts` from `backend/`. Open it as `http://localhost:8080`: browsers keep the secure session cookie for `localhost`, but not every browser does so for `127.0.0.1`.
+To run the server in the development shell without a reverse proxy, set `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER` and `DATABASE_PASSWORD` for your PostgreSQL server and `FINANCE_TRACKER_SESSION_KEY` in your environment. Set `FINANCE_TRACKER_CONFIG_FILE` to a path in an existing directory that you can write, for example `$HOME/.local/state/finance-tracker/config.yaml`; the default `/config/config.yaml` exists only in the container. Leave `FINANCE_TRACKER_PUBLIC_URL` unset or set it to `http://localhost:8080`, and run `bun run --no-env-file scripts/serve.ts` from `backend/`. Open it as `http://localhost:8080`: browsers keep the secure session cookie for `localhost`, but not every browser does so for `127.0.0.1`.
 
 The tests need PostgreSQL. In the development shell, `bun test --no-env-file` starts a throwaway PostgreSQL cluster in the temporary directory and removes it afterwards. To use an existing server instead, set `FINANCE_TRACKER_TEST_DATABASE_URL` to an administrative connection URL. The tests then create and drop their own `ft_test_` databases on that server, so its role needs the `CREATEDB` privilege.
 
@@ -104,7 +198,7 @@ The tests need PostgreSQL. In the development shell, `bun test --no-env-file` st
 
 Run `bun run --no-env-file verify:fints --mode=synthetic` from `backend/` in the development shell. The verifier starts with two identical purchases, then reads the same period after a one-cent refund. It should add two bookings, then one, then none on replay, and the database then holds three bookings. All displayed rows and balances are invented. The last check runs the same reader through the API server on its own scratch database: it creates the first admin, adds a bank login with the simulated credentials, lists it, tracks the giro account, starts a sync, waits for it and reads the bookings. It then runs one pass of the [scheduled sync](#bank-logins-and-sync-now), which must start the login once and read the giro account again from its checkpoint. Last, it marks the login as halted with an overdue web sign-in and presses Done, which must lift the halt, record the current time and leave the web sign-in `ok`. Its line names only counts and the web sign-in status. An interrupted or incomplete read or a failed commit must leave the saved checkpoint unchanged. A passing run does not establish that ING will return the same data or allow unattended access.
 
-Without `DATABASE_URL`, the verifier starts its own throwaway PostgreSQL cluster in the local temporary directory and removes it afterwards. If `TMPDIR` points into a shared checkout, choose a private local temporary directory instead. With `DATABASE_URL` set, the verifier uses that server instead: it creates and drops its own `ft_test_` databases there and never touches other databases. That role needs the `CREATEDB` privilege. Point it at a test server, not at the database that holds your bookings.
+Without `DATABASE_PASSWORD`, the verifier starts its own throwaway PostgreSQL cluster in the local temporary directory and removes it afterwards. If `TMPDIR` points into a shared checkout, choose a private local temporary directory instead. With `DATABASE_PASSWORD` set, the verifier connects with `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER` and `DATABASE_PASSWORD`, with the same defaults as the app, and uses that server instead: it creates and drops its own `ft_test_` databases there and never touches other databases. That role needs the `CREATEDB` privilege. Point it at a test server, not at the database that holds your bookings.
 
 The verifier never contacts ING. For a separately authorized owner-local integration, compose `createIngConnection(profile, createIngTransport())` with `syncLogin` and a `PostgresAccountStore`. The profile takes the application's registered FinTS product ID, the online-banking username and password, and up to ten accounts, each with a local account key and an ING IBAN. Provide login inputs from your own local secret storage, not from command-line arguments, Git, or a shared `.env` file.
 
@@ -182,7 +276,7 @@ These routes need a session:
 
 These routes need an admin session:
 
-- `GET /api/admin/settings` and `PUT /api/admin/settings` show and change registration and the OIDC settings. The change takes `{ "registrationOpen"?, "oidc"? }`, where `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }` or `null` to switch OIDC off. `clientSecret` is required on the first save and whenever the issuer or the client ID changes, and after a change of the [session key](#the-session-key); otherwise, without it, the saved secret is kept.
+- `GET /api/admin/settings` and `PUT /api/admin/settings` show and change the settings in [`config.yaml`](#app-settings-in-configyaml). `GET` answers `registrationOpen`, `oidc` with `clientSecretSet` instead of the secret, `sync` as `{ "enabled", "time" }`, `productId` and the `publicUrl` from `.env`. The change takes `{ "registrationOpen"?, "oidc"?, "sync"?, "productId"? }`. `sync` is `{ "enabled"?, "time"? }` with at least one of the two, `time` as `HH:MM`. `productId` is the FinTS product ID or `null`. `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }` or `null` to switch OIDC off. `clientSecret` is required on the first save and whenever the issuer or the client ID changes, and after a change of the [session passphrase](#the-session-passphrase); otherwise, without it, the saved secret is kept. An unknown field or one invalid part answers `invalidRequest` and changes nothing. A saved change answers `204` without a body and applies without a restart.
 - `GET /api/admin/users` lists the users.
 - `POST /api/admin/users/:id/admin`, `POST /api/admin/users/:id/disable`, `POST /api/admin/users/:id/enable`, `POST /api/admin/users/:id/password-reset` and `DELETE /api/admin/users/:id` carry out the admin actions above. The admin role change takes `{ "admin": true }` or `{ "admin": false }`.
 
@@ -229,6 +323,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `alreadyTracked` | You already see an account with this IBAN or a depot with this number. |
 | `kindRequired` | The bank gave no account kind; send `kind`. |
 | `kindInvalid` | The account kind is not `checking`, `savings` or `creditCard`. |
+| `settingsWriteFailed` | The server could not save `config.yaml`. Nothing changed. |
 | `internalError` | The server failed unexpectedly. |
 
 The API runs on Hono. Every response carries browser security headers: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Strict-Transport-Security: max-age=15552000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy` set to `same-origin`. Browsers ignore the `Strict-Transport-Security` header over plain `http://localhost`. Every response also carries `Cache-Control: no-store`. Each response also carries an `X-Request-Id` header with a fresh UUID. The only exception is the last-resort `{ "error": "internalError" }` answer that Bun sends when an error escapes the Hono app; it has no request ID. The server never takes over a request ID that the client sends.
@@ -287,12 +382,12 @@ Sync now is `POST /api/bank-logins/:id/sync`, polled the same way. It reads ever
 | `busy` | A live check was using the same login. Try again when it has finished. |
 | `failed` | The run stopped for a reason that concerns the whole login, such as a lost connection to ING; `reason` names it. |
 | `credentialsMissing` | No username and PIN are stored for the login. Nothing was sent. |
-| `credentialsUnreadable` | The stored username and PIN cannot be decrypted, for example after a change of the session key. Nothing was sent; save them again. |
-| `bankAccessUnconfigured` | `FINANCE_TRACKER_PRODUCT_ID` is not set on the server. Nothing was sent. |
+| `credentialsUnreadable` | The stored username and PIN cannot be decrypted, for example after a change of the session passphrase. Nothing was sent; save them again. |
+| `bankAccessUnconfigured` | No FinTS product ID is set in `config.yaml`. Nothing was sent. |
 
 `lastRun.reason` is one of the fixed codes from [Sync diagnostics](#sync-diagnostics), or `null`. A listing ends with the same results, except `partial`. A second start while a run of the same login is in progress answers `runInProgress`.
 
-ING requires you to sign in to ING online banking (ing.de or the ING app) at least every 90 days. Otherwise ING refuses the FinTS sign-in; the app treats that refusal like a wrong PIN and halts the login (`authHalted`). ING never asks for a TAN when the app reads. The app cannot see when you sign in at ING, so it counts 90 days from the last time you saved the username and PIN or pressed Done, and shows the result in `webSignIn`: `confirmedAt` is that time, `dueAt` is 90 days later, and `status` is `unknown` (no time recorded), `ok`, `dueSoon` (from 7 days before `dueAt`) or `overdue` (from `dueAt` on). Treat `dueSoon` as the warning: sign in to ING online banking or the ING app once, then press Done with `POST /api/bank-logins/:id/web-sign-in`. Done needs no body; it records the current time, restarts the 90 days, lifts an authentication halt and answers `200` with the login. The stored username and PIN stay as they are, so you never need to enter them again for this. Done answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses the login. After the upgrade, a login with stored credentials counts from when it was added; press Done after signing in at ing.de.
+ING requires you to sign in to ING online banking (ing.de or the ING app) at least every 90 days. Otherwise ING refuses the FinTS sign-in; the app treats that refusal like a wrong PIN and halts the login (`authHalted`). ING never asks for a TAN when the app reads. The app cannot see when you sign in at ING, so it counts 90 days from the last time you saved the username and PIN or pressed Done, and shows the result in `webSignIn`: `confirmedAt` is that time, `dueAt` is 90 days later, and `status` is `unknown` (no time recorded), `ok`, `dueSoon` (from 7 days before `dueAt`) or `overdue` (from `dueAt` on). Treat `dueSoon` as the warning: sign in to ING online banking or the ING app once, then press Done with `POST /api/bank-logins/:id/web-sign-in`. Done needs no body; it records the current time, restarts the 90 days, lifts an authentication halt and answers `200` with the login. The stored username and PIN stay as they are, so you never need to enter them again for this. Done answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses the login. After upgrading from a version without the web sign-in timer, a login with stored credentials counts from when it was added; press Done after signing in at ing.de.
 
 If ING ever asks for approval, the run stops with `actionRequired`, nothing is submitted, and the login shows the time in `approvalNeededSince`. The app cannot approve. Log in to ING online banking or the ING app once and confirm what it asks for, then start Sync now again. The next listing or sync that ends with `complete` or `partial` clears `approvalNeededSince`; Done does not clear it.
 
@@ -300,9 +395,9 @@ If ING refuses the login, the run ends with `authHalted` and the server never tr
 
 If the server stops in the middle of a run, for example because the container was killed or the 30-second wait at stop ran out, the login shows `interrupted: true` and every further run ends with `recoveryRequired`. `interrupted` also reads `true` while a live check is reading with the login, and `recover` then answers `syncRunning`; wait until the live check has finished. A run of this server never shows as interrupted while it is in progress. Run `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The checkpoints from before the run still apply. After `recovered`, the login is halted, like after the live check's `recover`. Before the next run, sign in to ING online banking at ing.de and press Done with `POST /api/bank-logins/:id/web-sign-in`, or save the username and PIN again with `PUT /api/bank-logins/:id/credentials`. It answers `runInProgress` while a run of the login is in progress, `syncRunning` while a live check uses the login, and `recoveryFailed` if the run could not be closed.
 
-Besides Sync now, the server syncs your bank logins by itself once a day at `FINANCE_TRACKER_SYNC_TIME`, by default `06:00` Europe/Berlin time. It runs one login after the other, each exactly like Sync now, and each result appears in that login's `lastRun`. It leaves out a login without stored username and PIN, without a tracked account or depot, with `authHalted: true` or `approvalNeededSince`, a login of the live check that no user holds, and a login held by a disabled user. So a halted login stays untouched until you press Done or save the username and PIN. A login that shows `interrupted: true`, or whose username and PIN are `unreadable`, never reaches ING either: it is left out, or its run ends at once with `recoveryRequired` or `credentialsUnreadable`. It also leaves out a login whose run is still in progress, and a login whose `webSignIn.status` is `overdue`, because ING would probably refuse that sign-in and halt the login. Sync now still runs an overdue login when you start it.
+Besides Sync now, the server syncs your bank logins by itself once a day at `sync.time` from [`config.yaml`](#app-settings-in-configyaml), by default `06:00` Europe/Berlin time, while `sync.enabled` is `true`. It runs one login after the other, each exactly like Sync now, and each result appears in that login's `lastRun`. It leaves out a login without stored username and PIN, without a tracked account or depot, with `authHalted: true` or `approvalNeededSince`, a login of the live check that no user holds, and a login held by a disabled user. So a halted login stays untouched until you press Done or save the username and PIN. A login that shows `interrupted: true`, or whose username and PIN are `unreadable`, never reaches ING either: it is left out, or its run ends at once with `recoveryRequired` or `credentialsUnreadable`. It also leaves out a login whose run is still in progress, and a login whose `webSignIn.status` is `overdue`, because ING would probably refuse that sign-in and halt the login. Sync now still runs an overdue login when you start it.
 
-On the day the clocks go forward, a time inside the skipped hour runs at 03:00; on the day they go back, a repeated time runs once. A pass missed while the server was stopped does not run when the server starts again; the next pass runs at the next scheduled time. Each account is read from its checkpoint, so that pass also reads the missed days. After each pass, the server prints one line with counts only, such as `Scheduled sync: 1 started, 0 skipped.`, which `docker compose logs app` shows. `skipped` counts the logins whose web sign-in is overdue and those busy with another run or change when the pass reached them. If the server cannot read its bank logins from the database, it prints `Scheduled sync failed.` and tries again at the next scheduled time. When the server stops during a pass, it starts no further login. Set `FINANCE_TRACKER_SYNC_TIME=off` to turn the scheduled sync off; runs then start only on request.
+On the day the clocks go forward, a time inside the skipped hour runs at 03:00; on the day they go back, a repeated time runs once. A pass missed while the server was stopped does not run when the server starts again; the next pass runs at the next scheduled time. Each account is read from its checkpoint, so that pass also reads the missed days. After each pass, the server prints one line with counts only, such as `Scheduled sync: 1 started, 0 skipped.`, which `docker compose logs app` shows. `skipped` counts the logins whose web sign-in is overdue and those busy with another run or change when the pass reached them. If the server cannot read its bank logins from the database, it prints `Scheduled sync failed.` and tries again at the next scheduled time. When the server stops during a pass, it starts no further login. To turn the scheduled sync off, set `sync.enabled` to `false` with `PUT /api/admin/settings`; runs then start only on request. A change of `sync.enabled` or `sync.time` applies at once: the server drops the planned pass and plans the next one at the new time. That can be later on the same day, even if a pass already ran that day. A pass that is running when you change the settings finishes first.
 
 `DELETE /api/bank-logins/:id` deletes the login, its username and PIN, its last listing, and every account and depot tracked under it with all their bookings, balances, runs and snapshots. This cannot be undone, so make a [backup](#backups) first if you might need the history. It answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses it. To stop tracking a single account or depot instead, use `DELETE /api/accounts/:id` or `DELETE /api/depots/:id`.
 
@@ -314,20 +409,20 @@ Known limits:
 - An account or depot first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives it its own internal name, and the live check refuses the same IBAN or depot number on that login under another name with `accountKeyMismatch`.
 - Only ING is supported, and the step that opens the bank connection for a listing or sync is still specific to ING. It becomes bank-neutral when a second bank is added.
 - At most one run per login runs at a time, whether you started it or the scheduled sync did.
-- Run one API server per database; runs and changes of a login are kept apart only inside that process.
+- Run one API server per database and per `config` volume. Runs and changes of a login, and changes of `config.yaml`, are kept apart only inside that process; a second server would overwrite the settings changes of the first.
 - If another user tracks the same IBAN, that user gets a separate account with its own history.
 
 ### Live check on your own machine
 
-The live check has six commands: `read`, `accounts`, `depot`, `import`, `reset-auth` and `recover`. Its messages name only the command. With Docker, run a command inside the running app container as `docker compose exec -it app live-check <command>`. While the server is stopped, run it in a one-off container as `docker compose run --rm -it --entrypoint live-check app <command>`. In the development shell, run it from `backend/` as `bun run live-check <command>`; it reads the same variables from your environment as Docker reads from `.env`.
+The live check has six commands: `read`, `accounts`, `depot`, `import`, `reset-auth` and `recover`. Its messages name only the command. With Docker, run a command inside the running app container as `docker compose exec -it app live-check <command>`. While the server is stopped, run it in a one-off container as `docker compose run --rm -it --entrypoint live-check app <command>`. In the development shell, run it from `backend/` as `bun run live-check <command>`; it reads the same variables from your environment as Docker reads from `.env`, and the product ID from the file named by `FINANCE_TRACKER_CONFIG_FILE`.
 
 The live check reads one closed period from every configured ING account with one login and saves the bookings and the booked balance of each account to the database. Run it by hand in a terminal on your own machine. `read`, `accounts` and `depot` ask for your ING username and PIN at hidden prompts, so they need an interactive terminal: always pass `-it` to `docker compose exec` or `docker compose run`. They refuse to read from pipes, files or CI, or whenever the `CI` variable is set. `import`, `reset-auth` and `recover` never prompt or contact ING. CI never runs `read`, `accounts` or `depot`; it only imports a synthetic file.
 
 Each bank login, and every account and depot read with it, belongs to one user of the app. Before the first admin exists, the live check saves data without an owner, and the [setup](#users-and-sign-in) gives it to the first admin. Once users exist, every command needs `--owner=USERNAME` while the bank login has no owner, for example on a new database where the setup ran before the first live check. The flag names the user who becomes the owner, for example `docker compose exec -it app live-check accounts --owner=alice`. Without it, the command stops before it saves anything and prints `This bank login has no owner yet. Run the command again with --owner=<username> to make that user its owner.` If the user does not exist or is disabled, or no user exists yet, it prints `--owner must name an existing, enabled user. Nothing was saved.` Once the login has an owner, the flag is ignored; it never moves a login to another user.
 
-The first `read` or `accounts` after upgrading to this version logs in as a new installation, and ING registers it as a new device once. The upgrade discards the saved FinTS session because sessions are now kept per login, not per account. It keeps your bookings, balances, checkpoints and any login halt.
+The first `read` or `accounts` after upgrading from a version that kept the FinTS session per account logs in as a new installation, and ING registers it as a new device once. That upgrade discards the saved FinTS session because sessions are now kept per login, not per account. It keeps your bookings, balances, checkpoints and any login halt.
 
-`accounts` logs in and lists the accounts that ING shows for your login, without reading bookings or balances. It needs `FINANCE_TRACKER_PRODUCT_ID`; configured accounts are optional. It prints one line per account in ING's order, for example:
+`accounts` logs in and lists the accounts that ING shows for your login, without reading bookings or balances. It needs the FinTS product ID in [`config.yaml`](#app-settings-in-configyaml); configured accounts are optional. It prints one line per account in ING's order, for example:
 
 ```text
 account 1: type=CheckingAccount currency=EUR iban=listed statements=yes balance=yes depot=no supported=yes configured=my-giro
@@ -384,31 +479,35 @@ If a read fails and the reason does not explain why, do not retry right away. A 
 
 ### Backups
 
-The bookings, balances and checkpoints exist only in the database. Back it up with `pg_dump`. For the bundled database:
+The bookings, balances and checkpoints exist only in the database, and the app settings only in `config.yaml`. Back up both, and keep a copy of `.env` with them. Back up the database with `pg_dump`. For the PostgreSQL container, these commands save the database and `config.yaml`:
 
 ```sh
-(umask 077; docker compose --profile bundled-db exec -T postgres pg_dump -U finance -d finance --format=custom > finance-backup.dump)
+(umask 077; docker compose exec -T postgres pg_dump -U finance -d finance --format=custom > finance-backup.dump)
+(umask 077; docker compose run --rm -T --entrypoint cat app /config/config.yaml > config-backup.yaml)
 ```
 
-Delete or move an older `finance-backup.dump` first: the shell writes into an existing file without changing its permissions, so only a new file gets the private permissions.
+Delete or move an older `finance-backup.dump` first, and an older `config-backup.yaml` too: the shell writes into an existing file without changing its permissions, so only a new file gets the private permissions.
 
-Store the dump privately: it contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login added through the API. To restore it into the bundled database, stop the server first with `docker compose stop app`, which also ends any running live check, and start it again with `docker compose up -d` afterwards:
+Store both files privately: the dump contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login added through the API, and `config-backup.yaml` contains the encrypted OIDC client secret. To restore them, stop the server first with `docker compose stop app`, which also ends any running live check, and start it again with `docker compose up -d` afterwards:
 
 ```sh
-docker compose --profile bundled-db exec -T postgres pg_restore -U finance -d finance --clean --if-exists < finance-backup.dump
+docker compose exec -T postgres pg_restore -U finance -d finance --clean --if-exists < finance-backup.dump
+docker compose run --rm -T --entrypoint sh app -c 'cat > /config/config.yaml' < config-backup.yaml
 ```
 
-For an external database, run `pg_dump` and `pg_restore` against your own server. A restored database needs the same `FINANCE_TRACKER_SESSION_KEY` as the one it was dumped from.
+For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that server; the two `config.yaml` commands stay the same. A restored database and a restored `config.yaml` need the same `FINANCE_TRACKER_SESSION_KEY` as the installation they came from.
 
-### The session key
+### The session passphrase
 
-`FINANCE_TRACKER_SESSION_KEY` encrypts the FinTS session that ING assigned to this installation. The live check refuses to start without a valid key. Keep a copy of `.env` with your backups.
+`FINANCE_TRACKER_SESSION_KEY` is a passphrase of 20 to 1024 characters that you choose and type into `.env` as plain text. The app uses it exactly as written, including spaces, and counts characters, not bytes. It derives the encryption key from it with Argon2id, which takes a moment and 64 MiB of memory at every start of the server and of a live check command. The derivation uses a fixed salt, so two installations with the same passphrase get the same key. Choose a long passphrase that you use nowhere else: whoever has a copy of the database or of `config.yaml` can try to guess it, and its strength decides how well your stored PINs resist.
 
-The key also encrypts the username and PIN of every bank login added through the API. After a key change they cannot be decrypted: the login shows `credentials: "unreadable"`, Sync now ends with `credentialsUnreadable`, and you save them again with `PUT /api/bank-logins/:id/credentials`.
+The passphrase encrypts the FinTS session that ING assigned to this installation. The server and the live check refuse to start without a valid passphrase. Keep a copy of `.env` with your backups.
 
-The key also encrypts the OIDC client secret. After a key change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
+The passphrase also encrypts the username and PIN of every bank login added through the API. After a passphrase change they cannot be decrypted: the login shows `credentials: "unreadable"`, Sync now ends with `credentialsUnreadable`, and you save them again with `PUT /api/bank-logins/:id/credentials`.
 
-If the key is lost or changed after a read, the stored session can no longer be decrypted. `read`, `accounts` and `import` then end with `failed (sessionUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous key back into `.env`, for example from the copy you keep with your backups. If the previous key cannot be restored, put a new key into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
+The passphrase also encrypts the OIDC client secret in `config.yaml`. After a passphrase change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
+
+If the passphrase is lost or changed after a read, the stored session can no longer be decrypted. `read`, `accounts` and `import` then end with `failed (sessionUnreadable)`. Your bookings, balances and checkpoint are not encrypted and stay intact. First try to put the previous passphrase back into `.env`, for example from the copy you keep with your backups. If the previous passphrase cannot be restored, put a new passphrase into `.env` and run `reset-auth`, then try again. Here, `reset-auth` clears the stored session and any login halt, and nothing else. When the session can be decrypted and no login halt is set, it changes nothing. The next read logs in as a new installation, and ING registers it as a new device.
 
 `failed (sessionFormatUnknown)` means a newer version of the app saved the session or the stored session is damaged. Plain `reset-auth` refuses to discard it. Update the app first. If it is already current, run `reset-auth --discard-session`. It discards any stored session and any login halt, and keeps your bookings, balances and checkpoint. The next read logs in as a new installation, and ING registers it as a new device.
 
@@ -438,7 +537,7 @@ It names the line number where the check stopped, the total line count, the rule
 
 ## Architecture
 
-The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and, optionally, PostgreSQL in another. A mobile-first TanStack Start frontend will join the API in that container. A separate Python ML component is an option, not a plan yet.
+The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and PostgreSQL in another, unless you use your own server. The settings that an admin changes live in `config.yaml` on a volume of the app container. A mobile-first TanStack Start frontend will join the API in that container. A separate Python ML component is an option, not a plan yet.
 
 ### Tech stack
 

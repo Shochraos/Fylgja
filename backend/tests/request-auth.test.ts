@@ -5,6 +5,7 @@ import { newSessionToken } from '../src/auth/session-token';
 import { type AppContext, createAppContext } from '../src/http/app-context';
 import { resolveSession } from '../src/http/request-auth';
 import { closeDatabase, openDatabase } from '../src/storage/database';
+import { newConfigStore } from './fixtures/config-store';
 import { newKey, withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -18,13 +19,14 @@ interface Harness {
 }
 
 async function withHarness(run: (harness: Harness) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const config = await newConfigStore();
+    const db = openDatabase(database);
     let now = start;
-    const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
-    const app = createAppContext(db, settings, () => now);
+    const settings = { database, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], configPath: '' };
+    const app = createAppContext(db, settings, config, () => now);
     try {
-      await withClient(url, (sql) =>
+      await withClient(database, (sql) =>
         run({
           app,
           sql,

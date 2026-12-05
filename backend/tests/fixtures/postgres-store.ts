@@ -3,9 +3,10 @@ import type { AccountState, Delivery, StoredBooking } from '../../src/banking/ac
 import type { LoginIdentity } from '../../src/banking/account-store-checks';
 import type { BookedBalance } from '../../src/banking/fints/types';
 import { stateDigest } from '../../src/banking/state-values';
-import { parseSecretKey } from '../../src/crypto/sealed-text';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
+import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
+import { sqlOptions } from '../../src/storage/sql-options';
 
 export const accountKey = 'store-test-account';
 export const loginKey = '50010517';
@@ -14,9 +15,7 @@ export const window = { from: '2026-01-01', to: '2026-01-31' } as const;
 export const big = 9_007_199_254_740_993n;
 
 export async function newKey(): Promise<CryptoKey> {
-  const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
-  if (!key) throw new Error('no key');
-  return key;
+  return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
 export function booking(
@@ -76,8 +75,12 @@ export const first = booking({ bookingDate: '2026-01-11', amountMinor: -155n, oc
 export const second = booking({ bookingDate: '2026-01-11', amountMinor: -155n, occurrence: 2, description: 'shop' });
 export const third = booking({ bookingDate: '2026-01-05', amountMinor: big, occurrence: 1, description: 'salary' });
 
-export async function withStore(url: string, key: CryptoKey, run: (store: PostgresAccountStore, db: Database) => Promise<void>) {
-  const db = openDatabase(url);
+export async function withStore(
+  database: DatabaseSettings,
+  key: CryptoKey,
+  run: (store: PostgresAccountStore, db: Database) => Promise<void>,
+) {
+  const db = openDatabase(database);
   try {
     await run(new PostgresAccountStore(db, key, account), db);
   } finally {
@@ -85,8 +88,8 @@ export async function withStore(url: string, key: CryptoKey, run: (store: Postgr
   }
 }
 
-export async function withClient<R>(url: string, run: (sql: SQL) => Promise<R>): Promise<R> {
-  const sql = new SQL(url);
+export async function withClient<R>(database: DatabaseSettings, run: (sql: SQL) => Promise<R>): Promise<R> {
+  const sql = new SQL(sqlOptions(database));
   try {
     return await run(sql);
   } finally {
@@ -118,13 +121,13 @@ export const secondAccount = { ...account, accountKey: secondKey, iban: 'DE89370
 export const secondFirst = { ...first, id: stateDigest(['booking-id', secondKey, first.matchKey, 1]) };
 
 export async function withLoginStore(
-  url: string,
+  database: DatabaseSettings,
   key: CryptoKey,
   run: (store: PostgresAccountStore, db: Database) => Promise<void>,
   accounts: readonly (typeof account)[] = [account, secondAccount],
   login?: LoginIdentity,
 ) {
-  const db = openDatabase(url);
+  const db = openDatabase(database);
   try {
     await run(new PostgresAccountStore(db, key, accounts, login), db);
   } finally {

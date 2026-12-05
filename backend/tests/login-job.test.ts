@@ -13,6 +13,7 @@ import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
 import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { type LoginJobDeps, runLoginJob } from '../src/sync-jobs/login-job';
 import { loadLoginStores } from '../src/sync-jobs/login-stores';
+import { newConfigStore } from './fixtures/config-store';
 import { newKey, withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -52,10 +53,10 @@ interface Context {
 
 async function withJobs(run: (context: Context) => Promise<void>): Promise<void> {
   const key = await newKey();
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, async (sql) => {
+      await withClient(database, async (sql) => {
         const runs = new PostgresLoginRuns(db);
         const stored = new PostgresBankCredentials(db, key);
         const deps = (bank: Bank, overrides: Partial<LoginJobDeps> = {}): LoginJobDeps => ({
@@ -63,7 +64,7 @@ async function withJobs(run: (context: Context) => Promise<void>): Promise<void>
           sessionKey: key,
           credentials: stored,
           runs,
-          productId: fakeIng.productId,
+          productId: () => fakeIng.productId,
           transport: bank.transport,
           clock: fakeNow,
           ...overrides,
@@ -254,7 +255,7 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
       });
     });
 
-    test(`a ${kind} after a server-key change records credentialsUnreadable and sends nothing`, async () => {
+    test(`a ${kind} after a session passphrase change records credentialsUnreadable and sends nothing`, async () => {
       await withJobs(async ({ db, sql, deps, seedLogin, trackAccount }) => {
         const loginId = await seedLogin({ stored: false });
         await trackAccount(loginId);
@@ -272,7 +273,7 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
         const loginId = await seedLogin();
         await trackAccount(loginId);
         const bank = countingBank('initial');
-        expect(await runLoginJob(deps(bank, { productId: undefined }), loginId, kind)).toEqual(refused('bankAccessUnconfigured'));
+        expect(await runLoginJob(deps(bank, { productId: () => null }), loginId, kind)).toEqual(refused('bankAccessUnconfigured'));
         expect(bank.requests()).toBe(0);
         expect(await loginRow(sql, loginId)).toMatchObject({ last_run_result: 'bankAccessUnconfigured', finished: true });
       });
@@ -307,6 +308,23 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
       });
     });
   }
+
+  test('reads the product ID from the config at each run', async () => {
+    await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
+      const loginId = await seedLogin();
+      await trackAccount(loginId);
+      const config = await newConfigStore();
+      const configured = (bank: Bank) => deps(bank, { productId: () => config.current().productId });
+      const unconfigured = countingBank('initial');
+      expect(await runLoginJob(configured(unconfigured), loginId, 'sync')).toEqual(refused('bankAccessUnconfigured'));
+      expect(unconfigured.requests()).toBe(0);
+      expect(await config.update((current) => ({ ...current, productId: fakeIng.productId }))).toBe('saved');
+      const bank = countingBank('initial');
+      expect(await runLoginJob(configured(bank), loginId, 'sync')).toEqual(refused('complete'));
+      expect(bank.requests()).toBeGreaterThan(0);
+      expect(await loginRow(sql, loginId)).toMatchObject({ last_run_result: 'complete', finished: true });
+    });
+  });
 
   test('a halted login with nothing tracked records authHalted and sends nothing', async () => {
     await withJobs(async ({ sql, deps, seedLogin }) => {

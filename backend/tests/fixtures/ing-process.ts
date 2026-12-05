@@ -3,15 +3,16 @@ import { fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../../src/banking/fin
 import { createIngReader, ingBankCode, ingCurrency } from '../../src/banking/fints/ing-reader';
 import { createIngTransport } from '../../src/banking/fints/ing-transport';
 import { syncAccount } from '../../src/banking/sync';
-import { parseSecretKey } from '../../src/crypto/sealed-text';
+import { deriveSessionKey } from '../../src/crypto/session-key';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { readDatabaseSettings } from '../../src/storage/database-settings';
 import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
 
-const databaseUrl = process.argv[2];
-const scenario = process.argv[3] as IngScenario | undefined;
-const invalidBodyFor = process.argv[4];
-const sessionKey = await parseSecretKey(process.env.FINANCE_TRACKER_SESSION_KEY ?? '');
-if (!databaseUrl || !scenario || !sessionKey) throw new Error('Missing test fixture options');
+const database = readDatabaseSettings(process.env);
+const scenario = process.argv[2] as IngScenario | undefined;
+const invalidBodyFor = process.argv[3];
+const sessionKey = await deriveSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY);
+if (typeof database === 'string' || !scenario || typeof sessionKey === 'string') throw new Error('Missing test fixture options');
 
 globalThis.fetch = new Proxy(globalThis.fetch, {
   apply() {
@@ -27,7 +28,7 @@ const transport = createIngTransport(async (url, request) => {
   if (invalidBodyFor && bank.seen.at(-1) === invalidBodyFor) return new Response('Q!Q=');
   return new Response(Buffer.from(reply, 'latin1').toString('base64'));
 });
-const db = openDatabase(databaseUrl);
+const db = openDatabase(database);
 const account = { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency };
 const result = await syncAccount(
   new PostgresAccountStore(db, sessionKey, account),

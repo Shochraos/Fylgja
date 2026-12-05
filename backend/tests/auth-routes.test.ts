@@ -115,7 +115,7 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
   test('options report registration and no OIDC', async () => {
     await withServer(async ({ app, get }) => {
       expect(await (await get('/api/auth/options')).json()).toEqual({ registration: false, oidc: null });
-      await app.appSettings.setRegistrationOpen(true, start);
+      await app.config.update((current) => ({ ...current, registrationOpen: true }));
       expect(await (await get('/api/auth/options')).json()).toEqual({ registration: true, oidc: null });
     });
   });
@@ -179,7 +179,7 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
     await withServer(async ({ app, get, post, texts }) => {
       await expectFailure(await post('/api/auth/register', { username: 'carol', password: alicePassword }), 403, 'registrationClosed');
       expect(await app.users.findByUsername('carol')).toBeUndefined();
-      await app.appSettings.setRegistrationOpen(true, start);
+      await app.config.update((current) => ({ ...current, registrationOpen: true }));
       const created = await post('/api/auth/register', { username: 'Carol', password: alicePassword, displayName: 'Carol C' });
       expect(created.status).toBe(201);
       const body = (await created.json()) as { user: Record<string, unknown> };

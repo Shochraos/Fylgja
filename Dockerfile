@@ -11,6 +11,7 @@ COPY backend/scripts ./scripts
 COPY backend/drizzle ./drizzle
 RUN chmod -R a+rX /app
 RUN install -o root -g root -m 0755 scripts/live-check.sh /usr/local/bin/live-check
+RUN install -d -o bun -g bun -m 0700 /config
 
 USER bun
 

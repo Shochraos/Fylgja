@@ -12,10 +12,10 @@ const now = new Date('2026-12-04T10:00:00.000Z');
 const later = new Date('2026-12-04T11:00:00.000Z');
 
 async function withUsers(run: (store: PostgresUserStore, sql: SQL) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run(new PostgresUserStore(db), sql));
+      await withClient(database, (sql) => run(new PostgresUserStore(db), sql));
     } finally {
       await closeDatabase(db);
     }
@@ -108,8 +108,8 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
   });
 
   test('insertUser writes through a transaction and rolls back with it', async () => {
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
         const input = { username: 'Frank', displayName: 'Frank', passwordHash: null, isAdmin: false };
         const inside: unknown[] = [];

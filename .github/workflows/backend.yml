@@ -13,7 +13,7 @@ jobs:
   backend:
     name: Offline FinTS tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -52,7 +52,11 @@ jobs:
         run: bun test --no-env-file
       - name: Verify synthetic FinTS
         env:
-          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+          DATABASE_HOST: 127.0.0.1
+          DATABASE_PORT: '5432'
+          DATABASE_NAME: postgres
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: postgres
         run: bun run --no-env-file verify:fints --mode=synthetic </dev/null
 
   docker:
@@ -70,40 +74,38 @@ jobs:
       - name: Generate a throwaway .env
         run: |
           umask 077
-          password="$(openssl rand -hex 24)"
-          key="$(openssl rand -base64 32)"
+          password="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')@:/#%?&"
+          key="$(od -An -tx1 -N20 /dev/urandom | tr -d ' \n')"
           echo "::add-mask::$password"
           echo "::add-mask::$key"
           {
-            echo "POSTGRES_PASSWORD=$password"
-            echo "DATABASE_URL=postgres://finance:$password@postgres:5432/finance"
+            echo "DATABASE_PASSWORD=$password"
             echo "FINANCE_TRACKER_SESSION_KEY=$key"
             echo "FINANCE_TRACKER_ACCOUNT_KEY=ci-synthetic-account"
             echo "FINANCE_TRACKER_IBAN=DE57500105170000000042"
-            echo "FINANCE_TRACKER_PRODUCT_ID=SYNTHETIC-CI-PRODUCT"
           } > .env
       - name: Build the image
         run: docker compose build app
-      - name: Start the bundled database
-        run: docker compose --profile bundled-db up --detach --wait postgres
+      - name: Start the PostgreSQL container
+        run: docker compose up --detach --wait postgres
       - name: Verify synthetic FinTS in the image
-        run: docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null
+        run: docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null
       - name: Generate a synthetic bookings file
         run: |
           umask 077
           mkdir -p "$RUNNER_TEMP/import"
-          docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"
+          docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"
           sudo chown 4321:4321 "$RUNNER_TEMP/import/bookings.json"
-      - name: Restart the bundled database from scratch
-        run: docker compose --profile bundled-db down --volumes
+      - name: Restart the PostgreSQL container from scratch
+        run: docker compose down --volumes
       - name: Import the synthetic file as another user from a read-only mount
         run: |
-          out="$(docker compose --profile bundled-db run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
+          out="$(docker compose run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
           printf '%s\n' "$out"
           grep -Fx 'imported: 2 new, 0 already saved.' <<<"$out"
           grep -Fx 'Start the next read on or before 2026-01-20.' <<<"$out"
       - name: Start the API server
-        run: docker compose --profile bundled-db up --detach app
+        run: docker compose up --detach app
       - name: Wait for the API server
         run: |
           set -euo pipefail
@@ -113,14 +115,14 @@ jobs:
             fi
             sleep 1
           done
-          docker compose --profile bundled-db logs app
+          docker compose logs app
           exit 1
       - name: Set up the first admin and see the imported account
         run: |
           set -euo pipefail
-          trap 'docker compose --profile bundled-db logs app' ERR
+          trap 'docker compose logs app' ERR
           umask 077
-          password="$(openssl rand -hex 24)"
+          password="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
           echo "::add-mask::$password"
           test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true
           headers="$(mktemp "$RUNNER_TEMP/setup-headers.XXXXXX")"
@@ -132,9 +134,73 @@ jobs:
           test -n "$session"
           accounts="$(curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts)"
           jq -e '[.items[] | select(.kind == "account")] | length == 1' <<<"$accounts"
-      - name: Remove the bundled database
+      - name: Start an own PostgreSQL server
+        run: |
+          set -euo pipefail
+          docker compose down --volumes
+          docker network create ft-own-db
+          POSTGRES_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' .env)" docker run --detach --name own-postgres --network ft-own-db -e POSTGRES_USER=own -e POSTGRES_DB=own -e POSTGRES_PASSWORD docker.io/library/postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+          for attempt in $(seq 1 30); do
+            if docker exec own-postgres pg_isready -h 127.0.0.1 -U own -d own; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs own-postgres
+          exit 1
+      - name: Point the app at the own PostgreSQL server
+        run: |
+          cat > compose.override.yaml <<'EOF'
+          services:
+            postgres:
+              profiles: [disabled]
+            app:
+              networks: [default, own-db]
+          networks:
+            own-db:
+              external: true
+              name: ft-own-db
+          EOF
+          {
+            echo "DATABASE_HOST=own-postgres"
+            echo "DATABASE_NAME=own"
+            echo "DATABASE_USER=own"
+          } >> .env
+      - name: Start the API server on the own PostgreSQL server
+        run: docker compose up --detach app
+      - name: Wait for the API server on the own PostgreSQL server
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/api/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose logs app
+          exit 1
+      - name: Set up the first admin on the own PostgreSQL server
+        run: |
+          set -euo pipefail
+          trap 'docker compose logs app' ERR
+          umask 077
+          password="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+          echo "::add-mask::$password"
+          test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true
+          PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}' \
+            | curl -fsS -o /dev/null -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8080' --data-binary @- http://127.0.0.1:8080/api/setup
+          test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = false
+          test "$(docker exec own-postgres psql -U own -d own -tAc 'select count(*) from users')" = 1
+      - name: Remove the own PostgreSQL server
         if: always()
-        run: docker compose --profile bundled-db down --volumes
+        run: |
+          docker compose down --volumes || true
+          docker rm --force --volumes own-postgres || true
+          docker network rm ft-own-db || true
+          rm -f compose.override.yaml
+      - name: Remove the PostgreSQL container
+        if: always()
+        run: docker compose down --volumes
 
   podman:
     name: Podman
@@ -155,17 +221,15 @@ jobs:
       - name: Generate a throwaway .env
         run: |
           umask 077
-          password="$(openssl rand -hex 24)"
-          key="$(openssl rand -base64 32)"
+          password="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')@:/#%?&"
+          key="$(od -An -tx1 -N20 /dev/urandom | tr -d ' \n')"
           echo "::add-mask::$password"
           echo "::add-mask::$key"
           {
-            echo "POSTGRES_PASSWORD=$password"
-            echo "DATABASE_URL=postgres://finance:$password@postgres:5432/finance"
+            echo "DATABASE_PASSWORD=$password"
             echo "FINANCE_TRACKER_SESSION_KEY=$key"
             echo "FINANCE_TRACKER_ACCOUNT_KEY=ci-synthetic-account"
             echo "FINANCE_TRACKER_IBAN=DE57500105170000000042"
-            echo "FINANCE_TRACKER_PRODUCT_ID=SYNTHETIC-CI-PRODUCT"
           } > .env
       - name: Build the image
         run: podman compose build app
@@ -173,18 +237,18 @@ jobs:
         run: |
           umask 077
           mkdir -p "$RUNNER_TEMP/import"
-          podman compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"
+          podman compose run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"
           chmod 644 "$RUNNER_TEMP/import/bookings.json"
-      - name: Restart the bundled database from scratch
-        run: podman compose --profile bundled-db down --volumes
+      - name: Restart the PostgreSQL container from scratch
+        run: podman compose down --volumes
       - name: Import the synthetic file from a read-only mount
         run: |
-          out="$(podman compose --profile bundled-db run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
+          out="$(podman compose run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
           printf '%s\n' "$out"
           grep -Fx 'imported: 2 new, 0 already saved.' <<<"$out"
           grep -Fx 'Start the next read on or before 2026-01-20.' <<<"$out"
       - name: Start the API server
-        run: podman compose --profile bundled-db up --detach app
+        run: podman compose up --detach app
       - name: Wait for the API server
         run: |
           set -euo pipefail
@@ -194,14 +258,14 @@ jobs:
             fi
             sleep 1
           done
-          podman compose --profile bundled-db logs app
+          podman compose logs app
           exit 1
       - name: Set up the first admin and see the imported account
         run: |
           set -euo pipefail
-          trap 'podman compose --profile bundled-db logs app' ERR
+          trap 'podman compose logs app' ERR
           umask 077
-          password="$(openssl rand -hex 24)"
+          password="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
           echo "::add-mask::$password"
           test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true
           headers="$(mktemp "$RUNNER_TEMP/setup-headers.XXXXXX")"
@@ -213,6 +277,70 @@ jobs:
           test -n "$session"
           accounts="$(curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts)"
           jq -e '[.items[] | select(.kind == "account")] | length == 1' <<<"$accounts"
-      - name: Remove the bundled database
+      - name: Start an own PostgreSQL server
+        run: |
+          set -euo pipefail
+          podman compose down --volumes
+          podman network create ft-own-db
+          POSTGRES_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' .env)" podman run --detach --name own-postgres --network ft-own-db -e POSTGRES_USER=own -e POSTGRES_DB=own -e POSTGRES_PASSWORD docker.io/library/postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+          for attempt in $(seq 1 30); do
+            if podman exec own-postgres pg_isready -h 127.0.0.1 -U own -d own; then
+              exit 0
+            fi
+            sleep 1
+          done
+          podman logs own-postgres
+          exit 1
+      - name: Point the app at the own PostgreSQL server
+        run: |
+          cat > compose.override.yaml <<'EOF'
+          services:
+            postgres:
+              profiles: [disabled]
+            app:
+              networks: [default, own-db]
+          networks:
+            own-db:
+              external: true
+              name: ft-own-db
+          EOF
+          {
+            echo "DATABASE_HOST=own-postgres"
+            echo "DATABASE_NAME=own"
+            echo "DATABASE_USER=own"
+          } >> .env
+      - name: Start the API server on the own PostgreSQL server
+        run: podman compose up --detach app
+      - name: Wait for the API server on the own PostgreSQL server
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/api/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          podman compose logs app
+          exit 1
+      - name: Set up the first admin on the own PostgreSQL server
+        run: |
+          set -euo pipefail
+          trap 'podman compose logs app' ERR
+          umask 077
+          password="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+          echo "::add-mask::$password"
+          test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true
+          PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}' \
+            | curl -fsS -o /dev/null -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8080' --data-binary @- http://127.0.0.1:8080/api/setup
+          test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = false
+          test "$(podman exec own-postgres psql -U own -d own -tAc 'select count(*) from users')" = 1
+      - name: Remove the own PostgreSQL server
         if: always()
-        run: podman compose --profile bundled-db down --volumes
+        run: |
+          podman compose down --volumes || true
+          podman rm --force --volumes own-postgres || true
+          podman network rm ft-own-db || true
+          rm -f compose.override.yaml
+      - name: Remove the PostgreSQL container
+        if: always()
+        run: podman compose down --volumes

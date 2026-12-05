@@ -5,12 +5,13 @@ import type { AccountState, AccountStore } from '../src/banking/account-store';
 import { bookingId, bookingMatchKey } from '../src/banking/booking-identity';
 import type { Booking, PendingEntry, ReadAccount } from '../src/banking/fints/types';
 import { syncAccount } from '../src/banking/sync';
-import { parseSecretKey } from '../src/crypto/sealed-text';
 import { importBookings } from '../src/live-check/bookings-import';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from '../src/storage/schema';
+import { sqlOptions } from '../src/storage/sql-options';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
+import { newKey } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
 const accountKey = 'import-test-account';
@@ -112,10 +113,9 @@ async function withMemory(run: (harness: Harness) => Promise<void>): Promise<voi
 }
 
 async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const key = await parseSecretKey(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'));
-    if (!key) throw new Error('no key');
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const key = await newKey();
+    const db = openDatabase(database);
     try {
       const store = new PostgresAccountStore(db, key, account);
       expect(await store.withLogin(account.bankCode, async (tx) => tx.state)).toEqual({ authHalted: false, session: null });
@@ -132,7 +132,7 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
             login: await db.select().from(bankLogins),
           }),
         rejectCommits: async () => {
-          const client = new SQL(url);
+          const client = new SQL(sqlOptions(database));
           try {
             await client.unsafe(rejectBookings);
           } finally {

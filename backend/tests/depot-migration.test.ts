@@ -59,21 +59,21 @@ function constraints(sql: SQL, table: string) {
 
 describe.skipIf(!databaseAvailable)('the depot migration', () => {
   test('keeps bookings, pending rows and a halted login unchanged and adds three empty depot tables', async () => {
-    await withDatabaseAtMigration(pendingMigration, async (url) => {
-      const before = await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(pendingMigration, async (database) => {
+      const before = await withClient(database, async (sql) => {
         await seedPendingVersion(sql);
         expect(await sql`select to_regclass('public.depots') as name`).toEqual([{ name: null }]);
         return kept(sql);
       });
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select auth_halted from bank_logins`).toEqual([{ auth_halted: true }]);
         expect(
           await sql`select (select count(*)::int from depots) as depots, (select count(*)::int from depot_statements) as statements,
             (select count(*)::int from depot_holdings) as holdings`,
         ).toEqual([{ depots: 0, statements: 0, holdings: 0 }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 7 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 8 }]);
         expect(await constraints(sql, 'depots')).toEqual([
           { conname: 'depots_depot_key_unique' },
           { conname: 'depots_login_id_bank_logins_id_fk' },

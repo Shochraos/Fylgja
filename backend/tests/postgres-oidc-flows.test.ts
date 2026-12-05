@@ -28,10 +28,10 @@ function flow(state: number, overrides: Partial<OidcFlowRecord> = {}): OidcFlowR
 }
 
 async function withFlows(run: (store: PostgresOidcFlowStore, sql: SQL, users: PostgresUserStore) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run(new PostgresOidcFlowStore(db), sql, new PostgresUserStore(db)));
+      await withClient(database, (sql) => run(new PostgresOidcFlowStore(db), sql, new PostgresUserStore(db)));
     } finally {
       await closeDatabase(db);
     }

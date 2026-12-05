@@ -1,13 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deriveSessionKey } from '../src/crypto/session-key';
 import { readLiveConfig } from '../src/live-check/settings';
 import { forbiddenWorkflowText, runsSyntheticVerifier } from './fixtures/workflow-guard';
 
 const workflows = fileURLToPath(new URL('../../.github/workflows/', import.meta.url));
 const files = readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name));
 const verifier = 'bun run --no-env-file verify:fints --mode=synthetic </dev/null';
+const workflowText = readFileSync(join(workflows, 'backend.yml'), 'utf8');
+const randomHex = (bytes: number) => `$(od -An -tx1 -N${bytes} /dev/urandom | tr -d ' \\n')`;
+const passwordSuffix = '@:/#%?&';
+const composeImage = (
+  Bun.YAML.parse(readFileSync(join(workflows, '../../docker-compose.yml'), 'utf8')) as {
+    services: { postgres: { image: string } };
+  }
+).services.postgres.image;
 
 type Job = {
   'runs-on'?: string;
@@ -17,12 +27,78 @@ type Job = {
 };
 
 function expectGeneratedEnv(generate: string) {
-  expect(generate).toContain('umask 077');
-  expect(generate).toContain('openssl rand -base64 32');
-  expect(generate).toMatch(/password="\$\(openssl rand -hex \d+\)"/);
-  expect(generate).toContain('::add-mask::');
-  expect(generate).toContain('DATABASE_URL=postgres://finance:$password@postgres:5432/finance');
+  const lines = generate.split('\n');
+  expect(lines[0]).toBe('umask 077');
+  expect(lines).toContain(`password="${randomHex(24)}${passwordSuffix}"`);
+  expect(lines).toContain(`key="${randomHex(20)}"`);
+  expect(lines).toContain('echo "::add-mask::$password"');
+  expect(lines).toContain('echo "::add-mask::$key"');
+  expect([...generate.matchAll(/^\s*echo "([A-Z_]+)=/gm)].map((match) => match[1])).toEqual([
+    'DATABASE_PASSWORD',
+    'FINANCE_TRACKER_SESSION_KEY',
+    'FINANCE_TRACKER_ACCOUNT_KEY',
+    'FINANCE_TRACKER_IBAN',
+  ]);
+  expect(generate).toContain('echo "DATABASE_PASSWORD=$password"');
+  expect(generate).toContain('echo "FINANCE_TRACKER_SESSION_KEY=$key"');
 }
+
+function runGeneration(generate: string): { masks: string[]; env: Map<string, string> } {
+  const directory = mkdtempSync(join(tmpdir(), 'ft-ci-env-'));
+  try {
+    const result = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', generate], { cwd: directory, stdout: 'pipe', stderr: 'pipe' });
+    expect(result.exitCode).toBe(0);
+    const masks = result.stdout
+      .toString()
+      .split('\n')
+      .filter((line) => line.startsWith('::add-mask::'))
+      .map((line) => line.slice('::add-mask::'.length));
+    const env = new Map<string, string>();
+    for (const line of readFileSync(join(directory, '.env'), 'utf8')
+      .split('\n')
+      .filter((item) => item !== '')) {
+      const separator = line.indexOf('=');
+      env.set(line.slice(0, separator), line.slice(separator + 1));
+    }
+    return { masks, env };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('backend.yml uses no Compose profile and no openssl', () => {
+  expect(workflowText).not.toContain('--profile');
+  expect(workflowText).not.toContain('openssl');
+  expect(workflowText).not.toContain('bundled');
+});
+
+describe.each(['docker', 'podman'])('the %s job .env generation', (name) => {
+  const workflow = Bun.YAML.parse(workflowText) as { jobs: Record<string, Job> };
+  const generate = (workflow.jobs[name]?.steps ?? []).find((step) => /> \.env$/m.test(step.run ?? ''))?.run ?? '';
+
+  test('writes a masked random password with special characters and a masked passphrase', async () => {
+    const { masks, env } = runGeneration(generate);
+    const password = env.get('DATABASE_PASSWORD') ?? '';
+    const passphrase = env.get('FINANCE_TRACKER_SESSION_KEY') ?? '';
+    expect(password).toMatch(/^[0-9a-f]{48}@:\/#%\?&$/);
+    expect(passphrase).toMatch(/^[0-9a-f]{40}$/);
+    expect(masks).toEqual([password, passphrase]);
+    expect(typeof (await deriveSessionKey(passphrase))).toBe('object');
+    expect([...env.keys()]).toEqual([
+      'DATABASE_PASSWORD',
+      'FINANCE_TRACKER_SESSION_KEY',
+      'FINANCE_TRACKER_ACCOUNT_KEY',
+      'FINANCE_TRACKER_IBAN',
+    ]);
+  });
+
+  test('writes the password unquoted with no character that Compose or docker --env-file would change', () => {
+    const { env } = runGeneration(generate);
+    const password = env.get('DATABASE_PASSWORD') ?? '';
+    expect(password).not.toMatch(/[\s$'"\\`]/);
+    expect(password).not.toContain(' #');
+  });
+});
 
 test('workflows exist', () => {
   expect(files).toContain('backend.yml');
@@ -56,9 +132,13 @@ describe('backend.yml PostgreSQL service', () => {
 
   test('gives the verifier the service as its database server', () => {
     const verifyStep = backend.steps.find((step) => step.run === verifier) as { env?: Record<string, string> } | undefined;
-    const url = new URL(verifyStep?.env?.DATABASE_URL ?? 'invalid:');
-    expect(url.protocol).toBe('postgres:');
-    expect(`${url.hostname}:${url.port}`).toBe('127.0.0.1:5432');
+    expect(verifyStep?.env).toEqual({
+      DATABASE_HOST: '127.0.0.1',
+      DATABASE_PORT: '5432',
+      DATABASE_NAME: 'postgres',
+      DATABASE_USER: 'postgres',
+      DATABASE_PASSWORD: 'postgres',
+    });
   });
 
   test('gives the test step the service as its test database', () => {
@@ -76,7 +156,7 @@ describe('backend.yml Docker job', () => {
   const runs = (docker?.steps ?? []).map((step) => step.run ?? '');
   const position = (pattern: RegExp) => runs.findIndex((run) => pattern.test(run));
   const imageVerifier =
-    'docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null';
+    'docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null';
 
   test('exists beside the backend job without a service of its own', () => {
     expect(Object.keys(workflow.jobs).sort()).toEqual(['backend', 'docker', 'podman']);
@@ -88,9 +168,10 @@ describe('backend.yml Docker job', () => {
     expect(docker?.steps?.every((step) => step.env === undefined)).toBe(true);
   });
 
-  test('builds the image, starts the bundled database and runs the synthetic verifier in the image', () => {
+  test('builds the image, starts the PostgreSQL container and runs the synthetic verifier in the image', () => {
     const build = position(/^docker compose build app$/);
-    const start = position(/^docker compose --profile bundled-db up --detach --wait postgres$/);
+    const start = position(/^docker compose up --detach --wait postgres$/);
+    expect(docker?.steps?.[start]).toMatchObject({ name: 'Start the PostgreSQL container' });
     const verify = runs.indexOf(imageVerifier);
     expect(position(/> \.env$/m)).toBeLessThan(build);
     expect(build).toBeGreaterThan(-1);
@@ -101,9 +182,9 @@ describe('backend.yml Docker job', () => {
   test('configures a synthetic account that the live check accepts', () => {
     const generate = runs[position(/> \.env$/m)] ?? '';
     const env = Object.fromEntries(
-      [...generate.matchAll(/echo "(FINANCE_TRACKER_(?:ACCOUNT_KEY|IBAN|PRODUCT_ID))=([^"$]+)"/g)].map((match) => [match[1], match[2]]),
+      [...generate.matchAll(/echo "(FINANCE_TRACKER_(?:ACCOUNT_KEY|IBAN))=([^"$]+)"/g)].map((match) => [match[1], match[2]]),
     );
-    expect(Object.keys(env).sort()).toEqual(['FINANCE_TRACKER_ACCOUNT_KEY', 'FINANCE_TRACKER_IBAN', 'FINANCE_TRACKER_PRODUCT_ID']);
+    expect(Object.keys(env).sort()).toEqual(['FINANCE_TRACKER_ACCOUNT_KEY', 'FINANCE_TRACKER_IBAN']);
     expect(typeof readLiveConfig(env, { requireAccounts: true })).toBe('object');
   });
 
@@ -111,7 +192,7 @@ describe('backend.yml Docker job', () => {
     const generate = runs[position(/scripts\/synthetic-bookings-file\.ts/)] ?? '';
     expect(generate).toContain('umask 077');
     expect(generate).toContain(
-      'docker compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"',
+      'docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"',
     );
     expect(generate).toContain('sudo chown 4321:4321 "$RUNNER_TEMP/import/bookings.json"');
   });
@@ -121,24 +202,25 @@ describe('backend.yml Docker job', () => {
     const step = runs[index] ?? '';
     const command = step.split('\n').find((line) => line.includes(' app import ')) ?? '';
     expect(command).toContain(
-      'docker compose --profile bundled-db run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+      'docker compose run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
     );
     expect(step).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
     expect(step).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
     expect(index).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
-    expect(index).toBeGreaterThan(position(/^docker compose --profile bundled-db up --detach --wait postgres$/));
+    expect(index).toBeGreaterThan(position(/^docker compose up --detach --wait postgres$/));
     expect(index).toBeLessThan(runs.length - 1);
   });
 
-  test('restarts the bundled database from scratch before the import, so the import starts it cold', () => {
-    const restart = runs.indexOf('docker compose --profile bundled-db down --volumes');
+  test('restarts the PostgreSQL container from scratch before the import, so the import starts it cold', () => {
+    const restart = runs.indexOf('docker compose down --volumes');
     expect(restart).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
     expect(restart).toBeLessThan(position(/ app import --file=\/import\/bookings\.json/));
   });
 
-  test('always removes the bundled database afterwards', () => {
-    const cleanup = docker?.steps?.at(-1);
-    expect(cleanup?.run).toBe('docker compose --profile bundled-db down --volumes');
+  test('always removes the PostgreSQL container afterwards', () => {
+    const cleanup = docker?.steps?.at(-1) as Step | undefined;
+    expect(cleanup?.name).toBe('Remove the PostgreSQL container');
+    expect(cleanup?.run).toBe('docker compose down --volumes');
     expect(cleanup?.if).toBe('always()');
   });
 });
@@ -187,28 +269,29 @@ describe('backend.yml Podman job', () => {
     expect(generate).toBeGreaterThan(build);
     expect(runs[generate]).toContain('umask 077');
     expect(runs[generate]).toContain(
-      'podman compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"',
+      'podman compose run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"',
     );
     expect(runs[generate]).toContain('chmod 644 "$RUNNER_TEMP/import/bookings.json"');
   });
 
   test('imports the synthetic file cold through the live-check command from a read-only mount', () => {
-    const restart = runs.indexOf('podman compose --profile bundled-db down --volumes');
+    const restart = runs.indexOf('podman compose down --volumes');
     const step = runs[importIndex] ?? '';
     const command = step.split('\n').find((line) => line.includes(' app import ')) ?? '';
     expect(restart).toBeGreaterThan(position(/scripts\/synthetic-bookings-file\.ts/));
     expect(importIndex).toBeGreaterThan(restart);
     expect(importIndex).toBeLessThan(runs.length - 1);
     expect(command).toContain(
-      'podman compose --profile bundled-db run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+      'podman compose run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
     );
     expect(step).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
     expect(step).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
   });
 
-  test('always removes the bundled database afterwards', () => {
+  test('always removes the PostgreSQL container afterwards', () => {
     const cleanup = steps.at(-1);
-    expect(cleanup?.run).toBe('podman compose --profile bundled-db down --volumes');
+    expect(cleanup?.name).toBe('Remove the PostgreSQL container');
+    expect(cleanup?.run).toBe('podman compose down --volumes');
     expect(cleanup?.if).toBe('always()');
   });
 });
@@ -225,11 +308,11 @@ describe('backend.yml API server steps', () => {
     const start = named(name, 'Start the API server');
     const wait = named(name, 'Wait for the API server');
     const setup = named(name, 'Set up the first admin and see the imported account');
-    expect(runOf(name, 'Start the API server')).toBe(`${name} compose --profile bundled-db up --detach app`);
+    expect(runOf(name, 'Start the API server')).toBe(`${name} compose up --detach app`);
     expect(start).toBe(importIndex + 1);
     expect(wait).toBe(start + 1);
     expect(setup).toBe(wait + 1);
-    expect(setup).toBe(stepsOf(name).length - 2);
+    expect(setup).toBe(named(name, 'Start an own PostgreSQL server') - 1);
   });
 
   test.each(jobs)('the %s job waits for the health route in a bounded loop', (name) => {
@@ -238,7 +321,7 @@ describe('backend.yml API server steps', () => {
     expect(run).toContain('for attempt in $(seq 1 30); do');
     expect(run).toContain('curl -fsS --max-time 2 http://127.0.0.1:8080/api/health');
     expect(run).toContain('sleep 1');
-    expect(run).toContain(`${name} compose --profile bundled-db logs app`);
+    expect(run).toContain(`${name} compose logs app`);
     expect(run).toEndWith('exit 1\n');
   });
 
@@ -246,8 +329,8 @@ describe('backend.yml API server steps', () => {
     const run = runOf(name, 'Set up the first admin and see the imported account');
     const lines = run.split('\n');
     expect(lines[0]).toBe('set -euo pipefail');
-    expect(lines).toContain('password="$(openssl rand -hex 24)"');
-    expect(lines.indexOf('echo "::add-mask::$password"')).toBe(lines.indexOf('password="$(openssl rand -hex 24)"') + 1);
+    expect(lines).toContain(`password="${randomHex(24)}"`);
+    expect(lines.indexOf('echo "::add-mask::$password"')).toBe(lines.indexOf(`password="${randomHex(24)}"`) + 1);
     expect(run).toContain(`test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true`);
     expect(run).toContain(`PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}'`);
     expect(run).toContain(
@@ -264,14 +347,20 @@ describe('backend.yml API server steps', () => {
   test.each(jobs)('the %s job removes the header file on exit and prints the server log on failure', (name) => {
     const lines = runOf(name, 'Set up the first admin and see the imported account').split('\n');
     const create = lines.indexOf('headers="$(mktemp "$RUNNER_TEMP/setup-headers.XXXXXX")"');
-    expect(lines[1]).toBe(`trap '${name} compose --profile bundled-db logs app' ERR`);
+    expect(lines[1]).toBe(`trap '${name} compose logs app' ERR`);
     expect(create).toBeGreaterThan(1);
     expect(lines[create + 1]).toBe(`trap 'rm -f "$headers"' EXIT`);
     expect(lines.findIndex((line) => line.includes('"$headers"'))).toBe(create + 1);
   });
 
   test.each(jobs)('the %s job never traces commands or passes the password as an argument', (name) => {
-    for (const step of ['Wait for the API server', 'Set up the first admin and see the imported account']) {
+    for (const step of [
+      'Wait for the API server',
+      'Set up the first admin and see the imported account',
+      'Start an own PostgreSQL server',
+      'Wait for the API server on the own PostgreSQL server',
+      'Set up the first admin on the own PostgreSQL server',
+    ]) {
       const run = runOf(name, step);
       expect(run).not.toMatch(/\bset -[a-z]*x|set -o xtrace/);
       expect(run).not.toMatch(/\bcurl\b[^\n]* -[a-zA-Z]*v\b/);
@@ -281,17 +370,105 @@ describe('backend.yml API server steps', () => {
   });
 });
 
+describe('backend.yml own PostgreSQL server', () => {
+  const workflow = Bun.YAML.parse(workflowText) as { jobs: Record<string, Job> };
+  const jobs = ['docker', 'podman'];
+  const ownSteps = [
+    'Start an own PostgreSQL server',
+    'Point the app at the own PostgreSQL server',
+    'Start the API server on the own PostgreSQL server',
+    'Wait for the API server on the own PostgreSQL server',
+    'Set up the first admin on the own PostgreSQL server',
+    'Remove the own PostgreSQL server',
+    'Remove the PostgreSQL container',
+  ];
+  const stepsOf = (name: string) => workflow.jobs[name]?.steps ?? [];
+  const stepOf = (name: string, step: string) => stepsOf(name).find((item) => item.name === step);
+  const linesOf = (name: string, step: string) => (stepOf(name, step)?.run ?? '').split('\n');
+
+  test.each(jobs)('the %s job runs the own-server steps after the first API check and ends with the cleanups', (name) => {
+    const names = stepsOf(name).map((step) => step.name);
+    const firstCheck = names.indexOf('Set up the first admin and see the imported account');
+    expect(firstCheck).toBeGreaterThan(-1);
+    expect(names.slice(firstCheck + 1)).toEqual(ownSteps);
+  });
+
+  test.each(jobs)('the %s job starts the own server on a user-created network with the .env password from the environment', (name) => {
+    const lines = linesOf(name, 'Start an own PostgreSQL server');
+    expect(composeImage).toMatch(/^postgres:18-alpine@sha256:[0-9a-f]{64}$/);
+    expect(lines.slice(0, 4)).toEqual([
+      'set -euo pipefail',
+      `${name} compose down --volumes`,
+      `${name} network create ft-own-db`,
+      `POSTGRES_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' .env)" ${name} run --detach --name own-postgres --network ft-own-db -e POSTGRES_USER=own -e POSTGRES_DB=own -e POSTGRES_PASSWORD docker.io/library/${composeImage}`,
+    ]);
+    expect(lines).toContain('for attempt in $(seq 1 30); do');
+    expect(lines).toContain(`  if ${name} exec own-postgres pg_isready -h 127.0.0.1 -U own -d own; then`);
+    expect(lines).toContain(`${name} logs own-postgres`);
+    expect(lines.filter((line) => line !== '').at(-1)).toBe('exit 1');
+    expect(lines.join('\n')).not.toContain('--env-file');
+  });
+
+  test.each(jobs)('the %s job writes the override file and points .env at the own server', (name) => {
+    const run = stepOf(name, 'Point the app at the own PostgreSQL server')?.run ?? '';
+    const start = run.indexOf("cat > compose.override.yaml <<'EOF'\n");
+    const body = run.slice(start + "cat > compose.override.yaml <<'EOF'\n".length, run.indexOf('\nEOF\n'));
+    expect(start).toBe(0);
+    expect(Bun.YAML.parse(body)).toEqual({
+      services: { postgres: { profiles: ['disabled'] }, app: { networks: ['default', 'own-db'] } },
+      networks: { 'own-db': { external: true, name: 'ft-own-db' } },
+    });
+    expect(run).toEndWith(
+      ['{', '  echo "DATABASE_HOST=own-postgres"', '  echo "DATABASE_NAME=own"', '  echo "DATABASE_USER=own"', '} >> .env', ''].join('\n'),
+    );
+  });
+
+  test.each(jobs)('the %s job starts the app against the own server and waits for its health route', (name) => {
+    expect(stepOf(name, 'Start the API server on the own PostgreSQL server')?.run).toBe(`${name} compose up --detach app`);
+    const run = stepOf(name, 'Wait for the API server on the own PostgreSQL server')?.run ?? '';
+    expect(run).toBe(stepOf(name, 'Wait for the API server')?.run ?? 'missing');
+  });
+
+  test.each(jobs)('the %s job sets up the first admin and finds the user on the own server', (name) => {
+    const lines = linesOf(name, 'Set up the first admin on the own PostgreSQL server');
+    expect(lines.slice(0, 5)).toEqual([
+      'set -euo pipefail',
+      `trap '${name} compose logs app' ERR`,
+      'umask 077',
+      `password="${randomHex(24)}"`,
+      'echo "::add-mask::$password"',
+    ]);
+    expect(lines).toContain(`test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = true`);
+    expect(lines).toContain(`PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}' \\`);
+    expect(lines).toContain(
+      `  | curl -fsS -o /dev/null -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8080' --data-binary @- http://127.0.0.1:8080/api/setup`,
+    );
+    expect(lines).toContain(`test "$(curl -fsS http://127.0.0.1:8080/api/setup | jq -r '.needed')" = false`);
+    expect(lines).toContain(`test "$(${name} exec own-postgres psql -U own -d own -tAc 'select count(*) from users')" = 1`);
+  });
+
+  test.each(jobs)('the %s job always removes the app, the own server, its network and the override', (name) => {
+    const cleanup = stepOf(name, 'Remove the own PostgreSQL server');
+    expect(cleanup?.if).toBe('always()');
+    expect(cleanup?.run).toBe(
+      [
+        `${name} compose down --volumes || true`,
+        `${name} rm --force --volumes own-postgres || true`,
+        `${name} network rm ft-own-db || true`,
+        'rm -f compose.override.yaml',
+        '',
+      ].join('\n'),
+    );
+  });
+});
+
 type Step = NonNullable<Job['steps']>[number];
-const coldStart = 'Restart the bundled database from scratch';
+const coldStart = 'Restart the PostgreSQL container from scratch';
 const importRun = / app import --file=\/import\/bookings\.json/;
 
 function importFollowsColdRestart(steps: Step[], runtime: string): boolean {
   const restart = steps.findIndex((step) => step.name === coldStart);
-  return (
-    restart > -1 &&
-    steps[restart]?.run === `${runtime} compose --profile bundled-db down --volumes` &&
-    importRun.test(steps[restart + 1]?.run ?? '')
-  );
+  return restart > -1 && steps[restart]?.run === `${runtime} compose down --volumes` && importRun.test(steps[restart + 1]?.run ?? '');
 }
 
 describe('backend.yml cold start before the import', () => {
@@ -304,12 +481,12 @@ describe('backend.yml cold start before the import', () => {
 
   test.each(jobs)('the guard flags a step inserted between the restart and the import in a copy of the %s job', (name) => {
     for (const run of [
-      `${name} compose --profile bundled-db run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null`,
-      `${name} compose --profile bundled-db up --detach postgres`,
-      `${name} compose --profile bundled-db start --wait postgres`,
+      `${name} compose run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null`,
+      `${name} compose up --detach postgres`,
+      `${name} compose start --wait postgres`,
     ]) {
       const steps = structuredClone(workflow.jobs[name]?.steps ?? []);
-      steps.splice(steps.findIndex((step) => step.name === coldStart) + 1, 0, { name: 'Start the bundled database', run });
+      steps.splice(steps.findIndex((step) => step.name === coldStart) + 1, 0, { name: 'Start the PostgreSQL container', run });
       expect(importFollowsColdRestart(steps, name)).toBe(false);
     }
   });
@@ -341,11 +518,11 @@ describe('workflow guard matchers', () => {
   test.each([
     [
       'the Docker import',
-      'run: docker compose --profile bundled-db run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+      'run: docker compose run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
     ],
     [
       'the Podman import',
-      'run: podman compose --profile bundled-db run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
+      'run: podman compose run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
     ],
     ['an import without options', 'run: docker compose run --rm -T --entrypoint live-check app import --file=/import/bookings.json'],
     [

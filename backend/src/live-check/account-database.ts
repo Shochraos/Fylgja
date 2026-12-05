@@ -31,7 +31,7 @@ export async function withBankStores<R>(
   run: (store: PostgresAccountStore, depots: PostgresDepotStore) => Promise<R>,
   wait: { readonly clock: WaitClock; readonly onWaiting: () => void },
 ): Promise<R | BankStoresProblem> {
-  const db = await retryUntilReady(() => openMigratedDatabase(settings.databaseUrl), wait.clock, wait.onWaiting);
+  const db = await retryUntilReady(() => openMigratedDatabase(settings.database), wait.clock, wait.onWaiting);
   if (db === undefined) return 'databaseUnavailable';
   try {
     const problem = await holderProblem(db, scope.owner);

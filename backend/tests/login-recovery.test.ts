@@ -10,10 +10,10 @@ const bankCode = '50010517';
 describe.skipIf(!databaseAvailable)('recoverLoginRun', () => {
   test('recovers an interrupted run of a UUID login, halts it and answers notNeeded afterwards', async () => {
     const key = await newKey();
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           const loginId = crypto.randomUUID();
           await sql`insert into bank_logins (id, login_key, bank_code, updated_at, run_started_at) values (${loginId}, ${loginId}, ${bankCode}, now(), now())`;
           await sql`insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
@@ -32,8 +32,8 @@ describe.skipIf(!databaseAvailable)('recoverLoginRun', () => {
 
   test('an unknown or malformed login id answers stateUnreadable', async () => {
     const key = await newKey();
-    await withTestDatabase(async (url) => {
-      const db = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
       try {
         for (const loginId of [crypto.randomUUID(), 'not-a-uuid', crypto.randomUUID().toUpperCase()]) {
           expect(await recoverLoginRun(db, key, loginId)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });

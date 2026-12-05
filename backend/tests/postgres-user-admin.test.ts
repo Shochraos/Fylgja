@@ -19,10 +19,10 @@ interface Stores {
 }
 
 async function withStores(run: (stores: Stores) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run({ admin: new PostgresUserAdminStore(db), users: new PostgresUserStore(db), sql }));
+      await withClient(database, (sql) => run({ admin: new PostgresUserAdminStore(db), users: new PostgresUserStore(db), sql }));
     } finally {
       await closeDatabase(db);
     }
@@ -124,16 +124,16 @@ describe.skipIf(!databaseAvailable)('PostgresUserAdminStore', () => {
   });
 
   test('two admins demoting each other on two connections leave exactly one admin', async () => {
-    await withTestDatabase(async (url) => {
-      const first = openDatabase(url);
-      const second = openDatabase(url);
+    await withTestDatabase(async (database) => {
+      const first = openDatabase(database);
+      const second = openDatabase(database);
       try {
         const users = new PostgresUserStore(first);
         const alice = await created(users, 'alice', true);
         const bob = await created(users, 'bob', true);
         const viaFirst = new PostgresUserAdminStore(first);
         const viaSecond = new PostgresUserAdminStore(second);
-        await withClient(url, async (sql) => {
+        await withClient(database, async (sql) => {
           for (let round = 0; round < 5; round += 1) {
             const results = await Promise.all([viaFirst.setAdmin(bob.id, false, now), viaSecond.setAdmin(alice.id, false, now)]);
             expect([...results].sort()).toEqual(['done', 'lastAdmin']);

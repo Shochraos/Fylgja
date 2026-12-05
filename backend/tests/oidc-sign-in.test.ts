@@ -3,10 +3,12 @@ import type { SQL } from 'bun';
 import type { OidcFlowRecord, OidcFlowStore, UserRecord } from '../src/auth/auth-store';
 import { beginOidcFlow, candidateUsername, linkMayProceed, oidcFlowLifetimeMs, signInWithOidc } from '../src/auth/oidc-sign-in';
 import { hashSessionToken } from '../src/auth/session-token';
+import { ConfigSettingsStore } from '../src/config/config-settings-store';
+import type { ConfigStore } from '../src/config/config-store';
 import { closeDatabase, openDatabase } from '../src/storage/database';
-import { PostgresAppSettingsStore } from '../src/storage/postgres-app-settings';
 import { PostgresIdentityStore } from '../src/storage/postgres-identities';
 import { PostgresUserStore } from '../src/storage/postgres-users';
+import { newConfigStore } from './fixtures/config-store';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -15,19 +17,22 @@ const issuer = 'https://id.example.test';
 
 interface Stores {
   readonly identities: PostgresIdentityStore;
-  readonly settings: PostgresAppSettingsStore;
+  readonly settings: ConfigSettingsStore;
+  readonly config: ConfigStore;
   readonly users: PostgresUserStore;
   readonly sql: SQL;
 }
 
 async function withStores(run: (stores: Stores) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
+    const config = await newConfigStore();
     try {
-      await withClient(url, (sql) =>
+      await withClient(database, (sql) =>
         run({
           identities: new PostgresIdentityStore(db),
-          settings: new PostgresAppSettingsStore(db),
+          settings: new ConfigSettingsStore(config),
+          config,
           users: new PostgresUserStore(db),
           sql,
         }),
@@ -98,8 +103,8 @@ describe.skipIf(!databaseAvailable)('signInWithOidc', () => {
   });
 
   test('creates a user without a password and links the identity', async () => {
-    await withStores(async ({ identities, settings, sql }) => {
-      await settings.setRegistrationOpen(true, now);
+    await withStores(async ({ identities, settings, config, sql }) => {
+      await config.update((current) => ({ ...current, registrationOpen: true }));
       const user = asUser(await signInWithOidc({ identities, settings, now }, claims('s1', 'Alice', '  Alice A.  ')));
       expect(user).toMatchObject({ username: 'alice', displayName: 'Alice A.', passwordHash: null, isAdmin: false, disabled: false });
       const rows: { user_id: string; issuer: string; subject: string }[] = await sql`select user_id, issuer, subject from user_identities`;
@@ -108,8 +113,8 @@ describe.skipIf(!databaseAvailable)('signInWithOidc', () => {
   });
 
   test('falls back to the user name and username when claims are missing or unusable', async () => {
-    await withStores(async ({ identities, settings }) => {
-      await settings.setRegistrationOpen(true, now);
+    await withStores(async ({ identities, settings, config }) => {
+      await config.update((current) => ({ ...current, registrationOpen: true }));
       expect(asUser(await signInWithOidc({ identities, settings, now }, claims('s1', undefined, 7)))).toMatchObject({
         username: 'user',
         displayName: 'user',
@@ -122,8 +127,8 @@ describe.skipIf(!databaseAvailable)('signInWithOidc', () => {
   });
 
   test('two concurrent first sign-ins of one identity end as the same single user', async () => {
-    await withStores(async ({ identities, settings, sql }) => {
-      await settings.setRegistrationOpen(true, now);
+    await withStores(async ({ identities, settings, config, sql }) => {
+      await config.update((current) => ({ ...current, registrationOpen: true }));
       const results = await Promise.all([
         signInWithOidc({ identities, settings, now }, claims('s1', 'alice')),
         signInWithOidc({ identities, settings, now }, claims('s1', 'alice')),
@@ -136,8 +141,8 @@ describe.skipIf(!databaseAvailable)('signInWithOidc', () => {
   });
 
   test('suffixes a taken username', async () => {
-    await withStores(async ({ identities, settings, users }) => {
-      await settings.setRegistrationOpen(true, now);
+    await withStores(async ({ identities, settings, config, users }) => {
+      await config.update((current) => ({ ...current, registrationOpen: true }));
       await users.create({ username: 'alice', displayName: 'A', passwordHash: null, isAdmin: false }, now);
       expect(asUser(await signInWithOidc({ identities, settings, now }, claims('s1', 'alice'))).username).toBe('alice-2');
       expect(asUser(await signInWithOidc({ identities, settings, now }, claims('s2', 'alice'))).username).toBe('alice-3');
@@ -145,10 +150,10 @@ describe.skipIf(!databaseAvailable)('signInWithOidc', () => {
   });
 
   test('signs a known identity in even when registration is closed, and refuses a disabled user', async () => {
-    await withStores(async ({ identities, settings, sql }) => {
-      await settings.setRegistrationOpen(true, now);
+    await withStores(async ({ identities, settings, config, sql }) => {
+      await config.update((current) => ({ ...current, registrationOpen: true }));
       const user = asUser(await signInWithOidc({ identities, settings, now }, claims('s1', 'bob')));
-      await settings.setRegistrationOpen(false, now);
+      await config.update((current) => ({ ...current, registrationOpen: false }));
       expect(asUser(await signInWithOidc({ identities, settings, now }, claims('s1', 'other'))).id).toBe(user.id);
       await sql`update users set disabled_at = now()`;
       expect(await signInWithOidc({ identities, settings, now }, claims('s1', 'bob'))).toBe('accountDisabled');

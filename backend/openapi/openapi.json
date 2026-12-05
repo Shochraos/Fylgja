@@ -1501,6 +1501,12 @@
                         }
                       ]
                     },
+                    "productId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "publicUrl": {
                       "type": [
                         "string",
@@ -1509,11 +1515,29 @@
                     },
                     "registrationOpen": {
                       "type": "boolean"
+                    },
+                    "sync": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "time": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "time"
+                      ],
+                      "type": "object"
                     }
                   },
                   "required": [
                     "registrationOpen",
                     "oidc",
+                    "sync",
+                    "productId",
                     "publicUrl"
                   ],
                   "type": "object"
@@ -1608,8 +1632,27 @@
                       }
                     ]
                   },
+                  "productId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "registrationOpen": {
                     "type": "boolean"
+                  },
+                  "sync": {
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "time": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -1691,6 +1734,28 @@
             },
             "description": "originRejected, passwordChangeRequired, adminRequired"
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "settingsWriteFailed"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "settingsWriteFailed"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -1714,7 +1779,7 @@
             "description": "oidcDiscoveryFailed"
           }
         },
-        "summary": "Change registration and the OIDC provider"
+        "summary": "Change registration, the OIDC provider, the scheduled sync and the FinTS product ID"
       }
     },
     "/api/admin/users": {

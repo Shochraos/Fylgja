@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import type { UserRecord } from '../src/auth/auth-store';
+import type { OidcSettings, UserRecord } from '../src/auth/auth-store';
 import { OidcClient } from '../src/auth/oidc-client';
-import { saveOidcSettings } from '../src/auth/oidc-settings';
+import { applyOidcPlan, type OidcUpdate, prepareOidc } from '../src/auth/oidc-settings';
 import { hashPassword } from '../src/auth/password-hashing';
 import { newSessionToken } from '../src/auth/session-token';
 import { sealText } from '../src/crypto/sealed-text';
@@ -22,20 +22,32 @@ interface OidcRun {
   readonly provider: FakeOidcProvider;
 }
 
+async function saveOidc(server: ApiServer, update: OidcUpdate): Promise<void> {
+  const { sessionKey } = server.app;
+  const plan = await prepareOidc({ sessionKey, publicUrl, discover: (issuer) => server.app.oidc.discover(issuer) }, update);
+  if (typeof plan === 'string') throw new Error(plan);
+  const saved = await server.app.config.update(async (current) => {
+    const oidc = await applyOidcPlan(sessionKey, current.oidc, plan);
+    return oidc === 'invalidRequest' ? oidc : { ...current, oidc };
+  });
+  expect(saved).toBe('saved');
+}
+
+async function storeOidc(server: ApiServer, change: Partial<OidcSettings>): Promise<void> {
+  const saved = await server.app.config.update((current) => {
+    if (current.oidc === null) return 'oidcMissing';
+    return { ...current, oidc: { ...current.oidc, ...change } };
+  });
+  expect(saved).toBe('saved');
+}
+
 async function withOidc(run: (ctx: OidcRun) => Promise<void>, providerOptions: FakeOidcOptions = {}): Promise<void> {
   const provider = await startFakeOidcProvider(providerOptions);
   try {
     await withServer(
       async (server) => {
-        const deps = {
-          settings: server.app.appSettings,
-          discover: (issuer: URL) => server.app.oidc.discover(issuer),
-          sessionKey: server.app.sessionKey,
-          publicUrl,
-          now: apiServerStart,
-        };
         const update = { issuer: provider.issuer, clientId: provider.clientId, clientSecret: provider.clientSecret, label: 'Company' };
-        expect(await saveOidcSettings(deps, update)).toBe('saved');
+        await saveOidc(server, update);
         await run({ server, provider });
       },
       { settings: { publicUrl }, oidcClient: new OidcClient({ allowInsecureRequests: true }) },
@@ -102,7 +114,7 @@ async function rowCount(server: ApiServer, table: 'users' | 'sessions' | 'user_i
 }
 
 async function openRegistration(server: ApiServer): Promise<void> {
-  await server.app.appSettings.setRegistrationOpen(true, apiServerStart);
+  expect(await server.app.config.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
 }
 
 test('serves the OIDC routes', async () => {
@@ -391,7 +403,7 @@ describe.skipIf(!databaseAvailable)('OIDC routes', () => {
   test('a secret sealed under another key hides OIDC until an admin enters the secret again', async () => {
     await withOidc(async ({ server, provider }) => {
       const foreign = await sealText(await newKey(), 'oidc-client-secret', provider.clientSecret);
-      await server.sql`update app_settings set oidc_client_secret_ciphertext = ${foreign}`;
+      await storeOidc(server, { clientSecretCiphertext: foreign });
       expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: null });
       const start = await navigate(server, '/api/auth/oidc/start');
       expect(start.status).toBe(302);
@@ -432,7 +444,9 @@ describe.skipIf(!databaseAvailable)('OIDC routes without a configured provider',
     try {
       await withServer(
         async (server) => {
-          await server.sql`update app_settings set oidc_issuer = ${provider.issuer.href}, oidc_client_id = 'c', oidc_client_secret_ciphertext = ${new Uint8Array([1, 2, 3])}, oidc_label = 'L'`;
+          const clientSecretCiphertext = await sealText(server.app.sessionKey, 'oidc-client-secret', provider.clientSecret);
+          const oidc = { issuer: provider.issuer.href, clientId: provider.clientId, clientSecretCiphertext, label: 'L' };
+          expect(await server.app.config.update((current) => ({ ...current, oidc }))).toBe('saved');
           expect(await (await server.get('/api/auth/options')).json()).toEqual({ registration: false, oidc: null });
           const start = await navigate(server, '/api/auth/oidc/start');
           expect(start.headers.get('location')).toBe('/?error=oidcNotConfigured');
@@ -449,16 +463,9 @@ describe.skipIf(!databaseAvailable)('OIDC routes without a configured provider',
     try {
       await withServer(
         async (server) => {
-          const deps = {
-            settings: server.app.appSettings,
-            discover: (issuer: URL) => server.app.oidc.discover(issuer),
-            sessionKey: server.app.sessionKey,
-            publicUrl,
-            now: apiServerStart,
-          };
           const update = { issuer: provider.issuer, clientId: provider.clientId, clientSecret: provider.clientSecret, label: 'L' };
-          expect(await saveOidcSettings(deps, update)).toBe('saved');
-          await server.sql`update app_settings set oidc_issuer = 'http://127.0.0.1:1/'`;
+          await saveOidc(server, update);
+          await storeOidc(server, { issuer: 'http://127.0.0.1:1/' });
           const start = await navigate(server, '/api/auth/oidc/start');
           expect(start.headers.get('location')).toBe('/?error=oidcDiscoveryFailed');
           expect(cookieParts(cookieNamed(start, 'ft_oidc'))).toEqual(clearedOidcCookie);

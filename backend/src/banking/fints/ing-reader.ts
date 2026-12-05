@@ -9,7 +9,6 @@ export type { AccountSummary } from './ing-account-match';
 export { ingBankCode, ingCurrency, matchesSupportedAccount, summarizeAccount } from './ing-account-match';
 export type { DiagnosticEvent, Diagnostics, HeaderSummary, ReferenceSummary, SegmentSummary } from './ing-diagnostic-events';
 export { summarizeMessage } from './ing-diagnostic-events';
-export { isValidIngSettings } from './ing-profile';
 export type { FailurePhase, FrameSummary, MismatchDetail, Mt535FrameSummary, StageSource };
 
 export interface IngProfile {

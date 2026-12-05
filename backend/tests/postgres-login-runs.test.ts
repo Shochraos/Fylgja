@@ -37,10 +37,10 @@ interface Context {
 }
 
 async function withRuns(run: (context: Context) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, async (sql) => {
+      await withClient(database, async (sql) => {
         const loginId = crypto.randomUUID();
         await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${loginId}, ${loginId}, ${bankCode}, now())`;
         await run({ db, sql, runs: new PostgresLoginRuns(db), loginId });

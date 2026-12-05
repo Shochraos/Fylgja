@@ -22,10 +22,10 @@ interface Fixture {
 }
 
 async function withWebSignIn(run: (fixture: Fixture) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run({ db, sql, store: new PostgresWebSignIn(db) }));
+      await withClient(database, (sql) => run({ db, sql, store: new PostgresWebSignIn(db) }));
     } finally {
       await closeDatabase(db);
     }

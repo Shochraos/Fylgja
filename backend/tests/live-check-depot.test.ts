@@ -1,14 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 import { fakeDepot, fakeIng, fakeIngBank, fakeNow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { defaultAppConfig } from '../src/config/app-config';
+import { serializeConfigDocument } from '../src/config/config-document';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
+import { sqlOptions } from '../src/storage/sql-options';
 import { expectNoCanaries } from './fixtures/canaries';
+import { databaseEnv } from './fixtures/database-env';
 import { FakeTerminal } from './fixtures/fake-terminal';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const savedLine = 'Saved to the database.';
 const unfinishedDepot = 'The depot read did not finish. Note the reason above.';
@@ -42,17 +48,14 @@ const depotSecrets = [
   '81.25',
 ];
 const baseEnv = {
-  FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
   FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}`,
 };
-const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
-const unusedDatabase = 'postgres://postgres@localhost/unused';
 const rejectStatements = `create function test_reject_depot() returns trigger language plpgsql as $$
   begin raise exception 'synthetic storage failure'; end $$;
   create trigger test_reject_depot before insert on depot_statements for each row execute function test_reject_depot();`;
 
 let scratch: string;
-let database: ScratchDatabase | undefined;
+let testDatabase: ScratchDatabase | undefined;
 
 interface Overrides {
   readonly args?: readonly string[];
@@ -73,7 +76,13 @@ async function run(scenario: Scenario, overrides: Overrides = {}) {
   const terminal = overrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
   const io: LiveCheckIo = {
     args: overrides.args ?? ['depot'],
-    env: { ...baseEnv, DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
+    env: {
+      ...baseEnv,
+      FINANCE_TRACKER_CONFIG_FILE: join(scratch, 'config.yaml'),
+      ...databaseEnv(testDatabase?.database ?? unusedDatabase),
+      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+      ...overrides.env,
+    },
     cwd: scratch,
     terminal,
     stdoutIsTty: true,
@@ -93,8 +102,8 @@ async function run(scenario: Scenario, overrides: Overrides = {}) {
 }
 
 async function withSql<R>(use: (sql: SQL) => Promise<R>): Promise<R> {
-  if (!database) throw new Error('no test database');
-  const sql = new SQL(database.url);
+  if (!testDatabase) throw new Error('no test database');
+  const sql = new SQL(sqlOptions(testDatabase.database));
   try {
     return await use(sql);
   } finally {
@@ -112,12 +121,13 @@ async function stored(): Promise<{ statements: number; holdings: number }> {
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'finance-depot-'));
   await chmod(scratch, 0o700);
-  database = databaseAvailable ? await createTestDatabase() : undefined;
+  await writeFile(join(scratch, 'config.yaml'), serializeConfigDocument({ ...defaultAppConfig, productId: fakeIng.productId }));
+  testDatabase = databaseAvailable ? await createTestDatabase() : undefined;
 });
 
 afterEach(async () => {
-  await database?.drop();
-  database = undefined;
+  await testDatabase?.drop();
+  testDatabase = undefined;
   await rm(scratch, { recursive: true, force: true });
 });
 

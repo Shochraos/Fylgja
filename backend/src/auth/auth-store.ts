@@ -71,8 +71,6 @@ export interface AppSettings {
 
 export interface SettingsStore {
   read(): Promise<AppSettings>;
-  setRegistrationOpen(open: boolean, now: Date): Promise<void>;
-  setOidc(oidc: OidcSettings | null, now: Date): Promise<void>;
 }
 
 export type OidcFlowPurpose = 'signIn' | 'link';

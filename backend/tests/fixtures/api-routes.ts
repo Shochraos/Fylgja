@@ -4,6 +4,7 @@ import type { ApiEnv } from '../../src/http/api-env';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { createServerApp } from '../../src/http/server-app';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { newConfigStore } from './config-store';
 import { newKey } from './postgres-store';
 
 export const publicRoutes: readonly string[] = [
@@ -24,11 +25,12 @@ export function routeKeys(app: Hono<ApiEnv>): readonly string[] {
 }
 
 export async function withOfflineContext<T>(run: (context: AppContext) => T | Promise<T>): Promise<T> {
-  const url = 'postgres://offline@127.0.0.1:1/offline';
-  const db = openDatabase(url);
-  const settings = { databaseUrl: url, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], port: 0 };
+  const database = { host: '127.0.0.1', port: 1, name: 'offline', user: 'offline', password: 'unused' };
+  const config = await newConfigStore();
+  const db = openDatabase(database);
+  const settings = { database, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], configPath: '' };
   try {
-    return await run(createAppContext(db, settings, () => new Date(), undefined, offlineBankTransport));
+    return await run(createAppContext(db, settings, config, () => new Date(), undefined, offlineBankTransport));
   } finally {
     await closeDatabase(db);
   }

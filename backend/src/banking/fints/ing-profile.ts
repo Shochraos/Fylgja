@@ -30,13 +30,12 @@ function isValidKey(key: unknown): key is string {
   return typeof key === 'string' && key.trim().length > 0 && key.length <= 256;
 }
 
-export function isValidIngSettings({ accountKey, iban, productId }: { accountKey: string; iban: string; productId: string }): boolean {
+export function isValidIngAccount({ accountKey, iban }: IngAccount): boolean {
   return (
     isValidKey(accountKey) &&
     typeof iban === 'string' &&
     /^DE\d{2}50010517\d{10}$/.test(iban) &&
-    BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n &&
-    isValidProductId(productId)
+    BigInt(`${iban.slice(4)}1314${iban.slice(2, 4)}`) % 97n === 1n
   );
 }
 
@@ -55,7 +54,7 @@ function validateDepots(depots: readonly IngDepot[] | undefined, accounts: reado
 export function validateLoginProfile({ productId, userId, pin, accounts, depots }: IngLoginProfile) {
   requireValid(isValidProductId(productId), 'invalidProfile');
   requireValid(isUnknownArray(accounts) && accounts.length <= maxAccountsPerLogin, 'invalidProfile');
-  for (const { accountKey, iban } of accounts) requireValid(isValidIngSettings({ accountKey, iban, productId }), 'invalidProfile');
+  for (const account of accounts) requireValid(isValidIngAccount(account), 'invalidProfile');
   requireValid(new Set(accounts.map((account) => account.accountKey)).size === accounts.length, 'invalidProfile');
   requireValid(new Set(accounts.map((account) => account.iban)).size === accounts.length, 'invalidProfile');
   validateDepots(depots, accounts);

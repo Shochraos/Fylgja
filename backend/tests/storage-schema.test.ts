@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { migrateDatabase } from '../src/storage/migrate';
 import {
   accountAccess,
   accounts,
-  appSettings,
   balanceSnapshots,
   bankLoginListing,
   bankLogins,
@@ -22,12 +22,13 @@ import {
   userIdentities,
   users,
 } from '../src/storage/schema';
+import { sqlOptions } from '../src/storage/sql-options';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const tables = [
   'account_access',
   'accounts',
-  'app_settings',
   'balance_snapshots',
   'bank_login_listing',
   'bank_logins',
@@ -45,8 +46,8 @@ const tables = [
   'users',
 ];
 
-async function withClient(url: string, run: (sql: SQL) => Promise<void>): Promise<void> {
-  const sql = new SQL(url);
+async function withClient(database: DatabaseSettings, run: (sql: SQL) => Promise<void>): Promise<void> {
+  const sql = new SQL(sqlOptions(database));
   try {
     await run(sql);
   } finally {
@@ -146,7 +147,7 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the eighteen tables', () => {
+test('the schema exports the seventeen tables', () => {
   expect(
     [
       accounts,
@@ -164,26 +165,18 @@ test('the schema exports the eighteen tables', () => {
       userIdentities,
       sessions,
       oidcFlows,
-      appSettings,
       accountAccess,
       depotAccess,
     ].every(Boolean),
   ).toBe(true);
 });
 
-test('openDatabase refuses a pool smaller than three connections', async () => {
-  expect(() => openDatabase('postgres://postgres@localhost/unused?max=1')).toThrow(/at least three connections/);
-  expect(() => openDatabase('postgres://postgres@localhost/unused?max=2')).toThrow(/at least three connections/);
-  const db = openDatabase('postgres://postgres@localhost/unused?max=3');
-  await closeDatabase(db);
-});
-
 const clientOf = (db: Database) => (db as Database & { $client: SQL }).$client;
 
 test('openDatabase bounds each connection attempt only when asked to', async () => {
-  const bounded = openDatabase('postgres://postgres@localhost/unused', { connectionTimeoutSeconds: 5 });
-  const unbounded = openDatabase('postgres://postgres@localhost/unused');
-  const plain = new SQL('postgres://postgres@localhost/unused');
+  const bounded = openDatabase(unusedDatabase, { connectionTimeoutSeconds: 5 });
+  const unbounded = openDatabase(unusedDatabase);
+  const plain = new SQL(sqlOptions(unusedDatabase));
   try {
     expect(clientOf(bounded).options.connectionTimeout).toBe(5000);
     expect(clientOf(unbounded).options.connectionTimeout).toBe(plain.options.connectionTimeout);
@@ -195,9 +188,9 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the eighteen tables, and a second migration is a no-op', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+  test('migrating an empty database creates the seventeen tables, and a second migration is a no-op', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const listTables = async () =>
           (
             (await sql`select table_name from information_schema.tables
@@ -207,7 +200,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         expect(await listTables()).toEqual(tables);
         const before = await applied();
         expect(before).toBeGreaterThan(0);
-        const db = openDatabase(url);
+        const db = openDatabase(database);
         try {
           await migrateDatabase(db);
         } finally {
@@ -220,8 +213,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('bookings.amount_minor is bigint and keeps exact values', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         expect(await columnType(sql, 'bookings', 'amount_minor')).toBe('bigint');
         const ids = await seedRun(sql);
         await insertBooking(sql, ids, 'b1', 'booked');
@@ -232,8 +225,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('bookings.entry_status rejects pending', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const ids = await seedRun(sql);
         await insertBooking(sql, ids, 'b1', 'booked');
         await expect(insertBooking(sql, ids, 'b2', 'pending', 1)).rejects.toThrow(/bookings_entry_status_check/);
@@ -242,8 +235,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('(account_id, match_key, occurrence) is unique', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const ids = await seedRun(sql);
         await insertBooking(sql, ids, 'b1', 'booked', 0);
         await insertBooking(sql, ids, 'b2', 'booked', 1);
@@ -253,8 +246,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('balance_snapshots.kind rejects pending', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const ids = await seedRun(sql);
         const insertSnapshot = (kind: string) => sql`
           insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
@@ -266,8 +259,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('pending_bookings.amount_minor is bigint and keeps exact values, and either date may be missing', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         expect(await columnType(sql, 'pending_bookings', 'amount_minor')).toBe('bigint');
         expect(await columnType(sql, 'pending_bookings', 'booking_date')).toBe('date');
         expect(await columnType(sql, 'pending_bookings', 'value_date')).toBe('date');
@@ -282,8 +275,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('pending_bookings needs at least one date', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const ids = await seedRun(sql);
         await expect(insertPending(sql, ids, 1, { bookingDate: null, valueDate: null })).rejects.toThrow(/pending_bookings_date_check/);
       });
@@ -291,8 +284,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('pending_bookings positions start at one', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const ids = await seedRun(sql);
         await insertPending(sql, ids, 1);
         await expect(insertPending(sql, ids, 0)).rejects.toThrow(/pending_bookings_position_check/);
@@ -302,8 +295,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('(account_id, position) of pending_bookings is unique per account', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const ids = await seedRun(sql);
         await insertPending(sql, ids, 1);
         await expect(insertPending(sql, ids, 1)).rejects.toThrow(/pending_bookings_account_position_unique/);
@@ -319,8 +312,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('depot quantities and prices are unconstrained numeric and keep their scale', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         for (const column of ['quantity', 'price', 'acquisition_price'])
           expect(await columnType(sql, 'depot_holdings', column)).toBe('numeric');
         expect(await columnType(sql, 'depot_holdings', 'value_minor')).toBe('bigint');
@@ -335,8 +328,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('depot_statements needs both total columns or neither and a non-negative holding count', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         await seedStatement(sql);
         const [depot]: { id: string }[] = await sql`select id from depots`;
         const insert = (total: string | null, currency: string | null, count = 0) => sql`
@@ -351,8 +344,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('depot_holdings checks identity, position, quantity kind, price, value and acquisition price by name', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const id = await seedStatement(sql);
         let position = 1;
         const ok = (columns: HoldingColumns) => insertHolding(sql, id, { ...columns, position: position++ });
@@ -382,8 +375,8 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
   });
 
   test('observation and run times are timestamptz', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         expect(await columnType(sql, 'balance_snapshots', 'observed_at')).toBe('timestamp with time zone');
         expect(await columnType(sql, 'sync_runs', 'started_at')).toBe('timestamp with time zone');
       });
@@ -392,18 +385,18 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
 
   test('each call gets a fresh database that is dropped afterwards', async () => {
     let first = '';
-    await withTestDatabase(async (url) => {
-      first = url;
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      first = database.name;
+      await withClient(database, async (sql) => {
         await seedRun(sql);
       });
     });
-    await withTestDatabase(async (url) => {
-      expect(url).not.toBe(first);
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      expect(database.name).not.toBe(first);
+      await withClient(database, async (sql) => {
         const [row]: { n: number }[] = await sql`select count(*)::int as n from accounts`;
         expect(row?.n).toBe(0);
-        const name = new URL(first).pathname.slice(1);
+        const name = first;
         const [left]: { n: number }[] = await sql`select count(*)::int as n from pg_database where datname = ${name}`;
         expect(name).toMatch(/^ft_test_[a-z0-9]+$/);
         expect(left?.n).toBe(0);

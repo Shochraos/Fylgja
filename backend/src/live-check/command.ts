@@ -7,6 +7,7 @@ import { createIngConnection, type IngConnection, type IngDepot } from '../banki
 import { type DiagnosticEvent, ingBankCode } from '../banking/fints/ing-reader';
 import { listLogin } from '../banking/login-listing';
 import { type AccountOutcome, syncLogin } from '../banking/login-sync';
+import { configProblemMessage } from '../config/config-messages';
 import { withBankStores } from './account-database';
 import { describeAccount } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
@@ -14,9 +15,10 @@ import { waitingForDatabase } from './database-wait';
 import { reportDepots, savedLine } from './depot-report';
 import { diagnosticTrace } from './diagnostic-trace';
 import { readImportFile } from './import-file';
+import { type ProductIdProblem, readProductId } from './product-id';
 import { type HiddenTerminal, readHidden } from './prompt';
 import { hintFor, reasonHints } from './reason-hints';
-import { checkWindow, type LiveCommand, type LiveConfig, parseCommand, readLiveConfig, setupMessages } from './settings';
+import { checkWindow, type LiveCommand, type LiveConfig, type LiveScope, parseCommand, readLiveConfig, setupMessages } from './settings';
 import { readStoreSettings } from './store-settings';
 
 export interface LiveCheckIo {
@@ -205,10 +207,22 @@ async function maintain(
   return 0;
 }
 
-async function prepareJob(io: LiveCheckIo, command: LiveCommand, config: LiveConfig): Promise<Job | number> {
+function productIdMessage(problem: ProductIdProblem): string {
+  return problem.kind === 'productIdMissing' ? setupMessages.productIdMissing : configProblemMessage(problem);
+}
+
+async function prepareBankJob(io: LiveCheckIo, command: Interactive, scope: LiveScope): Promise<Job | number> {
+  const productId = await readProductId(io.env);
+  if (typeof productId !== 'string') return refuse(io, productIdMessage(productId));
+  if (!isInteractive(io)) return refuse(io, notInteractive(command.kind));
+  const config = { ...scope, productId };
   if (command.kind === 'read') return (store) => readPeriod(io, command, config, store);
   if (command.kind === 'accounts') return (store) => listConfigured(io, config, store);
-  if (command.kind === 'depot') return (store, depots) => readAndSaveDepots(io, command, config, store, depots);
+  return (store, depots) => readAndSaveDepots(io, command, config, store, depots);
+}
+
+async function prepareJob(io: LiveCheckIo, command: LiveCommand, scope: LiveScope): Promise<Job | number> {
+  if (needsTerminal(command)) return prepareBankJob(io, command, scope);
   if (command.kind !== 'import') return (store) => maintain(io, command, store);
   const text = await readImportFile(resolve(io.cwd, command.file));
   if (text === undefined) return refuse(io, setupMessages.importFileUnreadable);
@@ -220,18 +234,17 @@ export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   const command = parseCommand(io.args);
   if (command === undefined) return refuse(io, setupMessages.usage);
   if (command.kind === 'read' && !checkWindow(command.from, command.to, io.clock())) return refuse(io, setupMessages.windowInvalid);
-  const config = readLiveConfig(io.env, {
+  const scope = readLiveConfig(io.env, {
     requireAccounts: command.kind !== 'accounts' && command.kind !== 'depot',
     requireDepots: command.kind === 'depot',
   });
-  if (typeof config === 'string') return refuse(io, setupMessages[config]);
+  if (typeof scope === 'string') return refuse(io, setupMessages[scope]);
   const settings = await readStoreSettings(io.env);
   if (typeof settings === 'string') return refuse(io, setupMessages[settings]);
-  if (needsTerminal(command) && !isInteractive(io)) return refuse(io, notInteractive(command.kind));
-  const job = await prepareJob(io, command, config);
+  const job = await prepareJob(io, command, scope);
   if (typeof job === 'number') return job;
-  const scope = { accounts: config.accounts, depots: config.depots, owner: command.owner };
-  const code = await withBankStores(settings, scope, job, {
+  const stores = { accounts: scope.accounts, depots: scope.depots, owner: command.owner };
+  const code = await withBankStores(settings, stores, job, {
     clock: { now: () => io.clock().getTime(), sleep: io.sleep },
     onWaiting: () => io.err(`${waitingForDatabase}\n`),
   });

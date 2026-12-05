@@ -1,16 +1,22 @@
+import { loadAppConfig } from '../src/config/config-loader';
+import { configProblemMessage } from '../src/config/config-messages';
+import { ConfigStore } from '../src/config/config-store';
 import { type AppContext, createAppContext } from '../src/http/app-context';
 import { startServer } from '../src/http/server';
 import { type ServerProblem, serverMessages } from '../src/http/server-messages';
 import { readServerSettings, type ServerSettings } from '../src/http/server-settings';
 import { retryUntilReady, waitingForDatabase } from '../src/live-check/database-wait';
 import { closeDatabase, type Database } from '../src/storage/database';
+import { clearDatabaseClientEnvironment } from '../src/storage/database-client-environment';
 import { openMigratedDatabase } from '../src/storage/migrated-database';
 import { PostgresScheduledLogins } from '../src/storage/postgres-scheduled-logins';
-import { ScheduledSync } from '../src/sync-jobs/scheduled-sync';
+import { ScheduledSync, type SyncTimer } from '../src/sync-jobs/scheduled-sync';
+
+export const serverPort = 8080;
 
 const runSettleMs = 30_000;
 
-interface StopSignal {
+export interface StopSignal {
   readonly stopped: Promise<void>;
   readonly requested: () => boolean;
 }
@@ -34,56 +40,77 @@ function listenForStop(): StopSignal {
   return { stopped, requested: () => requested };
 }
 
-const realTimer = {
+const realTimer: SyncTimer = {
   set: (callback: () => void, ms: number) => {
     const timer = setTimeout(callback, ms);
     return () => clearTimeout(timer);
   },
 };
 
-function startScheduler(context: AppContext, settings: ServerSettings): ScheduledSync | undefined {
-  if (settings.syncTime === undefined) return undefined;
+export function startScheduler(context: AppContext, timer: SyncTimer = realTimer): () => Promise<void> {
+  let applied = context.config.current().sync;
   const scheduler = new ScheduledSync({
     runner: context.runner,
     logins: new PostgresScheduledLogins(context.db),
-    time: settings.syncTime,
+    sync: applied,
     clock: context.clock,
-    timer: realTimer,
+    timer,
     log: (line) => process.stdout.write(`${line}\n`),
   });
   scheduler.start();
-  return scheduler;
+  const unsubscribe = context.config.subscribe(({ sync }) => {
+    if (Bun.deepEquals(sync, applied)) return;
+    applied = sync;
+    scheduler.apply(sync);
+  });
+  return async () => {
+    unsubscribe();
+    await scheduler.stop();
+  };
 }
 
-async function serve(db: Database, settings: ServerSettings, signal: StopSignal): Promise<number> {
+export async function serve(
+  db: Database,
+  settings: ServerSettings,
+  config: ConfigStore,
+  signal: StopSignal,
+  port: number = serverPort,
+): Promise<number> {
   if (signal.requested()) return 0;
-  const context = createAppContext(db, settings, () => new Date());
+  const context = createAppContext(db, settings, config, () => new Date());
   let server: ReturnType<typeof startServer>;
   try {
-    server = startServer(context, { port: settings.port, hostname: '0.0.0.0' });
+    server = startServer(context, { port, hostname: '0.0.0.0' });
   } catch {
     report('startFailed');
     return 1;
   }
-  process.stdout.write(`Listening on port ${settings.port}.\n`);
-  const scheduler = startScheduler(context, settings);
+  process.stdout.write(`Listening on port ${port}.\n`);
+  const stopScheduler = startScheduler(context);
   await signal.stopped;
-  await scheduler?.stop();
+  await stopScheduler();
   await server.stop();
   await context.runner.settle(runSettleMs);
   return 0;
 }
 
 async function main(): Promise<number> {
+  clearDatabaseClientEnvironment();
   const settings = await readServerSettings(process.env);
   if (typeof settings === 'string') {
     report(settings);
     return 2;
   }
+  const loaded = await loadAppConfig(settings.configPath, 'createDefault');
+  if ('kind' in loaded) {
+    process.stderr.write(`${configProblemMessage(loaded)}\n`);
+    return 2;
+  }
+  const config = new ConfigStore(settings.configPath, loaded);
   const signal = listenForStop();
   const clock = { now: () => Date.now(), sleep: (ms: number) => Promise.race([Bun.sleep(ms), signal.stopped]) };
   const db = await retryUntilReady(
-    () => openMigratedDatabase(settings.databaseUrl),
+    () => openMigratedDatabase(settings.database),
     clock,
     () => process.stderr.write(`${waitingForDatabase}\n`),
     signal.requested,
@@ -94,7 +121,7 @@ async function main(): Promise<number> {
     return 1;
   }
   try {
-    return await serve(db, settings, signal);
+    return await serve(db, settings, config, signal);
   } finally {
     await closeDatabase(db);
   }

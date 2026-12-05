@@ -57,44 +57,33 @@ async function seedUser(sql: SQL): Promise<string> {
 
 describe.skipIf(!databaseAvailable)('the auth migration', () => {
   test('migrates a database at migration 0003 with live-check data and keeps every row', async () => {
-    await withDatabaseAtMigration(depotMigration, async (url) => {
-      const before = await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(depotMigration, async (database) => {
+      const before = await withClient(database, async (sql) => {
         const { accountId } = await seedLogin(sql);
         await seedBooking(sql, accountId);
         expect(await sql`select to_regclass('public.users') as name`).toEqual([{ name: null }]);
         return kept(sql);
       });
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select login_key, user_id from bank_logins`).toEqual([{ login_key: loginKey, user_id: null }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 7 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 8 }]);
       });
     });
   });
 
-  test('seeds exactly one settings row with registration closed', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
-        expect(await sql`select id, registration_open from app_settings`).toEqual([{ id: 1, registration_open: false }]);
-      });
-    });
-  });
-
-  test('refuses a second settings row', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
-        await expect(sql`insert into app_settings (id, registration_open, updated_at) values (2, false, now())`).rejects.toThrow(
-          /app_settings_id_check/,
-        );
-        expect(await sql`select count(*)::int as n from app_settings`).toEqual([{ n: 1 }]);
+  test('leaves no settings table after migrating', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        expect(await sql`select to_regclass('app_settings') as name`).toEqual([{ name: null }]);
       });
     });
   });
 
   test('cascades a user delete to sessions, identities, flows and access rows', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const { accountId, depotId } = await seedLogin(sql);
         const userId = await seedUser(sql);
         await sql`insert into user_identities (user_id, issuer, subject, created_at) values (${userId}, 'https://idp.test', 'sub-1', now())`;
@@ -121,8 +110,8 @@ describe.skipIf(!databaseAvailable)('the auth migration', () => {
   });
 
   test('refuses to delete a user who still holds a bank login until the login is gone', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const userId = await seedUser(sql);
         await sql`
           insert into bank_logins (login_key, bank_code, auth_halted, updated_at, user_id)
@@ -137,8 +126,8 @@ describe.skipIf(!databaseAvailable)('the auth migration', () => {
   });
 
   test('refuses an access role other than owner or viewer', async () => {
-    await withTestDatabase(async (url) => {
-      await withClient(url, async (sql) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
         const { accountId, depotId } = await seedLogin(sql);
         const userId = await seedUser(sql);
         await expect(sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${userId}, 'admin')`).rejects.toThrow(

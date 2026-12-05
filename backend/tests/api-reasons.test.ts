@@ -42,6 +42,7 @@ test('lists the reasons in order', () => {
     'alreadyTracked',
     'kindRequired',
     'kindInvalid',
+    'settingsWriteFailed',
     'internalError',
   ]);
 });
@@ -93,6 +94,6 @@ test('maps every reason to its status', () => {
     ],
     429: ['tooManyAttempts'],
     502: ['oidcDiscoveryFailed'],
-    500: ['recoveryFailed', 'internalError'],
+    500: ['recoveryFailed', 'settingsWriteFailed', 'internalError'],
   });
 });

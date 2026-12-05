@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
@@ -20,14 +20,22 @@ import {
 } from '../src/banking/fints/fake-ing-bank';
 import { ingBankCode, ingCurrency } from '../src/banking/fints/ing-reader';
 import { createIngTransport, ingFinTsUrl } from '../src/banking/fints/ing-transport';
-import { parseSecretKey } from '../src/crypto/sealed-text';
+import { defaultAppConfig } from '../src/config/app-config';
+import { serializeConfigDocument } from '../src/config/config-document';
+import { configProblemMessage } from '../src/config/config-messages';
+import { deriveSessionKey } from '../src/crypto/session-key';
 import { type LiveCheckIo, runLiveCheck } from '../src/live-check/command';
 import { setupMessages } from '../src/live-check/settings';
 import { closeDatabase, openDatabase } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
+import { sqlOptions } from '../src/storage/sql-options';
 import { expectNoCanaries, expectPrivateOutput } from './fixtures/canaries';
+import { databaseEnv } from './fixtures/database-env';
 import { FakeTerminal } from './fixtures/fake-terminal';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { createTestDatabase, databaseAvailable, type ScratchDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const waitingForDatabase = 'Waiting up to 30 seconds for the database.';
 const notInteractive = 'live-check read needs an interactive terminal. It never reads a login from pipes, files or CI.';
@@ -47,14 +55,17 @@ const invalidImport = 'The file is invalid or has bookings after the saved check
 const accountEnv = {
   FINANCE_TRACKER_ACCOUNT_KEY: fakeIng.accountKey,
   FINANCE_TRACKER_IBAN: fakeIng.iban,
-  FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
 };
 
-const sessionKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
-const unusedDatabase = 'postgres://postgres@localhost/unused';
+const storeKey = deriveSessionKey(testSessionPassphrase);
 
 let scratch: string;
-let database: ScratchDatabase | undefined;
+let configPath: string;
+let testDatabase: ScratchDatabase | undefined;
+
+function currentDatabase(): DatabaseSettings {
+  return testDatabase?.database ?? unusedDatabase;
+}
 
 interface Overrides {
   readonly args?: readonly string[];
@@ -74,7 +85,13 @@ async function run(scenario: IngScenario, overrides: Overrides = {}) {
   let slept = 0;
   const io: LiveCheckIo = {
     args: overrides.args ?? readArgs,
-    env: { ...accountEnv, DATABASE_URL: database?.url ?? unusedDatabase, FINANCE_TRACKER_SESSION_KEY: sessionKey, ...overrides.env },
+    env: {
+      ...accountEnv,
+      FINANCE_TRACKER_CONFIG_FILE: configPath,
+      ...databaseEnv(currentDatabase()),
+      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+      ...overrides.env,
+    },
     cwd: scratch,
     terminal,
     stdoutIsTty: overrides.stdoutIsTty ?? true,
@@ -120,8 +137,8 @@ async function writeImportFile(text: string, name = 'bookings.json'): Promise<st
 }
 
 async function withSql<R>(run: (sql: SQL) => Promise<R>): Promise<R> {
-  if (!database) throw new Error('no test database');
-  const sql = new SQL(database.url);
+  if (!testDatabase) throw new Error('no test database');
+  const sql = new SQL(sqlOptions(testDatabase.database));
   try {
     return await run(sql);
   } finally {
@@ -148,9 +165,9 @@ async function withStore<R>(
   run: (store: PostgresAccountStore) => Promise<R>,
   configured: readonly { readonly accountKey: string; readonly iban: string }[] = [fakeIng],
 ): Promise<R> {
-  const key = await parseSecretKey(sessionKey);
-  if (!database || !key) throw new Error('no test database');
-  const db = openDatabase(database.url);
+  const key = await storeKey;
+  if (!testDatabase || typeof key === 'string') throw new Error('no test database');
+  const db = openDatabase(testDatabase.database);
   try {
     const accounts = configured.map(({ accountKey, iban }) => ({ accountKey, bankCode: ingBankCode, iban, currency: ingCurrency }));
     return await run(new PostgresAccountStore(db, key, accounts, { loginKey: ingBankCode, bankCode: ingBankCode }));
@@ -168,12 +185,14 @@ const rejectBookings = `create function test_reject_bookings() returns trigger l
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'finance-live-'));
   await chmod(scratch, 0o700);
-  database = databaseAvailable ? await createTestDatabase() : undefined;
+  configPath = join(scratch, 'config.yaml');
+  await writeFile(configPath, serializeConfigDocument({ ...defaultAppConfig, productId: fakeIng.productId }));
+  testDatabase = databaseAvailable ? await createTestDatabase() : undefined;
 });
 
 afterEach(async () => {
-  await database?.drop();
-  database = undefined;
+  await testDatabase?.drop();
+  testDatabase = undefined;
   await rm(scratch, { recursive: true, force: true });
 });
 
@@ -241,7 +260,7 @@ describe.skipIf(!databaseAvailable)('read', () => {
 
   test('a changed session key refuses read and import until reset-auth, which keeps the bookings', async () => {
     expect((await run('initial')).code).toBe(0);
-    const env = { FINANCE_TRACKER_SESSION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') };
+    const env = { FINANCE_TRACKER_SESSION_KEY: 'another fixture session passphrase' };
     const refused = await run('initial', { env });
     expect(refused.code).toBe(1);
     expect(refused.out).toEqual(['failed (sessionUnreadable)', unfinishedRead, sessionUnreadableHint]);
@@ -747,11 +766,10 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
   });
 
   test.each(['read', 'reset-auth', 'recover', 'import'])('%s refuses an unreachable database before any prompt', async (command) => {
-    const missing = new URL(database?.url ?? unusedDatabase);
-    missing.pathname = '/ft_missing_database';
+    const missing = { ...currentDatabase(), name: 'ft_missing_database' };
     const args =
       command === 'read' ? readArgs : command === 'import' ? ['import', `--file=${await writeImportFile(validImportFile())}`] : [command];
-    const result = await run('initial', { args, env: { DATABASE_URL: missing.toString() } });
+    const result = await run('initial', { args, env: databaseEnv(missing) });
     expect(result.code).toBe(2);
     expect(result.err).toEqual([`${waitingForDatabase}\n`, `${setupMessages.databaseUnavailable}\n`]);
     expect(result.out).toEqual([]);
@@ -761,14 +779,13 @@ describe.skipIf(!databaseAvailable)('maintenance', () => {
   });
 
   test('reset-auth waits for a database that appears after the first attempt', async () => {
-    const late = new URL(database?.url ?? unusedDatabase);
     const name = `ft_test_late_${crypto.randomUUID().replaceAll('-', '')}`;
-    late.pathname = `/${name}`;
+    const late = { ...currentDatabase(), name };
     let created = false;
     try {
       const result = await run('initial', {
         args: ['reset-auth'],
-        env: { DATABASE_URL: late.toString() },
+        env: databaseEnv(late),
         onSleep: async () => {
           if (created) return;
           created = true;
@@ -823,8 +840,8 @@ describe.skipIf(!databaseAvailable)('import', () => {
   }
 
   async function freshDatabase(): Promise<void> {
-    await database?.drop();
-    database = await createTestDatabase();
+    await testDatabase?.drop();
+    testDatabase = await createTestDatabase();
   }
 
   async function importFile(text: string) {
@@ -903,10 +920,9 @@ describe.skipIf(!databaseAvailable)('import', () => {
   });
 
   test('refuses an invalid file before opening the database', async () => {
-    const missing = new URL(database?.url ?? unusedDatabase);
-    missing.pathname = '/ft_missing_database';
+    const missing = { ...currentDatabase(), name: 'ft_missing_database' };
     const path = await writeImportFile('{"version":1}');
-    const result = await run('initial', { args: ['import', `--file=${path}`], env: { DATABASE_URL: missing.toString() } });
+    const result = await run('initial', { args: ['import', `--file=${path}`], env: databaseEnv(missing) });
     expect(result.code).toBe(1);
     expect(result.out).toEqual(['refused (importInvalid)', invalidImport]);
     expect(result.err).toEqual([]);
@@ -929,10 +945,9 @@ describe.skipIf(!databaseAvailable)('import', () => {
 
   test('refuses a file in another currency before opening the database', async () => {
     const text = validImportFile('USD');
-    const missing = new URL(database?.url ?? unusedDatabase);
-    missing.pathname = '/ft_missing_database';
+    const missing = { ...currentDatabase(), name: 'ft_missing_database' };
     const path = await writeImportFile(text);
-    const result = await run('initial', { args: ['import', `--file=${path}`], env: { DATABASE_URL: missing.toString() } });
+    const result = await run('initial', { args: ['import', `--file=${path}`], env: databaseEnv(missing) });
     expect(result.code).toBe(1);
     expect(result.out).toEqual(['refused (importInvalid)', invalidImport]);
     expect(result.err).toEqual([]);
@@ -1180,6 +1195,61 @@ describe.skipIf(!databaseAvailable)('accounts', () => {
   });
 });
 
+describe.skipIf(!databaseAvailable)('config.yaml', () => {
+  const productEnv = { FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId };
+
+  async function maintenanceRuns() {
+    const importArgs = ['import', `--file=${await writeImportFile(validImportFile())}`];
+    const runs = [];
+    for (const args of [['reset-auth'], ['reset-auth', '--discard-session'], ['recover'], importArgs]) {
+      runs.push(await run('initial', { args, env: productEnv }));
+    }
+    return runs;
+  }
+
+  test('import, reset-auth and recover work without a config file and ignore FINANCE_TRACKER_PRODUCT_ID', async () => {
+    await rm(configPath);
+    const runs = await maintenanceRuns();
+    expect(runs.map((result) => [result.code, result.err, result.counts.factory])).toEqual(runs.map(() => [0, [], 0]));
+    expect(runs.map((result) => result.out[0])).toEqual([
+      'Authentication reset. The next read logs in again.',
+      discardedLine,
+      'Nothing to recover.',
+      'imported: 1 new, 0 already saved.',
+    ]);
+    expect(await Bun.file(configPath).exists()).toBe(false);
+  });
+
+  test('import, reset-auth and recover never open the config file', async () => {
+    await rm(configPath);
+    await mkdir(configPath);
+    const runs = await maintenanceRuns();
+    expect(runs.map((result) => result.code)).toEqual([0, 0, 0, 0]);
+  });
+
+  test('a bank read uses the product ID from the config file and ignores FINANCE_TRACKER_PRODUCT_ID', async () => {
+    const result = await run('initial', { env: { FINANCE_TRACKER_PRODUCT_ID: 'SYNTHETIC PRODUCT CANARY' } });
+    expect(result.code).toBe(0);
+    expect(result.err).toEqual(['ING username: ', '\n', 'ING PIN: ', '\n']);
+  });
+
+  test('no command creates or changes the config file', async () => {
+    const before = { bytes: await readFile(configPath), mtime: (await stat(configPath)).mtimeMs };
+    const depotEnv = { ...noAccountsEnv, FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}` };
+    const bankRuns = [
+      await run('initial'),
+      await run('initial', { args: ['accounts'], env: noAccountsEnv }),
+      await run('initial', { args: ['depot'], env: depotEnv }),
+    ];
+    for (const result of bankRuns) {
+      expect(result.err[0]).toBe('ING username: ');
+      expect(result.err.join('')).not.toContain(setupMessages.productIdMissing);
+    }
+    await maintenanceRuns();
+    expect({ bytes: await readFile(configPath), mtime: (await stat(configPath)).mtimeMs }).toEqual(before);
+  });
+});
+
 describe('refusals', () => {
   async function refused(scenarioOverrides: Overrides, message: string) {
     const terminal = scenarioOverrides.terminal ?? new FakeTerminal([`${fakeIng.userId}\r`, `${fakeIng.pin}\r`]);
@@ -1198,19 +1268,13 @@ describe('refusals', () => {
     ['IBAN missing', { FINANCE_TRACKER_IBAN: undefined }, setupMessages.ibanMissing],
     ['IBAN invalid', { FINANCE_TRACKER_IBAN: 'DE58500105170000000042' }, setupMessages.ibanInvalid],
     ['IBAN of another bank', { FINANCE_TRACKER_IBAN: 'DE89370400440532013000' }, setupMessages.ibanInvalid],
-    ['product ID missing', { FINANCE_TRACKER_PRODUCT_ID: undefined }, setupMessages.productIdMissing],
-    ['product ID invalid', { FINANCE_TRACKER_PRODUCT_ID: 'SYNTHETIC PRODUCT CANARY' }, setupMessages.productIdInvalid],
-    ['DATABASE_URL missing', { DATABASE_URL: undefined }, setupMessages.databaseUrlMissing],
-    ['DATABASE_URL empty', { DATABASE_URL: '' }, setupMessages.databaseUrlMissing],
-    ['DATABASE_URL not a URL', { DATABASE_URL: 'SYNTHETIC_URL_CANARY' }, setupMessages.databaseUrlInvalid],
-    ['DATABASE_URL another scheme', { DATABASE_URL: 'mysql://SYNTHETIC_URL_CANARY/db' }, setupMessages.databaseUrlInvalid],
+    ['DATABASE_PASSWORD missing', { DATABASE_PASSWORD: undefined }, setupMessages.databasePasswordMissing],
+    ['DATABASE_PASSWORD empty', { DATABASE_PASSWORD: '' }, setupMessages.databasePasswordMissing],
+    ['DATABASE_PORT invalid', { DATABASE_PORT: 'SYNTHETIC_PORT_CANARY' }, setupMessages.databasePortInvalid],
+    ['DATABASE_HOST with a control character', { DATABASE_HOST: 'SYNTHETIC\nHOST_CANARY' }, setupMessages.databaseSettingInvalid],
     ['session key missing', { FINANCE_TRACKER_SESSION_KEY: undefined }, setupMessages.sessionKeyMissing],
-    [
-      'session key too short',
-      { FINANCE_TRACKER_SESSION_KEY: Buffer.from('SYNTHETIC_KEY_CANARY').toString('base64') },
-      setupMessages.sessionKeyInvalid,
-    ],
-    ['session key not base64', { FINANCE_TRACKER_SESSION_KEY: 'SYNTHETIC_KEY_CANARY!' }, setupMessages.sessionKeyInvalid],
+    ['session key too short', { FINANCE_TRACKER_SESSION_KEY: 'SHORT_KEY_CANARY' }, setupMessages.sessionKeyInvalid],
+    ['session key too long', { FINANCE_TRACKER_SESSION_KEY: 'SYNTHETIC_KEY_CANARY'.repeat(52) }, setupMessages.sessionKeyInvalid],
   ] as const)('%s', async (_name, env, message) => {
     const importArgs = ['import', `--file=${await writeImportFile('{}')}`];
     for (const args of [readArgs, ['reset-auth'], ['recover'], importArgs]) {
@@ -1241,7 +1305,7 @@ describe('refusals', () => {
   });
 
   test('an import reads its file after the environment checks', async () => {
-    await refused({ args: ['import', `--file=${scratch}`], env: { DATABASE_URL: undefined } }, setupMessages.databaseUrlMissing);
+    await refused({ args: ['import', `--file=${scratch}`], env: { DATABASE_PASSWORD: undefined } }, setupMessages.databasePasswordMissing);
   });
 
   test('not a TTY', async () => {
@@ -1272,8 +1336,58 @@ describe('refusals', () => {
     }
   });
 
-  test('accounts still needs the product ID', async () => {
-    await refused({ args: ['accounts'], env: { ...noAccountsEnv, FINANCE_TRACKER_PRODUCT_ID: undefined } }, setupMessages.productIdMissing);
+  describe('the product ID from config.yaml', () => {
+    const depotEnv = { FINANCE_TRACKER_DEPOTS: `${fakeDepot.depotKey}=${fakeDepot.depotNumber}` };
+    const bankCommands: readonly Overrides[] = [
+      { args: readArgs },
+      { args: [...readArgs, '--diagnose'] },
+      { args: ['accounts'], env: noAccountsEnv },
+      { args: ['depot'], env: { ...noAccountsEnv, ...depotEnv } },
+      { args: ['depot', '--diagnose'], env: depotEnv },
+    ];
+    const productEnv = { FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId };
+
+    async function refusedEverywhere(message: string, env: Readonly<Record<string, string | undefined>> = {}) {
+      for (const command of bankCommands) {
+        await refused({ ...command, env: { ...command.env, ...productEnv, ...env } }, message);
+        await refused({ ...command, env: { ...command.env, ...productEnv, ...env }, terminal: new FakeTerminal([], false) }, message);
+        await refused({ ...command, env: { ...command.env, ...productEnv, ...env, CI: 'true' } }, message);
+      }
+    }
+
+    test('a missing config file refuses every bank command before the terminal check and creates no file', async () => {
+      await rm(configPath);
+      await refusedEverywhere(setupMessages.productIdMissing);
+      expect(await Bun.file(configPath).exists()).toBe(false);
+    });
+
+    test('a null product ID refuses every bank command', async () => {
+      await writeFile(configPath, serializeConfigDocument(defaultAppConfig));
+      await refusedEverywhere(setupMessages.productIdMissing);
+    });
+
+    test('a config file with an unknown key refuses with its fixed message', async () => {
+      await writeFile(configPath, 'version: 1\nsurprise: SYNTHETIC_CONFIG_CANARY\n');
+      await refusedEverywhere(configProblemMessage({ kind: 'configKeyUnknown' }));
+    });
+
+    test('a config file with an invalid product ID refuses with its fixed message', async () => {
+      await writeFile(configPath, serializeConfigDocument(defaultAppConfig).replace('productId: null', 'productId: "bad!"'));
+      await refusedEverywhere(configProblemMessage({ kind: 'configValueInvalid', path: 'fints.productId' }));
+    });
+
+    test('a config path that is a directory refuses with its fixed message', async () => {
+      await rm(configPath);
+      await mkdir(configPath);
+      await refusedEverywhere(configProblemMessage({ kind: 'configUnreadable' }));
+    });
+
+    test('the environment checks come before the config file', async () => {
+      await rm(configPath);
+      await refused({ env: { FINANCE_TRACKER_IBAN: undefined } }, setupMessages.ibanMissing);
+      await refused({ env: { DATABASE_PASSWORD: undefined } }, setupMessages.databasePasswordMissing);
+      await refused({ args: ['read', '--from=2026-01-01', '--to=2026-02-01'] }, setupMessages.windowInvalid);
+    });
   });
 
   test('stdout is not a TTY', async () => {

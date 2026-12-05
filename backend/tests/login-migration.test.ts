@@ -61,13 +61,13 @@ function kept(sql: SQL) {
 
 describe.skipIf(!databaseAvailable)('the bank login migration', () => {
   test('moves the halt to one login row per bank code, drops the session and keeps bookings, checkpoint and the unfinished run', async () => {
-    await withDatabaseAtMigration(firstMigration, async (url) => {
-      const before = await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(firstMigration, async (database) => {
+      const before = await withClient(database, async (sql) => {
         await seedVersionZero(sql, true);
         return kept(sql);
       });
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await sql`select login_key, bank_code, auth_halted, session_ciphertext from bank_logins`).toEqual([
           { login_key: loginKey, bank_code: loginKey, auth_halted: true, session_ciphertext: null },
         ]);
@@ -95,7 +95,7 @@ describe.skipIf(!databaseAvailable)('the bank login migration', () => {
         ).rejects.toThrow(/accounts_login_id_bank_logins_id_fk/);
         expect(await kept(sql)).toEqual(before);
       });
-      const db = openDatabase(url);
+      const db = openDatabase(database);
       try {
         const store = new PostgresAccountStore(db, await newKey(), [account, second]);
         expect(await store.withAccount(account.accountKey, window, async () => 'ran')).toEqual({
@@ -113,10 +113,10 @@ describe.skipIf(!databaseAvailable)('the bank login migration', () => {
   });
 
   test('a login whose accounts were not halted stays not halted', async () => {
-    await withDatabaseAtMigration(firstMigration, async (url) => {
-      await withClient(url, (sql) => seedVersionZero(sql, false));
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(firstMigration, async (database) => {
+      await withClient(database, (sql) => seedVersionZero(sql, false));
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await sql`select login_key, auth_halted, session_ciphertext from bank_logins`).toEqual([
           { login_key: loginKey, auth_halted: false, session_ciphertext: null },
         ]);
@@ -127,8 +127,8 @@ describe.skipIf(!databaseAvailable)('the bank login migration', () => {
   test('several bank codes get one login each, and one halted state row halts its whole login', async () => {
     const otherLogin = '12030000';
     const other = { accountKey: 'migrated-other', bankCode: otherLogin, iban: 'DE02120300000000202051', currency: 'EUR' };
-    await withDatabaseAtMigration(firstMigration, async (url) => {
-      await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(firstMigration, async (database) => {
+      await withClient(database, async (sql) => {
         for (const [profile, halted] of [
           [account, false],
           [second, true],
@@ -138,8 +138,8 @@ describe.skipIf(!databaseAvailable)('the bank login migration', () => {
         }
         await insertAccount(sql, other);
       });
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await sql`select login_key, bank_code, auth_halted, run_started_at from bank_logins order by login_key`).toEqual([
           { login_key: otherLogin, bank_code: otherLogin, auth_halted: false, run_started_at: null },
           { login_key: loginKey, bank_code: loginKey, auth_halted: true, run_started_at: null },
@@ -156,9 +156,9 @@ describe.skipIf(!databaseAvailable)('the bank login migration', () => {
   });
 
   test('an empty database migrates without login rows', async () => {
-    await withDatabaseAtMigration(firstMigration, async (url) => {
-      await migrateFully(url);
-      await withClient(url, async (sql) => {
+    await withDatabaseAtMigration(firstMigration, async (database) => {
+      await migrateFully(database);
+      await withClient(database, async (sql) => {
         expect(await sql`select count(*)::int as n from bank_logins`).toEqual([{ n: 0 }]);
       });
     });

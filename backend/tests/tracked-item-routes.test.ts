@@ -63,7 +63,7 @@ function withHarness(run: (harness: Harness) => Promise<void>): Promise<void> {
     {
       clock: fakeNow,
       bankTransport: () => (url, wire) => current(url, wire),
-      settings: { productId: fakeIng.productId },
+      config: { productId: fakeIng.productId },
       accessLog: (line) => {
         lines.push(line);
       },

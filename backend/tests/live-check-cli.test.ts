@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,19 +7,25 @@ import { syntheticBookingsFile } from '../scripts/synthetic-bookings-file';
 import { accountDay, daysBefore } from '../src/banking/fints/checks';
 import { fakeExtraAccounts, fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { setupMessages } from '../src/live-check/settings';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { expectNoCanaries } from './fixtures/canaries';
+import { newConfigFile } from './fixtures/config-store';
+import { databaseEnv } from './fixtures/database-env';
 import { withClient } from './fixtures/postgres-store';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { unusedDatabase } from './fixtures/unused-database';
 
 const command = fileURLToPath(new URL('../scripts/live-check.ts', import.meta.url));
 const backend = fileURLToPath(new URL('../', import.meta.url));
 
+const productConfig = await newConfigFile({ productId: fakeIng.productId });
 const storeEnv = {
   FINANCE_TRACKER_ACCOUNT_KEY: fakeIng.accountKey,
   FINANCE_TRACKER_IBAN: fakeIng.iban,
-  FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId,
-  DATABASE_URL: 'postgres://postgres@localhost/unused',
-  FINANCE_TRACKER_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
+  FINANCE_TRACKER_CONFIG_FILE: productConfig.path,
+  ...databaseEnv(unusedDatabase),
+  FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
 };
 
 function liveCheck(args: string[], home: string, env: Record<string, string> = storeEnv) {
@@ -110,18 +116,18 @@ test('refuses an invalid account list without echoing it', () => {
   }
 });
 
-test('names a missing DATABASE_URL before anything else happens', () => {
-  const { DATABASE_URL: _url, ...env } = storeEnv;
+test('names a missing DATABASE_PASSWORD before anything else happens', () => {
+  const env: Record<string, string> = { ...storeEnv };
+  delete env.DATABASE_PASSWORD;
   const { exitCode, stdout, stderr } = liveCheck(readYesterday(), tmpdir(), env);
   expect(exitCode).toBe(2);
   expect(stdout.toString()).toBe('');
-  expect(stderr.toString()).toBe(`${setupMessages.databaseUrlMissing}\n`);
+  expect(stderr.toString()).toBe(`${setupMessages.databasePasswordMissing}\n`);
 });
 
 test.each([
   ['FINANCE_TRACKER_ACCOUNT_KEY', setupMessages.accountKeyMissing],
   ['FINANCE_TRACKER_IBAN', setupMessages.ibanMissing],
-  ['FINANCE_TRACKER_PRODUCT_ID', setupMessages.productIdMissing],
 ] as const)('names a missing %s', (variable, message) => {
   const env: Record<string, string> = { ...storeEnv };
   delete env[variable];
@@ -133,8 +139,51 @@ test.each([
   }
 });
 
+describe('the product ID from config.yaml', () => {
+  const bankCommands = [readYesterday(), ['accounts'], ['depot']];
+  const bankEnv = { ...storeEnv, FINANCE_TRACKER_DEPOTS: 'my-depot=0000000045', FINANCE_TRACKER_PRODUCT_ID: fakeIng.productId };
+  const productIdMissing = 'Set the FinTS product ID first: start the app once, then set productId through PUT /api/admin/settings.\n';
+
+  function refusesEveryBankCommand(env: Record<string, string>, message: string) {
+    for (const args of bankCommands) {
+      const { exitCode, stdout, stderr } = liveCheck(args, tmpdir(), env);
+      expect(exitCode).toBe(2);
+      expect(stdout.toString()).toBe('');
+      expect(stderr.toString()).toBe(message);
+    }
+  }
+
+  test('a missing config file names the admin settings and creates no file', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'finance-config-cli-'));
+    try {
+      const path = join(directory, 'config.yaml');
+      refusesEveryBankCommand({ ...bankEnv, FINANCE_TRACKER_CONFIG_FILE: path }, productIdMissing);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('a null product ID names the admin settings', async () => {
+    const { path } = await newConfigFile({ productId: null });
+    refusesEveryBankCommand({ ...bankEnv, FINANCE_TRACKER_CONFIG_FILE: path }, productIdMissing);
+  });
+
+  test('a config file that cannot be loaded gives its fixed message', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'finance-config-cli-'));
+    try {
+      refusesEveryBankCommand(
+        { ...bankEnv, FINANCE_TRACKER_CONFIG_FILE: directory },
+        'Could not read config.yaml. It must be a regular UTF-8 file of at most 64 KiB that the app can read.\n',
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 test('refuses an invalid session key before any prompt without echoing it', () => {
-  const canary = 'SYNTHETIC_KEY_CANARY';
+  const canary = 'SHORT_KEY_CANARY';
   const { exitCode, stdout, stderr } = liveCheck(readYesterday(), tmpdir(), { ...storeEnv, FINANCE_TRACKER_SESSION_KEY: canary });
   expect(exitCode).toBe(2);
   expect(stdout.toString()).toBe('');
@@ -147,7 +196,7 @@ test('refuses an invalid import file before opening the database', () => {
   try {
     const path = join(directory, 'bookings.json');
     writeFileSync(path, '{"version":1}', { mode: 0o600 });
-    const env = { ...storeEnv, DATABASE_URL: `postgres://postgres@localhost/unused?host=${encodeURIComponent(directory)}` };
+    const env = { ...storeEnv, ...databaseEnv({ ...unusedDatabase, host: directory }) };
     const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${path}`], tmpdir(), env);
     expect(exitCode).toBe(1);
     expect(stdout.toString()).toBe(
@@ -160,19 +209,19 @@ test('refuses an invalid import file before opening the database', () => {
 });
 
 describe.skipIf(!databaseAvailable)('owner', () => {
-  async function withImport(run: (url: string, file: string, adminId: string) => Promise<void>): Promise<void> {
+  async function withImport(run: (database: DatabaseSettings, file: string, adminId: string) => Promise<void>): Promise<void> {
     const directory = mkdtempSync(join(tmpdir(), 'finance-owner-cli-'));
     try {
       const file = join(directory, 'bookings.json');
       writeFileSync(file, syntheticBookingsFile(fakeIng.accountKey), { mode: 0o600 });
-      await withTestDatabase(async (url) => {
+      await withTestDatabase(async (database) => {
         const [admin]: { id: string }[] = await withClient(
-          url,
+          database,
           (sql) => sql`insert into users (username, display_name, is_admin, created_at, updated_at)
             values ('admin', 'Admin', true, now(), now()) returning id`,
         );
         if (!admin) throw new Error('no admin');
-        await run(url, file, admin.id);
+        await run(database, file, admin.id);
       });
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -180,13 +229,13 @@ describe.skipIf(!databaseAvailable)('owner', () => {
   }
 
   test('import with users present and no holder prints the loginUnowned message and exits 2', async () => {
-    await withImport(async (url, file) => {
-      const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${file}`], tmpdir(), { ...storeEnv, DATABASE_URL: url });
+    await withImport(async (database, file) => {
+      const { exitCode, stdout, stderr } = liveCheck(['import', `--file=${file}`], tmpdir(), { ...storeEnv, ...databaseEnv(database) });
       expect(exitCode).toBe(2);
       expect(stdout.toString()).toBe('');
       expect(stderr.toString()).toBe(`${setupMessages.loginUnowned}\n`);
       const counts = await withClient(
-        url,
+        database,
         (sql) => sql`select (select count(*)::int from bank_logins) as logins, (select count(*)::int from accounts) as accounts,
           (select count(*)::int from bookings) as bookings`,
       );
@@ -195,9 +244,9 @@ describe.skipIf(!databaseAvailable)('owner', () => {
   });
 
   test('import with an unknown owner prints the ownerUnknown message and exits 2', async () => {
-    await withImport(async (url, file) => {
+    await withImport(async (database, file) => {
       const args = ['import', '--owner=nobody', `--file=${file}`];
-      const { exitCode, stdout, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, DATABASE_URL: url });
+      const { exitCode, stdout, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, ...databaseEnv(database) });
       expect(exitCode).toBe(2);
       expect(stdout.toString()).toBe('');
       expect(stderr.toString()).toBe(`${setupMessages.ownerUnknown}\n`);
@@ -206,12 +255,13 @@ describe.skipIf(!databaseAvailable)('owner', () => {
   });
 
   test('import --owner=<admin> saves and the admin owns the account', async () => {
-    await withImport(async (url, file, adminId) => {
+    await withImport(async (database, file, adminId) => {
       const args = ['import', `--file=${file}`, '--owner=Admin'];
-      const { exitCode, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, DATABASE_URL: url });
+      const readOnly = { PGOPTIONS: '-c default_transaction_read_only=on' };
+      const { exitCode, stderr } = liveCheck(args, tmpdir(), { ...storeEnv, ...databaseEnv(database), ...readOnly });
       expect(stderr.toString()).toBe('');
       expect(exitCode).toBe(0);
-      await withClient(url, async (sql) => {
+      await withClient(database, async (sql) => {
         expect(await sql`select user_id from bank_logins`).toEqual([{ user_id: adminId }]);
         expect(await sql`select a.account_key, x.user_id, x.role from account_access x join accounts a on a.id = x.account_id`).toEqual([
           { account_key: fakeIng.accountKey, user_id: adminId, role: 'owner' },

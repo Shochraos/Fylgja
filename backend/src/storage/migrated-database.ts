@@ -1,12 +1,13 @@
 import { closeDatabase, type Database, openDatabase } from './database';
+import type { DatabaseSettings } from './database-settings';
 import { migrateDatabase } from './migrate';
 
 const connectionTimeoutSeconds = 5;
 
-export async function openMigratedDatabase(databaseUrl: string): Promise<Database | undefined> {
+export async function openMigratedDatabase(settings: DatabaseSettings): Promise<Database | undefined> {
   let db: Database;
   try {
-    db = openDatabase(databaseUrl, { connectionTimeoutSeconds });
+    db = openDatabase(settings, { connectionTimeoutSeconds });
   } catch {
     return undefined;
   }

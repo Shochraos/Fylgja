@@ -1,18 +1,9 @@
 import { expect, test } from 'bun:test';
-import { nextRunAt, parseSyncTime } from '../src/sync-jobs/sync-time';
+import { formatClockTime, nextRunAt, parseClockTime } from '../src/sync-jobs/sync-time';
 
 const six = { hour: 6, minute: 0 };
 
-test('defaults to 06:00 when unset or empty', () => {
-  expect(parseSyncTime(undefined)).toEqual(six);
-  expect(parseSyncTime('')).toEqual(six);
-});
-
-test('turns the scheduler off for off', () => {
-  expect(parseSyncTime('off')).toBe('off');
-});
-
-test('parses HH:MM in 24 hour form', () => {
+test('parses HH:MM in 24 hour form and formats it back', () => {
   const cases: [string, { hour: number; minute: number }][] = [
     ['00:00', { hour: 0, minute: 0 }],
     ['06:00', six],
@@ -20,13 +11,21 @@ test('parses HH:MM in 24 hour form', () => {
     ['13:30', { hour: 13, minute: 30 }],
     ['23:59', { hour: 23, minute: 59 }],
   ];
-  for (const [text, time] of cases) expect(parseSyncTime(text)).toEqual(time);
+  for (const [text, time] of cases) {
+    expect(parseClockTime(text)).toEqual(time);
+    expect(formatClockTime(time)).toBe(text);
+  }
+  expect(formatClockTime({ hour: 23, minute: 5 })).toBe('23:05');
 });
 
 test('refuses anything else', () => {
-  for (const text of ['6:00', '24:00', ' 06:00', '06:00 ', 'OFF', 'Off', '06:60', '0600', '06:00:00', '6', '-1:00', '٠٦:٠٠']) {
-    expect(parseSyncTime(text)).toBe('syncTimeInvalid');
+  for (const text of ['', 'off', '6:00', '24:00', ' 06:00', '06:00 ', 'OFF', 'Off', '06:60', '0600', '06:00:00', '6', '-1:00', '٠٦:٠٠']) {
+    expect(parseClockTime(text)).toBeUndefined();
   }
+});
+
+test('has no reader for the removed sync time variable', async () => {
+  expect(Object.keys(await import('../src/sync-jobs/sync-time'))).not.toContain('parseSyncTime');
 });
 
 function next(now: string, time: { hour: number; minute: number }): string {

@@ -48,10 +48,10 @@ function scriptedReader(sql: SQL, journal: boolean[]): DepotReader {
 
 async function withDepotRun(accounts: readonly StoreAccount[], run: (context: Run) => Promise<void>): Promise<void> {
   const key = await newKey();
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, async (sql) => {
+      await withClient(database, async (sql) => {
         const journal: boolean[] = [];
         const logins = new PostgresAccountStore(db, key, accounts, { loginKey, bankCode: loginKey });
         const depots = new PostgresDepotStore(db, loginKey, configured);

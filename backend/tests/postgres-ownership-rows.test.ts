@@ -3,6 +3,7 @@ import type { SQL } from 'bun';
 import type { StoreDepot } from '../src/banking/depot-store';
 import { fakeDepotStatement } from '../src/banking/fints/fake-ing-bank';
 import type { Database } from '../src/storage/database';
+import type { DatabaseSettings } from '../src/storage/database-settings';
 import { PostgresDepotStore } from '../src/storage/postgres-depot-store';
 import { grantHolderOwnership } from '../src/storage/postgres-ownership-rows';
 import { accountKey, loginKey, newKey, window, withClient, withStore } from './fixtures/postgres-store';
@@ -24,8 +25,8 @@ async function seedLogin(sql: SQL, userId: string | null): Promise<string> {
   return row.id;
 }
 
-async function createAccount(url: string): Promise<void> {
-  await withStore(url, await newKey(), async (store) => {
+async function createAccount(database: DatabaseSettings): Promise<void> {
+  await withStore(database, await newKey(), async (store) => {
     expect(await store.withAccount(accountKey, window, async () => 'created')).toBe('created');
   });
 }
@@ -51,44 +52,44 @@ async function onlyId(sql: SQL, table: 'accounts' | 'depots'): Promise<string> {
   return row.id;
 }
 
-async function withOwnershipDatabase(run: (url: string, db: Database, sql: SQL) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    await withStore(url, await newKey(), async (_store, db) => {
-      await withClient(url, (sql) => run(url, db, sql));
+async function withOwnershipDatabase(run: (database: DatabaseSettings, db: Database, sql: SQL) => Promise<void>): Promise<void> {
+  await withTestDatabase(async (database) => {
+    await withStore(database, await newKey(), async (_store, db) => {
+      await withClient(database, (sql) => run(database, db, sql));
     });
   });
 }
 
 describe.skipIf(!databaseAvailable)('grantHolderOwnership for accounts', () => {
   test('grants the login holder owner on a new account', async () => {
-    await withOwnershipDatabase(async (url, _db, sql) => {
+    await withOwnershipDatabase(async (database, _db, sql) => {
       const holder = await seedUser(sql, 'holder');
       await seedUser(sql, 'someone');
       await seedLogin(sql, holder);
-      await createAccount(url);
+      await createAccount(database);
       expect(await accountAccess(sql)).toEqual([{ account_key: accountKey, user_id: holder, role: 'owner' }]);
     });
   });
 
   test('grants nothing while the login has no holder', async () => {
-    await withOwnershipDatabase(async (url, _db, sql) => {
+    await withOwnershipDatabase(async (database, _db, sql) => {
       await seedUser(sql, 'someone');
       await seedLogin(sql, null);
-      await createAccount(url);
+      await createAccount(database);
       expect(await onlyId(sql, 'accounts')).toBeString();
       expect(await accountAccess(sql)).toEqual([]);
     });
   });
 
   test('is idempotent', async () => {
-    await withOwnershipDatabase(async (url, db, sql) => {
+    await withOwnershipDatabase(async (database, db, sql) => {
       const holder = await seedUser(sql, 'holder');
       const loginId = await seedLogin(sql, holder);
-      await createAccount(url);
+      await createAccount(database);
       const id = await onlyId(sql, 'accounts');
       await grantHolderOwnership(db, { kind: 'account', id }, loginId);
       await db.transaction((tx) => grantHolderOwnership(tx, { kind: 'account', id }, loginId));
-      await createAccount(url);
+      await createAccount(database);
       expect(await accountAccess(sql)).toEqual([{ account_key: accountKey, user_id: holder, role: 'owner' }]);
     });
   });
@@ -96,19 +97,19 @@ describe.skipIf(!databaseAvailable)('grantHolderOwnership for accounts', () => {
 
 describe.skipIf(!databaseAvailable)('grantHolderOwnership on a repeat ensure', () => {
   test('grants the owner on an existing account once its login gains a holder', async () => {
-    await withOwnershipDatabase(async (url, _db, sql) => {
+    await withOwnershipDatabase(async (database, _db, sql) => {
       const loginId = await seedLogin(sql, null);
-      await createAccount(url);
+      await createAccount(database);
       expect(await accountAccess(sql)).toEqual([]);
       const holder = await seedUser(sql, 'holder');
       await sql`update bank_logins set user_id = ${holder} where id = ${loginId}`;
-      await createAccount(url);
+      await createAccount(database);
       expect(await accountAccess(sql)).toEqual([{ account_key: accountKey, user_id: holder, role: 'owner' }]);
     });
   });
 
   test('grants the owner on an existing depot once its login gains a holder', async () => {
-    await withOwnershipDatabase(async (_url, db, sql) => {
+    await withOwnershipDatabase(async (_database, db, sql) => {
       const loginId = await seedLogin(sql, null);
       await createDepot(db);
       expect(await depotAccess(sql)).toEqual([]);
@@ -122,7 +123,7 @@ describe.skipIf(!databaseAvailable)('grantHolderOwnership on a repeat ensure', (
 
 describe.skipIf(!databaseAvailable)('grantHolderOwnership for depots', () => {
   test('grants the login holder owner on a new depot', async () => {
-    await withOwnershipDatabase(async (_url, db, sql) => {
+    await withOwnershipDatabase(async (_database, db, sql) => {
       const holder = await seedUser(sql, 'holder');
       await seedUser(sql, 'someone');
       await seedLogin(sql, holder);
@@ -132,7 +133,7 @@ describe.skipIf(!databaseAvailable)('grantHolderOwnership for depots', () => {
   });
 
   test('grants nothing while the login has no holder', async () => {
-    await withOwnershipDatabase(async (_url, db, sql) => {
+    await withOwnershipDatabase(async (_database, db, sql) => {
       await seedUser(sql, 'someone');
       await seedLogin(sql, null);
       await createDepot(db);
@@ -142,7 +143,7 @@ describe.skipIf(!databaseAvailable)('grantHolderOwnership for depots', () => {
   });
 
   test('is idempotent', async () => {
-    await withOwnershipDatabase(async (_url, db, sql) => {
+    await withOwnershipDatabase(async (_database, db, sql) => {
       const holder = await seedUser(sql, 'holder');
       const loginId = await seedLogin(sql, holder);
       await createDepot(db);

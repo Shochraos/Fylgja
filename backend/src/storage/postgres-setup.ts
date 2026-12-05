@@ -1,14 +1,12 @@
-import { eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import type { FirstAdmin, SetupStore, UserRecord } from '../auth/auth-store';
 import { requireValid } from '../banking/fints/checks';
 import type { Database, Transaction } from './database';
-import { settingsId } from './postgres-app-settings';
 import { toRecord, userColumns } from './postgres-users';
-import { appSettings, users } from './schema';
+import { users } from './schema';
 
-async function lockSettings(tx: Transaction): Promise<void> {
-  const [row] = await tx.select({ id: appSettings.id }).from(appSettings).where(eq(appSettings.id, settingsId)).for('update');
-  requireValid(row, 'stateUnreadable');
+async function lockSetup(tx: Transaction): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('finance-tracker-setup', 0))`);
 }
 
 async function anyUserExists(executor: Database | Transaction): Promise<boolean> {
@@ -49,7 +47,7 @@ export class PostgresSetupStore implements SetupStore {
 
   createFirstAdmin(input: FirstAdmin, now: Date): Promise<UserRecord | 'setupClosed'> {
     return this.#db.transaction(async (tx) => {
-      await lockSettings(tx);
+      await lockSetup(tx);
       if (await anyUserExists(tx)) return 'setupClosed';
       const admin = await insertAdmin(tx, input, now);
       await adoptUnownedData(tx, admin.id);

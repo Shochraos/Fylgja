@@ -55,10 +55,10 @@ const standardListing = [
 ];
 
 async function withItems(run: (fixture: Fixture) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, async (sql) => {
+      await withClient(database, async (sql) => {
         const runs = new PostgresLoginRuns(db);
         const login = async (userId: string, entries: readonly ListedEntry<unknown>[] = standardListing): Promise<string> => {
           const id = crypto.randomUUID();

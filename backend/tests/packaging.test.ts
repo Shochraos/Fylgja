@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { failureReasons } from '../src/banking/fints/types';
-import { parseSecretKey } from '../src/crypto/sealed-text';
+import { deriveSessionKey } from '../src/crypto/session-key';
 import type { ImportRefusal } from '../src/live-check/bookings-import';
 import { waitingForDatabase } from '../src/live-check/database-wait';
 import { readLiveConfig, setupMessages } from '../src/live-check/settings';
@@ -87,14 +87,16 @@ describe('docker-compose.yml', () => {
     expect(readCompose().services.app?.stop_grace_period).toBe('40s');
   });
 
-  test('bundles postgres only in the bundled-db profile, pinned like CI', () => {
+  test('starts the PostgreSQL container by default, pinned like CI, with the password from DATABASE_PASSWORD', () => {
     const postgres = readCompose().services.postgres;
     expect(postgres?.image).toBe(pinnedPostgres);
-    expect(postgres?.profiles).toEqual(['bundled-db']);
-    expect(postgres?.environment?.POSTGRES_USER).toBe('finance');
-    expect(postgres?.environment?.POSTGRES_DB).toBe('finance');
-    expect(postgres?.environment?.POSTGRES_PASSWORD).toMatch(/^\$\{POSTGRES_PASSWORD[:?}]/);
-    expect(postgres?.healthcheck?.test).toContain('pg_isready');
+    expect(postgres?.profiles).toBeUndefined();
+    expect(postgres?.environment).toEqual({
+      POSTGRES_USER: 'finance',
+      POSTGRES_DB: 'finance',
+      POSTGRES_PASSWORD: '${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}',
+    });
+    expect(postgres?.healthcheck?.test).toEqual(['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'finance', '-d', 'finance']);
   });
 
   test('keeps the database in a named volume', () => {
@@ -103,6 +105,12 @@ describe('docker-compose.yml', () => {
     const [name = '', target] = mount.split(':');
     expect(target).toBe('/var/lib/postgresql');
     expect(Object.keys(compose.volumes ?? {})).toContain(name);
+  });
+
+  test('keeps config.yaml of the app in the named config volume', () => {
+    const compose = readCompose();
+    expect(compose.services.app?.volumes).toEqual(['config:/config']);
+    expect(compose.volumes).toEqual({ 'postgres-data': {}, config: {} });
   });
 
   test('publishes only the API port of the app, on the loopback address', () => {
@@ -163,6 +171,13 @@ describe('Dockerfile', () => {
     expect(install).toBeLessThan(user);
   });
 
+  test('creates /config for the bun user only, before switching user', () => {
+    const config = instructions.findIndex((item) => item.keyword === 'RUN' && item.args === 'install -d -o bun -g bun -m 0700 /config');
+    const user = instructions.findIndex((item) => item.keyword === 'USER');
+    expect(config).toBeGreaterThan(-1);
+    expect(config).toBe(user - 1);
+  });
+
   test('makes the copied app files readable for any user while root keeps them', () => {
     const lastCopy = instructions.map((item) => item.keyword).lastIndexOf('COPY');
     const user = instructions.findIndex((item) => item.keyword === 'USER');
@@ -212,31 +227,20 @@ describe('.env files', () => {
     expect(existsSync(`${root}.env.example`)).toBe(true);
   });
 
-  test('.env.example names every setting with placeholders', () => {
-    const entries = readEnvExample();
-    expect([...entries.keys()].sort()).toEqual([
-      'COMPOSE_PROFILES',
-      'DATABASE_URL',
-      'FINANCE_TRACKER_ACCOUNTS',
-      'FINANCE_TRACKER_DEPOTS',
-      'FINANCE_TRACKER_PRODUCT_ID',
-      'FINANCE_TRACKER_PUBLIC_URL',
-      'FINANCE_TRACKER_SESSION_KEY',
-      'FINANCE_TRACKER_SYNC_TIME',
-      'FINANCE_TRACKER_TRUSTED_PROXY',
-      'POSTGRES_PASSWORD',
+  test('.env.example names exactly the plain-text settings with placeholders', () => {
+    expect([...readEnvExample()]).toEqual([
+      ['DATABASE_PASSWORD', 'CHANGE_ME'],
+      ['FINANCE_TRACKER_SESSION_KEY', 'CHANGE_ME'],
+      ['FINANCE_TRACKER_PUBLIC_URL', 'https://finance.example.internal'],
+      ['FINANCE_TRACKER_TRUSTED_PROXY', '172.17.0.1'],
+      ['FINANCE_TRACKER_ACCOUNTS', 'my-giro=DE00500105170000000000'],
+      ['FINANCE_TRACKER_DEPOTS', 'my-depot=0000000000'],
     ]);
-    expect(entries.get('FINANCE_TRACKER_PUBLIC_URL')).toBe('https://finance.example.internal');
-    expect(entries.get('FINANCE_TRACKER_TRUSTED_PROXY')).toBe('172.17.0.1');
-    expect(entries.get('FINANCE_TRACKER_SYNC_TIME')).toBe('06:00');
-    expect(entries.get('DATABASE_URL')).toBe('postgres://finance:CHANGE_ME@postgres:5432/finance');
-    expect(entries.get('POSTGRES_PASSWORD')).toBe('CHANGE_ME');
-    expect(entries.get('COMPOSE_PROFILES')).toBe('bundled-db');
   });
 
   test('.env.example contains no real-looking secret or account', async () => {
     const entries = readEnvExample();
-    expect(await parseSecretKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBeUndefined();
+    expect(await deriveSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBe('sessionKeyInvalid');
     expect(entries.get('FINANCE_TRACKER_ACCOUNTS')).toBe('my-giro=DE00500105170000000000');
     expect(entries.get('FINANCE_TRACKER_DEPOTS')).toBe('my-depot=0000000000');
     expect(readLiveConfig(Object.fromEntries(entries), { requireAccounts: true })).toBe('accountsInvalid');
@@ -257,16 +261,44 @@ describe('README.md', () => {
     expect(listed.sort()).toEqual([...new Set([...failureReasons, ...importOnly])].sort());
   });
 
-  test('explains the external database settings and password changes', () => {
-    expect(readme).toContain('remove the `COMPOSE_PROFILES` line');
-    expect(readme).toContain('keep `POSTGRES_PASSWORD` set to any non-empty value');
+  test('explains the own PostgreSQL server settings and the host port override', () => {
+    const lines = readme.split('\n');
+    expect(lines).toContain('    profiles: [disabled]');
+    expect(lines).toContain('    ports: !override');
     expect(readme).toContain('needs the `CREATE` privilege on the database itself');
+    expect(gitIgnores('compose.override.yaml')).toBe(true);
+    for (const [name, fallback] of [
+      ['DATABASE_HOST', 'postgres'],
+      ['DATABASE_PORT', '5432'],
+      ['DATABASE_NAME', 'finance'],
+      ['DATABASE_USER', 'finance'],
+    ])
+      expect(lines.some((line) => line.startsWith(`| \`${name}\` | Optional | \`${fallback}\` | `))).toBe(true);
+  });
+
+  test('names the removed settings only in the upgrade note', () => {
+    const start = readme.indexOf('\n### Upgrading from an earlier version\n');
+    const end = readme.indexOf('\n### ', start + 1);
+    expect(start).toBeGreaterThan(-1);
+    const note = readme.slice(start, end);
+    const rest = (readme.slice(0, start) + readme.slice(end)).replaceAll('FINANCE_TRACKER_TEST_DATABASE_URL', '');
+    const removed = [
+      'COMPOSE_PROFILES',
+      'DATABASE_URL',
+      'POSTGRES_PASSWORD',
+      'FINANCE_TRACKER_SYNC_TIME',
+      'FINANCE_TRACKER_PRODUCT_ID',
+      'FINANCE_TRACKER_PORT',
+    ];
+    for (const name of removed) expect(note).toContain(`\`${name}\``);
+    for (const text of [...removed, 'bundled', 'openssl']) expect(rest).not.toContain(text);
+    expect(note).toContain('live-check reset-auth --discard-session');
   });
 
   test('changes the database password at an interactive prompt, never on the command line', () => {
     const lines = readme.split('\n');
     expect(readme).not.toContain('ALTER ROLE');
-    expect(lines).toContain('docker compose --profile bundled-db exec postgres psql -U finance -d finance');
+    expect(lines).toContain('docker compose exec postgres psql -U finance -d finance');
     expect(readme).toContain('`\\password finance`');
   });
 
@@ -283,7 +315,7 @@ describe('README.md', () => {
 
   test('says reset-auth clears the session and any login halt, nothing else', () => {
     expect(readme).toContain('`reset-auth` clears the stored session and any login halt, and nothing else.');
-    expect(readme).toContain('If the previous key cannot be restored');
+    expect(readme).toContain('If the previous passphrase cannot be restored');
   });
 
   test('describes no manual SQL for a lost session key', () => {

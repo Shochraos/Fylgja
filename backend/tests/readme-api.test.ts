@@ -2,8 +2,13 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runResults } from '../src/banking/run-summary';
+import { defaultAppConfig } from '../src/config/app-config';
+import { serializeConfigDocument } from '../src/config/config-document';
+import type { ConfigFileProblem } from '../src/config/config-loader';
+import { configProblemMessage } from '../src/config/config-messages';
 import { apiReasons } from '../src/http/api-reasons';
 import { createServerApp } from '../src/http/server-app';
+import { setupMessages } from '../src/live-check/settings';
 import { servedRoutes, withOfflineContext } from './fixtures/api-routes';
 
 const readme = readFileSync(fileURLToPath(new URL('../../README.md', import.meta.url)), 'utf8');
@@ -98,6 +103,31 @@ test('the bank login section explains every run result, the stop grace period an
   ])
     expect(logins).toContain(`\`${route}\``);
   expect(readme).toContain('(`stop_grace_period: 40s`)');
-  expect(readme).toContain('The API server reads it too');
+  expect(readme).toContain(
+    'While `fints.productId` is `null`, the server still starts, but every listing or sync of a login with stored credentials ends with `bankAccessUnconfigured`',
+  );
   expect(readme).toContain('`DELETE /api/accounts/:id` and `DELETE /api/depots/:id`.');
+});
+
+test('the config.yaml section shows the default file the server writes and its start messages', () => {
+  const settings = section('### App settings in config.yaml');
+  expect(settings).toContain(`\`\`\`yaml\n${serializeConfigDocument(defaultAppConfig)}\`\`\``);
+  const shown: readonly ConfigFileProblem[] = [
+    { kind: 'configUnreadable' },
+    { kind: 'configUnwritable' },
+    { kind: 'configSyntaxInvalid' },
+    { kind: 'configKeyUnknown' },
+    { kind: 'configVersionUnsupported' },
+    { kind: 'configValueInvalid', path: 'sync.time' },
+  ];
+  for (const problem of shown) expect(settings).toContain(`\`${configProblemMessage(problem)}\``);
+  expect(settings).toContain(`\`${setupMessages.productIdMissing}\``);
+});
+
+test('the config.yaml section changes the product ID and the sync through the admin API with the write headers', () => {
+  const settings = section('### App settings in config.yaml');
+  const put = settings.split('\n').find((line) => line.includes('-X PUT'));
+  expect(put).toStartWith(`curl -fsS -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" -X PUT -d '{"productId": `);
+  expect(put).toContain('"sync": {"enabled": true, "time": "06:00"}');
+  expect(put).toEndWith(` "$URL/api/admin/settings"`);
 });

@@ -6,8 +6,10 @@ import { createIngConnection } from '../../src/banking/fints/ing-connection';
 import { ingBankCode } from '../../src/banking/fints/ing-reader';
 import type { DepotStatement } from '../../src/banking/fints/types';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
+import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
 import { PostgresDepotStore } from '../../src/storage/postgres-depot-store';
+import { sqlOptions } from '../../src/storage/sql-options';
 
 interface HoldingRow {
   readonly position: number;
@@ -111,9 +113,9 @@ export function storedExactly({ depots, statements, holdings }: StoredRows): boo
   );
 }
 
-export async function depotHoldingsCheck(url: string, key: CryptoKey, label: string): Promise<[string, boolean]> {
-  const db = openDatabase(url);
-  const sql = new SQL(url);
+export async function depotHoldingsCheck(database: DatabaseSettings, key: CryptoKey, label: string): Promise<[string, boolean]> {
+  const db = openDatabase(database);
+  const sql = new SQL(sqlOptions(database));
   try {
     const first = await depotRun(db, key, 'depot');
     if (outcomeOf(first)?.kind !== 'saved') return [`${label}: ${describe(first)}`, false];

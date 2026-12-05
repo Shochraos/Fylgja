@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { readServerSettings } from '../src/http/server-settings';
+import { testSessionPassphrase } from './fixtures/session-passphrase';
 
 const base = {
-  DATABASE_URL: 'postgres://postgres@localhost/finance',
-  FINANCE_TRACKER_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
+  DATABASE_PASSWORD: 'fixture database password',
+  FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
 };
 
 async function settingsFor(extra: Record<string, string>) {
@@ -13,33 +14,47 @@ async function settingsFor(extra: Record<string, string>) {
 test('reads the defaults with only the store settings', async () => {
   const settings = await readServerSettings(base);
   if (typeof settings === 'string') throw new Error(settings);
-  expect(settings.databaseUrl).toBe(base.DATABASE_URL);
+  expect(settings.database).toEqual({ host: 'postgres', port: 5432, name: 'finance', user: 'finance', password: base.DATABASE_PASSWORD });
   expect(settings.publicUrl).toBeUndefined();
   expect(settings.trustedProxies).toEqual([]);
-  expect(settings.port).toBe(8080);
-  expect(settings.productId).toBeUndefined();
-  expect(settings.syncTime).toEqual({ hour: 6, minute: 0 });
+  expect(settings.configPath).toBe('/config/config.yaml');
+  expect(Object.keys(settings).sort()).toEqual(['configPath', 'database', 'publicUrl', 'sessionKey', 'trustedProxies']);
+});
+
+test('reads the config path from FINANCE_TRACKER_CONFIG_FILE', async () => {
+  const settings = await settingsFor({ FINANCE_TRACKER_CONFIG_FILE: '/srv/ft/config.yaml' });
+  if (typeof settings === 'string') throw new Error(settings);
+  expect(settings.configPath).toBe('/srv/ft/config.yaml');
+});
+
+test('ignores the removed port, sync time and product ID variables', async () => {
+  const plain = await readServerSettings(base);
+  const withOld = await settingsFor({
+    FINANCE_TRACKER_PORT: '1',
+    FINANCE_TRACKER_SYNC_TIME: 'garbage',
+    FINANCE_TRACKER_PRODUCT_ID: 'bad!',
+  });
+  if (typeof plain === 'string' || typeof withOld === 'string') throw new Error('settings refused');
+  expect({ ...withOld, sessionKey: null }).toEqual({ ...plain, sessionKey: null });
 });
 
 test('passes store settings problems through', async () => {
-  expect(await readServerSettings({})).toBe('databaseUrlMissing');
-  expect(await readServerSettings({ DATABASE_URL: base.DATABASE_URL })).toBe('sessionKeyMissing');
+  expect(await readServerSettings({})).toBe('databasePasswordMissing');
+  expect(await readServerSettings({ ...base, DATABASE_PORT: '0' })).toBe('databasePortInvalid');
+  expect(await readServerSettings({ ...base, DATABASE_USER: 'fin\tance' })).toBe('databaseSettingInvalid');
+  expect(await readServerSettings({ DATABASE_PASSWORD: base.DATABASE_PASSWORD })).toBe('sessionKeyMissing');
 });
 
 test('treats empty optional values as unset', async () => {
   const settings = await settingsFor({
     FINANCE_TRACKER_PUBLIC_URL: '',
     FINANCE_TRACKER_TRUSTED_PROXY: '',
-    FINANCE_TRACKER_PORT: '',
-    FINANCE_TRACKER_PRODUCT_ID: '',
-    FINANCE_TRACKER_SYNC_TIME: '',
+    FINANCE_TRACKER_CONFIG_FILE: '',
   });
   if (typeof settings === 'string') throw new Error(settings);
-  expect(settings.productId).toBeUndefined();
   expect(settings.publicUrl).toBeUndefined();
   expect(settings.trustedProxies).toEqual([]);
-  expect(settings.port).toBe(8080);
-  expect(settings.syncTime).toEqual({ hour: 6, minute: 0 });
+  expect(settings.configPath).toBe('/config/config.yaml');
 });
 
 test('accepts an https origin and a local http origin', async () => {
@@ -80,59 +95,5 @@ test('reads trusted proxies as addresses and CIDRs', async () => {
 test('refuses invalid trusted proxies', async () => {
   for (const value of ['172.18.0.0/33', 'proxy', '10.0.0.1,,10.0.0.2', '10.0.0.256', 'fd00::/129', '10.0.0.1/']) {
     expect(await settingsFor({ FINANCE_TRACKER_TRUSTED_PROXY: value })).toBe('trustedProxyInvalid');
-  }
-});
-
-test('reads FINANCE_TRACKER_PORT and ignores PORT', async () => {
-  const settings = await settingsFor({ FINANCE_TRACKER_PORT: '9000', PORT: '1234' });
-  if (typeof settings === 'string') throw new Error(settings);
-  expect(settings.port).toBe(9000);
-  const fallback = await settingsFor({ PORT: '1234' });
-  if (typeof fallback === 'string') throw new Error(fallback);
-  expect(fallback.port).toBe(8080);
-});
-
-test('refuses ports outside 1 to 65535', async () => {
-  for (const value of ['0', '65536', '-1', '80a', '8080.5', ' 80']) {
-    expect(await settingsFor({ FINANCE_TRACKER_PORT: value })).toBe('portInvalid');
-  }
-});
-
-test('reads FINANCE_TRACKER_PRODUCT_ID like the live check', async () => {
-  for (const value of ['SYNTHETIC-ING-PRODUCT', 'a', 'A_b-9', 'x'.repeat(25)]) {
-    const settings = await settingsFor({ FINANCE_TRACKER_PRODUCT_ID: value });
-    if (typeof settings === 'string') throw new Error(`${value}: ${settings}`);
-    expect(settings.productId).toBe(value);
-  }
-});
-
-test('refuses an invalid product ID', async () => {
-  for (const value of ['x'.repeat(26), 'with space', 'dot.ted', 'ümlaut', ' lead', 'semi;colon']) {
-    expect(await settingsFor({ FINANCE_TRACKER_PRODUCT_ID: value })).toBe('productIdInvalid');
-  }
-});
-
-test('reads FINANCE_TRACKER_SYNC_TIME as a 24-hour wall time', async () => {
-  for (const [value, time] of [
-    ['00:00', { hour: 0, minute: 0 }],
-    ['06:30', { hour: 6, minute: 30 }],
-    ['23:59', { hour: 23, minute: 59 }],
-  ] as const) {
-    const settings = await settingsFor({ FINANCE_TRACKER_SYNC_TIME: value });
-    if (typeof settings === 'string') throw new Error(`${value}: ${settings}`);
-    expect(settings.syncTime).toEqual(time);
-  }
-});
-
-test('leaves the sync time out when FINANCE_TRACKER_SYNC_TIME is off', async () => {
-  const settings = await settingsFor({ FINANCE_TRACKER_SYNC_TIME: 'off' });
-  if (typeof settings === 'string') throw new Error(settings);
-  expect(settings.syncTime).toBeUndefined();
-  expect('syncTime' in settings).toBe(false);
-});
-
-test('refuses an invalid sync time', async () => {
-  for (const value of ['6:00', '24:00', '06:60', '0600', ' 06:00', '06:00 ', 'OFF', 'Off', 'never', '06:00:00', '-1:00']) {
-    expect(await settingsFor({ FINANCE_TRACKER_SYNC_TIME: value })).toBe('syncTimeInvalid');
   }
 });

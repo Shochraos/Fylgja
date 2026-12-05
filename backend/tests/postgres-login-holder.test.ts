@@ -25,10 +25,10 @@ function logins(sql: SQL) {
 }
 
 async function withHolderDatabase(run: (db: Database, sql: SQL) => Promise<void>): Promise<void> {
-  await withTestDatabase(async (url) => {
-    const db = openDatabase(url);
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
     try {
-      await withClient(url, (sql) => run(db, sql));
+      await withClient(database, (sql) => run(db, sql));
     } finally {
       await closeDatabase(db);
     }

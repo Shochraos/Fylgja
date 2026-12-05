@@ -1,6 +1,7 @@
 import { openText, sealText } from '../crypto/sealed-text';
-import type { OidcSettings, SettingsStore } from './auth-store';
+import type { OidcSettings } from './auth-store';
 import type { OidcProvider } from './oidc-client';
+import { isValidOidcClientSecret, parseOidcClientId, parseOidcIssuer, parseOidcLabel } from './oidc-fields';
 
 export interface OidcUpdate {
   readonly issuer: URL;
@@ -9,57 +10,32 @@ export interface OidcUpdate {
   readonly label: string;
 }
 
-export type OidcSave = 'saved' | 'invalidRequest' | 'publicUrlMissing' | 'oidcDiscoveryFailed';
+export type OidcPlan =
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'set'; readonly oidc: OidcSettings }
+  | { readonly kind: 'keepSecret'; readonly issuer: string; readonly clientId: string; readonly label: string };
 
-export interface OidcSaveDeps {
-  readonly settings: SettingsStore;
-  readonly discover: (issuer: URL) => Promise<OidcProvider | 'oidcDiscoveryFailed'>;
+export interface OidcPrepareDeps {
   readonly sessionKey: CryptoKey;
   readonly publicUrl: URL | undefined;
-  readonly now: Date;
+  readonly discover: (issuer: URL) => Promise<OidcProvider | 'oidcDiscoveryFailed'>;
 }
 
 const secretAssociatedData = 'oidc-client-secret';
 const oidcKeys = new Set(['issuer', 'clientId', 'clientSecret', 'label']);
-const issuerMaximum = 2048;
-const clientIdMaximum = 255;
-const clientSecretMaximum = 1024;
-const labelMaximum = 100;
-
-function boundedText(value: unknown, maximum: number): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  const length = [...trimmed].length;
-  return length >= 1 && length <= maximum ? trimmed : undefined;
-}
-
-const loopbackHosts = ['localhost', '127.0.0.1'];
-
-function allowedScheme(url: URL): boolean {
-  return url.protocol === 'https:' || (url.protocol === 'http:' && loopbackHosts.includes(url.hostname));
-}
-
-function issuerUrl(value: unknown): URL | undefined {
-  const text = boundedText(value, issuerMaximum);
-  if (text === undefined || !URL.canParse(text)) return undefined;
-  const url = new URL(text);
-  const plain = url.username === '' && url.password === '' && url.search === '' && url.hash === '';
-  return plain && allowedScheme(url) ? url : undefined;
-}
 
 export function parseOidcUpdate(value: unknown): OidcUpdate | null | 'invalidRequest' {
   if (value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) return 'invalidRequest';
   const body = value as Readonly<Record<string, unknown>>;
   if (Object.keys(body).some((key) => !oidcKeys.has(key))) return 'invalidRequest';
-  const issuer = issuerUrl(body.issuer);
-  const clientId = boundedText(body.clientId, clientIdMaximum);
-  const label = boundedText(body.label, labelMaximum);
+  const issuer = parseOidcIssuer(body.issuer);
+  const clientId = parseOidcClientId(body.clientId);
+  const label = parseOidcLabel(body.label);
   if (issuer === undefined || clientId === undefined || label === undefined) return 'invalidRequest';
   if (body.clientSecret === undefined) return { issuer, clientId, label };
   const { clientSecret } = body;
-  const secretValid = typeof clientSecret === 'string' && clientSecret.length >= 1 && clientSecret.length <= clientSecretMaximum;
-  return secretValid ? { issuer, clientId, clientSecret, label } : 'invalidRequest';
+  return isValidOidcClientSecret(clientSecret) ? { issuer, clientId, clientSecret, label } : 'invalidRequest';
 }
 
 export function oidcRedirectUri(publicUrl: URL): string {
@@ -71,28 +47,41 @@ export async function openClientSecret(key: CryptoKey, oidc: OidcSettings): Prom
   return opened.kind === 'opened' ? opened.text : undefined;
 }
 
-function sameProvider(stored: OidcSettings | null, update: OidcUpdate): stored is OidcSettings {
-  return stored !== null && stored.issuer === update.issuer.href && stored.clientId === update.clientId;
+async function planFor(sessionKey: CryptoKey, update: OidcUpdate): Promise<OidcPlan> {
+  const issuer = update.issuer.href;
+  const { clientId, label, clientSecret } = update;
+  if (clientSecret === undefined) return { kind: 'keepSecret', issuer, clientId, label };
+  const clientSecretCiphertext = await sealText(sessionKey, secretAssociatedData, clientSecret);
+  return { kind: 'set', oidc: { issuer, clientId, clientSecretCiphertext, label } };
 }
 
-async function secretCiphertext(deps: OidcSaveDeps, update: OidcUpdate): Promise<Uint8Array | undefined> {
-  if (update.clientSecret !== undefined) return sealText(deps.sessionKey, secretAssociatedData, update.clientSecret);
-  const stored = (await deps.settings.read()).oidc;
-  if (!sameProvider(stored, update)) return undefined;
-  const readable = (await openClientSecret(deps.sessionKey, stored)) !== undefined;
-  return readable ? stored.clientSecretCiphertext : undefined;
-}
-
-export async function saveOidcSettings(deps: OidcSaveDeps, update: OidcUpdate | null): Promise<OidcSave> {
-  if (update === null) {
-    await deps.settings.setOidc(null, deps.now);
-    return 'saved';
-  }
+export async function prepareOidc(
+  deps: OidcPrepareDeps,
+  update: OidcUpdate | null,
+): Promise<OidcPlan | 'publicUrlMissing' | 'oidcDiscoveryFailed'> {
+  if (update === null) return { kind: 'clear' };
   if (deps.publicUrl === undefined) return 'publicUrlMissing';
-  const clientSecretCiphertext = await secretCiphertext(deps, update);
-  if (clientSecretCiphertext === undefined) return 'invalidRequest';
   if ((await deps.discover(update.issuer)) === 'oidcDiscoveryFailed') return 'oidcDiscoveryFailed';
-  const oidc = { issuer: update.issuer.href, clientId: update.clientId, clientSecretCiphertext, label: update.label };
-  await deps.settings.setOidc(oidc, deps.now);
-  return 'saved';
+  return planFor(deps.sessionKey, update);
+}
+
+async function keptSecret(
+  sessionKey: CryptoKey,
+  stored: OidcSettings | null,
+  plan: OidcPlan & { kind: 'keepSecret' },
+): Promise<OidcSettings | 'invalidRequest'> {
+  if (stored === null || stored.issuer !== plan.issuer || stored.clientId !== plan.clientId) return 'invalidRequest';
+  if ((await openClientSecret(sessionKey, stored)) === undefined) return 'invalidRequest';
+  const { issuer, clientId, label } = plan;
+  return { issuer, clientId, clientSecretCiphertext: stored.clientSecretCiphertext, label };
+}
+
+export async function applyOidcPlan(
+  sessionKey: CryptoKey,
+  stored: OidcSettings | null,
+  plan: OidcPlan,
+): Promise<OidcSettings | null | 'invalidRequest'> {
+  if (plan.kind === 'clear') return null;
+  if (plan.kind === 'set') return plan.oidc;
+  return keptSecret(sessionKey, stored, plan);
 }
