@@ -70,7 +70,7 @@ const holdingColumns = {
   acquisitionCurrency: depotHoldings.acquisitionCurrency,
 };
 
-const newestFirst = [desc(depotStatements.statementDate), desc(depotStatements.observedAt), desc(depotStatements.id)];
+export const newestFirst = [desc(depotStatements.statementDate), desc(depotStatements.observedAt), desc(depotStatements.id)];
 
 export class PostgresDepotReads {
   readonly #db: Database;
