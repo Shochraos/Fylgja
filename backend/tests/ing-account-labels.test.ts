@@ -107,7 +107,10 @@ test('lists without configured accounts and marks none as configured', async () 
   expect(result.kind).toBe('listed');
   if (result.kind !== 'listed') return;
   expect(labelsOf(result.accounts)).toEqual(expectedLabels(() => undefined));
-  expect(bank.seen.filter((request) => request === 'HKSPA')).toEqual(['HKSPA']);
+  expect(dialogsOf(bank.seen)).toEqual([
+    ['HKSYN', 'HKEND'],
+    ['HKIDN', 'HKSPA', 'HKEND'],
+  ]);
 });
 
 test('lists after a read over the same login without another discovery', async () => {
@@ -229,9 +232,37 @@ test.each(['mt940', 'camt'] as const)(
       { entryKind: 'depot', iban: null, depotNumber: fakeDepot.depotNumber, currency: 'EUR', bankKind: 'depot', supported: false },
     ]);
     expect(result.accounts.every((listed) => listed.labels.configured === undefined)).toBe(true);
+    expect(dialogsOf(bank.seen)).toEqual([
+      ['HKSYN', 'HKEND'],
+      ['HKIDN', 'HKSPA', 'HKEND'],
+    ]);
     const text = JSON.stringify(result.accounts);
     for (const value of [privateCanary, fakeIng.pin, fakeIng.userId, fakeIng.productId, 'Other fixture', 'INGFAKE', 'FAKE-ING-SYSTEM']) {
       expect(text).not.toContain(value);
     }
   },
 );
+
+test('pairs every listed identity with the labels of the same entry', async () => {
+  const depots = [{ depotKey: fakeDepot.depotKey, depotNumber: fakeDepot.depotNumber }];
+  const keyOf = new Map(configuredProfile.accounts.map((configured) => [configured.iban, configured.accountKey]));
+  const bank = fakeIngBank('several-accounts');
+  const result = await createIngConnection({ ...configuredProfile, depots }, bank.exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  const expected = result.accounts.map((listed, index) => ({
+    position: index + 1,
+    configured: listed.iban === null ? fakeDepot.depotKey : keyOf.get(listed.iban),
+    depot: listed.entryKind === 'depot',
+  }));
+  expect(result.accounts.map(({ labels }) => ({ position: labels.position, configured: labels.configured, depot: labels.depot }))).toEqual(
+    expected,
+  );
+  expect(expected.map((pairing) => pairing.configured)).toEqual([
+    undefined,
+    giro.accountKey,
+    fakeExtraAccounts.listed.accountKey,
+    fakeExtraAccounts.discovered.accountKey,
+    fakeDepot.depotKey,
+  ]);
+});

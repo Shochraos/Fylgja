@@ -65,16 +65,27 @@ function configuredName(entry: unknown, entries: readonly unknown[], configured:
   return configured.depots.find((depot) => identifiedDepot(entries, depot.depotNumber) === entry)?.depotKey;
 }
 
-function labelEntry(
-  entry: unknown,
-  position: number,
-  entries: readonly unknown[],
+export interface EntryLabeling {
+  readonly config: FinTSConfig;
+  readonly entries: readonly unknown[];
+  readonly configured: ConfiguredNames;
+  readonly listed: ListedIbans;
+  readonly discoveries: readonly Segment[];
+  readonly sdk: SdkCall;
+}
+
+export function entryLabeling(
   config: FinTSConfig,
   configured: ConfiguredNames,
   listed: ListedIbans,
   discoveries: readonly Segment[],
   sdk: SdkCall,
-): AccountLabels {
+): EntryLabeling {
+  return { config, entries: userEntries(config), configured, listed, discoveries, sdk };
+}
+
+export function labelEntry(entry: unknown, position: number, labeling: EntryLabeling): AccountLabels {
+  const { config, entries, configured, listed, discoveries, sdk } = labeling;
   const fields: Record<string, unknown> = isRecord(entry) ? entry : {};
   return Object.freeze({
     position,
@@ -87,15 +98,4 @@ function labelEntry(
     supported: isReadableEntry(entry, config, discoveries, sdk),
     configured: configuredName(entry, entries, configured),
   });
-}
-
-export function labelAccounts(
-  config: FinTSConfig,
-  configured: ConfiguredNames,
-  listed: ListedIbans,
-  discoveries: readonly Segment[],
-  sdk: SdkCall,
-): readonly AccountLabels[] {
-  const entries = userEntries(config);
-  return Object.freeze(entries.map((entry, index) => labelEntry(entry, index + 1, entries, config, configured, listed, discoveries, sdk)));
 }

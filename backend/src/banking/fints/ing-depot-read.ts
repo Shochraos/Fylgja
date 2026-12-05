@@ -13,7 +13,7 @@ import type { SdkCall } from './library-calls';
 import { parseMt535 } from './mt535-statement';
 import type { DepotReadResult } from './types';
 
-export type SendableDepot = Extract<DepotSelection, { kind: 'selected' }>;
+type SendableDepot = Extract<DepotSelection, { kind: 'selected' }>;
 
 export interface DepotReadRequest {
   readonly depotNumber: string;

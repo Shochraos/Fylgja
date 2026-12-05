@@ -1,7 +1,7 @@
 import type { FinTSConfig, Segment } from 'lib-fints';
 import { bankKindOf, type ListedEntry } from '../listed-entry';
 import { isRecord } from './checks';
-import { type AccountLabels, type ConfiguredNames, type ListedIbans, labelAccounts, userEntries } from './ing-account-labels';
+import { type AccountLabels, type ConfiguredNames, entryLabeling, type ListedIbans, labelEntry } from './ing-account-labels';
 import { selectByIban } from './ing-account-match';
 import { availableReadOrders } from './ing-bank-parameters';
 import { sendableDepot } from './ing-depot-read';
@@ -62,7 +62,6 @@ export function listEntries(
   discoveries: readonly Segment[],
   sdk: SdkCall,
 ): readonly ListedEntry<AccountLabels>[] {
-  const entries = userEntries(config);
-  const labels = labelAccounts(config, configured, listed, discoveries, sdk);
-  return Object.freeze(labels.map((entryLabels, index) => identify(entries[index], entryLabels, config, sdk)));
+  const labeling = entryLabeling(config, configured, listed, discoveries, sdk);
+  return Object.freeze(labeling.entries.map((entry, index) => identify(entry, labelEntry(entry, index + 1, labeling), config, sdk)));
 }
