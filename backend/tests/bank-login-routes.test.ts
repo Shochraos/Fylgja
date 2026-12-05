@@ -744,7 +744,7 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
     });
   });
 
-  test('recover closes an interrupted run and halts the login until the credentials are saved again', async () => {
+  test('recover closes an interrupted run and halts the login until Done or a credential save', async () => {
     await withHarness(async (harness) => {
       const { user, cookie } = await signedInUser(harness, 'alice');
       const login = await created(harness, cookie);
