@@ -37,6 +37,10 @@ test('runs later the same day when the time is still ahead', () => {
   expect(next('2026-01-15T04:00:00.000Z', six)).toBe('2026-01-15T05:00:00.000Z');
 });
 
+test('runs later the same local day when now is in local hour 0', () => {
+  expect(next('2026-07-14T22:30:00.000Z', six)).toBe('2026-07-15T04:00:00.000Z');
+});
+
 test('runs the next day when the time has passed', () => {
   expect(next('2026-01-15T05:00:00.001Z', six)).toBe('2026-01-16T05:00:00.000Z');
   expect(next('2026-01-15T12:00:00.000Z', six)).toBe('2026-01-16T05:00:00.000Z');

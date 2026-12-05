@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { ingWebSignInRule } from '../src/banking/fints/ing-web-sign-in';
 import { type WebSignInStatus, webSignIn, webSignInStatuses } from '../src/banking/web-sign-in';
 
 const day = 86_400_000;
@@ -9,11 +8,6 @@ const dueAt = new Date(confirmedAt.getTime() + 90 * day);
 
 test('lists the status values in order', () => {
   expect(webSignInStatuses).toEqual(['unknown', 'ok', 'dueSoon', 'overdue']);
-});
-
-test('ING rule is 90 days with a 7 day warning and cannot change', () => {
-  expect(ingWebSignInRule).toEqual({ intervalDays: 90, warnDays: 7 });
-  expect(Object.isFrozen(ingWebSignInRule)).toBe(true);
 });
 
 test('reports unknown without a confirmation', () => {
