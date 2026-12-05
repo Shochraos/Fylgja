@@ -1,7 +1,7 @@
-import type { DepotOutcome, DepotSyncResult } from './depot-sync';
+import { type DepotOutcome, type DepotSyncResult, depotScopedReasons } from './depot-sync';
 import type { FailureReason } from './fints/types';
 import type { LoginListResult } from './login-listing';
-import type { AccountOutcome, LoginSyncResult } from './login-sync';
+import { type AccountOutcome, accountScopedReasons, type LoginSyncResult } from './login-sync';
 
 export type RunResult =
   | 'complete'
@@ -34,6 +34,10 @@ function outcome(result: SummarizedResult, reason: FailureReason | null = null):
   return { result, reason };
 }
 
+function itemFailure(reason: FailureReason, itemScopedReasons: ReadonlySet<FailureReason>): Outcome {
+  return outcome(itemScopedReasons.has(reason) ? 'partial' : 'failed', reason);
+}
+
 function accountOutcome({ result }: AccountOutcome): Outcome {
   switch (result.kind) {
     case 'complete':
@@ -50,7 +54,7 @@ function accountOutcome({ result }: AccountOutcome): Outcome {
     case 'failed':
     case 'ambiguous':
     case 'deliveryFailed':
-      return outcome('partial', result.reason);
+      return itemFailure(result.reason, accountScopedReasons);
     case 'notRead':
       return outcome('partial');
   }
@@ -63,8 +67,9 @@ function depotOutcome({ result }: DepotOutcome): Outcome {
     case 'actionRequired':
       return outcome('actionRequired', result.reason);
     case 'failed':
-      return outcome(result.authRejected ? 'authHalted' : 'partial', result.reason);
+      return result.authRejected ? outcome('authHalted', result.reason) : itemFailure(result.reason, depotScopedReasons);
     case 'incomplete':
+      return itemFailure(result.reason, depotScopedReasons);
     case 'deliveryFailed':
       return outcome('partial', result.reason);
     case 'notRead':
