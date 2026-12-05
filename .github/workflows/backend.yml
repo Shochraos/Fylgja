@@ -194,7 +194,7 @@ jobs:
       - name: Remove the own PostgreSQL server
         if: always()
         run: |
-          docker compose down --volumes
+          docker compose down --volumes || true
           docker rm --force --volumes own-postgres || true
           docker network rm ft-own-db || true
           rm -f compose.override.yaml
@@ -337,7 +337,7 @@ jobs:
       - name: Remove the own PostgreSQL server
         if: always()
         run: |
-          podman compose down --volumes
+          podman compose down --volumes || true
           podman rm --force --volumes own-postgres || true
           podman network rm ft-own-db || true
           rm -f compose.override.yaml

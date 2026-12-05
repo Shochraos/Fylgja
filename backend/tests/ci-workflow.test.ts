@@ -452,7 +452,7 @@ describe('backend.yml own PostgreSQL server', () => {
     expect(cleanup?.if).toBe('always()');
     expect(cleanup?.run).toBe(
       [
-        `${name} compose down --volumes`,
+        `${name} compose down --volumes || true`,
         `${name} rm --force --volumes own-postgres || true`,
         `${name} network rm ft-own-db || true`,
         'rm -f compose.override.yaml',
