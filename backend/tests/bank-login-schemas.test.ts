@@ -1,35 +1,5 @@
 import { expect, test } from 'bun:test';
-import { credentialsBody, loginIdParam, newLoginBody, parseLoginLabel, renameBody } from '../src/http/bank-login-schemas';
-
-test('a label is trimmed and keeps 1 to 100 characters', () => {
-  expect(parseLoginLabel('  Giro  ')).toBe('Giro');
-  expect(parseLoginLabel('\tGiro\n')).toBe('Giro');
-  expect(parseLoginLabel('a')).toBe('a');
-  expect(parseLoginLabel('ä'.repeat(100))).toBe('ä'.repeat(100));
-  expect(parseLoginLabel('😀'.repeat(100))).toBe('😀'.repeat(100));
-  expect(parseLoginLabel(` ${'a'.repeat(100)} `)).toBe('a'.repeat(100));
-});
-
-test('a label that is empty, too long, not a string or holds a control character is refused', () => {
-  const refused: readonly unknown[] = [
-    '',
-    '   ',
-    'a'.repeat(101),
-    '😀'.repeat(101),
-    'a\u0000b',
-    'a\u0007b',
-    'a\nb',
-    'a\tb',
-    'a\u007fb',
-    'a\u009fb',
-    42,
-    null,
-    undefined,
-    ['a'],
-    { label: 'a' },
-  ];
-  expect(refused.map(parseLoginLabel)).toEqual(refused.map(() => undefined));
-});
+import { credentialsBody, loginIdParam, newLoginBody, renameBody } from '../src/http/bank-login-schemas';
 
 test('the login id must be a lowercase GUID', () => {
   const id = crypto.randomUUID();

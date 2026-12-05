@@ -78,13 +78,13 @@ export class PostgresBankLogins {
     }
   }
 
-  async heldBy(userId: string, loginId: string): Promise<boolean> {
-    if (!isUuid(userId) || !isStoredUuid(loginId)) return false;
-    const rows = await this.#db
-      .select({ id: bankLogins.id })
+  async heldBankCode(userId: string, loginId: string): Promise<string | undefined> {
+    if (!isUuid(userId) || !isStoredUuid(loginId)) return undefined;
+    const [row] = await this.#db
+      .select({ bankCode: bankLogins.bankCode })
       .from(bankLogins)
       .where(and(eq(bankLogins.id, loginId), eq(bankLogins.userId, userId)));
-    return rows.length === 1;
+    return row?.bankCode;
   }
 
   async list(userId: string): Promise<readonly LoginState[]> {

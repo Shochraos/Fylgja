@@ -473,11 +473,11 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
       let reads = 0;
       const state = spyOn(app.bankLogins, 'state').mockImplementation((userId, id) => {
         reads += 1;
-        return reads === 2 ? finishDuring(() => readState(userId, id), first) : readState(userId, id);
+        return reads === 1 ? finishDuring(() => readState(userId, id), first) : readState(userId, id);
       });
       try {
         const read = await loginOf(harness, login.id, cookie);
-        expect(reads).toBe(2);
+        expect(reads).toBe(1);
         expect(read.run).toEqual({ kind: 'listing', startedAt: now });
         expect(read.lastRun).toMatchObject({ finishedAt: null, result: null });
       } finally {

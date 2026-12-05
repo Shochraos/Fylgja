@@ -14,7 +14,7 @@ function optionalAmount(minor: bigint | null, currency: string | null): AmountJs
   return minor === null || currency === null ? null : amountJson(minor, currency);
 }
 
-function timestamp(value: Date | null): string | null {
+export function timestamp(value: Date | null): string | null {
   return value === null ? null : value.toISOString();
 }
 

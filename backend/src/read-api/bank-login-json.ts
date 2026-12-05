@@ -1,14 +1,6 @@
-import { ingBankCode } from '../banking/fints/ing-account-match';
 import type { LastRun, LoginState, TrackedAccount, TrackedDepot } from '../storage/postgres-bank-logins';
 import type { RunningRun } from '../sync-jobs/login-runner';
-
-function timestamp(value: Date | null): string | null {
-  return value === null ? null : value.toISOString();
-}
-
-export function isIngLogin(state: Pick<LoginState, 'bankCode'>): boolean {
-  return state.bankCode === ingBankCode;
-}
+import { timestamp } from './read-json';
 
 function runJson(running: RunningRun | undefined) {
   return running === undefined ? null : { kind: running.kind, startedAt: running.startedAt.toISOString() };
@@ -36,7 +28,6 @@ function trackedDepotJson(depot: TrackedDepot) {
 }
 
 export function bankLoginJson(state: LoginState, running: RunningRun | undefined) {
-  if (!isIngLogin(state)) return undefined;
   return {
     id: state.id,
     bank: 'ing' as const,

@@ -1,22 +1,5 @@
 import { z } from 'zod';
 
-const labelMaximum = 100;
-
-const controlCharacter = /\p{Cc}/u;
-
-const loginLabel = z
-  .string()
-  .trim()
-  .refine((label) => {
-    const length = [...label].length;
-    return length >= 1 && length <= labelMaximum && !controlCharacter.test(label);
-  });
-
-export function parseLoginLabel(value: unknown): string | undefined {
-  const parsed = loginLabel.safeParse(value);
-  return parsed.success ? parsed.data : undefined;
-}
-
 export const loginIdParam = z.object({ id: z.guid().refine((id) => id === id.toLowerCase()) });
 
 export const newLoginBody = z.strictObject({

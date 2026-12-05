@@ -180,7 +180,7 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
     });
   });
 
-  test('answer heldBy only for the holder, never for an admin or another user', async () => {
+  test('answer the held bank code only for the holder, never for an admin or another user', async () => {
     await withLogins(async ({ sql, logins }) => {
       const alice = await seedBareUser(sql, 'alice');
       const admin = await seedBareUser(sql, 'admin');
@@ -188,14 +188,17 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
       const id = await created(logins, alice, 'Alice');
       const [unheld]: { id: string }[] = await sql`
         insert into bank_logins (login_key, bank_code, updated_at) values ('unheld', ${ing}, now()) returning id`;
-      expect(await logins.heldBy(alice, id)).toBe(true);
-      expect(await logins.heldBy(admin, id)).toBe(false);
-      expect(await logins.heldBy(await seedBareUser(sql, 'bob'), id)).toBe(false);
-      expect(await logins.heldBy(alice, unheld?.id ?? '')).toBe(false);
-      expect(await logins.heldBy(alice, missingId)).toBe(false);
+      const otherBank = crypto.randomUUID();
+      await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at) values (${otherBank}, ${otherBank}, '12345678', ${alice}, now())`;
+      expect(await logins.heldBankCode(alice, id)).toBe(ing);
+      expect(await logins.heldBankCode(alice, otherBank)).toBe('12345678');
+      expect(await logins.heldBankCode(admin, id)).toBeUndefined();
+      expect(await logins.heldBankCode(await seedBareUser(sql, 'bob'), id)).toBeUndefined();
+      expect(await logins.heldBankCode(alice, unheld?.id ?? '')).toBeUndefined();
+      expect(await logins.heldBankCode(alice, missingId)).toBeUndefined();
       for (const bad of [...notUuids, id.toUpperCase()]) {
-        expect(await logins.heldBy(alice, bad)).toBe(false);
-        expect(await logins.heldBy(bad, id)).toBe(false);
+        expect(await logins.heldBankCode(alice, bad)).toBeUndefined();
+        expect(await logins.heldBankCode(bad, id)).toBeUndefined();
         expect(await logins.state(alice, bad)).toBeUndefined();
         expect(await logins.rename(alice, bad, 'x')).toBe('notFound');
         expect(await logins.remove(alice, bad)).toBe('notFound');

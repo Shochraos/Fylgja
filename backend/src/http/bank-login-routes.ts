@@ -2,9 +2,9 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { describeRoute } from 'hono-openapi';
 import { parseBankCredentials } from '../banking/bank-credentials';
+import { parseDisplayLabel } from '../banking/display-label';
 import { ingBankCode } from '../banking/fints/ing-account-match';
-import type { RunKind } from '../banking/run-kind';
-import { bankLoginJson, isIngLogin } from '../read-api/bank-login-json';
+import { BankLoginReads } from '../read-api/bank-login-reads';
 import { recoverLoginRun } from '../sync-jobs/login-recovery';
 import type { ApiEnv, SignedInEnv } from './api-env';
 import { fail } from './api-failure';
@@ -15,7 +15,6 @@ import {
   loginResponse,
   loginsResponse,
   newLoginBody,
-  parseLoginLabel,
   recoverResponse,
   renameBody,
 } from './bank-login-schemas';
@@ -38,31 +37,11 @@ export function createBankLoginRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
   const signedIn = sessionGuard(context);
   const loginId = notFoundParam(loginIdParam);
+  const reads = new BankLoginReads(context.bankLogins, context.runner);
   const held = createMiddleware<SignedInEnv, string, LoginParam>(async (c, next) => {
-    const state = await context.bankLogins.state(c.var.user.id, c.req.valid('param').id);
-    if (state === undefined || !isIngLogin(state)) return fail(c, 'notFound');
+    if (!(await reads.held(c.var.user.id, c.req.valid('param').id))) return fail(c, 'notFound');
     await next();
   });
-  const loginOf = async (userId: string, id: string) => {
-    const running = context.runner.running(id);
-    const state = await context.bankLogins.state(userId, id);
-    return state === undefined ? undefined : bankLoginJson(state, running);
-  };
-  const loginsOf = async (userId: string) => {
-    const states = await context.bankLogins.list(userId);
-    const logins = await Promise.all(
-      states.map((state) => {
-        const running = context.runner.running(state.id);
-        const finishedSinceRead = running === undefined && state.lastRun !== null && state.lastRun.finishedAt === null;
-        return finishedSinceRead ? loginOf(userId, state.id) : bankLoginJson(state, running);
-      }),
-    );
-    return logins.filter((login) => login !== undefined);
-  };
-  const startRun = async (userId: string, id: string, kind: RunKind) => {
-    if (context.runner.start(id, kind) === 'runInProgress') return 'runInProgress' as const;
-    return (await loginOf(userId, id)) ?? ('notFound' as const);
-  };
   return new Hono<ApiEnv>()
     .get(
       '/',
@@ -71,7 +50,7 @@ export function createBankLoginRoutes(context: AppContext) {
         responses: { 200: describedJson('Bank logins', loginsResponse), ...failureResponses(...signedInFailures) },
       }),
       signedIn,
-      async (c) => c.json({ logins: await loginsOf(c.var.user.id) }, 200),
+      async (c) => c.json({ logins: await reads.logins(c.var.user.id) }, 200),
     )
     .post(
       '/',
@@ -97,14 +76,14 @@ export function createBankLoginRoutes(context: AppContext) {
       async (c) => {
         const body = c.req.valid('json');
         if (body.bank !== 'ing') return fail(c, 'bankUnsupported');
-        const label = parseLoginLabel(body.label);
+        const label = parseDisplayLabel(body.label);
         if (label === undefined) return fail(c, 'labelInvalid');
         const credentials = parseBankCredentials({ username: body.username, pin: body.pin });
         if (credentials === undefined) return fail(c, 'credentialsInvalid');
         const created = await context.bankLogins.create(c.var.user.id, { bankCode: ingBankCode, label, credentials });
         if (created.kind === 'notFound') return fail(c, 'signInRequired');
         if (created.kind === 'loginDuplicate') return fail(c, 'loginDuplicate');
-        const login = await loginOf(c.var.user.id, created.id);
+        const login = await reads.login(c.var.user.id, created.id);
         return login === undefined ? fail(c, 'notFound') : c.json(login, 201);
       },
     )
@@ -118,7 +97,7 @@ export function createBankLoginRoutes(context: AppContext) {
       loginId,
       held,
       async (c) => {
-        const login = await loginOf(c.var.user.id, c.req.valid('param').id);
+        const login = await reads.login(c.var.user.id, c.req.valid('param').id);
         return login === undefined ? fail(c, 'notFound') : c.json(login, 200);
       },
     )
@@ -139,11 +118,11 @@ export function createBankLoginRoutes(context: AppContext) {
       loginId,
       held,
       async (c) => {
-        const label = parseLoginLabel(c.req.valid('json').label);
+        const label = parseDisplayLabel(c.req.valid('json').label);
         if (label === undefined) return fail(c, 'labelInvalid');
         const { id } = c.req.valid('param');
         if ((await context.bankLogins.rename(c.var.user.id, id, label)) === 'notFound') return fail(c, 'notFound');
-        const login = await loginOf(c.var.user.id, id);
+        const login = await reads.login(c.var.user.id, id);
         return login === undefined ? fail(c, 'notFound') : c.json(login, 200);
       },
     )
@@ -200,7 +179,7 @@ export function createBankLoginRoutes(context: AppContext) {
       loginId,
       held,
       async (c) => {
-        const started = await startRun(c.var.user.id, c.req.valid('param').id, 'listing');
+        const started = await reads.start(c.var.user.id, c.req.valid('param').id, 'listing');
         return typeof started === 'string' ? fail(c, started) : c.json(started, 202);
       },
     )
@@ -216,7 +195,7 @@ export function createBankLoginRoutes(context: AppContext) {
       loginId,
       held,
       async (c) => {
-        const started = await startRun(c.var.user.id, c.req.valid('param').id, 'sync');
+        const started = await reads.start(c.var.user.id, c.req.valid('param').id, 'sync');
         return typeof started === 'string' ? fail(c, started) : c.json(started, 202);
       },
     )
