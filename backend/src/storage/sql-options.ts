@@ -9,11 +9,12 @@ export interface SqlOptions {
   readonly username: string;
   readonly password: string;
   readonly tls: false;
+  readonly adapter: 'postgres';
 }
 
 export function sqlOptions(settings: DatabaseSettings): SqlOptions {
   const { host, port, name: database, user: username, password } = settings;
-  const connection = { port, database, username, password, tls: false } as const;
+  const connection = { port, database, username, password, tls: false, adapter: 'postgres' } as const;
   if (isAbsolute(host)) return { path: `${host}/.s.PGSQL.${port}`, hostname: 'localhost', ...connection };
   return { hostname: host, ...connection };
 }

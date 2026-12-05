@@ -19,9 +19,28 @@ const leftoverEnv = {
   PGUSER: 'pguser',
   PGDATABASE: 'pgdb',
   PGPORT: '7777',
+  MYSQL_URL: 'mysql://m:mpw@mhost:3306/mdb',
 };
 
-const leftoverValues = ['oldpw', 'oldhost', 'olddb', '6543', 'ppw', 'phost', 'pdb', 'pgpw', 'pghost', 'pguser', 'pgdb', '7777'];
+const leftoverValues = [
+  'oldpw',
+  'oldhost',
+  'olddb',
+  '6543',
+  'ppw',
+  'phost',
+  'pdb',
+  'pgpw',
+  'pghost',
+  'pguser',
+  'pgdb',
+  '7777',
+  'mysql',
+  'mpw',
+  'mhost',
+  '3306',
+  'mdb',
+];
 
 test('a host name gives TCP options with TLS off', () => {
   expect(sqlOptions(tcp)).toEqual({
@@ -31,6 +50,7 @@ test('a host name gives TCP options with TLS off', () => {
     username: 'owner',
     password: tcp.password,
     tls: false,
+    adapter: 'postgres',
   });
 });
 
@@ -43,16 +63,17 @@ test('an absolute host gives the socket path in that directory', () => {
     username: 'finance',
     password: 'unused',
     tls: false,
+    adapter: 'postgres',
   });
 });
 
-async function clientOptions(settings: DatabaseSettings): Promise<Record<string, unknown>> {
+async function clientOptions(settings: DatabaseSettings, env: Record<string, string> = leftoverEnv): Promise<Record<string, unknown>> {
   const code = `import { SQL } from 'bun';
 import { sqlOptions } from ${JSON.stringify(sqlOptionsModule)};
 const client = new SQL(sqlOptions(JSON.parse(process.argv[1])));
 console.log(JSON.stringify(client.options));`;
   const child = Bun.spawn([process.execPath, '--no-env-file', '-e', code, JSON.stringify(settings)], {
-    env: { PATH: process.env.PATH ?? '', ...leftoverEnv },
+    env: { PATH: process.env.PATH ?? '', ...env },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -70,6 +91,7 @@ test('leftover connection variables do not reach a TCP client', async () => {
     username: 'owner',
     password: tcp.password,
     sslMode: 0,
+    adapter: 'postgres',
   });
   expect(options.path ?? '').toBe('');
   for (const value of leftoverValues) expect(JSON.stringify(options)).not.toContain(value);
@@ -85,8 +107,17 @@ test('leftover connection variables do not reach a socket client', async () => {
     username: 'finance',
     password: 'unused',
     sslMode: 0,
+    adapter: 'postgres',
   });
   for (const value of leftoverValues) expect(JSON.stringify(options)).not.toContain(value);
+});
+
+test('a leftover MYSQL_URL alone does not switch the adapter', async () => {
+  for (const settings of [tcp, socket]) {
+    const options = await clientOptions(settings, { MYSQL_URL: leftoverEnv.MYSQL_URL });
+    expect(options).toMatchObject({ adapter: 'postgres', database: settings.name, username: settings.user, port: settings.port });
+    for (const value of leftoverValues) expect(JSON.stringify(options)).not.toContain(value);
+  }
 });
 
 const backendRoot = fileURLToPath(new URL('../', import.meta.url));
