@@ -118,7 +118,10 @@ export function createAdminUserRoutes(context: AppContext) {
       adminGuard,
       targetUser,
       async (c) => {
-        const result = await deleteUser(deps(), c.var.user, c.req.valid('param').id);
+        const { id } = c.req.valid('param');
+        const logins = await context.bankLogins.heldLoginIds(id);
+        const result = await context.runner.exclusiveAll(logins, () => deleteUser(deps(), c.var.user, id));
+        if (result === 'runInProgress') return fail(c, 'syncRunning');
         return result === 'done' ? c.body(null, 204) : fail(c, result);
       },
     );

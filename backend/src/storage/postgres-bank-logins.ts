@@ -77,6 +77,12 @@ export class PostgresBankLogins {
     return row?.bankCode;
   }
 
+  async heldLoginIds(userId: string): Promise<readonly string[]> {
+    if (!isUuid(userId)) return [];
+    const rows = await this.#db.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.userId, userId));
+    return rows.map((row) => row.id);
+  }
+
   async list(userId: string): Promise<readonly LoginState[]> {
     if (!isUuid(userId)) return [];
     const rows = await selectLogins(this.#db, userId);

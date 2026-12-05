@@ -42,13 +42,18 @@ export class LoginRunner {
     return 'started';
   }
 
-  async exclusive<T>(loginId: string, work: () => Promise<T>): Promise<T | 'runInProgress'> {
-    if (this.#busy(loginId)) return 'runInProgress';
-    this.#reserved.add(loginId);
+  exclusive<T>(loginId: string, work: () => Promise<T>): Promise<T | 'runInProgress'> {
+    return this.exclusiveAll([loginId], work);
+  }
+
+  async exclusiveAll<T>(loginIds: readonly string[], work: () => Promise<T>): Promise<T | 'runInProgress'> {
+    const reserved = [...new Set(loginIds)];
+    if (reserved.some((loginId) => this.#busy(loginId))) return 'runInProgress';
+    for (const loginId of reserved) this.#reserved.add(loginId);
     try {
       return await work();
     } finally {
-      this.#reserved.delete(loginId);
+      for (const loginId of reserved) this.#reserved.delete(loginId);
     }
   }
 

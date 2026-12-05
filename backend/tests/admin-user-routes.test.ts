@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { UserRecord } from '../src/auth/auth-store';
 import { hashPassword } from '../src/auth/password-hashing';
+import { fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { createAdminUserRoutes } from '../src/http/admin-user-routes';
 import type { AppContext } from '../src/http/app-context';
 import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
@@ -206,6 +207,37 @@ describe.skipIf(!databaseAvailable)('admin user routes', () => {
       expect(await rowCounts(server.sql)).toEqual(perLogin);
       expect(await server.app.users.findById(bob.id)).toBeDefined();
     });
+  });
+
+  test('delete answers 409 syncRunning and deletes nothing while this server runs or changes one of the logins', async () => {
+    const opened = Promise.withResolvers<void>();
+    const transport = () => async () => {
+      await opened.promise;
+      throw new Error('offline');
+    };
+    await withServer(
+      async (server) => {
+        await seedUser(server.app, 'root', true);
+        const bob = await seedUser(server.app, 'bob', false);
+        const first = await seedHeldData(server.sql, bob.id, 'bob-login');
+        const second = await seedHeldData(server.sql, bob.id, 'bob-second');
+        expect(await server.app.bankCredentials.save(second.loginId, { username: fakeIng.userId, pin: fakeIng.pin })).toBe('saved');
+        const rootCookie = await signIn(server, 'root');
+        const held = Promise.withResolvers<void>();
+        const change = server.app.runner.exclusive(first.loginId, () => held.promise);
+        await expectFailure(await server.send('DELETE', `/api/admin/users/${bob.id}`, {}, rootCookie), 409, 'syncRunning');
+        held.resolve();
+        await change;
+        expect(server.app.runner.start(second.loginId, 'listing')).toBe('started');
+        await expectFailure(await server.send('DELETE', `/api/admin/users/${bob.id}`, {}, rootCookie), 409, 'syncRunning');
+        opened.resolve();
+        await server.app.runner.settle(10_000);
+        expect(await rowCounts(server.sql)).toMatchObject({ bank_logins: 2, accounts: 2, depots: 2, bookings: 2 });
+        expect(await server.app.users.findById(bob.id)).toBeDefined();
+        expect((await server.send('DELETE', `/api/admin/users/${bob.id}`, {}, rootCookie)).status).toBe(204);
+      },
+      { bankTransport: transport, settings: { productId: fakeIng.productId } },
+    );
   });
 
   test('delete succeeds despite an interrupted journal', async () => {

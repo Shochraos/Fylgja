@@ -202,3 +202,59 @@ test('an exclusive operation that throws releases the login and passes the error
   expect(runner.start('login-a', 'sync')).toBe('started');
   await runner.settle(1_000);
 });
+
+test('an exclusive operation over several logins refuses runs and exclusive operations on any of them until it ends', async () => {
+  const { runner, calls, release } = gatedRunner();
+  const held = gate();
+  let worked = 0;
+  const deleting = runner.exclusiveAll(['login-a', 'login-b', 'login-a'], async () => {
+    worked += 1;
+    await held.promise;
+    return 'deleted';
+  });
+  expect(runner.start('login-a', 'sync')).toBe('runInProgress');
+  expect(runner.start('login-b', 'listing')).toBe('runInProgress');
+  expect(await runner.exclusive('login-b', async () => 'saved')).toBe('runInProgress');
+  expect(await runner.exclusiveAll(['login-c', 'login-a'], async () => 'other')).toBe('runInProgress');
+  expect(runner.start('login-c', 'sync')).toBe('started');
+  held.open();
+  expect(await deleting).toBe('deleted');
+  expect(worked).toBe(1);
+  expect(runner.start('login-a', 'sync')).toBe('started');
+  expect(runner.start('login-b', 'sync')).toBe('started');
+  await Bun.sleep(0);
+  for (const loginId of ['login-a', 'login-b', 'login-c']) release(loginId);
+  await runner.settle(1_000);
+  expect(calls).toEqual(['login-c:sync', 'login-a:sync', 'login-b:sync']);
+});
+
+test('an exclusive operation over several logins is refused without running its work while one of them runs', async () => {
+  const { runner, release } = gatedRunner();
+  expect(runner.start('login-b', 'sync')).toBe('started');
+  let worked = 0;
+  const work = async () => {
+    worked += 1;
+    return 'deleted';
+  };
+  expect(await runner.exclusiveAll(['login-a', 'login-b'], work)).toBe('runInProgress');
+  expect(worked).toBe(0);
+  expect(runner.start('login-a', 'sync')).toBe('started');
+  await Bun.sleep(0);
+  release('login-a');
+  release('login-b');
+  await runner.settle(1_000);
+  expect(await runner.exclusiveAll(['login-a', 'login-b'], work)).toBe('deleted');
+  expect(await runner.exclusiveAll([], work)).toBe('deleted');
+});
+
+test('an exclusive operation over several logins that throws releases every login', async () => {
+  const runner = new LoginRunner(async () => {}, steppingClock());
+  await expect(
+    runner.exclusiveAll(['login-a', 'login-b'], async () => {
+      throw new Error('delete failed');
+    }),
+  ).rejects.toThrow('delete failed');
+  expect(runner.start('login-a', 'sync')).toBe('started');
+  expect(runner.start('login-b', 'sync')).toBe('started');
+  await runner.settle(1_000);
+});
