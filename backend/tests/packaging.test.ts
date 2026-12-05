@@ -87,14 +87,16 @@ describe('docker-compose.yml', () => {
     expect(readCompose().services.app?.stop_grace_period).toBe('40s');
   });
 
-  test('bundles postgres only in the bundled-db profile, pinned like CI', () => {
+  test('starts the PostgreSQL container by default, pinned like CI, with the password from DATABASE_PASSWORD', () => {
     const postgres = readCompose().services.postgres;
     expect(postgres?.image).toBe(pinnedPostgres);
-    expect(postgres?.profiles).toEqual(['bundled-db']);
-    expect(postgres?.environment?.POSTGRES_USER).toBe('finance');
-    expect(postgres?.environment?.POSTGRES_DB).toBe('finance');
-    expect(postgres?.environment?.POSTGRES_PASSWORD).toMatch(/^\$\{POSTGRES_PASSWORD[:?}]/);
-    expect(postgres?.healthcheck?.test).toContain('pg_isready');
+    expect(postgres?.profiles).toBeUndefined();
+    expect(postgres?.environment).toEqual({
+      POSTGRES_USER: 'finance',
+      POSTGRES_DB: 'finance',
+      POSTGRES_PASSWORD: '${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}',
+    });
+    expect(postgres?.healthcheck?.test).toEqual(['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'finance', '-d', 'finance']);
   });
 
   test('keeps the database in a named volume', () => {
@@ -103,6 +105,12 @@ describe('docker-compose.yml', () => {
     const [name = '', target] = mount.split(':');
     expect(target).toBe('/var/lib/postgresql');
     expect(Object.keys(compose.volumes ?? {})).toContain(name);
+  });
+
+  test('keeps config.yaml of the app in the named config volume', () => {
+    const compose = readCompose();
+    expect(compose.services.app?.volumes).toEqual(['config:/config']);
+    expect(compose.volumes).toEqual({ 'postgres-data': {}, config: {} });
   });
 
   test('publishes only the API port of the app, on the loopback address', () => {
@@ -163,6 +171,13 @@ describe('Dockerfile', () => {
     expect(install).toBeLessThan(user);
   });
 
+  test('creates /config for the bun user only, before switching user', () => {
+    const config = instructions.findIndex((item) => item.keyword === 'RUN' && item.args === 'install -d -o bun -g bun -m 0700 /config');
+    const user = instructions.findIndex((item) => item.keyword === 'USER');
+    expect(config).toBeGreaterThan(-1);
+    expect(config).toBe(user - 1);
+  });
+
   test('makes the copied app files readable for any user while root keeps them', () => {
     const lastCopy = instructions.map((item) => item.keyword).lastIndexOf('COPY');
     const user = instructions.findIndex((item) => item.keyword === 'USER');
@@ -212,26 +227,15 @@ describe('.env files', () => {
     expect(existsSync(`${root}.env.example`)).toBe(true);
   });
 
-  test('.env.example names every setting with placeholders', () => {
-    const entries = readEnvExample();
-    expect([...entries.keys()].sort()).toEqual([
-      'COMPOSE_PROFILES',
-      'DATABASE_URL',
-      'FINANCE_TRACKER_ACCOUNTS',
-      'FINANCE_TRACKER_DEPOTS',
-      'FINANCE_TRACKER_PRODUCT_ID',
-      'FINANCE_TRACKER_PUBLIC_URL',
-      'FINANCE_TRACKER_SESSION_KEY',
-      'FINANCE_TRACKER_SYNC_TIME',
-      'FINANCE_TRACKER_TRUSTED_PROXY',
-      'POSTGRES_PASSWORD',
+  test('.env.example names exactly the plain-text settings with placeholders', () => {
+    expect([...readEnvExample()]).toEqual([
+      ['DATABASE_PASSWORD', 'CHANGE_ME'],
+      ['FINANCE_TRACKER_SESSION_KEY', 'CHANGE_ME'],
+      ['FINANCE_TRACKER_PUBLIC_URL', 'https://finance.example.internal'],
+      ['FINANCE_TRACKER_TRUSTED_PROXY', '172.17.0.1'],
+      ['FINANCE_TRACKER_ACCOUNTS', 'my-giro=DE00500105170000000000'],
+      ['FINANCE_TRACKER_DEPOTS', 'my-depot=0000000000'],
     ]);
-    expect(entries.get('FINANCE_TRACKER_PUBLIC_URL')).toBe('https://finance.example.internal');
-    expect(entries.get('FINANCE_TRACKER_TRUSTED_PROXY')).toBe('172.17.0.1');
-    expect(entries.get('FINANCE_TRACKER_SYNC_TIME')).toBe('06:00');
-    expect(entries.get('DATABASE_URL')).toBe('postgres://finance:CHANGE_ME@postgres:5432/finance');
-    expect(entries.get('POSTGRES_PASSWORD')).toBe('CHANGE_ME');
-    expect(entries.get('COMPOSE_PROFILES')).toBe('bundled-db');
   });
 
   test('.env.example contains no real-looking secret or account', async () => {
