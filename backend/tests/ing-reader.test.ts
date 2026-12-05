@@ -53,6 +53,13 @@ test.each(['mt940', 'camt'] as const)('%s: reads all booked pages and the indepe
   }
 });
 
+test.each(['mt940', 'camt'] as const)('%s: a complete read carries the last closing balance on the requested day', async (format) => {
+  const result = await createIngReader(fakeIng, fakeIngBank('initial', format).exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  if (result.kind !== 'complete') return;
+  expect(result.closingBalance).toEqual({ day: fakeWindow.to, amountMinor: 7532n, currency: 'EUR' });
+});
+
 test.each(['mt940', 'camt'] as const)('%s: returns exactly the fixture pending entry', async (format) => {
   const result = await createIngReader(fakeIng, fakeIngBank('initial', format).exchange, fakeNow)(fakeWindow);
   expect(result.kind).toBe('complete');

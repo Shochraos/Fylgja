@@ -49,7 +49,8 @@ function confirmed(
   observedAt = balance.observedAt,
   pending: readonly PendingEntry[] = [],
 ): ReadResult {
-  return { kind: 'complete', bookings, pending, balance: { ...balance, observedAt }, session };
+  const closingBalance = { day: january.to, amountMinor: balance.amountMinor, currency: 'EUR' };
+  return { kind: 'complete', bookings, pending, balance: { ...balance, observedAt }, closingBalance, session };
 }
 
 function reader(bookings: readonly Booking[], session?: string, observedAt?: string): ReadAccount {
@@ -633,7 +634,14 @@ test('unconfirmed and malformed reads cannot commit a new snapshot', async () =>
     { kind: 'failed', authRejected: false, reason: 'transportFailed' },
     confirmed([purchase], 'session\nwire-message'),
     confirmed([{ ...purchase, bookingDate: '2026-02-01' }]),
-    { kind: 'complete', bookings: [purchase], pending: [], balance: { ...balance, observedAt: '2026-02-30' }, session: 'session-v2' },
+    {
+      kind: 'complete',
+      bookings: [purchase],
+      pending: [],
+      balance: { ...balance, observedAt: '2026-02-30' },
+      closingBalance: { day: january.to, amountMinor: balance.amountMinor, currency: 'EUR' },
+      session: 'session-v2',
+    },
   ];
   for (const result of cases) {
     const synced = await syncAccount(store, january, async () => result);

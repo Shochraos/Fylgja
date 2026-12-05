@@ -81,12 +81,13 @@ function file(bookings: readonly unknown[], overrides: Record<string, unknown> =
 }
 
 function reader(bookings: readonly Booking[]): ReadAccount {
-  return async () => ({
+  return async (window) => ({
     kind: 'complete',
     session: 'fixture-session',
     bookings,
     pending: [],
     balance: { kind: 'booked', amountMinor: 1n, currency: 'EUR', observedAt: '2026-02-01T00:00:00.000Z' },
+    closingBalance: { day: window.to, amountMinor: 1n, currency: 'EUR' },
   });
 }
 

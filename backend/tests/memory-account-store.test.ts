@@ -10,7 +10,7 @@ const window = { accountKey: 'state-test-account', from: '2026-01-01', to: '2026
 const loginKey = '50010517';
 const range = { from: window.from, to: window.to } as const;
 const acknowledge = { acknowledgeUnknownOutcome: true } as const;
-const read: ReadAccount = async () => ({
+const read: ReadAccount = async (request) => ({
   kind: 'complete',
   session: 'fixture-session',
   pending: [],
@@ -26,6 +26,7 @@ const read: ReadAccount = async () => ({
     },
   ],
   balance: { kind: 'booked', amountMinor: 9_007_199_254_740_993n, currency: 'EUR', observedAt: '2026-01-31T00:00:00.000Z' },
+  closingBalance: { day: request.to, amountMinor: 9_007_199_254_740_993n, currency: 'EUR' },
 });
 const twins: ReadAccount = async (request, session) => {
   const result = await read(request, session);

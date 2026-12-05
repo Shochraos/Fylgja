@@ -31,13 +31,17 @@ function updateLength(wire: string): string {
   return wire.replace(/^(HNHBK:1:3\+)\d{12}/, `$1${String(wire.length).padStart(12, '0')}`);
 }
 
-function editFirstBinary(wire: string, change: (payload: string) => string): string {
+function editFirstBinaryInto(wire: string, change: (payload: string) => readonly string[]): string {
   const prefix = /@(\d+)@/.exec(wire);
   if (!prefix) throw new Error('Fixture reply is missing its booked payload');
   const start = prefix.index + prefix[0].length;
   const end = start + Number(prefix[1]);
-  const payload = change(wire.slice(start, end));
-  return updateLength(`${wire.slice(0, prefix.index)}@${payload.length}@${payload}${wire.slice(end)}`);
+  const binaries = change(wire.slice(start, end)).map((payload) => `@${payload.length}@${payload}`);
+  return updateLength(`${wire.slice(0, prefix.index)}${binaries.join(':')}${wire.slice(end)}`);
+}
+
+function editFirstBinary(wire: string, change: (payload: string) => string): string {
+  return editFirstBinaryInto(wire, (payload) => [change(payload)]);
 }
 
 function replace(wire: string, search: string | RegExp, replacement: string): string {
@@ -146,6 +150,47 @@ test.each([
 const shop = { ...purchase, description: 'Fixture shop' };
 const credit = { ...refund, description: 'Fixture refund' };
 
+type StatementBalance = readonly [amount: string, debit: boolean, day: string];
+const firstDebit = { open: ['10.00', false, '2025-12-31'], close: ['2.34', true, '2026-01-06'], debit: ['12.34', '2026-01-06'] } as const;
+const secondDebit = { open: ['2.34', true, '2026-01-06'], close: ['12.34', true, '2026-01-31'], debit: ['10.00', '2026-01-31'] } as const;
+
+function mt940Statement(number: string, { open, close, debit }: typeof firstDebit | typeof secondDebit) {
+  const short = (day: string) => day.slice(2).replaceAll('-', '');
+  const balance = ([amount, isDebit, day]: StatementBalance) => `${isDebit ? 'D' : 'C'}${short(day)}EUR${amount.replace('.', ',')}`;
+  return [
+    ':20:STARTUMS',
+    ':25:50010517/0000000042',
+    `:28C:${number}`,
+    `:60F:${balance(open)}`,
+    `:61:${short(debit[1])}${short(debit[1]).slice(2)}D${debit[0].replace('.', ',')}NMSCNONREF`,
+    `:62F:${balance(close)}`,
+    '-',
+  ];
+}
+
+function camtStatement(id: string, sequence: number, { open, close, debit }: typeof firstDebit | typeof secondDebit) {
+  const balance = (type: string, [amount, isDebit, day]: StatementBalance) =>
+    `<Bal><Tp><CdOrPrtry><Cd>${type}</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${amount}</Amt>` +
+    `<CdtDbtInd>${isDebit ? 'DBIT' : 'CRDT'}</CdtDbtInd><Dt><Dt>${day}</Dt></Dt></Bal>`;
+  return (
+    `<Rpt><Id>${id}</Id><RptPgntn><PgNb>1</PgNb><LastPgInd>true</LastPgInd></RptPgntn><ElctrncSeqNb>${sequence}</ElctrncSeqNb>` +
+    `<Acct><Id><IBAN>${fakeIng.iban}</IBAN></Id><Ccy>EUR</Ccy></Acct>${balance('OPBD', open)}${balance('CLBD', close)}` +
+    '<TxsSummry><TtlNtries><NbOfNtries>1</NbOfNtries></TtlNtries></TxsSummry>' +
+    `<Ntry><Amt Ccy="EUR">${debit[0]}</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>` +
+    `<BookgDt><Dt>${debit[1]}</Dt></BookgDt><ValDt><Dt>${debit[1]}</Dt></ValDt></Ntry></Rpt>`
+  );
+}
+
+function twoDebitStatements(format: Format, payload: string): readonly string[] {
+  if (format === 'mt940')
+    return [['', ...mt940Statement('00001/1', firstDebit), ...mt940Statement('00002/1', secondDebit), ''].join('\r\n')];
+  const report = /<Rpt>.*<\/Rpt>/s;
+  return [
+    replace(payload, report, camtStatement('First archive', 1, firstDebit)),
+    replace(payload, report, camtStatement('Next archive', 2, secondDebit)),
+  ];
+}
+
 for (const format of formats) {
   test(`${format}: follows 3040 and retains both twins and the one-cent refund on repeat`, async () => {
     const order = format === 'mt940' ? 'HKKAZ' : 'HKCAZ';
@@ -203,6 +248,25 @@ for (const format of formats) {
     complete(historical);
     expect(historical.bookings).toEqual([shop, shop]);
     expect(historical.balance).toEqual(bookedBalance);
+    expect(historical.closingBalance).toEqual({ day: '2026-01-28', amountMinor: 7532n, currency: 'EUR' });
+  });
+
+  test(`${format}: an empty period returns its closing balance`, async () => {
+    const empty = await createIngReader(fakeIng, fakeIngBank('empty', format).exchange, fakeNow)(fakeWindow);
+    complete(empty);
+    expect(empty.closingBalance).toEqual({ day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' });
+  });
+
+  test(`${format}: returns the last statement's closing balance for ${format === 'mt940' ? 'HKKAZ' : 'HKCAZ'}`, async () => {
+    const result = await editReplies(format, 'empty', (response) =>
+      /'HI(?:KAZ|CAZ):/.test(response) ? editFirstBinaryInto(response, (payload) => twoDebitStatements(format, payload)) : response,
+    );
+    complete(result);
+    expect(result.bookings.map(({ bookingDate, amountMinor }) => [bookingDate, amountMinor])).toEqual([
+      ['2026-01-06', -1234n],
+      ['2026-01-31', -1000n],
+    ]);
+    expect(result.closingBalance).toEqual({ day: fakeWindow.to, amountMinor: -1234n, currency: 'EUR' });
   });
 
   const continuationMutations =

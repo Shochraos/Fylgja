@@ -55,6 +55,7 @@ const complete: ReadResult = {
     },
   ],
   balance: { kind: 'booked', amountMinor: 1200n, currency: 'EUR', observedAt: '2026-01-31T00:00:00.000Z' },
+  closingBalance: { day: range.to, amountMinor: 1200n, currency: 'EUR' },
 };
 
 interface ReadCall {
