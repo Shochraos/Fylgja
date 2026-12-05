@@ -178,6 +178,34 @@ describe.skipIf(!databaseAvailable)('postgres bank credentials', () => {
     });
   });
 
+  test('record the save time as the web sign-in confirmation', async () => {
+    await withCredentials(async ({ sql, store }) => {
+      const loginId = await seedLogin(sql, { loginKey: 'first', halted: true });
+      await sql`update bank_logins set updated_at = '2026-01-01T00:00:00Z' where id = ${loginId}`;
+      const before = Date.now();
+      expect(await store.save(loginId, login)).toBe('saved');
+      const after = Date.now();
+      const [row]: { confirmed: Date | null; updated: Date }[] = await sql`
+        select web_sign_in_confirmed_at as confirmed, updated_at as updated from bank_logins where id = ${loginId}`;
+      const confirmed = row?.confirmed?.getTime() ?? -1;
+      expect(confirmed).toBeGreaterThanOrEqual(before);
+      expect(confirmed).toBeLessThanOrEqual(after);
+      expect(row?.updated.getTime()).toBe(confirmed);
+    });
+  });
+
+  test('leave the web sign-in confirmation unchanged when a save is refused', async () => {
+    await withCredentials(async ({ sql, store }) => {
+      const loginId = await seedLogin(sql, { loginKey: 'first' });
+      await withHeldLock(sql, 'finance-tracker-login:first', async () => {
+        expect(await store.save(loginId, login)).toBe('syncRunning');
+      });
+      expect(await sql`select web_sign_in_confirmed_at from bank_logins where id = ${loginId}`).toEqual([
+        { web_sign_in_confirmed_at: null },
+      ]);
+    });
+  });
+
   test('keep the session for the same username and drop it for another', async () => {
     await withCredentials(async ({ sql, store }) => {
       const loginId = await seedLogin(sql, { loginKey: 'first' });

@@ -1,0 +1,2 @@
+ALTER TABLE "bank_logins" ADD COLUMN "web_sign_in_confirmed_at" timestamp with time zone;--> statement-breakpoint
+UPDATE "bank_logins" SET "web_sign_in_confirmed_at" = "updated_at" WHERE "credentials_ciphertext" IS NOT NULL;

@@ -43,6 +43,13 @@
       "when": 1796426658643,
       "tag": "0005_silent_lyja",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796479747472,
+      "tag": "0006_quiet_gressill",
+      "breakpoints": true
     }
   ]
 }

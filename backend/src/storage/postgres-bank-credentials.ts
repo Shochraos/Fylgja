@@ -1,8 +1,8 @@
-import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, ne } from 'drizzle-orm';
 import { type BankCredentials, parseBankCredentials } from '../banking/bank-credentials';
-import { requireValid } from '../banking/fints/checks';
 import { openText, sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
+import { requireReadCommitted } from './read-committed';
 import { bankLogins, users } from './schema';
 import { tryLoginLock } from './sync-locks';
 import { isStoredUuid } from './uuid-text';
@@ -53,13 +53,6 @@ async function openSealed(key: CryptoKey, storedLoginId: string, sealed: Uint8Ar
 async function sealedHoldsUsername(key: CryptoKey, storedLoginId: string, sealed: Uint8Array | null, username: string): Promise<boolean> {
   const opened = await openSealed(key, storedLoginId, sealed);
   return opened.kind === 'opened' && opened.credentials.username === username;
-}
-
-async function requireReadCommitted(tx: Transaction): Promise<void> {
-  const rows = (await tx.execute(sql`select current_setting('transaction_isolation') as level`)) as unknown as readonly {
-    level: unknown;
-  }[];
-  requireValid(rows.length === 1 && rows[0]?.level === 'read committed', 'stateWriteFailed');
 }
 
 async function lockLoginRow(tx: Transaction, loginId: string): Promise<LockedLogin | undefined> {
@@ -122,9 +115,16 @@ export class PostgresBankCredentials {
       credentialsAssociatedData(login.id),
       JSON.stringify([credentials.username, credentials.pin]),
     );
+    const savedAt = new Date();
     await tx
       .update(bankLogins)
-      .set({ credentialsCiphertext, authHalted: false, updatedAt: new Date(), ...(keepSession ? {} : { sessionCiphertext: null }) })
+      .set({
+        credentialsCiphertext,
+        authHalted: false,
+        webSignInConfirmedAt: savedAt,
+        updatedAt: savedAt,
+        ...(keepSession ? {} : { sessionCiphertext: null }),
+      })
       .where(eq(bankLogins.id, login.id));
     return 'saved';
   }

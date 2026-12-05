@@ -16,6 +16,7 @@ function state(overrides: Partial<LoginState> = {}): LoginState {
     credentials: 'stored',
     authHalted: false,
     approvalNeededSince: null,
+    webSignInConfirmedAt: null,
     interrupted: false,
     lastRun: null,
     accounts: [],

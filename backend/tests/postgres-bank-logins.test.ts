@@ -70,7 +70,9 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
   test('create a login with stored credentials and no tracked items', async () => {
     await withLogins(async ({ sql, logins }) => {
       const alice = await seedBareUser(sql, 'alice');
+      const before = Date.now();
       const id = await created(logins, alice, 'Girokonto');
+      const after = Date.now();
       expect(await sql`select login_key, bank_code, label, user_id from bank_logins where id = ${id}`).toEqual([
         { login_key: id, bank_code: ing, label: 'Girokonto', user_id: alice },
       ]);
@@ -81,11 +83,15 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
         credentials: 'stored',
         authHalted: false,
         approvalNeededSince: null,
+        webSignInConfirmedAt: expect.any(Date),
         interrupted: false,
         lastRun: null,
         accounts: [],
         depots: [],
       });
+      const confirmed = (await logins.state(alice, id))?.webSignInConfirmedAt?.getTime() ?? -1;
+      expect(confirmed).toBeGreaterThanOrEqual(before);
+      expect(confirmed).toBeLessThanOrEqual(after);
     });
   });
 
@@ -171,6 +177,7 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
           credentials: 'missing',
           authHalted: true,
           approvalNeededSince: null,
+          webSignInConfirmedAt: null,
           interrupted: false,
           lastRun: null,
           accounts: [],
@@ -301,6 +308,18 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
       expect((await logins.state(alice, id))?.lastRun).toBeNull();
       const rotated = new PostgresBankLogins(db, new PostgresBankCredentials(db, await newKey()));
       expect((await rotated.state(alice, id))?.credentials).toBe('unreadable');
+    });
+  });
+
+  test('report the stored web sign-in confirmation', async () => {
+    await withLogins(async ({ sql, logins }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const id = await created(logins, alice, 'Alice');
+      const confirmed = new Date('2026-04-01T08:00:00.000Z');
+      await sql`update bank_logins set web_sign_in_confirmed_at = ${confirmed} where id = ${id}`;
+      expect((await logins.state(alice, id))?.webSignInConfirmedAt).toEqual(confirmed);
+      await sql`update bank_logins set web_sign_in_confirmed_at = null where id = ${id}`;
+      expect((await logins.state(alice, id))?.webSignInConfirmedAt).toBeNull();
     });
   });
 

@@ -121,6 +121,7 @@ export const bankLogins = pgTable(
     lastRunResult: text('last_run_result'),
     lastRunReason: text('last_run_reason'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
+    webSignInConfirmedAt: timestamptz('web_sign_in_confirmed_at'),
   },
   (table) => [
     check('bank_logins_last_run_kind_check', sql`${table.lastRunKind} in (${quotedList(runKinds)})`),
