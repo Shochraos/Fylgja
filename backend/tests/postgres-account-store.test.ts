@@ -101,6 +101,33 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
     });
   });
 
+  test('the live check store creates its login row, a store for an existing login never does', async () => {
+    await withTestDatabase(async (url) => {
+      const key = await newKey();
+      await withLoginStore(url, key, async (store) => {
+        expect(await store.withLogin(loginKey, async () => 'ran')).toBe('ran');
+      });
+      expect(await withClient(url, (sql) => sql`select login_key from bank_logins`)).toEqual([{ login_key: loginKey }]);
+      await withClient(url, async (sql) => {
+        await sql`delete from account_access`;
+        await sql`delete from accounts`;
+        await sql`delete from bank_logins`;
+      });
+      const existing: LoginIdentity = { loginKey, bankCode: loginKey, existing: true };
+      await withLoginStore(
+        url,
+        key,
+        async (store) => {
+          expect(await store.withLogin(loginKey, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+          expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
+        },
+        [account],
+        existing,
+      );
+      expect(await withClient(url, (sql) => sql`select count(*)::int as n from bank_logins`)).toEqual([{ n: 0 }]);
+    });
+  });
+
   test('a run without a commit is finished as noChange', async () => {
     await withTestDatabase(async (url) => {
       await withStore(url, await newKey(), async (store) => {
@@ -878,7 +905,11 @@ describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
         await withClient(url, (sql) => sql`delete from sync_state`);
         await withClient(url, (sql) => sql`delete from accounts`);
         expect(await store.withAccount(accountKey, window, async () => 'ran')).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
-        await withClient(url, (sql) => sql`delete from bank_logins`);
+        await withClient(url, async (sql) => {
+          await sql`delete from account_access`;
+          await sql`delete from accounts`;
+          await sql`delete from bank_logins`;
+        });
         expect(await store.recoverInterruptedRun(loginKey, acknowledge)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
         expect(await store.resetAuth(loginKey)).toEqual({ kind: 'failed', reason: 'stateUnreadable' });
       });

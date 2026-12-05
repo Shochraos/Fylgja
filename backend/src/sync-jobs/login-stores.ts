@@ -63,7 +63,7 @@ export async function loadLoginStores(db: Database, sessionKey: CryptoKey, login
     ...identity,
     accounts: tracked,
     depots: depotRows,
-    bankStore: new PostgresAccountStore(db, sessionKey, storeAccounts, identity),
+    bankStore: new PostgresAccountStore(db, sessionKey, storeAccounts, { ...identity, existing: true }),
     depotStore: new PostgresDepotStore(db, login.loginKey, depotRows),
   };
 }

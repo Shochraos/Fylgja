@@ -10,7 +10,9 @@ import { closeDatabase, type Database, openDatabase } from '../src/storage/datab
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
+import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { type LoginJobDeps, runLoginJob } from '../src/sync-jobs/login-job';
+import { loadLoginStores } from '../src/sync-jobs/login-stores';
 import { newKey, withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -458,6 +460,33 @@ describe.skipIf(!databaseAvailable)('runLoginJob', () => {
       ]);
     });
   });
+
+  for (const kind of ['listing', 'sync'] as const) {
+    test(`a ${kind} whose user is deleted after its stores were loaded re-creates no login and sends nothing`, async () => {
+      await withJobs(async ({ db, sql, deps, seedLogin, trackAccount }) => {
+        const loginId = await seedLogin();
+        await trackAccount(loginId);
+        const [user]: { id: string }[] = await sql`
+          insert into users (username, display_name, password_hash, created_at, updated_at)
+          values ('leaving', 'leaving', null, now(), now()) returning id`;
+        await sql`update bank_logins set user_id = ${user?.id ?? ''} where id = ${loginId}`;
+        const bank = countingBank('several-accounts');
+        const loadThenDelete: typeof loadLoginStores = async (database, key, id) => {
+          const stores = await loadLoginStores(database, key, id);
+          expect(await new PostgresUserAdminStore(db).deleteUser(user?.id ?? '')).toBe('done');
+          return stores;
+        };
+        expect(await runLoginJob(deps(bank, { loadStores: loadThenDelete }), loginId, kind)).toEqual({
+          result: 'failed',
+          reason: 'stateUnreadable',
+          approvalRequested: false,
+        });
+        expect(bank.requests()).toBe(0);
+        expect(await sql`select count(*)::int as n from bank_logins`).toEqual([{ n: 0 }]);
+        expect(await bankData(sql)).toEqual(zeroCounts);
+      });
+    });
+  }
 
   test('a failing start still finishes the run and a failing finish does not throw', async () => {
     await withJobs(async ({ sql, runs, deps, seedLogin }) => {

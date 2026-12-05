@@ -31,6 +31,7 @@ const runId = (name: string) => bigint(name, { mode: 'number' });
 function quotedList(values: readonly string[]) {
   return sql.raw(values.map((value) => `'${value}'`).join(', '));
 }
+
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   username: text('username').notNull().unique(),

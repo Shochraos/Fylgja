@@ -66,12 +66,14 @@ export function isProfile({ accountKey, bankCode, iban, currency }: StoreAccount
 export interface LoginIdentity {
   readonly loginKey: string;
   readonly bankCode: string;
+  readonly existing?: true;
 }
 
 export interface LoginProfile {
   readonly valid: boolean;
   readonly loginKey: string;
   readonly bankCode: string;
+  readonly existing: boolean;
   readonly accounts: readonly StoreAccount[];
 }
 
@@ -89,7 +91,7 @@ export function loginProfile(configured: StoreAccount | readonly StoreAccount[],
     accounts.every(isProfile) &&
     new Set(accounts.map((account) => account.accountKey)).size === accounts.length &&
     accounts.every((account) => account.bankCode === bankCode);
-  return Object.freeze({ valid, loginKey, bankCode, accounts });
+  return Object.freeze({ valid, loginKey, bankCode, existing: login?.existing === true, accounts });
 }
 
 export function isLoginState(next: LoginState): boolean {

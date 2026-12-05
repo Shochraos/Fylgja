@@ -96,15 +96,18 @@ export class PostgresAccountStore implements BankStore {
   }
 
   async #upsertLogin(): Promise<string> {
-    const { loginKey, bankCode } = this.#profile;
-    await this.#db
-      .insert(bankLogins)
-      .values({ loginKey, bankCode, updatedAt: new Date() })
-      .onConflictDoNothing({ target: bankLogins.loginKey });
+    const { loginKey, bankCode, existing } = this.#profile;
+    if (!existing) {
+      await this.#db
+        .insert(bankLogins)
+        .values({ loginKey, bankCode, updatedAt: new Date() })
+        .onConflictDoNothing({ target: bankLogins.loginKey });
+    }
     const [row] = await this.#db
       .select({ id: bankLogins.id, bankCode: bankLogins.bankCode })
       .from(bankLogins)
       .where(eq(bankLogins.loginKey, loginKey));
+    requireValid(row || !existing, 'stateUnreadable');
     requireValid(row && row.bankCode === bankCode, 'accountKeyMismatch');
     return row.id;
   }

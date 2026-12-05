@@ -25,6 +25,7 @@ export interface LoginJobDeps {
   readonly productId: string | undefined;
   readonly transport: () => FinTSTransport;
   readonly clock: () => Date;
+  readonly loadStores?: typeof loadLoginStores;
 }
 
 const unexpected: RunSummary = Object.freeze({ result: 'failed', reason: 'unexpectedError', approvalRequested: false });
@@ -91,7 +92,7 @@ async function runWithStoredLogin(deps: LoginJobDeps, loginId: string, kind: Run
   if (opened.kind === 'missing') return refused('credentialsMissing');
   if (opened.kind === 'unreadable') return refused('credentialsUnreadable');
   if (deps.productId === undefined) return refused('bankAccessUnconfigured');
-  const stores = await loadLoginStores(deps.db, deps.sessionKey, loginId);
+  const stores = await (deps.loadStores ?? loadLoginStores)(deps.db, deps.sessionKey, loginId);
   if (stores === undefined) return loginVanished;
   const connection = connect(deps, deps.productId, opened.credentials, stores, kind);
   return kind === 'listing' ? runListing(deps, loginId, stores, connection) : runSync(deps, loginId, stores, connection);
