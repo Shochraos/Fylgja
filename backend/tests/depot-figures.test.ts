@@ -52,6 +52,15 @@ test('paid-in sums quantity times acquisition price of two holdings', () => {
   expect(paidIn(figures, 'EUR')).toBe(12_346n);
 });
 
+test('paid-in rounds the exact sum once, half away from zero', () => {
+  const tiny = holding({ quantity: '1', acquisitionPrice: '0.005' });
+  expect(paidIn(statement({ holdings: [tiny, tiny] }), 'EUR')).toBe(1n);
+  expect(paidIn(statement({ holdings: [tiny] }), 'EUR')).toBe(1n);
+  const short = holding({ quantity: '-1', acquisitionPrice: '0.005' });
+  expect(paidIn(statement({ holdings: [short] }), 'EUR')).toBe(-1n);
+  expect(paidIn(statement({ holdings: [short, short, short] }), 'EUR')).toBe(-2n);
+});
+
 test('paid-in is absent for a missing price, a nominal quantity or another currency', () => {
   expect(paidIn(statement({ holdings: [holding(), holding({ acquisitionPrice: null, acquisitionCurrency: null })] }), 'EUR')).toBeNull();
   expect(paidIn(statement({ holdings: [holding({ quantityKind: 'nominal' })] }), 'EUR')).toBeNull();

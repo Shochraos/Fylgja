@@ -87,6 +87,18 @@ test('two currencies give two totals sorted by currency', () => {
   ]);
 });
 
+test('a currency with only missing items has no total', () => {
+  const result = netWorth([item('x', 'cash', null, { currency: 'USD' }), item('a', 'cash', 1n)], all);
+  expect(result.totals.map((total) => [total.currency, total.totalMinor])).toEqual([['EUR', 1n]]);
+  expect(result.missing).toEqual(['x']);
+});
+
+test('the change lists an item whose currency changed', () => {
+  const previous = [item('a', 'cash', 5n), item('x', 'cash', 100n)];
+  const current = [item('a', 'cash', 7n), item('x', 'cash', 100n, { currency: 'USD' })];
+  expect(netWorthChange(current, previous, all)).toEqual({ changes: [{ currency: 'EUR', amountMinor: 2n }], missing: ['x'] });
+});
+
 test('the change sums counted items with data at both points', () => {
   const previous = [
     item('a-checking', 'cash', 100_000n),

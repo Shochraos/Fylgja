@@ -1,5 +1,3 @@
-import { isCalendarDate } from './calendar-date';
-
 const dayMillis = 86_400_000;
 
 export function addDays(day: string, n: number): string {
@@ -36,5 +34,5 @@ export function monthEndsBefore(day: string, count: number): string[] {
 }
 
 export function isCalendarMonth(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}$/.test(value) && isCalendarDate(`${value}-01`);
+  return typeof value === 'string' && /^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
 }

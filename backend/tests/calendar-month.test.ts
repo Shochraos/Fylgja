@@ -47,7 +47,21 @@ test('lists the month ends before a day, oldest first', () => {
 test('accepts only real calendar months in YYYY-MM form', () => {
   expect(isCalendarMonth('2026-12')).toBe(true);
   expect(isCalendarMonth('2026-01')).toBe(true);
-  for (const value of ['2026-13', '2026-00', '2026-1', '2026-12-01', '202612', ' 2026-12', '', 202612, null, undefined]) {
+  for (const value of [
+    '0000-01',
+    '1999-12',
+    '2100-01',
+    '2026-13',
+    '2026-00',
+    '2026-1',
+    '2026-12-01',
+    '202612',
+    ' 2026-12',
+    '',
+    202612,
+    null,
+    undefined,
+  ]) {
     expect(isCalendarMonth(value)).toBe(false);
   }
 });

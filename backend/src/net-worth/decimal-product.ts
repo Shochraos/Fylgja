@@ -1,16 +1,7 @@
-const decimalPattern = /^(-?)(\d+)(?:\.(\d+))?$/;
+import { type ScaledDecimal, scaledDecimal } from '../banking/fints/swift-decimal';
 
-interface ScaledInteger {
-  readonly value: bigint;
-  readonly scale: number;
-}
-
-function scaled(text: string): ScaledInteger | undefined {
-  const match = decimalPattern.exec(text);
-  if (!match?.[2]) return undefined;
-  const fraction = match[3] ?? '';
-  const magnitude = BigInt(match[2] + fraction);
-  return { value: match[1] === '-' ? -magnitude : magnitude, scale: fraction.length };
+function rescaled(decimal: ScaledDecimal, scale: number): bigint {
+  return decimal.value * 10n ** BigInt(scale - decimal.scale);
 }
 
 function roundHalfAwayFromZero(value: bigint, divisor: bigint): bigint {
@@ -20,12 +11,25 @@ function roundHalfAwayFromZero(value: bigint, divisor: bigint): bigint {
   return value < 0n ? -rounded : rounded;
 }
 
+export function decimalProduct(left: string, right: string): ScaledDecimal | undefined {
+  const a = scaledDecimal(left);
+  const b = scaledDecimal(right);
+  if (!a || !b) return undefined;
+  return { value: a.value * b.value, scale: a.scale + b.scale };
+}
+
+export function decimalSum(values: readonly ScaledDecimal[]): ScaledDecimal {
+  const scale = Math.max(0, ...values.map((value) => value.scale));
+  return { value: values.reduce((sum, value) => sum + rescaled(value, scale), 0n), scale };
+}
+
+export function roundedMinor(decimal: ScaledDecimal, digits: number): bigint | undefined {
+  if (!Number.isInteger(digits) || digits < 0) return undefined;
+  if (decimal.scale <= digits) return rescaled(decimal, digits);
+  return roundHalfAwayFromZero(decimal.value, 10n ** BigInt(decimal.scale - digits));
+}
+
 export function productMinor(left: string, right: string, digits: number): bigint | undefined {
-  const a = scaled(left);
-  const b = scaled(right);
-  if (!a || !b || !Number.isInteger(digits) || digits < 0) return undefined;
-  const product = a.value * b.value;
-  const scale = a.scale + b.scale;
-  if (scale <= digits) return product * 10n ** BigInt(digits - scale);
-  return roundHalfAwayFromZero(product, 10n ** BigInt(scale - digits));
+  const product = decimalProduct(left, right);
+  return product ? roundedMinor(product, digits) : undefined;
 }

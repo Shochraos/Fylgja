@@ -1,5 +1,6 @@
+import type { ScaledDecimal } from '../banking/fints/swift-decimal';
 import { addDays } from '../dates/calendar-month';
-import { productMinor } from './decimal-product';
+import { decimalProduct, decimalSum, roundedMinor } from './decimal-product';
 import type { DepotStatementFigures, HoldingFigures } from './figures';
 
 const paidInDigits = 2;
@@ -15,20 +16,20 @@ export function statementValue(statement: DepotStatementFigures, currency: strin
   return sum;
 }
 
-function holdingPaidIn(holding: HoldingFigures, currency: string): bigint | null {
+function holdingPaidIn(holding: HoldingFigures, currency: string): ScaledDecimal | null {
   if (holding.acquisitionPrice === null || holding.quantityKind === 'nominal' || holding.acquisitionCurrency !== currency) return null;
-  return productMinor(holding.quantity, holding.acquisitionPrice, paidInDigits) ?? null;
+  return decimalProduct(holding.quantity, holding.acquisitionPrice) ?? null;
 }
 
 export function paidIn(statement: DepotStatementFigures, currency: string): bigint | null {
   if (statement.holdings.length === 0) return null;
-  let sum = 0n;
+  const products: ScaledDecimal[] = [];
   for (const holding of statement.holdings) {
-    const amount = holdingPaidIn(holding, currency);
-    if (amount === null) return null;
-    sum += amount;
+    const product = holdingPaidIn(holding, currency);
+    if (product === null) return null;
+    products.push(product);
   }
-  return sum;
+  return roundedMinor(decimalSum(products), paidInDigits) ?? null;
 }
 
 function isNewer(candidate: DepotStatementFigures, current: DepotStatementFigures): boolean {
