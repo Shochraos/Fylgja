@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { DepotOutcome, DepotSyncResult } from '../src/banking/depot-sync';
+import type { DepotReadResult, FailureReason } from '../src/banking/fints/types';
 import type { LoginListResult } from '../src/banking/login-listing';
 import type { AccountOutcome, LoginSyncResult } from '../src/banking/login-sync';
 import { type RunSummary, summarizeListing, summarizeSync } from '../src/banking/run-summary';
@@ -9,28 +10,23 @@ const balance = { kind: 'booked', amountMinor: 0n, currency: 'EUR', observedAt: 
 const completeResult: SyncResult = { kind: 'complete', added: 0, bookings: [], newBookings: [], balance, pending: [] };
 const statement = { statementDate: '2026-03-14', holdings: [] };
 
-function account(accountKey: string, result: AccountOutcome['result']): AccountOutcome {
-  return result.kind === 'notRead' ? { accountKey, result } : { accountKey, result };
-}
+type DepotRead = Exclude<DepotReadResult, { kind: 'complete' }>;
 
-function depot(depotKey: string, result: DepotOutcome['result']): DepotOutcome {
-  switch (result.kind) {
-    case 'saved':
-      return { depotKey, result };
-    case 'deliveryFailed':
-      return { depotKey, result };
-    case 'notRead':
-      return { depotKey, result };
-    default:
-      return { depotKey, result };
-  }
-}
+const account = (accountKey: string, result: SyncResult): AccountOutcome => ({ accountKey, result });
+const unreadAccount = (accountKey: string): AccountOutcome => ({ accountKey, result: { kind: 'notRead' } });
+const depot = (depotKey: string, result: DepotRead): DepotOutcome => ({ depotKey, result });
+const savedDepotOutcome = (depotKey: string): DepotOutcome => ({ depotKey, result: { kind: 'saved', statement } });
+const undeliveredDepot = (depotKey: string, reason: FailureReason): DepotOutcome => ({
+  depotKey,
+  result: { kind: 'deliveryFailed', reason },
+});
+const unreadDepot = (depotKey: string): DepotOutcome => ({ depotKey, result: { kind: 'notRead' } });
 
 const synced = (...accounts: AccountOutcome[]): LoginSyncResult => ({ kind: 'synced', accounts });
 const depotsSynced = (...depots: DepotOutcome[]): DepotSyncResult => ({ kind: 'synced', depots });
 
 const completeAccount = account('giro', completeResult);
-const savedDepot = depot('depot', { kind: 'saved', statement });
+const savedDepot = savedDepotOutcome('depot');
 
 const complete: RunSummary = { result: 'complete', reason: null, approvalRequested: false };
 const partial = (reason: RunSummary['reason']): RunSummary => ({ result: 'partial', reason, approvalRequested: false });
@@ -55,7 +51,7 @@ test('account outcomes with account-scoped reasons make the run partial with tha
 });
 
 test('an account that was not read after an account-scoped failure makes the run partial with that reason', () => {
-  const stopped = synced(account('giro', { kind: 'failed', reason: 'accountNotSupported' }), account('savings', { kind: 'notRead' }));
+  const stopped = synced(account('giro', { kind: 'failed', reason: 'accountNotSupported' }), unreadAccount('savings'));
   expect(summarizeSync(stopped, undefined)).toEqual(partial('accountNotSupported'));
 });
 
@@ -75,14 +71,14 @@ test('an account incomplete with a login-scoped reason followed by unread accoun
   const stopped = synced(
     completeAccount,
     account('savings', { kind: 'incomplete', reason: 'transportFailed' }),
-    account('third', { kind: 'notRead' }),
-    account('fourth', { kind: 'notRead' }),
+    unreadAccount('third'),
+    unreadAccount('fourth'),
   );
   expect(summarizeSync(stopped, undefined)).toEqual(failed('transportFailed'));
 });
 
 test('a depot outcome with a reason outside the depot-scoped reasons makes the run failed with that reason', () => {
-  const cases: readonly [DepotOutcome['result'], RunSummary['reason']][] = [
+  const cases: readonly [DepotRead, RunSummary['reason']][] = [
     [{ kind: 'failed', authRejected: false, reason: 'transportFailed' }, 'transportFailed'],
     [{ kind: 'incomplete', reason: 'readResultInvalid' }, 'readResultInvalid'],
   ];
@@ -110,8 +106,8 @@ test('busy outranks an account failure with a login-scoped reason', () => {
 });
 
 test('an account that was not read without an earlier reason makes the run partial without reason', () => {
-  expect(summarizeSync(synced(completeAccount, account('savings', { kind: 'notRead' })), undefined)).toEqual(partial(null));
-  expect(summarizeSync(synced(completeAccount), depotsSynced(depot('depot', { kind: 'notRead' })))).toEqual(partial(null));
+  expect(summarizeSync(synced(completeAccount, unreadAccount('savings')), undefined)).toEqual(partial(null));
+  expect(summarizeSync(synced(completeAccount), depotsSynced(unreadDepot('depot')))).toEqual(partial(null));
 });
 
 test('the partial reason is the first non-complete item across accounts then depots', () => {
@@ -122,15 +118,15 @@ test('the partial reason is the first non-complete item across accounts then dep
 });
 
 test('depot outcomes with depot-scoped reasons or delivery failures make the run partial with that reason', () => {
-  const cases: readonly [DepotOutcome['result'], RunSummary['reason']][] = [
-    [{ kind: 'incomplete', reason: 'depotIncomplete' }, 'depotIncomplete'],
-    [{ kind: 'failed', authRejected: false, reason: 'depotInvalid' }, 'depotInvalid'],
-    [{ kind: 'deliveryFailed', reason: 'stateWriteFailed' }, 'stateWriteFailed'],
-    [{ kind: 'deliveryFailed', reason: 'deliveryFailed' }, 'deliveryFailed'],
-    [{ kind: 'notRead' }, null],
+  const cases: readonly [DepotOutcome, RunSummary['reason']][] = [
+    [depot('second', { kind: 'incomplete', reason: 'depotIncomplete' }), 'depotIncomplete'],
+    [depot('second', { kind: 'failed', authRejected: false, reason: 'depotInvalid' }), 'depotInvalid'],
+    [undeliveredDepot('second', 'stateWriteFailed'), 'stateWriteFailed'],
+    [undeliveredDepot('second', 'deliveryFailed'), 'deliveryFailed'],
+    [unreadDepot('second'), null],
   ];
-  for (const [result, reason] of cases) {
-    expect(summarizeSync(synced(completeAccount), depotsSynced(savedDepot, depot('second', result)))).toEqual(partial(reason));
+  for (const [second, reason] of cases) {
+    expect(summarizeSync(synced(completeAccount), depotsSynced(savedDepot, second))).toEqual(partial(reason));
   }
 });
 
@@ -161,7 +157,7 @@ test('actionRequired outranks every other outcome', () => {
 });
 
 test('an account auth halt makes the run authHalted with its reason', () => {
-  const accounts = synced(account('giro', { kind: 'authHalted', reason: 'loginRejected' }), account('savings', { kind: 'notRead' }));
+  const accounts = synced(account('giro', { kind: 'authHalted', reason: 'loginRejected' }), unreadAccount('savings'));
   expect(summarizeSync(accounts, undefined)).toEqual({ result: 'authHalted', reason: 'loginRejected', approvalRequested: false });
   expect(summarizeSync(synced(account('giro', { kind: 'authHalted' })), undefined)).toEqual({
     result: 'authHalted',
@@ -252,7 +248,7 @@ test('approval is requested exactly when the run result is actionRequired', () =
     [{ kind: 'authHalted' }, undefined],
     [{ kind: 'busy' }, undefined],
     [{ kind: 'failed', reason: 'transportFailed' }, undefined],
-    [synced(account('giro', { kind: 'notRead' })), undefined],
+    [synced(unreadAccount('giro')), undefined],
   ];
   for (const [accounts, depots] of runs) {
     const summary = summarizeSync(accounts, depots);

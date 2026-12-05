@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
 import { z } from 'zod';
-import type { RunResult } from '../src/banking/run-summary';
+import { runResults } from '../src/banking/run-summary';
 import { credentialsBody, loginIdParam, loginResponse, lowercaseGuid, newLoginBody, renameBody } from '../src/http/bank-login-schemas';
-import { runResults } from '../src/read-api/bank-login-json';
 
 test('the login id must be a lowercase GUID', () => {
   const id = crypto.randomUUID();
@@ -23,10 +22,6 @@ test('the request bodies refuse unknown fields', () => {
   expect(renameBody.safeParse({ label: 'Giro', pin: 'pin' }).success).toBe(false);
 });
 
-type UnlistedResult = Exclude<RunResult, (typeof runResults)[number]>;
-
-const noUnlistedResult: [UnlistedResult] extends [never] ? 'none' : UnlistedResult = 'none';
-
 test('the login id pattern in the API description admits lowercase ids only', () => {
   const schema = z.toJSONSchema(loginIdParam) as unknown as { properties: { id: { pattern?: string } } };
   expect(schema.properties.id.pattern).toBe(lowercaseGuid.source);
@@ -34,7 +29,6 @@ test('the login id pattern in the API description admits lowercase ids only', ()
 });
 
 test('the last run result, its kind and the account kind are closed sets', () => {
-  expect(noUnlistedResult).toBe('none');
   expect(new Set(runResults).size).toBe(10);
   const schema = z.toJSONSchema(loginResponse) as unknown as {
     properties: {

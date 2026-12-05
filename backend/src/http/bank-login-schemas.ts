@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { accountKinds } from '../banking/account-kind';
-import { runResults } from '../read-api/bank-login-json';
+import { runResults } from '../banking/run-summary';
 
 export const lowercaseGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

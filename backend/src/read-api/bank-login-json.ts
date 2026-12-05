@@ -1,21 +1,8 @@
 import { accountKindOf } from '../banking/account-kind';
-import type { RunResult } from '../banking/run-summary';
+import { runResults } from '../banking/run-summary';
 import type { LastRun, LoginState, TrackedAccount, TrackedDepot } from '../storage/postgres-bank-logins';
 import type { RunningRun } from '../sync-jobs/login-runner';
 import { timestamp } from './read-json';
-
-export const runResults = [
-  'complete',
-  'partial',
-  'actionRequired',
-  'authHalted',
-  'recoveryRequired',
-  'busy',
-  'failed',
-  'credentialsMissing',
-  'credentialsUnreadable',
-  'bankAccessUnconfigured',
-] as const satisfies readonly RunResult[];
 
 function oneOf<T extends string>(values: readonly T[], value: string | null): T | null {
   return values.find((candidate) => candidate === value) ?? null;

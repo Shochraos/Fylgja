@@ -33,7 +33,7 @@ export const depotScopedReasons: ReadonlySet<FailureReason> = new Set<FailureRea
   'depotIncomplete',
 ]);
 
-function continuesAfter(result: DepotOutcome['result']): boolean {
+export function continuesAfter(result: DepotOutcome['result']): boolean {
   switch (result.kind) {
     case 'saved':
     case 'deliveryFailed':
