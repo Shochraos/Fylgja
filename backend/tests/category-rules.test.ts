@@ -18,17 +18,22 @@ test('the category limits and the built-in Transfer are fixed', () => {
 });
 
 test('a category name is trimmed and follows the display-label rule', () => {
-  expect(parseCategoryName('  Food ')).toBe('Food');
-  expect(parseCategoryName('a'.repeat(100))).toBe('a'.repeat(100));
-  expect(parseCategoryName('Transfers')).toBe('Transfers');
+  expect(parseCategoryName('  Food ')).toEqual({ name: 'Food' });
+  expect(parseCategoryName('a'.repeat(100))).toEqual({ name: 'a'.repeat(100) });
+  expect(parseCategoryName('Transfers')).toEqual({ name: 'Transfers' });
   for (const value of ['', '   ', 'a'.repeat(101), 'x\u0007', 42, null, undefined]) {
-    expect(parseCategoryName(value)).toBe('categoryNameInvalid');
+    expect(parseCategoryName(value)).toEqual({ reason: 'categoryNameInvalid' });
   }
+});
+
+test('a name that spells a reason code is still a name', () => {
+  expect(parseCategoryName('categoryNameTaken')).toEqual({ name: 'categoryNameTaken' });
+  expect(parseCategoryName('categoryNameInvalid')).toEqual({ name: 'categoryNameInvalid' });
 });
 
 test('the reserved names are taken in any case', () => {
   for (const value of ['transfer', 'Transfer', ' TRANSFER ', 'UNCATEGORIZED', 'uncategorized', 'Uncategorized']) {
-    expect(parseCategoryName(value)).toBe('categoryNameTaken');
+    expect(parseCategoryName(value)).toEqual({ reason: 'categoryNameTaken' });
   }
 });
 

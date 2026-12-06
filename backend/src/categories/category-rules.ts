@@ -18,10 +18,12 @@ export const transferCategory = { name: 'Transfer', colour: 10, builtIn: 'transf
 
 const reservedNames: ReadonlySet<string> = new Set(['uncategorized', 'transfer']);
 
-export function parseCategoryName(value: unknown): string | 'categoryNameInvalid' | 'categoryNameTaken' {
+export function parseCategoryName(
+  value: unknown,
+): { readonly name: string } | { readonly reason: 'categoryNameInvalid' | 'categoryNameTaken' } {
   const name = parseDisplayLabel(value);
-  if (name === undefined) return 'categoryNameInvalid';
-  return reservedNames.has(name.toLowerCase()) ? 'categoryNameTaken' : name;
+  if (name === undefined) return { reason: 'categoryNameInvalid' };
+  return reservedNames.has(name.toLowerCase()) ? { reason: 'categoryNameTaken' } : { name };
 }
 
 export function parseColour(value: unknown): number | 'colourInvalid' {
