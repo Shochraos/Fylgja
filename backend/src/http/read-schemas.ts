@@ -56,6 +56,7 @@ const booking = z.object({
   currency: z.string(),
   description: z.string().nullable(),
   bankReference: z.string().nullable(),
+  categoryId: z.string().nullable(),
 });
 
 const pending = z.object({

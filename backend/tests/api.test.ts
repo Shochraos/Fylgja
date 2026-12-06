@@ -54,6 +54,13 @@ const nativeRoutes = [
   'GET /api/overview',
   'GET /api/net-worth/history',
   'GET /api/cash-balance',
+  'GET /api/categories',
+  'POST /api/categories',
+  'PUT /api/categories/assignments',
+  'PATCH /api/categories/:id',
+  'DELETE /api/categories/:id',
+  'GET /api/spending',
+  'GET /api/spending/monthly',
 ];
 
 const queryParameters: Record<string, readonly string[]> = {
@@ -65,6 +72,8 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/overview': ['investments', 'liabilities'],
   'GET /api/net-worth/history': ['months', 'investments', 'liabilities'],
   'GET /api/cash-balance': ['month', 'accounts'],
+  'GET /api/spending': ['from', 'to', 'accounts', 'pending'],
+  'GET /api/spending/monthly': ['from', 'to', 'accounts', 'pending'],
 };
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];

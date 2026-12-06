@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm';
 import type { Transaction } from './database';
+import { lockUserAssignments } from './postgres-assignment-locks';
 import { deleteLoginsWithData } from './postgres-login-deletion';
-import { bankLogins, users } from './schema';
+import { bankLogins, bookingCategories, users } from './schema';
 
 async function heldLoginIds(tx: Transaction, userId: string): Promise<string[]> {
   const rows = await tx.select({ id: bankLogins.id }).from(bankLogins).where(eq(bankLogins.userId, userId)).orderBy(bankLogins.id);
@@ -11,6 +12,8 @@ async function heldLoginIds(tx: Transaction, userId: string): Promise<string[]> 
 export async function deleteUserWithData(tx: Transaction, userId: string): Promise<'done' | 'syncRunning'> {
   await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
   if ((await deleteLoginsWithData(tx, await heldLoginIds(tx, userId))) === 'syncRunning') return 'syncRunning';
+  await lockUserAssignments(tx, userId, null);
+  await tx.delete(bookingCategories).where(eq(bookingCategories.userId, userId));
   await tx.delete(users).where(eq(users.id, userId));
   return 'done';
 }

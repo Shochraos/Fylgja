@@ -17,6 +17,12 @@ export function previousMonth(month: string): string {
   return monthOf(addDays(`${month}-01`, -1));
 }
 
+export function monthRange(from: string, to: string): string[] {
+  const months: string[] = [];
+  for (let month = from; month <= to; month = monthOf(addDays(`${month}-01`, 31))) months.push(month);
+  return months;
+}
+
 export function daysOfMonth(month: string): string[] {
   const days: string[] = [];
   for (let day = `${month}-01`; monthOf(day) === month; day = addDays(day, 1)) days.push(day);

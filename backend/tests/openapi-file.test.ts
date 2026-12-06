@@ -99,6 +99,9 @@ test('every JSON request body is required and every body-less write states the c
       'POST /api/bank-logins/:id/depots',
       'PATCH /api/accounts/:id',
       'PATCH /api/depots/:id',
+      'POST /api/categories',
+      'PATCH /api/categories/:id',
+      'PUT /api/categories/assignments',
     ].sort(),
   );
 });

@@ -6,6 +6,7 @@ import {
   check,
   customType,
   date,
+  foreignKey,
   index,
   integer,
   numeric,
@@ -14,11 +15,13 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { accountKinds } from '../banking/account-kind';
 import { bankKinds, entryKinds } from '../banking/listed-entry';
 import { runKinds } from '../banking/run-kind';
+import { builtInCategories, colourSlots } from '../categories/category-rules';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
@@ -381,5 +384,48 @@ export const depotHoldings = pgTable(
     check('depot_holdings_value_check', sql`(${table.valueMinor} is null) = (${table.valueCurrency} is null)`),
     check('depot_holdings_acquisition_check', sql`(${table.acquisitionPrice} is null) = (${table.acquisitionCurrency} is null)`),
     unique('depot_holdings_statement_position_unique').on(table.statementId, table.position),
+  ],
+);
+
+export const categories = pgTable(
+  'categories',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    colour: integer('colour').notNull(),
+    builtIn: text('built_in', { enum: builtInCategories }),
+  },
+  (table) => [
+    check('categories_colour_check', sql`${table.colour} between 1 and ${sql.raw(String(colourSlots))}`),
+    check('categories_built_in_check', sql`${table.builtIn} in (${quotedList(builtInCategories)})`),
+    uniqueIndex('categories_user_name_unique').on(table.userId, sql`lower(${table.name})`),
+    unique('categories_user_built_in_unique').on(table.userId, table.builtIn),
+    unique('categories_id_user_unique').on(table.id, table.userId),
+  ],
+);
+
+export const bookingCategories = pgTable(
+  'booking_categories',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bookingId: text('booking_id')
+      .notNull()
+      .references(() => bookings.id, { onDelete: 'cascade' }),
+    categoryId: uuid('category_id').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.bookingId] }),
+    foreignKey({
+      name: 'booking_categories_category_fk',
+      columns: [table.categoryId, table.userId],
+      foreignColumns: [categories.id, categories.userId],
+    }).onDelete('cascade'),
+    index('booking_categories_category_id_idx').on(table.categoryId),
+    index('booking_categories_booking_id_idx').on(table.bookingId),
   ],
 );
