@@ -1,4 +1,5 @@
 import { depotValueCurrency } from '../banking/depot-store';
+import { accountDay } from '../banking/fints/checks';
 import { balanceAt } from '../net-worth/account-day-balance';
 import { statementAt, statementValue } from '../net-worth/depot-figures';
 import type { ItemFigure } from '../net-worth/figures';
@@ -19,6 +20,11 @@ export function netWorthItems(accounts: readonly AccountFigures[], depots: reado
 export function currentAmount(item: NetWorthItem): bigint | null {
   if (item.kind === 'account') return item.account.current?.amountMinor ?? null;
   return item.depot.latest === null ? null : statementValue(item.depot.latest, depotValueCurrency);
+}
+
+export function currentSince(item: NetWorthItem, day: string): bigint | null {
+  if (item.kind === 'depot' && (item.depot.latest === null || accountDay(item.depot.latest.observedAt) <= day)) return null;
+  return currentAmount(item);
 }
 
 export function amountAt(item: NetWorthItem, day: string): bigint | null {
@@ -48,4 +54,8 @@ export function figureNow(item: NetWorthItem): ItemFigure {
 
 export function figureAt(item: NetWorthItem, day: string): ItemFigure {
   return figure(item, amountAt(item, day));
+}
+
+export function figureSince(item: NetWorthItem, day: string): ItemFigure {
+  return figure(item, currentSince(item, day));
 }

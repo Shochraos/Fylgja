@@ -1,6 +1,15 @@
 import { expect, test } from 'bun:test';
 import type { DepotStatementFigures } from '../src/net-worth/figures';
-import { amountAt, currentAmount, difference, figureAt, figureNow, netWorthItems } from '../src/read-api/net-worth-items';
+import {
+  amountAt,
+  currentAmount,
+  currentSince,
+  difference,
+  figureAt,
+  figureNow,
+  figureSince,
+  netWorthItems,
+} from '../src/read-api/net-worth-items';
 import type { AccountFigures, DepotFigures } from '../src/storage/postgres-net-worth-reads';
 
 const account: AccountFigures = {
@@ -65,6 +74,21 @@ test('a depot is valued in the depot currency by its newest statement now and by
   expect(figureAt(item, '2026-01-31')).toMatchObject({ amountMinor: 900n });
   expect(figureAt(item, '2026-02-01')).toMatchObject({ amountMinor: null });
   expect(currentAmount({ kind: 'depot', depot: { ...depot, latest: null } })).toBeNull();
+});
+
+test('a depot has a current amount since a day only when it was read after that day', () => {
+  const [item] = netWorthItems([], [depot]);
+  if (item === undefined) throw new Error('no item');
+  expect([currentSince(item, '2026-02-08'), currentSince(item, '2026-02-09')]).toEqual([1000n, null]);
+  expect(figureSince(item, '2026-02-09')).toMatchObject({ id: 'depot', amountMinor: null });
+  expect(currentSince({ kind: 'depot', depot: { ...depot, latest: null } }, '2026-01-31')).toBeNull();
+});
+
+test('an account has its current amount since any day', () => {
+  const [item] = netWorthItems([account], []);
+  if (item === undefined) throw new Error('no item');
+  expect(currentSince(item, '2026-03-31')).toBe(700n);
+  expect(figureSince(item, '2026-03-31')).toEqual(figureNow(item));
 });
 
 test('a difference is absent when either side is absent', () => {

@@ -185,7 +185,7 @@ describe.skipIf(!databaseAvailable)('NetWorthReads overview', () => {
         await sql`update depot_statements set observed_at = '2026-01-10T06:00:00Z' where depot_id = ${alice.held.depotId}`;
         expect((await service.overview(alice.userId, all)).banks[0]?.lastCompleteSync).toEqual(new Date('2026-01-10T06:00:00.000Z'));
         expect((await service.overview(alice.userId, { investments: false, liabilities: true })).banks[0]?.lastCompleteSync).toEqual(
-          new Date('2026-01-20T06:00:00.000Z'),
+          new Date('2026-01-10T06:00:00.000Z'),
         );
         await seedAccount(sql, alice, 'never');
         expect((await service.overview(alice.userId, all)).banks[0]?.lastCompleteSync).toBeNull();

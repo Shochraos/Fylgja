@@ -4,7 +4,7 @@ import type { NetWorthChange, NetWorthOptions, NetWorthResult } from '../net-wor
 import { isCounted, netWorth, netWorthChange } from '../net-worth/net-worth-total';
 import type { AccountFigures, DepotFigures } from '../storage/postgres-net-worth-reads';
 import type { BankLoginJson } from './bank-login-reads';
-import { amountAt, currentAmount, difference, figureAt, figureNow, type NetWorthItem } from './net-worth-items';
+import { amountAt, currentSince, difference, figureAt, figureNow, figureSince, type NetWorthItem } from './net-worth-items';
 
 export interface AccountEntry {
   readonly kind: 'account';
@@ -62,7 +62,7 @@ function depotValue(depot: DepotFigures): DepotEntry['value'] {
 
 function entryOf(item: NetWorthItem, monthEnd: string, options: NetWorthOptions): OverviewEntry {
   const counted = isCounted(figureNow(item), options);
-  const monthChange = difference(currentAmount(item), amountAt(item, monthEnd));
+  const monthChange = difference(currentSince(item, monthEnd), amountAt(item, monthEnd));
   if (item.kind === 'account') return { kind: 'account', account: item.account, counted, monthChange };
   const value = depotValue(item.depot);
   const paid = item.depot.latest === null ? null : paidIn(item.depot.latest, depotValueCurrency);
@@ -83,8 +83,7 @@ function factsOf(item: NetWorthItem): AccountFigures | DepotFigures {
 
 function earliestSync(valued: readonly Valued[]): Date | null {
   let earliest: Date | null = null;
-  for (const { item, entry } of valued) {
-    if (!entry.counted) continue;
+  for (const { item } of valued) {
     const sync = factsOf(item).lastCompleteSync;
     if (sync === null) return null;
     if (earliest === null || sync < earliest) earliest = sync;
@@ -140,7 +139,7 @@ export function overviewOf(
     shared: sharedGroups(valued.filter((candidate) => !isOwned(candidate))),
     netWorth: netWorth(items.map(figureNow), options),
     change: netWorthChange(
-      items.map(figureNow),
+      items.map((item) => figureSince(item, monthEnd)),
       items.map((item) => figureAt(item, monthEnd)),
       options,
     ),

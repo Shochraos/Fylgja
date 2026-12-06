@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
+import type { DepotStatementFigures } from '../src/net-worth/figures';
 import type { BankLoginJson } from '../src/read-api/bank-login-reads';
 import { netWorthItems } from '../src/read-api/net-worth-items';
 import { overviewOf } from '../src/read-api/overview-groups';
-import type { AccountFigures } from '../src/storage/postgres-net-worth-reads';
+import type { AccountFigures, DepotFigures } from '../src/storage/postgres-net-worth-reads';
 
 const all = { investments: true, liabilities: true };
 
@@ -41,14 +42,56 @@ function account(id: string, overrides: Partial<AccountFigures> = {}): AccountFi
   };
 }
 
-test('a bank without counted items has no last complete sync and no subtotals', () => {
+function statement(statementDate: string, observedAt: string): DepotStatementFigures {
+  return { statementDate, observedAt: new Date(observedAt), totalMinor: 500n, totalCurrency: 'EUR', holdings: [] };
+}
+
+function depot(id: string, latest: DepotStatementFigures | null): DepotFigures {
+  return {
+    id,
+    role: 'owner',
+    loginId: 'login',
+    bankCode: '50010517',
+    depotNumber: '0000000045',
+    displayName: id,
+    statements: latest === null ? [] : [latest],
+    latest,
+    lastCompleteSync: latest?.observedAt ?? null,
+  };
+}
+
+test('a bank without counted items keeps the last complete sync of its items and has no subtotals', () => {
   const items = netWorthItems([account('card', { accountKind: 'creditCard' })], []);
   const overview = overviewOf(items, [login('login'), login('other')], '2026-01-31', { investments: true, liabilities: false });
   expect(overview.banks.map((bank) => [bank.loginId, bank.lastCompleteSync, bank.subtotals, bank.entries.length])).toEqual([
-    ['login', null, [], 1],
+    ['login', new Date('2026-02-01T06:00:00Z'), [], 1],
     ['other', null, [], 0],
   ]);
   expect(overview.netWorth.totals).toEqual([]);
+});
+
+test('a never-read depot keeps the bank without a last complete sync whether investments count or not', () => {
+  const items = netWorthItems([account('daily')], [depot('shares', null)]);
+  for (const investments of [true, false]) {
+    const [bank] = overviewOf(items, [login('login')], '2026-01-31', { investments, liabilities: true }).banks;
+    expect(bank?.lastCompleteSync).toBeNull();
+  }
+});
+
+test('a depot not read since the month end has no month change and is listed as change missing', () => {
+  const stale = statement('2026-01-28', '2026-01-28T18:00:00Z');
+  const items = netWorthItems([account('daily', { current: null })], [depot('shares', stale)]);
+  const overview = overviewOf(items, [login('login')], '2026-01-31', all);
+  expect(overview.banks[0]?.entries.find((entry) => entry.kind === 'depot')?.monthChange).toBeNull();
+  expect(overview.change).toEqual({ changes: [], missing: ['daily', 'shares'] });
+  expect(overview.netWorth.totals.map(({ totalMinor }) => totalMinor)).toEqual([500n]);
+});
+
+test('a depot read on the first of the month with the last trading day statement has a numeric month change', () => {
+  const items = netWorthItems([], [depot('shares', statement('2026-01-30', '2026-02-01T06:00:00Z'))]);
+  const overview = overviewOf(items, [login('login')], '2026-01-31', all);
+  expect(overview.banks[0]?.entries[0]?.monthChange).toBe(0n);
+  expect(overview.change).toEqual({ changes: [{ currency: 'EUR', amountMinor: 0n }], missing: [] });
 });
 
 test('subtotals are per currency and skip items without a current figure', () => {
