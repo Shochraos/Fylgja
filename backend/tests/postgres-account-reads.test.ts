@@ -41,13 +41,18 @@ describe.skipIf(!databaseAvailable)('PostgresAccountReads', () => {
       ]);
       const sameDay = [ids[1] ?? '', ids[2] ?? ''].sort().reverse();
       const query = { ...noRange, after: undefined, limit: 2 };
-      const first = await app.accountReads.bookings(account, query);
+      const first = await app.accountReads.bookings(alice.userId, account, query);
       expect(first.bookings.map((row) => row.id)).toEqual([ids[3] ?? '', sameDay[0] ?? '']);
       expect(first.next).toEqual({ bookingDate: '2026-01-03', id: sameDay[0] ?? '' });
-      const rest = await app.accountReads.bookings(account, { ...query, after: first.next });
+      const rest = await app.accountReads.bookings(alice.userId, account, { ...query, after: first.next });
       expect(rest.bookings.map((row) => row.id)).toEqual([sameDay[1] ?? '', ids[0] ?? '']);
       expect(rest.next).toBeUndefined();
-      const ranged = await app.accountReads.bookings(account, { from: '2026-01-03', to: '2026-01-03', after: undefined, limit: 10 });
+      const ranged = await app.accountReads.bookings(alice.userId, account, {
+        from: '2026-01-03',
+        to: '2026-01-03',
+        after: undefined,
+        limit: 10,
+      });
       expect(ranged.bookings.map((row) => row.id).sort()).toEqual([...sameDay].sort());
       expect(bookingId(account, 0)).toBe(ids[0] ?? '');
     });

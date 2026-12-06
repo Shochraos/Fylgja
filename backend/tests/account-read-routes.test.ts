@@ -3,7 +3,16 @@ import { createAccountReadRoutes } from '../src/http/account-read-routes';
 import { encodeBookingCursor } from '../src/read-api/booking-cursor';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { withServer } from './fixtures/api-server';
-import { body, expectFailure, type SeededBooking, seedAccount, seedBookings, seedDepot, seedReader } from './fixtures/read-api-data';
+import {
+  body,
+  expectFailure,
+  grantViewer,
+  type SeededBooking,
+  seedAccount,
+  seedBookings,
+  seedDepot,
+  seedReader,
+} from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 interface BookingPage {
@@ -119,6 +128,7 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             currency: 'EUR',
             description: 'text 0',
             bankReference: null,
+            categoryId: null,
           },
           {
             id: negative,
@@ -128,6 +138,7 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             currency: 'EUR',
             description: 'text 1',
             bankReference: null,
+            categoryId: null,
           },
         ],
         nextCursor: null,
@@ -273,6 +284,33 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
       ]);
       expect(await body(server, `/api/accounts/${alice.held.accountId}/bookings`, alice)).toMatchObject({ nextCursor: null });
       expect(await body(server, `/api/depots/${alice.held.depotId}/latest`, alice)).toMatchObject({ statement: { holdingCount: 1 } });
+    });
+  });
+
+  test('the bookings page shows your own category to an owner and null to a viewer', async () => {
+    await withServer(async (server) => {
+      const alice = await seedReader(server.app, server.sql, 'alice');
+      const bob = await seedReader(server.app, server.sql, 'bob');
+      const carol = await seedReader(server.app, server.sql, 'carol');
+      const account = await seedAccount(server.sql, alice, 'joint');
+      const [food, rent] = await seedBookings(server.sql, account, [
+        { bookingDate: '2026-11-04', amountMinor: -500n },
+        { bookingDate: '2026-11-03', amountMinor: -900n },
+      ]);
+      await server.sql`insert into account_access (account_id, user_id, role) values (${account}, ${bob.userId}, 'owner')`;
+      await grantViewer(server.sql, carol.userId, { accountId: account });
+      const aliceFood = await server.app.categories.create(alice.userId, { name: 'Food', colour: 1 });
+      const bobRent = await server.app.categories.create(bob.userId, { name: 'Rent', colour: 2 });
+      if (typeof aliceFood === 'string' || typeof bobRent === 'string') throw new Error('not created');
+      expect(await server.app.categories.assign(alice.userId, [food ?? ''], aliceFood.id)).toBe('done');
+      expect(await server.app.categories.assign(bob.userId, [rent ?? ''], bobRent.id)).toBe('done');
+      const categories = async (reader: typeof alice) =>
+        ((await body(server, `/api/accounts/${account}/bookings`, reader)) as { bookings: { categoryId: string | null }[] }).bookings.map(
+          (booking) => booking.categoryId,
+        );
+      expect(await categories(alice)).toEqual([aliceFood.id, null]);
+      expect(await categories(bob)).toEqual([null, bobRent.id]);
+      expect(await categories(carol)).toEqual([null, null]);
     });
   });
 });

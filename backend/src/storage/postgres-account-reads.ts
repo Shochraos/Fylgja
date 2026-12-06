@@ -4,7 +4,7 @@ import type { AccountKind } from '../banking/account-kind';
 import type { BookingCursor } from '../read-api/booking-cursor';
 import type { Database } from './database';
 import { accountDisplayName } from './item-display-name';
-import { accountAccess, accounts, balanceSnapshots, bookings, pendingBookings, syncRuns, syncState } from './schema';
+import { accountAccess, accounts, balanceSnapshots, bookingCategories, bookings, pendingBookings, syncRuns, syncState } from './schema';
 
 export interface DateRange {
   readonly from: string | undefined;
@@ -52,6 +52,7 @@ export interface BookingRecord {
   readonly currency: string;
   readonly description: string | null;
   readonly bankReference: string | null;
+  readonly categoryId: string | null;
 }
 
 export interface BookingQuery extends DateRange {
@@ -158,10 +159,11 @@ export class PostgresAccountReads {
     }));
   }
 
-  async bookings(accountId: string, query: BookingQuery): Promise<BookingPage> {
+  async bookings(userId: string, accountId: string, query: BookingQuery): Promise<BookingPage> {
     const rows = await this.#db
-      .select(bookingColumns)
+      .select({ ...bookingColumns, categoryId: bookingCategories.categoryId })
       .from(bookings)
+      .leftJoin(bookingCategories, and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId)))
       .where(bookingFilter(accountId, query))
       .orderBy(desc(bookings.bookingDate), desc(bookings.id))
       .limit(query.limit + 1);

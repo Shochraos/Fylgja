@@ -23,6 +23,7 @@ test('amounts are decimal strings, never numbers', () => {
     ...amount,
     description: null,
     bankReference: null,
+    categoryId: null,
   };
   expect(bookingPageResponse.parse({ bookings: [booking], nextCursor: null })).toEqual({ bookings: [booking], nextCursor: null });
   expect(bookingPageResponse.safeParse({ bookings: [{ ...booking, amountMinor: -1 }], nextCursor: null }).success).toBe(false);

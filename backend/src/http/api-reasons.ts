@@ -40,6 +40,11 @@ export const apiReasons = [
   'alreadyTracked',
   'kindRequired',
   'kindInvalid',
+  'categoryNameInvalid',
+  'categoryNameTaken',
+  'colourInvalid',
+  'categoryBuiltIn',
+  'categoryLimitReached',
   'settingsWriteFailed',
   'internalError',
 ] as const;
@@ -86,6 +91,11 @@ export const apiReasonStatus = {
   alreadyTracked: 409,
   kindRequired: 400,
   kindInvalid: 400,
+  categoryNameInvalid: 400,
+  categoryNameTaken: 409,
+  colourInvalid: 400,
+  categoryBuiltIn: 409,
+  categoryLimitReached: 409,
   settingsWriteFailed: 500,
   internalError: 500,
 } as const satisfies Record<ApiReason, ContentfulStatusCode>;

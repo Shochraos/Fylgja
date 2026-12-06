@@ -45,7 +45,7 @@ export function createAccountReadRoutes(context: AppContext) {
       readQuery(bookingQuery),
       async (c) => {
         const { from, to, cursor, limit } = c.req.valid('query');
-        const page = await context.accountReads.bookings(c.req.valid('param').id, { from, to, after: cursor, limit });
+        const page = await context.accountReads.bookings(c.var.user.id, c.req.valid('param').id, { from, to, after: cursor, limit });
         return c.json(
           { bookings: page.bookings.map(bookingJson), nextCursor: page.next === undefined ? null : encodeBookingCursor(page.next) },
           200,

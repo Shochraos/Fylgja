@@ -49,8 +49,8 @@ export function accountJson(account: AccountSummary) {
 }
 
 export function bookingJson(booking: BookingRecord) {
-  const { id, bookingDate, valueDate, amountMinor, currency, description, bankReference } = booking;
-  return { id, bookingDate, valueDate, ...amountJson(amountMinor, currency), description, bankReference };
+  const { id, bookingDate, valueDate, amountMinor, currency, description, bankReference, categoryId } = booking;
+  return { id, bookingDate, valueDate, ...amountJson(amountMinor, currency), description, bankReference, categoryId };
 }
 
 export function pendingJson(entry: PendingRecord) {

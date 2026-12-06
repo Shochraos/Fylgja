@@ -11,6 +11,7 @@ import { PostgresAccessStore } from '../storage/postgres-access';
 import { PostgresAccountReads } from '../storage/postgres-account-reads';
 import { PostgresBankCredentials } from '../storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../storage/postgres-bank-logins';
+import { PostgresCategories } from '../storage/postgres-categories';
 import { PostgresDepotReads } from '../storage/postgres-depot-reads';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
 import { PostgresLoginRuns } from '../storage/postgres-login-runs';
@@ -18,6 +19,7 @@ import { PostgresNetWorthReads } from '../storage/postgres-net-worth-reads';
 import { PostgresOidcFlowStore } from '../storage/postgres-oidc-flows';
 import { PostgresSessionStore } from '../storage/postgres-sessions';
 import { PostgresSetupStore } from '../storage/postgres-setup';
+import { PostgresSpendingReads } from '../storage/postgres-spending-reads';
 import { PostgresUserAdminStore } from '../storage/postgres-user-admin';
 import { PostgresUserStore } from '../storage/postgres-users';
 import { runLoginJob } from '../sync-jobs/login-job';
@@ -40,6 +42,8 @@ export interface AppContext {
   readonly accountReads: PostgresAccountReads;
   readonly depotReads: PostgresDepotReads;
   readonly netWorthReads: PostgresNetWorthReads;
+  readonly categories: PostgresCategories;
+  readonly spendingReads: PostgresSpendingReads;
   readonly flows: OidcFlowStore;
   readonly identities: IdentityStore;
   readonly oidc: OidcClient;
@@ -89,6 +93,8 @@ export function createAppContext(
     accountReads: new PostgresAccountReads(db),
     depotReads: new PostgresDepotReads(db),
     netWorthReads: new PostgresNetWorthReads(db),
+    categories: new PostgresCategories(db),
+    spendingReads: new PostgresSpendingReads(db),
     flows: new PostgresOidcFlowStore(db),
     identities: new PostgresIdentityStore(db),
     oidc,
