@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { paidIn, statementAt, statementValue } from '../src/net-worth/depot-figures';
+import { paidIn, statementAt, statementValue, statementWindowStart } from '../src/net-worth/depot-figures';
 import type { DepotStatementFigures, HoldingFigures } from '../src/net-worth/figures';
 
 const holding = (overrides: Partial<HoldingFigures> = {}): HoldingFigures => ({
@@ -72,8 +72,10 @@ test('paid-in is absent without holdings or for a non-decimal figure', () => {
   expect(paidIn(statement({ holdings: [holding({ acquisitionPrice: 'x' })] }), 'EUR')).toBeNull();
 });
 
-test('the statement at a day may be up to 6 days old', () => {
+test('the statement at a day may be up to 6 days old, from the statement window start', () => {
   const sixDaysOld = statement({ statementDate: '2026-03-25' });
+  expect(statementWindowStart('2026-03-31')).toBe('2026-03-25');
+  expect(statementWindowStart('2026-03-03')).toBe('2026-02-25');
   expect(statementAt([sixDaysOld], '2026-03-31')).toBe(sixDaysOld);
 });
 

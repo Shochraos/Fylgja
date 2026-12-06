@@ -94,7 +94,7 @@ describe.skipIf(!databaseAvailable)('PostgresNetWorthReads', () => {
     });
   });
 
-  test('daily sums cover the days after since up to the closing day', async () => {
+  test('daily sums cover the days after since up to the closing day, and coverage starts no earlier than since', async () => {
     await withServer(async ({ app, sql }) => {
       const alice = await seedReader(app, sql, 'alice');
       const accountId = await seedAccount(sql, alice, 'sums');
@@ -112,6 +112,7 @@ describe.skipIf(!databaseAvailable)('PostgresNetWorthReads', () => {
         { day: '2026-03-10', amountMinor: -500n },
         { day: '2026-03-20', amountMinor: 50n },
       ]);
+      expect(figures.history?.coverageFrom).toBe('2026-03-05');
     });
   });
 

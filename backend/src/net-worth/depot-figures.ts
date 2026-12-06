@@ -37,8 +37,12 @@ function isNewer(candidate: DepotStatementFigures, current: DepotStatementFigure
   return candidate.observedAt.getTime() > current.observedAt.getTime();
 }
 
+export function statementWindowStart(day: string): string {
+  return addDays(day, -6);
+}
+
 export function statementAt(statements: readonly DepotStatementFigures[], day: string): DepotStatementFigures | null {
-  const earliest = addDays(day, -6);
+  const earliest = statementWindowStart(day);
   let newest: DepotStatementFigures | null = null;
   for (const statement of statements) {
     if (statement.statementDate < earliest || statement.statementDate > day) continue;

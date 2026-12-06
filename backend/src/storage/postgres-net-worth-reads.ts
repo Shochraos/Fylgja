@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gt, gte, inArray, lte, max, sql } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { AccountKind } from '../banking/account-kind';
-import { addDays } from '../dates/calendar-month';
 import { coverageStart } from '../net-worth/account-day-balance';
+import { statementWindowStart } from '../net-worth/depot-figures';
 import type { AccountHistory, DailySum, DayWindow, DepotStatementFigures, HoldingFigures } from '../net-worth/figures';
 import type { Database, Transaction } from './database';
 import { accountDisplayName, depotDisplayName } from './item-display-name';
@@ -110,12 +110,16 @@ function summarize(reads: readonly BankRead[]): Map<string, BankReadSummary> {
   return summaries;
 }
 
-function historyOf(summary: BankReadSummary | undefined, dailySums: readonly DailySum[] | undefined): AccountHistory | null {
+function laterDay(left: string, right: string): string {
+  return left > right ? left : right;
+}
+
+function historyOf(summary: BankReadSummary | undefined, dailySums: readonly DailySum[] | undefined, since: string): AccountHistory | null {
   if (summary === undefined) return null;
   return {
     closingDay: summary.anchor.day,
     closingMinor: summary.anchor.amountMinor,
-    coverageFrom: coverageStart(summary.anchor.window, summary.windows),
+    coverageFrom: laterDay(coverageStart(summary.anchor.window, summary.windows), since),
     dailySums: dailySums ?? [],
   };
 }
@@ -173,7 +177,7 @@ export class PostgresNetWorthReads {
       through: row.through ?? null,
       current: current.get(row.id) ?? null,
       lastCompleteSync: summaries.get(row.id)?.lastCompleteSync ?? null,
-      history: historyOf(summaries.get(row.id), sums.get(row.id)),
+      history: historyOf(summaries.get(row.id), sums.get(row.id), since),
     }));
   }
 
@@ -193,7 +197,7 @@ export class PostgresNetWorthReads {
       .orderBy(asc(depots.createdAt), asc(depots.id));
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
-    const recent = await this.#recentStatements(tx, ids, addDays(since, -6));
+    const recent = await this.#recentStatements(tx, ids, statementWindowStart(since));
     const newest = await this.#newestStatements(tx, ids);
     const holdings = await this.#holdings(
       tx,

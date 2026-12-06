@@ -6,9 +6,17 @@ import type { ItemFigure } from '../net-worth/figures';
 import { bucketOf } from '../net-worth/net-worth-total';
 import type { AccountFigures, DepotFigures } from '../storage/postgres-net-worth-reads';
 
-export type NetWorthItem =
-  | { readonly kind: 'account'; readonly account: AccountFigures }
-  | { readonly kind: 'depot'; readonly depot: DepotFigures };
+export interface AccountItem {
+  readonly kind: 'account';
+  readonly account: AccountFigures;
+}
+
+export interface DepotItem {
+  readonly kind: 'depot';
+  readonly depot: DepotFigures;
+}
+
+export type NetWorthItem = AccountItem | DepotItem;
 
 export function netWorthItems(accounts: readonly AccountFigures[], depots: readonly DepotFigures[]): NetWorthItem[] {
   return [

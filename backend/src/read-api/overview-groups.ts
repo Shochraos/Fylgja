@@ -1,10 +1,20 @@
 import { depotValueCurrency } from '../banking/depot-store';
-import { paidIn, statementValue } from '../net-worth/depot-figures';
+import { paidIn } from '../net-worth/depot-figures';
 import type { NetWorthChange, NetWorthOptions, NetWorthResult } from '../net-worth/figures';
 import { isCounted, netWorth, netWorthChange } from '../net-worth/net-worth-total';
 import type { AccountFigures, DepotFigures } from '../storage/postgres-net-worth-reads';
 import type { BankLoginJson } from './bank-login-reads';
-import { amountAt, currentSince, difference, figureAt, figureNow, figureSince, type NetWorthItem } from './net-worth-items';
+import {
+  amountAt,
+  currentAmount,
+  currentSince,
+  type DepotItem,
+  difference,
+  figureAt,
+  figureNow,
+  figureSince,
+  type NetWorthItem,
+} from './net-worth-items';
 
 export interface AccountEntry {
   readonly kind: 'account';
@@ -55,16 +65,17 @@ interface Valued {
   readonly entry: OverviewEntry;
 }
 
-function depotValue(depot: DepotFigures): DepotEntry['value'] {
-  const amountMinor = depot.latest === null ? null : statementValue(depot.latest, depotValueCurrency);
-  return depot.latest === null || amountMinor === null ? null : { amountMinor, statementDate: depot.latest.statementDate };
+function depotValue(item: DepotItem): DepotEntry['value'] {
+  const amountMinor = currentAmount(item);
+  const { latest } = item.depot;
+  return latest === null || amountMinor === null ? null : { amountMinor, statementDate: latest.statementDate };
 }
 
 function entryOf(item: NetWorthItem, monthEnd: string, options: NetWorthOptions): OverviewEntry {
   const counted = isCounted(figureNow(item), options);
   const monthChange = difference(currentSince(item, monthEnd), amountAt(item, monthEnd));
   if (item.kind === 'account') return { kind: 'account', account: item.account, counted, monthChange };
-  const value = depotValue(item.depot);
+  const value = depotValue(item);
   const paid = item.depot.latest === null ? null : paidIn(item.depot.latest, depotValueCurrency);
   return {
     kind: 'depot',
