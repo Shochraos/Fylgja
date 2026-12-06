@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, type GetColumnData, inArray, isNull } from 'drizzle-orm';
 import type { RunKind } from '../banking/run-kind';
 import type { Database } from './database';
+import { accountDisplayName, depotDisplayName } from './item-display-name';
 import type { CredentialsState, PostgresBankCredentials } from './postgres-bank-credentials';
 import { accounts, bankLogins, depotStatements, depots, syncRuns, syncState } from './schema';
 
@@ -119,8 +120,7 @@ export class PostgresLoginState {
     const rows = await this.#db
       .select({
         id: accounts.id,
-        accountKey: accounts.accountKey,
-        displayName: accounts.displayName,
+        displayName: accountDisplayName(),
         iban: accounts.iban,
         kind: accounts.kind,
         through: syncState.through,
@@ -143,7 +143,7 @@ export class PostgresLoginState {
     const latest = new Map(runs.map((run) => [run.accountId, run]));
     return rows.map((row) => ({
       id: row.id,
-      displayName: row.displayName ?? row.accountKey,
+      displayName: row.displayName,
       iban: row.iban,
       kind: row.kind,
       through: row.through ?? null,
@@ -156,8 +156,7 @@ export class PostgresLoginState {
     const rows = await this.#db
       .select({
         id: depots.id,
-        depotKey: depots.depotKey,
-        displayName: depots.displayName,
+        displayName: depotDisplayName(),
         depotNumber: depots.depotNumber,
         lastResult: depots.lastResult,
         lastReason: depots.lastReason,
@@ -179,7 +178,7 @@ export class PostgresLoginState {
     const through = new Map(statements.map((statement) => [statement.depotId, statement.statementDate]));
     return rows.map((row) => ({
       id: row.id,
-      displayName: row.displayName ?? row.depotKey,
+      displayName: row.displayName,
       depotNumber: row.depotNumber,
       through: through.get(row.id) ?? null,
       lastResult: row.lastResult,
