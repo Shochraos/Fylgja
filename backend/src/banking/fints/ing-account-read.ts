@@ -4,6 +4,7 @@ import { checkReadableEntry, matchesStatementIdentity, type SelectedAccount, sum
 import { checkedBankParameters, getReadOrders } from './ing-bank-parameters';
 import type { ExchangeContext } from './ing-checked-exchange';
 import { type Diagnostics, report } from './ing-diagnostic-events';
+import { checkEmptyPeriodStatements } from './ing-empty-period';
 import { readPendingEntries } from './ing-pending';
 import { startAccountRead } from './ing-statement-pages';
 import { ingCamtFormat, reconcileIngStatements } from './ing-statements';
@@ -71,6 +72,7 @@ export async function readAccountOver(
     client.getAccountStatements(sdkAccount, new Date(from), new Date(to), format === 'HKCAZ'),
   );
   checkSdkSuccess(statement, 'unexpectedBankAnswer');
+  checkEmptyPeriodStatements(read.emptyPeriod, statement.statements);
   requireValid(read.statementFinished && !read.continuationMark && read.statementParts > 0, 'statementSequenceBroken');
   requireValid(isUnknownArray(statement.statements) && statement.statements.length >= read.statementParts, 'statementSequenceBroken');
   const matchesAccount = (identity: string) => matchesStatementIdentity(identity, selected, format);

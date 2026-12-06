@@ -48,11 +48,22 @@ const systemId = 'FAKE-ING-SYSTEM';
 const escapeField = (text: string) => text.replace(/[?:+@']/g, '?$&');
 const businessOrders = ['HKSPA', 'HKKAZ', 'HKCAZ', 'HKSAL', 'HKTAB', 'HKWPD'];
 const binary = (value: string) => `@${value.length}@${value}`;
+const emptyPeriodAnswer = '3010::No entries';
+const emptyPeriodFeedback: Partial<Record<string, string>> = {
+  'empty-period': emptyPeriodAnswer,
+  'empty-period-booking': emptyPeriodAnswer,
+  'empty-period-continued': `${emptyPeriodAnswer}+3040::More:PAGE?+2`,
+};
+const emptyStatementScenarios: readonly string[] = ['empty', 'empty-period', 'empty-period-continued', 'empty-period-balance'];
 
 export type IngScenario =
   | 'initial'
   | 'repeat'
   | 'empty'
+  | 'empty-period'
+  | 'empty-period-booking'
+  | 'empty-period-continued'
+  | 'empty-period-balance'
   | 'challenge'
   | 'interrupted'
   | 'malformed'
@@ -324,7 +335,7 @@ export function fakeIngBank(
       const date = scenario === 'stale-balance' ? '20260130' : '20260201';
       return reply(header, [
         received,
-        `HIRMS:3:2:${balance.header.segNr}+0020::Executed`,
+        `HIRMS:3:2:${balance.header.segNr}+${scenario === 'empty-period-balance' ? emptyPeriodAnswer : '0020::Executed'}`,
         `HISAL:4:6:${balance.header.segNr}+${id}+Fixture+EUR+C:${target.balance}:EUR:${date}+C:999,99:EUR:${date}`,
       ]);
     }
@@ -371,8 +382,8 @@ export function fakeIngBank(
     const target = fixtureAccount(order);
     const purchaseMinor = target.purchase;
     const purchaseText = money(purchaseMinor);
-    const empty = scenario === 'empty';
-    const last = empty || continued;
+    const empty = emptyStatementScenarios.includes(scenario);
+    const last = empty || continued || scenario === 'empty-period-booking';
     const page = continued ? 2 : 1;
     const includeRefund = continued && scenario === 'repeat' && expectedWindow.to >= '2026-01-29';
     const twoPurchases = 10000 - 2 * purchaseMinor;
@@ -474,9 +485,10 @@ export function fakeIngBank(
       format === 'mt940'
         ? `HIKAZ:4:6:${payloadRef}+${binary(malformed ? mt940.replace(':60M:', ':67:') : mt940)}${pendingPart(mt942)}`
         : `HICAZ:4:1:${payloadRef}+${account}+${escapeField(ingCamtFormat)}+${binary(malformed ? camt.replace('<Cd>OPBD</Cd>', '<Cd>CLAV</Cd>') : camt)}${pendingPart(pendingCamt)}`;
+    const orderAnswer = emptyPeriodFeedback[scenario] ?? (!last || scenario === 'repeated-mark' ? '3040::More:PAGE?+2' : '0020::Executed');
     return reply(
       header,
-      [received, `HIRMS:3:2:${ref}+${!last || scenario === 'repeated-mark' ? '3040::More:PAGE?+2' : '0020::Executed'}`, payload],
+      [received, `HIRMS:3:2:${ref}+${orderAnswer}`, payload],
       undefined,
       continued && scenario === 'wrong-message-ref' ? `${header.dialogId}:${header.msgNr + 1}` : undefined,
     );

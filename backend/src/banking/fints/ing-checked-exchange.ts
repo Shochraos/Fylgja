@@ -14,6 +14,7 @@ import { bankPermission } from './ing-bank-parameters';
 import { bookedBalance, dateDay } from './ing-booked-balance';
 import { type DepotRead, readDepotPortions } from './ing-depot-pages';
 import { type Diagnostics, exchangeEvent, feedbackAnswers, referencesDialog, report } from './ing-diagnostic-events';
+import { checkEmptyPeriodReply, confirmsEmptyPeriod, isEmptyPeriodAnswer } from './ing-empty-period';
 import { checkedEnvelope, checkedMessage, checkOrderReply, decodedMessage, segmentFields } from './ing-message-envelope';
 import { isValidSystemId } from './ing-session-token';
 import { type AccountRead, followContinuation, readStatementPortions } from './ing-statement-pages';
@@ -170,14 +171,19 @@ function evaluatedFeedback(response: Message, checked: CheckedRequest, context: 
     : [];
   const marks = orderFeedback.filter((answer) => answer.code === 3040);
   const acceptedAnswers =
-    answers.length > 0 && answers.every((answer) => infoCodes.has(answer.code) || ((statement || depot) && answer.code === 3040));
+    answers.length > 0 &&
+    answers.every(
+      (answer) => infoCodes.has(answer.code) || ((statement || depot) && answer.code === 3040) || isEmptyPeriodAnswer(answer, statement),
+    );
   requireValid(acceptedAnswers, 'unexpectedBankAnswer');
+  const emptyPeriod = statement && confirmsEmptyPeriod(answers, orderFeedback, marks);
   requireValid(answers.filter((answer) => answer.code === 3040).length === marks.length, 'replyUncorrelated', 'continuationCount');
   const messageSuccess = feedback.some(
     ({ segment, answers }) => segment.header.segId === 'HIRMG' && answers.some((answer) => answer.code === 20),
   );
-  const orderSuccess = orderFeedback.some((answer) => answer.code === 20) || (segmentFeedback.length === 0 && messageSuccess);
-  return { answers, marks, orderSuccess };
+  const orderSuccess =
+    emptyPeriod || orderFeedback.some((answer) => answer.code === 20) || (segmentFeedback.length === 0 && messageSuccess);
+  return { answers, marks, orderSuccess, emptyPeriod };
 }
 
 function applyReply(
@@ -189,7 +195,7 @@ function applyReply(
 ) {
   const { sdk } = context.calls;
   const { order, statement, requestsBalance, ends, depot } = checked;
-  const { answers, marks, orderSuccess } = feedback;
+  const { answers, marks, orderSuccess, emptyPeriod } = feedback;
   const { read } = context;
   if (depot) {
     requireValid(order && context.depot, 'unexpectedError');
@@ -199,6 +205,8 @@ function applyReply(
   } else if (statement) {
     requireValid(order && read, 'unexpectedError');
     requireValid(marks.length === 1 || (marks.length === 0 && orderSuccess), 'unexpectedBankAnswer');
+    if (emptyPeriod) checkEmptyPeriodReply(response, order, sdk);
+    read.emptyPeriod ||= emptyPeriod;
     readStatementPortions(response, order, read, sdk);
     followContinuation(read, marks);
   } else if (requestsBalance) {

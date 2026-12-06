@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test';
 import type { Delivery, StoredBooking } from '../src/banking/account-store';
-import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { createIngReader } from '../src/banking/fints/ing-reader';
 import type { BookedBalance, Booking, PendingEntry, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { stateDigest } from '../src/banking/state-values';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
@@ -534,6 +535,18 @@ test('accepts an authoritative empty booked period and refuses a pending row amo
   }
   expect(store.deliveries).toHaveLength(2);
 });
+
+test.each(['mt940', 'camt'] as const)(
+  '%s: a confirmed empty period advances the checkpoint and stores its closing balance',
+  async (format) => {
+    const emptyStore = new MemoryAccountStore(fakeIng.accountKey);
+    const reader = createIngReader(fakeIng, fakeIngBank('empty-period', format).exchange, fakeNow);
+    const closingBalance = { day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' };
+    expect(await syncAccount(emptyStore, fakeWindow, reader)).toMatchObject({ kind: 'complete', added: 0, bookings: [], closingBalance });
+    expect(emptyStore.data.checkpoint?.through).toBe(fakeWindow.to);
+    expect(emptyStore.data.closingBalances).toEqual([closingBalance]);
+  },
+);
 
 test('passes checked copies of the pending entries to the delivery and the result', async () => {
   const extra = { ...reserved, entryStatus: 'pending', note: privateCanary } as PendingEntry;

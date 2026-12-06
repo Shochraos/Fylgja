@@ -202,6 +202,30 @@ test.each(['mt940', 'camt'] as const)('%s: a reconciled empty statement is not a
   expect(result).toMatchObject({ kind: 'complete', bookings: [] });
 });
 
+test.each(['mt940', 'camt'] as const)(
+  '%s: a confirmed empty period completes with the closing balance on the window end',
+  async (format) => {
+    const bank = fakeIngBank('empty-period', format);
+    const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+    expect(result).toMatchObject({
+      kind: 'complete',
+      bookings: [],
+      closingBalance: { day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' },
+    });
+    expect(bank.seen).toContain('HKSAL');
+  },
+);
+
+test.each(
+  (['empty-period-booking', 'empty-period-continued', 'empty-period-balance', 'unclear-empty'] as const).flatMap((scenario) =>
+    (['mt940', 'camt'] as const).map((format) => [scenario, format] as const),
+  ),
+)('%s (%s) does not complete and fails with unexpectedBankAnswer', async (scenario, format) => {
+  const result = await createIngReader(fakeIng, fakeIngBank(scenario, format).exchange, fakeNow)(fakeWindow);
+  expectSafeDiagnostic(result).toMatchObject({ reason: 'unexpectedBankAnswer' });
+  expect(result.kind).not.toBe('complete');
+});
+
 test.each([
   ['missing', 'statementSequenceBroken'],
   ['repeated-mark', 'statementSequenceBroken'],
@@ -769,6 +793,10 @@ test('reasons never carry private data', async () => {
     initial: 'mt940',
     repeat: 'mt940',
     empty: 'mt940',
+    'empty-period': 'mt940',
+    'empty-period-booking': 'mt940',
+    'empty-period-continued': 'mt940',
+    'empty-period-balance': 'mt940',
     challenge: 'mt940',
     interrupted: 'mt940',
     malformed: 'mt940',
@@ -831,6 +859,7 @@ test('reasons never carry private data', async () => {
           'initial',
           'repeat',
           'empty',
+          'empty-period',
           'redirect-bpd',
           'sepa-refresh',
           'sepa-iban-only',
