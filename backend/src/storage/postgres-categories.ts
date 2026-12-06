@@ -2,6 +2,7 @@ import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import { type BuiltInCategory, maxCategoriesPerUser, transferCategory } from '../categories/category-rules';
 import type { Database, Transaction } from './database';
+import { lockUserAssignments } from './postgres-assignment-locks';
 import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';
 import { accountAccess, accounts, bookingCategories, bookings, categories, users } from './schema';
@@ -109,15 +110,6 @@ async function lockBookingAccounts(tx: Transaction, bookingIds: readonly string[
     .for('key share');
 }
 
-async function lockBookings(tx: Transaction, bookingIds: readonly string[]): Promise<void> {
-  await tx
-    .select({ id: bookings.id })
-    .from(bookings)
-    .where(inArray(bookings.id, [...bookingIds]))
-    .orderBy(asc(bookings.id))
-    .for('key share');
-}
-
 async function lockAssignments(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
   await tx
     .select({ id: bookingCategories.bookingId })
@@ -125,19 +117,6 @@ async function lockAssignments(tx: Transaction, userId: string, bookingIds: read
     .where(and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, [...bookingIds])))
     .orderBy(asc(bookingCategories.bookingId))
     .for('update');
-}
-
-async function lockCategoryAssignments(tx: Transaction, userId: string, categoryId: string): Promise<void> {
-  const assigned = await tx
-    .select({ id: bookingCategories.bookingId })
-    .from(bookingCategories)
-    .where(and(eq(bookingCategories.userId, userId), eq(bookingCategories.categoryId, categoryId)))
-    .orderBy(asc(bookingCategories.bookingId));
-  const ids = assigned.map((row) => row.id);
-  if (ids.length === 0) return;
-  await lockBookingAccounts(tx, ids);
-  await lockBookings(tx, ids);
-  await lockAssignments(tx, userId, ids);
 }
 
 async function lockCategory(tx: Transaction, userId: string, id: string): Promise<boolean> {
@@ -212,7 +191,7 @@ export class PostgresCategories {
       if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
       const category = await lockOwnedCategory(tx, userId, id, 'update');
       if (category.kind !== 'owned') return category.kind;
-      await lockCategoryAssignments(tx, userId, id);
+      await lockUserAssignments(tx, userId, id);
       await tx.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, userId)));
       return 'done';
     }, readCommitted);

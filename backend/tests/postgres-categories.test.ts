@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
+import { drizzle } from 'drizzle-orm/bun-sql';
 import { stateDigest } from '../src/banking/state-values';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { PostgresCategories } from '../src/storage/postgres-categories';
 import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
+import * as schema from '../src/storage/schema';
+import { sqlOptions } from '../src/storage/sql-options';
 import { type ApiServer, withServer } from './fixtures/api-server';
+import { bookingId } from './fixtures/booking-id';
 import { account, accountKey, committedState, delivery, first, newKey, window } from './fixtures/postgres-store';
 import { grantViewer, type Reader, seedAccount, seedBookings, seedReader } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
@@ -442,6 +446,47 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
         (db) => new PostgresTrackedItems(db).removeAccount(alice.held.accountId),
       );
       expect(results).toEqual(settled('done', 'done'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+    });
+  });
+
+  test('deleting a co-owner racing removeAccount over their assigned bookings does not deadlock', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, categories, alice, bob } = fixture;
+      const seeded = await seedBookings(sql, bob.held.accountId, days);
+      const renamed = ['zz-booking', 'mm-booking', 'aa-booking'];
+      for (const [index, id] of renamed.entries()) await sql`update bookings set id = ${id} where id = ${bookingId(seeded[index])}`;
+      await sql`insert into account_access (account_id, user_id, role) values (${bob.held.accountId}, ${alice.userId}, 'owner')`;
+      const food = await created(categories, alice.userId, 'Food');
+      for (const id of [...renamed].reverse()) expect(await categories.assign(alice.userId, [id], food)).toBe('done');
+      const results = await racedWhileHeld(
+        fixture,
+        holdRow(alice.userId, 'mm-booking'),
+        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
+        (db) => new PostgresTrackedItems(db).removeAccount(bob.held.accountId),
+      );
+      expect(results).toEqual(settled('done', 'done'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+      expect(await categoryCount(sql, alice.userId)).toBe(0);
+    });
+  });
+
+  test('removing a category binds no assigned booking ID in its statements', async () => {
+    await withCategories(async ({ server, sql, alice }) => {
+      const ids = await seedBookings(sql, alice.held.accountId, days);
+      const params: unknown[] = [];
+      const client = new Bun.SQL(sqlOptions(server.app.settings.database));
+      const logged: Database = drizzle({ client, schema, logger: { logQuery: (_query, values) => params.push(...values) } });
+      try {
+        const categories = new PostgresCategories(logged);
+        const food = await created(categories, alice.userId, 'Food');
+        expect(await categories.assign(alice.userId, ids, food)).toBe('done');
+        params.length = 0;
+        expect(await categories.remove(alice.userId, food)).toBe('done');
+      } finally {
+        await client.close();
+      }
+      expect(params.filter((value) => ids.includes(String(value)))).toEqual([]);
       expect(await assignments(sql, alice.userId)).toEqual([]);
     });
   });
