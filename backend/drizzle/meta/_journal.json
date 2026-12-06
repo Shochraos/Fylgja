@@ -64,6 +64,13 @@
       "when": 1796510042091,
       "tag": "0008_giant_multiple_man",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796577550228,
+      "tag": "0009_fair_black_crow",
+      "breakpoints": true
     }
   ]
 }
