@@ -3,6 +3,7 @@ import type { SQL } from 'bun';
 import { createSpendingRoutes } from '../src/http/spending-routes';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, withServer } from './fixtures/api-server';
+import { bookingId } from './fixtures/booking-id';
 import { body, expectFailure, grantViewer, type Reader, seedAccount, seedBookings, seedReader, seedRun } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
 
@@ -35,7 +36,7 @@ function withSpending(run: (seeded: Seeded) => Promise<void>): Promise<void> {
     ]);
     const food = await app.categories.create(alice.userId, { name: 'Food', colour: 1 });
     if (typeof food === 'string') throw new Error(food);
-    expect(await app.categories.assign(alice.userId, [ids[0] ?? '', ids[1] ?? ''], food.id)).toBe('done');
+    expect(await app.categories.assign(alice.userId, [bookingId(ids[0]), bookingId(ids[1])], food.id)).toBe('done');
     await seedPending(sql, account, '2026-12-07', -300n);
     await run({ server, alice, bob, account, food: food.id });
   });
@@ -86,6 +87,24 @@ describe.skipIf(!databaseAvailable)('spending routes', () => {
           { month: '2026-10', totals: [{ currency: 'EUR', categoryId: food, pending: false, spentMinor: '9007199254740793' }] },
           { month: '2026-11', totals: [] },
           { month: '2026-12', totals: [{ currency: 'EUR', categoryId: null, pending: false, spentMinor: '1500' }] },
+        ],
+      });
+    });
+  });
+
+  test('monthly with pending adds the outgoing pending entries as Uncategorized totals', async () => {
+    await withSpending(async ({ server, alice, account, food }) => {
+      expect(await body(server, `/api/spending/monthly?from=2026-10&to=2026-12&accounts=${account}&pending=true`, alice)).toEqual({
+        months: [
+          { month: '2026-10', totals: [{ currency: 'EUR', categoryId: food, pending: false, spentMinor: '9007199254740793' }] },
+          { month: '2026-11', totals: [] },
+          {
+            month: '2026-12',
+            totals: [
+              { currency: 'EUR', categoryId: null, pending: false, spentMinor: '1500' },
+              { currency: 'EUR', categoryId: null, pending: true, spentMinor: '300' },
+            ],
+          },
         ],
       });
     });

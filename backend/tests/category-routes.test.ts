@@ -114,6 +114,7 @@ describe.skipIf(!databaseAvailable)('category routes', () => {
       const rent = await created(server, alice, 'Rent');
       await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { name: 'FOOD' }), 409, 'categoryNameTaken');
       await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { name: '' }), 400, 'categoryNameInvalid');
+      await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { name: null }), 400, 'categoryNameInvalid');
       await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { colour: 11 }), 400, 'colourInvalid');
       await expectAnswer(await call(server, 'PATCH', `/api/categories/${food}`, alice.cookie, { name: 'Food' }), 204);
     });
