@@ -4,6 +4,13 @@ import type { MonthSpendingRow, PostgresSpendingReads, SpendingQuery } from '../
 
 type Rows = Pick<PostgresSpendingReads, 'monthlyRows'>;
 
+export interface MonthlyQuery {
+  readonly from: string;
+  readonly to: string;
+  readonly accounts: readonly string[] | undefined;
+  readonly pending: boolean;
+}
+
 export interface MonthSpending {
   readonly month: string;
   readonly totals: readonly SpendingTotal[];
@@ -36,7 +43,7 @@ export class SpendingReads {
     return spendingTotals(rows);
   }
 
-  async monthly(userId: string, query: SpendingQuery): Promise<readonly MonthSpending[] | 'notFound'> {
+  async monthly(userId: string, query: MonthlyQuery): Promise<readonly MonthSpending[] | 'notFound'> {
     const rows = await this.#store.monthlyRows(userId, { ...query, from: `${query.from}-01`, to: lastDayOf(query.to) });
     if (rows === 'notFound') return rows;
     const months = byMonth(rows);

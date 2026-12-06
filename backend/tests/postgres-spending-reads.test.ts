@@ -30,14 +30,13 @@ async function created(categories: PostgresCategories, userId: string, name: str
   return result.id;
 }
 
+function present(id: string | undefined): string {
+  if (id === undefined) throw new Error('no booking');
+  return id;
+}
+
 async function assign(categories: PostgresCategories, userId: string, ids: readonly (string | undefined)[], categoryId: string) {
-  expect(
-    await categories.assign(
-      userId,
-      ids.map((id) => id ?? ''),
-      categoryId,
-    ),
-  ).toBe('done');
+  expect(await categories.assign(userId, ids.map(present), categoryId)).toBe('done');
 }
 
 async function seedPending(sql: SQL, accountId: string, entries: readonly PendingEntry[]): Promise<void> {
@@ -158,6 +157,21 @@ describe.skipIf(!databaseAvailable)('PostgresSpendingReads', () => {
         expect(await reads.monthlyRows(alice.userId, { ...range, accounts: [id], pending: false })).toBe('notFound');
         expect(await reads.monthlyRows(alice.userId, { ...range, accounts: [second, id], pending: true })).toBe('notFound');
       }
+    });
+  });
+
+  test('sums above 2^53 stay exact', async () => {
+    await withServer(async ({ app, sql }) => {
+      const carol = await seedReader(app, sql, 'carol');
+      const categories = new PostgresCategories(app.db);
+      const ids = await seedBookings(sql, carol.held.accountId, [
+        { bookingDate: '2026-11-03', amountMinor: -(2n ** 53n) },
+        { bookingDate: '2026-11-04', amountMinor: -1n },
+      ]);
+      const big = await created(categories, carol.userId, 'Big');
+      await assign(categories, carol.userId, ids, big);
+      const rows = await new PostgresSpendingReads(app.db).monthlyRows(carol.userId, { ...range, accounts: undefined, pending: false });
+      expect(rows).toEqual([row('2026-11', big, -(2n ** 53n) - 1n, -(2n ** 53n) - 1n)]);
     });
   });
 

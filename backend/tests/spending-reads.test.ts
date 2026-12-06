@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { SpendingReads } from '../src/read-api/spending-reads';
+import { type MonthlyQuery, SpendingReads } from '../src/read-api/spending-reads';
 import type { MonthSpendingRow, SpendingQuery } from '../src/storage/postgres-spending-reads';
 
 function row(month: string, categoryId: string | null, netMinor: bigint, outgoingMinor = netMinor): MonthSpendingRow {
@@ -31,7 +31,8 @@ test('period merges the rows of all months and passes the query through', async 
 
 test('monthly reads whole months and lists every month, an empty one with no totals', async () => {
   const { reads, queries } = stub(rows);
-  expect(await reads.monthly('user', { from: '2026-11', to: '2027-01', accounts: undefined, pending: false })).toEqual([
+  const query: MonthlyQuery = { from: '2026-11', to: '2027-01', accounts: undefined, pending: false };
+  expect(await reads.monthly('user', query)).toEqual([
     { month: '2026-11', totals: [{ currency: 'EUR', categoryId: 'food', pending: false, spentMinor: 1000n }] },
     { month: '2026-12', totals: [] },
     {
