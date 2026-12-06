@@ -6,8 +6,15 @@ import {
   lastDayOfPreviousMonth,
   monthEndsBefore,
   monthOf,
+  monthRange,
   previousMonth,
 } from '../src/dates/calendar-month';
+
+test('lists the months of a range, both ends included', () => {
+  expect(monthRange('2026-11', '2027-02')).toEqual(['2026-11', '2026-12', '2027-01', '2027-02']);
+  expect(monthRange('2026-03', '2026-03')).toEqual(['2026-03']);
+  expect(monthRange('2026-04', '2026-03')).toEqual([]);
+});
 
 test('adds and subtracts days across month and year ends', () => {
   expect(addDays('2026-01-31', 1)).toBe('2026-02-01');
