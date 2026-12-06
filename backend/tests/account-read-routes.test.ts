@@ -3,6 +3,7 @@ import { createAccountReadRoutes } from '../src/http/account-read-routes';
 import { encodeBookingCursor } from '../src/read-api/booking-cursor';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { withServer } from './fixtures/api-server';
+import { bookingId } from './fixtures/booking-id';
 import {
   body,
   expectFailure,
@@ -302,8 +303,8 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
       const aliceFood = await server.app.categories.create(alice.userId, { name: 'Food', colour: 1 });
       const bobRent = await server.app.categories.create(bob.userId, { name: 'Rent', colour: 2 });
       if (typeof aliceFood === 'string' || typeof bobRent === 'string') throw new Error('not created');
-      expect(await server.app.categories.assign(alice.userId, [food ?? ''], aliceFood.id)).toBe('done');
-      expect(await server.app.categories.assign(bob.userId, [rent ?? ''], bobRent.id)).toBe('done');
+      expect(await server.app.categories.assign(alice.userId, [bookingId(food)], aliceFood.id)).toBe('done');
+      expect(await server.app.categories.assign(bob.userId, [bookingId(rent)], bobRent.id)).toBe('done');
       const categories = async (reader: typeof alice) =>
         ((await body(server, `/api/accounts/${account}/bookings`, reader)) as { bookings: { categoryId: string | null }[] }).bookings.map(
           (booking) => booking.categoryId,
@@ -311,6 +312,24 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
       expect(await categories(alice)).toEqual([aliceFood.id, null]);
       expect(await categories(bob)).toEqual([null, bobRent.id]);
       expect(await categories(carol)).toEqual([null, null]);
+    });
+  });
+
+  test('the bookings page shows null to a demoted viewer who still holds an assignment', async () => {
+    await withServer(async (server) => {
+      const alice = await seedReader(server.app, server.sql, 'alice');
+      const bob = await seedReader(server.app, server.sql, 'bob');
+      const [booking] = await seedBookings(server.sql, bob.held.accountId, [{ bookingDate: '2026-11-04', amountMinor: -500n }]);
+      await server.sql`insert into account_access (account_id, user_id, role) values (${bob.held.accountId}, ${alice.userId}, 'owner')`;
+      const food = await server.app.categories.create(alice.userId, { name: 'Food', colour: 1 });
+      if (typeof food === 'string') throw new Error('not created');
+      expect(await server.app.categories.assign(alice.userId, [bookingId(booking)], food.id)).toBe('done');
+      await server.sql`update account_access set role = 'viewer' where account_id = ${bob.held.accountId} and user_id = ${alice.userId}`;
+      const page = (await body(server, `/api/accounts/${bob.held.accountId}/bookings`, alice)) as {
+        bookings: { id: string; categoryId: string | null }[];
+      };
+      expect(page.bookings.find((entry) => entry.id === booking)).toMatchObject({ categoryId: null });
+      expect(page.bookings.filter((entry) => entry.categoryId !== null)).toEqual([]);
     });
   });
 });

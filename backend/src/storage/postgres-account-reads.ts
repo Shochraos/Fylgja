@@ -163,7 +163,11 @@ export class PostgresAccountReads {
     const rows = await this.#db
       .select({ ...bookingColumns, categoryId: bookingCategories.categoryId })
       .from(bookings)
-      .leftJoin(bookingCategories, and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId)))
+      .leftJoin(
+        accountAccess,
+        and(eq(accountAccess.accountId, bookings.accountId), eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner')),
+      )
+      .leftJoin(bookingCategories, and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, accountAccess.userId)))
       .where(bookingFilter(accountId, query))
       .orderBy(desc(bookings.bookingDate), desc(bookings.id))
       .limit(query.limit + 1);
