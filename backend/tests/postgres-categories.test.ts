@@ -104,6 +104,21 @@ function holdRow(userId: string, bookingId: string) {
   return (holder: Holder) => holder`select 1 from booking_categories where user_id = ${userId} and booking_id = ${bookingId} for update`;
 }
 
+async function categoryAcrossAccounts({ sql, categories, alice }: Fixture) {
+  const [early, late] = await seedBookings(sql, alice.held.accountId, days.slice(0, 2));
+  const [other] = await seedBookings(sql, await seedAccount(sql, alice, 'alice-second'), days.slice(0, 1));
+  for (const [from, to] of [
+    [early, 'aa-booking'],
+    [late, 'zz-booking'],
+    [other, 'mm-booking'],
+  ])
+    await sql`update bookings set id = ${to ?? ''} where id = ${from ?? ''}`;
+  const food = await created(categories, alice.userId, 'Food');
+  const rent = await created(categories, alice.userId, 'Rent');
+  for (const id of ['zz-booking', 'mm-booking', 'aa-booking']) expect(await categories.assign(alice.userId, [id], food)).toBe('done');
+  return { food, rent, hold: holdRow(alice.userId, 'mm-booking'), moved: ['zz-booking', 'aa-booking'] };
+}
+
 async function coOwnedAssignments({ sql, categories, alice, bob }: Fixture) {
   const [held, existing, fresh] = await seedBookings(sql, alice.held.accountId, days);
   if (held === undefined || existing === undefined || fresh === undefined) throw new Error('no seed');
@@ -413,6 +428,50 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
         (db) => new PostgresCategories(db).assign(alice.userId, renamed, food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+    });
+  });
+  test('removing a category racing removeAccount over its assigned bookings does not deadlock', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, alice } = fixture;
+      const { food, hold } = await categoryAcrossAccounts(fixture);
+      const results = await racedWhileHeld(
+        fixture,
+        hold,
+        (db) => new PostgresCategories(db).remove(alice.userId, food),
+        (db) => new PostgresTrackedItems(db).removeAccount(alice.held.accountId),
+      );
+      expect(results).toEqual(settled('done', 'done'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+    });
+  });
+
+  test('removing a category racing an assign that moves its rows elsewhere does not deadlock', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, alice } = fixture;
+      const { food, rent, hold, moved } = await categoryAcrossAccounts(fixture);
+      const results = await racedWhileHeld(
+        fixture,
+        hold,
+        (db) => new PostgresCategories(db).remove(alice.userId, food),
+        (db) => new PostgresCategories(db).assign(alice.userId, moved, rent),
+      );
+      expect(results).toEqual(settled('done', 'done'));
+      expect(await assignments(sql, alice.userId)).toEqual(rowsFor(moved, rent));
+    });
+  });
+
+  test('removing a category racing an assign that clears its rows does not deadlock', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, alice } = fixture;
+      const { food, hold, moved } = await categoryAcrossAccounts(fixture);
+      const results = await racedWhileHeld(
+        fixture,
+        hold,
+        (db) => new PostgresCategories(db).remove(alice.userId, food),
+        (db) => new PostgresCategories(db).assign(alice.userId, moved, null),
+      );
+      expect(results).toEqual(settled('done', 'done'));
       expect(await assignments(sql, alice.userId)).toEqual([]);
     });
   });
