@@ -4,7 +4,7 @@ import { type BuiltInCategory, maxCategoriesPerUser, transferCategory } from '..
 import type { Database, Transaction } from './database';
 import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';
-import { accountAccess, bookingCategories, bookings, categories, users } from './schema';
+import { accountAccess, accounts, bookingCategories, bookings, categories, users } from './schema';
 import { isUuid } from './uuid-text';
 
 export interface CategoryRecord {
@@ -96,6 +96,19 @@ async function lockOwnedBookings(tx: Transaction, userId: string, bookingIds: re
   return rows.length;
 }
 
+async function lockBookingAccounts(tx: Transaction, bookingIds: readonly string[]): Promise<void> {
+  const bookingAccounts = tx
+    .select({ id: bookings.accountId })
+    .from(bookings)
+    .where(inArray(bookings.id, [...bookingIds]));
+  await tx
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(inArray(accounts.id, bookingAccounts))
+    .orderBy(asc(accounts.id))
+    .for('key share');
+}
+
 async function lockCategory(tx: Transaction, userId: string, id: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: categories.id })
@@ -181,6 +194,7 @@ export class PostgresCategories {
       return await this.#db.transaction(async (tx) => {
         if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
         if (categoryId !== null && !(await lockCategory(tx, userId, categoryId))) return 'notFound';
+        await lockBookingAccounts(tx, ids);
         if ((await lockOwnedBookings(tx, userId, ids)) !== ids.length) return 'notFound';
         if (categoryId === null) {
           await tx.delete(bookingCategories).where(and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, ids)));

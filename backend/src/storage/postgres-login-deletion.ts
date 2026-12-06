@@ -48,6 +48,7 @@ export async function deleteDepots(tx: Transaction, depotIds: readonly string[])
 
 export async function deleteAccounts(tx: Transaction, accountIds: readonly string[]): Promise<void> {
   if (accountIds.length === 0) return;
+  await tx.select({ id: accounts.id }).from(accounts).where(inArray(accounts.id, accountIds)).orderBy(accounts.id).for('update');
   await tx.delete(pendingBookings).where(inArray(pendingBookings.accountId, accountIds));
   await tx.delete(balanceSnapshots).where(inArray(balanceSnapshots.accountId, accountIds));
   await tx.delete(bookings).where(inArray(bookings.accountId, accountIds));

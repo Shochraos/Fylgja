@@ -399,4 +399,21 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       expect(await assignments(sql, alice.userId)).toEqual([]);
     });
   });
+  test('assign racing removeAccount over bookings it locks in the opposite order answers notFound', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, categories, alice } = fixture;
+      const seeded = await seedBookings(sql, alice.held.accountId, days);
+      const renamed = ['zz-booking', 'aa-booking', 'ab-booking'];
+      for (const [index, id] of renamed.entries()) await sql`update bookings set id = ${id} where id = ${seeded[index] ?? ''}`;
+      const food = await created(categories, alice.userId, 'Food');
+      const results = await racedWhileHeld(
+        fixture,
+        (holder) => holder`select 1 from bookings where id = 'zz-booking' for update`,
+        (db) => new PostgresTrackedItems(db).removeAccount(alice.held.accountId),
+        (db) => new PostgresCategories(db).assign(alice.userId, renamed, food),
+      );
+      expect(results).toEqual(settled('done', 'notFound'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+    });
+  });
 });
