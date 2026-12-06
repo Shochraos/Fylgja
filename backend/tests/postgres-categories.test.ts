@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { stateDigest } from '../src/banking/state-values';
-import { closeDatabase, openDatabase } from '../src/storage/database';
+import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { PostgresCategories } from '../src/storage/postgres-categories';
 import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
@@ -65,7 +65,53 @@ async function waitingForLocks(sql: SQL, expected: number): Promise<void> {
     if ((row?.n ?? 0) >= expected) return;
     await Bun.sleep(25);
   }
-  throw new Error('creates never waited for the users row');
+  throw new Error('no operation waited for a lock');
+}
+
+type Holder = Awaited<ReturnType<SQL['reserve']>>;
+
+async function racedWhileHeld<Left, Right>(
+  { server, sql }: Fixture,
+  hold: (holder: Holder) => Promise<unknown>,
+  left: (db: Database) => Promise<Left>,
+  right: (db: Database) => Promise<Right>,
+): Promise<[PromiseSettledResult<Left>, PromiseSettledResult<Right>]> {
+  const other = openDatabase(server.app.settings.database);
+  const holder = await sql.reserve();
+  try {
+    await holder`begin`;
+    await hold(holder);
+    const leftRun = left(server.app.db);
+    await waitingForLocks(sql, 1);
+    const rightRun = right(other);
+    await waitingForLocks(sql, 2);
+    await holder`commit`;
+    return await Promise.allSettled([leftRun, rightRun]);
+  } finally {
+    holder.release();
+    await closeDatabase(other);
+  }
+}
+
+function settled<const Left, const Right>(left: Left, right: Right): [PromiseSettledResult<Left>, PromiseSettledResult<Right>] {
+  return [
+    { status: 'fulfilled', value: left },
+    { status: 'fulfilled', value: right },
+  ];
+}
+
+function holdRow(userId: string, bookingId: string) {
+  return (holder: Holder) => holder`select 1 from booking_categories where user_id = ${userId} and booking_id = ${bookingId} for update`;
+}
+
+async function coOwnedAssignments({ sql, categories, alice, bob }: Fixture) {
+  const [held, existing, fresh] = await seedBookings(sql, alice.held.accountId, days);
+  if (held === undefined || existing === undefined || fresh === undefined) throw new Error('no seed');
+  await sql`insert into account_access (account_id, user_id, role) values (${alice.held.accountId}, ${bob.userId}, 'owner')`;
+  const food = await created(categories, alice.userId, 'Food');
+  expect(await categories.assign(bob.userId, [held], await created(categories, bob.userId, 'Food'))).toBe('done');
+  expect(await categories.assign(alice.userId, [existing], food)).toBe('done');
+  return { held, existing, fresh, food };
 }
 
 describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
@@ -293,6 +339,64 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       expect(await commit([changed], 0)).toBe('committed');
       expect(await sql`select description from bookings where id = ${first.id}`).toEqual([{ description: 'shop changed' }]);
       expect(await assignments(sql, alice.userId)).toEqual(rowsFor([first.id], food));
+    });
+  });
+  test('assign with no bookings is notFound', async () => {
+    await withCategories(async ({ sql, categories, alice }) => {
+      const food = await created(categories, alice.userId, 'Food');
+      expect(await categories.assign(alice.userId, [], food)).toBe('notFound');
+      expect(await categories.assign(alice.userId, [], null)).toBe('notFound');
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+    });
+  });
+
+  test('assign mixing new and existing rows during removeAccount answers notFound', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, alice, bob } = fixture;
+      const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
+      const results = await racedWhileHeld(
+        fixture,
+        holdRow(bob.userId, held),
+        (db) => new PostgresTrackedItems(db).removeAccount(alice.held.accountId),
+        (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
+      );
+      expect(results).toEqual(settled('done', 'notFound'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+    });
+  });
+
+  test('assign mixing new and existing rows while the user is deleted answers notFound', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, alice, bob } = fixture;
+      const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
+      const results = await racedWhileHeld(
+        fixture,
+        holdRow(bob.userId, held),
+        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
+        (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
+      );
+      expect(results).toEqual(settled('done', 'notFound'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+      expect(await categoryCount(sql, alice.userId)).toBe(0);
+    });
+  });
+
+  test('assign mixing new and existing rows while its category is removed answers notFound', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, categories, alice } = fixture;
+      const [earliest, existing, fresh] = await seedBookings(sql, alice.held.accountId, days);
+      if (earliest === undefined || existing === undefined || fresh === undefined) throw new Error('no seed');
+      const food = await created(categories, alice.userId, 'Food');
+      expect(await categories.assign(alice.userId, [earliest], food)).toBe('done');
+      expect(await categories.assign(alice.userId, [existing], food)).toBe('done');
+      const results = await racedWhileHeld(
+        fixture,
+        holdRow(alice.userId, earliest),
+        (db) => new PostgresCategories(db).remove(alice.userId, food),
+        (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
+      );
+      expect(results).toEqual(settled('done', 'notFound'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
     });
   });
 });

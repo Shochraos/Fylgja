@@ -38,20 +38,29 @@ const foreignKeyViolation = { sqlState: '23503' } as const;
 
 type OwnedCategory = { readonly kind: 'owned' } | { readonly kind: 'notFound' | 'categoryBuiltIn' };
 
-async function ensureTransfer(tx: Transaction, userId: string): Promise<void> {
-  await tx.execute(sql`
-    insert into ${categories} (user_id, name, colour, built_in)
-    select ${users.id}, ${transferCategory.name}, ${transferCategory.colour}::integer, ${transferCategory.builtIn}
-    from ${users} where ${users.id} = ${userId}
-    on conflict do nothing`);
+type UserLock = 'key share' | 'no key update';
+
+async function openUser(tx: Transaction, userId: string, strength: UserLock): Promise<boolean> {
+  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for(strength);
+  if (user === undefined) return false;
+  await tx
+    .insert(categories)
+    .values({ userId, name: transferCategory.name, colour: transferCategory.colour, builtIn: transferCategory.builtIn })
+    .onConflictDoNothing();
+  return true;
 }
 
-async function lockOwnedCategory(tx: Transaction, userId: string, id: string): Promise<OwnedCategory> {
+async function lockOwnedCategory(
+  tx: Transaction,
+  userId: string,
+  id: string,
+  strength: 'update' | 'no key update',
+): Promise<OwnedCategory> {
   const [row] = await tx
     .select({ builtIn: categories.builtIn })
     .from(categories)
     .where(and(eq(categories.id, id), eq(categories.userId, userId)))
-    .for('update');
+    .for(strength);
   if (row === undefined) return { kind: 'notFound' };
   return { kind: row.builtIn === null ? 'owned' : 'categoryBuiltIn' };
 }
@@ -73,23 +82,26 @@ async function ownCategoryCount(tx: Transaction, userId: string): Promise<number
   return row?.n ?? 0;
 }
 
-async function ownedBookingCount(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<number> {
-  const [row] = await tx
-    .select({ n: count() })
+async function lockOwnedBookings(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<number> {
+  const rows = await tx
+    .select({ id: bookings.id })
     .from(bookings)
     .innerJoin(
       accountAccess,
       and(eq(accountAccess.accountId, bookings.accountId), eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner')),
     )
-    .where(inArray(bookings.id, [...bookingIds]));
-  return row?.n ?? 0;
+    .where(inArray(bookings.id, [...bookingIds]))
+    .orderBy(asc(bookings.id))
+    .for('key share', { of: bookings });
+  return rows.length;
 }
 
-async function hasCategory(tx: Transaction, userId: string, id: string): Promise<boolean> {
+async function lockCategory(tx: Transaction, userId: string, id: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: categories.id })
     .from(categories)
-    .where(and(eq(categories.id, id), eq(categories.userId, userId)));
+    .where(and(eq(categories.id, id), eq(categories.userId, userId)))
+    .for('key share');
   return row !== undefined;
 }
 
@@ -103,7 +115,7 @@ export class PostgresCategories {
   async list(userId: string): Promise<readonly CategoryRecord[]> {
     if (!isUuid(userId)) return [];
     return this.#db.transaction(async (tx) => {
-      await ensureTransfer(tx, userId);
+      if (!(await openUser(tx, userId, 'key share'))) return [];
       return tx
         .select({ id: categories.id, name: categories.name, colour: categories.colour, builtIn: categories.builtIn })
         .from(categories)
@@ -116,9 +128,7 @@ export class PostgresCategories {
     requireValid(isUuid(userId), 'stateWriteFailed');
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
-      requireValid(user !== undefined, 'stateWriteFailed');
-      await ensureTransfer(tx, userId);
+      requireValid(await openUser(tx, userId, 'no key update'), 'stateWriteFailed');
       if ((await ownCategoryCount(tx, userId)) >= maxCategoriesPerUser) return 'categoryLimitReached';
       return namedWrite(tx, async (savepoint) => {
         const [row] = await savepoint
@@ -134,8 +144,8 @@ export class PostgresCategories {
   async update(userId: string, id: string, change: CategoryChange): Promise<UpdateResult> {
     if (!isUuid(userId) || !isUuid(id)) return 'notFound';
     return this.#db.transaction(async (tx) => {
-      await ensureTransfer(tx, userId);
-      const category = await lockOwnedCategory(tx, userId, id);
+      if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
+      const category = await lockOwnedCategory(tx, userId, id, 'no key update');
       if (category.kind !== 'owned') return category.kind;
       const values = {
         ...(change.name === undefined ? {} : { name: change.name }),
@@ -155,8 +165,8 @@ export class PostgresCategories {
   async remove(userId: string, id: string): Promise<RemoveCategoryResult> {
     if (!isUuid(userId) || !isUuid(id)) return 'notFound';
     return this.#db.transaction(async (tx) => {
-      await ensureTransfer(tx, userId);
-      const category = await lockOwnedCategory(tx, userId, id);
+      if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
+      const category = await lockOwnedCategory(tx, userId, id, 'update');
       if (category.kind !== 'owned') return category.kind;
       await tx.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, userId)));
       return 'done';
@@ -165,12 +175,13 @@ export class PostgresCategories {
 
   async assign(userId: string, bookingIds: readonly string[], categoryId: string | null): Promise<AssignResult> {
     if (!isUuid(userId) || (categoryId !== null && !isUuid(categoryId))) return 'notFound';
-    const ids = [...new Set(bookingIds)];
+    const ids = [...new Set(bookingIds)].sort();
+    if (ids.length === 0) return 'notFound';
     try {
       return await this.#db.transaction(async (tx) => {
-        await ensureTransfer(tx, userId);
-        if (categoryId !== null && !(await hasCategory(tx, userId, categoryId))) return 'notFound';
-        if ((await ownedBookingCount(tx, userId, ids)) !== ids.length) return 'notFound';
+        if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
+        if (categoryId !== null && !(await lockCategory(tx, userId, categoryId))) return 'notFound';
+        if ((await lockOwnedBookings(tx, userId, ids)) !== ids.length) return 'notFound';
         if (categoryId === null) {
           await tx.delete(bookingCategories).where(and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, ids)));
           return 'done';
