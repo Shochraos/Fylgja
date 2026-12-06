@@ -210,20 +210,28 @@ test.each(['mt940', 'camt'] as const)(
     expect(result).toMatchObject({
       kind: 'complete',
       bookings: [],
+      pending: [fakePending],
       closingBalance: { day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' },
     });
     expect(bank.seen).toContain('HKSAL');
   },
 );
 
+const emptyPeriodRefusals = [
+  ['empty-period-booking', { kind: 'incomplete', reason: 'unexpectedBankAnswer' }],
+  ['empty-period-continued', { kind: 'incomplete', reason: 'unexpectedBankAnswer' }],
+  ['unclear-empty', { kind: 'incomplete', reason: 'unexpectedBankAnswer' }],
+  ['empty-period-balance', { kind: 'failed', authRejected: false, reason: 'unexpectedBankAnswer' }],
+] as const;
+
 test.each(
-  (['empty-period-booking', 'empty-period-continued', 'empty-period-balance', 'unclear-empty'] as const).flatMap((scenario) =>
-    (['mt940', 'camt'] as const).map((format) => [scenario, format] as const),
+  emptyPeriodRefusals.flatMap(([scenario, expected]) =>
+    (['mt940', 'camt'] as const).map((format) => [scenario, format, expected] as const),
   ),
-)('%s (%s) does not complete and fails with unexpectedBankAnswer', async (scenario, format) => {
-  const result = await createIngReader(fakeIng, fakeIngBank(scenario, format).exchange, fakeNow)(fakeWindow);
-  expectSafeDiagnostic(result).toMatchObject({ reason: 'unexpectedBankAnswer' });
-  expect(result.kind).not.toBe('complete');
+)('%s (%s) does not complete', async (scenario, format, expected) => {
+  const bank = fakeIngBank(scenario, format);
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual(expected);
+  expect(bank.seen.includes('HKSAL')).toBe(scenario === 'empty-period-balance');
 });
 
 test.each([

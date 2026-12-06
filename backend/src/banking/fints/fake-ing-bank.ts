@@ -48,13 +48,6 @@ const systemId = 'FAKE-ING-SYSTEM';
 const escapeField = (text: string) => text.replace(/[?:+@']/g, '?$&');
 const businessOrders = ['HKSPA', 'HKKAZ', 'HKCAZ', 'HKSAL', 'HKTAB', 'HKWPD'];
 const binary = (value: string) => `@${value.length}@${value}`;
-const emptyPeriodAnswer = '3010::No entries';
-const emptyPeriodFeedback: Partial<Record<string, string>> = {
-  'empty-period': emptyPeriodAnswer,
-  'empty-period-booking': emptyPeriodAnswer,
-  'empty-period-continued': `${emptyPeriodAnswer}+3040::More:PAGE?+2`,
-};
-const emptyStatementScenarios: readonly string[] = ['empty', 'empty-period', 'empty-period-continued', 'empty-period-balance'];
 
 export type IngScenario =
   | 'initial'
@@ -117,6 +110,14 @@ export type IngScenario =
   | 'pending-bad-date';
 
 type FakeScenario = IngScenario | DepotScenario;
+
+const emptyPeriodAnswer = '3010::No entries';
+const emptyPeriodFeedback: Partial<Record<FakeScenario, string>> = {
+  'empty-period': emptyPeriodAnswer,
+  'empty-period-booking': emptyPeriodAnswer,
+  'empty-period-continued': `${emptyPeriodAnswer}+3040::More:PAGE?+2`,
+};
+const emptyStatementScenarios: readonly FakeScenario[] = ['empty', 'empty-period', 'empty-period-continued', 'empty-period-balance'];
 
 type RequestHeader = Segment & { dialogId: string; msgNr: number };
 type Order = Segment & { from: Date; to: Date; allAccounts: boolean; continuationMark?: string };
@@ -335,7 +336,7 @@ export function fakeIngBank(
       const date = scenario === 'stale-balance' ? '20260130' : '20260201';
       return reply(header, [
         received,
-        `HIRMS:3:2:${balance.header.segNr}+${scenario === 'empty-period-balance' ? emptyPeriodAnswer : '0020::Executed'}`,
+        `HIRMS:3:2:${balance.header.segNr}+${scenario === 'empty-period-balance' ? `0020::Executed+${emptyPeriodAnswer}` : '0020::Executed'}`,
         `HISAL:4:6:${balance.header.segNr}+${id}+Fixture+EUR+C:${target.balance}:EUR:${date}+C:999,99:EUR:${date}`,
       ]);
     }
