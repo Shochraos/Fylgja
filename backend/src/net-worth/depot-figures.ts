@@ -22,7 +22,6 @@ function holdingPaidIn(holding: HoldingFigures, currency: string): ScaledDecimal
 }
 
 export function paidIn(statement: DepotStatementFigures, currency: string): bigint | null {
-  if (statement.holdings.length === 0) return null;
   const products: ScaledDecimal[] = [];
   for (const holding of statement.holdings) {
     const product = holdingPaidIn(holding, currency);

@@ -67,8 +67,11 @@ test('paid-in is absent for a missing price, a nominal quantity or another curre
   expect(paidIn(statement({ holdings: [holding({ acquisitionCurrency: 'USD' })] }), 'EUR')).toBeNull();
 });
 
-test('paid-in is absent without holdings or for a non-decimal figure', () => {
-  expect(paidIn(statement({ holdings: [] }), 'EUR')).toBeNull();
+test('an empty depot has paid in zero', () => {
+  expect(paidIn(statement({ holdings: [] }), 'EUR')).toBe(0n);
+});
+
+test('paid-in is absent for a non-decimal figure', () => {
   expect(paidIn(statement({ holdings: [holding({ acquisitionPrice: 'x' })] }), 'EUR')).toBeNull();
 });
 

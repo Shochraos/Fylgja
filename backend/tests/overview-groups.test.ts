@@ -151,3 +151,9 @@ test('an owned item of a login the user does not hold forms its own bank group w
   ]);
   expect(overview.netWorth.totals.map(({ currency, totalMinor }) => [currency, totalMinor])).toEqual([['EUR', 200n]]);
 });
+
+test('an empty depot shows value, paid-in and gain of zero', () => {
+  const empty = { ...statement('2026-01-30', '2026-02-01T06:00:00Z'), totalMinor: null, totalCurrency: null };
+  const [entry] = overviewOf(netWorthItems([], [depot('shares', empty)]), [login('login')], '2026-01-31', all).banks[0]?.entries ?? [];
+  expect(entry).toMatchObject({ value: { amountMinor: 0n, statementDate: '2026-01-30' }, paidIn: 0n, gain: 0n });
+});
