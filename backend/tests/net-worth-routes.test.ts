@@ -73,6 +73,18 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
     );
   });
 
+  test('an account ID in upper case finds the same readable account', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const id = alice.held.accountId;
+        const upper = await body(server, `/api/cash-balance?accounts=${id.toUpperCase()}`, alice);
+        expect(upper).toEqual(await body(server, `/api/cash-balance?accounts=${id}`, alice));
+      },
+      { clock },
+    );
+  });
+
   test('refuses invalid query values with invalidRequest', async () => {
     await withServer(
       async (server) => {

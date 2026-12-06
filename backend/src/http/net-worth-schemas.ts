@@ -21,7 +21,7 @@ const months = firstValue
 const month = firstValue.pipe(z.string().refine(isCalendarMonth)).optional();
 
 const accountIds = firstValue
-  .transform((value) => value.split(','))
+  .transform((value) => value.toLowerCase().split(','))
   .pipe(z.array(z.guid()).min(1).max(maxChosenAccounts))
   .optional();
 
