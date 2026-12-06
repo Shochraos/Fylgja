@@ -8,6 +8,7 @@ import { createAuthRoutes } from './auth-routes';
 import { createBankLoginRoutes } from './bank-login-routes';
 import { createDepotReadRoutes } from './depot-read-routes';
 import { createHealthRoutes } from './health-routes';
+import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } from './net-worth-routes';
 import { createOidcRoutes } from './oidc-routes';
 import { createSetupRoutes } from './setup-routes';
 import { createTrackedAccountRoutes, createTrackedDepotRoutes } from './tracked-item-routes';
@@ -25,7 +26,10 @@ export function createApi(context: AppContext) {
     .route('/accounts', createTrackedAccountRoutes(context))
     .route('/depots', createDepotReadRoutes(context))
     .route('/depots', createTrackedDepotRoutes(context))
-    .route('/bank-logins', createBankLoginRoutes(context));
+    .route('/bank-logins', createBankLoginRoutes(context))
+    .route('/overview', createOverviewRoutes(context))
+    .route('/net-worth', createNetWorthRoutes(context))
+    .route('/cash-balance', createCashBalanceRoutes(context));
 }
 
 export type AppType = ReturnType<typeof createApi>;

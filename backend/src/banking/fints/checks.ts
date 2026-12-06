@@ -1,4 +1,5 @@
 import { isCalendarDate } from '../../dates/calendar-date';
+import { addDays } from '../../dates/calendar-month';
 import type { FailureReason } from './types';
 import { isFailureReason } from './types';
 
@@ -70,9 +71,7 @@ export function accountDay(date: Date): string {
 }
 
 export function daysBefore(day: string, days: number): string {
-  const date = new Date(day);
-  date.setUTCDate(date.getUTCDate() - days);
-  return date.toISOString().slice(0, 10);
+  return addDays(day, -days);
 }
 
 export function euroMinor(value: unknown, reason: FailureReason): bigint {

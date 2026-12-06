@@ -53,6 +53,13 @@ test.each(['mt940', 'camt'] as const)('%s: reads all booked pages and the indepe
   }
 });
 
+test.each(['mt940', 'camt'] as const)('%s: a complete read carries the last closing balance on the requested day', async (format) => {
+  const result = await createIngReader(fakeIng, fakeIngBank('initial', format).exchange, fakeNow)(fakeWindow);
+  expect(result.kind).toBe('complete');
+  if (result.kind !== 'complete') return;
+  expect(result.closingBalance).toEqual({ day: fakeWindow.to, amountMinor: 7532n, currency: 'EUR' });
+});
+
 test.each(['mt940', 'camt'] as const)('%s: returns exactly the fixture pending entry', async (format) => {
   const result = await createIngReader(fakeIng, fakeIngBank('initial', format).exchange, fakeNow)(fakeWindow);
   expect(result.kind).toBe('complete');
@@ -193,6 +200,38 @@ test('rejects another profile, altered session and invalid windows before transp
 test.each(['mt940', 'camt'] as const)('%s: a reconciled empty statement is not a missing statement', async (format) => {
   const result = await createIngReader(fakeIng, fakeIngBank('empty', format).exchange, fakeNow)(fakeWindow);
   expect(result).toMatchObject({ kind: 'complete', bookings: [] });
+});
+
+test.each(['mt940', 'camt'] as const)(
+  '%s: a confirmed empty period completes with the closing balance on the window end',
+  async (format) => {
+    const bank = fakeIngBank('empty-period', format);
+    const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
+    expect(result).toMatchObject({
+      kind: 'complete',
+      bookings: [],
+      pending: [fakePending],
+      closingBalance: { day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' },
+    });
+    expect(bank.seen).toContain('HKSAL');
+  },
+);
+
+const emptyPeriodRefusals = [
+  ['empty-period-booking', { kind: 'incomplete', reason: 'unexpectedBankAnswer' }],
+  ['empty-period-continued', { kind: 'incomplete', reason: 'unexpectedBankAnswer' }],
+  ['unclear-empty', { kind: 'incomplete', reason: 'unexpectedBankAnswer' }],
+  ['empty-period-balance', { kind: 'failed', authRejected: false, reason: 'unexpectedBankAnswer' }],
+] as const;
+
+test.each(
+  emptyPeriodRefusals.flatMap(([scenario, expected]) =>
+    (['mt940', 'camt'] as const).map((format) => [scenario, format, expected] as const),
+  ),
+)('%s (%s) does not complete', async (scenario, format, expected) => {
+  const bank = fakeIngBank(scenario, format);
+  expectSafeDiagnostic(await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow)).toEqual(expected);
+  expect(bank.seen.includes('HKSAL')).toBe(scenario === 'empty-period-balance');
 });
 
 test.each([
@@ -762,6 +801,10 @@ test('reasons never carry private data', async () => {
     initial: 'mt940',
     repeat: 'mt940',
     empty: 'mt940',
+    'empty-period': 'mt940',
+    'empty-period-booking': 'mt940',
+    'empty-period-continued': 'mt940',
+    'empty-period-balance': 'mt940',
     challenge: 'mt940',
     interrupted: 'mt940',
     malformed: 'mt940',
@@ -824,6 +867,7 @@ test('reasons never carry private data', async () => {
           'initial',
           'repeat',
           'empty',
+          'empty-period',
           'redirect-bpd',
           'sepa-refresh',
           'sepa-iban-only',

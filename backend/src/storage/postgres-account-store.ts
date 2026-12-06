@@ -15,6 +15,7 @@ import type {
 } from '../banking/account-store';
 import {
   type CheckedDelivery,
+  closesOnRunEnd,
   evidenceRows,
   isDelivery,
   isNextState,
@@ -34,6 +35,7 @@ import type { FailureReason } from '../banking/fints/types';
 import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-scope';
 import { isAccountKey, isCurrency } from '../banking/state-values';
 import type { Database, Transaction } from './database';
+import { insertClosingRow } from './postgres-closing-rows';
 import { type LoadedLogin, LoginRows, type Saved, type SessionPolicy } from './postgres-login-rows';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { replacePendingRows } from './postgres-pending-rows';
@@ -49,6 +51,10 @@ interface Target {
 interface Ids {
   readonly loginId: string;
   readonly accountId: string;
+}
+interface Run {
+  readonly id: number;
+  readonly window: DateRange;
 }
 
 function failed(reason: FailureReason): StoreFailure {
@@ -268,7 +274,7 @@ export class PostgresAccountStore implements BankStore {
     tx: Transaction,
     ids: Ids,
     account: StoreAccount,
-    runId: number | null,
+    run: Run | null,
     loaded: { readonly state: AccountState; readonly login: LoadedLogin },
     next: AccountState,
     delivery?: Delivery,
@@ -278,13 +284,14 @@ export class PostgresAccountStore implements BankStore {
     if (delivery === undefined) {
       requireValid(sameCommitted(next.committed, state.committed), 'stateWriteFailed');
     } else {
-      requireValid(runId !== null && next.committed !== null && isDelivery(delivery, account.currency), 'stateWriteFailed');
-      await this.#writeDelivery(tx, ids.accountId, runId, delivery);
+      requireValid(run !== null && next.committed !== null && isDelivery(delivery, account.currency), 'stateWriteFailed');
+      requireValid(closesOnRunEnd(delivery, run.window), 'stateWriteFailed');
+      await this.#writeDelivery(tx, ids.accountId, run.id, delivery);
     }
     await this.#rows.write(tx, ids.loginId, loaded.login, next, false);
     await this.#writeState(tx, ids.accountId, next);
     requireValid(sameState((await this.#load(tx, ids, account)).state, next), 'stateWriteFailed');
-    if (runId !== null) await this.#finishRun(tx, runId, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null, null);
+    if (run !== null) await this.#finishRun(tx, run.id, delivery ? 'complete' : 'stateUpdated', delivery ? delivery.added : null, null);
   }
 
   async #savepoint<T>(tx: Transaction, write: (savepoint: Transaction) => Promise<T>): Promise<CommitAttempt<T>> {
@@ -302,13 +309,13 @@ export class PostgresAccountStore implements BankStore {
     tx: Transaction,
     ids: Ids,
     account: StoreAccount,
-    runId: number | null,
+    run: Run | null,
     loaded: { readonly state: AccountState; readonly login: LoadedLogin },
     next: AccountState,
     delivery?: Delivery,
   ): Promise<CommitAttempt<{ readonly stateOnly: boolean }>> {
     return this.#savepoint(tx, async (savepoint) => {
-      await this.#commit(savepoint, ids, account, runId, loaded, next, delivery);
+      await this.#commit(savepoint, ids, account, run, loaded, next, delivery);
       return { stateOnly: delivery === undefined };
     });
   }
@@ -355,6 +362,7 @@ export class PostgresAccountStore implements BankStore {
         .insert(balanceSnapshots)
         .values({ accountId, kind: 'booked', amountMinor, currency, observedAt: new Date(observedAt), syncRunId: runId });
     }
+    if (delivery.closingBalance !== undefined) await insertClosingRow(tx, accountId, runId, delivery.closingBalance);
     if (delivery.pending !== undefined) await replacePendingRows(tx, accountId, runId, delivery.pending);
   }
 
@@ -401,13 +409,14 @@ export class PostgresAccountStore implements BankStore {
     const loaded = await this.#load(tx, ids, account);
     const { state } = loaded;
     stage.current = 'write';
-    const runId = window === null ? null : await this.#startRun(ids.accountId, window);
+    const run = window === null ? null : { id: await this.#startRun(ids.accountId, window), window };
 
     const { value, outcome } = await runWithSingleCommit(
       (commit) => op(Object.freeze({ state, commit })),
-      (next, delivery) => this.#attempt(tx, ids, account, runId, loaded, next, delivery),
+      (next, delivery) => this.#attempt(tx, ids, account, run, loaded, next, delivery),
     );
-    if (runId === null) return value;
+    if (run === null) return value;
+    const runId = run.id;
     if (outcome.kind !== 'committed')
       await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null, resultReason(value));
     else if (outcome.staged.stateOnly)

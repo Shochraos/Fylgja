@@ -8,7 +8,7 @@ import { syncAccount } from '../src/banking/sync';
 import { importBookings } from '../src/live-check/bookings-import';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
-import { balanceSnapshots, bankLogins, bookings, syncRuns, syncState } from '../src/storage/schema';
+import { balanceSnapshots, bankLogins, bookings, closingBalances, syncRuns, syncState } from '../src/storage/schema';
 import { sqlOptions } from '../src/storage/sql-options';
 import { MemoryAccountStore } from './fixtures/memory-account-store';
 import { newKey } from './fixtures/postgres-store';
@@ -24,6 +24,7 @@ interface Harness {
   state(): Promise<AccountState>;
   runs(): Promise<readonly { readonly result: string | null; readonly added: number | null }[]>;
   snapshots(): Promise<number>;
+  closings(): Promise<number>;
   stored(): Promise<string>;
   rejectCommits(): Promise<void>;
 }
@@ -81,12 +82,13 @@ function file(bookings: readonly unknown[], overrides: Record<string, unknown> =
 }
 
 function reader(bookings: readonly Booking[]): ReadAccount {
-  return async () => ({
+  return async (window) => ({
     kind: 'complete',
     session: 'fixture-session',
     bookings,
     pending: [],
     balance: { kind: 'booked', amountMinor: 1n, currency: 'EUR', observedAt: '2026-02-01T00:00:00.000Z' },
+    closingBalance: { day: window.to, amountMinor: 1n, currency: 'EUR' },
   });
 }
 
@@ -103,6 +105,7 @@ async function withMemory(run: (harness: Harness) => Promise<void>): Promise<voi
     state: () => readState(store),
     runs: async () => store.data.runs.map((entry) => ({ result: entry.result, added: null })),
     snapshots: async () => store.data.balances.length,
+    closings: async () => store.data.closingBalances.length,
     stored: async () => {
       const { authHalted, session } = store.login;
       const { checkpoint, balances } = store.data;
@@ -124,6 +127,7 @@ async function withPostgres(run: (harness: Harness) => Promise<void>): Promise<v
         state: () => readState(store),
         runs: () => db.select({ result: syncRuns.result, added: syncRuns.added }).from(syncRuns).orderBy(asc(syncRuns.id)),
         snapshots: async () => (await db.select().from(balanceSnapshots)).length,
+        closings: async () => (await db.select().from(closingBalances)).length,
         stored: async () =>
           serialize({
             bookings: await db.select().from(bookings).orderBy(asc(bookings.id)),
@@ -213,6 +217,23 @@ for (const [name, withStore, skip] of stores) {
           reader([coffee, twinOne, twinTwo, salary]),
         );
         expect(result.kind === 'complete' && result.added).toBe(0);
+      });
+    });
+
+    test('an import run writes no closing balance, before and after a bank read', async () => {
+      await withStore(async ({ store, closings, snapshots }) => {
+        expect(await importBookings(store, file(standardRows()))).toMatchObject({ kind: 'imported', added: 4 });
+        expect(await snapshots()).toBe(1);
+        expect(await closings()).toBe(0);
+        const read = await syncAccount(
+          store,
+          { accountKey, from: '2026-01-01', to: '2026-01-31' },
+          reader([coffee, twinOne, twinTwo, salary]),
+        );
+        expect(read).toMatchObject({ kind: 'complete', added: 0 });
+        expect(await closings()).toBe(1);
+        expect(await importBookings(store, file(standardRows()))).toMatchObject({ kind: 'imported', added: 0 });
+        expect(await closings()).toBe(1);
       });
     });
 

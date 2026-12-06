@@ -26,6 +26,7 @@ export interface AccountRead extends PageProgress {
   balance: BookedBalance | undefined;
   statementParts: number;
   notedParts: number;
+  emptyPeriod: boolean;
 }
 
 export function startAccountRead(account: SelectedAccount, from: string, to: string): AccountRead {
@@ -38,6 +39,7 @@ export function startAccountRead(account: SelectedAccount, from: string, to: str
     balance: undefined,
     statementParts: 0,
     notedParts: 0,
+    emptyPeriod: false,
     continuationMark: undefined,
     statementFinished: false,
     seenMarks: new Set<string>(),

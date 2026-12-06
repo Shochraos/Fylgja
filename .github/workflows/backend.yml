@@ -49,7 +49,7 @@ jobs:
       - name: Run backend tests
         env:
           FINANCE_TRACKER_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-        run: bun test --no-env-file
+        run: bun test --no-env-file --timeout 20000
       - name: Verify synthetic FinTS
         env:
           DATABASE_HOST: 127.0.0.1

@@ -8,6 +8,7 @@ export const heldTables = [
   'bookings',
   'pending_bookings',
   'balance_snapshots',
+  'closing_balances',
   'sync_state',
   'account_access',
   'depots',
@@ -67,6 +68,9 @@ async function seedAccountRows(sql: SQL, accountId: string): Promise<void> {
   await sql`
     insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
     values (${accountId}, 'booked', 100000, 'EUR', '2026-01-31T12:00:00Z', ${runId})`;
+  await sql`
+    insert into closing_balances (account_id, sync_run_id, day, amount_minor, currency)
+    values (${accountId}, ${runId}, '2026-01-31', 99500, 'EUR')`;
   await sql`
     insert into sync_state (account_id, window_from, window_to, through, updated_at)
     values (${accountId}, '2026-01-01', '2026-01-31', '2026-01-31', now())`;

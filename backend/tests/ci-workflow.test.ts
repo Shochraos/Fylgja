@@ -119,7 +119,9 @@ describe('backend.yml PostgreSQL service', () => {
     };
   };
   const backend = workflow.jobs.backend;
-  const testStep = backend.steps.find((step) => step.run === 'bun test --no-env-file') as { env?: Record<string, string> } | undefined;
+  const testStep = backend.steps.find((step) => step.run === 'bun test --no-env-file --timeout 20000') as
+    | { env?: Record<string, string> }
+    | undefined;
 
   test('runs a postgres:18-alpine service pinned by digest', () => {
     expect(backend.services?.postgres?.image).toMatch(/^postgres:18-alpine@sha256:[0-9a-f]{64}$/);

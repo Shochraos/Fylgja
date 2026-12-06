@@ -4,7 +4,7 @@ import { isCalendarDate } from '../dates/calendar-date';
 import { decodeBookingCursor } from '../read-api/booking-cursor';
 import { fail } from './api-failure';
 
-const firstValue = z
+export const firstValue = z
   .union([z.string(), z.tuple([z.string()], z.string())])
   .transform((value) => (typeof value === 'string' ? value : value[0]));
 

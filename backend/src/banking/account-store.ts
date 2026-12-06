@@ -1,4 +1,4 @@
-import type { BookedBalance, Booking, FailureReason, PendingEntry } from './fints/types';
+import type { BookedBalance, Booking, ClosingBalance, FailureReason, PendingEntry } from './fints/types';
 
 export interface DateRange {
   readonly from: string;
@@ -42,6 +42,7 @@ export interface Delivery {
   readonly balance?: BookedBalance;
   readonly added: number;
   readonly pending?: readonly PendingEntry[];
+  readonly closingBalance?: ClosingBalance;
 }
 
 export interface AccountTransaction {

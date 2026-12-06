@@ -10,6 +10,7 @@ import {
   bankLoginListing,
   bankLogins,
   bookings,
+  closingBalances,
   depotAccess,
   depotHoldings,
   depotStatements,
@@ -33,6 +34,7 @@ const tables = [
   'bank_login_listing',
   'bank_logins',
   'bookings',
+  'closing_balances',
   'depot_access',
   'depot_holdings',
   'depot_statements',
@@ -147,7 +149,7 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the seventeen tables', () => {
+test('the schema exports the eighteen tables', () => {
   expect(
     [
       accounts,
@@ -156,6 +158,7 @@ test('the schema exports the seventeen tables', () => {
       bookings,
       balanceSnapshots,
       pendingBookings,
+      closingBalances,
       syncState,
       syncRuns,
       depots,
@@ -188,7 +191,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the seventeen tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the eighteen tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (database) => {
       await withClient(database, async (sql) => {
         const listTables = async () =>
@@ -370,6 +373,27 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         await refused({ acquisitionCurrency: 'EUR' }, 'depot_holdings_acquisition_check');
         await expect(insertHolding(sql, id, { position: 1 })).rejects.toThrow(/depot_holdings_statement_position_unique/);
         expect(await sql`select count(*)::int as n from depot_holdings`).toEqual([{ n: 4 }]);
+      });
+    });
+  });
+
+  test('closing_balances keeps exact signed amounts on a date, one row per run', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        expect(await columnType(sql, 'closing_balances', 'amount_minor')).toBe('bigint');
+        expect(await columnType(sql, 'closing_balances', 'day')).toBe('date');
+        expect(await columnType(sql, 'closing_balances', 'currency')).toBe('character');
+        expect(await columnType(sql, 'closing_balances', 'sync_run_id')).toBe('bigint');
+        expect(
+          await sql`select indexdef from pg_indexes where tablename = 'closing_balances' and indexname = 'closing_balances_account_day_idx'`,
+        ).toEqual([{ indexdef: expect.stringContaining('(account_id, day)') }]);
+        const ids = await seedRun(sql);
+        const insertClosing = (amount: string) => sql`
+          insert into closing_balances (account_id, sync_run_id, day, amount_minor, currency)
+          values (${ids.accountId}, ${ids.runId}, '2026-01-31', ${amount}::bigint, 'EUR')`;
+        await insertClosing('-9007199254740993');
+        await expect(insertClosing('1')).rejects.toThrow(/closing_balances_sync_run_id_unique/);
+        expect(await sql`select amount_minor::text as amount from closing_balances`).toEqual([{ amount: '-9007199254740993' }]);
       });
     });
   });

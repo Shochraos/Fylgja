@@ -1,5 +1,5 @@
 import { euroMinor, isIngDate, isRecord, isUnknownArray, requireValid } from './checks';
-import type { Booking, FailureReason, ReadWindow } from './types';
+import type { Booking, ClosingBalance, FailureReason, ReadWindow } from './types';
 
 export type StatementOrder = 'HKKAZ' | 'HKCAZ';
 export const ingCamtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
@@ -76,7 +76,7 @@ export function reconcileIngStatements(
   order: StatementOrder,
   window: ReadWindow,
   matchesAccount: (account: string) => boolean,
-): Booking[] {
+): { readonly bookings: Booking[]; readonly closing: ClosingBalance } {
   const bookings: Booking[] = [];
   const seenPages = new Set<string>();
   const bookingStatements = new Map<string, number>();
@@ -121,5 +121,5 @@ export function reconcileIngStatements(
   }
   requireValid(previous?.page.last, 'statementSequenceBroken');
   requireValid(previous.closing.date === window.to, 'statementEndNotCovered');
-  return bookings;
+  return { bookings, closing: { day: previous.closing.date, amountMinor: previous.closing.amountMinor, currency: 'EUR' } };
 }

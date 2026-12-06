@@ -74,6 +74,12 @@ export interface BookedBalance extends Money {
   readonly observedAt: string;
 }
 
+export interface ClosingBalance {
+  readonly day: string;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+}
+
 export interface ReadWindow {
   readonly accountKey: string;
   readonly from: string;
@@ -86,6 +92,7 @@ export type ReadResult =
       readonly bookings: readonly Booking[];
       readonly pending: readonly PendingEntry[];
       readonly balance: BookedBalance;
+      readonly closingBalance: ClosingBalance;
       readonly session: string;
     }
   | { readonly kind: 'actionRequired'; readonly reason: FailureReason }

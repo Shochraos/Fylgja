@@ -426,7 +426,13 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
       harness.use(fakeIngBank('initial', 'mt940', { accountKey: keys?.account_key ?? '', ...window }).exchange);
       expect((await harness.call('POST', `/api/bank-logins/${loginId}/sync`, cookie)).status).toBe(202);
       await settled(harness, loginId, cookie);
-      expect(await rowCounts(harness.server.sql)).toMatchObject({ accounts: 1, sync_runs: 1, balance_snapshots: 1, sync_state: 1 });
+      expect(await rowCounts(harness.server.sql)).toMatchObject({
+        accounts: 1,
+        sync_runs: 1,
+        balance_snapshots: 1,
+        closing_balances: 1,
+        sync_state: 1,
+      });
       expect((await rowCounts(harness.server.sql)).bookings).toBeGreaterThan(0);
 
       const gate = Promise.withResolvers<void>();
@@ -478,6 +484,7 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
         bookings: 0,
         pending_bookings: 0,
         balance_snapshots: 0,
+        closing_balances: 0,
         sync_state: 0,
         account_access: 0,
         depots: 0,

@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test';
 import type { Delivery, StoredBooking } from '../src/banking/account-store';
-import { fakeIng, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { fakeIng, fakeIngBank, fakeNow, fakeWindow, privateCanary } from '../src/banking/fints/fake-ing-bank';
+import { createIngReader } from '../src/banking/fints/ing-reader';
 import type { BookedBalance, Booking, PendingEntry, ReadAccount, ReadResult, ReadWindow } from '../src/banking/fints/types';
 import { stateDigest } from '../src/banking/state-values';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
@@ -48,12 +49,14 @@ function confirmed(
   session = 'session-v1',
   observedAt = balance.observedAt,
   pending: readonly PendingEntry[] = [],
+  day: string = january.to,
 ): ReadResult {
-  return { kind: 'complete', bookings, pending, balance: { ...balance, observedAt }, session };
+  const closingBalance = { day, amountMinor: balance.amountMinor, currency: 'EUR' };
+  return { kind: 'complete', bookings, pending, balance: { ...balance, observedAt }, closingBalance, session };
 }
 
 function reader(bookings: readonly Booking[], session?: string, observedAt?: string): ReadAccount {
-  return async () => confirmed(bookings, session, observedAt);
+  return async (window) => confirmed(bookings, session, observedAt, [], window.to);
 }
 
 function saved(from: MemoryAccountStore = store) {
@@ -83,7 +86,7 @@ test('carries exact twin counts across overlapping windows and reopened stores',
   const more: ReadAccount = async (window, session) => {
     expect(window).toEqual(overlap);
     expect(session).toBe('session-v1');
-    return confirmed([purchase, purchase, purchase], 'session-v2', overlap.to);
+    return confirmed([purchase, purchase, purchase], 'session-v2', overlap.to, [], overlap.to);
   };
   expect(await syncAccount(freshStore, overlap, more)).toMatchObject({ kind: 'complete', added: 1 });
   expect(await syncAccount(freshStore, overlap, reader([purchase, purchase, purchase], undefined, overlap.to))).toMatchObject({
@@ -162,7 +165,14 @@ test('commits every window booking with its match key, occurrence and digests to
     textDigest: stateDigest(['text', booking.bankReference ?? null, booking.description ?? null]),
     referenceDigest: booking.bankReference ? stateDigest(['reference', booking.bankReference]) : null,
   });
-  const expected: Delivery = { bookings: [stored(purchase, 1), stored(twin, 2), stored(later, 1)], balance, added: 2, pending: [] };
+  const closingBalance = { day: overlap.to, amountMinor: balance.amountMinor, currency: 'EUR' };
+  const expected: Delivery = {
+    bookings: [stored(purchase, 1), stored(twin, 2), stored(later, 1)],
+    balance,
+    added: 2,
+    pending: [],
+    closingBalance,
+  };
   expect(store.deliveries.at(-1)).toEqual(expected);
   expect(ids(result.bookings)).toEqual(ids(expected.bookings));
   expect(ids(result.newBookings)).toEqual(ids(expected.bookings.slice(1)));
@@ -303,7 +313,10 @@ test('a committed delivery cannot be changed afterwards', async () => {
   attempt(() => {
     (result as unknown as { bookings: SyncedBooking[] }).bookings.push({ ...later, id: 'forged' });
   });
-  expect(attempts).toEqual([false, false, false, false]);
+  attempt(() => {
+    (delivery.closingBalance as { amountMinor: bigint }).amountMinor = 1n;
+  });
+  expect(attempts).toEqual([false, false, false, false, false]);
   expect(result).toMatchObject({ kind: 'complete', added: 1, bookings: [purchase], newBookings: [purchase], balance });
   expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete', added: 0 });
 });
@@ -319,7 +332,7 @@ test('advancing reads must include the committed frontier even after a historica
   let calls = 0;
   const observe: ReadAccount = async () => {
     calls++;
-    return confirmed([], 'next-session', advance.to);
+    return confirmed([], 'next-session', advance.to, [], advance.to);
   };
   expectSafeDiagnostic(await syncAccount(store, advance, observe)).toEqual({
     kind: 'incomplete',
@@ -375,7 +388,8 @@ test('an edited description keeps the booking ID and commits the new text', asyn
     { ...edited, id: originalSecond.id },
     { ...first, id: originalFirst.id },
   ];
-  expect(result).toEqual({ kind: 'complete', added: 0, bookings: expected, newBookings: [], balance, pending: [] });
+  const closingBalance = { day: january.to, amountMinor: balance.amountMinor, currency: 'EUR' };
+  expect(result).toEqual({ kind: 'complete', added: 0, bookings: expected, newBookings: [], balance, pending: [], closingBalance });
   expect(store.data.bookings.get(originalSecond.id)).toMatchObject(edited);
 });
 
@@ -522,6 +536,18 @@ test('accepts an authoritative empty booked period and refuses a pending row amo
   expect(store.deliveries).toHaveLength(2);
 });
 
+test.each(['mt940', 'camt'] as const)(
+  '%s: a confirmed empty period advances the checkpoint and stores its closing balance',
+  async (format) => {
+    const emptyStore = new MemoryAccountStore(fakeIng.accountKey);
+    const reader = createIngReader(fakeIng, fakeIngBank('empty-period', format).exchange, fakeNow);
+    const closingBalance = { day: fakeWindow.to, amountMinor: 10000n, currency: 'EUR' };
+    expect(await syncAccount(emptyStore, fakeWindow, reader)).toMatchObject({ kind: 'complete', added: 0, bookings: [], closingBalance });
+    expect(emptyStore.data.checkpoint?.through).toBe(fakeWindow.to);
+    expect(emptyStore.data.closingBalances).toEqual([closingBalance]);
+  },
+);
+
 test('passes checked copies of the pending entries to the delivery and the result', async () => {
   const extra = { ...reserved, entryStatus: 'pending', note: privateCanary } as PendingEntry;
   const result = await syncAccount(store, january, async () => confirmed([purchase], 'session-v1', balance.observedAt, [extra, undated]));
@@ -562,6 +588,7 @@ test.each([
     bookings: [purchase, later],
     pending: [],
     balance,
+    closingBalance: { day: january.to, amountMinor: balance.amountMinor, currency: 'EUR' },
     session: 'session-v2',
   } as const;
   const read = pending === undefined ? withoutPending : { ...withoutPending, pending };
@@ -571,6 +598,65 @@ test.each([
   expect(saved()).toEqual(before);
   expect(store.data.pending).toEqual([reserved]);
   expect(lastRun()).toBe('noChange');
+});
+
+function withClosing(closingBalance: unknown, bookings: readonly Booking[] = [purchase, later]): ReadAccount {
+  return async () => ({ ...confirmed(bookings, 'session-v2'), closingBalance }) as unknown as ReadResult;
+}
+
+async function expectNothingSaved(read: ReadAccount) {
+  expect(await syncAccount(store, january, reader([purchase]))).toMatchObject({ kind: 'complete' });
+  const before = saved();
+  const checkpoint = store.state().committed;
+  const deliveries = store.deliveries.length;
+  const result = await syncAccount(store, january, read);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'readResultInvalid' });
+  expect(saved()).toEqual(before);
+  expect(store.state().committed).toEqual(checkpoint);
+  expect(store.data.bookings.size).toBe(1);
+  expect(store.deliveries).toHaveLength(deliveries);
+  expect(lastRun()).toBe('noChange');
+}
+
+test('a complete read delivers its closing balance', async () => {
+  const closingBalance = { day: january.to, amountMinor: -9_007_199_254_740_993n, currency: 'EUR' };
+  const result = await syncAccount(store, january, withClosing({ ...closingBalance, note: privateCanary }));
+  if (result.kind !== 'complete') throw new Error('expected a complete sync');
+  expect(result.closingBalance).toEqual(closingBalance);
+  expect(Object.isFrozen(result.closingBalance)).toBe(true);
+  expect(store.deliveries.at(-1)?.closingBalance).toEqual(closingBalance);
+  expect(store.data.closingBalances).toEqual([closingBalance]);
+  expect(JSON.stringify(result, (_key, value) => (typeof value === 'bigint' ? value.toString() : value))).not.toContain(privateCanary);
+});
+
+test('a complete read without a closing balance is incomplete and saves nothing', async () => {
+  const { closingBalance: _closing, ...withoutClosing } = confirmed([purchase, later], 'session-v2') as Extract<
+    ReadResult,
+    { kind: 'complete' }
+  >;
+  await expectNothingSaved(async () => withoutClosing as unknown as ReadResult);
+});
+
+test('a closing balance on another day than the window end is incomplete', async () => {
+  await expectNothingSaved(withClosing({ day: '2026-01-30', amountMinor: balance.amountMinor, currency: 'EUR' }));
+});
+
+test('a closing balance in another currency than the booked balance is incomplete', async () => {
+  await expectNothingSaved(withClosing({ day: january.to, amountMinor: balance.amountMinor, currency: 'USD' }));
+});
+
+test.each([
+  ['null', null],
+  ['a list', [january.to, balance.amountMinor, 'EUR']],
+  ['an invalid day', { day: '2026-02-30', amountMinor: 1n, currency: 'EUR' }],
+  ['a day after the window end', { day: '2026-02-01', amountMinor: 1n, currency: 'EUR' }],
+  ['a number amount', { day: january.to, amountMinor: 1, currency: 'EUR' }],
+  ['a string amount', { day: january.to, amountMinor: '1', currency: 'EUR' }],
+  ['an oversized amount', { day: january.to, amountMinor: 10n ** 200n, currency: 'EUR' }],
+  ['a lower-case currency', { day: january.to, amountMinor: 1n, currency: 'eur' }],
+  ['no currency', { day: january.to, amountMinor: 1n }],
+] as const)('a closing balance with %s is incomplete and saves nothing', async (_name, closingBalance) => {
+  await expectNothingSaved(withClosing(closingBalance));
 });
 
 test('a failed delivery keeps the stored pending entries', async () => {
@@ -633,7 +719,14 @@ test('unconfirmed and malformed reads cannot commit a new snapshot', async () =>
     { kind: 'failed', authRejected: false, reason: 'transportFailed' },
     confirmed([purchase], 'session\nwire-message'),
     confirmed([{ ...purchase, bookingDate: '2026-02-01' }]),
-    { kind: 'complete', bookings: [purchase], pending: [], balance: { ...balance, observedAt: '2026-02-30' }, session: 'session-v2' },
+    {
+      kind: 'complete',
+      bookings: [purchase],
+      pending: [],
+      balance: { ...balance, observedAt: '2026-02-30' },
+      closingBalance: { day: january.to, amountMinor: balance.amountMinor, currency: 'EUR' },
+      session: 'session-v2',
+    },
   ];
   for (const result of cases) {
     const synced = await syncAccount(store, january, async () => result);

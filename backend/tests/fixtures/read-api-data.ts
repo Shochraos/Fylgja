@@ -87,6 +87,48 @@ export function seedRun(
     returning id`);
 }
 
+export interface ClosingRun {
+  readonly from: string;
+  readonly to: string;
+  readonly day: string;
+  readonly amountMinor: bigint;
+  readonly finishedAt: string;
+}
+
+export async function seedClosingRun(sql: SQL, accountId: string, run: ClosingRun): Promise<string> {
+  const runId = await one(sql`
+    insert into sync_runs (account_id, started_at, finished_at, window_from, window_to, result, reason, added)
+    values (${accountId}, ${run.finishedAt}, ${run.finishedAt}, ${run.from}, ${run.to}, 'complete', null, 0)
+    returning id`);
+  await sql`
+    insert into closing_balances (account_id, sync_run_id, day, amount_minor, currency)
+    values (${accountId}, ${runId}, ${run.day}, ${run.amountMinor.toString()}, 'EUR')`;
+  return runId;
+}
+
+export function seedSnapshot(sql: SQL, accountId: string, runId: string, amountMinor: bigint, observedAt: string): Promise<string> {
+  return one(sql`
+    insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
+    values (${accountId}, 'booked', ${amountMinor.toString()}, 'EUR', ${observedAt}, ${runId})
+    returning id`);
+}
+
+export async function grantViewer(
+  sql: SQL,
+  userId: string,
+  item: { readonly accountId?: string; readonly depotId?: string },
+): Promise<void> {
+  if (item.accountId !== undefined)
+    await sql`insert into account_access (account_id, user_id, role) values (${item.accountId}, ${userId}, 'viewer')`;
+  if (item.depotId !== undefined)
+    await sql`insert into depot_access (depot_id, user_id, role) values (${item.depotId}, ${userId}, 'viewer')`;
+}
+
+export async function pinHeldTimes(sql: SQL, held: HeldData, at: string): Promise<void> {
+  await sql`update sync_runs set started_at = ${at}, finished_at = ${at} where account_id = ${held.accountId}`;
+  await sql`update depot_statements set observed_at = ${at} where depot_id = ${held.depotId}`;
+}
+
 export function bookingId(accountId: string, index: number): string {
   return stateDigest(['read-api-booking', accountId, index]);
 }

@@ -55,6 +55,7 @@ const complete: ReadResult = {
     },
   ],
   balance: { kind: 'booked', amountMinor: 1200n, currency: 'EUR', observedAt: '2026-01-31T00:00:00.000Z' },
+  closingBalance: { day: range.to, amountMinor: 1200n, currency: 'EUR' },
 };
 
 interface ReadCall {
@@ -370,6 +371,7 @@ test('continuesAfter is true for complete and false for busy and authHalted', ()
     newBookings: [],
     balance: { kind: 'booked', amountMinor: 0n, currency: 'EUR', observedAt: '2026-01-31T00:00:00.000Z' },
     pending: [],
+    closingBalance: { day: '2026-01-31', amountMinor: 0n, currency: 'EUR' },
   };
   expect(continuesAfter(done)).toBe(true);
   for (const result of stopping) expect(continuesAfter(result)).toBe(false);
