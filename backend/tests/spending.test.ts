@@ -14,7 +14,7 @@ function row(overrides: Partial<SpendingRow>): SpendingRow {
 }
 
 test('a category spends its net total, so a refund reduces it', () => {
-  expect(spendingTotals([row({ netMinor: -3800n, outgoingMinor: -5000n })])).toEqual([
+  expect(spendingTotals([row({ netMinor: -5000n, outgoingMinor: -5000n }), row({ netMinor: 1200n, outgoingMinor: 0n })])).toEqual([
     { currency: 'EUR', categoryId: 'food', pending: false, spentMinor: 3800n },
   ]);
 });
