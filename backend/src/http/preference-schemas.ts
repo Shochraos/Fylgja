@@ -1,7 +1,17 @@
 import { z } from 'zod';
+import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
 import { histories } from '../preferences/view-options';
 import { viewPages } from '../preferences/view-pages';
-import { preferencesResponse } from './auth-schemas';
+
+export const preferencesResponse = z.object({
+  locale: z.enum(locales),
+  weekStart: z.enum(weekStarts),
+  theme: z.enum(themes),
+  colourScheme: z.enum(colourSchemes),
+  startPage: z.enum(startPages),
+  hideAmounts: z.boolean(),
+  compactTables: z.boolean(),
+});
 
 export const preferenceChangeBody = z.record(z.string(), z.unknown());
 

@@ -92,32 +92,6 @@ describe.skipIf(!databaseAvailable)('profile routes', () => {
     });
   });
 
-  test('me answers the user, no photo and the default preferences for a fresh user', async () => {
-    await withServer(async (server) => {
-      const alice = await member(server, 'alice');
-      const response = await call(server, 'GET', '/api/auth/me', alice.cookie);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ user: userJson(alice.user), hasPhoto: false, preferences: defaultPreferences });
-    });
-  });
-
-  test('me answers a stored photo and stored preferences', async () => {
-    await withServer(async (server) => {
-      const alice = await member(server, 'alice');
-      await server.app.preferences.change(alice.user.id, { theme: 'dark', colourScheme: 'nord' }, apiServerStart);
-      await expectAnswer(
-        await send(server, 'PUT', '/api/profile/photo', alice.cookie, { contentType: 'image/png', data: base64(pngBytes) }),
-        204,
-      );
-      const response = await call(server, 'GET', '/api/auth/me', alice.cookie);
-      expect(await response.json()).toEqual({
-        user: userJson(alice.user),
-        hasPhoto: true,
-        preferences: { ...defaultPreferences, theme: 'dark', colourScheme: 'nord' },
-      });
-    });
-  });
-
   test('during a forced password change me answers 200 and every profile route passwordChangeRequired', async () => {
     await withServer(async (server) => {
       const alice = await member(server, 'alice');
@@ -249,6 +223,35 @@ describe.skipIf(!databaseAvailable)('profile routes', () => {
         'photoTooLarge',
       );
       expect(await server.app.photos.exists(alice.user.id)).toBe(false);
+    });
+  });
+
+  test('without a session a photo body of 3 MiB plus one byte answers invalidRequest before the session check', async () => {
+    await withServer(async (server) => {
+      const prefix = '{"contentType":"image/png","data":"';
+      const body = `${prefix}${'A'.repeat(3_145_729 - prefix.length - 2)}"}`;
+      expect(body.length).toBe(3_145_729);
+      const headers = { origin: server.origin, 'content-type': 'application/json' };
+      const declared = await fetch(`${server.base}/api/profile/photo`, {
+        method: 'PUT',
+        headers: { ...headers, 'content-length': String(body.length) },
+        body,
+      });
+      await expectAnswer(declared, 400, 'invalidRequest');
+      const bytes = new TextEncoder().encode(body);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let offset = 0; offset < bytes.length; offset += 65_536) controller.enqueue(bytes.subarray(offset, offset + 65_536));
+          controller.close();
+        },
+      });
+      const streamed = await fetch(`${server.base}/api/profile/photo`, {
+        method: 'PUT',
+        headers,
+        body: stream,
+        duplex: 'half',
+      } as RequestInit);
+      await expectAnswer(streamed, 400, 'invalidRequest');
     });
   });
 

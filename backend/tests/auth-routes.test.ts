@@ -239,6 +239,31 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
     });
   });
 
+  test('me answers the user, no photo and the default preferences for a fresh user', async () => {
+    await withServer(async ({ app, get, post }) => {
+      const alice = await seedUser(app, 'alice', alicePassword);
+      const cookie = sessionCookieOf(await post('/api/auth/login', { username: 'alice', password: alicePassword }));
+      const response = await get('/api/auth/me', cookie);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ user: userJson(alice), hasPhoto: false, preferences: defaultPreferences });
+    });
+  });
+
+  test('me answers a stored photo and stored preferences', async () => {
+    await withServer(async ({ app, get, post }) => {
+      const alice = await seedUser(app, 'alice', alicePassword);
+      await app.preferences.change(alice.id, { theme: 'dark', colourScheme: 'nord' }, start);
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+      expect(await app.photos.replace(alice.id, { contentType: 'image/png', bytes: png }, start)).toBe('saved');
+      const cookie = sessionCookieOf(await post('/api/auth/login', { username: 'alice', password: alicePassword }));
+      expect(await (await get('/api/auth/me', cookie)).json()).toEqual({
+        user: userJson(alice),
+        hasPhoto: true,
+        preferences: { ...defaultPreferences, theme: 'dark', colourScheme: 'nord' },
+      });
+    });
+  });
+
   test('me requires a session', async () => {
     await withServer(async ({ get }) => {
       await expectFailure(await get('/api/auth/me'), 401, 'signInRequired');

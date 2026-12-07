@@ -79,7 +79,7 @@ export function createProfileRoutes(context: AppContext) {
       async (c) => {
         const photo = await context.photos.read(c.var.user.id);
         if (photo === undefined) return fail(c, 'notFound');
-        return c.body(Uint8Array.from(photo.bytes), 200, { 'Content-Type': photo.contentType, 'Content-Disposition': 'inline' });
+        return c.body(photo.bytes, 200, { 'Content-Type': photo.contentType, 'Content-Disposition': 'inline' });
       },
     )
     .delete(

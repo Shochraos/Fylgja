@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
+import { preferencesResponse } from './preference-schemas';
 
 export const newUserBody = z.object({
   username: z.unknown().optional(),
@@ -22,16 +22,6 @@ export const userResponse = z.object({
 });
 
 export const signedInResponse = z.object({ user: userResponse });
-
-export const preferencesResponse = z.object({
-  locale: z.enum(locales),
-  weekStart: z.enum(weekStarts),
-  theme: z.enum(themes),
-  colourScheme: z.enum(colourSchemes),
-  startPage: z.enum(startPages),
-  hideAmounts: z.boolean(),
-  compactTables: z.boolean(),
-});
 
 export const meResponse = z.object({ user: userResponse, hasPhoto: z.boolean(), preferences: preferencesResponse });
 
