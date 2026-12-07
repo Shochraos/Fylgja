@@ -44,6 +44,13 @@ async function accessSummary(sql: SQL, table: string) {
     from ${sql(table)}`;
 }
 
+async function grantedAtShapes(sql: SQL) {
+  return sql`
+    select table_name, is_nullable, data_type, column_default from information_schema.columns
+    where table_schema = 'public' and column_name = 'granted_at' and table_name in ${sql([...accessTables])}
+    order by table_name`;
+}
+
 async function withSharingVersion(run: (sql: SQL, seeded: Seeded) => Promise<void>): Promise<void> {
   await withDatabaseAtMigration(manualMigration, async (database) => {
     const seeded = await withClient(database, seedManualVersion);
@@ -56,6 +63,14 @@ describe.skipIf(!databaseAvailable)('the sharing migration', () => {
   test('keeps every access row with granted_by null and a granted_at', async () => {
     await withSharingVersion(async (sql) => {
       for (const table of accessTables) expect(await accessSummary(sql, table)).toEqual([{ n: 1, ungranted: 1, dated: 1 }]);
+      expect(await grantedAtShapes(sql)).toEqual(
+        accessTables.map((table) => ({
+          table_name: table,
+          is_nullable: 'NO',
+          data_type: 'timestamp with time zone',
+          column_default: 'now()',
+        })),
+      );
       expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 12 }]);
     });
   });
