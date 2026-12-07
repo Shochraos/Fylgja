@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
-import { defaultPreferences } from '../src/preferences/preference-values';
+import { defaultPreferences, type Preferences } from '../src/preferences/preference-values';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresUserPreferences } from '../src/storage/postgres-user-preferences';
 import { seedBareUser } from './fixtures/held-data';
@@ -11,6 +11,7 @@ import type { RaceDatabase } from './fixtures/user-lock-race';
 
 const now = new Date('2026-12-07T10:00:00.000Z');
 const later = new Date('2026-12-07T11:00:00.000Z');
+const missingUser = '00000000-0000-4000-8000-000000000000';
 
 async function withPreferences(
   run: (preferences: PostgresUserPreferences, sql: SQL, race: RaceDatabase) => Promise<void>,
@@ -65,8 +66,8 @@ describe.skipIf(!databaseAvailable)('PostgresUserPreferences', () => {
   test('a first change stores the defaults with the change and returns the full preferences', async () => {
     await withPreferences(async (preferences, sql) => {
       const userId = await seedBareUser(sql, 'alice');
-      const changed = await preferences.change(userId, { theme: 'dark', hideAmounts: true }, now);
-      expect(changed).toEqual({ ...defaultPreferences, theme: 'dark', hideAmounts: true });
+      const changed = { ...defaultPreferences, theme: 'dark', hideAmounts: true } as const;
+      expect(await preferences.change(userId, { theme: 'dark', hideAmounts: true }, now)).toEqual(changed);
       expect(await preferences.read(userId)).toEqual(changed);
       const [row]: { updated_at: Date }[] = await sql`select updated_at from user_preferences where user_id = ${userId}`;
       expect(row?.updated_at).toEqual(now);
@@ -94,6 +95,39 @@ describe.skipIf(!databaseAvailable)('PostgresUserPreferences', () => {
       expect(await preferences.read(userId)).toEqual({ ...defaultPreferences, colourScheme: 'nord' });
       expect(await preferences.read(userId.toUpperCase())).toEqual({ ...defaultPreferences, colourScheme: 'nord' });
       expect(await storedRows(sql)).toBe(1);
+    });
+  });
+
+  test('an extra userId key in a change never moves the row and the known field still applies', async () => {
+    await withPreferences(async (preferences, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      await preferences.change(alice, { locale: 'en-GB' }, now);
+      const smuggled = { theme: 'dark', userId: bob } as unknown as Partial<Preferences>;
+      expect(await preferences.change(alice, smuggled, later)).toEqual({ ...defaultPreferences, locale: 'en-GB', theme: 'dark' });
+      const rows: { user_id: string; theme: string }[] = await sql`select user_id, theme from user_preferences`;
+      expect(rows).toEqual([{ user_id: alice, theme: 'dark' }]);
+    });
+  });
+
+  test('a first change carrying an extra userId key stores the row under the caller', async () => {
+    await withPreferences(async (preferences, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const smuggled = { theme: 'dark', userId: bob } as unknown as Partial<Preferences>;
+      await preferences.change(alice, smuggled, now);
+      const rows: { user_id: string; theme: string }[] = await sql`select user_id, theme from user_preferences`;
+      expect(rows).toEqual([{ user_id: alice, theme: 'dark' }]);
+    });
+  });
+
+  test('a change for a user deleted before the write is userMissing and stores nothing', async () => {
+    await withPreferences(async (preferences, sql) => {
+      const userId = await seedBareUser(sql, 'alice');
+      await sql`delete from users where id = ${userId}`;
+      expect(await preferences.change(userId, { theme: 'dark' }, now)).toBe('userMissing');
+      expect(await preferences.change(missingUser, { theme: 'dark' }, now)).toBe('userMissing');
+      expect(await storedRows(sql)).toBe(0);
     });
   });
 

@@ -10,6 +10,7 @@ import type { RaceDatabase } from './fixtures/user-lock-race';
 
 const now = new Date('2026-12-07T10:00:00.000Z');
 const later = new Date('2026-12-07T11:00:00.000Z');
+const missingUser = '00000000-0000-4000-8000-000000000000';
 
 const dashboard = {
   panelOpen: false,
@@ -46,12 +47,31 @@ describe.skipIf(!databaseAvailable)('PostgresViewOptions', () => {
   test('a replaced object reads back and a second replace overwrites it', async () => {
     await withViewOptions(async (viewOptions, sql) => {
       const userId = await seedBareUser(sql, 'alice');
-      await viewOptions.replace(userId, 'dashboard', dashboard, now);
+      expect(await viewOptions.replace(userId, 'dashboard', dashboard, now)).toBe('saved');
       expect(await viewOptions.read(userId, 'dashboard')).toEqual(dashboard);
-      await viewOptions.replace(userId, 'dashboard', { panelOpen: true }, later);
+      expect(await viewOptions.replace(userId, 'dashboard', { panelOpen: true }, later)).toBe('saved');
       expect(await viewOptions.read(userId, 'dashboard')).toEqual({ panelOpen: true });
       const [row]: { updated_at: Date }[] = await sql`select updated_at from user_view_options where user_id = ${userId}`;
       expect(row?.updated_at).toEqual(later);
+    });
+  });
+
+  test('a replace stores a jsonb object whose fields PostgreSQL can read', async () => {
+    await withViewOptions(async (viewOptions, sql) => {
+      const userId = await seedBareUser(sql, 'alice');
+      await viewOptions.replace(userId, 'dashboard', dashboard, now);
+      const [row]: { kind: string; history: string | null; panel: string | null }[] = await sql`
+        select jsonb_typeof(options) as kind, options->>'history' as history, options->>'panelOpen' as panel
+        from user_view_options where user_id = ${userId}`;
+      expect(row).toEqual({ kind: 'object', history: '24m', panel: 'false' });
+    });
+  });
+
+  test('a replace for a missing user is userMissing and stores nothing', async () => {
+    await withViewOptions(async (viewOptions, sql) => {
+      expect(await viewOptions.replace(missingUser, 'dashboard', dashboard, now)).toBe('userMissing');
+      const [row]: { n: number }[] = await sql`select count(*)::int as n from user_view_options`;
+      expect(row?.n).toBe(0);
     });
   });
 
@@ -101,7 +121,7 @@ describe.skipIf(!databaseAvailable)('PostgresViewOptions under a repeatable read
           values (${userId}, 'dashboard', ${{ panelOpen: true }}, now())`,
         (db) => new PostgresViewOptions(db).replace(userId, 'dashboard', dashboard, later),
       );
-      expect(outcomeOf(result)).toBeUndefined();
+      expect(outcomeOf(result)).toBe('saved');
       expect(await viewOptions.read(userId, 'dashboard')).toEqual(dashboard);
     }, 'repeatable read');
   });

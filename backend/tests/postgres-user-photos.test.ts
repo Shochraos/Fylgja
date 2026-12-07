@@ -10,6 +10,7 @@ import type { RaceDatabase } from './fixtures/user-lock-race';
 
 const now = new Date('2026-12-07T10:00:00.000Z');
 const later = new Date('2026-12-07T11:00:00.000Z');
+const missingUser = '00000000-0000-4000-8000-000000000000';
 
 const png = {
   contentType: 'image/png',
@@ -46,12 +47,23 @@ describe.skipIf(!databaseAvailable)('PostgresUserPhotos', () => {
   test('a stored photo reads back as a plain Uint8Array with identical bytes', async () => {
     await withPhotos(async (photos, sql) => {
       const userId = await seedBareUser(sql, 'alice');
-      await photos.replace(userId, png, now);
+      expect(await photos.replace(userId, png, now)).toBe('saved');
       const stored = await photos.read(userId);
       expect(stored?.contentType).toBe('image/png');
       expect(stored?.bytes.constructor).toBe(Uint8Array);
       expect([...(stored?.bytes ?? [])]).toEqual([...png.bytes]);
       expect(await photos.exists(userId)).toBe(true);
+    });
+  });
+
+  test('a replace for a user deleted before the write is userMissing and stores nothing', async () => {
+    await withPhotos(async (photos, sql) => {
+      const userId = await seedBareUser(sql, 'alice');
+      await sql`delete from users where id = ${userId}`;
+      expect(await photos.replace(userId, png, now)).toBe('userMissing');
+      expect(await photos.replace(missingUser, png, now)).toBe('userMissing');
+      const [row]: { n: number }[] = await sql`select count(*)::int as n from user_photos`;
+      expect(row?.n).toBe(0);
     });
   });
 
@@ -107,7 +119,7 @@ describe.skipIf(!databaseAvailable)('PostgresUserPhotos under a repeatable read 
           values (${userId}, 'image/png', ${Buffer.from(png.bytes)}, now())`,
         (db) => new PostgresUserPhotos(db).replace(userId, jpeg, later),
       );
-      expect(outcomeOf(result)).toBeUndefined();
+      expect(outcomeOf(result)).toBe('saved');
       expect((await photos.read(userId))?.contentType).toBe('image/jpeg');
     }, 'repeatable read');
   });

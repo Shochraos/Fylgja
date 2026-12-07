@@ -9,7 +9,6 @@ import {
   foreignKey,
   index,
   integer,
-  jsonb,
   numeric,
   pgTable,
   primaryKey,
@@ -30,6 +29,10 @@ import { viewPages } from '../preferences/view-options';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
+});
+
+const jsonbValue = customType<{ data: unknown; driverData: unknown }>({
+  dataType: () => 'jsonb',
 });
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -539,7 +542,7 @@ export const userViewOptions = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     page: text('page').notNull(),
-    options: jsonb('options').notNull(),
+    options: jsonbValue('options').notNull(),
     updatedAt: timestamptz('updated_at').notNull(),
   },
   (table) => [

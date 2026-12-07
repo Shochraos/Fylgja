@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
+import { requireValid } from '../banking/fints/checks';
 import { type PhotoContentType, photoContentTypes } from '../profile/photo-format';
 import type { Database } from './database';
+import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';
 import { userPhotos } from './schema';
 
@@ -10,10 +12,12 @@ export interface StoredPhoto {
 }
 
 const readCommitted = { isolationLevel: 'read committed' } as const;
+const missingUser = { sqlState: '23503', constraint: 'user_photos_user_id_users_id_fk' } as const;
 
-function photoOf(contentType: string, bytes: Uint8Array): StoredPhoto | undefined {
+function photoOf(contentType: string, bytes: Uint8Array): StoredPhoto {
   const known = photoContentTypes.find((type) => type === contentType);
-  return known === undefined ? undefined : { contentType: known, bytes: Uint8Array.from(bytes) };
+  requireValid(known !== undefined, 'stateUnreadable');
+  return { contentType: known, bytes: Uint8Array.from(bytes) };
 }
 
 export class PostgresUserPhotos {
@@ -36,15 +40,21 @@ export class PostgresUserPhotos {
     return row !== undefined;
   }
 
-  replace(userId: string, photo: StoredPhoto, now: Date): Promise<void> {
+  async replace(userId: string, photo: StoredPhoto, now: Date): Promise<'saved' | 'userMissing'> {
     const { contentType, bytes } = photo;
-    return this.#db.transaction(async (tx) => {
-      await requireReadCommitted(tx);
-      await tx
-        .insert(userPhotos)
-        .values({ userId: userId.toLowerCase(), contentType, bytes, updatedAt: now })
-        .onConflictDoUpdate({ target: userPhotos.userId, set: { contentType, bytes, updatedAt: now } });
-    }, readCommitted);
+    try {
+      return await this.#db.transaction(async (tx) => {
+        await requireReadCommitted(tx);
+        await tx
+          .insert(userPhotos)
+          .values({ userId: userId.toLowerCase(), contentType, bytes, updatedAt: now })
+          .onConflictDoUpdate({ target: userPhotos.userId, set: { contentType, bytes, updatedAt: now } });
+        return 'saved' as const;
+      }, readCommitted);
+    } catch (error) {
+      if (hasPostgresError(error, missingUser)) return 'userMissing';
+      throw error;
+    }
   }
 
   remove(userId: string): Promise<void> {
