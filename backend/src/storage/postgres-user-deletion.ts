@@ -39,7 +39,8 @@ async function deleteOwnedManualAccounts(tx: Transaction, userId: string): Promi
   await tx.delete(manualAccounts).where(inArray(manualAccounts.id, owned));
 }
 
-export async function deleteUserWithData(tx: Transaction, userId: string): Promise<'done' | 'syncRunning'> {
+export async function deleteUserWithData(tx: Transaction, requestedId: string): Promise<'done' | 'syncRunning'> {
+  const userId = requestedId.toLowerCase();
   await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
   const logins = await lockLoginsForDeletion(tx, await heldLoginIds(tx, userId));
   if (logins === 'syncRunning') return 'syncRunning';

@@ -195,6 +195,25 @@ describe.skipIf(!databaseAvailable)('admin user routes', () => {
     });
   });
 
+  test('delete with the user id in uppercase deletes a detached account the user alone owned', async () => {
+    await withServer(async (server) => {
+      const root = await seedUser(server.app, 'root', true);
+      const bob = await seedUser(server.app, 'bob', false);
+      const sole = await seedHeldData(server.sql, root.id, 'root-login');
+      await server.sql`update account_access set user_id = ${bob.id} where account_id = ${sole.accountId}`;
+      await server.sql`update accounts set login_id = null`;
+      const rootCookie = await signIn(server, 'root');
+      expect((await server.send('DELETE', `/api/admin/users/${bob.id.toUpperCase()}`, {}, rootCookie)).status).toBe(204);
+      expect(await server.app.users.findById(bob.id)).toBeUndefined();
+      expect(await server.sql`select id from accounts`).toEqual([]);
+      expect(
+        await server.sql`
+          select id from accounts a
+          where not exists (select 1 from account_access x where x.account_id = a.id and x.role = 'owner')`,
+      ).toEqual([]);
+    });
+  });
+
   test('delete answers 409 syncRunning and deletes nothing while a sync holds the login', async () => {
     await withServer(async (server) => {
       await seedUser(server.app, 'root', true);

@@ -42,6 +42,12 @@ async function everyRow(sql: SQL): Promise<Record<string, unknown[]>> {
   return rows;
 }
 
+function ownerlessAccounts(sql: SQL): Promise<{ id: string }[]> {
+  return sql`
+    select id from accounts a
+    where not exists (select 1 from account_access x where x.account_id = a.id and x.role = 'owner')`;
+}
+
 async function userIds(sql: SQL): Promise<string[]> {
   return (await sql`select id from users order by username`).map((row: { id: string }) => row.id);
 }
@@ -102,6 +108,25 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
       expect(await sql`select count(*)::int as n from bookings where account_id = ${joint.accountId}`).toEqual([{ n: 1 }]);
     });
   });
+
+  test.each(['helper', 'admin store'] as const)(
+    'the %s deletes a detached account the user alone owned when given the user id in uppercase',
+    async (caller) => {
+      await withDeletion(async (db, sql) => {
+        const alice = await seedBareUser(sql, 'alice');
+        const bob = await seedBareUser(sql, 'bob');
+        const sole = await seedHeldData(sql, bob, 'bob-login');
+        await sql`update account_access set user_id = ${alice} where account_id = ${sole.accountId}`;
+        await sql`update accounts set login_id = null`;
+        const upper = alice.toUpperCase();
+        const result = caller === 'helper' ? await remove(db, upper) : await new PostgresUserAdminStore(db).deleteUser(upper);
+        expect(result).toBe('done');
+        expect(await userIds(sql)).toEqual([bob]);
+        expect(await sql`select id from accounts`).toEqual([]);
+        expect(await ownerlessAccounts(sql)).toEqual([]);
+      });
+    },
+  );
 
   test('refuses with syncRunning and deletes nothing while a detached account it would delete is locked', async () => {
     await withDeletion(async (db, sql) => {

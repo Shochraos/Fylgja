@@ -93,7 +93,7 @@ export class PostgresUserAdminStore implements UserAdminStore {
       const locked = await lockTarget(tx, id);
       if (locked === undefined) return 'notFound';
       if (leavesNoActiveAdmin(locked.admins, locked.target, null)) return 'lastAdmin';
-      return deleteUserWithData(tx, id);
+      return deleteUserWithData(tx, locked.target.id);
     });
   }
 
