@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
-import { closeDatabase, type Database, openDatabase, type Transaction } from '../src/storage/database';
+import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { decideCopy, type OwnedCopy } from '../src/storage/postgres-account-reattach';
 import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
 import { PostgresShares } from '../src/storage/postgres-shares';
@@ -10,6 +10,7 @@ import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { type HeldData, seedBareUser, seedHeldData } from './fixtures/held-data';
 import { type Holder, oneWhileHeld, outcomeOf, outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import { withClient } from './fixtures/postgres-store';
+import { beforeSelect } from './fixtures/select-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 import type { RaceDatabase } from './fixtures/user-lock-race';
 
@@ -111,28 +112,6 @@ function revokingBob(accountId: string, bob: string) {
   };
 }
 
-function wrapped<T extends object>(target: T, beforeThen: (builder: object) => Promise<void>): T {
-  const proxy: T = new Proxy(target, {
-    get(inner, property) {
-      const value = Reflect.get(inner, property, inner);
-      if (property === 'then' && typeof value === 'function')
-        return (resolve: unknown, reject: unknown) => beforeThen(inner).then(() => value.call(inner, resolve, reject));
-      if (typeof value !== 'function') return value;
-      return (...args: unknown[]) => {
-        const result = value.apply(inner, args);
-        if (result === inner) return proxy;
-        return result !== null && typeof result === 'object' && !(result instanceof Promise) ? wrapped(result, beforeThen) : result;
-      };
-    },
-  });
-  return proxy;
-}
-
-function renderedSql(builder: object): string {
-  const render = (builder as { toSQL?: () => { sql: string } }).toSQL;
-  return typeof render === 'function' ? render.call(builder).sql : '';
-}
-
 function isOwnedCopiesRead(statement: string): boolean {
   return statement.includes('"bank_code"') && statement.includes('"created_at"') && statement.includes('"account_access"');
 }
@@ -155,33 +134,6 @@ async function datedCopies(sql: SQL, alice: string, bob: string, count: number, 
   for (const [index, id] of ordered.entries())
     await sql`update accounts set created_at = ${new Date(early.getTime() + index * 86_400_000)} where id = ${id}`;
   return ordered;
-}
-
-function beforeSelect(db: Database, inject: (statement: string, position: number) => Promise<void>): Database {
-  return new Proxy(db, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (property !== 'transaction') return typeof value === 'function' ? value.bind(target) : value;
-      return (run: (tx: Transaction) => Promise<unknown>, config?: Parameters<Database['transaction']>[1]) =>
-        target.transaction((tx) => {
-          let selects = 0;
-          const hooked = new Proxy(tx, {
-            get(inner, name) {
-              const member = Reflect.get(inner, name, inner);
-              if (name !== 'select') return typeof member === 'function' ? member.bind(inner) : member;
-              return (...args: unknown[]) => {
-                selects += 1;
-                const position = selects;
-                return wrapped((member as (...values: unknown[]) => object).apply(inner, args), (builder) =>
-                  inject(renderedSql(builder), position),
-                );
-              };
-            },
-          });
-          return run(hooked);
-        }, config);
-    },
-  });
 }
 
 describe('re-attach decision', () => {

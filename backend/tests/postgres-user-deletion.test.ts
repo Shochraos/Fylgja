@@ -13,6 +13,7 @@ import { outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import { at, createdAccount, createdBank, type ManualFixture, rowCount, seedEntries, withManualData } from './fixtures/manual-data';
 import { withClient } from './fixtures/postgres-store';
 import { seedBookings } from './fixtures/read-api-data';
+import { beforeSelect } from './fixtures/select-hook';
 import { categoryOf, insertAccess, withShares } from './fixtures/share-data';
 import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -158,6 +159,31 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
           account_access: 0,
         }),
       );
+    });
+  });
+
+  test('locks the account rows and the access rows once and the logins in id order', async () => {
+    await withDeletion(async (db, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const joint = await seedHeldData(sql, alice, 'alice-login');
+      await seedHeldData(sql, alice, 'alice-second');
+      await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${bob}, 'owner')`;
+      const sole = await seedHeldData(sql, bob, 'bob-login');
+      await sql`update account_access set user_id = ${alice} where account_id = ${sole.accountId}`;
+      await sql`update accounts set login_id = null where id = ${sole.accountId}`;
+      const statements: string[] = [];
+      const hooked = beforeSelect(db, async (statement) => {
+        statements.push(statement);
+      });
+      expect(await hooked.transaction((tx) => deleteUserWithData(tx, alice), readCommitted)).toBe('done');
+      const locking = (table: string) =>
+        statements.filter((statement) => statement.includes(`from "${table}"`) && statement.endsWith(' for update'));
+      expect(locking('account_access')).toHaveLength(1);
+      expect(locking('accounts').filter((statement) => statement.includes('"login_id" from "accounts"'))).toHaveLength(1);
+      expect(locking('bank_logins').map((statement) => statement.includes('order by'))).toEqual([true]);
+      expect(await sql`select id, login_id from accounts order by id`).toEqual([{ id: joint.accountId, login_id: null }]);
+      expect(await sql`select user_id from account_access`).toEqual([{ user_id: bob }]);
     });
   });
 

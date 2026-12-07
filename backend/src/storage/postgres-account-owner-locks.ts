@@ -29,3 +29,14 @@ export async function lockAccountOwners(tx: Transaction, accountIds: readonly st
   for (const row of rows) if (row.role === 'owner') owners.get(row.accountId)?.push(row.userId);
   return owners;
 }
+
+export interface LockedOwnership {
+  readonly accounts: readonly LockedAccount[];
+  readonly owners: ReadonlyMap<string, readonly string[]>;
+}
+
+export async function lockAccountOwnership(tx: Transaction, accountIds: readonly string[]): Promise<LockedOwnership> {
+  const ids = [...new Set(accountIds)];
+  const accounts = await lockAccountRows(tx, ids);
+  return { accounts, owners: await lockAccountOwners(tx, ids) };
+}

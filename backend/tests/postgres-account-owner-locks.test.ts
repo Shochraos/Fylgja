@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { lockAccountOwners, lockAccountRows } from '../src/storage/postgres-account-owner-locks';
+import { lockAccountOwners, lockAccountOwnership, lockAccountRows } from '../src/storage/postgres-account-owner-locks';
 import { insertAccess, withShares } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
@@ -39,6 +39,31 @@ describe.skipIf(!databaseAvailable)('account owner locks', () => {
         ).rejects.toThrow();
       });
       expect(await db.transaction((tx) => lockAccountOwners(tx, []))).toEqual(new Map());
+    });
+  });
+
+  test('lock the rows and access rows of every account once, however often an id is given', async () => {
+    await withShares(async ({ db, sql, alice, bob, carol, items }) => {
+      await insertAccess(sql, 'account', items.account, carol, 'owner', alice.userId);
+      await db.transaction(async (tx) => {
+        const ownership = await lockAccountOwnership(tx, [items.account, bob.held.accountId, items.account]);
+        expect(ownership.accounts).toEqual(
+          [
+            { id: items.account, loginId: alice.held.loginId },
+            { id: bob.held.accountId, loginId: bob.held.loginId },
+          ].sort((left, right) => (left.id < right.id ? -1 : 1)),
+        );
+        expect(ownership.owners).toEqual(
+          new Map([
+            [items.account, [alice.userId, carol].sort()],
+            [bob.held.accountId, [bob.userId]],
+          ]),
+        );
+        await expect(sql`select 1 from accounts where id = ${bob.held.accountId} for update nowait`).rejects.toThrow();
+        await expect(
+          sql`select 1 from account_access where account_id = ${items.account} and user_id = ${carol} for update nowait`,
+        ).rejects.toThrow();
+      });
     });
   });
 });

@@ -1,6 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Transaction } from './database';
-import { lockAccountOwners, lockAccountRows } from './postgres-account-owner-locks';
+import { type LockedOwnership, lockAccountOwnership } from './postgres-account-owner-locks';
 import { lockUserAssignments } from './postgres-assignment-locks';
 import { deleteAccounts, deleteLockedLogins, lockLoginsForDeletion } from './postgres-login-deletion';
 import { ownerRows } from './postgres-manual-owner';
@@ -22,11 +22,16 @@ async function ownedAccountIds(tx: Transaction, userId: string): Promise<string[
   return rows.map((row) => row.id);
 }
 
-async function soleDetachedAccounts(tx: Transaction, userId: string, owned: readonly string[]): Promise<string[] | 'syncRunning'> {
-  const locked = await lockAccountRows(tx, owned);
-  const owners = await lockAccountOwners(tx, owned);
+async function soleDetachedAccounts(
+  tx: Transaction,
+  userId: string,
+  owned: readonly string[],
+  { accounts: locked, owners }: LockedOwnership,
+): Promise<string[] | 'syncRunning'> {
+  const ownedIds = new Set(owned);
   const sole: string[] = [];
   for (const { id, loginId } of locked) {
+    if (!ownedIds.has(id)) continue;
     const others = (owners.get(id) ?? []).some((owner) => owner !== userId);
     if (loginId !== null || others) continue;
     if ((await tryAccountLock(tx, id)) === 'busy') return 'syncRunning';
@@ -47,10 +52,10 @@ export async function deleteUserWithData(tx: Transaction, requestedId: string): 
   const logins = await lockLoginsForDeletion(tx, await heldLoginIds(tx, userId));
   if (logins === 'syncRunning') return 'syncRunning';
   const owned = await ownedAccountIds(tx, userId);
-  await lockAccountRows(tx, [...new Set([...logins.accountIds, ...owned])]);
-  const sole = await soleDetachedAccounts(tx, userId, owned);
+  const ownership = await lockAccountOwnership(tx, [...logins.accountIds, ...owned]);
+  const sole = await soleDetachedAccounts(tx, userId, owned, ownership);
   if (sole === 'syncRunning') return 'syncRunning';
-  await deleteLockedLogins(tx, logins);
+  await deleteLockedLogins(tx, logins, ownership);
   await deleteAccounts(tx, sole);
   await lockUserAssignments(tx, userId, null);
   await tx.delete(bookingCategories).where(eq(bookingCategories.userId, userId));
