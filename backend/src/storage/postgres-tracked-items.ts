@@ -1,17 +1,18 @@
-import { and, asc, count, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull } from 'drizzle-orm';
 import { type AccountKind, accountKindOf } from '../banking/account-kind';
 import { requireValid } from '../banking/fints/checks';
 import type { BankKind, EntryKind } from '../banking/listed-entry';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import type { Database, Transaction } from './database';
 import { paddedDepotNumber } from './depot-number';
+import { lockOwnedCopy } from './postgres-account-reattach';
 import { type RemoveResult, removeAccountFor } from './postgres-account-removal';
 import { hasPostgresError } from './postgres-errors';
 import { deleteDepots } from './postgres-login-deletion';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { requireReadCommitted } from './read-committed';
 import { accountAccess, accounts, bankLoginListing, bankLogins, depotAccess, depots } from './schema';
-import { trackingLockQuery, tryAccountLock, tryLoginLock } from './sync-locks';
+import { trackingLockQuery, tryLoginLock } from './sync-locks';
 import { isStoredUuid, isUuid } from './uuid-text';
 
 const lockNotAvailable = { sqlState: '55P03' } as const;
@@ -67,8 +68,6 @@ type Reader = Database | Transaction;
 
 type HeldLogin = { readonly kind: 'held'; readonly bankCode: string } | { readonly kind: 'notFound' | 'syncRunning' };
 
-type Detached = { readonly kind: 'detached'; readonly id: string } | { readonly kind: 'none' | 'syncRunning' };
-
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
 function refused(kind: TrackRefusal): TrackResult {
@@ -91,34 +90,6 @@ async function ownedDepotNumbers(db: Reader, userId: string): Promise<ReadonlySe
     .innerJoin(depots, eq(depots.id, depotAccess.depotId))
     .where(and(eq(depotAccess.userId, userId), eq(depotAccess.role, 'owner')));
   return new Set(rows.map((row) => paddedDepotNumber(row.depotNumber) ?? row.depotNumber));
-}
-
-function ownedDetached(tx: Transaction, userId: string, iban: string, bankCode: string, accountId?: string) {
-  return tx
-    .select({ id: accounts.id })
-    .from(accounts)
-    .innerJoin(accountAccess, eq(accountAccess.accountId, accounts.id))
-    .where(
-      and(
-        eq(accountAccess.userId, userId),
-        eq(accountAccess.role, 'owner'),
-        eq(accounts.iban, iban),
-        eq(accounts.bankCode, bankCode),
-        isNull(accounts.loginId),
-        accountId === undefined ? undefined : eq(accounts.id, accountId),
-      ),
-    );
-}
-
-async function lockDetached(tx: Transaction, userId: string, iban: string, bankCode: string): Promise<Detached> {
-  const [candidate] = await ownedDetached(tx, userId, iban, bankCode).orderBy(asc(accounts.createdAt), asc(accounts.id)).limit(1);
-  if (candidate === undefined) return { kind: 'none' };
-  const lock = await tryAccountLock(tx, candidate.id);
-  if (lock === 'busy') return { kind: 'syncRunning' };
-  if (lock === 'gone') return { kind: 'none' };
-  await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, candidate.id)).for('no key update');
-  const [still] = await ownedDetached(tx, userId, iban, bankCode, candidate.id);
-  return still === undefined ? { kind: 'none' } : { kind: 'detached', id: candidate.id };
 }
 
 async function lockHeldLogin(tx: Transaction, userId: string, loginId: string): Promise<HeldLogin> {
@@ -238,14 +209,14 @@ export class PostgresTrackedItems {
       const entry = (await listedEntries(tx, loginId, 'account')).find((candidate) => candidate.iban === input.iban);
       if (entry === undefined || entry.iban === null) return refused('notInListing');
       if (!entry.supported || entry.currency === null) return refused('entryUnsupported');
-      const detached = await lockDetached(tx, userId, entry.iban, login.bankCode);
-      if (detached.kind === 'syncRunning') return refused('syncRunning');
+      const copy = await lockOwnedCopy(tx, userId, entry.iban, login.bankCode);
+      if (copy.kind === 'syncRunning') return refused('syncRunning');
       if ((await accountsOn(tx, loginId)) >= maxAccountsPerLogin) return refused('trackLimitReached');
-      if ((await trackedIbans(tx, userId)).has(entry.iban)) return refused('alreadyTracked');
-      if (detached.kind === 'detached') {
-        const attached = await tx.update(accounts).set({ loginId }).where(eq(accounts.id, detached.id)).returning({ id: accounts.id });
+      if (copy.kind === 'alreadyTracked') return refused('alreadyTracked');
+      if (copy.kind === 'reattach') {
+        const attached = await tx.update(accounts).set({ loginId }).where(eq(accounts.id, copy.id)).returning({ id: accounts.id });
         requireValid(attached.length === 1, 'stateWriteFailed');
-        return { kind: 'tracked', id: detached.id } as const;
+        return { kind: 'tracked', id: copy.id } as const;
       }
       const kind = input.kind ?? accountKindOf(entry.bankKind);
       if (kind === null) return refused('kindRequired');

@@ -1,0 +1,230 @@
+import { describe, expect, test } from 'bun:test';
+import type { SQL } from 'bun';
+import { closeDatabase, type Database, openDatabase, type Transaction } from '../src/storage/database';
+import { decideCopy, type OwnedCopy } from '../src/storage/postgres-account-reattach';
+import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
+import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
+import { type HeldData, seedBareUser, seedHeldData } from './fixtures/held-data';
+import { type Holder, oneWhileHeld, outcomeOf } from './fixtures/held-transaction-race';
+import { withClient } from './fixtures/postgres-store';
+import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import type { RaceDatabase } from './fixtures/user-lock-race';
+
+const ing = '50010517';
+const heldIban = 'DE02500105170000000000';
+const early = new Date('2026-01-01T00:00:00.000Z');
+const late = new Date('2026-01-02T00:00:00.000Z');
+
+interface Fixture {
+  readonly race: RaceDatabase;
+  readonly sql: SQL;
+  readonly items: PostgresTrackedItems;
+  readonly alice: string;
+  readonly bob: string;
+}
+
+function copy(id: string, overrides: Partial<OwnedCopy> = {}): OwnedCopy {
+  return { id, loginId: null, bankCode: ing, createdAt: early, ...overrides };
+}
+
+async function withReattach(run: (fixture: Fixture) => Promise<void>): Promise<void> {
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
+    try {
+      await withClient(database, async (sql) => {
+        const alice = await seedBareUser(sql, 'alice');
+        const bob = await seedBareUser(sql, 'bob');
+        await run({ race: { database, db, sql }, sql, items: new PostgresTrackedItems(db), alice, bob });
+      });
+    } finally {
+      await closeDatabase(db);
+    }
+  });
+}
+
+async function ownLogin(sql: SQL, db: Database, userId: string): Promise<string> {
+  const id = crypto.randomUUID();
+  await sql`insert into bank_logins (id, login_key, bank_code, updated_at, user_id) values (${id}, ${id}, ${ing}, now(), ${userId})`;
+  await new PostgresLoginRuns(db).replaceListing(
+    id,
+    [{ labels: {}, entryKind: 'account', iban: heldIban, depotNumber: null, currency: 'EUR', bankKind: 'checking', supported: true }],
+    early,
+  );
+  return id;
+}
+
+async function coOwned(sql: SQL, alice: string, bob: string, key: string): Promise<HeldData> {
+  const held = await seedHeldData(sql, alice, key);
+  await sql`insert into account_access (account_id, user_id, role) values (${held.accountId}, ${bob}, 'owner')`;
+  return held;
+}
+
+async function detachedCopy(sql: SQL, alice: string, bob: string, key: string): Promise<HeldData> {
+  const held = await coOwned(sql, alice, bob, key);
+  await sql`update accounts set login_id = null where id = ${held.accountId}`;
+  return held;
+}
+
+function ownedBy(sql: SQL, userId: string): Promise<{ id: string; login_id: string | null }[]> {
+  return sql`
+    select a.id, a.login_id from accounts a join account_access x on x.account_id = a.id
+    where x.user_id = ${userId} and x.role = 'owner' and a.iban = ${heldIban} order by a.created_at, a.id`;
+}
+
+function revokingBob(accountId: string, bob: string) {
+  return async (holder: Holder) => {
+    await holder`select id from accounts where id = ${accountId} for no key update`;
+    await holder`delete from account_access where account_id = ${accountId} and user_id = ${bob}`;
+  };
+}
+
+function wrapped<T extends object>(target: T, beforeThen: () => Promise<void>): T {
+  const proxy: T = new Proxy(target, {
+    get(inner, property) {
+      const value = Reflect.get(inner, property, inner);
+      if (property === 'then' && typeof value === 'function')
+        return (resolve: unknown, reject: unknown) => beforeThen().then(() => value.call(inner, resolve, reject));
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        const result = value.apply(inner, args);
+        if (result === inner) return proxy;
+        return result !== null && typeof result === 'object' && !(result instanceof Promise) ? wrapped(result, beforeThen) : result;
+      };
+    },
+  });
+  return proxy;
+}
+
+function beforeSelect(db: Database, at: number, inject: () => Promise<void>): Database {
+  return new Proxy(db, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property !== 'transaction') return typeof value === 'function' ? value.bind(target) : value;
+      return (run: (tx: Transaction) => Promise<unknown>, config?: Parameters<Database['transaction']>[1]) =>
+        target.transaction((tx) => {
+          let selects = 0;
+          const hooked = new Proxy(tx, {
+            get(inner, name) {
+              const member = Reflect.get(inner, name, inner);
+              if (name !== 'select') return typeof member === 'function' ? member.bind(inner) : member;
+              return (...args: unknown[]) => {
+                selects += 1;
+                const position = selects;
+                return wrapped((member as (...values: unknown[]) => object).apply(inner, args), async () => {
+                  if (position === at) await inject();
+                });
+              };
+            },
+          });
+          return run(hooked);
+        }, config);
+    },
+  });
+}
+
+describe('re-attach decision', () => {
+  test('any attached owned copy makes the IBAN already tracked, whatever its bank code', () => {
+    expect(decideCopy([copy('b'), copy('a', { loginId: 'login', bankCode: '12030000' })], ing)).toEqual({ kind: 'alreadyTracked' });
+  });
+
+  test('the oldest detached copy of the login bank code is re-attached, ties broken by the lowest id', () => {
+    const copies = [copy('0', { createdAt: late }), copy('2'), copy('1'), copy('00', { bankCode: '12030000', createdAt: new Date(0) })];
+    expect(decideCopy(copies, ing)).toEqual({ kind: 'reattach', id: '1' });
+  });
+
+  test('no copy or only copies of another bank code means a fresh insert', () => {
+    expect(decideCopy([], ing)).toEqual({ kind: 'insert' });
+    expect(decideCopy([copy('a', { bankCode: '12030000' })], ing)).toEqual({ kind: 'insert' });
+  });
+});
+
+describe.skipIf(!databaseAvailable)('postgres account re-attach', () => {
+  test('of several detached owned copies the oldest is re-attached even when the newest has the lowest id', async () => {
+    await withReattach(async ({ race, sql, items, alice, bob }) => {
+      const copies: string[] = [];
+      for (const key of ['first', 'second', 'third']) copies.push((await detachedCopy(sql, alice, bob, key)).accountId);
+      const [newest = '', tied = '', other = ''] = [...copies].sort();
+      await sql`update accounts set created_at = ${late} where id = ${newest}`;
+      await sql`update accounts set created_at = ${early} where id in ${sql([tied, other])}`;
+      const bobs = await ownLogin(sql, race.db, bob);
+      expect(await items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Joint' })).toEqual({ kind: 'tracked', id: tied });
+      expect((await ownedBy(sql, bob)).filter((row) => row.login_id !== null)).toEqual([{ id: tied, login_id: bobs }]);
+    });
+  });
+
+  test('a holder detach committing between any two reads of a track never leaves two owned copies', async () => {
+    await withReattach(async ({ race, sql }) => {
+      let injectedAt = 0;
+      for (let at = 1; injectedAt === at - 1; at += 1) {
+        const holder = await seedBareUser(sql, `holder-${at}`);
+        const owner = await seedBareUser(sql, `owner-${at}`);
+        const held = await coOwned(sql, holder, owner, `held-${at}`);
+        const owners = await ownLogin(sql, race.db, owner);
+        const hooked = beforeSelect(race.db, at, async () => {
+          const other = openDatabase(race.database);
+          try {
+            expect(await new PostgresTrackedItems(other).removeAccount(holder, held.accountId)).toBe('done');
+            injectedAt = at;
+          } finally {
+            await closeDatabase(other);
+          }
+        });
+        const result = await new PostgresTrackedItems(hooked).trackAccount(owner, owners, { iban: heldIban, displayName: 'Dup' });
+        expect([{ kind: 'alreadyTracked' }, { kind: 'tracked', id: held.accountId }]).toContainEqual(result);
+        expect(await ownedBy(sql, owner)).toHaveLength(1);
+      }
+      expect(injectedAt).toBeGreaterThan(2);
+    });
+  });
+
+  test('a co-owner re-attaching the copy to their login while the track waits makes the track alreadyTracked', async () => {
+    await withReattach(async ({ race, sql, items, alice, bob }) => {
+      const carol = await seedBareUser(sql, 'carol');
+      const held = await detachedCopy(sql, alice, bob, 'first');
+      await sql`insert into account_access (account_id, user_id, role) values (${held.accountId}, ${carol}, 'owner')`;
+      const carols = await ownLogin(sql, race.db, carol);
+      const bobs = await ownLogin(sql, race.db, bob);
+      const result = await oneWhileHeld(
+        race,
+        (holder) => holder`update accounts set login_id = ${carols} where id = ${held.accountId}`,
+        () => items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Mine' }),
+      );
+      expect(outcomeOf(result)).toEqual({ kind: 'alreadyTracked' });
+      expect(await sql`select login_id from accounts`).toEqual([{ login_id: carols }]);
+    });
+  });
+
+  test('a revoke of the copy while the track waits makes the track insert a fresh copy and leaves the copy detached', async () => {
+    await withReattach(async ({ race, sql, items, alice, bob }) => {
+      const held = await detachedCopy(sql, alice, bob, 'first');
+      const bobs = await ownLogin(sql, race.db, bob);
+      const outcome = outcomeOf(
+        await oneWhileHeld(race, revokingBob(held.accountId, bob), () =>
+          items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Mine' }),
+        ),
+      );
+      if (!('kind' in outcome) || outcome.kind !== 'tracked') throw new Error(`not tracked: ${JSON.stringify(outcome)}`);
+      expect(outcome.id).not.toBe(held.accountId);
+      expect(await sql`select login_id from accounts where id = ${held.accountId}`).toEqual([{ login_id: null }]);
+      expect(await ownedBy(sql, bob)).toEqual([{ id: outcome.id, login_id: bobs }]);
+    });
+  });
+
+  test('a revoke of the oldest copy while the track waits re-attaches the next detached copy', async () => {
+    await withReattach(async ({ race, sql, items, alice, bob }) => {
+      const oldest = await detachedCopy(sql, alice, bob, 'first');
+      const next = await detachedCopy(sql, alice, bob, 'second');
+      await sql`update accounts set created_at = ${early} where id = ${oldest.accountId}`;
+      await sql`update accounts set created_at = ${late} where id = ${next.accountId}`;
+      const bobs = await ownLogin(sql, race.db, bob);
+      const result = await oneWhileHeld(race, revokingBob(oldest.accountId, bob), () =>
+        items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Mine' }),
+      );
+      expect(outcomeOf(result)).toEqual({ kind: 'tracked', id: next.accountId });
+      expect(await sql`select id, login_id from accounts order by created_at`).toEqual([
+        { id: oldest.accountId, login_id: null },
+        { id: next.accountId, login_id: bobs },
+      ]);
+    });
+  });
+});

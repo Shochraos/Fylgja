@@ -35,6 +35,32 @@ async function waitersOrDone(sql: SQL, expected: number, done: () => boolean): P
   throw new Error('no operation waited for a lock');
 }
 
+export async function oneWhileHeld<T>(
+  { db, sql }: RaceDatabase,
+  hold: (holder: Holder) => Promise<unknown>,
+  run: (db: Database) => Promise<T>,
+  end: HolderEnd = 'commit',
+): Promise<PromiseSettledResult<T>> {
+  const holder = await sql.reserve();
+  let open = false;
+  let pending: Promise<unknown> | undefined;
+  try {
+    await holder`begin`;
+    open = true;
+    await hold(holder);
+    const running = started(run(db));
+    pending = running.outcome;
+    await waitersOrDone(sql, 1, running.done);
+    await holder.unsafe(end);
+    open = false;
+    return await running.outcome;
+  } finally {
+    if (open) await holder`rollback`;
+    await pending;
+    holder.release();
+  }
+}
+
 export async function raceWhileHeld<Left, Right>(
   { database, db, sql }: RaceDatabase,
   hold: (holder: Holder) => Promise<unknown>,
