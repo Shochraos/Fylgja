@@ -94,6 +94,22 @@ describe.skipIf(!databaseAvailable)('PostgresShares races', () => {
     });
   });
 
+  test("a viewer's own track that takes the IBAN first makes the racing promotion ibanTracked", async () => {
+    await withShares(async ({ sql, race, alice, carol, items }) => {
+      const loginId = await seedOwnLogin(sql, carol, heldIban);
+      await insertAccess(sql, 'account', items.account, carol, 'viewer', alice.userId);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select id from users where id = ${carol} for update`,
+        (db) => new PostgresTrackedItems(db).trackAccount(carol, loginId, { iban: heldIban, displayName: 'Own', kind: 'checking' }),
+        async (db) => ({ kind: await new PostgresShares(db).change('account', alice.userId, items.account, carol, 'owner') }),
+      );
+      expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
+      expect((await accessRows(sql, 'account', items.account)).find((row) => row.user_id === carol)?.role).toBe('viewer');
+      expect(await sql`select count(*)::int as n from accounts where login_id = ${loginId}`).toEqual([{ n: 1 }]);
+    });
+  });
+
   test('a promotion holding the tracking lock makes the racing track alreadyTracked', async () => {
     await withShares(async ({ sql, race, alice, carol, items }) => {
       const loginId = await seedOwnLogin(sql, carol, heldIban);
