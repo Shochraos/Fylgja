@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
+import { netWorth } from '../src/net-worth/net-worth-total';
 import { manualGroups } from '../src/read-api/manual-groups';
-import type { ManualItem } from '../src/read-api/net-worth-items';
+import { figureNow, type ManualItem } from '../src/read-api/net-worth-items';
 import type { ManualFigures } from '../src/storage/postgres-manual-reads';
 import { manualEntry, manualFigures } from './fixtures/manual-figures';
 
@@ -43,6 +44,21 @@ test('no group without a bank when every account sits under a bank', () => {
   const items = [item(manualFigures('giro', { bankId: 'bank-a' }))];
   expect(manualGroups(items, [bankA], monthEnd, all).map((group) => group.bank)).toEqual([bankA]);
   expect(manualGroups([], [], monthEnd, all)).toEqual([]);
+});
+
+test('an account under a bank that is not listed lands in the group without a bank and still adds up', () => {
+  const items = [
+    item(manualFigures('giro', { bankId: 'BANK-A', accountKind: 'checking', entries: [manualEntry('2026-01-03', 20n)] })),
+    item(manualFigures('stray', { bankId: 'bank-x', accountKind: 'savings', entries: [manualEntry('2026-01-12', 70n)] })),
+  ];
+  const groups = manualGroups(items, [bankA], monthEnd, all);
+  expect(groups.map((group) => [group.bank?.id ?? null, group.lastEntryDay, group.entries.map((entry) => entry.manual.id)])).toEqual([
+    ['bank-a', '2026-01-03', ['giro']],
+    [null, '2026-01-12', ['stray']],
+  ]);
+  const subtotalSum = groups.flatMap((group) => group.subtotals).reduce((sum, { amountMinor }) => sum + amountMinor, 0n);
+  const [total] = netWorth(items.map(figureNow), all).totals;
+  expect([subtotalSum, total?.totalMinor]).toEqual([90n, 90n]);
 });
 
 test('an account excluded by an option is listed as not counted and stays out of the subtotals', () => {

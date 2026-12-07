@@ -57,20 +57,27 @@ function group(bank: ManualBank | null, items: readonly ManualItem[], monthEnd: 
   };
 }
 
-function bankKey(bankId: string | null): string | null {
-  return bankId === null ? null : bankId.toLowerCase();
-}
-
 export function manualGroups(
   items: readonly ManualItem[],
   banks: readonly ManualBank[],
   monthEnd: string,
   options: NetWorthOptions,
 ): ManualGroup[] {
-  const under = (bankId: string | null) => items.filter((item) => bankKey(item.manual.bankId) === bankKey(bankId));
-  const unbanked = under(null);
+  const listed = new Set(banks.map((bank) => bank.id.toLowerCase()));
+  const keyOf = (item: ManualItem) => {
+    const key = item.manual.bankId?.toLowerCase() ?? null;
+    return key !== null && listed.has(key) ? key : null;
+  };
+  const unlisted = items.filter((item) => keyOf(item) === null);
   return [
-    ...banks.map((bank) => group(bank, under(bank.id), monthEnd, options)),
-    ...(unbanked.length === 0 ? [] : [group(null, unbanked, monthEnd, options)]),
+    ...banks.map((bank) =>
+      group(
+        bank,
+        items.filter((item) => keyOf(item) === bank.id.toLowerCase()),
+        monthEnd,
+        options,
+      ),
+    ),
+    ...(unlisted.length === 0 ? [] : [group(null, unlisted, monthEnd, options)]),
   ];
 }
