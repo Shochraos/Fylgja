@@ -1,8 +1,5 @@
 import { z } from 'zod';
-
-export const viewPages = ['dashboard', 'categories'] as const;
-
-export type ViewPage = (typeof viewPages)[number];
+import type { ViewPage } from './view-pages';
 
 const maxTrendAccounts = 20;
 

@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import type { ViewPage } from '../preferences/view-options';
+import type { ViewPage } from '../preferences/view-pages';
 import type { Database } from './database';
 import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';

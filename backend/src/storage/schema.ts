@@ -25,7 +25,7 @@ import { builtInCategories, colourSlots } from '../categories/category-rules';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
 import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
-import { viewPages } from '../preferences/view-options';
+import { viewPages } from '../preferences/view-pages';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',

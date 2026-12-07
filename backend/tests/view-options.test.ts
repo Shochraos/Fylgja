@@ -6,7 +6,6 @@ import {
   parseViewOptions,
   readViewOptions,
   sameCurrency,
-  viewPages,
 } from '../src/preferences/view-options';
 
 const first = '0e5f2a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
@@ -34,12 +33,6 @@ function without(options: object, key: string): Record<string, unknown> {
 function idNumber(index: number): string {
   return `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`;
 }
-
-describe('viewPages', () => {
-  test('lists the two pages', () => {
-    expect(viewPages).toEqual(['dashboard', 'categories']);
-  });
-});
 
 describe('defaultViewOptions', () => {
   test('answers the dashboard defaults', () => {

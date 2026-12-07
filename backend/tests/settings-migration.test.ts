@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { colourSchemes, locales, startPages, themes, weekStarts } from '../src/preferences/preference-values';
-import { viewPages } from '../src/preferences/view-options';
+import { viewPages } from '../src/preferences/view-pages';
 import { migrateFully, withDatabaseAtMigration } from './fixtures/migration-database';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable } from './fixtures/test-database';
