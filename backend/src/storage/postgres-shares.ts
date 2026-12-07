@@ -1,9 +1,9 @@
 import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
 import type { AccessRole } from '../access/item-access';
 import { canGrant, maxSharesPerItem, type ShareKind, type ShareRefusal } from '../access/share-rules';
 import type { Database, Transaction } from './database';
 import { accessRow, type ShareItemTables, shareItemTables } from './postgres-share-items';
+import { sharer, sharerColumns, sharerOf, withSharedBy } from './postgres-shared-by';
 import { enabledUserByUsername, type SharePerson } from './postgres-user-lookup';
 import { requireReadCommitted } from './read-committed';
 import { accountAccess, accounts, users } from './schema';
@@ -111,7 +111,6 @@ async function lockTarget(tx: Transaction, tables: ShareItemTables, ids: TargetI
 }
 
 async function listRows(tx: Transaction, tables: ShareItemTables, itemId: string, holder: string | null): Promise<ShareRecord[]> {
-  const granter = alias(users, 'granter');
   const rows = await tx
     .select({
       userId: tables.userId,
@@ -119,19 +118,14 @@ async function listRows(tx: Transaction, tables: ShareItemTables, itemId: string
       displayName: users.displayName,
       role: tables.role,
       grantedAt: tables.grantedAt,
-      granterName: granter.username,
-      granterDisplayName: granter.displayName,
+      ...sharerColumns,
     })
     .from(tables.access)
     .innerJoin(users, eq(users.id, tables.userId))
-    .leftJoin(granter, eq(granter.id, tables.grantedBy))
+    .leftJoin(sharer, sharerOf(tables.grantedBy))
     .where(eq(tables.accessItemId, itemId))
     .orderBy(asc(tables.grantedAt), asc(users.username));
-  return rows.map(({ granterName, granterDisplayName, ...row }) => ({
-    ...row,
-    holder: row.userId === holder,
-    sharedBy: granterName === null || granterDisplayName === null ? null : { username: granterName, displayName: granterDisplayName },
-  }));
+  return rows.map((row) => ({ ...withSharedBy(row), holder: row.userId === holder }));
 }
 
 export class PostgresShares {
