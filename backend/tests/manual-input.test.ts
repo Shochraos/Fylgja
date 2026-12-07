@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  isEntryDay,
   parseAccountName,
   parseAmount,
   parseBankName,
@@ -50,6 +51,12 @@ test('an entry day is a calendar date not after today', () => {
   expect(parseEntryDay('1900-01-01', '2026-12-07')).toEqual({ day: '1900-01-01' });
   const refused: unknown[] = ['2026-12-08', '2021-02-29', '2026-13-01', '20261207', '', 20261207, '0000-01-01', '0001-01-01', '1899-12-31'];
   expect(refused.map((value) => parseEntryDay(value, '2026-12-07'))).toEqual(refused.map(() => ({ reason: 'dayInvalid' })));
+});
+
+test('an entry day is a calendar date from 1900-01-01 on', () => {
+  expect(['1900-01-01', '2020-02-29', '2999-12-31'].map(isEntryDay)).toEqual([true, true, true]);
+  const refused: unknown[] = ['0000-01-01', '0001-01-01', '1899-12-31', '2021-02-29', '20261207', '', 20261207, null];
+  expect(refused.map(isEntryDay)).toEqual(refused.map(() => false));
 });
 
 test('a currency is three capital letters', () => {

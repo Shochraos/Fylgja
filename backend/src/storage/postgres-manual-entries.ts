@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
-import { isCalendarDate } from '../dates/calendar-date';
 import type { ManualAccountKind } from '../manual-accounts/manual-account-kind';
+import { isEntryDay } from '../manual-accounts/manual-input';
 import { manualLimits } from '../manual-accounts/manual-limits';
 import type { ManualEntryFigures } from '../net-worth/figures';
 import type { Database, Transaction } from './database';
@@ -81,7 +81,7 @@ export class PostgresManualEntries {
   }
 
   async put(userId: string, accountId: string, entry: ManualEntryFigures, at: Date): Promise<PutEntryResult> {
-    if (!isUuid(userId) || !isUuid(accountId) || !isCalendarDate(entry.day)) return 'notFound';
+    if (!isUuid(userId) || !isUuid(accountId) || !isEntryDay(entry.day)) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
       const id = accountId.toLowerCase();
@@ -92,7 +92,7 @@ export class PostgresManualEntries {
   }
 
   async putBatch(userId: string, bankId: string, day: string, entries: readonly BatchEntry[], at: Date): Promise<PutEntryResult> {
-    const malformed = !isUuid(userId) || !isUuid(bankId) || !isCalendarDate(day) || !entries.every((entry) => isUuid(entry.accountId));
+    const malformed = !isUuid(userId) || !isUuid(bankId) || !isEntryDay(day) || !entries.every((entry) => isUuid(entry.accountId));
     if (malformed || entries.length === 0) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
@@ -115,7 +115,7 @@ export class PostgresManualEntries {
   }
 
   async remove(userId: string, accountId: string, day: string): Promise<'done' | 'notFound'> {
-    if (!isUuid(userId) || !isUuid(accountId) || !isCalendarDate(day)) return 'notFound';
+    if (!isUuid(userId) || !isUuid(accountId) || !isEntryDay(day)) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
       const id = accountId.toLowerCase();

@@ -38,6 +38,10 @@ export function parsePaidIn(value: unknown): { readonly paidInMinor: bigint } | 
   return paidInMinor === null || paidInMinor < 0n ? { reason: 'amountInvalid' } : { paidInMinor };
 }
 
+export function isEntryDay(value: unknown): value is string {
+  return isCalendarDate(value) && value >= earliestEntryDay;
+}
+
 export function parseEntryDay(value: unknown, today: string): { readonly day: string } | { readonly reason: 'dayInvalid' } {
-  return isCalendarDate(value) && value >= earliestEntryDay && value <= today ? { day: value } : { reason: 'dayInvalid' };
+  return isEntryDay(value) && value <= today ? { day: value } : { reason: 'dayInvalid' };
 }

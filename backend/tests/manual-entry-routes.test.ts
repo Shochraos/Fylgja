@@ -74,8 +74,11 @@ describe.skipIf(!databaseAvailable)('manual entry routes', () => {
       for (const day of [tomorrow, '1899-12-31'])
         await expectAnswer(await putEntry(server, cookie, account, day, { amountMinor: '1' }), 400, 'dayInvalid');
       await expectAnswer(await call(server, 'DELETE', `/api/manual-accounts/${account}/entries/${tomorrow}`, cookie), 404, 'notFound');
+      await server.sql`insert into manual_entries (account_id, day, amount_minor, entered_at) values (${account}, '1899-12-31', 1, now())`;
+      for (const day of ['0000-01-01', '1899-12-31'])
+        await expectAnswer(await call(server, 'DELETE', `/api/manual-accounts/${account}/entries/${day}`, cookie), 404, 'notFound');
       await expectAnswer(await putEntry(server, cookie, 'not-a-guid', today, { amountMinor: '1' }), 404, 'notFound');
-      expect(await entriesOf(server, cookie, account)).toEqual([]);
+      expect(await entriesOf(server, cookie, account)).toEqual([{ day: '1899-12-31', amountMinor: '1', paidInMinor: null }]);
     });
   });
 

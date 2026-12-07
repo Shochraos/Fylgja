@@ -103,6 +103,22 @@ describe.skipIf(!databaseAvailable)('PostgresManualEntries', () => {
     });
   });
 
+  test('put, putBatch and remove with a day before 1900 are notFound and write nothing', async () => {
+    await withManualData(async (fixture) => {
+      const { entries, bankId, giro } = await seeded(fixture);
+      await fixture.sql`insert into manual_entries (account_id, day, amount_minor, entered_at) values (${giro}, '1899-12-31', 1, now())`;
+      const before = await entryRows(fixture);
+      for (const early of ['0000-01-01', '1899-12-31']) {
+        expect(await entries.put(fixture.alice, giro, { day: early, amountMinor: 2n, paidInMinor: null }, at(3))).toBe('notFound');
+        expect(await entries.putBatch(fixture.alice, bankId, early, [{ accountId: giro, amountMinor: 2n, paidInMinor: null }], at(3))).toBe(
+          'notFound',
+        );
+        expect(await entries.remove(fixture.alice, giro, early)).toBe('notFound');
+      }
+      expect(await entryRows(fixture)).toEqual(before);
+    });
+  });
+
   test("put on another user's, a viewed, an unknown or a non-UUID account is notFound", async () => {
     await withManualData(async (fixture) => {
       const { entries, bobs } = await seeded(fixture);
