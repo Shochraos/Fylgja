@@ -5,6 +5,7 @@ import { stateDigest } from '../src/banking/state-values';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { PostgresCategories } from '../src/storage/postgres-categories';
+import { PostgresShares } from '../src/storage/postgres-shares';
 import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import * as schema from '../src/storage/schema';
@@ -360,6 +361,23 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       expect(await assignments(sql, alice.userId)).toEqual(rowsFor([first.id], food));
     });
   });
+
+  test('assigning on an account where the caller was demoted answers notFound', async () => {
+    await withCategories(async ({ server, sql, categories, alice, bob }) => {
+      const [booking] = await seedBookings(sql, alice.held.accountId, days.slice(0, 1));
+      if (booking === undefined) throw new Error('no seed');
+      await sql`insert into account_access (account_id, user_id, role) values (${alice.held.accountId}, ${bob.userId}, 'owner')`;
+      const food = await created(categories, bob.userId, 'Food');
+      expect(await categories.assign(bob.userId, [booking], food)).toBe('done');
+      const shares = new PostgresShares(server.app.db);
+      expect(await shares.change('account', alice.userId, alice.held.accountId, bob.userId, 'viewer')).toBe('done');
+      expect(await assignments(sql, bob.userId)).toEqual([]);
+      expect(await categories.assign(bob.userId, [booking], food)).toBe('notFound');
+      expect(await categories.assign(bob.userId, [booking], null)).toBe('notFound');
+      expect(await assignments(sql, bob.userId)).toEqual([]);
+    });
+  });
+
   test('assign with no bookings is notFound', async () => {
     await withCategories(async ({ sql, categories, alice }) => {
       const food = await created(categories, alice.userId, 'Food');

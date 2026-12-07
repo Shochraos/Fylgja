@@ -110,6 +110,19 @@ async function lockBookingAccounts(tx: Transaction, bookingIds: readonly string[
     .for('key share');
 }
 
+async function lockOwnerRows(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
+  const bookingAccounts = tx
+    .select({ id: bookings.accountId })
+    .from(bookings)
+    .where(inArray(bookings.id, [...bookingIds]));
+  await tx
+    .select({ id: accountAccess.accountId })
+    .from(accountAccess)
+    .where(and(eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner'), inArray(accountAccess.accountId, bookingAccounts)))
+    .orderBy(asc(accountAccess.accountId))
+    .for('share');
+}
+
 async function lockAssignments(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
   await tx
     .select({ id: bookingCategories.bookingId })
@@ -206,6 +219,7 @@ export class PostgresCategories {
         if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
         if (categoryId !== null && !(await lockCategory(tx, userId, categoryId))) return 'notFound';
         await lockBookingAccounts(tx, ids);
+        await lockOwnerRows(tx, userId, ids);
         if ((await lockOwnedBookings(tx, userId, ids)) !== ids.length) return 'notFound';
         await lockAssignments(tx, userId, ids);
         if (categoryId === null) {
