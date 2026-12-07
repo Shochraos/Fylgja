@@ -78,12 +78,12 @@ function revokingBob(accountId: string, bob: string) {
   };
 }
 
-function wrapped<T extends object>(target: T, beforeThen: () => Promise<void>): T {
+function wrapped<T extends object>(target: T, beforeThen: (builder: object) => Promise<void>): T {
   const proxy: T = new Proxy(target, {
     get(inner, property) {
       const value = Reflect.get(inner, property, inner);
       if (property === 'then' && typeof value === 'function')
-        return (resolve: unknown, reject: unknown) => beforeThen().then(() => value.call(inner, resolve, reject));
+        return (resolve: unknown, reject: unknown) => beforeThen(inner).then(() => value.call(inner, resolve, reject));
       if (typeof value !== 'function') return value;
       return (...args: unknown[]) => {
         const result = value.apply(inner, args);
@@ -95,7 +95,36 @@ function wrapped<T extends object>(target: T, beforeThen: () => Promise<void>): 
   return proxy;
 }
 
-function beforeSelect(db: Database, at: number, inject: () => Promise<void>): Database {
+function renderedSql(builder: object): string {
+  const render = (builder as { toSQL?: () => { sql: string } }).toSQL;
+  return typeof render === 'function' ? render.call(builder).sql : '';
+}
+
+function isOwnedCopiesRead(statement: string): boolean {
+  return statement.includes('"bank_code"') && statement.includes('"created_at"') && statement.includes('"account_access"');
+}
+
+function revokingOnRead(db: Database, sql: SQL, bob: string, revokes: ReadonlyMap<number, string>): Database {
+  let reads = 0;
+  return beforeSelect(db, async (statement) => {
+    if (!isOwnedCopiesRead(statement)) return;
+    reads += 1;
+    const accountId = revokes.get(reads);
+    if (accountId !== undefined) await sql`delete from account_access where account_id = ${accountId} and user_id = ${bob}`;
+  });
+}
+
+async function datedCopies(sql: SQL, alice: string, bob: string, count: number, ascending: boolean): Promise<string[]> {
+  const ids: string[] = [];
+  for (let index = 0; index < count; index += 1) ids.push((await detachedCopy(sql, alice, bob, `copy-${index}`)).accountId);
+  const ordered = [...ids].sort();
+  if (!ascending) ordered.reverse();
+  for (const [index, id] of ordered.entries())
+    await sql`update accounts set created_at = ${new Date(early.getTime() + index * 86_400_000)} where id = ${id}`;
+  return ordered;
+}
+
+function beforeSelect(db: Database, inject: (statement: string, position: number) => Promise<void>): Database {
   return new Proxy(db, {
     get(target, property) {
       const value = Reflect.get(target, property, target);
@@ -110,9 +139,9 @@ function beforeSelect(db: Database, at: number, inject: () => Promise<void>): Da
               return (...args: unknown[]) => {
                 selects += 1;
                 const position = selects;
-                return wrapped((member as (...values: unknown[]) => object).apply(inner, args), async () => {
-                  if (position === at) await inject();
-                });
+                return wrapped((member as (...values: unknown[]) => object).apply(inner, args), (builder) =>
+                  inject(renderedSql(builder), position),
+                );
               };
             },
           });
@@ -160,7 +189,8 @@ describe.skipIf(!databaseAvailable)('postgres account re-attach', () => {
         const owner = await seedBareUser(sql, `owner-${at}`);
         const held = await coOwned(sql, holder, owner, `held-${at}`);
         const owners = await ownLogin(sql, race.db, owner);
-        const hooked = beforeSelect(race.db, at, async () => {
+        const hooked = beforeSelect(race.db, async (_, position) => {
+          if (position !== at) return;
           const other = openDatabase(race.database);
           try {
             expect(await new PostgresTrackedItems(other).removeAccount(holder, held.accountId)).toBe('done');
@@ -212,19 +242,51 @@ describe.skipIf(!databaseAvailable)('postgres account re-attach', () => {
 
   test('a revoke of the oldest copy while the track waits re-attaches the next detached copy', async () => {
     await withReattach(async ({ race, sql, items, alice, bob }) => {
-      const oldest = await detachedCopy(sql, alice, bob, 'first');
-      const next = await detachedCopy(sql, alice, bob, 'second');
-      await sql`update accounts set created_at = ${early} where id = ${oldest.accountId}`;
-      await sql`update accounts set created_at = ${late} where id = ${next.accountId}`;
+      const [oldest = '', next = ''] = await datedCopies(sql, alice, bob, 2, true);
       const bobs = await ownLogin(sql, race.db, bob);
-      const result = await oneWhileHeld(race, revokingBob(oldest.accountId, bob), () =>
+      const result = await oneWhileHeld(race, revokingBob(oldest, bob), () =>
         items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Mine' }),
       );
-      expect(outcomeOf(result)).toEqual({ kind: 'tracked', id: next.accountId });
+      expect(outcomeOf(result)).toEqual({ kind: 'tracked', id: next });
       expect(await sql`select id, login_id from accounts order by created_at`).toEqual([
-        { id: oldest.accountId, login_id: null },
-        { id: next.accountId, login_id: bobs },
+        { id: oldest, login_id: null },
+        { id: next, login_id: bobs },
       ]);
+    });
+  });
+
+  test('a re-run whose next copy sorts below the locked copy answers syncRunning and changes nothing', async () => {
+    await withReattach(async ({ race, sql, alice, bob }) => {
+      const [first = '', lower = ''] = await datedCopies(sql, alice, bob, 2, false);
+      const bobs = await ownLogin(sql, race.db, bob);
+      const hooked = revokingOnRead(race.db, sql, bob, new Map([[2, first]]));
+      expect(await new PostgresTrackedItems(hooked).trackAccount(bob, bobs, { iban: heldIban, displayName: 'Mine' })).toEqual({
+        kind: 'syncRunning',
+      });
+      expect(lower < first).toBe(true);
+      expect(await sql`select count(*)::int as n from accounts where login_id is not null`).toEqual([{ n: 0 }]);
+      expect(await ownedBy(sql, bob)).toEqual([{ id: lower, login_id: null }]);
+    });
+  });
+
+  test('a re-attach whose candidates fail every re-check answers syncRunning and changes nothing', async () => {
+    await withReattach(async ({ race, sql, alice, bob }) => {
+      const [first = '', second = '', third = ''] = await datedCopies(sql, alice, bob, 3, true);
+      const bobs = await ownLogin(sql, race.db, bob);
+      const hooked = revokingOnRead(
+        race.db,
+        sql,
+        bob,
+        new Map([
+          [2, first],
+          [3, second],
+        ]),
+      );
+      expect(await new PostgresTrackedItems(hooked).trackAccount(bob, bobs, { iban: heldIban, displayName: 'Mine' })).toEqual({
+        kind: 'syncRunning',
+      });
+      expect(await sql`select count(*)::int as n from accounts where login_id is not null`).toEqual([{ n: 0 }]);
+      expect(await ownedBy(sql, bob)).toEqual([{ id: third, login_id: null }]);
     });
   });
 });

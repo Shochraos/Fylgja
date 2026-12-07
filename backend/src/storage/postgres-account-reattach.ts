@@ -47,9 +47,12 @@ async function lockCopy(tx: Transaction, accountId: string): Promise<'locked' | 
 
 export async function lockOwnedCopy(tx: Transaction, userId: string, iban: string, bankCode: string): Promise<OwnedCopyResult> {
   let decision = decideCopy(await ownedCopies(tx, userId, iban), bankCode);
+  let lockedId: string | undefined;
   for (let attempt = 0; attempt < maxLockAttempts && decision.kind === 'reattach'; attempt += 1) {
+    if (lockedId !== undefined && decision.id < lockedId) return { kind: 'syncRunning' };
     const lock = await lockCopy(tx, decision.id);
     if (lock === 'busy') return { kind: 'syncRunning' };
+    if (lock === 'locked') lockedId = decision.id;
     const checked = decideCopy(await ownedCopies(tx, userId, iban), bankCode);
     if (lock === 'locked' && checked.kind === 'reattach' && checked.id === decision.id) return decision;
     decision = checked;
