@@ -1,5 +1,5 @@
 {
-  "id": "9e2630c5-4308-4e2c-a69e-f0dde89f2354",
+  "id": "756a46af-c08f-47db-baed-86eb6475827f",
   "prevId": "1faf9680-6a4d-451b-992b-d218ba0cf2b2",
   "version": "7",
   "dialect": "postgresql",
@@ -1648,7 +1648,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "manual_accounts_bank_id_idx": {
+          "name": "manual_accounts_bank_id_idx",
+          "columns": [
+            {
+              "expression": "bank_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "manual_accounts_bank_id_manual_banks_id_fk": {
           "name": "manual_accounts_bank_id_manual_banks_id_fk",

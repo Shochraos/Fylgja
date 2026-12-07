@@ -65,7 +65,11 @@ describe.skipIf(!databaseAvailable)('the manual accounts migration', () => {
         ]);
         expect(
           await sql`select indexname from pg_indexes where tablename like 'manual_%' and indexname like '%_idx' order by indexname`,
-        ).toEqual([{ indexname: 'manual_account_access_user_id_idx' }, { indexname: 'manual_banks_user_id_idx' }]);
+        ).toEqual([
+          { indexname: 'manual_account_access_user_id_idx' },
+          { indexname: 'manual_accounts_bank_id_idx' },
+          { indexname: 'manual_banks_user_id_idx' },
+        ]);
       });
     });
   });

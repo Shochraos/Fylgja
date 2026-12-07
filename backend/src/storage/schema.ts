@@ -460,6 +460,7 @@ export const manualAccounts = pgTable(
   (table) => [
     check('manual_accounts_kind_check', sql`${table.kind} in (${quotedList(manualAccountKinds)})`),
     check('manual_accounts_currency_check', sql`${table.currency} ~ '^[A-Z]{3}$'`),
+    index('manual_accounts_bank_id_idx').on(table.bankId),
   ],
 );
 

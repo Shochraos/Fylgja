@@ -41,4 +41,5 @@ ALTER TABLE "manual_accounts" ADD CONSTRAINT "manual_accounts_bank_id_manual_ban
 ALTER TABLE "manual_banks" ADD CONSTRAINT "manual_banks_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "manual_entries" ADD CONSTRAINT "manual_entries_account_id_manual_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."manual_accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "manual_account_access_user_id_idx" ON "manual_account_access" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "manual_accounts_bank_id_idx" ON "manual_accounts" USING btree ("bank_id");--> statement-breakpoint
 CREATE INDEX "manual_banks_user_id_idx" ON "manual_banks" USING btree ("user_id");
