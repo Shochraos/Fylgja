@@ -37,7 +37,7 @@ function remove(db: Database, userId: string): Promise<'done' | 'syncRunning'> {
 
 async function everyRow(sql: SQL): Promise<Record<string, unknown[]>> {
   const rows: Record<string, unknown[]> = {};
-  for (const table of [...heldTables, 'users', 'booking_categories'])
+  for (const table of [...heldTables, 'users', 'booking_categories', 'bank_login_listing'])
     rows[table] = await sql.unsafe(`select to_jsonb(t)::text as row from ${table} t order by 1`);
   return rows;
 }
