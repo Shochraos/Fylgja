@@ -140,6 +140,38 @@ describe.skipIf(!databaseAvailable)('manual account routes', () => {
     });
   });
 
+  test('a kind change hides the stored paid-in from every read until the kind is securities again', async () => {
+    await withManualServer(async (server) => {
+      const cookie = await manualUser(server, 'alice');
+      const depot = await newAccount(server, cookie, { kind: 'securities' });
+      await expectAnswer(await putEntry(server, cookie, depot, today, { amountMinor: '1000', paidInMinor: '900' }), 204);
+      const reads = async () => {
+        const response = await call(server, 'GET', '/api/overview', cookie);
+        expect(response.status).toBe(200);
+        const overview = (await response.json()) as { manual: { items: { paidIn: unknown; gain: unknown }[] }[] };
+        const [item] = overview.manual[0]?.items ?? [];
+        return {
+          latest: (await listing(server, cookie)).accounts[0]?.latest,
+          entries: await entriesOf(server, cookie, depot),
+          paidIn: item?.paidIn,
+          gain: item?.gain,
+        };
+      };
+      const path = `/api/manual-accounts/${depot}`;
+      await expectAnswer(await call(server, 'PATCH', path, cookie, { kind: 'cash' }), 204);
+      const hidden = { day: today, amountMinor: '1000', paidInMinor: null };
+      expect(await reads()).toEqual({ latest: hidden, entries: [hidden], paidIn: null, gain: null });
+      await expectAnswer(await call(server, 'PATCH', path, cookie, { kind: 'securities' }), 204);
+      const shown = { day: today, amountMinor: '1000', paidInMinor: '900' };
+      expect(await reads()).toEqual({
+        latest: shown,
+        entries: [shown],
+        paidIn: { amountMinor: '900', currency: 'EUR' },
+        gain: { amountMinor: '100', currency: 'EUR' },
+      });
+    });
+  });
+
   test('the overview shows the created bank and accounts under manual', async () => {
     await withManualServer(async (server) => {
       const cookie = await manualUser(server, 'alice');

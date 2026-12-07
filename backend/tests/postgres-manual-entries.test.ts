@@ -271,16 +271,17 @@ describe.skipIf(!databaseAvailable)('PostgresManualEntries', () => {
       expect(await entries.put(fixture.alice, depot, { day, amountMinor: 6n, paidInMinor: null }, at(2))).toBe('done');
       expect(await entries.put(fixture.alice, depot, { day: '2026-09-30', amountMinor: -4n, paidInMinor: null }, at(4))).toBe('done');
       expect(await entries.list(fixture.alice, depot)).toEqual({
+        kind: 'securities',
         entries: [
           { day, amountMinor: 6n, paidInMinor: null },
           { day: '2026-10-31', amountMinor: 5n, paidInMinor: 3n },
           { day: '2026-09-30', amountMinor: -4n, paidInMinor: null },
         ],
       });
-      expect(await entries.list(fixture.alice, giro)).toEqual({ entries: [] });
+      expect(await entries.list(fixture.alice, giro)).toEqual({ kind: 'checking', entries: [] });
       expect(await entries.list(fixture.alice, bobs)).toBe('notFound');
       await fixture.sql`insert into manual_account_access (account_id, user_id, role) values (${bobs}, ${fixture.alice}, 'viewer')`;
-      expect(await entries.list(fixture.alice, bobs)).toEqual({ entries: [] });
+      expect(await entries.list(fixture.alice, bobs)).toEqual({ kind: 'checking', entries: [] });
       for (const accountId of [missing, 'not-a-uuid']) expect(await entries.list(fixture.alice, accountId)).toBe('notFound');
       expect(await entries.list('not-a-uuid', depot)).toBe('notFound');
     });

@@ -39,7 +39,9 @@ export function createManualEntryRoutes(context: AppContext) {
       readableItem(role),
       async (c) => {
         const listed = await context.manualEntries.list(c.var.user.id, c.req.valid('param').id);
-        return listed === 'notFound' ? fail(c, listed) : c.json({ entries: listed.entries.map(manualEntryJson) }, 200);
+        return listed === 'notFound'
+          ? fail(c, listed)
+          : c.json({ entries: listed.entries.map((entry) => manualEntryJson(listed.kind, entry)) }, 200);
       },
     )
     .put(

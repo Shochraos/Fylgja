@@ -1,3 +1,4 @@
+import { reportedPaidIn } from '../manual-accounts/reported-paid-in';
 import type { ManualEntryFigures, NetWorthOptions } from '../net-worth/figures';
 import { isCounted, netWorth } from '../net-worth/net-worth-total';
 import type { ManualFigures } from '../storage/postgres-manual-reads';
@@ -23,7 +24,7 @@ export interface ManualGroup {
 
 function entryOf(item: ManualItem, monthEnd: string, options: NetWorthOptions): ManualOverviewEntry {
   const balance = item.manual.latest;
-  const paidIn = item.manual.accountKind === 'securities' ? (balance?.paidInMinor ?? null) : null;
+  const paidIn = reportedPaidIn(item.manual.accountKind, balance?.paidInMinor ?? null);
   return {
     kind: 'manual',
     manual: item.manual,

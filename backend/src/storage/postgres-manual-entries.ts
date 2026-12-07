@@ -14,6 +14,11 @@ export interface BatchEntry {
   readonly paidInMinor: bigint | null;
 }
 
+export interface ManualEntryList {
+  readonly kind: ManualAccountKind;
+  readonly entries: readonly ManualEntryFigures[];
+}
+
 export type PutEntryResult = 'done' | 'notFound' | 'manualLimitReached' | 'amountInvalid';
 
 interface EntryRow {
@@ -128,20 +133,21 @@ export class PostgresManualEntries {
     }, readCommitted);
   }
 
-  async list(userId: string, accountId: string): Promise<{ readonly entries: readonly ManualEntryFigures[] } | 'notFound'> {
+  async list(userId: string, accountId: string): Promise<ManualEntryList | 'notFound'> {
     if (!isUuid(userId) || !isUuid(accountId)) return 'notFound';
     return this.#db.transaction(async (tx) => {
-      const [access] = await tx
-        .select({ role: manualAccountAccess.role })
-        .from(manualAccountAccess)
-        .where(and(eq(manualAccountAccess.accountId, accountId), eq(manualAccountAccess.userId, userId)));
-      if (access === undefined) return 'notFound';
+      const [account] = await tx
+        .select({ kind: manualAccounts.kind })
+        .from(manualAccounts)
+        .innerJoin(manualAccountAccess, eq(manualAccountAccess.accountId, manualAccounts.id))
+        .where(and(eq(manualAccounts.id, accountId), eq(manualAccountAccess.userId, userId)));
+      if (account === undefined) return 'notFound';
       const entries = await tx
         .select({ day: manualEntries.day, amountMinor: manualEntries.amountMinor, paidInMinor: manualEntries.paidInMinor })
         .from(manualEntries)
         .where(eq(manualEntries.accountId, accountId))
         .orderBy(desc(manualEntries.day));
-      return { entries };
+      return { kind: account.kind, entries };
     }, snapshotRead);
   }
 }
