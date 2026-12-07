@@ -108,6 +108,12 @@ test('every JSON request body is required and every body-less write states the c
       'POST /api/manual-accounts',
       'PATCH /api/manual-accounts/:id',
       'PUT /api/manual-accounts/:id/entries/:day',
+      'POST /api/accounts/:id/shares',
+      'PUT /api/accounts/:id/shares/:userId',
+      'POST /api/depots/:id/shares',
+      'PUT /api/depots/:id/shares/:userId',
+      'POST /api/manual-accounts/:id/shares',
+      'PUT /api/manual-accounts/:id/shares/:userId',
     ].sort(),
   );
 });

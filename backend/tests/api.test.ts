@@ -72,6 +72,19 @@ const nativeRoutes = [
   'DELETE /api/manual-accounts/:id/entries/:day',
   'GET /api/spending',
   'GET /api/spending/monthly',
+  'GET /api/accounts/:id/shares',
+  'POST /api/accounts/:id/shares',
+  'PUT /api/accounts/:id/shares/:userId',
+  'DELETE /api/accounts/:id/shares/:userId',
+  'GET /api/depots/:id/shares',
+  'POST /api/depots/:id/shares',
+  'PUT /api/depots/:id/shares/:userId',
+  'DELETE /api/depots/:id/shares/:userId',
+  'GET /api/manual-accounts/:id/shares',
+  'POST /api/manual-accounts/:id/shares',
+  'PUT /api/manual-accounts/:id/shares/:userId',
+  'DELETE /api/manual-accounts/:id/shares/:userId',
+  'GET /api/users/lookup',
 ];
 
 const queryParameters: Record<string, readonly string[]> = {
@@ -85,6 +98,7 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/cash-balance': ['month', 'accounts'],
   'GET /api/spending': ['from', 'to', 'accounts', 'pending'],
   'GET /api/spending/monthly': ['from', 'to', 'accounts', 'pending'],
+  'GET /api/users/lookup': ['username'],
 };
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];

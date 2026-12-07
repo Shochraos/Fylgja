@@ -50,6 +50,11 @@ export const apiReasons = [
   'amountInvalid',
   'dayInvalid',
   'manualLimitReached',
+  'userNotFound',
+  'alreadyShared',
+  'ibanTracked',
+  'holderAccess',
+  'shareLimitReached',
   'settingsWriteFailed',
   'internalError',
 ] as const;
@@ -106,6 +111,11 @@ export const apiReasonStatus = {
   amountInvalid: 400,
   dayInvalid: 400,
   manualLimitReached: 409,
+  userNotFound: 404,
+  alreadyShared: 409,
+  ibanTracked: 409,
+  holderAccess: 409,
+  shareLimitReached: 409,
   settingsWriteFailed: 500,
   internalError: 500,
 } as const satisfies Record<ApiReason, ContentfulStatusCode>;
