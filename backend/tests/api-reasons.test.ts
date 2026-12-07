@@ -60,6 +60,8 @@ test('lists the reasons in order', () => {
     'settingsWriteFailed',
     'photoInvalid',
     'photoTooLarge',
+    'preferencesInvalid',
+    'viewOptionsInvalid',
     'internalError',
   ]);
 });
@@ -103,6 +105,8 @@ test('maps every reason to its status', () => {
       'amountInvalid',
       'dayInvalid',
       'photoInvalid',
+      'preferencesInvalid',
+      'viewOptionsInvalid',
     ],
     404: ['notFound', 'userNotFound'],
     405: ['methodNotAllowed'],

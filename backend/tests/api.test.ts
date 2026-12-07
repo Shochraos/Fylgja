@@ -89,6 +89,10 @@ const nativeRoutes = [
   'PUT /api/profile/photo',
   'GET /api/profile/photo',
   'DELETE /api/profile/photo',
+  'PATCH /api/preferences',
+  'GET /api/preferences/views/:page',
+  'PUT /api/preferences/views/:page',
+  'DELETE /api/preferences/views/:page',
 ];
 
 const queryParameters: Record<string, readonly string[]> = {

@@ -9,7 +9,9 @@ const trendAccounts = z
   .pipe(z.array(z.string()).min(1).max(maxTrendAccounts))
   .nullable();
 
-const history = z.enum(['6m', '12m', '24m', 'all']);
+export const histories = ['6m', '12m', '24m', 'all'] as const;
+
+const history = z.enum(histories);
 
 const sections = z.strictObject({ recentTransactions: z.boolean(), comingUp: z.boolean() });
 
