@@ -3,7 +3,7 @@ import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresCategories } from '../src/storage/postgres-categories';
 import { PostgresShares } from '../src/storage/postgres-shares';
 import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
-import { outcomeKinds, outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
+import { advisoryWaiters, outcomeKinds, outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import {
   accessRows,
   assignedBookings,
@@ -88,6 +88,8 @@ describe.skipIf(!databaseAvailable)('PostgresShares races', () => {
         (holder) => holder`select id from users where id = ${carol} for update`,
         (db) => new PostgresTrackedItems(db).trackAccount(carol, loginId, { iban: heldIban, displayName: 'Own', kind: 'checking' }),
         grantOf('account', alice.userId, items.account, 'carol', 'owner'),
+        'commit',
+        async () => expect(await advisoryWaiters(sql)).toBe(1),
       );
       expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
       expect((await accessRows(sql, 'account', items.account)).map((row) => row.user_id)).toEqual([alice.userId]);
@@ -103,6 +105,8 @@ describe.skipIf(!databaseAvailable)('PostgresShares races', () => {
         (holder) => holder`select id from users where id = ${carol} for update`,
         (db) => new PostgresTrackedItems(db).trackAccount(carol, loginId, { iban: heldIban, displayName: 'Own', kind: 'checking' }),
         async (db) => ({ kind: await new PostgresShares(db).change('account', alice.userId, items.account, carol, 'owner') }),
+        'commit',
+        async () => expect(await advisoryWaiters(sql)).toBe(1),
       );
       expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
       expect((await accessRows(sql, 'account', items.account)).find((row) => row.user_id === carol)?.role).toBe('viewer');

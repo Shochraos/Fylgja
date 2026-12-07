@@ -61,12 +61,19 @@ export async function oneWhileHeld<T>(
   }
 }
 
+export async function advisoryWaiters(sql: SQL): Promise<number> {
+  const [row]: { n: number }[] = await sql`
+    select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event = 'advisory'`;
+  return row?.n ?? 0;
+}
+
 export async function raceWhileHeld<Left, Right>(
   { database, db, sql }: RaceDatabase,
   hold: (holder: Holder) => Promise<unknown>,
   left: (db: Database) => Promise<Left>,
   right: (db: Database) => Promise<Right>,
   end: HolderEnd = 'commit',
+  beforeEnd: () => Promise<void> = async () => {},
 ): Promise<[PromiseSettledResult<Left>, PromiseSettledResult<Right>]> {
   const other = openDatabase(database);
   const holder = await sql.reserve();
@@ -82,6 +89,7 @@ export async function raceWhileHeld<Left, Right>(
     const rightRun = started(right(other));
     runs.push(rightRun.outcome);
     await waitersOrDone(sql, 2, () => leftRun.done() || rightRun.done());
+    await beforeEnd();
     await holder.unsafe(end);
     open = false;
     return [await leftRun.outcome, await rightRun.outcome];
