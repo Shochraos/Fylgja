@@ -88,3 +88,10 @@ export function outcomes<Left, Right>(
 ): [Outcome<Left>, Outcome<Right>] {
   return [outcomeOf(results[0]), outcomeOf(results[1])];
 }
+
+export function outcomeKinds(results: readonly PromiseSettledResult<{ readonly kind: string }>[]): string[] {
+  return results
+    .map(outcomeOf)
+    .map((outcome) => ('kind' in outcome ? outcome.kind : `rejected ${outcome.rejected}`))
+    .sort();
+}

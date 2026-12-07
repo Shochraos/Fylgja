@@ -2,12 +2,12 @@ import type { SQL } from 'bun';
 import type { AccessRole } from '../../src/access/item-access';
 import type { ShareKind } from '../../src/access/share-rules';
 import type { Database } from '../../src/storage/database';
-import type { PostgresCategories } from '../../src/storage/postgres-categories';
+import { PostgresCategories } from '../../src/storage/postgres-categories';
 import { PostgresManualAccounts } from '../../src/storage/postgres-manual-accounts';
 import { PostgresShares, type ShareRecord } from '../../src/storage/postgres-shares';
 import { type ApiServer, withServer } from './api-server';
 import { seedBareUser } from './held-data';
-import { type Reader, seedReader } from './read-api-data';
+import { type Reader, seedBookings, seedReader } from './read-api-data';
 import type { RaceDatabase } from './user-lock-race';
 
 export const shareKinds: readonly ShareKind[] = ['account', 'depot', 'manualAccount'];
@@ -97,6 +97,10 @@ export async function seedUsers(sql: SQL, count: number): Promise<string[]> {
   return ids;
 }
 
+export function grantOf(kind: ShareKind, callerId: string, itemId: string, username: string, role: AccessRole = 'viewer') {
+  return (db: Database) => new PostgresShares(db).grant(kind, callerId, itemId, { username, role }, grantedAt);
+}
+
 export async function granted(
   shares: PostgresShares,
   kind: ShareKind,
@@ -130,4 +134,17 @@ export async function seedOwnLogin(sql: SQL, userId: string, iban: string): Prom
     insert into bank_login_listing (login_id, position, entry_kind, iban, currency, bank_kind, supported, listed_at)
     values (${login.id}, 1, 'account', ${iban}, 'EUR', 'checking', true, now())`;
   return login.id;
+}
+
+export async function coOwnedWithAssignments({ sql, db, alice, carol, items }: ShareFixture): Promise<{ fresh: string; food: string }> {
+  const [existing, fresh] = await seedBookings(sql, items.account, [
+    { bookingDate: '2026-01-05', amountMinor: -100n },
+    { bookingDate: '2026-01-06', amountMinor: -200n },
+  ]);
+  if (existing === undefined || fresh === undefined) throw new Error('no seed');
+  await insertAccess(sql, 'account', items.account, carol, 'owner', alice.userId);
+  const categories = new PostgresCategories(db);
+  const food = await categoryOf(categories, carol);
+  if ((await categories.assign(carol, [existing], food)) !== 'done') throw new Error('no assignment');
+  return { fresh, food };
 }
