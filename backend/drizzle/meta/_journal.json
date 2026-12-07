@@ -78,6 +78,13 @@
       "when": 1796639778232,
       "tag": "0010_clumsy_hannibal_king",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796650400579,
+      "tag": "0011_yielding_supernaut",
+      "breakpoints": true
     }
   ]
 }

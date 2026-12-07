@@ -1,8 +1,9 @@
-import { asc, eq, exists, isNotNull, sql } from 'drizzle-orm';
+import { asc, eq, exists, isNotNull, or, sql } from 'drizzle-orm';
 import type { AdminChange, AdminUserView, UserAdminStore, UserDeletion } from '../auth/auth-store';
 import { type AdminState, leavesNoActiveAdmin } from '../auth/user-administration';
 import type { Database, Transaction } from './database';
 import { deleteUserWithData } from './postgres-user-deletion';
+import { requireReadCommitted } from './read-committed';
 import { sessions, userIdentities, users } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -15,6 +16,8 @@ interface LockedAdmins {
   readonly target: Target;
 }
 
+const readCommitted = { isolationLevel: 'read committed' } as const;
+
 const stateColumns = { id: users.id, isAdmin: users.isAdmin, disabledAt: users.disabledAt };
 
 function stateOf(row: { readonly id: string; readonly isAdmin: boolean; readonly disabledAt: Date | null }): Target {
@@ -22,8 +25,16 @@ function stateOf(row: { readonly id: string; readonly isAdmin: boolean; readonly
 }
 
 async function lockTarget(tx: Transaction, id: string): Promise<LockedAdmins | undefined> {
-  const admins = await tx.select(stateColumns).from(users).where(eq(users.isAdmin, true)).orderBy(asc(users.id)).for('update');
-  const [row] = await tx.select(stateColumns).from(users).where(eq(users.id, id)).for('update');
+  await requireReadCommitted(tx);
+  const rows = await tx
+    .select(stateColumns)
+    .from(users)
+    .where(or(eq(users.isAdmin, true), eq(users.id, id)))
+    .orderBy(asc(users.id))
+    .for('update');
+  const targetId = id.toLowerCase();
+  const row = rows.find((candidate) => candidate.id === targetId);
+  const admins = rows.filter((candidate) => candidate.isAdmin);
   return row === undefined ? undefined : { admins: admins.map(stateOf), target: stateOf(row) };
 }
 
@@ -69,6 +80,7 @@ export class PostgresUserAdminStore implements UserAdminStore {
   async resetPassword(id: string, hash: string, now: Date): Promise<'done' | 'notFound'> {
     if (!isUuid(id)) return 'notFound';
     return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
       const rows = await tx
         .update(users)
         .set({ passwordHash: hash, mustChangePassword: true, updatedAt: now })
@@ -77,7 +89,7 @@ export class PostgresUserAdminStore implements UserAdminStore {
       if (rows.length === 0) return 'notFound';
       await tx.delete(sessions).where(eq(sessions.userId, id));
       return 'done';
-    });
+    }, readCommitted);
   }
 
   async deleteUser(id: string): Promise<UserDeletion> {
@@ -86,8 +98,8 @@ export class PostgresUserAdminStore implements UserAdminStore {
       const locked = await lockTarget(tx, id);
       if (locked === undefined) return 'notFound';
       if (leavesNoActiveAdmin(locked.admins, locked.target, null)) return 'lastAdmin';
-      return deleteUserWithData(tx, id);
-    });
+      return deleteUserWithData(tx, locked.target.id);
+    }, readCommitted);
   }
 
   async #change(id: string, change: Partial<AdminState>, write: (tx: Transaction, target: Target) => Promise<void>): Promise<AdminChange> {
@@ -98,6 +110,6 @@ export class PostgresUserAdminStore implements UserAdminStore {
       if (leavesNoActiveAdmin(locked.admins, locked.target, { ...locked.target, ...change })) return 'lastAdmin';
       await write(tx, locked.target);
       return 'done';
-    });
+    }, readCommitted);
   }
 }

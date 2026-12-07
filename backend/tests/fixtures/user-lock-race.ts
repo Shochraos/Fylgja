@@ -2,21 +2,14 @@ import type { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { deleteUserWithData } from '../../src/storage/postgres-user-deletion';
+import { waitingForLocks } from './held-transaction-race';
+
+const readCommitted = { isolationLevel: 'read committed' } as const;
 
 export interface RaceDatabase {
   readonly database: DatabaseSettings;
   readonly db: Database;
   readonly sql: SQL;
-}
-
-export async function waitingForLocks(sql: SQL, expected: number): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const [row]: { n: number }[] = await sql`
-      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-    if ((row?.n ?? 0) >= expected) return;
-    await Bun.sleep(25);
-  }
-  throw new Error('no operation waited for a lock');
 }
 
 export async function raceWhileUserHeld<R>(
@@ -60,7 +53,7 @@ export async function writeWhileDeletionOpen<R>(
     deleted.resolve();
     await release.promise;
     return result;
-  });
+  }, readCommitted);
   let written: Promise<PromiseSettledResult<R>[]> | undefined;
   try {
     await Promise.race([deleted.promise, deletion]);
@@ -94,7 +87,7 @@ export async function deletionWhileWriteOpen<R>(
     await holder`select id from ${holder(held.table)} where id = ${held.id} for update`;
     writing = write(other);
     await waitingForLocks(sql, 1);
-    deletion = db.transaction((tx) => deleteUserWithData(tx, userId));
+    deletion = db.transaction((tx) => deleteUserWithData(tx, userId), readCommitted);
     await waitingForLocks(sql, 2);
     await holder`commit`;
     open = false;

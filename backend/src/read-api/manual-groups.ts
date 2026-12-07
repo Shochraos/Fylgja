@@ -22,7 +22,7 @@ export interface ManualGroup {
   readonly entries: readonly ManualOverviewEntry[];
 }
 
-function entryOf(item: ManualItem, monthEnd: string, options: NetWorthOptions): ManualOverviewEntry {
+export function manualEntryOf(item: ManualItem, monthEnd: string, options: NetWorthOptions): ManualOverviewEntry {
   const balance = item.manual.latest;
   const paidIn = reportedPaidIn(item.manual.accountKind, balance?.paidInMinor ?? null);
   return {
@@ -49,7 +49,7 @@ function group(bank: ManualBank | null, items: readonly ManualItem[], monthEnd: 
     bank,
     lastEntryDay: lastEntryDay(items),
     subtotals: totals.map(({ currency, totalMinor }) => ({ currency, amountMinor: totalMinor })),
-    entries: items.map((item) => entryOf(item, monthEnd, options)),
+    entries: items.map((item) => manualEntryOf(item, monthEnd, options)),
   };
 }
 

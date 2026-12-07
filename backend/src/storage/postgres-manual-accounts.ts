@@ -1,10 +1,13 @@
 import { asc, count, desc, eq, inArray } from 'drizzle-orm';
+import type { AccessRole } from '../access/item-access';
 import { requireValid } from '../banking/fints/checks';
 import type { ManualAccountKind } from '../manual-accounts/manual-account-kind';
 import { manualLimits } from '../manual-accounts/manual-limits';
 import type { ManualEntryFigures } from '../net-worth/figures';
 import type { Database, Transaction } from './database';
-import { lockManualOwner, lockOwnedBank, ownerAccess, ownerRows } from './postgres-manual-owner';
+import { lockManualOwner, lockOwnedBank, ownBankId, ownerAccess, ownerRows, readableAccess } from './postgres-manual-owner';
+import { sharer, sharerColumns, sharerOf, withSharedBy } from './postgres-shared-by';
+import type { SharePerson } from './postgres-user-lookup';
 import { manualAccountAccess, manualAccounts, manualBanks, manualEntries } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -22,6 +25,8 @@ export interface ManualAccountChange {
 
 export interface ManualAccountRecord {
   readonly id: string;
+  readonly role: AccessRole;
+  readonly sharedBy: SharePerson | null;
   readonly bankId: string | null;
   readonly displayName: string;
   readonly kind: ManualAccountKind;
@@ -137,19 +142,27 @@ export class PostgresManualAccounts {
       const accounts = await tx
         .select({
           id: manualAccounts.id,
+          role: manualAccountAccess.role,
           bankId: manualAccounts.bankId,
           displayName: manualAccounts.displayName,
           kind: manualAccounts.kind,
           currency: manualAccounts.currency,
+          ...sharerColumns,
         })
         .from(manualAccounts)
-        .innerJoin(manualAccountAccess, ownerAccess(userId))
+        .innerJoin(manualAccountAccess, readableAccess(userId))
+        .leftJoin(sharer, sharerOf(manualAccountAccess.grantedBy))
         .orderBy(asc(manualAccounts.createdAt), asc(manualAccounts.id));
       const latest = await latestEntries(
         tx,
         accounts.map(({ id }) => id),
       );
-      return { banks, accounts: accounts.map((account) => ({ ...account, latest: latest.get(account.id) ?? null })) };
+      return {
+        banks,
+        accounts: accounts
+          .map(withSharedBy)
+          .map((account) => ({ ...account, bankId: ownBankId(account), latest: latest.get(account.id) ?? null })),
+      };
     }, snapshotRead);
   }
 }

@@ -23,8 +23,10 @@ import { PostgresNetWorthReads } from '../storage/postgres-net-worth-reads';
 import { PostgresOidcFlowStore } from '../storage/postgres-oidc-flows';
 import { PostgresSessionStore } from '../storage/postgres-sessions';
 import { PostgresSetupStore } from '../storage/postgres-setup';
+import { PostgresShares } from '../storage/postgres-shares';
 import { PostgresSpendingReads } from '../storage/postgres-spending-reads';
 import { PostgresUserAdminStore } from '../storage/postgres-user-admin';
+import { PostgresUserLookup } from '../storage/postgres-user-lookup';
 import { PostgresUserStore } from '../storage/postgres-users';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
@@ -52,6 +54,8 @@ export interface AppContext {
   readonly manualEntries: PostgresManualEntries;
   readonly categories: PostgresCategories;
   readonly spendingReads: PostgresSpendingReads;
+  readonly shares: PostgresShares;
+  readonly userLookup: PostgresUserLookup;
   readonly flows: OidcFlowStore;
   readonly identities: IdentityStore;
   readonly oidc: OidcClient;
@@ -107,6 +111,8 @@ export function createAppContext(
     manualEntries: new PostgresManualEntries(db),
     categories: new PostgresCategories(db),
     spendingReads: new PostgresSpendingReads(db),
+    shares: new PostgresShares(db),
+    userLookup: new PostgresUserLookup(db),
     flows: new PostgresOidcFlowStore(db),
     identities: new PostgresIdentityStore(db),
     oidc,

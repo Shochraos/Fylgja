@@ -24,13 +24,22 @@ test('an entry of an account that is not securities shows no paid-in', () => {
 
 test('the listing keeps the order and fields of banks and accounts', () => {
   const bank = { id: 'b', name: 'Bank' };
-  const account = { id: 'a', bankId: 'b', displayName: 'Depot', kind: 'securities', currency: 'EUR' } as const;
+  const account = {
+    id: 'a',
+    role: 'owner',
+    sharedBy: null,
+    bankId: 'b',
+    displayName: 'Depot',
+    kind: 'securities',
+    currency: 'EUR',
+  } as const;
   expect(
     manualListingJson({
       banks: [bank],
       accounts: [
         { ...account, latest: { day: '2026-12-01', amountMinor: 5n, paidInMinor: 4n } },
         { ...account, id: 'c', bankId: null, latest: null },
+        { ...account, id: 'v', role: 'viewer', sharedBy: { username: 'bob', displayName: 'Bob' }, bankId: null, latest: null },
       ],
     }),
   ).toEqual({
@@ -38,12 +47,13 @@ test('the listing keeps the order and fields of banks and accounts', () => {
     accounts: [
       { ...account, latest: { day: '2026-12-01', amountMinor: '5', paidInMinor: '4' } },
       { ...account, id: 'c', bankId: null, latest: null },
+      { ...account, id: 'v', role: 'viewer', sharedBy: { username: 'bob', displayName: 'Bob' }, bankId: null, latest: null },
     ],
   });
 });
 
 test('the listing shows no paid-in for an account that is not securities', () => {
-  const account = { id: 'a', bankId: null, displayName: 'Wallet', kind: 'cash', currency: 'EUR' } as const;
+  const account = { id: 'a', role: 'owner', sharedBy: null, bankId: null, displayName: 'Wallet', kind: 'cash', currency: 'EUR' } as const;
   expect(
     manualListingJson({ banks: [], accounts: [{ ...account, latest: { day: '2026-12-01', amountMinor: 5n, paidInMinor: 4n } }] }),
   ).toEqual({ banks: [], accounts: [{ ...account, latest: { day: '2026-12-01', amountMinor: '5', paidInMinor: null } }] });

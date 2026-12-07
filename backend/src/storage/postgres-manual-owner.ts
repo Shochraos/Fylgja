@@ -1,4 +1,5 @@
 import { and, eq } from 'drizzle-orm';
+import type { AccessRole } from '../access/item-access';
 import type { Transaction } from './database';
 import { requireReadCommitted } from './read-committed';
 import { manualAccountAccess, manualAccounts, manualBanks, users } from './schema';
@@ -15,6 +16,14 @@ export function ownerRows(userId: string) {
 
 export function ownerAccess(userId: string) {
   return and(eq(manualAccountAccess.accountId, manualAccounts.id), ownerRows(userId));
+}
+
+export function readableAccess(userId: string) {
+  return and(eq(manualAccountAccess.accountId, manualAccounts.id), eq(manualAccountAccess.userId, userId));
+}
+
+export function ownBankId({ role, bankId }: { readonly role: AccessRole; readonly bankId: string | null }): string | null {
+  return role === 'owner' ? bankId : null;
 }
 
 export function ownedBank(userId: string, bankId: string) {

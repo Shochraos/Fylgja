@@ -5,12 +5,15 @@ import type { ManualEntryFigures } from '../net-worth/figures';
 import { newestEntry } from '../net-worth/manual-balance';
 import type { ManualBank } from '../read-api/overview-shapes';
 import type { Database, Transaction } from './database';
-import { ownerAccess } from './postgres-manual-owner';
+import { ownBankId, readableAccess } from './postgres-manual-owner';
+import { sharer, sharerColumns, sharerOf, withSharedBy } from './postgres-shared-by';
+import type { SharePerson } from './postgres-user-lookup';
 import { manualAccountAccess, manualAccounts, manualBanks, manualEntries } from './schema';
 
 export interface ManualFigures {
   readonly id: string;
   readonly role: AccessRole;
+  readonly sharedBy: SharePerson | null;
   readonly bankId: string | null;
   readonly displayName: string;
   readonly accountKind: ManualAccountKind;
@@ -73,9 +76,11 @@ export class PostgresManualReads {
         displayName: manualAccounts.displayName,
         accountKind: manualAccounts.kind,
         currency: manualAccounts.currency,
+        ...sharerColumns,
       })
       .from(manualAccounts)
-      .innerJoin(manualAccountAccess, ownerAccess(userId))
+      .innerJoin(manualAccountAccess, readableAccess(userId))
+      .leftJoin(sharer, sharerOf(manualAccountAccess.grantedBy))
       .orderBy(asc(manualAccounts.createdAt), asc(manualAccounts.id));
     if (rows.length === 0) return { banks, accounts: [] };
     const entries = byAccount(
@@ -87,9 +92,9 @@ export class PostgresManualReads {
     );
     return {
       banks,
-      accounts: rows.map((row) => {
+      accounts: rows.map(withSharedBy).map((row) => {
         const own = entries.get(row.id.toLowerCase()) ?? [];
-        return { ...row, entries: own, latest: newestEntry(own) };
+        return { ...row, bankId: ownBankId(row), entries: own, latest: newestEntry(own) };
       }),
     };
   }

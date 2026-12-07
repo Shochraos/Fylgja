@@ -7,6 +7,7 @@ function account(id: string, overrides: Partial<AccountFigures> = {}): AccountFi
     id,
     role: 'owner',
     loginId: 'login',
+    sharedBy: null,
     bankCode: '50010517',
     iban: 'DE02500105170000000000',
     currency: 'EUR',

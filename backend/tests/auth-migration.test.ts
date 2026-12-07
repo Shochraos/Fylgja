@@ -68,7 +68,7 @@ describe.skipIf(!databaseAvailable)('the auth migration', () => {
       await withClient(database, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select login_key, user_id from bank_logins`).toEqual([{ login_key: loginKey, user_id: null }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 11 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 12 }]);
       });
     });
   });

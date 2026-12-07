@@ -39,6 +39,7 @@ const manualItem = {
   accountKind: 'cash',
   currency: 'EUR',
   role: 'owner',
+  sharedBy: null,
   counted: true,
   balance: { amountMinor: '-5', currency: 'EUR', day: '2026-01-31' },
   paidIn: null,
@@ -47,6 +48,8 @@ const manualItem = {
 };
 
 const emptyOverview = { banks: [], shared: [], netWorth: { totals: [], missing: [], changeMissing: [] } };
+
+const codeGroup = { id: null, login: null, bankCode: '50010517', lastCompleteSync: null, subtotals: [] };
 
 test('the overview response takes manual groups with or without a bank and manual items only there', () => {
   const group = { bank: null, lastEntryDay: '2026-01-31', subtotals: [{ amountMinor: '-5', currency: 'EUR' }], items: [manualItem] };
@@ -57,7 +60,28 @@ test('the overview response takes manual groups with or without a bank and manua
   expect(
     overviewResponse.safeParse({ ...emptyOverview, manual: [{ ...group, items: [{ ...manualItem, accountKind: 'loan' }] }] }).success,
   ).toBe(false);
-  expect(overviewResponse.safeParse({ ...emptyOverview, shared: [{ bankCode: '1', items: [manualItem] }], manual: [] }).success).toBe(
-    false,
-  );
+  expect(overviewResponse.safeParse({ ...emptyOverview, banks: [{ ...codeGroup, items: [manualItem] }], manual: [] }).success).toBe(false);
+});
+
+test('shared groups name their sharer or null and take items of every kind', () => {
+  const sharedBy = { username: 'bob', displayName: 'Bob' };
+  const viewed = { ...manualItem, role: 'viewer', sharedBy, counted: false };
+  const valid = {
+    ...emptyOverview,
+    manual: [],
+    shared: [
+      { sharedBy, items: [viewed] },
+      { sharedBy: null, items: [] },
+    ],
+  };
+  expect(overviewResponse.safeParse(valid).success).toBe(true);
+  expect(overviewResponse.safeParse({ ...valid, shared: [{ bankCode: '1', items: [viewed] }] }).success).toBe(false);
+  expect(overviewResponse.safeParse({ ...valid, shared: [{ sharedBy: { username: 'bob' }, items: [] }] }).success).toBe(false);
+  expect(overviewResponse.safeParse({ ...valid, shared: [{ sharedBy, items: [{ ...viewed, sharedBy: undefined }] }] }).success).toBe(false);
+});
+
+test('a bank group of owned items on no held login has a null ID, no login and its bank code', () => {
+  const valid = { ...emptyOverview, manual: [], banks: [{ ...codeGroup, items: [] }] };
+  expect(overviewResponse.safeParse(valid).success).toBe(true);
+  expect(overviewResponse.safeParse({ ...valid, banks: [{ ...codeGroup, bankCode: undefined, items: [] }] }).success).toBe(false);
 });

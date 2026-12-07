@@ -11,6 +11,7 @@ export function manualFigures(id: string, overrides: Partial<Omit<ManualFigures,
   return {
     id,
     role: 'owner',
+    sharedBy: null,
     bankId: null,
     displayName: id,
     accountKind: 'cash',

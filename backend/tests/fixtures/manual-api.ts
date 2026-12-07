@@ -16,6 +16,8 @@ export interface ManualListingJson {
   readonly banks: readonly { readonly id: string; readonly name: string }[];
   readonly accounts: readonly {
     readonly id: string;
+    readonly role: 'owner' | 'viewer';
+    readonly sharedBy: { readonly username: string; readonly displayName: string } | null;
     readonly bankId: string | null;
     readonly displayName: string;
     readonly kind: string;

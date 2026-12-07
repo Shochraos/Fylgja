@@ -15,8 +15,10 @@ import { createManualEntryRoutes } from './manual-entry-routes';
 import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } from './net-worth-routes';
 import { createOidcRoutes } from './oidc-routes';
 import { createSetupRoutes } from './setup-routes';
+import { createShareRoutes } from './share-routes';
 import { createSpendingRoutes } from './spending-routes';
 import { createTrackedAccountRoutes, createTrackedDepotRoutes } from './tracked-item-routes';
+import { createUserLookupRoutes } from './user-lookup-routes';
 
 export function createApi(context: AppContext) {
   return new Hono<ApiEnv>()
@@ -29,8 +31,10 @@ export function createApi(context: AppContext) {
     .route('/admin/settings', createAdminSettingsRoutes(context))
     .route('/accounts', createAccountReadRoutes(context))
     .route('/accounts', createTrackedAccountRoutes(context))
+    .route('/accounts', createShareRoutes(context, 'account'))
     .route('/depots', createDepotReadRoutes(context))
     .route('/depots', createTrackedDepotRoutes(context))
+    .route('/depots', createShareRoutes(context, 'depot'))
     .route('/bank-logins', createBankLoginRoutes(context))
     .route('/overview', createOverviewRoutes(context))
     .route('/net-worth', createNetWorthRoutes(context))
@@ -39,6 +43,8 @@ export function createApi(context: AppContext) {
     .route('/manual-banks', createManualBankRoutes(context))
     .route('/manual-accounts', createManualAccountRoutes(context))
     .route('/manual-accounts', createManualEntryRoutes(context))
+    .route('/manual-accounts', createShareRoutes(context, 'manualAccount'))
+    .route('/users', createUserLookupRoutes(context))
     .route('/spending', createSpendingRoutes(context));
 }
 

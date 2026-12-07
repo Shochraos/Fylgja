@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
-import { PostgresTrackedItems } from '../storage/postgres-tracked-items';
+import { PostgresTrackedItemEdits } from '../storage/postgres-tracked-item-edits';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
@@ -23,7 +23,7 @@ export function createTrackedAccountRoutes(context: AppContext) {
   const signedIn = sessionGuard(context);
   const accountId = notFoundParam(itemIdParam);
   const owned = ownedItem((userId, id) => context.access.accountRole(userId, id));
-  const items = new PostgresTrackedItems(context.db);
+  const items = new PostgresTrackedItemEdits(context.db);
   return new Hono<ApiEnv>()
     .patch(
       '/:id',
@@ -52,9 +52,9 @@ export function createTrackedAccountRoutes(context: AppContext) {
     .delete(
       '/:id',
       describeRoute({
-        summary: 'Stop tracking an account you own and delete its history',
+        summary: 'Remove an account you own for yourself; the last owner deletes it with its history',
         description: bodylessWrite,
-        responses: { 204: { description: 'Account deleted' }, ...failureResponses(...removeFailures) },
+        responses: { 204: { description: 'Account removed' }, ...failureResponses(...removeFailures) },
       }),
       writes,
       signedIn,
@@ -62,9 +62,10 @@ export function createTrackedAccountRoutes(context: AppContext) {
       owned,
       async (c) => {
         const { id } = c.req.valid('param');
+        const userId = c.var.user.id;
         const loginId = await items.accountLogin(id);
-        if (loginId === undefined) return fail(c, 'notFound');
-        const removed = await context.runner.exclusive(loginId, () => items.removeAccount(id));
+        const remove = () => items.removeAccount(userId, id);
+        const removed = loginId === undefined ? await remove() : await context.runner.exclusive(loginId, remove);
         return removed === 'done' ? c.body(null, 204) : fail(c, removed);
       },
     );
@@ -75,7 +76,7 @@ export function createTrackedDepotRoutes(context: AppContext) {
   const signedIn = sessionGuard(context);
   const depotId = notFoundParam(itemIdParam);
   const owned = ownedItem((userId, id) => context.access.depotRole(userId, id));
-  const items = new PostgresTrackedItems(context.db);
+  const items = new PostgresTrackedItemEdits(context.db);
   return new Hono<ApiEnv>()
     .patch(
       '/:id',

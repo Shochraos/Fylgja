@@ -18,6 +18,7 @@ import {
   seedReader,
   seedSnapshot,
 } from './fixtures/read-api-data';
+import { insertAccess } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 const clock = () => new Date('2026-02-10T09:00:00.000Z');
@@ -35,7 +36,8 @@ function reads(app: AppContext): NetWorthReads {
 }
 
 function idOf(entry: OverviewEntry): string {
-  return entry.kind === 'account' ? entry.account.id : entry.depot.id;
+  if (entry.kind === 'account') return entry.account.id;
+  return entry.kind === 'depot' ? entry.depot.id : entry.manual.id;
 }
 
 function entryOf(overview: Overview, id: string): OverviewEntry {
@@ -46,7 +48,7 @@ function entryOf(overview: Overview, id: string): OverviewEntry {
 
 function subtotalSums(overview: Overview): Record<string, bigint> {
   const sums: Record<string, bigint> = {};
-  for (const bank of overview.banks)
+  for (const bank of [...overview.banks, ...overview.manual])
     for (const { currency, amountMinor } of bank.subtotals) sums[currency] = (sums[currency] ?? 0n) + amountMinor;
   return sums;
 }
@@ -66,10 +68,14 @@ async function seedManualCash(app: AppContext, userId: string, entries: readonly
   return created.id;
 }
 
-async function aliceWithHeldTimes(app: AppContext, sql: SQL): Promise<Reader> {
-  const alice = await seedReader(app, sql, 'alice');
-  await pinHeldTimes(sql, alice.held, heldAt);
-  return alice;
+async function reader(app: AppContext, sql: SQL, username: string): Promise<Reader> {
+  const seeded = await seedReader(app, sql, username);
+  await pinHeldTimes(sql, seeded.held, heldAt);
+  return seeded;
+}
+
+function aliceWithHeldTimes(app: AppContext, sql: SQL): Promise<Reader> {
+  return reader(app, sql, 'alice');
 }
 
 async function seedReadAccount(sql: SQL, reader: Reader, key: string, kind: string | null, run: ReadRun): Promise<string> {
@@ -153,17 +159,19 @@ describe.skipIf(!databaseAvailable)('NetWorthReads overview', () => {
     );
   });
 
-  test('a viewer item appears under shared, grouped by bank code, and in no total', async () => {
+  test('a viewer item appears under shared, grouped by its sharer, and in no total', async () => {
     await withServer(
       async ({ app, sql }) => {
         const alice = await aliceWithHeldTimes(app, sql);
         const bob = await seedReader(app, sql, 'bob');
         await grantViewer(sql, alice.userId, { accountId: bob.held.accountId, depotId: bob.held.depotId });
+        await sql`update account_access set granted_by = ${bob.userId} where account_id = ${bob.held.accountId} and role = 'viewer'`;
         const overview = await reads(app).overview(alice.userId, all);
-        expect(overview.shared.map((group) => [group.bankCode, group.entries.map(idOf)])).toEqual([
-          ['50010517', [bob.held.accountId, bob.held.depotId]],
+        expect(overview.shared.map((group) => [group.sharedBy, group.entries.map(idOf)])).toEqual([
+          [{ username: 'bob', displayName: 'bob' }, [bob.held.accountId]],
+          [null, [bob.held.depotId]],
         ]);
-        expect(overview.shared[0]?.entries.map((entry) => entry.counted)).toEqual([false, false]);
+        expect(overview.shared.flatMap((group) => group.entries.map((entry) => entry.counted))).toEqual([false, false]);
         expect(overview.banks.map((bank) => [bank.loginId, bank.entries.map(idOf)])).toEqual([
           [alice.held.loginId, [alice.held.accountId, alice.held.depotId]],
         ]);
@@ -171,6 +179,86 @@ describe.skipIf(!databaseAvailable)('NetWorthReads overview', () => {
         expect(subtotalSums(overview)).toEqual({ EUR: 600000n });
         expect(overview.netWorth.missing).toEqual([]);
         expect(overview.change.missing).toEqual([]);
+      },
+      { clock },
+    );
+  });
+
+  test('every item class lands in its group, and bank plus manual subtotals equal the net worth', async () => {
+    await withServer(
+      async ({ app, sql }) => {
+        const alice = await aliceWithHeldTimes(app, sql);
+        const bob = await seedReader(app, sql, 'bob');
+        const carol = await seedReader(app, sql, 'carol');
+        await pinHeldTimes(sql, bob.held, heldAt);
+        await pinHeldTimes(sql, carol.held, heldAt);
+        await sql`update users set display_name = 'Zed' where id = ${bob.userId}`;
+        await sql`update users set display_name = 'Anna' where id = ${carol.userId}`;
+        await sql`update balance_snapshots set amount_minor = 7000 where account_id = ${bob.held.accountId}`;
+        await sql`update balance_snapshots set amount_minor = 40000 where account_id = ${carol.held.accountId}`;
+        await sql`update bank_logins set user_id = null where id = ${carol.held.loginId}`;
+        await insertAccess(sql, 'account', bob.held.accountId, alice.userId, 'owner', bob.userId);
+        await insertAccess(sql, 'account', carol.held.accountId, alice.userId, 'owner');
+        const viewedAccount = await seedAccount(sql, bob, 'viewed');
+        await insertAccess(sql, 'account', viewedAccount, alice.userId, 'viewer', bob.userId);
+        await insertAccess(sql, 'depot', bob.held.depotId, alice.userId, 'viewer', bob.userId);
+        const unknownShare = await seedAccount(sql, carol, 'unknown');
+        await insertAccess(sql, 'account', unknownShare, alice.userId, 'viewer');
+        const carolsWallet = await seedManualCash(app, carol.userId, [{ day: '2026-02-02', amountMinor: 3_000_000n }]);
+        await insertAccess(sql, 'manualAccount', carolsWallet, alice.userId, 'viewer', carol.userId);
+        const wallet = await seedManualCash(app, alice.userId, [{ day: '2026-02-05', amountMinor: 900n }]);
+        const detached = await seedReadAccount(sql, alice, 'detached', 'savings', {
+          from: '2026-01-01',
+          amountMinor: 2000n,
+          finishedAt: heldAt,
+        });
+        await sql`update accounts set login_id = null, bank_code = '10010010' where id = ${detached}`;
+        const overview = await reads(app).overview(alice.userId, all);
+        expect(overview.banks.map((bank) => [bank.loginId, 'bankCode' in bank ? bank.bankCode : null, bank.entries.map(idOf)])).toEqual([
+          [alice.held.loginId, null, [alice.held.accountId, alice.held.depotId]],
+          [null, '10010010', [detached]],
+          [null, '50010517', [bob.held.accountId, carol.held.accountId]],
+        ]);
+        expect(overview.banks.flatMap((bank) => bank.entries.map((entry) => entry.counted))).toEqual([true, true, true, true, true]);
+        expect(overview.shared.map((group) => [group.sharedBy, group.entries.map(idOf)])).toEqual([
+          [{ username: 'bob', displayName: 'Zed' }, [viewedAccount, bob.held.depotId]],
+          [{ username: 'carol', displayName: 'Anna' }, [carolsWallet]],
+          [null, [unknownShare]],
+        ]);
+        expect(overview.shared.flatMap((group) => group.entries.map((entry) => entry.counted))).toEqual([false, false, false, false]);
+        expect(overview.manual.map((group) => group.entries.map(idOf))).toEqual([[wallet]]);
+        expect(entryOf(overview, bob.held.accountId)).toMatchObject({ account: { role: 'owner', sharedBy: { username: 'bob' } } });
+        expect(totals(overview)).toEqual({ EUR: 649901n });
+        expect(subtotalSums(overview)).toEqual({ EUR: 649901n });
+      },
+      { clock },
+    );
+  });
+
+  test('a viewer account and a viewer manual account change neither the history nor the default cash balance', async () => {
+    await withServer(
+      async ({ app, sql }) => {
+        const alice = await aliceWithHeldTimes(app, sql);
+        const bob = await reader(app, sql, 'bob');
+        await seedManualCash(app, alice.userId, [{ day: '2026-01-15', amountMinor: 700n }]);
+        await seedReadAccount(sql, alice, 'checking', 'checking', { from: '2026-01-01', amountMinor: 10000n, finishedAt: heldAt });
+        const bobsChecking = await seedReadAccount(sql, bob, 'bobs-checking', 'checking', {
+          from: '2026-01-01',
+          amountMinor: 5000n,
+          finishedAt: heldAt,
+        });
+        const bobsWallet = await seedManualCash(app, bob.userId, [{ day: '2026-01-15', amountMinor: 300n }]);
+        const service = reads(app);
+        const history = await service.history(alice.userId, 2, all);
+        const cash = await service.cashBalance(alice.userId, undefined, undefined);
+        await insertAccess(sql, 'account', bobsChecking, alice.userId, 'viewer', bob.userId);
+        await insertAccess(sql, 'manualAccount', bobsWallet, alice.userId, 'viewer', bob.userId);
+        expect((await service.overview(alice.userId, all)).shared.flatMap((group) => group.entries.map(idOf))).toEqual([
+          bobsChecking,
+          bobsWallet,
+        ]);
+        expect(await service.history(alice.userId, 2, all)).toEqual(history);
+        expect(await service.cashBalance(alice.userId, undefined, undefined)).toEqual(cash);
       },
       { clock },
     );

@@ -5,6 +5,7 @@ import { closeDatabase, openDatabase } from '../src/storage/database';
 import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { PostgresUserStore } from '../src/storage/postgres-users';
 import { eachTable, rowCounts, seedHeldData, withHeldLock } from './fixtures/held-data';
+import { oneWhileHeld, outcomeOf } from './fixtures/held-transaction-race';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -188,6 +189,39 @@ describe.skipIf(!databaseAvailable)('PostgresUserAdminStore', () => {
       expect(await admin.deleteUser(bob.id)).toBe('done');
       expect(await users.findById(bob.id)).toBeUndefined();
       expect(await rowCounts(sql)).toEqual(eachTable(0));
+    });
+  });
+});
+
+type AdminWrite = (admin: PostgresUserAdminStore, id: string) => Promise<string>;
+
+const adminWrites: readonly (readonly [string, AdminWrite])[] = [
+  ['setAdmin', (admin, id) => admin.setAdmin(id, true, later)],
+  ['setDisabled', (admin, id) => admin.setDisabled(id, true, later)],
+  ['resetPassword', (admin, id) => admin.resetPassword(id, '$argon2id$new', later)],
+  ['deleteUser', (admin, id) => admin.deleteUser(id)],
+];
+
+describe.skipIf(!databaseAvailable)('PostgresUserAdminStore under a repeatable read default', () => {
+  test.each(adminWrites)('%s waits for a concurrent change of the user and then succeeds', async (_, write) => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        await sql.unsafe(`alter database ${database.name} set default_transaction_isolation = 'repeatable read'`);
+        const db = openDatabase(database);
+        try {
+          const users = new PostgresUserStore(db);
+          await created(users, 'root', true);
+          const bob = await created(users, 'bob', false);
+          const result = await oneWhileHeld(
+            { database, db, sql },
+            (holder) => holder`update users set display_name = 'Bobby' where id = ${bob.id}`,
+            (other) => write(new PostgresUserAdminStore(other), bob.id),
+          );
+          expect(outcomeOf(result)).toBe('done');
+        } finally {
+          await closeDatabase(db);
+        }
+      });
     });
   });
 });

@@ -34,6 +34,8 @@ export function accountJson(account: AccountSummary) {
     displayName: account.displayName,
     accountKind: account.accountKind,
     loginId: account.loginId,
+    synced: account.synced,
+    sharedBy: account.sharedBy,
     balance: account.balance === null ? null : balanceJson(account.balance),
     through: account.through,
     lastRun:
@@ -90,6 +92,8 @@ export function depotJson(depot: DepotSummary) {
     depotNumber: depot.depotNumber,
     displayName: depot.displayName,
     loginId: depot.loginId,
+    synced: depot.synced,
+    sharedBy: depot.sharedBy,
     latest:
       latest === null
         ? null

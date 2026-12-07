@@ -19,6 +19,7 @@ import {
   seedReader,
   seedSnapshot,
 } from './fixtures/read-api-data';
+import { insertAccess } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 const clock = () => new Date('2026-02-10T09:00:00.000Z');
@@ -168,7 +169,7 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
     );
   });
 
-  test('an owned item under a bank login the user does not hold forms its own group without login state', async () => {
+  test('an owned item under a bank login the user does not hold forms a group per bank code without any login ID', async () => {
     await withServer(
       async (server) => {
         const alice = await reader(server.app, server.sql, 'alice');
@@ -178,12 +179,14 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
         await server.sql`update account_access set user_id = ${alice.userId} where account_id = ${bob.held.accountId}`;
         await server.sql`delete from depot_access where depot_id = ${bob.held.depotId}`;
         const response = await text(server, '/api/overview', alice);
+        expect(response).not.toContain(bob.held.loginId);
         const overview = JSON.parse(response) as { banks: { id: string; login?: null }[]; shared: unknown[]; netWorth: unknown };
         expect(overview.banks).toEqual([
           expect.objectContaining({ id: alice.held.loginId, label: 'ING', lastCompleteSync: null, subtotals: [], items: [] }),
           {
-            id: bob.held.loginId,
+            id: null,
             login: null,
+            bankCode: '50010517',
             lastCompleteSync: heldAt,
             subtotals: [{ amountMinor: '100000', currency: 'EUR' }],
             items: [
@@ -195,6 +198,7 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
                 iban: 'DE02500105170000000000',
                 currency: 'EUR',
                 role: 'owner',
+                sharedBy: null,
                 counted: true,
                 balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
                 monthChange: { amountMinor: '500', currency: 'EUR' },
@@ -206,6 +210,47 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
         ]);
         expect(overview.shared).toEqual([]);
         expect(overview.netWorth).toMatchObject({ totals: [{ currency: 'EUR', total: { amountMinor: '100000', currency: 'EUR' } }] });
+      },
+      { clock },
+    );
+  });
+
+  test('a co-owner sees a joint account in its bank code group with its sharer, and no login ID of another holder', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const bob = await reader(server.app, server.sql, 'bob');
+        await insertAccess(server.sql, 'account', bob.held.accountId, alice.userId, 'owner', bob.userId);
+        await insertAccess(server.sql, 'depot', bob.held.depotId, alice.userId, 'viewer', bob.userId);
+        const response = await text(server, '/api/overview', alice);
+        expect(response).not.toContain(bob.held.loginId);
+        const overview = JSON.parse(response) as {
+          banks: { id: string | null; bankCode?: string; items: { id: string; sharedBy: unknown; counted: boolean }[] }[];
+          shared: { sharedBy: unknown; items: { id: string; sharedBy: unknown; counted: boolean }[] }[];
+          netWorth: { totals: { total: { amountMinor: string } }[] };
+        };
+        const bobAsSharer = { username: 'bob', displayName: 'bob' };
+        expect(
+          overview.banks.map((bank) => [
+            bank.id,
+            bank.bankCode ?? null,
+            bank.items.map(({ id, sharedBy, counted }) => [id, sharedBy, counted]),
+          ]),
+        ).toEqual([
+          [
+            alice.held.loginId,
+            null,
+            [
+              [alice.held.accountId, null, true],
+              [alice.held.depotId, null, true],
+            ],
+          ],
+          [null, '50010517', [[bob.held.accountId, bobAsSharer, true]]],
+        ]);
+        expect(overview.shared).toEqual([
+          { sharedBy: bobAsSharer, items: [expect.objectContaining({ id: bob.held.depotId, sharedBy: bobAsSharer, counted: false })] },
+        ]);
+        expect(overview.netWorth.totals.map(({ total }) => total.amountMinor)).toEqual(['700000']);
       },
       { clock },
     );
@@ -235,6 +280,7 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
           accountKind,
           currency: 'EUR',
           role: 'owner',
+          sharedBy: null,
           counted: true,
         });
         expect(overview.manual).toEqual([
@@ -306,6 +352,7 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
           iban: 'DE02500105170000000000',
           currency: 'EUR',
           role,
+          sharedBy: null,
           counted,
           balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
           monthChange: { amountMinor: '500', currency: 'EUR' },
@@ -335,6 +382,7 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
                   displayName: 'depot-alice-login',
                   depotNumber: '0000000045',
                   role: 'owner',
+                  sharedBy: null,
                   counted: true,
                   value: { amountMinor: '500000', currency: 'EUR', statementDate: '2026-01-31' },
                   paidIn: { amountMinor: '450125', currency: 'EUR' },
@@ -345,7 +393,7 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
               ],
             },
           ],
-          shared: [{ bankCode: '50010517', items: [account(bob.held.accountId, 'viewer', false, 'account-bob-login')] }],
+          shared: [{ sharedBy: null, items: [account(bob.held.accountId, 'viewer', false, 'account-bob-login')] }],
           manual: [],
           netWorth: {
             totals: [

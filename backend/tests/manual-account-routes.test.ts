@@ -57,11 +57,52 @@ describe.skipIf(!databaseAvailable)('manual account routes', () => {
       expect(await listing(server, cookie)).toEqual({
         banks: [{ id: bank, name: 'Trade Republic' }],
         accounts: [
-          { id: depot, bankId: bank, displayName: 'Depot', kind: 'securities', currency: 'EUR', latest: null },
-          { id: card, bankId: null, displayName: 'Card', kind: 'creditCard', currency: 'USD', latest: null },
-          { id: wallet, bankId: null, displayName: 'Cash', kind: 'cash', currency: 'EUR', latest: null },
+          {
+            id: depot,
+            role: 'owner',
+            sharedBy: null,
+            bankId: bank,
+            displayName: 'Depot',
+            kind: 'securities',
+            currency: 'EUR',
+            latest: null,
+          },
+          { id: card, role: 'owner', sharedBy: null, bankId: null, displayName: 'Card', kind: 'creditCard', currency: 'USD', latest: null },
+          { id: wallet, role: 'owner', sharedBy: null, bankId: null, displayName: 'Cash', kind: 'cash', currency: 'EUR', latest: null },
         ],
       });
+    });
+  });
+
+  test("a viewer lists a shared account with its sharer and no bank, and never the owner's bank", async () => {
+    await withManualServer(async (server) => {
+      const alice = await manualUser(server, 'alice');
+      const bob = await manualUser(server, 'bob');
+      const bank = await newBank(server, bob, 'Bob bank');
+      const shared = await newAccount(server, bob, { bankId: bank, displayName: 'Broker', kind: 'securities' });
+      expect((await putEntry(server, bob, shared, today, { amountMinor: '700', paidInMinor: '500' })).ok).toBe(true);
+      await server.sql`
+        insert into manual_account_access (account_id, user_id, role, granted_by)
+        select ${shared}, viewer.id, 'viewer', owner.id from users viewer, users owner where viewer.username = 'alice' and owner.username = 'bob'`;
+      const response = await call(server, 'GET', '/api/manual-accounts', alice);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual({
+        banks: [],
+        accounts: [
+          {
+            id: shared,
+            role: 'viewer',
+            sharedBy: { username: 'bob', displayName: 'bob' },
+            bankId: null,
+            displayName: 'Broker',
+            kind: 'securities',
+            currency: 'EUR',
+            latest: { day: today, amountMinor: '700', paidInMinor: '500' },
+          },
+        ],
+      });
+      expect(text).not.toContain(bank);
+      expect((await listing(server, bob)).accounts).toMatchObject([{ id: shared, role: 'owner', sharedBy: null, bankId: bank }]);
     });
   });
 

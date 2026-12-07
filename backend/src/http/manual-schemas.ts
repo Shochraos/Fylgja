@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { manualLimits } from '../manual-accounts/manual-limits';
+import { sharedBy } from './read-schemas';
 
 const batchEntry = z.strictObject({ accountId: z.guid(), amountMinor: z.unknown().optional(), paidInMinor: z.unknown().optional() });
 
@@ -39,6 +40,8 @@ export const manualListingResponse = z.object({
   accounts: z.array(
     z.object({
       id: z.string(),
+      role: z.enum(['owner', 'viewer']),
+      sharedBy,
       bankId: z.string().nullable(),
       displayName: z.string(),
       kind: z.enum(manualAccountKinds),
