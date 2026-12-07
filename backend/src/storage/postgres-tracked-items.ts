@@ -1,4 +1,4 @@
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull, isNull } from 'drizzle-orm';
 import { type AccountKind, accountKindOf } from '../banking/account-kind';
 import { requireValid } from '../banking/fints/checks';
 import type { BankKind, EntryKind } from '../banking/listed-entry';
@@ -9,8 +9,9 @@ import { type RemoveResult, removeAccountFor } from './postgres-account-removal'
 import { hasPostgresError } from './postgres-errors';
 import { deleteDepots } from './postgres-login-deletion';
 import { grantHolderOwnership } from './postgres-ownership-rows';
+import { requireReadCommitted } from './read-committed';
 import { accountAccess, accounts, bankLoginListing, bankLogins, depotAccess, depots } from './schema';
-import { trackingLockQuery, tryLoginLock } from './sync-locks';
+import { trackingLockQuery, tryAccountLock, tryLoginLock } from './sync-locks';
 import { isStoredUuid, isUuid } from './uuid-text';
 
 const lockNotAvailable = { sqlState: '55P03' } as const;
@@ -66,28 +67,58 @@ type Reader = Database | Transaction;
 
 type HeldLogin = { readonly kind: 'held'; readonly bankCode: string } | { readonly kind: 'notFound' | 'syncRunning' };
 
+type Detached = { readonly kind: 'detached'; readonly id: string } | { readonly kind: 'none' | 'syncRunning' };
+
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
 function refused(kind: TrackRefusal): TrackResult {
   return { kind };
 }
 
-async function readableIbans(db: Reader, userId: string): Promise<ReadonlySet<string>> {
+async function trackedIbans(db: Reader, userId: string): Promise<ReadonlySet<string>> {
   const rows = await db
     .select({ iban: accounts.iban })
     .from(accountAccess)
     .innerJoin(accounts, eq(accounts.id, accountAccess.accountId))
-    .where(eq(accountAccess.userId, userId));
+    .where(and(eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner'), isNotNull(accounts.loginId)));
   return new Set(rows.map((row) => row.iban));
 }
 
-async function readableDepotNumbers(db: Reader, userId: string): Promise<ReadonlySet<string>> {
+async function ownedDepotNumbers(db: Reader, userId: string): Promise<ReadonlySet<string>> {
   const rows = await db
     .select({ depotNumber: depots.depotNumber })
     .from(depotAccess)
     .innerJoin(depots, eq(depots.id, depotAccess.depotId))
-    .where(eq(depotAccess.userId, userId));
+    .where(and(eq(depotAccess.userId, userId), eq(depotAccess.role, 'owner')));
   return new Set(rows.map((row) => paddedDepotNumber(row.depotNumber) ?? row.depotNumber));
+}
+
+function ownedDetached(tx: Transaction, userId: string, iban: string, bankCode: string, accountId?: string) {
+  return tx
+    .select({ id: accounts.id })
+    .from(accounts)
+    .innerJoin(accountAccess, eq(accountAccess.accountId, accounts.id))
+    .where(
+      and(
+        eq(accountAccess.userId, userId),
+        eq(accountAccess.role, 'owner'),
+        eq(accounts.iban, iban),
+        eq(accounts.bankCode, bankCode),
+        isNull(accounts.loginId),
+        accountId === undefined ? undefined : eq(accounts.id, accountId),
+      ),
+    );
+}
+
+async function lockDetached(tx: Transaction, userId: string, iban: string, bankCode: string): Promise<Detached> {
+  const [candidate] = await ownedDetached(tx, userId, iban, bankCode).orderBy(asc(accounts.createdAt), asc(accounts.id)).limit(1);
+  if (candidate === undefined) return { kind: 'none' };
+  const lock = await tryAccountLock(tx, candidate.id);
+  if (lock === 'busy') return { kind: 'syncRunning' };
+  if (lock === 'gone') return { kind: 'none' };
+  await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, candidate.id)).for('no key update');
+  const [still] = await ownedDetached(tx, userId, iban, bankCode, candidate.id);
+  return still === undefined ? { kind: 'none' } : { kind: 'detached', id: candidate.id };
 }
 
 async function lockHeldLogin(tx: Transaction, userId: string, loginId: string): Promise<HeldLogin> {
@@ -187,7 +218,7 @@ export class PostgresTrackedItems {
       .from(bankLoginListing)
       .where(eq(bankLoginListing.loginId, loginId))
       .orderBy(asc(bankLoginListing.position));
-    const [ibans, depotNumbers] = await Promise.all([readableIbans(this.#db, userId), readableDepotNumbers(this.#db, userId)]);
+    const [ibans, depotNumbers] = await Promise.all([trackedIbans(this.#db, userId), ownedDepotNumbers(this.#db, userId)]);
     const entries = rows.map(({ listedAt: _listedAt, ...row }) => ({
       ...row,
       tracked:
@@ -201,13 +232,21 @@ export class PostgresTrackedItems {
   async trackAccount(userId: string, loginId: string, input: AccountToTrack): Promise<TrackResult> {
     if (!canTrack(userId, loginId)) return refused('notFound');
     return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
       const login = await lockHeldLogin(tx, userId, loginId);
       if (login.kind !== 'held') return refused(login.kind);
       const entry = (await listedEntries(tx, loginId, 'account')).find((candidate) => candidate.iban === input.iban);
       if (entry === undefined || entry.iban === null) return refused('notInListing');
       if (!entry.supported || entry.currency === null) return refused('entryUnsupported');
+      const detached = await lockDetached(tx, userId, entry.iban, login.bankCode);
+      if (detached.kind === 'syncRunning') return refused('syncRunning');
       if ((await accountsOn(tx, loginId)) >= maxAccountsPerLogin) return refused('trackLimitReached');
-      if ((await readableIbans(tx, userId)).has(entry.iban)) return refused('alreadyTracked');
+      if ((await trackedIbans(tx, userId)).has(entry.iban)) return refused('alreadyTracked');
+      if (detached.kind === 'detached') {
+        const attached = await tx.update(accounts).set({ loginId }).where(eq(accounts.id, detached.id)).returning({ id: accounts.id });
+        requireValid(attached.length === 1, 'stateWriteFailed');
+        return { kind: 'tracked', id: detached.id } as const;
+      }
       const kind = input.kind ?? accountKindOf(entry.bankKind);
       if (kind === null) return refused('kindRequired');
       const [row] = await tx
@@ -232,6 +271,7 @@ export class PostgresTrackedItems {
   async trackDepot(userId: string, loginId: string, input: DepotToTrack): Promise<TrackResult> {
     if (!canTrack(userId, loginId)) return refused('notFound');
     return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
       const login = await lockHeldLogin(tx, userId, loginId);
       if (login.kind !== 'held') return refused(login.kind);
       const entry = listedDepot(await listedEntries(tx, loginId, 'depot'), input.depotNumber);
@@ -239,7 +279,7 @@ export class PostgresTrackedItems {
       const number = paddedDepotNumber(entry.depotNumber);
       if (!entry.supported || number === undefined) return refused('entryUnsupported');
       if ((await depotsOn(tx, loginId)) >= maxDepotsPerLogin) return refused('trackLimitReached');
-      if ((await readableDepotNumbers(tx, userId)).has(number)) return refused('alreadyTracked');
+      if ((await ownedDepotNumbers(tx, userId)).has(number)) return refused('alreadyTracked');
       const [row] = await tx
         .insert(depots)
         .values({

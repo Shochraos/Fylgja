@@ -457,6 +457,52 @@ describe.skipIf(!databaseAvailable)('bank login routes', () => {
     });
   });
 
+  test("tracking a detached joint account from the co-owner's login re-attaches it like a track", async () => {
+    await withHarness(async (harness) => {
+      const alice = await signedInUser(harness, 'alice');
+      const bob = await signedInUser(harness, 'bob');
+      const alices = await created(harness, alice.cookie);
+      const accountId = await trackedAccount(harness, alices.id, alice.user.id);
+      await harness.server.sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${bob.user.id}, 'owner')`;
+      await harness.server.sql`
+        insert into sync_runs (account_id, started_at, window_from, window_to) values (${accountId}, now(), '2026-02-01', '2026-02-28')`;
+      const detached = await harness.call('DELETE', `/api/accounts/${accountId}`, alice.cookie);
+      expect(`${detached.status} ${await detached.text()}`).toBe('204 ');
+      const bobs = await created(harness, bob.cookie);
+      await harness.server.app.loginRuns.replaceListing(
+        bobs.id,
+        [
+          {
+            labels: {},
+            entryKind: 'account',
+            iban: fakeIng.iban,
+            depotNumber: null,
+            currency: 'EUR',
+            bankKind: 'checking',
+            supported: true,
+          },
+        ],
+        fakeNow(),
+      );
+      const tracked = await harness.call('POST', `/api/bank-logins/${bobs.id}/accounts`, bob.cookie, {
+        iban: fakeIng.iban,
+        displayName: 'Mine',
+        kind: 'savings',
+      });
+      expect(`${tracked.status} ${await tracked.text()}`).toBe(`201 {"id":"${accountId}"}`);
+      const login = await loginOf(harness, bobs.id, bob.cookie);
+      expect(login.interrupted).toBe(false);
+      expect(login.accounts.map((account) => [account.id, account.displayName, account.kind])).toEqual([
+        [accountId, fakeIng.accountKey, null],
+      ]);
+      await expectFailure(
+        await harness.call('POST', `/api/bank-logins/${bobs.id}/accounts`, bob.cookie, { iban: fakeIng.iban, displayName: 'Again' }),
+        409,
+        'alreadyTracked',
+      );
+    });
+  });
+
   test('while a run is in progress every change answers runInProgress and the credentials stay unchanged', async () => {
     await withHarness(async (harness) => {
       const { cookie } = await signedInUser(harness, 'alice');

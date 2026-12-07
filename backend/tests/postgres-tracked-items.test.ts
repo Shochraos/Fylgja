@@ -2,11 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import type { ListedEntry } from '../src/banking/listed-entry';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import { LoginRows } from '../src/storage/postgres-login-rows';
 import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
-import { PostgresTrackedItems, type TrackResult } from '../src/storage/postgres-tracked-items';
+import { type Listing, PostgresTrackedItems, type TrackResult } from '../src/storage/postgres-tracked-items';
 import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
-import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
-import { withClient } from './fixtures/postgres-store';
+import { eachTable, type HeldData, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
+import { newKey, withClient } from './fixtures/postgres-store';
 import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 
@@ -15,6 +16,7 @@ const listedAt = new Date('2026-02-01T10:00:00.000Z');
 const giro = 'DE57500105170000000042';
 const savings = 'DE30500105170000000043';
 const missing = '00000000-0000-4000-8000-000000000000';
+const heldIban = 'DE02500105170000000000';
 
 interface Fixture {
   readonly db: Database;
@@ -88,6 +90,20 @@ async function trackedId(result: Promise<{ readonly kind: string; readonly id?: 
   const tracked = await result;
   if (tracked.kind !== 'tracked' || tracked.id === undefined) throw new Error(`not tracked: ${tracked.kind}`);
   return tracked.id;
+}
+
+function trackedPositions(listing: Listing | undefined): readonly number[] | undefined {
+  return listing?.entries.filter((entry) => entry.tracked).map((entry) => entry.position);
+}
+
+async function detachedJoint(sql: SQL, items: PostgresTrackedItems): Promise<{ alice: string; bob: string; held: HeldData }> {
+  const alice = await seedBareUser(sql, 'alice');
+  const bob = await seedBareUser(sql, 'bob');
+  const held = await seedHeldData(sql, alice, 'first');
+  await sql`update accounts set display_name = 'Joint', kind = 'savings' where id = ${held.accountId}`;
+  await sql`insert into account_access (account_id, user_id, role) values (${held.accountId}, ${bob}, 'owner')`;
+  if ((await items.removeAccount(alice, held.accountId)) !== 'done') throw new Error('not detached');
+  return { alice, bob, held };
 }
 
 describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
@@ -396,7 +412,7 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
     });
   });
 
-  test('an IBAN or depot number the user already reads as a viewer, even with other zeros, counts as tracked', async () => {
+  test('a viewer of an IBAN or depot number sees it untracked and tracks their own copy', async () => {
     await withItems(async ({ sql, items, login }) => {
       const alice = await seedBareUser(sql, 'alice');
       const bob = await seedBareUser(sql, 'bob');
@@ -408,13 +424,139 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
       await sql`insert into account_access (account_id, user_id, role) values (${account}, ${alice}, 'viewer')`;
       await sql`insert into depot_access (depot_id, user_id, role) values (${shared?.id ?? ''}, ${alice}, 'viewer')`;
       const loginId = await login(alice);
-      expect(await items.trackAccount(alice, loginId, { iban: giro, displayName: 'Giro' })).toEqual({ kind: 'alreadyTracked' });
-      expect(await items.trackDepot(alice, loginId, { depotNumber: '0000000045', displayName: 'Depot' })).toEqual({
-        kind: 'alreadyTracked',
+      expect(trackedPositions(await items.listing(alice, loginId))).toEqual([]);
+      const own = await trackedId(items.trackAccount(alice, loginId, { iban: giro, displayName: 'Giro' }));
+      const ownDepot = await trackedId(items.trackDepot(alice, loginId, { depotNumber: '0000000045', displayName: 'Depot' }));
+      expect(own).not.toBe(account);
+      expect(ownDepot).not.toBe(shared?.id);
+      expect(trackedPositions(await items.listing(alice, loginId))).toEqual([1, 6]);
+      expect(await sql`select login_id from accounts where id = ${account}`).toEqual([{ login_id: bobs }]);
+    });
+  });
+
+  test("a co-owner's own login lists an attached joint account as tracked and refuses to track it again", async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const alices = await login(alice);
+      const joint = await trackedId(items.trackAccount(alice, alices, { iban: giro, displayName: 'Giro' }));
+      await sql`insert into account_access (account_id, user_id, role) values (${joint}, ${bob}, 'owner')`;
+      const bobs = await login(bob);
+      expect(trackedPositions(await items.listing(bob, bobs))).toEqual([1]);
+      expect(await items.trackAccount(bob, bobs, { iban: giro, displayName: 'Mine' })).toEqual({ kind: 'alreadyTracked' });
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: joint, login_id: alices }]);
+    });
+  });
+
+  test('tracking re-attaches a detached joint account with its name, kind, checkpoint and history', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const { alice, bob, held } = await detachedJoint(sql, items);
+      const state = await sql`select * from sync_state where account_id = ${held.accountId}`;
+      const bobs = await login(bob, [account(heldIban)]);
+      expect(trackedPositions(await items.listing(bob, bobs))).toEqual([]);
+      expect(await items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Other', kind: 'creditCard' })).toEqual({
+        kind: 'tracked',
+        id: held.accountId,
       });
-      expect((await items.listing(alice, loginId))?.entries.filter((entry) => entry.tracked).map((entry) => entry.position)).toEqual([
-        1, 6,
+      expect(await sql`select id, login_id, display_name, kind from accounts`).toEqual([
+        { id: held.accountId, login_id: bobs, display_name: 'Joint', kind: 'savings' },
       ]);
+      expect(await sql`select * from sync_state where account_id = ${held.accountId}`).toEqual(state);
+      expect(await sql`select user_id, role from account_access`).toEqual([{ user_id: bob, role: 'owner' }]);
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1, bookings: 1, sync_runs: 1, account_access: 1 });
+      expect(trackedPositions(await items.listing(bob, bobs))).toEqual([1]);
+      expect(await items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Again' })).toEqual({ kind: 'alreadyTracked' });
+      expect(await items.listing(alice, bobs)).toBeUndefined();
+    });
+  });
+
+  test('re-attaching after a detach that closed a crashed run leaves the new login without an interrupted journal', async () => {
+    await withItems(async ({ db, sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const held = await seedHeldData(sql, alice, 'first');
+      await sql`insert into account_access (account_id, user_id, role) values (${held.accountId}, ${bob}, 'owner')`;
+      await sql`update bank_logins set run_started_at = now() where id = ${held.loginId}`;
+      await sql`
+        insert into sync_runs (account_id, started_at, window_from, window_to)
+        values (${held.accountId}, now(), '2026-02-01', '2026-02-28')`;
+      expect(await items.removeAccount(alice, held.accountId)).toBe('done');
+      const bobs = await login(bob, [account(heldIban)]);
+      expect(await trackedId(items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Joint' }))).toBe(held.accountId);
+      const rows = new LoginRows(await newKey(), 'unused');
+      expect(await db.transaction((tx) => rows.interrupted(tx, bobs))).toBe(false);
+      expect(await sql`select count(*)::int as n from sync_runs where finished_at is null`).toEqual([{ n: 0 }]);
+    });
+  });
+
+  test('a re-attach counts against the per-login account limit', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const { bob, held } = await detachedJoint(sql, items);
+      const bobs = await login(bob, [...Array.from({ length: 10 }, (_, index) => account(numbered(index))), account(heldIban)]);
+      for (let index = 0; index < 10; index += 1)
+        await trackedId(items.trackAccount(bob, bobs, { iban: numbered(index), displayName: `a${index}` }));
+      expect(await items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Joint' })).toEqual({ kind: 'trackLimitReached' });
+      expect(await sql`select login_id from accounts where id = ${held.accountId}`).toEqual([{ login_id: null }]);
+    });
+  });
+
+  test('a detached account of another bank code is not re-attached', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const { bob, held } = await detachedJoint(sql, items);
+      await sql`update accounts set bank_code = '12030000' where id = ${held.accountId}`;
+      const bobs = await login(bob, [account(heldIban)]);
+      const id = await trackedId(items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Fresh' }));
+      expect(id).not.toBe(held.accountId);
+      expect(await sql`select login_id from accounts where id = ${held.accountId}`).toEqual([{ login_id: null }]);
+      expect(await sql`select display_name, login_id from accounts where id = ${id}`).toEqual([{ display_name: 'Fresh', login_id: bobs }]);
+    });
+  });
+
+  test('of several detached owned accounts with one IBAN the oldest, then the lowest id, is re-attached', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const detached: string[] = [];
+      for (const key of ['first', 'second', 'third']) {
+        const held = await seedHeldData(sql, alice, key);
+        await sql`insert into account_access (account_id, user_id, role) values (${held.accountId}, ${bob}, 'owner')`;
+        await sql`update accounts set login_id = null where id = ${held.accountId}`;
+        detached.push(held.accountId);
+      }
+      const [newest = '', ...oldest] = detached;
+      await sql`update accounts set created_at = '2026-01-02T00:00:00Z' where id = ${newest}`;
+      await sql`update accounts set created_at = '2026-01-01T00:00:00Z' where id in ${sql(oldest)}`;
+      const bobs = await login(bob, [account(heldIban)]);
+      expect(await trackedId(items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Joint' }))).toBe([...oldest].sort()[0] ?? '');
+      expect(await sql`select count(*)::int as n from accounts where login_id is null`).toEqual([{ n: 2 }]);
+    });
+  });
+
+  test('a re-attach answers syncRunning and changes nothing while the account lock is held', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const { bob, held } = await detachedJoint(sql, items);
+      const bobs = await login(bob, [account(heldIban)]);
+      await withHeldLock(sql, `finance-tracker:${held.accountKey}`, async () => {
+        expect(await items.trackAccount(bob, bobs, { iban: heldIban, displayName: 'Joint' })).toEqual({ kind: 'syncRunning' });
+      });
+      expect(await sql`select login_id from accounts`).toEqual([{ login_id: null }]);
+    });
+  });
+
+  test('re-attach and a second track of the same IBAN admit one', async () => {
+    await withItems(async ({ sql, items, login }) => {
+      const { bob, held } = await detachedJoint(sql, items);
+      const first = await login(bob, [account(heldIban)]);
+      const second = await login(bob, [account(heldIban)]);
+      const results = await Promise.all([
+        items.trackAccount(bob, first, { iban: heldIban, displayName: 'one' }),
+        items.trackAccount(bob, second, { iban: heldIban, displayName: 'two' }),
+      ]);
+      expect(results.map((result) => result.kind).sort()).toEqual(['alreadyTracked', 'tracked']);
+      expect(results.find((result) => result.kind === 'tracked')).toEqual({ kind: 'tracked', id: held.accountId });
+      const [row]: { login_id: string }[] = await sql`select login_id from accounts`;
+      expect([first, second]).toContain(row?.login_id ?? '');
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1 });
     });
   });
 
