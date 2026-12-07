@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { firstValue } from './read-query';
+import { usernameInput } from './username-input';
 
-export const lookupUsername = z.string().trim().min(1).max(64);
-
-export const lookupQuery = z.object({ username: firstValue.pipe(lookupUsername) });
+export const lookupQuery = z.object({ username: firstValue.pipe(usernameInput) });
 
 export const lookupResponse = z.object({ username: z.string(), displayName: z.string() });

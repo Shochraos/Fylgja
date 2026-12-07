@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import { grantableRoles, type ShareKind } from '../access/share-rules';
 import { sharedBy } from './read-schemas';
-import { lookupUsername } from './user-lookup-schemas';
+import { usernameInput } from './username-input';
 
 function shareRole(kind: ShareKind) {
   return z.enum(grantableRoles(kind));
 }
 
 export function shareBody(kind: ShareKind) {
-  return z.strictObject({ username: lookupUsername, role: shareRole(kind) });
+  return z.strictObject({ username: usernameInput, role: shareRole(kind) });
 }
 
 export function shareChangeBody(kind: ShareKind) {
@@ -18,7 +18,7 @@ export function shareChangeBody(kind: ShareKind) {
 export const shareParam = z.object({ id: z.guid(), userId: z.guid() });
 
 export const shareResponse = z.object({
-  userId: z.string(),
+  userId: z.guid(),
   username: z.string(),
   displayName: z.string(),
   role: z.enum(['owner', 'viewer']),

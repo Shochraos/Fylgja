@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { ShareKind } from '../src/access/share-rules';
+import { PostgresManualAccounts } from '../src/storage/postgres-manual-accounts';
 import { apiServerStart } from './fixtures/api-server';
 import { seedBareUser } from './fixtures/held-data';
 import { call, expectAnswer, type Method } from './fixtures/manual-api';
 import { signedIn } from './fixtures/read-api-data';
-import { accessRows, insertAccess, type ShareFixture, seedUsers, shareKinds, withShares } from './fixtures/share-data';
+import { accessRows, insertAccess, ownedAt, type ShareFixture, seedUsers, shareKinds, withShares } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 const missing = '00000000-0000-4000-8000-000000000000';
@@ -32,6 +33,18 @@ function send(fixture: ShareFixture, method: Method, path: string, cookie?: stri
 
 function raw(fixture: ShareFixture, method: Method, path: string, headers: Record<string, string>): Promise<Response> {
   return fetch(`${fixture.server.base}${path}`, { method, headers, body: '{}' });
+}
+
+async function foreignItem(fixture: ShareFixture, kind: ShareKind): Promise<string> {
+  if (kind === 'account') return fixture.bob.held.accountId;
+  if (kind === 'depot') return fixture.bob.held.depotId;
+  const created = await new PostgresManualAccounts(fixture.db).create(
+    fixture.bob.userId,
+    { bankId: null, displayName: 'Cash', kind: 'cash', currency: 'EUR' },
+    ownedAt,
+  );
+  if (!('id' in created)) throw new Error(created.reason);
+  return created.id;
 }
 
 async function carolCookie(fixture: ShareFixture): Promise<string> {
@@ -135,8 +148,8 @@ describe.skipIf(!databaseAvailable)('share routes', () => {
 
       test('an unknown, foreign or malformed item and a malformed or unshared user answer notFound', async () => {
         await withShares(async (fixture) => {
-          const { alice, bob, carol, items } = fixture;
-          const foreign = kind === 'manualAccount' ? missing : kind === 'account' ? bob.held.accountId : bob.held.depotId;
+          const { alice, carol, items } = fixture;
+          const foreign = await foreignItem(fixture, kind);
           for (const itemId of [missing, foreign, 'not-a-uuid']) {
             await expectAnswer(await send(fixture, 'GET', sharesPath(kind, itemId), alice.cookie), 404, 'notFound');
             await expectAnswer(
@@ -279,6 +292,8 @@ describe.skipIf(!databaseAvailable)('share routes', () => {
         await expectAnswer(await send(fixture, 'DELETE', sharePath('account', items.account, bob.userId), cookie), 204);
         await expectAnswer(await send(fixture, 'PUT', sharePath('account', items.account, carol), alice.cookie, { role: 'viewer' }), 204);
         await expectAnswer(await send(fixture, 'GET', sharesPath('account', items.account), cookie), 404, 'notFound');
+        await expectAnswer(await send(fixture, 'PUT', sharePath('account', items.account, carol), alice.cookie, { role: 'owner' }), 204);
+        expect((await send(fixture, 'GET', sharesPath('account', items.account), cookie)).status).toBe(200);
       });
     });
   });
