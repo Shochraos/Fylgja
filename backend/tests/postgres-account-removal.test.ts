@@ -8,7 +8,7 @@ import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import { seedBareUser, withHeldLock } from './fixtures/held-data';
 import { outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import { newKey } from './fixtures/postgres-store';
-import { seedBookings } from './fixtures/read-api-data';
+import { seedAccount, seedBookings } from './fixtures/read-api-data';
 import { accessRows, assignedBookings, categoryOf, insertAccess, type ShareFixture, withShares } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
@@ -150,7 +150,14 @@ describe.skipIf(!databaseAvailable)('removing an account for one owner', () => {
       await sql`
         insert into sync_runs (account_id, started_at, window_from, window_to)
         values (${items.account}, now(), '2026-02-01', '2026-02-28')`;
+      const sibling = await seedAccount(sql, alice, 'alice-sibling');
+      await sql`
+        insert into sync_runs (account_id, started_at, window_from, window_to)
+        values (${sibling}, now(), '2026-02-01', '2026-02-28')`;
       expect(await removeFor(fixture, alice.userId)).toBe('done');
+      expect(await sql`select result, reason, finished_at from sync_runs where account_id = ${sibling}`).toEqual([
+        { result: null, reason: null, finished_at: null },
+      ]);
       expect(
         await sql`select result, reason from sync_runs where account_id = ${items.account} and result is distinct from 'complete'`,
       ).toEqual([{ result: 'interrupted', reason: 'interruptedRun' }]);
