@@ -64,8 +64,10 @@ function depot(id: string, latest: DepotStatementFigures | null, overrides: Part
   };
 }
 
+const displayNames: Readonly<Record<string, string>> = { bob: 'Zed', carol: 'Anna', dave: 'Sam', erin: 'Sam' };
+
 function person(username: string) {
-  return { username, displayName: username.toUpperCase() };
+  return { username, displayName: displayNames[username] ?? username };
 }
 
 function idOf(entry: { kind: string; account?: { id: string }; depot?: { id: string }; manual?: { id: string } }): string | undefined {
@@ -126,30 +128,28 @@ test('subtotals are per currency and skip items without a current figure', () =>
 test('viewer items of every kind group by sharer ordered by username with the unknown sharer last, and never count', () => {
   const items = netWorthItems(
     [
-      account('carols', { role: 'viewer', sharedBy: person('carol') }),
+      account('c-carol-acct', { role: 'viewer', sharedBy: person('carol') }),
       account('unknown', { role: 'viewer', sharedBy: null }),
-      account('bobs', { role: 'viewer', sharedBy: person('bob'), bankCode: '2' }),
+      account('z-bob-acct', { role: 'viewer', sharedBy: person('bob'), bankCode: '2' }),
+      account('e-erin-acct', { role: 'viewer', sharedBy: person('erin') }),
+      account('b-bob-later', { role: 'viewer', sharedBy: person('bob') }),
+      account('d-dave-acct', { role: 'viewer', sharedBy: person('dave') }),
     ],
-    [depot('bobs-depot', statement('2026-01-30', '2026-02-01T06:00:00Z'), { role: 'viewer', sharedBy: person('bob') })],
+    [depot('m-bob-depot', statement('2026-01-30', '2026-02-01T06:00:00Z'), { role: 'viewer', sharedBy: person('bob') })],
     [
-      manualFigures('bobs-wallet', { role: 'viewer', sharedBy: person('bob'), entries: [manualEntry('2026-01-25', 30n)] }),
-      manualFigures('carols-wallet', { role: 'viewer', sharedBy: person('carol') }),
+      manualFigures('a-bob-wallet', { role: 'viewer', sharedBy: person('bob'), entries: [manualEntry('2026-01-25', 30n)] }),
+      manualFigures('a-carol-wallet', { role: 'viewer', sharedBy: person('carol') }),
     ],
   );
   const overview = overviewOf(items, [login('login')], [], '2026-01-31', all);
   expect(overview.shared.map((group) => [group.sharedBy, group.entries.map(idOf)])).toEqual([
-    [person('bob'), ['bobs', 'bobs-depot', 'bobs-wallet']],
-    [person('carol'), ['carols', 'carols-wallet']],
+    [{ username: 'bob', displayName: 'Zed' }, ['z-bob-acct', 'b-bob-later', 'm-bob-depot', 'a-bob-wallet']],
+    [{ username: 'carol', displayName: 'Anna' }, ['c-carol-acct', 'a-carol-wallet']],
+    [{ username: 'dave', displayName: 'Sam' }, ['d-dave-acct']],
+    [{ username: 'erin', displayName: 'Sam' }, ['e-erin-acct']],
     [null, ['unknown']],
   ]);
-  expect(overview.shared.flatMap((group) => group.entries.map((entry) => entry.counted))).toEqual([
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-  ]);
+  expect(overview.shared.flatMap((group) => group.entries.map((entry) => entry.counted))).toEqual(Array(9).fill(false));
   expect(overview.banks.map((bank) => [bank.loginId, bank.entries])).toEqual([['login', []]]);
   expect(overview.manual).toEqual([]);
   expect(overview.netWorth).toEqual({ totals: [], missing: [] });

@@ -192,6 +192,8 @@ describe.skipIf(!databaseAvailable)('NetWorthReads overview', () => {
         const carol = await seedReader(app, sql, 'carol');
         await pinHeldTimes(sql, bob.held, heldAt);
         await pinHeldTimes(sql, carol.held, heldAt);
+        await sql`update users set display_name = 'Zed' where id = ${bob.userId}`;
+        await sql`update users set display_name = 'Anna' where id = ${carol.userId}`;
         await sql`update balance_snapshots set amount_minor = 7000 where account_id = ${bob.held.accountId}`;
         await sql`update balance_snapshots set amount_minor = 40000 where account_id = ${carol.held.accountId}`;
         await sql`update bank_logins set user_id = null where id = ${carol.held.loginId}`;
@@ -218,9 +220,9 @@ describe.skipIf(!databaseAvailable)('NetWorthReads overview', () => {
           [null, '50010517', [bob.held.accountId, carol.held.accountId]],
         ]);
         expect(overview.banks.flatMap((bank) => bank.entries.map((entry) => entry.counted))).toEqual([true, true, true, true, true]);
-        expect(overview.shared.map((group) => [group.sharedBy?.username ?? null, group.entries.map(idOf)])).toEqual([
-          ['bob', [viewedAccount, bob.held.depotId]],
-          ['carol', [carolsWallet]],
+        expect(overview.shared.map((group) => [group.sharedBy, group.entries.map(idOf)])).toEqual([
+          [{ username: 'bob', displayName: 'Zed' }, [viewedAccount, bob.held.depotId]],
+          [{ username: 'carol', displayName: 'Anna' }, [carolsWallet]],
           [null, [unknownShare]],
         ]);
         expect(overview.shared.flatMap((group) => group.entries.map((entry) => entry.counted))).toEqual([false, false, false, false]);
