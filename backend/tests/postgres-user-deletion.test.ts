@@ -11,7 +11,7 @@ import { at, createdAccount, createdBank, type ManualFixture, rowCount, seedEntr
 import { withClient } from './fixtures/postgres-store';
 import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
-import { waitingForLocks } from './fixtures/user-lock-race';
+import { deletionWhileWriteOpen, writeWhileDeletionOpen } from './fixtures/user-lock-race';
 
 const perLogin = eachTable(1);
 
@@ -148,7 +148,8 @@ async function manualRowsOf(sql: SQL, userId: string): Promise<Record<string, nu
         where x.user_id = ${userId} and x.role = 'owner') as manual_accounts,
       (select count(*)::int from manual_entries e join manual_account_access x on x.account_id = e.account_id
         where x.user_id = ${userId} and x.role = 'owner') as manual_entries`;
-  return row ?? {};
+  if (row === undefined) throw new Error('no manual row counts');
+  return row;
 }
 
 const noManualRows = { manual_banks: 0, manual_accounts: 0, manual_account_access: 0, manual_entries: 0 };
@@ -165,57 +166,6 @@ async function seedManualOf(fixture: ManualFixture, userId: string): Promise<{ b
 
 function removeManualUser({ db }: ManualFixture, userId: string): Promise<'done' | 'syncRunning'> {
   return db.transaction((tx) => deleteUserWithData(tx, userId));
-}
-
-async function writeWhileDeletionOpen<R>(
-  { database, db, sql }: ManualFixture,
-  userId: string,
-  write: (other: Database) => Promise<R>,
-): Promise<['done' | 'syncRunning', PromiseSettledResult<R>]> {
-  const other = openDatabase(database);
-  const deleted = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  try {
-    const deletion = db.transaction(async (tx) => {
-      const result = await deleteUserWithData(tx, userId);
-      deleted.resolve();
-      await release.promise;
-      return result;
-    });
-    await Promise.race([deleted.promise, deletion]);
-    const written = Promise.allSettled([write(other)]);
-    await waitingForLocks(sql, 1);
-    release.resolve();
-    const [settled] = await written;
-    if (settled === undefined) throw new Error('no outcome');
-    return [await deletion, settled];
-  } finally {
-    release.resolve();
-    await closeDatabase(other);
-  }
-}
-
-async function deletionWhileWriteOpen<R>(
-  { database, db, sql }: ManualFixture,
-  userId: string,
-  held: { readonly table: 'manual_banks' | 'manual_accounts'; readonly id: string },
-  write: (other: Database) => Promise<R>,
-): Promise<[R, 'done' | 'syncRunning']> {
-  const other = openDatabase(database);
-  const holder = await sql.reserve();
-  try {
-    await holder`begin`;
-    await holder`select id from ${holder(held.table)} where id = ${held.id} for update`;
-    const writing = write(other);
-    await waitingForLocks(sql, 1);
-    const deletion = db.transaction((tx) => deleteUserWithData(tx, userId));
-    await waitingForLocks(sql, 2);
-    await holder`commit`;
-    return [await writing, await deletion];
-  } finally {
-    holder.release();
-    await closeDatabase(other);
-  }
 }
 
 describe.skipIf(!databaseAvailable)('deleteUserWithData with manual data', () => {
@@ -258,13 +208,13 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData with manual data', () =>
       expect(deletion).toBe('done');
       expect(created.status).toBe('rejected');
       const refusal = created.status === 'rejected' ? created.reason : undefined;
-      expect(refusal).toBeInstanceOf(ValidationError);
-      expect((refusal as ValidationError).reason).toBe('stateWriteFailed');
+      if (!(refusal instanceof ValidationError)) throw new Error('create was not refused with a ValidationError');
+      expect(refusal.reason).toBe('stateWriteFailed');
       expect(await manualCounts(sql)).toEqual(noManualRows);
     });
   });
 
-  test('an entry put waiting for the deleted user answers notFound', async () => {
+  test('an entry put after the user deletion committed answers notFound', async () => {
     await withManualData(async (fixture) => {
       const { sql, alice } = fixture;
       const { accountId } = await seedManualOf(fixture, alice);
@@ -277,7 +227,7 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData with manual data', () =>
     });
   });
 
-  test('a deletion waiting for an open entry put deletes the entry it wrote', async () => {
+  test('a deletion after an entry put committed deletes the entry it wrote', async () => {
     await withManualData(async (fixture) => {
       const { sql, alice } = fixture;
       const { accountId } = await seedManualOf(fixture, alice);

@@ -59,6 +59,8 @@ describe.skipIf(!databaseAvailable)('PostgresAccessStore', () => {
       const bobAccount = await manualAccount(app.db, bob.userId, bobBank);
       expect(await app.access.manualAccountRole(alice.userId, aliceAccount)).toBe('owner');
       expect(await app.access.manualBankRole(alice.userId, aliceBank)).toBe('owner');
+      expect(await app.access.manualAccountRole(alice.userId, aliceAccount.toUpperCase())).toBe('owner');
+      expect(await app.access.manualBankRole(alice.userId, aliceBank.toUpperCase())).toBe('owner');
       await sql`insert into manual_account_access (account_id, user_id, role) values (${bobAccount}, ${alice.userId}, 'viewer')`;
       expect(await app.access.manualAccountRole(alice.userId, bobAccount)).toBe('viewer');
     });
