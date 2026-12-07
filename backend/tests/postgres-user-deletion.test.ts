@@ -8,7 +8,7 @@ import { PostgresManualBanks } from '../src/storage/postgres-manual-banks';
 import { PostgresManualEntries } from '../src/storage/postgres-manual-entries';
 import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
-import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
+import { eachTable, heldTables, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import { at, createdAccount, createdBank, type ManualFixture, rowCount, seedEntries, withManualData } from './fixtures/manual-data';
 import { withClient } from './fixtures/postgres-store';
@@ -33,6 +33,13 @@ async function withDeletion(run: (db: Database, sql: SQL) => Promise<void>): Pro
 
 function remove(db: Database, userId: string): Promise<'done' | 'syncRunning'> {
   return db.transaction((tx) => deleteUserWithData(tx, userId));
+}
+
+async function everyRow(sql: SQL): Promise<Record<string, unknown[]>> {
+  const rows: Record<string, unknown[]> = {};
+  for (const table of [...heldTables, 'users', 'booking_categories'])
+    rows[table] = await sql.unsafe(`select to_jsonb(t)::text as row from ${table} t order by 1`);
+  return rows;
 }
 
 async function userIds(sql: SQL): Promise<string[]> {
@@ -103,10 +110,13 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
       const sole = await seedHeldData(sql, bob, 'bob-login');
       await sql`update account_access set user_id = ${alice} where account_id = ${sole.accountId}`;
       await sql`update accounts set login_id = null`;
+      await seedHeldData(sql, alice, 'alice-login');
+      const before = await everyRow(sql);
       await withHeldLock(sql, `finance-tracker:${sole.accountKey}`, async () => {
         expect(await remove(db, alice)).toBe('syncRunning');
       });
-      expect(await rowCounts(sql)).toEqual(perLogin);
+      expect(await everyRow(sql)).toEqual(before);
+      expect(await rowCounts(sql)).toEqual(eachTable(2));
       expect(await userIds(sql)).toEqual([alice, bob]);
       expect(await remove(db, alice)).toBe('done');
       expect(await rowCounts(sql)).toEqual(

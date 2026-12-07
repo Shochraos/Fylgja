@@ -95,16 +95,33 @@ async function detachJointAccounts(
   return deleted;
 }
 
-export async function deleteLoginsWithData(tx: Transaction, requested: readonly string[]): Promise<'done' | 'syncRunning'> {
+export interface LockedLogins {
+  readonly loginIds: readonly string[];
+  readonly holders: ReadonlyMap<string, string | null>;
+  readonly accountIds: readonly string[];
+}
+
+export async function lockLoginsForDeletion(tx: Transaction, requested: readonly string[]): Promise<LockedLogins | 'syncRunning'> {
   const loginIds = await lockPresentLogins(tx, requested);
   if (loginIds === 'syncRunning') return 'syncRunning';
-  if (loginIds.length === 0) return 'done';
+  if (loginIds.length === 0) return { loginIds, holders: new Map(), accountIds: [] };
   const holders = await lockLoginHolders(tx, loginIds);
   const accountIds = await accountIdsOn(tx, loginIds);
   if (!(await lockAll(tx, accountIds, accountLockQuery))) return 'syncRunning';
+  return { loginIds, holders, accountIds };
+}
+
+export async function deleteLockedLogins(tx: Transaction, { loginIds, holders, accountIds }: LockedLogins): Promise<void> {
+  if (loginIds.length === 0) return;
   await deleteDepots(tx, await depotIdsOn(tx, loginIds));
   await deleteAccounts(tx, await detachJointAccounts(tx, accountIds, holders));
-  await tx.delete(bankLoginListing).where(inArray(bankLoginListing.loginId, loginIds));
-  await tx.delete(bankLogins).where(inArray(bankLogins.id, loginIds));
+  await tx.delete(bankLoginListing).where(inArray(bankLoginListing.loginId, [...loginIds]));
+  await tx.delete(bankLogins).where(inArray(bankLogins.id, [...loginIds]));
+}
+
+export async function deleteLoginsWithData(tx: Transaction, requested: readonly string[]): Promise<'done' | 'syncRunning'> {
+  const locked = await lockLoginsForDeletion(tx, requested);
+  if (locked === 'syncRunning') return 'syncRunning';
+  await deleteLockedLogins(tx, locked);
   return 'done';
 }
