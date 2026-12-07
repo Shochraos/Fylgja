@@ -225,6 +225,28 @@ describe.skipIf(!databaseAvailable)('manual account routes', () => {
     });
   });
 
+  test('a viewer reads the entries of a manual account but cannot change it', async () => {
+    await withManualServer(async (server) => {
+      const alice = await manualUser(server, 'alice');
+      const bob = await manualUser(server, 'bob');
+      const account = await newAccount(server, alice, { kind: 'securities' });
+      await expectAnswer(await putEntry(server, alice, account, today, { amountMinor: '7', paidInMinor: '5' }), 204);
+      const [viewer]: { id: string }[] = await server.sql`select id from users where username = 'bob'`;
+      await server.sql`insert into manual_account_access (account_id, user_id, role) values (${account}, ${viewer?.id}, 'viewer')`;
+      const before = await listing(server, alice);
+      const entries = [{ day: today, amountMinor: '7', paidInMinor: '5' }];
+      expect(await entriesOf(server, bob, account)).toEqual(entries);
+      const path = `/api/manual-accounts/${account}`;
+      await expectAnswer(await call(server, 'PATCH', path, bob, { displayName: 'Mine' }), 404, 'notFound');
+      await expectAnswer(await call(server, 'DELETE', path, bob), 404, 'notFound');
+      await expectAnswer(await putEntry(server, bob, account, today, { amountMinor: '9' }), 404, 'notFound');
+      await expectAnswer(await putEntry(server, bob, account, '2026-12-01', { amountMinor: '9' }), 404, 'notFound');
+      await expectAnswer(await call(server, 'DELETE', `${path}/entries/${today}`, bob), 404, 'notFound');
+      expect(await listing(server, alice)).toEqual(before);
+      expect(await entriesOf(server, alice, account)).toEqual(entries);
+    });
+  });
+
   test('the overview shows the created bank and accounts under manual', async () => {
     await withManualServer(async (server) => {
       const cookie = await manualUser(server, 'alice');

@@ -1,4 +1,6 @@
 import { expect } from 'bun:test';
+import { accountDay } from '../../src/banking/fints/checks';
+import { addDays } from '../../src/dates/calendar-month';
 import { type ApiServer, apiServerStart, withServer } from './api-server';
 import { signedIn } from './read-api-data';
 
@@ -6,9 +8,9 @@ export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export const missing = '00000000-0000-4000-8000-000000000000';
 
-export const today = '2026-12-04';
+export const today = accountDay(apiServerStart);
 
-export const tomorrow = '2026-12-05';
+export const tomorrow = addDays(today, 1);
 
 export interface ManualListingJson {
   readonly banks: readonly { readonly id: string; readonly name: string }[];
