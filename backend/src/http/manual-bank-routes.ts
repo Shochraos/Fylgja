@@ -9,6 +9,7 @@ import { notFoundParam } from './item-param';
 import { ownedItem } from './item-role-guards';
 import { jsonBody, jsonObject } from './json-body';
 import { batchInput } from './manual-body';
+import { manualBalanceFailures, manualItemFailures } from './manual-route-failures';
 import { createdManualResponse, manualBankBody, manualBatchBody } from './manual-schemas';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
@@ -19,10 +20,6 @@ import { writeFailures, writeGuards } from './write-guards';
 const createFailures = [...writeFailures, ...signedInFailures, 'nameInvalid', 'manualLimitReached'] as const;
 
 const renameFailures = [...writeFailures, ...signedInFailures, 'notFound', 'nameInvalid'] as const;
-
-const removeFailures = [...writeFailures, ...signedInFailures, 'notFound'] as const;
-
-const batchFailures = [...removeFailures, 'dayInvalid', 'amountInvalid', 'manualLimitReached'] as const;
 
 export function createManualBankRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
@@ -73,7 +70,7 @@ export function createManualBankRoutes(context: AppContext) {
       describeRoute({
         summary: 'Delete one of your manual banks with its accounts and their entries',
         description: bodylessWrite,
-        responses: { 204: { description: 'Manual bank deleted' }, ...failureResponses(...removeFailures) },
+        responses: { 204: { description: 'Manual bank deleted' }, ...failureResponses(...manualItemFailures) },
       }),
       writes,
       signedIn,
@@ -89,7 +86,7 @@ export function createManualBankRoutes(context: AppContext) {
       describeRoute({
         summary: 'Save the balances of several accounts of one manual bank for one day, all or nothing',
         requestBody: requiredJsonBody,
-        responses: { 204: { description: 'Balances saved' }, ...failureResponses(...batchFailures) },
+        responses: { 204: { description: 'Balances saved' }, ...failureResponses(...manualBalanceFailures) },
       }),
       writes,
       signedIn,

@@ -34,6 +34,12 @@ export function withManualServer(run: (server: ApiServer) => Promise<void>): Pro
   });
 }
 
+export interface ManualEntryJson {
+  readonly day: string;
+  readonly amountMinor: string;
+  readonly paidInMinor: string | null;
+}
+
 export function call(server: ApiServer, method: Method, path: string, cookie?: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = cookie === undefined ? {} : { cookie };
   if (method !== 'GET') {
@@ -74,4 +80,14 @@ export async function listing(server: ApiServer, cookie: string): Promise<Manual
   const response = await call(server, 'GET', '/api/manual-accounts', cookie);
   expect(response.status).toBe(200);
   return (await response.json()) as ManualListingJson;
+}
+
+export async function entriesOf(server: ApiServer, cookie: string, accountId: string): Promise<ManualEntryJson[]> {
+  const response = await call(server, 'GET', `/api/manual-accounts/${accountId}/entries`, cookie);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { entries: ManualEntryJson[] }).entries;
+}
+
+export function putEntry(server: ApiServer, cookie: string, accountId: string, day: string, body: unknown): Promise<Response> {
+  return call(server, 'PUT', `/api/manual-accounts/${accountId}/entries/${day}`, cookie, body);
 }
