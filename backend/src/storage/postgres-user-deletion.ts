@@ -1,6 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Transaction } from './database';
-import { lockAccountOwners, lockAccountRows } from './postgres-account-detach';
+import { lockAccountOwners, lockAccountRows } from './postgres-account-owner-locks';
 import { lockUserAssignments } from './postgres-assignment-locks';
 import { deleteAccounts, deleteLoginsWithData } from './postgres-login-deletion';
 import { ownerRows } from './postgres-manual-owner';

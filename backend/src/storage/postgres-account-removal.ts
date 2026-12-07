@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Transaction } from './database';
-import { detachAccount, type LockedAccount, lockAccountOwners, lockAccountRows, removeOwnerAccess } from './postgres-account-detach';
+import { detachAccount, removeOwnerAccess } from './postgres-account-detach';
+import { type LockedAccount, lockAccountOwners, lockAccountRows } from './postgres-account-owner-locks';
 import { deleteAccounts } from './postgres-login-deletion';
 import { requireReadCommitted } from './read-committed';
 import { accounts, bankLogins } from './schema';

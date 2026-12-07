@@ -1,6 +1,7 @@
 import { inArray, type SQL } from 'drizzle-orm';
 import type { Transaction } from './database';
-import { detachAccount, lockAccountOwners, lockAccountRows } from './postgres-account-detach';
+import { detachAccount } from './postgres-account-detach';
+import { lockAccountOwners, lockAccountRows } from './postgres-account-owner-locks';
 import {
   accountAccess,
   accounts,
