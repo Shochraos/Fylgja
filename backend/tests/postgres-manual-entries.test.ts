@@ -160,6 +160,54 @@ describe.skipIf(!databaseAvailable)('PostgresManualEntries', () => {
     });
   });
 
+  test('a batch with one uppercase and one lowercase account ID writes both', async () => {
+    await withManualData(async (fixture) => {
+      const { entries, bankId, giro, depot } = await seeded(fixture);
+      const batch = [
+        { accountId: giro.toUpperCase(), amountMinor: 10n, paidInMinor: null },
+        { accountId: depot, amountMinor: 20n, paidInMinor: null },
+      ];
+      expect(await entries.putBatch(fixture.alice, bankId.toUpperCase(), day, batch, at(4))).toBe('done');
+      expect(await fixture.sql`select account_id from manual_entries order by account_id`).toEqual(
+        [giro, depot].sort().map((id) => ({ account_id: id })),
+      );
+    });
+  });
+
+  test('a batch naming one account in both letter cases writes nothing and is notFound', async () => {
+    await withManualData(async (fixture) => {
+      const { entries, bankId, giro } = await seeded(fixture);
+      const batch = [
+        { accountId: giro, amountMinor: 10n, paidInMinor: null },
+        { accountId: giro.toUpperCase(), amountMinor: 20n, paidInMinor: null },
+      ];
+      expect(await entries.putBatch(fixture.alice, bankId, day, batch, at(4))).toBe('notFound');
+      expect(await rowCount(fixture.sql, 'manual_entries')).toBe(0);
+    });
+  });
+
+  test("a batch with another user's account in uppercase writes nothing and is notFound", async () => {
+    await withManualData(async (fixture) => {
+      const { entries, bankId, giro, bobs } = await seeded(fixture);
+      const batch = [
+        { accountId: bobs.toUpperCase(), amountMinor: 10n, paidInMinor: null },
+        { accountId: giro, amountMinor: 20n, paidInMinor: null },
+      ];
+      expect(await entries.putBatch(fixture.alice, bankId, day, batch, at(4))).toBe('notFound');
+      expect(await rowCount(fixture.sql, 'manual_entries')).toBe(0);
+    });
+  });
+
+  test('put and remove accept an uppercase account ID', async () => {
+    await withManualData(async (fixture) => {
+      const { entries, giro } = await seeded(fixture);
+      expect(await entries.put(fixture.alice, giro.toUpperCase(), { day, amountMinor: 3n, paidInMinor: null }, at(3))).toBe('done');
+      expect(await fixture.sql`select account_id from manual_entries`).toEqual([{ account_id: giro }]);
+      expect(await entries.remove(fixture.alice, giro.toUpperCase(), day)).toBe('done');
+      expect(await rowCount(fixture.sql, 'manual_entries')).toBe(0);
+    });
+  });
+
   test('a batch with paid-in on a non-securities account writes nothing and is amountInvalid', async () => {
     await withManualData(async (fixture) => {
       const { entries, bankId, giro, depot } = await seeded(fixture);

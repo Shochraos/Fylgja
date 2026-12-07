@@ -9,12 +9,16 @@ export async function lockManualOwner(tx: Transaction, userId: string): Promise<
   return user !== undefined;
 }
 
+export function ownerRows(userId: string) {
+  return and(eq(manualAccountAccess.userId, userId), eq(manualAccountAccess.role, 'owner'));
+}
+
 export function ownerAccess(userId: string) {
-  return and(
-    eq(manualAccountAccess.accountId, manualAccounts.id),
-    eq(manualAccountAccess.userId, userId),
-    eq(manualAccountAccess.role, 'owner'),
-  );
+  return and(eq(manualAccountAccess.accountId, manualAccounts.id), ownerRows(userId));
+}
+
+export function ownedBank(userId: string, bankId: string) {
+  return and(eq(manualBanks.id, bankId), eq(manualBanks.userId, userId));
 }
 
 export async function lockOwnedBank(
@@ -23,10 +27,6 @@ export async function lockOwnedBank(
   bankId: string,
   strength: 'key share' | 'no key update',
 ): Promise<boolean> {
-  const [row] = await tx
-    .select({ id: manualBanks.id })
-    .from(manualBanks)
-    .where(and(eq(manualBanks.id, bankId), eq(manualBanks.userId, userId)))
-    .for(strength);
+  const [row] = await tx.select({ id: manualBanks.id }).from(manualBanks).where(ownedBank(userId, bankId)).for(strength);
   return row !== undefined;
 }

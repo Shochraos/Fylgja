@@ -84,9 +84,10 @@ export class PostgresManualEntries {
     if (!isUuid(userId) || !isUuid(accountId) || !isCalendarDate(entry.day)) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
-      const kind = (await lockOwnedAccounts(tx, userId, [accountId], null)).get(accountId);
+      const id = accountId.toLowerCase();
+      const kind = (await lockOwnedAccounts(tx, userId, [id], null)).get(id);
       if (kind === undefined) return 'notFound';
-      return writeEntries(tx, entry.day, [{ accountId, kind, amountMinor: entry.amountMinor, paidInMinor: entry.paidInMinor }], at);
+      return writeEntries(tx, entry.day, [{ accountId: id, kind, amountMinor: entry.amountMinor, paidInMinor: entry.paidInMinor }], at);
     }, readCommitted);
   }
 
@@ -95,14 +96,20 @@ export class PostgresManualEntries {
     if (malformed || entries.length === 0) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
-      if (!(await lockOwnedBank(tx, userId, bankId, 'no key update'))) return 'notFound';
-      const accountIds = entries.map((entry) => entry.accountId);
-      const kinds = await lockOwnedAccounts(tx, userId, accountIds, bankId);
-      const rows = entries.flatMap((entry) => {
+      const bank = bankId.toLowerCase();
+      if (!(await lockOwnedBank(tx, userId, bank, 'no key update'))) return 'notFound';
+      const batch = entries.map((entry) => ({ ...entry, accountId: entry.accountId.toLowerCase() }));
+      const kinds = await lockOwnedAccounts(
+        tx,
+        userId,
+        batch.map((entry) => entry.accountId),
+        bank,
+      );
+      const rows = batch.flatMap((entry) => {
         const kind = kinds.get(entry.accountId);
         return kind === undefined ? [] : [{ ...entry, kind }];
       });
-      if (kinds.size !== entries.length) return 'notFound';
+      if (kinds.size !== batch.length || rows.length !== batch.length) return 'notFound';
       return writeEntries(tx, day, rows, at);
     }, readCommitted);
   }
@@ -111,10 +118,11 @@ export class PostgresManualEntries {
     if (!isUuid(userId) || !isUuid(accountId) || !isCalendarDate(day)) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
-      if (!(await lockOwnedAccounts(tx, userId, [accountId], null)).has(accountId)) return 'notFound';
+      const id = accountId.toLowerCase();
+      if (!(await lockOwnedAccounts(tx, userId, [id], null)).has(id)) return 'notFound';
       const rows = await tx
         .delete(manualEntries)
-        .where(and(eq(manualEntries.accountId, accountId), eq(manualEntries.day, day)))
+        .where(and(eq(manualEntries.accountId, id), eq(manualEntries.day, day)))
         .returning({ day: manualEntries.day });
       return rows.length === 0 ? 'notFound' : 'done';
     }, readCommitted);

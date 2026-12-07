@@ -1,10 +1,10 @@
-import { and, asc, count, desc, eq, inArray } from 'drizzle-orm';
+import { asc, count, desc, eq, inArray } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import type { ManualAccountKind } from '../manual-accounts/manual-account-kind';
 import { manualLimits } from '../manual-accounts/manual-limits';
 import type { ManualEntryFigures } from '../net-worth/figures';
 import type { Database, Transaction } from './database';
-import { lockManualOwner, lockOwnedBank, ownerAccess } from './postgres-manual-owner';
+import { lockManualOwner, lockOwnedBank, ownerAccess, ownerRows } from './postgres-manual-owner';
 import { manualAccountAccess, manualAccounts, manualBanks, manualEntries } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -40,10 +40,7 @@ const readCommitted = { isolationLevel: 'read committed' } as const;
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
 
 async function ownedAccountCount(tx: Transaction, userId: string): Promise<number> {
-  const [row] = await tx
-    .select({ n: count() })
-    .from(manualAccountAccess)
-    .where(and(eq(manualAccountAccess.userId, userId), eq(manualAccountAccess.role, 'owner')));
+  const [row] = await tx.select({ n: count() }).from(manualAccountAccess).where(ownerRows(userId));
   return row?.n ?? 0;
 }
 

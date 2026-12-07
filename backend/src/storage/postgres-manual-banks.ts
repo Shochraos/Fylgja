@@ -1,8 +1,8 @@
-import { and, count, eq } from 'drizzle-orm';
+import { count, eq } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import { manualLimits } from '../manual-accounts/manual-limits';
 import type { Database, Transaction } from './database';
-import { lockManualOwner } from './postgres-manual-owner';
+import { lockManualOwner, ownedBank } from './postgres-manual-owner';
 import { manualBanks } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -13,10 +13,6 @@ const readCommitted = { isolationLevel: 'read committed' } as const;
 async function bankCount(tx: Transaction, userId: string): Promise<number> {
   const [row] = await tx.select({ n: count() }).from(manualBanks).where(eq(manualBanks.userId, userId));
   return row?.n ?? 0;
-}
-
-function ownedBank(userId: string, bankId: string) {
-  return and(eq(manualBanks.id, bankId), eq(manualBanks.userId, userId));
 }
 
 export class PostgresManualBanks {
