@@ -13069,7 +13069,7 @@
             "description": "passwordChangeRequired"
           }
         },
-        "summary": "Show the bank groups with their items, the shared items and the net worth"
+        "summary": "Show the bank groups with their items, the shared items, the manual groups and the net worth"
       }
     },
     "/api/setup": {

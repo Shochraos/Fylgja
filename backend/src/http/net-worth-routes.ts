@@ -29,7 +29,7 @@ export function createOverviewRoutes(context: AppContext) {
   return new Hono<ApiEnv>().get(
     '/',
     describeRoute({
-      summary: 'Show the bank groups with their items, the shared items and the net worth',
+      summary: 'Show the bank groups with their items, the shared items, the manual groups and the net worth',
       responses: { 200: describedJson('Overview', overviewResponse), ...failureResponses(...queryFailures) },
     }),
     sessionGuard(context),
