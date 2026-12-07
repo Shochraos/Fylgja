@@ -93,6 +93,7 @@ const nativeRoutes = [
   'GET /api/preferences/views/:page',
   'PUT /api/preferences/views/:page',
   'DELETE /api/preferences/views/:page',
+  'GET /api/export/bookings',
 ];
 
 const queryParameters: Record<string, readonly string[]> = {
@@ -167,6 +168,10 @@ test('describes every route with a summary and its success and failure responses
       if (route === 'GET /api/profile/photo' && status === '200') {
         const binary = { schema: { type: 'string', format: 'binary' } };
         expect(response.content).toEqual({ 'image/png': binary, 'image/jpeg': binary });
+        continue;
+      }
+      if (route === 'GET /api/export/bookings' && status === '200') {
+        expect(response.content).toEqual({ 'text/csv': { schema: { type: 'string' } } });
         continue;
       }
       if (status !== '204')

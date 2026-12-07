@@ -11,6 +11,7 @@ import { PostgresAccessStore } from '../storage/postgres-access';
 import { PostgresAccountReads } from '../storage/postgres-account-reads';
 import { PostgresBankCredentials } from '../storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../storage/postgres-bank-logins';
+import { PostgresBookingExport } from '../storage/postgres-booking-export';
 import { PostgresCategories } from '../storage/postgres-categories';
 import { PostgresDepotReads } from '../storage/postgres-depot-reads';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
@@ -63,6 +64,7 @@ export interface AppContext {
   readonly preferences: PostgresUserPreferences;
   readonly viewOptions: PostgresViewOptions;
   readonly photos: PostgresUserPhotos;
+  readonly bookingExport: PostgresBookingExport;
   readonly readableAccounts: PostgresReadableAccounts;
   readonly flows: OidcFlowStore;
   readonly identities: IdentityStore;
@@ -124,6 +126,7 @@ export function createAppContext(
     preferences: new PostgresUserPreferences(db),
     viewOptions: new PostgresViewOptions(db),
     photos: new PostgresUserPhotos(db),
+    bookingExport: new PostgresBookingExport(db),
     readableAccounts: new PostgresReadableAccounts(db),
     flows: new PostgresOidcFlowStore(db),
     identities: new PostgresIdentityStore(db),
