@@ -75,6 +75,22 @@ const holderDeletions: readonly (readonly [string, Deletion])[] = [
   ],
 ];
 
+const holderDetaches: readonly (readonly [string, Deletion])[] = [
+  [
+    'removal',
+    ({ alice, items }) =>
+      (db) =>
+        new PostgresTrackedItems(db).removeAccount(alice.userId, items.account),
+  ],
+  ...holderDeletions,
+];
+
+async function ownerlessAccounts({ sql }: ShareFixture): Promise<unknown[]> {
+  return sql`
+    select a.id from accounts a
+    where not exists (select 1 from account_access x where x.account_id = a.id and x.role = 'owner')`;
+}
+
 describe.skipIf(!databaseAvailable)('removing an account for one owner', () => {
   test("the holder's removal detaches a joint account and keeps its history and the co-owner's assignments", async () => {
     await withShares(async (fixture) => {
@@ -269,18 +285,42 @@ describe.skipIf(!databaseAvailable)('removing an account for one owner', () => {
     });
   });
 
-  test("a co-owner's user deletion racing the holder's removal leaves the account deleted, never orphaned", async () => {
-    await withShares(async (fixture) => {
-      const { sql, race, alice, carol, items } = fixture;
-      const { bookings } = await jointAccount(fixture);
-      const results = await raceWhileHeld(
-        race,
-        (holder) => holder`select 1 from booking_categories where user_id = ${carol} and booking_id = ${bookings[0] ?? ''} for update`,
-        (db) => db.transaction((tx) => deleteUserWithData(tx, carol)),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, items.account),
-      );
-      expect(outcomes(results)).toEqual(['done', 'done']);
-      expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);
-    });
-  });
+  test.each(holderDetaches)(
+    "a co-owner's user deletion after the holder's %s locked the account leaves no ownerless account",
+    async (_, detach) => {
+      await withShares(async (fixture) => {
+        const { sql, race, alice, carol, items } = fixture;
+        const { bookings } = await jointAccount(fixture);
+        const results = await raceWhileHeld(
+          race,
+          (holder) =>
+            holder`select 1 from booking_categories where user_id = ${alice.userId} and booking_id = ${bookings[0] ?? ''} for update`,
+          detach(fixture),
+          (db) => db.transaction((tx) => deleteUserWithData(tx, carol)),
+        );
+        expect(outcomes(results)).toEqual(['done', 'done']);
+        expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);
+        expect(await ownerlessAccounts(fixture)).toEqual([]);
+      });
+    },
+  );
+
+  test.each(holderDetaches)(
+    "a co-owner's user deletion before the holder's %s leaves the account deleted, never orphaned",
+    async (_, detach) => {
+      await withShares(async (fixture) => {
+        const { sql, race, carol, items } = fixture;
+        const { bookings } = await jointAccount(fixture);
+        const results = await raceWhileHeld(
+          race,
+          (holder) => holder`select 1 from booking_categories where user_id = ${carol} and booking_id = ${bookings[0] ?? ''} for update`,
+          (db) => db.transaction((tx) => deleteUserWithData(tx, carol)),
+          detach(fixture),
+        );
+        expect(outcomes(results)).toEqual(['done', 'done']);
+        expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);
+        expect(await ownerlessAccounts(fixture)).toEqual([]);
+      });
+    },
+  );
 });
