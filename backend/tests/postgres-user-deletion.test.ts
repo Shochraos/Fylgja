@@ -2,13 +2,18 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { ValidationError } from '../src/banking/fints/checks';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import { PostgresCategories } from '../src/storage/postgres-categories';
 import { PostgresManualAccounts } from '../src/storage/postgres-manual-accounts';
 import { PostgresManualBanks } from '../src/storage/postgres-manual-banks';
 import { PostgresManualEntries } from '../src/storage/postgres-manual-entries';
+import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
+import { outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import { at, createdAccount, createdBank, type ManualFixture, rowCount, seedEntries, withManualData } from './fixtures/manual-data';
 import { withClient } from './fixtures/postgres-store';
+import { seedBookings } from './fixtures/read-api-data';
+import { categoryOf, insertAccess, withShares } from './fixtures/share-data';
 import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 import { deletionWhileWriteOpen, writeWhileDeletionOpen } from './fixtures/user-lock-race';
@@ -187,6 +192,39 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
       expect(await userIds(sql)).toEqual([]);
     });
   });
+});
+
+describe.skipIf(!databaseAvailable)('deleteUserWithData racing an assignment across joint accounts', () => {
+  test.each(['larger', 'smaller'] as const)(
+    'deleting the holder of the %s account id while a co-owner assigns across both accounts does not deadlock',
+    async (order) => {
+      await withShares(async ({ sql, db, race, alice, bob, carol }) => {
+        await sql`update users set is_admin = true where id = ${carol}`;
+        const aliceLarger = alice.held.accountId > bob.held.accountId;
+        const [deleted, kept] = aliceLarger === (order === 'larger') ? [alice, bob] : [bob, alice];
+        await insertAccess(sql, 'account', deleted.held.accountId, kept.userId, 'owner', deleted.userId);
+        await insertAccess(sql, 'account', kept.held.accountId, deleted.userId, 'owner', kept.userId);
+        const [onDeleted] = await seedBookings(sql, deleted.held.accountId, [{ bookingDate: '2026-01-05', amountMinor: -100n }]);
+        const [onKept] = await seedBookings(sql, kept.held.accountId, [{ bookingDate: '2026-01-05', amountMinor: -100n }]);
+        const categories = new PostgresCategories(db);
+        const deletedFood = await categoryOf(categories, deleted.userId);
+        const keptFood = await categoryOf(categories, kept.userId);
+        expect(await categories.assign(deleted.userId, [onDeleted ?? ''], deletedFood)).toBe('done');
+        const results = await raceWhileHeld(
+          race,
+          (holder) =>
+            holder`select 1 from booking_categories where user_id = ${deleted.userId} and booking_id = ${onDeleted ?? ''} for update`,
+          (other) => new PostgresUserAdminStore(other).deleteUser(deleted.userId),
+          (other) => new PostgresCategories(other).assign(kept.userId, [onKept ?? '', onDeleted ?? ''], keptFood),
+        );
+        expect(outcomes(results)).toEqual(['done', 'done']);
+        expect(await sql`select id, login_id from accounts where id = ${deleted.held.accountId}`).toEqual([
+          { id: deleted.held.accountId, login_id: null },
+        ]);
+        expect(await sql`select count(*)::int as n from booking_categories where user_id = ${kept.userId}`).toEqual([{ n: 2 }]);
+      });
+    },
+  );
 });
 
 const manualTables = ['manual_banks', 'manual_accounts', 'manual_account_access', 'manual_entries'] as const;
