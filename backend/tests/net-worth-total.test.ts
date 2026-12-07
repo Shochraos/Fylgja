@@ -29,6 +29,14 @@ test('account kinds and depots map to their buckets', () => {
   expect(bucketOf({ kind: 'depot' })).toBe('investments');
 });
 
+test('manual account kinds map to their buckets', () => {
+  expect(bucketOf({ kind: 'manual', accountKind: 'checking' })).toBe('cash');
+  expect(bucketOf({ kind: 'manual', accountKind: 'cash' })).toBe('cash');
+  expect(bucketOf({ kind: 'manual', accountKind: 'savings' })).toBe('savings');
+  expect(bucketOf({ kind: 'manual', accountKind: 'securities' })).toBe('investments');
+  expect(bucketOf({ kind: 'manual', accountKind: 'creditCard' })).toBe('liabilities');
+});
+
 test('subtotals add up to the total', () => {
   const result = netWorth(items, all);
   expect(result.missing).toEqual([]);

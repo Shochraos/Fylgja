@@ -15,6 +15,12 @@ export interface AccountHistory {
   readonly dailySums: readonly DailySum[];
 }
 
+export interface ManualEntryFigures {
+  readonly day: string;
+  readonly amountMinor: bigint;
+  readonly paidInMinor: bigint | null;
+}
+
 export interface HoldingFigures {
   readonly quantity: string;
   readonly quantityKind: 'units' | 'nominal';

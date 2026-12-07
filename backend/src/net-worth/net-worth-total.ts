@@ -1,4 +1,5 @@
 import type { AccountKind } from '../banking/account-kind';
+import type { ManualAccountKind } from '../manual-accounts/manual-account-kind';
 import type { Bucket, CurrencyTotal, ItemFigure, NetWorthChange, NetWorthOptions, NetWorthResult } from './figures';
 
 const accountBuckets: Readonly<Record<AccountKind, Bucket>> = {
@@ -7,8 +8,19 @@ const accountBuckets: Readonly<Record<AccountKind, Bucket>> = {
   creditCard: 'liabilities',
 };
 
-export function bucketOf(item: { kind: 'account'; accountKind: AccountKind | null } | { kind: 'depot' }): Bucket {
+const manualBuckets: Readonly<Record<ManualAccountKind, Bucket>> = {
+  checking: 'cash',
+  cash: 'cash',
+  savings: 'savings',
+  securities: 'investments',
+  creditCard: 'liabilities',
+};
+
+export function bucketOf(
+  item: { kind: 'account'; accountKind: AccountKind | null } | { kind: 'depot' } | { kind: 'manual'; accountKind: ManualAccountKind },
+): Bucket {
   if (item.kind === 'depot') return 'investments';
+  if (item.kind === 'manual') return manualBuckets[item.accountKind];
   return item.accountKind === null ? 'other' : accountBuckets[item.accountKind];
 }
 
