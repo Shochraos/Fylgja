@@ -16,7 +16,12 @@ const queryFailures = [...signedInFailures, 'invalidRequest'] as const;
 const cashFailures = [...queryFailures, 'notFound'] as const;
 
 function netWorthReads(context: AppContext): NetWorthReads {
-  return new NetWorthReads(context.netWorthReads, new BankLoginReads(context.bankLogins, context.runner, context.clock), context.clock);
+  return new NetWorthReads(
+    context.netWorthReads,
+    context.manualReads,
+    new BankLoginReads(context.bankLogins, context.runner, context.clock),
+    context.clock,
+  );
 }
 
 export function createOverviewRoutes(context: AppContext) {
@@ -24,7 +29,7 @@ export function createOverviewRoutes(context: AppContext) {
   return new Hono<ApiEnv>().get(
     '/',
     describeRoute({
-      summary: 'Show the bank groups with their items, the shared items and the net worth',
+      summary: 'Show the bank groups with their items, the shared items, the manual groups and the net worth',
       responses: { 200: describedJson('Overview', overviewResponse), ...failureResponses(...queryFailures) },
     }),
     sessionGuard(context),

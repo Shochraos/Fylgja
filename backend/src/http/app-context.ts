@@ -15,6 +15,10 @@ import { PostgresCategories } from '../storage/postgres-categories';
 import { PostgresDepotReads } from '../storage/postgres-depot-reads';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
 import { PostgresLoginRuns } from '../storage/postgres-login-runs';
+import { PostgresManualAccounts } from '../storage/postgres-manual-accounts';
+import { PostgresManualBanks } from '../storage/postgres-manual-banks';
+import { PostgresManualEntries } from '../storage/postgres-manual-entries';
+import { PostgresManualReads } from '../storage/postgres-manual-reads';
 import { PostgresNetWorthReads } from '../storage/postgres-net-worth-reads';
 import { PostgresOidcFlowStore } from '../storage/postgres-oidc-flows';
 import { PostgresSessionStore } from '../storage/postgres-sessions';
@@ -42,6 +46,10 @@ export interface AppContext {
   readonly accountReads: PostgresAccountReads;
   readonly depotReads: PostgresDepotReads;
   readonly netWorthReads: PostgresNetWorthReads;
+  readonly manualReads: PostgresManualReads;
+  readonly manualBanks: PostgresManualBanks;
+  readonly manualAccounts: PostgresManualAccounts;
+  readonly manualEntries: PostgresManualEntries;
   readonly categories: PostgresCategories;
   readonly spendingReads: PostgresSpendingReads;
   readonly flows: OidcFlowStore;
@@ -93,6 +101,10 @@ export function createAppContext(
     accountReads: new PostgresAccountReads(db),
     depotReads: new PostgresDepotReads(db),
     netWorthReads: new PostgresNetWorthReads(db),
+    manualReads: new PostgresManualReads(db),
+    manualBanks: new PostgresManualBanks(db),
+    manualAccounts: new PostgresManualAccounts(db),
+    manualEntries: new PostgresManualEntries(db),
     categories: new PostgresCategories(db),
     spendingReads: new PostgresSpendingReads(db),
     flows: new PostgresOidcFlowStore(db),

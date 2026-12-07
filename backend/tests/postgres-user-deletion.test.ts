@@ -1,11 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
+import { ValidationError } from '../src/banking/fints/checks';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
+import { PostgresManualAccounts } from '../src/storage/postgres-manual-accounts';
+import { PostgresManualBanks } from '../src/storage/postgres-manual-banks';
+import { PostgresManualEntries } from '../src/storage/postgres-manual-entries';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
+import { at, createdAccount, createdBank, type ManualFixture, rowCount, seedEntries, withManualData } from './fixtures/manual-data';
 import { withClient } from './fixtures/postgres-store';
 import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
+import { deletionWhileWriteOpen, writeWhileDeletionOpen } from './fixtures/user-lock-race';
 
 const perLogin = eachTable(1);
 
@@ -115,6 +121,135 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
       expect(deletions).toBe(1);
       expect(await rowCounts(sql)).toEqual(eachTable(0));
       expect(await userIds(sql)).toEqual([]);
+    });
+  });
+});
+
+const manualTables = ['manual_banks', 'manual_accounts', 'manual_account_access', 'manual_entries'] as const;
+
+const entry = { day: '2026-11-30', amountMinor: 5n, paidInMinor: null } as const;
+
+function account(bankId: string | null, kind: 'checking' | 'securities' | 'cash' = 'checking') {
+  return { bankId, displayName: 'Account', kind, currency: 'EUR' } as const;
+}
+
+async function manualCounts(sql: SQL): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const table of manualTables) counts[table] = await rowCount(sql, table);
+  return counts;
+}
+
+async function manualRowsOf(sql: SQL, userId: string): Promise<Record<string, number>> {
+  const [row]: Record<string, number>[] = await sql`
+    select
+      (select count(*)::int from manual_banks where user_id = ${userId}) as manual_banks,
+      (select count(*)::int from manual_account_access where user_id = ${userId}) as manual_account_access,
+      (select count(*)::int from manual_accounts a join manual_account_access x on x.account_id = a.id
+        where x.user_id = ${userId} and x.role = 'owner') as manual_accounts,
+      (select count(*)::int from manual_entries e join manual_account_access x on x.account_id = e.account_id
+        where x.user_id = ${userId} and x.role = 'owner') as manual_entries`;
+  if (row === undefined) throw new Error('no manual row counts');
+  return row;
+}
+
+const noManualRows = { manual_banks: 0, manual_accounts: 0, manual_account_access: 0, manual_entries: 0 };
+
+async function seedManualOf(fixture: ManualFixture, userId: string): Promise<{ bankId: string; accountId: string }> {
+  const first = await createdBank(fixture, userId, 'First');
+  const second = await createdBank(fixture, userId, 'Second', 2);
+  const accountId = await createdAccount(fixture, userId, account(first));
+  await createdAccount(fixture, userId, account(second, 'securities'), 3);
+  await createdAccount(fixture, userId, account(null, 'cash'), 4);
+  await seedEntries(fixture.sql, accountId, 3);
+  return { bankId: first, accountId };
+}
+
+function removeManualUser({ db }: ManualFixture, userId: string): Promise<'done' | 'syncRunning'> {
+  return db.transaction((tx) => deleteUserWithData(tx, userId));
+}
+
+describe.skipIf(!databaseAvailable)('deleteUserWithData with manual data', () => {
+  test('deletes the manual banks, accounts, access rows and entries of the user and keeps other users rows', async () => {
+    await withManualData(async (fixture) => {
+      const { sql, alice, bob } = fixture;
+      await seedManualOf(fixture, alice);
+      const kept = await seedManualOf(fixture, bob);
+      await sql`insert into manual_account_access (account_id, user_id, role) values (${kept.accountId}, ${alice}, 'viewer')`;
+      const bobRows = await manualRowsOf(sql, bob);
+      expect(await manualCounts(sql)).toEqual({ manual_banks: 4, manual_accounts: 6, manual_account_access: 7, manual_entries: 6 });
+      expect(await removeManualUser(fixture, alice)).toBe('done');
+      expect(await manualRowsOf(sql, alice)).toEqual(noManualRows);
+      expect(await manualRowsOf(sql, bob)).toEqual(bobRows);
+      expect(await manualCounts(sql)).toEqual({ manual_banks: 2, manual_accounts: 3, manual_account_access: 3, manual_entries: 3 });
+    });
+  });
+
+  test('keeps every manual row of the user while a sync runs', async () => {
+    await withManualData(async (fixture) => {
+      const { sql, alice } = fixture;
+      await seedManualOf(fixture, alice);
+      const held = await seedHeldData(sql, alice, 'alice-login');
+      const before = await manualCounts(sql);
+      await withHeldLock(sql, `finance-tracker-login:${held.loginKey}`, async () => {
+        expect(await removeManualUser(fixture, alice)).toBe('syncRunning');
+      });
+      expect(await manualCounts(sql)).toEqual(before);
+      expect(await manualRowsOf(sql, alice)).toEqual({ manual_banks: 2, manual_accounts: 3, manual_account_access: 3, manual_entries: 3 });
+    });
+  });
+
+  test('a bank create waiting for the deleted user fails with stateWriteFailed', async () => {
+    await withManualData(async (fixture) => {
+      const { sql, alice } = fixture;
+      await seedManualOf(fixture, alice);
+      const [deletion, created] = await writeWhileDeletionOpen(fixture, alice, (other) =>
+        new PostgresManualBanks(other).create(alice, 'Late', at(9)),
+      );
+      expect(deletion).toBe('done');
+      expect(created.status).toBe('rejected');
+      const refusal = created.status === 'rejected' ? created.reason : undefined;
+      if (!(refusal instanceof ValidationError)) throw new Error('create was not refused with a ValidationError');
+      expect(refusal.reason).toBe('stateWriteFailed');
+      expect(await manualCounts(sql)).toEqual(noManualRows);
+    });
+  });
+
+  test('an entry put after the user deletion committed answers notFound', async () => {
+    await withManualData(async (fixture) => {
+      const { sql, alice } = fixture;
+      const { accountId } = await seedManualOf(fixture, alice);
+      const [deletion, put] = await writeWhileDeletionOpen(fixture, alice, (other) =>
+        new PostgresManualEntries(other).put(alice, accountId, entry, at(9)),
+      );
+      expect(deletion).toBe('done');
+      expect(put).toEqual({ status: 'fulfilled', value: 'notFound' });
+      expect(await manualCounts(sql)).toEqual(noManualRows);
+    });
+  });
+
+  test('a deletion after an entry put committed deletes the entry it wrote', async () => {
+    await withManualData(async (fixture) => {
+      const { sql, alice } = fixture;
+      const { accountId } = await seedManualOf(fixture, alice);
+      const [put, deletion] = await deletionWhileWriteOpen(fixture, alice, { table: 'manual_accounts', id: accountId }, (other) =>
+        new PostgresManualEntries(other).put(alice, accountId, entry, at(9)),
+      );
+      expect(put).toBe('done');
+      expect(deletion).toBe('done');
+      expect(await manualCounts(sql)).toEqual(noManualRows);
+    });
+  });
+
+  test('a deletion waiting for an open account create deletes the account it wrote', async () => {
+    await withManualData(async (fixture) => {
+      const { sql, alice } = fixture;
+      const { bankId } = await seedManualOf(fixture, alice);
+      const [created, deletion] = await deletionWhileWriteOpen(fixture, alice, { table: 'manual_banks', id: bankId }, (other) =>
+        new PostgresManualAccounts(other).create(alice, account(bankId), at(9)),
+      );
+      expect(created).toEqual({ id: expect.any(String) });
+      expect(deletion).toBe('done');
+      expect(await manualCounts(sql)).toEqual(noManualRows);
     });
   });
 });

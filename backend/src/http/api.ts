@@ -9,6 +9,9 @@ import { createBankLoginRoutes } from './bank-login-routes';
 import { createCategoryRoutes } from './category-routes';
 import { createDepotReadRoutes } from './depot-read-routes';
 import { createHealthRoutes } from './health-routes';
+import { createManualAccountRoutes } from './manual-account-routes';
+import { createManualBankRoutes } from './manual-bank-routes';
+import { createManualEntryRoutes } from './manual-entry-routes';
 import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } from './net-worth-routes';
 import { createOidcRoutes } from './oidc-routes';
 import { createSetupRoutes } from './setup-routes';
@@ -33,6 +36,9 @@ export function createApi(context: AppContext) {
     .route('/net-worth', createNetWorthRoutes(context))
     .route('/cash-balance', createCashBalanceRoutes(context))
     .route('/categories', createCategoryRoutes(context))
+    .route('/manual-banks', createManualBankRoutes(context))
+    .route('/manual-accounts', createManualAccountRoutes(context))
+    .route('/manual-accounts', createManualEntryRoutes(context))
     .route('/spending', createSpendingRoutes(context));
 }
 

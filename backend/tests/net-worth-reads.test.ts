@@ -5,6 +5,8 @@ import { BankLoginReads } from '../src/read-api/bank-login-reads';
 import type { CashBalance } from '../src/read-api/cash-balance';
 import { NetWorthReads } from '../src/read-api/net-worth-reads';
 import type { Overview, OverviewEntry } from '../src/read-api/overview-groups';
+import { PostgresManualAccounts } from '../src/storage/postgres-manual-accounts';
+import { PostgresManualEntries } from '../src/storage/postgres-manual-entries';
 import { withServer } from './fixtures/api-server';
 import {
   grantViewer,
@@ -29,7 +31,7 @@ interface ReadRun {
 }
 
 function reads(app: AppContext): NetWorthReads {
-  return new NetWorthReads(app.netWorthReads, new BankLoginReads(app.bankLogins, app.runner, clock), clock);
+  return new NetWorthReads(app.netWorthReads, app.manualReads, new BankLoginReads(app.bankLogins, app.runner, clock), clock);
 }
 
 function idOf(entry: OverviewEntry): string {
@@ -51,6 +53,17 @@ function subtotalSums(overview: Overview): Record<string, bigint> {
 
 function totals(overview: Overview): Record<string, bigint> {
   return Object.fromEntries(overview.netWorth.totals.map(({ currency, totalMinor }) => [currency, totalMinor]));
+}
+
+async function seedManualCash(app: AppContext, userId: string, entries: readonly { day: string; amountMinor: bigint }[]): Promise<string> {
+  const created = await new PostgresManualAccounts(app.db).create(
+    userId,
+    { bankId: null, displayName: 'Wallet', kind: 'cash', currency: 'EUR' },
+    clock(),
+  );
+  if (!('id' in created)) throw new Error(created.reason);
+  for (const entry of entries) await new PostgresManualEntries(app.db).put(userId, created.id, { ...entry, paidInMinor: null }, clock());
+  return created.id;
 }
 
 async function aliceWithHeldTimes(app: AppContext, sql: SQL): Promise<Reader> {
@@ -195,6 +208,29 @@ describe.skipIf(!databaseAvailable)('NetWorthReads overview', () => {
   });
 });
 
+describe.skipIf(!databaseAvailable)('NetWorthReads overview with manual accounts', () => {
+  test('a manual account sits in its own group, counts in the net worth and its change, and never in a bank group', async () => {
+    await withServer(
+      async ({ app, sql }) => {
+        const alice = await aliceWithHeldTimes(app, sql);
+        const wallet = await seedManualCash(app, alice.userId, [
+          { day: '2026-01-15', amountMinor: 700n },
+          { day: '2026-02-05', amountMinor: 900n },
+        ]);
+        const overview = await reads(app).overview(alice.userId, all);
+        expect(overview.manual.map((group) => [group.bank, group.lastEntryDay, group.subtotals])).toEqual([
+          [null, '2026-02-05', [{ currency: 'EUR', amountMinor: 900n }]],
+        ]);
+        expect(overview.manual[0]?.entries).toMatchObject([{ kind: 'manual', counted: true, monthChange: 200n, manual: { id: wallet } }]);
+        expect(overview.banks.flatMap((bank) => bank.entries).map(idOf)).toEqual([alice.held.accountId, alice.held.depotId]);
+        expect(totals(overview)).toEqual({ EUR: 600900n });
+        expect(overview.change).toEqual({ changes: [{ currency: 'EUR', amountMinor: 700n }], missing: [] });
+      },
+      { clock },
+    );
+  });
+});
+
 describe.skipIf(!databaseAvailable)('NetWorthReads history', () => {
   test('answers one point per month end, oldest first, plus today, with no data before the first covered day', async () => {
     await withServer(
@@ -213,6 +249,26 @@ describe.skipIf(!databaseAvailable)('NetWorthReads history', () => {
           points: [
             { day: '2026-01-31', totals: [{ currency: 'EUR', amountMinor: 99500n }], missing: [] },
             { day: '2026-02-10', totals: [{ currency: 'EUR', amountMinor: 100000n }], missing: [] },
+          ],
+        });
+      },
+      { clock },
+    );
+  });
+
+  test('a manual account is missing at a month end before its first entry and counts with the entry current at later points', async () => {
+    await withServer(
+      async ({ app, sql }) => {
+        const alice = await aliceWithHeldTimes(app, sql);
+        const wallet = await seedManualCash(app, alice.userId, [
+          { day: '2026-01-15', amountMinor: 700n },
+          { day: '2026-02-05', amountMinor: 900n },
+        ]);
+        expect(await reads(app).history(alice.userId, 2, all)).toEqual({
+          points: [
+            { day: '2025-12-31', totals: [], missing: [alice.held.accountId, alice.held.depotId, wallet].sort() },
+            { day: '2026-01-31', totals: [{ currency: 'EUR', amountMinor: 600200n }], missing: [] },
+            { day: '2026-02-10', totals: [{ currency: 'EUR', amountMinor: 600900n }], missing: [] },
           ],
         });
       },

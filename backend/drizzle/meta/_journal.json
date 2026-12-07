@@ -71,6 +71,13 @@
       "when": 1796577550228,
       "tag": "0009_fair_black_crow",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796639778232,
+      "tag": "0010_clumsy_hannibal_king",
+      "breakpoints": true
     }
   ]
 }

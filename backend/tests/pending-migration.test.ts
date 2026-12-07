@@ -72,7 +72,7 @@ describe.skipIf(!databaseAvailable)('the pending bookings migration', () => {
       await withClient(database, async (sql) => {
         expect(await kept(sql)).toEqual(before);
         expect(await sql`select count(*)::int as n from pending_bookings`).toEqual([{ n: 0 }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 10 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 11 }]);
         expect(
           await sql`select conname from pg_constraint where conrelid = 'public.pending_bookings'::regclass and contype <> 'n' order by conname`,
         ).toEqual([

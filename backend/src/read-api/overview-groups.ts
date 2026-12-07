@@ -4,7 +4,9 @@ import type { NetWorthChange, NetWorthOptions, NetWorthResult } from '../net-wor
 import { isCounted, netWorth, netWorthChange } from '../net-worth/net-worth-total';
 import type { AccountFigures, DepotFigures } from '../storage/postgres-net-worth-reads';
 import type { BankLoginJson } from './bank-login-reads';
+import { type ManualGroup, manualGroups } from './manual-groups';
 import {
+  type AccountItem,
   amountAt,
   currentAmount,
   currentSince,
@@ -13,8 +15,10 @@ import {
   figureAt,
   figureNow,
   figureSince,
+  type ManualItem,
   type NetWorthItem,
 } from './net-worth-items';
+import type { ManualBank, Subtotal } from './overview-shapes';
 
 export interface AccountEntry {
   readonly kind: 'account';
@@ -35,11 +39,6 @@ export interface DepotEntry {
 
 export type OverviewEntry = AccountEntry | DepotEntry;
 
-export interface Subtotal {
-  readonly currency: string;
-  readonly amountMinor: bigint;
-}
-
 export interface BankGroup {
   readonly loginId: string;
   readonly login: BankLoginJson | null;
@@ -56,12 +55,15 @@ export interface SharedGroup {
 export interface Overview {
   readonly banks: readonly BankGroup[];
   readonly shared: readonly SharedGroup[];
+  readonly manual: readonly ManualGroup[];
   readonly netWorth: NetWorthResult;
   readonly change: NetWorthChange;
 }
 
+type BankItem = AccountItem | DepotItem;
+
 interface Valued {
-  readonly item: NetWorthItem;
+  readonly item: BankItem;
   readonly entry: OverviewEntry;
 }
 
@@ -71,7 +73,7 @@ function depotValue(item: DepotItem): DepotEntry['value'] {
   return latest === null || amountMinor === null ? null : { amountMinor, statementDate: latest.statementDate };
 }
 
-function entryOf(item: NetWorthItem, monthEnd: string, options: NetWorthOptions): OverviewEntry {
+function entryOf(item: BankItem, monthEnd: string, options: NetWorthOptions): OverviewEntry {
   const counted = isCounted(figureNow(item), options);
   const monthChange = difference(currentSince(item, monthEnd), amountAt(item, monthEnd));
   if (item.kind === 'account') return { kind: 'account', account: item.account, counted, monthChange };
@@ -88,7 +90,7 @@ function entryOf(item: NetWorthItem, monthEnd: string, options: NetWorthOptions)
   };
 }
 
-function factsOf(item: NetWorthItem): AccountFigures | DepotFigures {
+function factsOf(item: BankItem): AccountFigures | DepotFigures {
   return item.kind === 'account' ? item.account : item.depot;
 }
 
@@ -137,17 +139,27 @@ function bankGroups(owned: readonly Valued[], logins: readonly BankLoginJson[], 
   );
 }
 
+function isBankItem(item: NetWorthItem): item is BankItem {
+  return item.kind !== 'manual';
+}
+
+function isManualItem(item: NetWorthItem): item is ManualItem {
+  return item.kind === 'manual';
+}
+
 export function overviewOf(
   items: readonly NetWorthItem[],
   logins: readonly BankLoginJson[],
+  manualBanks: readonly ManualBank[],
   monthEnd: string,
   options: NetWorthOptions,
 ): Overview {
-  const valued = items.map((item) => ({ item, entry: entryOf(item, monthEnd, options) }));
+  const valued = items.filter(isBankItem).map((item) => ({ item, entry: entryOf(item, monthEnd, options) }));
   const isOwned = (candidate: Valued) => factsOf(candidate.item).role === 'owner';
   return {
     banks: bankGroups(valued.filter(isOwned), logins, options),
     shared: sharedGroups(valued.filter((candidate) => !isOwned(candidate))),
+    manual: manualGroups(items.filter(isManualItem), manualBanks, monthEnd, options),
     netWorth: netWorth(items.map(figureNow), options),
     change: netWorthChange(
       items.map((item) => figureSince(item, monthEnd)),

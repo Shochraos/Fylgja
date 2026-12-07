@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { accountKinds } from '../banking/account-kind';
 import { isCalendarMonth } from '../dates/calendar-month';
+import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { historyMonths } from '../read-api/net-worth-reads';
 import { loginResponse } from './bank-login-schemas';
 import { firstValue } from './read-query';
@@ -72,6 +73,27 @@ const depotItem = z.object({
 
 const items = z.array(z.discriminatedUnion('kind', [accountItem, depotItem]));
 
+const manualItem = z.object({
+  kind: z.literal('manual'),
+  id: z.string(),
+  displayName: z.string(),
+  accountKind: z.enum(manualAccountKinds),
+  currency: z.string(),
+  role,
+  counted: z.boolean(),
+  balance: z.object({ amountMinor, currency: z.string(), day: calendarDate }).nullable(),
+  paidIn: amount.nullable(),
+  gain: amount.nullable(),
+  monthChange: amount.nullable(),
+});
+
+const manualGroup = z.object({
+  bank: z.object({ id: z.string(), name: z.string() }).nullable(),
+  lastEntryDay: calendarDate.nullable(),
+  subtotals: z.array(amount),
+  items: z.array(manualItem),
+});
+
 const groupFigures = { lastCompleteSync: timestamp.nullable(), subtotals: z.array(amount), items };
 
 const heldBank = loginResponse.omit({ accounts: true, depots: true }).extend(groupFigures);
@@ -89,6 +111,7 @@ const split = z.object({
 export const overviewResponse = z.object({
   banks: z.array(z.union([heldBank, unheldBank])),
   shared: z.array(z.object({ bankCode: z.string(), items })),
+  manual: z.array(manualGroup),
   netWorth: z.object({
     totals: z.array(z.object({ currency: z.string(), total: amount, changeSinceMonthEnd: amount.nullable(), split })),
     missing: z.array(z.string()),

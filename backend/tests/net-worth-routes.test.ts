@@ -3,6 +3,9 @@ import type { SQL } from 'bun';
 import { daysOfMonth } from '../src/dates/calendar-month';
 import type { AppContext } from '../src/http/app-context';
 import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } from '../src/http/net-worth-routes';
+import { PostgresManualAccounts } from '../src/storage/postgres-manual-accounts';
+import { PostgresManualBanks } from '../src/storage/postgres-manual-banks';
+import { PostgresManualEntries } from '../src/storage/postgres-manual-entries';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, withServer } from './fixtures/api-server';
 import {
@@ -34,6 +37,30 @@ async function seedChecking(sql: SQL, owner: Reader): Promise<string> {
   const run = { from: '2026-01-01', to: '2026-02-08', day: '2026-02-08', amountMinor: 10000n, finishedAt: heldAt };
   await seedSnapshot(sql, id, await seedClosingRun(sql, id, run), 10001n, heldAt);
   return id;
+}
+
+interface ManualSeed {
+  readonly bankId: string;
+  readonly broker: string;
+  readonly wallet: string;
+}
+
+async function seedManual(app: AppContext, owner: Reader): Promise<ManualSeed> {
+  const bank = await new PostgresManualBanks(app.db).create(owner.userId, 'Broker bank', clock());
+  if (!('id' in bank)) throw new Error(bank.reason);
+  const accounts = new PostgresManualAccounts(app.db);
+  const broker = await accounts.create(
+    owner.userId,
+    { bankId: bank.id, displayName: 'Broker', kind: 'securities', currency: 'EUR' },
+    clock(),
+  );
+  const wallet = await accounts.create(owner.userId, { bankId: null, displayName: 'Wallet', kind: 'cash', currency: 'EUR' }, clock());
+  if (!('id' in broker) || !('id' in wallet)) throw new Error('not created');
+  const entries = new PostgresManualEntries(app.db);
+  await entries.put(owner.userId, broker.id, { day: '2026-01-20', amountMinor: 20000n, paidInMinor: 15000n }, clock());
+  await entries.put(owner.userId, broker.id, { day: '2026-02-03', amountMinor: 21000n, paidInMinor: 15000n }, clock());
+  await entries.put(owner.userId, wallet.id, { day: '2026-02-01', amountMinor: 3000n, paidInMinor: null }, clock());
+  return { bankId: bank.id, broker: broker.id, wallet: wallet.id };
 }
 
 async function text(server: ApiServer, path: string, owner: Reader): Promise<string> {
@@ -184,6 +211,72 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
     );
   });
 
+  test('a manual account ID answers the cash balance with notFound', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const { wallet } = await seedManual(server.app, alice);
+        await expectFailure(server, `/api/cash-balance?accounts=${wallet}`, alice, 404, 'notFound');
+      },
+      { clock },
+    );
+  });
+
+  test('GET /api/overview answers the manual groups and counts them in the net worth', async () => {
+    await withServer(
+      async (server) => {
+        const alice = await reader(server.app, server.sql, 'alice');
+        const { bankId, broker, wallet } = await seedManual(server.app, alice);
+        const overview = JSON.parse(await text(server, '/api/overview', alice)) as { manual: unknown; netWorth: unknown };
+        const item = (id: string, displayName: string, accountKind: string) => ({
+          kind: 'manual',
+          id,
+          displayName,
+          accountKind,
+          currency: 'EUR',
+          role: 'owner',
+          counted: true,
+        });
+        expect(overview.manual).toEqual([
+          {
+            bank: { id: bankId, name: 'Broker bank' },
+            lastEntryDay: '2026-02-03',
+            subtotals: [{ amountMinor: '21000', currency: 'EUR' }],
+            items: [
+              {
+                ...item(broker, 'Broker', 'securities'),
+                balance: { amountMinor: '21000', currency: 'EUR', day: '2026-02-03' },
+                paidIn: { amountMinor: '15000', currency: 'EUR' },
+                gain: { amountMinor: '6000', currency: 'EUR' },
+                monthChange: { amountMinor: '1000', currency: 'EUR' },
+              },
+            ],
+          },
+          {
+            bank: null,
+            lastEntryDay: '2026-02-01',
+            subtotals: [{ amountMinor: '3000', currency: 'EUR' }],
+            items: [
+              {
+                ...item(wallet, 'Wallet', 'cash'),
+                balance: { amountMinor: '3000', currency: 'EUR', day: '2026-02-01' },
+                paidIn: null,
+                gain: null,
+                monthChange: null,
+              },
+            ],
+          },
+        ]);
+        expect(overview.netWorth).toMatchObject({
+          totals: [{ currency: 'EUR', total: { amountMinor: '624000', currency: 'EUR' } }],
+          missing: [],
+          changeMissing: [wallet],
+        });
+      },
+      { clock },
+    );
+  });
+
   test('a mixed-currency choice answers invalidRequest', async () => {
     await withServer(
       async (server) => {
@@ -253,6 +346,7 @@ describe.skipIf(!databaseAvailable)('net worth routes', () => {
             },
           ],
           shared: [{ bankCode: '50010517', items: [account(bob.held.accountId, 'viewer', false, 'account-bob-login')] }],
+          manual: [],
           netWorth: {
             totals: [
               {

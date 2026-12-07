@@ -1,6 +1,7 @@
 import { depotValueCurrency } from '../banking/depot-store';
 import type { Bucket, CurrencyTotal } from '../net-worth/figures';
 import type { CashBalance, CashDay } from './cash-balance';
+import type { ManualGroup, ManualOverviewEntry } from './manual-groups';
 import type { HistoryPoint, NetWorthHistory } from './net-worth-reads';
 import type { AccountEntry, BankGroup, DepotEntry, Overview, OverviewEntry, SharedGroup } from './overview-groups';
 import { type AmountJson, amountJson, timestamp } from './read-json';
@@ -64,6 +65,31 @@ function sharedJson({ bankCode, entries }: SharedGroup) {
   return { bankCode, items: entries.map(entryJson) };
 }
 
+function manualEntryJson({ manual, counted, balance, paidIn, gain, monthChange }: ManualOverviewEntry) {
+  return {
+    kind: 'manual' as const,
+    id: manual.id,
+    displayName: manual.displayName,
+    accountKind: manual.accountKind,
+    currency: manual.currency,
+    role: manual.role,
+    counted,
+    balance: balance === null ? null : { ...amountJson(balance.amountMinor, manual.currency), day: balance.day },
+    paidIn: optionalAmount(paidIn, manual.currency),
+    gain: optionalAmount(gain, manual.currency),
+    monthChange: optionalAmount(monthChange, manual.currency),
+  };
+}
+
+function manualJson({ bank, lastEntryDay, subtotals, entries }: ManualGroup) {
+  return {
+    bank: bank === null ? null : { id: bank.id, name: bank.name },
+    lastEntryDay,
+    subtotals: subtotals.map(({ currency, amountMinor }) => amountJson(amountMinor, currency)),
+    items: entries.map(manualEntryJson),
+  };
+}
+
 function splitJson(split: CurrencyTotal['split'], currency: string): Record<Bucket, AmountJson | null> {
   return {
     cash: optionalAmount(split.cash, currency),
@@ -74,11 +100,12 @@ function splitJson(split: CurrencyTotal['split'], currency: string): Record<Buck
   };
 }
 
-export function overviewJson({ banks, shared, netWorth, change }: Overview) {
+export function overviewJson({ banks, shared, manual, netWorth, change }: Overview) {
   const changes = new Map(change.changes.map(({ currency, amountMinor }) => [currency, amountMinor]));
   return {
     banks: banks.map(bankJson),
     shared: shared.map(sharedJson),
+    manual: manual.map(manualJson),
     netWorth: {
       totals: netWorth.totals.map(({ currency, totalMinor, split }) => ({
         currency,

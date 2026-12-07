@@ -2,8 +2,10 @@ import { depotValueCurrency } from '../banking/depot-store';
 import { accountDay } from '../banking/fints/checks';
 import { balanceAt } from '../net-worth/account-day-balance';
 import { statementAt, statementValue } from '../net-worth/depot-figures';
-import type { ItemFigure } from '../net-worth/figures';
+import type { Bucket, ItemFigure } from '../net-worth/figures';
+import { entryAt } from '../net-worth/manual-balance';
 import { bucketOf } from '../net-worth/net-worth-total';
+import type { ManualFigures } from '../storage/postgres-manual-reads';
 import type { AccountFigures, DepotFigures } from '../storage/postgres-net-worth-reads';
 
 export interface AccountItem {
@@ -16,17 +18,28 @@ export interface DepotItem {
   readonly depot: DepotFigures;
 }
 
-export type NetWorthItem = AccountItem | DepotItem;
+export interface ManualItem {
+  readonly kind: 'manual';
+  readonly manual: ManualFigures;
+}
 
-export function netWorthItems(accounts: readonly AccountFigures[], depots: readonly DepotFigures[]): NetWorthItem[] {
+export type NetWorthItem = AccountItem | DepotItem | ManualItem;
+
+export function netWorthItems(
+  accounts: readonly AccountFigures[],
+  depots: readonly DepotFigures[],
+  manual: readonly ManualFigures[],
+): NetWorthItem[] {
   return [
     ...accounts.map((account) => ({ kind: 'account' as const, account })),
     ...depots.map((depot) => ({ kind: 'depot' as const, depot })),
+    ...manual.map((figures) => ({ kind: 'manual' as const, manual: figures })),
   ];
 }
 
 export function currentAmount(item: NetWorthItem): bigint | null {
   if (item.kind === 'account') return item.account.current?.amountMinor ?? null;
+  if (item.kind === 'manual') return item.manual.latest?.amountMinor ?? null;
   return item.depot.latest === null ? null : statementValue(item.depot.latest, depotValueCurrency);
 }
 
@@ -37,6 +50,7 @@ export function currentSince(item: NetWorthItem, day: string): bigint | null {
 
 export function amountAt(item: NetWorthItem, day: string): bigint | null {
   if (item.kind === 'account') return balanceAt(item.account.history, day);
+  if (item.kind === 'manual') return entryAt(item.manual.entries, day)?.amountMinor ?? null;
   const statement = statementAt(item.depot.statements, day);
   return statement === null ? null : statementValue(statement, depotValueCurrency);
 }
@@ -45,15 +59,22 @@ export function difference(end: bigint | null, start: bigint | null): bigint | n
   return end === null || start === null ? null : end - start;
 }
 
+function placement(item: NetWorthItem): { readonly bucket: Bucket; readonly currency: string } {
+  if (item.kind === 'account')
+    return { bucket: bucketOf({ kind: 'account', accountKind: item.account.accountKind }), currency: item.account.currency };
+  if (item.kind === 'manual')
+    return { bucket: bucketOf({ kind: 'manual', accountKind: item.manual.accountKind }), currency: item.manual.currency };
+  return { bucket: bucketOf({ kind: 'depot' }), currency: depotValueCurrency };
+}
+
+function itemFacts(item: NetWorthItem): AccountFigures | DepotFigures | ManualFigures {
+  if (item.kind === 'account') return item.account;
+  return item.kind === 'depot' ? item.depot : item.manual;
+}
+
 function figure(item: NetWorthItem, amountMinor: bigint | null): ItemFigure {
-  const facts = item.kind === 'account' ? item.account : item.depot;
-  return {
-    id: facts.id,
-    bucket: bucketOf(item.kind === 'account' ? { kind: 'account', accountKind: item.account.accountKind } : { kind: 'depot' }),
-    owned: facts.role === 'owner',
-    currency: item.kind === 'account' ? item.account.currency : depotValueCurrency,
-    amountMinor,
-  };
+  const facts = itemFacts(item);
+  return { id: facts.id, owned: facts.role === 'owner', ...placement(item), amountMinor };
 }
 
 export function figureNow(item: NetWorthItem): ItemFigure {
