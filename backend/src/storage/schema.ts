@@ -22,6 +22,8 @@ import { accountKinds } from '../banking/account-kind';
 import { bankKinds, entryKinds } from '../banking/listed-entry';
 import { runKinds } from '../banking/run-kind';
 import { builtInCategories, colourSlots } from '../categories/category-rules';
+import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
+import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
@@ -427,5 +429,72 @@ export const bookingCategories = pgTable(
     }).onDelete('cascade'),
     index('booking_categories_category_id_idx').on(table.categoryId),
     index('booking_categories_booking_id_idx').on(table.bookingId),
+  ],
+);
+
+const maxAmount = sql.raw(String(maxAmountMagnitude));
+
+export const manualBanks = pgTable(
+  'manual_banks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [index('manual_banks_user_id_idx').on(table.userId)],
+);
+
+export const manualAccounts = pgTable(
+  'manual_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bankId: uuid('bank_id').references(() => manualBanks.id, { onDelete: 'cascade' }),
+    displayName: text('display_name').notNull(),
+    kind: text('kind', { enum: manualAccountKinds }).notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    check('manual_accounts_kind_check', sql`${table.kind} in (${quotedList(manualAccountKinds)})`),
+    check('manual_accounts_currency_check', sql`${table.currency} ~ '^[A-Z]{3}$'`),
+  ],
+);
+
+export const manualAccountAccess = pgTable(
+  'manual_account_access',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => manualAccounts.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['owner', 'viewer'] }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.accountId, table.userId] }),
+    check('manual_account_access_role_check', sql`${table.role} in ('owner', 'viewer')`),
+    index('manual_account_access_user_id_idx').on(table.userId),
+  ],
+);
+
+export const manualEntries = pgTable(
+  'manual_entries',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => manualAccounts.id, { onDelete: 'cascade' }),
+    day: day('day').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    paidInMinor: bigint('paid_in_minor', { mode: 'bigint' }),
+    enteredAt: timestamptz('entered_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.accountId, table.day] }),
+    check('manual_entries_amount_check', sql`${table.amountMinor} between -${maxAmount} and ${maxAmount}`),
+    check('manual_entries_paid_in_check', sql`${table.paidInMinor} is null or ${table.paidInMinor} between 0 and ${maxAmount}`),
   ],
 );

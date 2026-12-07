@@ -17,6 +17,10 @@ import {
   depotHoldings,
   depotStatements,
   depots,
+  manualAccountAccess,
+  manualAccounts,
+  manualBanks,
+  manualEntries,
   oidcFlows,
   pendingBookings,
   sessions,
@@ -43,6 +47,10 @@ const tables = [
   'depot_holdings',
   'depot_statements',
   'depots',
+  'manual_account_access',
+  'manual_accounts',
+  'manual_banks',
+  'manual_entries',
   'oidc_flows',
   'pending_bookings',
   'sessions',
@@ -153,7 +161,7 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the twenty tables', () => {
+test('the schema exports the twenty-four tables', () => {
   expect(
     [
       accounts,
@@ -176,6 +184,10 @@ test('the schema exports the twenty tables', () => {
       depotAccess,
       categories,
       bookingCategories,
+      manualBanks,
+      manualAccounts,
+      manualAccountAccess,
+      manualEntries,
     ].every(Boolean),
   ).toBe(true);
 });
@@ -197,7 +209,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the twenty tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the twenty-four tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (database) => {
       await withClient(database, async (sql) => {
         const listTables = async () =>
