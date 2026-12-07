@@ -1,4 +1,4 @@
-import { asc, eq, exists, isNotNull, sql } from 'drizzle-orm';
+import { asc, eq, exists, isNotNull, or, sql } from 'drizzle-orm';
 import type { AdminChange, AdminUserView, UserAdminStore, UserDeletion } from '../auth/auth-store';
 import { type AdminState, leavesNoActiveAdmin } from '../auth/user-administration';
 import type { Database, Transaction } from './database';
@@ -22,8 +22,15 @@ function stateOf(row: { readonly id: string; readonly isAdmin: boolean; readonly
 }
 
 async function lockTarget(tx: Transaction, id: string): Promise<LockedAdmins | undefined> {
-  const admins = await tx.select(stateColumns).from(users).where(eq(users.isAdmin, true)).orderBy(asc(users.id)).for('update');
-  const [row] = await tx.select(stateColumns).from(users).where(eq(users.id, id)).for('update');
+  const rows = await tx
+    .select(stateColumns)
+    .from(users)
+    .where(or(eq(users.isAdmin, true), eq(users.id, id)))
+    .orderBy(asc(users.id))
+    .for('update');
+  const targetId = id.toLowerCase();
+  const row = rows.find((candidate) => candidate.id === targetId);
+  const admins = rows.filter((candidate) => candidate.isAdmin);
   return row === undefined ? undefined : { admins: admins.map(stateOf), target: stateOf(row) };
 }
 
