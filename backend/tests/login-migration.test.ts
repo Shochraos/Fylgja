@@ -85,10 +85,7 @@ describe.skipIf(!databaseAvailable)('the bank login migration', () => {
           { column_name: 'window_from' },
           { column_name: 'window_to' },
         ]);
-        expect(
-          await sql`select is_nullable from information_schema.columns
-            where table_schema = 'public' and table_name = 'accounts' and column_name = 'login_id'`,
-        ).toEqual([{ is_nullable: 'NO' }]);
+        expect(await sql`select count(*)::int as n from accounts where login_id is null`).toEqual([{ n: 0 }]);
         await expect(
           sql`insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
             values ('orphan', ${loginKey}, ${account.iban}, 'EUR', now(), gen_random_uuid())`,

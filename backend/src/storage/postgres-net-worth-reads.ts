@@ -24,7 +24,7 @@ import {
 export interface AccountFigures {
   readonly id: string;
   readonly role: AccessRole;
-  readonly loginId: string;
+  readonly loginId: string | null;
   readonly bankCode: string;
   readonly iban: string;
   readonly currency: string;

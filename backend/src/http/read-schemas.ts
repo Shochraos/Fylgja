@@ -29,7 +29,7 @@ const account = z.object({
   currency: z.string(),
   displayName: z.string(),
   accountKind: z.enum(accountKinds).nullable(),
-  loginId: z.string(),
+  loginId: z.string().nullable(),
   balance: balance.nullable(),
   through: calendarDate.nullable(),
   lastRun: lastRun.nullable(),

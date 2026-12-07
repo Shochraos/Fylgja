@@ -40,7 +40,7 @@ describe.skipIf(!databaseAvailable)('the manual accounts migration', () => {
         expect(await kept(sql)).toEqual(before);
         expect(await presentTables(sql)).toEqual(manualTables);
         for (const table of manualTables) expect(await sql`select count(*)::int as n from ${sql(table)}`).toEqual([{ n: 0 }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 11 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 12 }]);
         expect(
           await sql`
             select conname from pg_constraint
@@ -50,6 +50,7 @@ describe.skipIf(!databaseAvailable)('the manual accounts migration', () => {
         ).toEqual([
           { conname: 'manual_account_access_account_id_manual_accounts_id_fk' },
           { conname: 'manual_account_access_account_id_user_id_pk' },
+          { conname: 'manual_account_access_granted_by_users_id_fk' },
           { conname: 'manual_account_access_role_check' },
           { conname: 'manual_account_access_user_id_users_id_fk' },
           { conname: 'manual_accounts_bank_id_manual_banks_id_fk' },

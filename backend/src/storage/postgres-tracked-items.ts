@@ -256,7 +256,7 @@ export class PostgresTrackedItems {
   async accountLogin(accountId: string): Promise<string | undefined> {
     if (!isUuid(accountId)) return undefined;
     const [row] = await this.#db.select({ loginId: accounts.loginId }).from(accounts).where(eq(accounts.id, accountId));
-    return row?.loginId;
+    return row?.loginId ?? undefined;
   }
 
   async depotLogin(depotId: string): Promise<string | undefined> {
@@ -291,7 +291,7 @@ export class PostgresTrackedItems {
     if (!isUuid(accountId)) return 'notFound';
     return this.#db.transaction(async (tx) => {
       const [row] = await tx.select({ loginId: accounts.loginId }).from(accounts).where(eq(accounts.id, accountId));
-      if (row === undefined) return 'notFound';
+      if (row === undefined || row.loginId === null) return 'notFound';
       const lock = await tryLoginLock(tx, row.loginId);
       if (lock === 'gone') return 'notFound';
       if (lock === 'busy' || !(await tryAdvisoryXactLock(tx, accountLockQuery(accountId)))) return 'syncRunning';

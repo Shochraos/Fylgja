@@ -410,6 +410,20 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
     });
   });
 
+  test('an account without a login reads with loginId null and answers 404 on removal', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await signedIn(harness, 'alice');
+      const loginId = await listedLogin(harness, cookie);
+      const accountId = await trackedId(
+        await harness.call('POST', `/api/bank-logins/${loginId}/accounts`, cookie, { iban: fakeIng.iban, displayName: 'Giro' }),
+      );
+      await harness.server.sql`update accounts set login_id = null where id = ${accountId}`;
+      expect((await items(harness, cookie)).map((item) => [item.id, item.loginId])).toEqual([[accountId, null]]);
+      await expectFailure(await harness.call('DELETE', `/api/accounts/${accountId}`, cookie), 404, 'notFound');
+      expect(await rowCounts(harness.server.sql)).toMatchObject({ accounts: 1, account_access: 1 });
+    });
+  });
+
   test('removing an account or a depot deletes its history; a run or a held sync lock refuses it', async () => {
     await withHarness(async (harness) => {
       const { cookie } = await signedIn(harness, 'alice');

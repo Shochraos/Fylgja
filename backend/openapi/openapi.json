@@ -144,7 +144,10 @@
                                 ]
                               },
                               "loginId": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "role": {
                                 "enum": [

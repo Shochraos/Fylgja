@@ -493,6 +493,17 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
     });
   });
 
+  test('an account without a login answers notFound for its login and its removal and keeps its rows', async () => {
+    await withItems(async ({ sql, items }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const held = await seedHeldData(sql, alice, 'first');
+      await sql`update accounts set login_id = null where id = ${held.accountId}`;
+      expect(await items.accountLogin(held.accountId)).toBeUndefined();
+      expect(await items.removeAccount(held.accountId)).toBe('notFound');
+      expect(await rowCounts(sql)).toEqual(eachTable(1));
+    });
+  });
+
   test('removal answers syncRunning while a sync holds the login or account lock', async () => {
     await withItems(async ({ sql, items }) => {
       const alice = await seedBareUser(sql, 'alice');

@@ -128,7 +128,8 @@ function sharedGroups(valued: readonly Valued[]): SharedGroup[] {
 }
 
 function bankGroups(owned: readonly Valued[], logins: readonly BankLoginJson[], options: NetWorthOptions): BankGroup[] {
-  const loginIds = [...new Set([...logins.map((login) => login.id), ...owned.map(({ item }) => factsOf(item).loginId)])];
+  const ownedLogins = owned.flatMap(({ item }) => factsOf(item).loginId ?? []);
+  const loginIds = [...new Set([...logins.map((login) => login.id), ...ownedLogins])];
   return loginIds.map((loginId) =>
     bankGroup(
       loginId,

@@ -129,9 +129,7 @@ export const accounts = pgTable(
     iban: text('iban').notNull(),
     currency: char('currency', { length: 3 }).notNull(),
     createdAt: timestamptz('created_at').notNull(),
-    loginId: uuid('login_id')
-      .notNull()
-      .references(() => bankLogins.id),
+    loginId: uuid('login_id').references(() => bankLogins.id),
     displayName: text('display_name'),
     kind: text('kind', { enum: accountKinds }),
   },
@@ -308,6 +306,8 @@ export const accountAccess = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: text('role', { enum: ['owner', 'viewer'] }).notNull(),
+    grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'set null' }),
+    grantedAt: timestamptz('granted_at').notNull().defaultNow(),
   },
   (table) => [
     primaryKey({ columns: [table.accountId, table.userId] }),
@@ -326,6 +326,8 @@ export const depotAccess = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: text('role', { enum: ['owner', 'viewer'] }).notNull(),
+    grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'set null' }),
+    grantedAt: timestamptz('granted_at').notNull().defaultNow(),
   },
   (table) => [
     primaryKey({ columns: [table.depotId, table.userId] }),
@@ -474,6 +476,8 @@ export const manualAccountAccess = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: text('role', { enum: ['owner', 'viewer'] }).notNull(),
+    grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'set null' }),
+    grantedAt: timestamptz('granted_at').notNull().defaultNow(),
   },
   (table) => [
     primaryKey({ columns: [table.accountId, table.userId] }),

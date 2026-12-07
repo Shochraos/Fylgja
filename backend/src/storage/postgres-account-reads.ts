@@ -38,7 +38,7 @@ export interface AccountSummary {
   readonly currency: string;
   readonly displayName: string;
   readonly accountKind: AccountKind | null;
-  readonly loginId: string;
+  readonly loginId: string | null;
   readonly balance: BalanceRecord | null;
   readonly through: string | null;
   readonly lastRun: RunSummary | null;
