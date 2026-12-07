@@ -3,6 +3,7 @@ import type { AccessRole } from '../access/item-access';
 import type { ManualAccountKind } from '../manual-accounts/manual-account-kind';
 import type { ManualEntryFigures } from '../net-worth/figures';
 import { newestEntry } from '../net-worth/manual-balance';
+import type { ManualBank } from '../read-api/overview-shapes';
 import type { Database, Transaction } from './database';
 import { ownerAccess } from './postgres-manual-owner';
 import { manualAccountAccess, manualAccounts, manualBanks, manualEntries } from './schema';
@@ -19,7 +20,7 @@ export interface ManualFigures {
 }
 
 export interface ManualHoldings {
-  readonly banks: readonly { readonly id: string; readonly name: string }[];
+  readonly banks: readonly ManualBank[];
   readonly accounts: readonly ManualFigures[];
 }
 
@@ -40,7 +41,9 @@ function byAccount(rows: readonly EntryRow[]): Map<string, ManualEntryFigures[]>
   const grouped = new Map<string, ManualEntryFigures[]>();
   for (const { accountId, ...entry } of rows) {
     const key = accountId.toLowerCase();
-    grouped.set(key, [...(grouped.get(key) ?? []), entry]);
+    const entries = grouped.get(key);
+    if (entries === undefined) grouped.set(key, [entry]);
+    else entries.push(entry);
   }
   return grouped;
 }

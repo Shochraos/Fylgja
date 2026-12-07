@@ -1,4 +1,5 @@
 import type { ManualEntryFigures } from '../../src/net-worth/figures';
+import { newestEntry } from '../../src/net-worth/manual-balance';
 import type { ManualFigures } from '../../src/storage/postgres-manual-reads';
 
 export function manualEntry(day: string, amountMinor: bigint, paidInMinor: bigint | null = null): ManualEntryFigures {
@@ -16,6 +17,6 @@ export function manualFigures(id: string, overrides: Partial<Omit<ManualFigures,
     currency: 'EUR',
     ...overrides,
     entries,
-    latest: entries.at(-1) ?? null,
+    latest: newestEntry(entries),
   };
 }

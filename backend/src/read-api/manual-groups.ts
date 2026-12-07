@@ -2,7 +2,7 @@ import type { ManualEntryFigures, NetWorthOptions } from '../net-worth/figures';
 import { isCounted, netWorth } from '../net-worth/net-worth-total';
 import type { ManualFigures } from '../storage/postgres-manual-reads';
 import { amountAt, currentSince, difference, figureNow, type ManualItem } from './net-worth-items';
-import type { Subtotal } from './overview-groups';
+import type { ManualBank, Subtotal } from './overview-shapes';
 
 export interface ManualOverviewEntry {
   readonly kind: 'manual';
@@ -12,11 +12,6 @@ export interface ManualOverviewEntry {
   readonly paidIn: bigint | null;
   readonly gain: bigint | null;
   readonly monthChange: bigint | null;
-}
-
-export interface ManualBank {
-  readonly id: string;
-  readonly name: string;
 }
 
 export interface ManualGroup {

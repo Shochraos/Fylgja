@@ -7,8 +7,14 @@ import { databaseAvailable } from './fixtures/test-database';
 
 const since = '2026-01-31';
 
-async function put(fixture: ManualFixture, userId: string, accountId: string, entry: ReturnType<typeof manualEntry>): Promise<void> {
-  expect(await new PostgresManualEntries(fixture.db).put(userId, accountId, entry, at(9))).toBe('done');
+async function put(
+  fixture: ManualFixture,
+  userId: string,
+  accountId: string,
+  entry: ReturnType<typeof manualEntry>,
+  enteredAt = at(9),
+): Promise<void> {
+  expect(await new PostgresManualEntries(fixture.db).put(userId, accountId, entry, enteredAt)).toBe('done');
 }
 
 describe.skipIf(!databaseAvailable)('PostgresManualReads', () => {
@@ -21,9 +27,9 @@ describe.skipIf(!databaseAvailable)('PostgresManualReads', () => {
         manualEntry('2026-01-10', 100n),
         manualEntry('2026-01-31', 200n, 150n),
         manualEntry('2026-02-01', 300n),
-        manualEntry('2025-12-31', 50n),
       ])
         await put(fixture, fixture.alice, depot, entry);
+      await put(fixture, fixture.alice, depot, manualEntry('2025-12-31', 50n), at(10));
       expect(await new PostgresManualReads(fixture.db).figures(fixture.alice, since)).toEqual({
         banks: [{ id: bankId, name: 'A' }],
         accounts: [

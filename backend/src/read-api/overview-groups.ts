@@ -4,7 +4,7 @@ import type { NetWorthChange, NetWorthOptions, NetWorthResult } from '../net-wor
 import { isCounted, netWorth, netWorthChange } from '../net-worth/net-worth-total';
 import type { AccountFigures, DepotFigures } from '../storage/postgres-net-worth-reads';
 import type { BankLoginJson } from './bank-login-reads';
-import { type ManualBank, type ManualGroup, manualGroups } from './manual-groups';
+import { type ManualGroup, manualGroups } from './manual-groups';
 import {
   type AccountItem,
   amountAt,
@@ -18,6 +18,7 @@ import {
   type ManualItem,
   type NetWorthItem,
 } from './net-worth-items';
+import type { ManualBank, Subtotal } from './overview-shapes';
 
 export interface AccountEntry {
   readonly kind: 'account';
@@ -37,11 +38,6 @@ export interface DepotEntry {
 }
 
 export type OverviewEntry = AccountEntry | DepotEntry;
-
-export interface Subtotal {
-  readonly currency: string;
-  readonly amountMinor: bigint;
-}
 
 export interface BankGroup {
   readonly loginId: string;
