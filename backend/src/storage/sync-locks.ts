@@ -13,7 +13,7 @@ export function accountLockQuery(accountId: string): SQL {
 }
 
 export function trackingLockQuery(userId: string): SQL {
-  return sql`select pg_advisory_xact_lock(hashtextextended(${`finance-tracker-tracking:${userId}`}, 0))`;
+  return sql`select pg_advisory_xact_lock(hashtextextended(${`finance-tracker-tracking:${userId.toLowerCase()}`}, 0))`;
 }
 
 export type TryLock = 'locked' | 'busy' | 'gone';

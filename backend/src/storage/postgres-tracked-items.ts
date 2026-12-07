@@ -168,8 +168,9 @@ export class PostgresTrackedItems {
     this.#db = db;
   }
 
-  async listing(userId: string, loginId: string): Promise<Listing | undefined> {
-    if (!canTrack(userId, loginId)) return undefined;
+  async listing(requestedId: string, loginId: string): Promise<Listing | undefined> {
+    if (!canTrack(requestedId, loginId)) return undefined;
+    const userId = requestedId.toLowerCase();
     const [login] = await this.#db
       .select({ id: bankLogins.id })
       .from(bankLogins)
@@ -200,8 +201,9 @@ export class PostgresTrackedItems {
     return { listedAt: rows[0]?.listedAt ?? null, entries };
   }
 
-  async trackAccount(userId: string, loginId: string, input: AccountToTrack): Promise<TrackResult> {
-    if (!canTrack(userId, loginId)) return refused('notFound');
+  async trackAccount(requestedId: string, loginId: string, input: AccountToTrack): Promise<TrackResult> {
+    if (!canTrack(requestedId, loginId)) return refused('notFound');
+    const userId = requestedId.toLowerCase();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
       const login = await lockHeldLogin(tx, userId, loginId);
@@ -239,8 +241,9 @@ export class PostgresTrackedItems {
     }, readCommitted);
   }
 
-  async trackDepot(userId: string, loginId: string, input: DepotToTrack): Promise<TrackResult> {
-    if (!canTrack(userId, loginId)) return refused('notFound');
+  async trackDepot(requestedId: string, loginId: string, input: DepotToTrack): Promise<TrackResult> {
+    if (!canTrack(requestedId, loginId)) return refused('notFound');
+    const userId = requestedId.toLowerCase();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
       const login = await lockHeldLogin(tx, userId, loginId);

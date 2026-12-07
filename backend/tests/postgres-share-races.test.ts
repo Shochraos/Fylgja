@@ -96,6 +96,23 @@ describe.skipIf(!databaseAvailable)('PostgresShares races', () => {
     });
   });
 
+  test('tracking with the user id in uppercase takes the same tracking lock as the co-ownership grant', async () => {
+    await withShares(async ({ sql, race, alice, carol, items }) => {
+      const loginId = await seedOwnLogin(sql, carol, heldIban);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select id from users where id = ${carol} for update`,
+        (db) =>
+          new PostgresTrackedItems(db).trackAccount(carol.toUpperCase(), loginId, { iban: heldIban, displayName: 'Own', kind: 'checking' }),
+        grantOf('account', alice.userId, items.account, 'carol', 'owner'),
+        'commit',
+        async () => expect(await advisoryWaiters(sql)).toBe(1),
+      );
+      expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
+      expect((await accessRows(sql, 'account', items.account)).map((row) => row.user_id)).toEqual([alice.userId]);
+    });
+  });
+
   test("a viewer's own track that takes the IBAN first makes the racing promotion ibanTracked", async () => {
     await withShares(async ({ sql, race, alice, carol, items }) => {
       const loginId = await seedOwnLogin(sql, carol, heldIban);

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
-import { accountLockQuery, loginLockQuery, tryAdvisoryXactLock } from '../src/storage/sync-locks';
+import { accountLockQuery, loginLockQuery, trackingLockQuery, tryAdvisoryXactLock } from '../src/storage/sync-locks';
 import { type HeldData, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -66,4 +67,10 @@ describe.skipIf(!databaseAvailable)('sync locks', () => {
       await expect(db.transaction((tx) => tryAdvisoryXactLock(tx, accountLockQuery(missing)))).rejects.toMatchObject(refused);
     });
   });
+});
+
+test('the tracking lock key ignores the case of the user id', () => {
+  const dialect = new PgDialect();
+  const userId = '9b2c1e4a-5d6f-4a7b-8c9d-0e1f2a3b4c5d';
+  expect(dialect.sqlToQuery(trackingLockQuery(userId.toUpperCase()))).toEqual(dialect.sqlToQuery(trackingLockQuery(userId)));
 });
