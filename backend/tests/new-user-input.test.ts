@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AuthFailure } from '../src/auth/auth-failure';
-import { displayNameMaximum, type NewUserInput, parseNewUser } from '../src/auth/new-user-input';
+import { displayNameMaximum } from '../src/auth/display-name';
+import { type NewUserInput, parseNewUser } from '../src/auth/new-user-input';
 
 const password = 'correct horse battery';
 

@@ -3,8 +3,6 @@ import { parseDisplayName } from './display-name';
 import { isAcceptablePassword } from './password-policy';
 import { normalizeUsername } from './username-policy';
 
-export { displayNameMaximum } from './display-name';
-
 export interface NewUserInput {
   readonly username: unknown;
   readonly password: unknown;

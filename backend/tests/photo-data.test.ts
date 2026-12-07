@@ -41,8 +41,17 @@ describe('parsePhoto', () => {
     expect(parsePhoto({ contentType: 'image/png', data: base64Of(pngOfLength(photoMaximumBytes + 1)) })).toEqual(tooLarge);
   });
 
-  test('answers photoTooLarge for a huge string without decoding it', () => {
+  test('answers photoTooLarge for a huge string', () => {
     expect(parsePhoto({ contentType: 'image/png', data: 'A'.repeat(64 * 1024 * 1024) })).toEqual(tooLarge);
+  });
+
+  test.each<[string, string]>([
+    ['spaces', ' '.repeat(4 * 1024 * 1024)],
+    ['newlines', '\n'.repeat(4 * 1024 * 1024)],
+    ['a data URL', `data:image/png;base64,${'A'.repeat(4 * 1024 * 1024 + 2)}`],
+  ])('answers photoInvalid for a huge string of %s before its size counts', (_case, data) => {
+    expect(data.length % 4).toBe(0);
+    expect(parsePhoto({ contentType: 'image/png', data })).toEqual(invalid);
   });
 
   test.each<[string, unknown, unknown]>([
@@ -56,6 +65,9 @@ describe('parsePhoto', () => {
     ['a data URL prefix', 'image/png', `data:image/png;base64,${base64Of(png)}`],
     ['a space', 'image/png', ` ${base64Of(png)}`],
     ['a newline', 'image/png', `${base64Of(png).slice(0, 8)}\n${base64Of(png).slice(8)}`],
+    ['a space in place of a character', 'image/png', `${base64Of(png).slice(0, 4)} ${base64Of(png).slice(5)}`],
+    ['a newline in place of a character', 'image/png', `${base64Of(png).slice(0, 8)}\n${base64Of(png).slice(9)}`],
+    ['a short data prefix', 'image/png', `data:AAA${base64Of(png)}`],
     [
       'URL-safe characters',
       'image/png',

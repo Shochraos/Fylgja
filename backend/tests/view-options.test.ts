@@ -27,6 +27,10 @@ const dashboard: DashboardOptions = {
 
 const categories: CategoriesOptions = { panelOpen: true, groupSmallShares: true, includePending: false };
 
+function without(options: object, key: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(options).filter(([field]) => field !== key));
+}
+
 function idNumber(index: number): string {
   return `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`;
 }
@@ -93,7 +97,6 @@ describe('parseViewOptions', () => {
     ['twenty-one trend accounts', { ...dashboard, trendAccounts: Array.from({ length: 21 }, (_, index) => idNumber(index)) }],
     ['no trend accounts', { ...dashboard, trendAccounts: [] }],
     ['a trend account that is no GUID', { ...dashboard, trendAccounts: ['abc'] }],
-    ['a missing field', { ...categories, includePending: undefined }],
     ['an unknown field', { ...dashboard, layout: 'wide' }],
     ['an unknown history', { ...dashboard, history: '3m' }],
     ['a non-boolean switch', { ...dashboard, shadeWeekends: 'yes' }],
@@ -103,6 +106,14 @@ describe('parseViewOptions', () => {
     ['null', null],
   ])('refuses %s on the dashboard', (_case, input) => {
     expect(parseViewOptions('dashboard', input)).toEqual(refused);
+  });
+
+  test.each(Object.keys(dashboard))('refuses a dashboard object without %s', (key) => {
+    expect(parseViewOptions('dashboard', without(dashboard, key))).toEqual(refused);
+  });
+
+  test.each(Object.keys(categories))('refuses a categories object without %s', (key) => {
+    expect(parseViewOptions('categories', without(categories, key))).toEqual(refused);
   });
 
   test('refuses dashboard fields on the categories page', () => {
