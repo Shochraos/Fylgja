@@ -115,6 +115,11 @@ async function lockHeldLogin(tx: Transaction, userId: string, loginId: string): 
   }
 }
 
+async function accountExists(db: Reader, accountId: string): Promise<boolean> {
+  const rows = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId));
+  return rows.length === 1;
+}
+
 async function accountsOn(tx: Transaction, loginId: string): Promise<number> {
   const [row] = await tx.select({ n: count() }).from(accounts).where(eq(accounts.loginId, loginId));
   return row?.n ?? 0;
@@ -271,7 +276,7 @@ export class PostgresTrackedItems {
       ...(change.displayName === undefined ? {} : { displayName: change.displayName }),
       ...(change.kind === undefined ? {} : { kind: change.kind }),
     };
-    if (Object.keys(values).length === 0) return (await this.accountLogin(accountId)) === undefined ? 'notFound' : 'done';
+    if (Object.keys(values).length === 0) return (await accountExists(this.#db, accountId)) ? 'done' : 'notFound';
     const updated = await this.#db.update(accounts).set(values).where(eq(accounts.id, accountId)).returning({ id: accounts.id });
     return updated.length === 1 ? 'done' : 'notFound';
   }

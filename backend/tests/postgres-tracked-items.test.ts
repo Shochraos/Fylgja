@@ -456,6 +456,18 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
     });
   });
 
+  test('an empty change of a detached account a co-owner owns is done', async () => {
+    await withItems(async ({ sql, items }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const held = await seedHeldData(sql, alice, 'first');
+      await sql`insert into account_access (account_id, user_id, role) values (${held.accountId}, ${bob}, 'owner')`;
+      await sql`update accounts set login_id = null where id = ${held.accountId}`;
+      expect(await items.updateAccount(held.accountId, {})).toBe('done');
+      expect(await items.updateAccount(held.accountId.toUpperCase(), {})).toBe('done');
+    });
+  });
+
   test('removing an account or a depot deletes its history and nothing else', async () => {
     await withItems(async ({ db, sql, items }) => {
       const alice = await seedBareUser(sql, 'alice');
