@@ -27,13 +27,17 @@ export function leavesNoActiveAdmin(admins: readonly AdminState[], target: Admin
   return !admins.some((admin) => admin.id !== target.id && admin.isAdmin && admin.active);
 }
 
+function isSelf(actor: UserRecord, targetId: string): boolean {
+  return actor.id.toLowerCase() === targetId.toLowerCase();
+}
+
 export async function setAdmin(deps: AdminDeps, targetId: string, admin: unknown): Promise<'done' | AdminFailure> {
   if (typeof admin !== 'boolean') return 'invalidRequest';
   return deps.store.setAdmin(targetId, admin, deps.now);
 }
 
 export async function setDisabled(deps: AdminDeps, actor: UserRecord, targetId: string, disabled: boolean): Promise<'done' | AdminFailure> {
-  if (disabled && actor.id === targetId) return 'selfAction';
+  if (disabled && isSelf(actor, targetId)) return 'selfAction';
   return deps.store.setDisabled(targetId, disabled, deps.now);
 }
 
@@ -44,6 +48,6 @@ export async function resetPassword(deps: AdminDeps, targetId: string): Promise<
 }
 
 export async function deleteUser(deps: AdminDeps, actor: UserRecord, targetId: string): Promise<'done' | AdminFailure> {
-  if (actor.id === targetId) return 'selfAction';
+  if (isSelf(actor, targetId)) return 'selfAction';
   return deps.store.deleteUser(targetId);
 }
