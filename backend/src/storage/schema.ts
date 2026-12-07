@@ -25,6 +25,8 @@ import { runKinds } from '../banking/run-kind';
 import { builtInCategories, colourSlots } from '../categories/category-rules';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
+import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
+import { viewPages } from '../preferences/view-options';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
@@ -522,14 +524,11 @@ export const userPreferences = pgTable(
     updatedAt: timestamptz('updated_at').notNull(),
   },
   (table) => [
-    check('user_preferences_locale_check', sql`${table.locale} in ('en-DE', 'en-GB', 'en-US', 'de-DE')`),
-    check('user_preferences_week_start_check', sql`${table.weekStart} in ('monday', 'sunday')`),
-    check('user_preferences_theme_check', sql`${table.theme} in ('system', 'light', 'dark')`),
-    check(
-      'user_preferences_colour_scheme_check',
-      sql`${table.colourScheme} in ('mono', 'kanagawa', 'catppuccin', 'nord', 'gruvbox', 'rose-pine', 'petrol')`,
-    ),
-    check('user_preferences_start_page_check', sql`${table.startPage} in ('dashboard', 'categories', 'forecast')`),
+    check('user_preferences_locale_check', sql`${table.locale} in (${quotedList(locales)})`),
+    check('user_preferences_week_start_check', sql`${table.weekStart} in (${quotedList(weekStarts)})`),
+    check('user_preferences_theme_check', sql`${table.theme} in (${quotedList(themes)})`),
+    check('user_preferences_colour_scheme_check', sql`${table.colourScheme} in (${quotedList(colourSchemes)})`),
+    check('user_preferences_start_page_check', sql`${table.startPage} in (${quotedList(startPages)})`),
   ],
 );
 
@@ -545,7 +544,7 @@ export const userViewOptions = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.page] }),
-    check('user_view_options_page_check', sql`${table.page} in ('dashboard', 'categories')`),
+    check('user_view_options_page_check', sql`${table.page} in (${quotedList(viewPages)})`),
   ],
 );
 
