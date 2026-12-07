@@ -4,7 +4,7 @@ import type { ManualAccountKind } from '../manual-accounts/manual-account-kind';
 import { manualLimits } from '../manual-accounts/manual-limits';
 import type { ManualEntryFigures } from '../net-worth/figures';
 import type { Database, Transaction } from './database';
-import { lockManualOwner } from './postgres-manual-owner';
+import { lockManualOwner, lockOwnedBank, ownerAccess } from './postgres-manual-owner';
 import { manualAccountAccess, manualAccounts, manualBanks, manualEntries } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -38,18 +38,6 @@ export type CreateManualAccountResult = { readonly id: string } | { readonly rea
 
 const readCommitted = { isolationLevel: 'read committed' } as const;
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
-
-const ownerAccess = (userId: string) =>
-  and(eq(manualAccountAccess.accountId, manualAccounts.id), eq(manualAccountAccess.userId, userId), eq(manualAccountAccess.role, 'owner'));
-
-async function bankOwned(tx: Transaction, userId: string, bankId: string): Promise<boolean> {
-  const [row] = await tx
-    .select({ id: manualBanks.id })
-    .from(manualBanks)
-    .where(and(eq(manualBanks.id, bankId), eq(manualBanks.userId, userId)))
-    .for('key share');
-  return row !== undefined;
-}
 
 async function ownedAccountCount(tx: Transaction, userId: string): Promise<number> {
   const [row] = await tx
@@ -111,7 +99,7 @@ export class PostgresManualAccounts {
     if (input.bankId !== null && !isUuid(input.bankId)) return { reason: 'notFound' };
     return this.#db.transaction(async (tx) => {
       requireValid(await lockManualOwner(tx, userId), 'stateWriteFailed');
-      if (input.bankId !== null && !(await bankOwned(tx, userId, input.bankId))) return { reason: 'notFound' } as const;
+      if (input.bankId !== null && !(await lockOwnedBank(tx, userId, input.bankId, 'key share'))) return { reason: 'notFound' } as const;
       if ((await ownedAccountCount(tx, userId)) >= manualLimits.accountsPerUser) return { reason: 'manualLimitReached' } as const;
       return { id: await insertAccount(tx, userId, input, at) };
     }, readCommitted);

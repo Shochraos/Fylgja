@@ -2,6 +2,8 @@ import type { SQL } from 'bun';
 import { ValidationError } from '../../src/banking/fints/checks';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
+import { type NewManualAccount, PostgresManualAccounts } from '../../src/storage/postgres-manual-accounts';
+import { PostgresManualBanks } from '../../src/storage/postgres-manual-banks';
 import { insertUser } from '../../src/storage/postgres-users';
 import { withClient } from './postgres-store';
 import { withTestDatabase } from './test-database';
@@ -41,37 +43,6 @@ export async function withManualData(run: (fixture: ManualFixture) => Promise<vo
   });
 }
 
-async function waitingForLocks(sql: SQL, expected: number): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const [row]: { n: number }[] = await sql`
-      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-    if ((row?.n ?? 0) >= expected) return;
-    await Bun.sleep(25);
-  }
-  throw new Error('no operation waited for a lock');
-}
-
-export async function raceWhileUserHeld<R>(
-  { database, db, sql }: ManualFixture,
-  userId: string,
-  left: (db: Database) => Promise<R>,
-  right: (db: Database) => Promise<R>,
-): Promise<R[]> {
-  const other = openDatabase(database);
-  const holder = await sql.reserve();
-  try {
-    await holder`begin`;
-    await holder`select id from users where id = ${userId} for update`;
-    const racing = Promise.all([left(db), right(other)]);
-    await waitingForLocks(sql, 2);
-    await holder`commit`;
-    return await racing;
-  } finally {
-    holder.release();
-    await closeDatabase(other);
-  }
-}
-
 export async function refusalUnderRepeatableRead(db: Database, write: (inner: Database) => Promise<unknown>): Promise<string> {
   try {
     await db.transaction((tx) => write(tx as unknown as Database), { isolationLevel: 'repeatable read' });
@@ -90,4 +61,16 @@ export async function seedEntries(sql: SQL, accountId: string, count: number): P
   await sql`
     insert into manual_entries (account_id, day, amount_minor, entered_at)
     select ${accountId}, date '2000-01-01' + g, 1, now() from generate_series(0, ${count - 1}) as g`;
+}
+
+export async function createdBank({ db }: ManualFixture, userId: string, name = 'Bank', second = 1): Promise<string> {
+  const result = await new PostgresManualBanks(db).create(userId, name, at(second));
+  if (!('id' in result)) throw new Error(result.reason);
+  return result.id;
+}
+
+export async function createdAccount({ db }: ManualFixture, userId: string, input: NewManualAccount, second = 2): Promise<string> {
+  const result = await new PostgresManualAccounts(db).create(userId, input, at(second));
+  if (!('id' in result)) throw new Error(result.reason);
+  return result.id;
 }

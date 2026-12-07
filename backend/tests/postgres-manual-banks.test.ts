@@ -1,34 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import { ValidationError } from '../src/banking/fints/checks';
 import type { Database } from '../src/storage/database';
-import { PostgresManualAccounts } from '../src/storage/postgres-manual-accounts';
 import { PostgresManualBanks } from '../src/storage/postgres-manual-banks';
 import { PostgresManualEntries } from '../src/storage/postgres-manual-entries';
 import {
   at,
+  createdAccount,
+  createdBank,
   type ManualFixture,
   missing,
-  raceWhileUserHeld,
   refusalUnderRepeatableRead,
   rowCount,
   withManualData,
 } from './fixtures/manual-data';
 import { databaseAvailable } from './fixtures/test-database';
+import { raceWhileUserHeld } from './fixtures/user-lock-race';
 
-async function createdBank(banks: PostgresManualBanks, userId: string, name: string, second = 1): Promise<string> {
-  const result = await banks.create(userId, name, at(second));
-  if (!('id' in result)) throw new Error(result.reason);
-  return result.id;
-}
-
-async function createdAccount({ db }: ManualFixture, userId: string, bankId: string | null): Promise<string> {
-  const result = await new PostgresManualAccounts(db).create(
-    userId,
-    { bankId, displayName: 'Depot', kind: 'securities', currency: 'EUR' },
-    at(2),
-  );
-  if (!('id' in result)) throw new Error(result.reason);
-  return result.id;
+function depotUnder(bankId: string | null) {
+  return { bankId, displayName: 'Depot', kind: 'securities', currency: 'EUR' } as const;
 }
 
 async function bankRows({ sql }: ManualFixture) {
@@ -48,7 +37,7 @@ describe.skipIf(!databaseAvailable)('PostgresManualBanks', () => {
   test('create stores the bank with the given time and rename changes its name', async () => {
     await withManualData(async (fixture) => {
       const banks = new PostgresManualBanks(fixture.db);
-      const id = await createdBank(banks, fixture.alice, 'Trade Republic', 5);
+      const id = await createdBank(fixture, fixture.alice, 'Trade Republic', 5);
       expect(await banks.rename(fixture.alice, id, 'Scalable')).toBe('done');
       expect(await bankRows(fixture)).toEqual([{ id, user_id: fixture.alice, name: 'Scalable', created_at: at(5) }]);
     });
@@ -56,9 +45,8 @@ describe.skipIf(!databaseAvailable)('PostgresManualBanks', () => {
 
   test('two banks may share a name', async () => {
     await withManualData(async (fixture) => {
-      const banks = new PostgresManualBanks(fixture.db);
-      await createdBank(banks, fixture.alice, 'Trade Republic');
-      await createdBank(banks, fixture.alice, 'Trade Republic', 2);
+      await createdBank(fixture, fixture.alice, 'Trade Republic');
+      await createdBank(fixture, fixture.alice, 'Trade Republic', 2);
       expect(await rowCount(fixture.sql, 'manual_banks')).toBe(2);
     });
   });
@@ -67,10 +55,10 @@ describe.skipIf(!databaseAvailable)('PostgresManualBanks', () => {
     await withManualData(async (fixture) => {
       const banks = new PostgresManualBanks(fixture.db);
       const entries = new PostgresManualEntries(fixture.db);
-      const gone = await createdBank(banks, fixture.alice, 'Gone');
-      const kept = await createdBank(banks, fixture.alice, 'Kept', 2);
-      const goneAccount = await createdAccount(fixture, fixture.alice, gone);
-      const keptAccount = await createdAccount(fixture, fixture.alice, kept);
+      const gone = await createdBank(fixture, fixture.alice, 'Gone');
+      const kept = await createdBank(fixture, fixture.alice, 'Kept', 2);
+      const goneAccount = await createdAccount(fixture, fixture.alice, depotUnder(gone));
+      const keptAccount = await createdAccount(fixture, fixture.alice, depotUnder(kept));
       for (const accountId of [goneAccount, keptAccount])
         expect(await entries.put(fixture.alice, accountId, { day: '2026-11-30', amountMinor: 5n, paidInMinor: null }, at(3))).toBe('done');
       expect(await banks.remove(fixture.alice, gone)).toBe('done');
@@ -83,7 +71,7 @@ describe.skipIf(!databaseAvailable)('PostgresManualBanks', () => {
   test("another user's, an unknown or a non-UUID bank is notFound and nothing changes", async () => {
     await withManualData(async (fixture) => {
       const banks = new PostgresManualBanks(fixture.db);
-      const bobs = await createdBank(banks, fixture.bob, 'Bob bank');
+      const bobs = await createdBank(fixture, fixture.bob, 'Bob bank');
       const before = await bankRows(fixture);
       for (const id of [bobs, missing, 'not-a-uuid']) {
         expect(await banks.rename(fixture.alice, id, 'Mine')).toBe('notFound');
@@ -112,7 +100,7 @@ describe.skipIf(!databaseAvailable)('PostgresManualBanks', () => {
   test('the 21st bank is refused', async () => {
     await withManualData(async (fixture) => {
       const banks = new PostgresManualBanks(fixture.db);
-      for (let index = 0; index < 20; index += 1) await createdBank(banks, fixture.alice, `Bank ${index}`);
+      for (let index = 0; index < 20; index += 1) await createdBank(fixture, fixture.alice, `Bank ${index}`);
       expect(await banks.create(fixture.alice, 'One more', at(1))).toEqual({ reason: 'manualLimitReached' });
       expect(await banks.create(fixture.bob, 'Bob bank', at(1))).toEqual({ id: expect.any(String) });
       expect(await rowCount(fixture.sql, 'manual_banks')).toBe(21);
@@ -121,8 +109,7 @@ describe.skipIf(!databaseAvailable)('PostgresManualBanks', () => {
 
   test('two concurrent creates at 19 banks store exactly one', async () => {
     await withManualData(async (fixture) => {
-      const banks = new PostgresManualBanks(fixture.db);
-      for (let index = 0; index < 19; index += 1) await createdBank(banks, fixture.alice, `Bank ${index}`);
+      for (let index = 0; index < 19; index += 1) await createdBank(fixture, fixture.alice, `Bank ${index}`);
       const results = await raceWhileUserHeld(
         fixture,
         fixture.alice,
@@ -137,7 +124,7 @@ describe.skipIf(!databaseAvailable)('PostgresManualBanks', () => {
 
   test('every write refuses a repeatable read transaction', async () => {
     await withManualData(async (fixture) => {
-      const id = await createdBank(new PostgresManualBanks(fixture.db), fixture.alice, 'Bank');
+      const id = await createdBank(fixture, fixture.alice, 'Bank');
       const before = await bankRows(fixture);
       const writes = [
         (db: Database) => new PostgresManualBanks(db).create(fixture.alice, 'Other', at(2)),

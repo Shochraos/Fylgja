@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import type { Database } from '../src/storage/database';
-import { type NewManualAccount, PostgresManualAccounts } from '../src/storage/postgres-manual-accounts';
-import { PostgresManualBanks } from '../src/storage/postgres-manual-banks';
 import { PostgresManualEntries } from '../src/storage/postgres-manual-entries';
 import {
   at,
+  createdAccount,
+  createdBank,
   type ManualFixture,
   missing,
-  raceWhileUserHeld,
   refusalUnderRepeatableRead,
   rowCount,
   seedEntries,
   withManualData,
 } from './fixtures/manual-data';
 import { databaseAvailable } from './fixtures/test-database';
+import { raceWhileUserHeld } from './fixtures/user-lock-race';
 
 const day = '2026-11-30';
 
@@ -24,18 +24,6 @@ interface Seeded {
   readonly depot: string;
   readonly elsewhere: string;
   readonly bobs: string;
-}
-
-async function createdAccount({ db }: ManualFixture, userId: string, input: NewManualAccount): Promise<string> {
-  const result = await new PostgresManualAccounts(db).create(userId, input, at(2));
-  if (!('id' in result)) throw new Error(result.reason);
-  return result.id;
-}
-
-async function createdBank({ db }: ManualFixture, userId: string): Promise<string> {
-  const result = await new PostgresManualBanks(db).create(userId, 'Bank', at(1));
-  if (!('id' in result)) throw new Error(result.reason);
-  return result.id;
 }
 
 async function seeded(fixture: ManualFixture): Promise<Seeded> {
@@ -101,6 +89,17 @@ describe.skipIf(!databaseAvailable)('PostgresManualEntries', () => {
       );
       expect([...results].sort()).toEqual(['done', 'manualLimitReached']);
       expect(await rowCount(fixture.sql, 'manual_entries')).toBe(2000);
+    });
+  });
+
+  test('put and putBatch with a malformed day are notFound and write nothing', async () => {
+    await withManualData(async (fixture) => {
+      const { entries, bankId, giro } = await seeded(fixture);
+      expect(await entries.put(fixture.alice, giro, { day: '2026-02-30', amountMinor: 1n, paidInMinor: null }, at(3))).toBe('notFound');
+      expect(
+        await entries.putBatch(fixture.alice, bankId, 'not-a-day', [{ accountId: giro, amountMinor: 1n, paidInMinor: null }], at(3)),
+      ).toBe('notFound');
+      expect(await rowCount(fixture.sql, 'manual_entries')).toBe(0);
     });
   });
 

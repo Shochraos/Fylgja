@@ -4,8 +4,8 @@ import type { ManualAccountKind } from '../manual-accounts/manual-account-kind';
 import { manualLimits } from '../manual-accounts/manual-limits';
 import type { ManualEntryFigures } from '../net-worth/figures';
 import type { Database, Transaction } from './database';
-import { lockManualOwner } from './postgres-manual-owner';
-import { manualAccountAccess, manualAccounts, manualBanks, manualEntries } from './schema';
+import { lockManualOwner, lockOwnedBank, ownerAccess } from './postgres-manual-owner';
+import { manualAccountAccess, manualAccounts, manualEntries } from './schema';
 import { isUuid } from './uuid-text';
 
 export interface BatchEntry {
@@ -35,27 +35,11 @@ async function lockOwnedAccounts(
   const rows = await tx
     .select({ id: manualAccounts.id, kind: manualAccounts.kind })
     .from(manualAccounts)
-    .innerJoin(
-      manualAccountAccess,
-      and(
-        eq(manualAccountAccess.accountId, manualAccounts.id),
-        eq(manualAccountAccess.userId, userId),
-        eq(manualAccountAccess.role, 'owner'),
-      ),
-    )
+    .innerJoin(manualAccountAccess, ownerAccess(userId))
     .where(and(inArray(manualAccounts.id, [...accountIds]), bankId === null ? undefined : eq(manualAccounts.bankId, bankId)))
     .orderBy(asc(manualAccounts.id))
     .for('no key update', { of: manualAccounts });
   return new Map(rows.map((row) => [row.id, row.kind]));
-}
-
-async function lockOwnedBank(tx: Transaction, userId: string, bankId: string): Promise<boolean> {
-  const [row] = await tx
-    .select({ id: manualBanks.id })
-    .from(manualBanks)
-    .where(and(eq(manualBanks.id, bankId), eq(manualBanks.userId, userId)))
-    .for('no key update');
-  return row !== undefined;
 }
 
 async function anyFull(tx: Transaction, accountIds: readonly string[], day: string): Promise<boolean> {
@@ -97,7 +81,7 @@ export class PostgresManualEntries {
   }
 
   async put(userId: string, accountId: string, entry: ManualEntryFigures, at: Date): Promise<PutEntryResult> {
-    if (!isUuid(userId) || !isUuid(accountId)) return 'notFound';
+    if (!isUuid(userId) || !isUuid(accountId) || !isCalendarDate(entry.day)) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
       const kind = (await lockOwnedAccounts(tx, userId, [accountId], null)).get(accountId);
@@ -107,17 +91,18 @@ export class PostgresManualEntries {
   }
 
   async putBatch(userId: string, bankId: string, day: string, entries: readonly BatchEntry[], at: Date): Promise<PutEntryResult> {
-    if (!isUuid(userId) || !isUuid(bankId) || entries.length === 0 || !entries.every((entry) => isUuid(entry.accountId))) return 'notFound';
+    const malformed = !isUuid(userId) || !isUuid(bankId) || !isCalendarDate(day) || !entries.every((entry) => isUuid(entry.accountId));
+    if (malformed || entries.length === 0) return 'notFound';
     return this.#db.transaction(async (tx) => {
       if (!(await lockManualOwner(tx, userId))) return 'notFound';
-      if (!(await lockOwnedBank(tx, userId, bankId))) return 'notFound';
+      if (!(await lockOwnedBank(tx, userId, bankId, 'no key update'))) return 'notFound';
       const accountIds = entries.map((entry) => entry.accountId);
       const kinds = await lockOwnedAccounts(tx, userId, accountIds, bankId);
       const rows = entries.flatMap((entry) => {
         const kind = kinds.get(entry.accountId);
         return kind === undefined ? [] : [{ ...entry, kind }];
       });
-      if (kinds.size !== entries.length || rows.length !== entries.length) return 'notFound';
+      if (kinds.size !== entries.length) return 'notFound';
       return writeEntries(tx, day, rows, at);
     }, readCommitted);
   }
