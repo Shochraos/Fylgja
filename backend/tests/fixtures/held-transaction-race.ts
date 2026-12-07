@@ -24,7 +24,7 @@ function started<T>(run: Promise<T>): Run<T> {
   return { outcome, done: () => done };
 }
 
-async function waitersOrDone(sql: SQL, expected: number, done: () => boolean): Promise<void> {
+export async function waitersOrDone(sql: SQL, expected: number, done: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     if (done()) return;
     const [row]: { n: number }[] = await sql`
@@ -33,6 +33,10 @@ async function waitersOrDone(sql: SQL, expected: number, done: () => boolean): P
     await Bun.sleep(25);
   }
   throw new Error('no operation waited for a lock');
+}
+
+export function waitingForLocks(sql: SQL, expected: number): Promise<void> {
+  return waitersOrDone(sql, expected, () => false);
 }
 
 export async function oneWhileHeld<T>(

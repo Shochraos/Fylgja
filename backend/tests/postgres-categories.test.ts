@@ -12,9 +12,11 @@ import * as schema from '../src/storage/schema';
 import { sqlOptions } from '../src/storage/sql-options';
 import { type ApiServer, withServer } from './fixtures/api-server';
 import { bookingId } from './fixtures/booking-id';
+import { type Holder, raceWhileHeld, waitingForLocks } from './fixtures/held-transaction-race';
 import { account, accountKey, committedState, delivery, first, newKey, window } from './fixtures/postgres-store';
 import { grantViewer, type Reader, seedAccount, seedBookings, seedReader } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
+import type { RaceDatabase } from './fixtures/user-lock-race';
 
 const missing = '00000000-0000-4000-8000-000000000000';
 const transfer = { name: 'Transfer', colour: 10, builtIn: 'transfer' };
@@ -63,39 +65,8 @@ async function categoryCount(sql: SQL, userId: string): Promise<number> {
   return row?.n ?? -1;
 }
 
-async function waitingForLocks(sql: SQL, expected: number): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const [row]: { n: number }[] = await sql`
-      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-    if ((row?.n ?? 0) >= expected) return;
-    await Bun.sleep(25);
-  }
-  throw new Error('no operation waited for a lock');
-}
-
-type Holder = Awaited<ReturnType<SQL['reserve']>>;
-
-async function racedWhileHeld<Left, Right>(
-  { server, sql }: Fixture,
-  hold: (holder: Holder) => Promise<unknown>,
-  left: (db: Database) => Promise<Left>,
-  right: (db: Database) => Promise<Right>,
-): Promise<[PromiseSettledResult<Left>, PromiseSettledResult<Right>]> {
-  const other = openDatabase(server.app.settings.database);
-  const holder = await sql.reserve();
-  try {
-    await holder`begin`;
-    await hold(holder);
-    const leftRun = left(server.app.db);
-    await waitingForLocks(sql, 1);
-    const rightRun = right(other);
-    await waitingForLocks(sql, 2);
-    await holder`commit`;
-    return await Promise.allSettled([leftRun, rightRun]);
-  } finally {
-    holder.release();
-    await closeDatabase(other);
-  }
+function raceOf({ server, sql }: Fixture): RaceDatabase {
+  return { database: server.app.settings.database, db: server.app.db, sql };
 }
 
 function settled<const Left, const Right>(left: Left, right: Right): [PromiseSettledResult<Left>, PromiseSettledResult<Right>] {
@@ -394,8 +365,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const { sql, alice, bob } = fixture;
       const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
       await sql`delete from account_access where account_id = ${alice.held.accountId} and user_id = ${bob.userId}`;
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         holdRow(bob.userId, held),
         (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
@@ -409,8 +380,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
     await withCategories(async (fixture) => {
       const { sql, alice, bob } = fixture;
       const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         holdRow(alice.userId, existing),
         (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
@@ -427,8 +398,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const { sql, alice, bob } = fixture;
       const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
       await sql`delete from account_access where account_id = ${alice.held.accountId} and user_id = ${bob.userId}`;
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         holdRow(bob.userId, held),
         (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' }),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
@@ -443,8 +414,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
     await withCategories(async (fixture) => {
       const { sql, alice, bob } = fixture;
       const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         holdRow(alice.userId, existing),
         (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' }),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
@@ -464,8 +435,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const food = await created(categories, alice.userId, 'Food');
       expect(await categories.assign(alice.userId, [earliest], food)).toBe('done');
       expect(await categories.assign(alice.userId, [existing], food)).toBe('done');
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         holdRow(alice.userId, earliest),
         (db) => new PostgresCategories(db).remove(alice.userId, food),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
@@ -481,8 +452,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const renamed = ['zz-booking', 'aa-booking', 'ab-booking'];
       for (const [index, id] of renamed.entries()) await sql`update bookings set id = ${id} where id = ${seeded[index] ?? ''}`;
       const food = await created(categories, alice.userId, 'Food');
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         (holder) => holder`select 1 from bookings where id = 'zz-booking' for update`,
         (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, renamed, food),
@@ -495,8 +466,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
     await withCategories(async (fixture) => {
       const { sql, alice } = fixture;
       const { food, hold } = await categoryAcrossAccounts(fixture);
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         hold,
         (db) => new PostgresCategories(db).remove(alice.userId, food),
         (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
@@ -515,8 +486,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       await sql`insert into account_access (account_id, user_id, role) values (${bob.held.accountId}, ${alice.userId}, 'owner')`;
       const food = await created(categories, alice.userId, 'Food');
       for (const id of [...renamed].reverse()) expect(await categories.assign(alice.userId, [id], food)).toBe('done');
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         holdRow(alice.userId, 'mm-booking'),
         (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' }),
         (db) => new PostgresTrackedItemEdits(db).removeAccount(bob.userId, bob.held.accountId),
@@ -551,8 +522,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
     await withCategories(async (fixture) => {
       const { sql, alice } = fixture;
       const { food, rent, hold, moved } = await categoryAcrossAccounts(fixture);
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         hold,
         (db) => new PostgresCategories(db).remove(alice.userId, food),
         (db) => new PostgresCategories(db).assign(alice.userId, moved, rent),
@@ -566,8 +537,8 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
     await withCategories(async (fixture) => {
       const { sql, alice } = fixture;
       const { food, hold, moved } = await categoryAcrossAccounts(fixture);
-      const results = await racedWhileHeld(
-        fixture,
+      const results = await raceWhileHeld(
+        raceOf(fixture),
         hold,
         (db) => new PostgresCategories(db).remove(alice.userId, food),
         (db) => new PostgresCategories(db).assign(alice.userId, moved, null),

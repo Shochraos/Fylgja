@@ -2,6 +2,7 @@ import type { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { deleteUserWithData } from '../../src/storage/postgres-user-deletion';
+import { waitingForLocks } from './held-transaction-race';
 
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
@@ -9,16 +10,6 @@ export interface RaceDatabase {
   readonly database: DatabaseSettings;
   readonly db: Database;
   readonly sql: SQL;
-}
-
-export async function waitingForLocks(sql: SQL, expected: number): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const [row]: { n: number }[] = await sql`
-      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-    if ((row?.n ?? 0) >= expected) return;
-    await Bun.sleep(25);
-  }
-  throw new Error('no operation waited for a lock');
 }
 
 export async function raceWhileUserHeld<R>(
