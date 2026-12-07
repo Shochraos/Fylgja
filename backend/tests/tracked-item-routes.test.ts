@@ -6,6 +6,8 @@ import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow } from '../
 import type { ListedEntry } from '../src/banking/listed-entry';
 import { syncWindow } from '../src/banking/sync-window';
 import { createTrackedAccountRoutes, createTrackedDepotRoutes } from '../src/http/tracked-item-routes';
+import { PostgresScheduledLogins } from '../src/storage/postgres-scheduled-logins';
+import { ScheduledSync } from '../src/sync-jobs/scheduled-sync';
 import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, sessionCookieOf, withServer } from './fixtures/api-server';
 import { rowCounts, withHeldLock } from './fixtures/held-data';
@@ -142,6 +144,38 @@ async function settled(harness: Harness, loginId: string, cookie: string): Promi
     await Bun.sleep(20);
   }
   throw new Error('the run did not finish');
+}
+
+function scheduledSync(harness: Harness): ScheduledSync {
+  const { app } = harness.server;
+  return new ScheduledSync({
+    runner: app.runner,
+    logins: new PostgresScheduledLogins(app.db),
+    sync: { enabled: true, time: { hour: 6, minute: 0 } },
+    clock: fakeNow,
+    timer: { set: () => () => {} },
+    log: () => {},
+  });
+}
+
+async function lockWaiters(harness: Harness, expected: number): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const [row]: { n: number }[] = await harness.server.sql`
+      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+    if ((row?.n ?? 0) >= expected) return;
+    await Bun.sleep(25);
+  }
+  throw new Error('no request waited for a lock');
+}
+
+async function historyOf(harness: Harness, accountId: string): Promise<unknown> {
+  const [row]: unknown[] = await harness.server.sql`
+    select (select login_id from accounts where id = ${accountId}) as login_id,
+      (select count(*)::int from sync_runs where account_id = ${accountId}) as sync_runs,
+      (select count(*)::int from sync_state where account_id = ${accountId}) as sync_state,
+      (select count(*)::int from bookings where account_id = ${accountId}) as bookings,
+      (select count(*)::int from balance_snapshots where account_id = ${accountId}) as balance_snapshots`;
+  return row;
 }
 
 test('serves the tracked item routes beside the read routes', async () => {
@@ -535,6 +569,67 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
         entries: { tracked: boolean }[];
       };
       expect(listing.entries.map((entry) => entry.tracked)).toEqual([false, false, false, false]);
+    });
+  });
+
+  test("the holder's detach and a scheduled sync of the login serialize, and the run never reads the detached account", async () => {
+    await withHarness(async (harness) => {
+      const alice = await signedIn(harness, 'alice');
+      const bob = await signedIn(harness, 'bob');
+      const loginId = await listedLogin(harness, alice.cookie);
+      const accounts = `/api/bank-logins/${loginId}/accounts`;
+      const giro = await trackedId(await harness.call('POST', accounts, alice.cookie, { iban: fakeIng.iban, displayName: 'Giro' }));
+      const joint = await trackedId(
+        await harness.call('POST', accounts, alice.cookie, { iban: fakeExtraAccounts.listed.iban, displayName: 'Joint', kind: 'savings' }),
+      );
+      await harness.server.sql`insert into account_access (account_id, user_id, role) values (${joint}, ${bob.userId}, 'owner')`;
+      const sync = scheduledSync(harness);
+      const { runner } = harness.server.app;
+
+      const gate = Promise.withResolvers<void>();
+      harness.use(async () => {
+        await gate.promise;
+        throw new Error('offline');
+      });
+      const running = sync.runPass();
+      try {
+        for (let attempt = 0; attempt < 200 && runner.running(loginId) === undefined; attempt += 1) await Bun.sleep(5);
+        expect(runner.running(loginId)?.kind).toBe('sync');
+        await expectFailure(await harness.call('DELETE', `/api/accounts/${joint}`, alice.cookie), 409, 'runInProgress');
+        expect(await harness.server.sql`select login_id from accounts where id = ${joint}`).toEqual([{ login_id: loginId }]);
+      } finally {
+        gate.resolve();
+      }
+      expect(await running).toEqual({ started: 1, skipped: 0 });
+      await settled(harness, loginId, alice.cookie);
+      const before = (await historyOf(harness, joint)) as Record<string, unknown>;
+
+      const holder = await harness.server.sql.reserve();
+      try {
+        await holder`begin`;
+        await holder`select id from accounts where id = ${joint} for update`;
+        const detaching = harness.call('DELETE', `/api/accounts/${joint}`, alice.cookie);
+        await lockWaiters(harness, 1);
+        expect(await sync.runPass()).toEqual({ started: 0, skipped: 1 });
+        expect(runner.running(loginId)).toBeUndefined();
+        await holder`commit`;
+        const detached = await detaching;
+        expect(`${detached.status} ${await detached.text()}`).toBe('204 ');
+      } finally {
+        holder.release();
+      }
+      expect(await historyOf(harness, joint)).toEqual({ ...before, login_id: null });
+
+      const [keys]: { account_key: string }[] = await harness.server.sql`select account_key from accounts where id = ${giro}`;
+      const window = syncWindow(null, accountDay(fakeNow()));
+      harness.use(fakeIngBank('initial', 'mt940', { accountKey: keys?.account_key ?? '', ...window }).exchange);
+      expect(await sync.runPass()).toEqual({ started: 1, skipped: 0 });
+      expect(await settled(harness, loginId, alice.cookie)).toMatchObject({
+        lastRun: { kind: 'sync', result: 'complete' },
+        accounts: [{ id: giro, lastResult: 'complete' }],
+      });
+      expect(await historyOf(harness, joint)).toEqual({ ...before, login_id: null });
+      expect((await historyOf(harness, giro)) as Record<string, number>).toMatchObject({ login_id: loginId, sync_state: 1 });
     });
   });
 });

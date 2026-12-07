@@ -3,9 +3,11 @@ import type { SQL } from 'bun';
 import { closeDatabase, type Database, openDatabase, type Transaction } from '../src/storage/database';
 import { decideCopy, type OwnedCopy } from '../src/storage/postgres-account-reattach';
 import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
+import { PostgresShares } from '../src/storage/postgres-shares';
 import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
+import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { type HeldData, seedBareUser, seedHeldData } from './fixtures/held-data';
-import { type Holder, oneWhileHeld, outcomeOf } from './fixtures/held-transaction-race';
+import { type Holder, oneWhileHeld, outcomeOf, outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import { withClient } from './fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
 import type { RaceDatabase } from './fixtures/user-lock-race';
@@ -69,6 +71,36 @@ function ownedBy(sql: SQL, userId: string): Promise<{ id: string; login_id: stri
   return sql`
     select a.id, a.login_id from accounts a join account_access x on x.account_id = a.id
     where x.user_id = ${userId} and x.role = 'owner' and a.iban = ${heldIban} order by a.created_at, a.id`;
+}
+
+type ShareWrite = (db: Database, owner: string, accountId: string, coOwner: string) => Promise<string>;
+
+const coOwnerShareWrites: readonly (readonly [string, ShareWrite])[] = [
+  ['revoke', (db, owner, accountId, coOwner) => new PostgresShares(db).revoke('account', owner, accountId, coOwner)],
+  ['demotion', (db, owner, accountId, coOwner) => new PostgresShares(db).change('account', owner, accountId, coOwner, 'viewer')],
+];
+
+function reattaching(bob: string, bobs: string) {
+  return (db: Database) => new PostgresTrackedItems(db).trackAccount(bob, bobs, { iban: heldIban, displayName: 'Mine' });
+}
+
+function ownerless(sql: SQL): Promise<{ id: string }[]> {
+  return sql`
+    select a.id from accounts a
+    where not exists (select 1 from account_access x where x.account_id = a.id and x.role = 'owner')`;
+}
+
+interface AccessRow {
+  readonly user_id: string;
+  readonly role: string;
+}
+
+function byUser(rows: readonly AccessRow[]): AccessRow[] {
+  return [...rows].sort((a, b) => (a.user_id < b.user_id ? -1 : 1));
+}
+
+async function accessOf(sql: SQL, accountId: string): Promise<AccessRow[]> {
+  return byUser(await sql`select user_id, role from account_access where account_id = ${accountId}`);
 }
 
 function revokingBob(accountId: string, bob: string) {
@@ -287,6 +319,82 @@ describe.skipIf(!databaseAvailable)('postgres account re-attach', () => {
       });
       expect(await sql`select count(*)::int as n from accounts where login_id is not null`).toEqual([{ n: 0 }]);
       expect(await ownedBy(sql, bob)).toEqual([{ id: third, login_id: null }]);
+    });
+  });
+
+  test.each(coOwnerShareWrites)("a %s of the co-owner waiting for the co-owner's re-attach answers holderAccess", async (_, write) => {
+    await withReattach(async ({ race, sql, alice, bob }) => {
+      const held = await detachedCopy(sql, alice, bob, 'first');
+      const bobs = await ownLogin(sql, race.db, bob);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select id from accounts where id = ${held.accountId} for no key update`,
+        reattaching(bob, bobs),
+        (db) => write(db, alice, held.accountId, bob),
+      );
+      expect(outcomes(results)).toEqual([{ kind: 'tracked', id: held.accountId }, 'holderAccess']);
+      expect(await ownedBy(sql, bob)).toEqual([{ id: held.accountId, login_id: bobs }]);
+      expect(await accessOf(sql, held.accountId)).toEqual(
+        byUser([
+          { user_id: alice, role: 'owner' },
+          { user_id: bob, role: 'owner' },
+        ]),
+      );
+    });
+  });
+
+  test.each(coOwnerShareWrites)('a re-attach waiting for a %s of the co-owner tracks a fresh copy instead', async (name, write) => {
+    await withReattach(async ({ race, sql, alice, bob }) => {
+      const held = await detachedCopy(sql, alice, bob, 'first');
+      const bobs = await ownLogin(sql, race.db, bob);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from account_access where account_id = ${held.accountId} and user_id = ${bob} for update`,
+        (db) => write(db, alice, held.accountId, bob),
+        reattaching(bob, bobs),
+      );
+      const [written, tracked] = outcomes(results);
+      expect(written).toBe('done');
+      if (typeof tracked !== 'object' || !('kind' in tracked) || tracked.kind !== 'tracked') throw new Error(JSON.stringify(tracked));
+      expect(tracked.id).not.toBe(held.accountId);
+      expect(await sql`select login_id from accounts where id = ${held.accountId}`).toEqual([{ login_id: null }]);
+      expect(await ownedBy(sql, bob)).toEqual([{ id: tracked.id, login_id: bobs }]);
+      const kept = name === 'revoke' ? [] : [{ user_id: bob, role: 'viewer' }];
+      expect(await accessOf(sql, held.accountId)).toEqual(byUser([{ user_id: alice, role: 'owner' }, ...kept]));
+    });
+  });
+
+  test("an admin deleting a co-owner while the other co-owner's re-attach holds the copy keeps it attached", async () => {
+    await withReattach(async ({ race, sql, alice, bob }) => {
+      const held = await detachedCopy(sql, alice, bob, 'first');
+      const bobs = await ownLogin(sql, race.db, bob);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select id from accounts where id = ${held.accountId} for no key update`,
+        reattaching(bob, bobs),
+        (db) => new PostgresUserAdminStore(db).deleteUser(alice),
+      );
+      expect(outcomes(results)).toEqual([{ kind: 'tracked', id: held.accountId }, 'done']);
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: held.accountId, login_id: bobs }]);
+      expect(await accessOf(sql, held.accountId)).toEqual([{ user_id: bob, role: 'owner' }]);
+      expect(await ownerless(sql)).toEqual([]);
+    });
+  });
+
+  test('a re-attach waiting for an admin deleting the other co-owner re-attaches the copy', async () => {
+    await withReattach(async ({ race, sql, alice, bob }) => {
+      const held = await detachedCopy(sql, alice, bob, 'first');
+      const bobs = await ownLogin(sql, race.db, bob);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from account_access where account_id = ${held.accountId} and user_id = ${alice} for update`,
+        (db) => new PostgresUserAdminStore(db).deleteUser(alice),
+        reattaching(bob, bobs),
+      );
+      expect(outcomes(results)).toEqual(['done', { kind: 'tracked', id: held.accountId }]);
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: held.accountId, login_id: bobs }]);
+      expect(await accessOf(sql, held.accountId)).toEqual([{ user_id: bob, role: 'owner' }]);
+      expect(await ownerless(sql)).toEqual([]);
     });
   });
 });
