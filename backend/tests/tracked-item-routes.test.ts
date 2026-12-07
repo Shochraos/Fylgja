@@ -11,6 +11,7 @@ import { ScheduledSync } from '../src/sync-jobs/scheduled-sync';
 import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, sessionCookieOf, withServer } from './fixtures/api-server';
 import { rowCounts, withHeldLock } from './fixtures/held-data';
+import { waitingForLocks } from './fixtures/held-transaction-race';
 import { databaseAvailable } from './fixtures/test-database';
 
 const password = 'a long enough passphrase';
@@ -156,16 +157,6 @@ function scheduledSync(harness: Harness): ScheduledSync {
     timer: { set: () => () => {} },
     log: () => {},
   });
-}
-
-async function lockWaiters(harness: Harness, expected: number): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const [row]: { n: number }[] = await harness.server.sql`
-      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-    if ((row?.n ?? 0) >= expected) return;
-    await Bun.sleep(25);
-  }
-  throw new Error('no request waited for a lock');
 }
 
 async function historyOf(harness: Harness, accountId: string): Promise<unknown> {
@@ -609,7 +600,7 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
         await holder`begin`;
         await holder`select id from accounts where id = ${joint} for update`;
         const detaching = harness.call('DELETE', `/api/accounts/${joint}`, alice.cookie);
-        await lockWaiters(harness, 1);
+        await waitingForLocks(harness.server.sql, 1);
         expect(await sync.runPass()).toEqual({ started: 0, skipped: 1 });
         expect(runner.running(loginId)).toBeUndefined();
         await holder`commit`;
