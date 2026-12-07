@@ -3,7 +3,7 @@ import { closeDatabase, type Database, openDatabase } from '../src/storage/datab
 import { PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../src/storage/postgres-bank-logins';
 import { PostgresCategories } from '../src/storage/postgres-categories';
-import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
+import { PostgresTrackedItemEdits } from '../src/storage/postgres-tracked-item-edits';
 import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import { seedBareUser, withHeldLock } from './fixtures/held-data';
@@ -57,7 +57,7 @@ async function owners(fixture: ShareFixture): Promise<string[]> {
 }
 
 function removeFor(fixture: ShareFixture, userId: string, accountId = fixture.items.account): Promise<string> {
-  return new PostgresTrackedItems(fixture.db).removeAccount(userId, accountId);
+  return new PostgresTrackedItemEdits(fixture.db).removeAccount(userId, accountId);
 }
 
 type Deletion = (fixture: ShareFixture) => (db: Database) => Promise<string>;
@@ -82,7 +82,7 @@ const holderDetaches: readonly (readonly [string, Deletion])[] = [
     'removal',
     ({ alice, items }) =>
       (db) =>
-        new PostgresTrackedItems(db).removeAccount(alice.userId, items.account),
+        new PostgresTrackedItemEdits(db).removeAccount(alice.userId, items.account),
   ],
   ...holderDeletions,
 ];
@@ -302,7 +302,7 @@ describe.skipIf(!databaseAvailable)('removing an account for one owner', () => {
         race,
         (holder) =>
           holder`select 1 from booking_categories where user_id = ${alice.userId} and booking_id = ${bookings[0] ?? ''} for update`,
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, items.account),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, items.account),
         (db) => new PostgresCategories(db).assign(alice.userId, bookings, aliceFood),
       );
       expect(outcomes(results)).toEqual(['done', 'notFound']);

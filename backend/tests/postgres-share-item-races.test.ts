@@ -3,7 +3,7 @@ import type { Database } from '../src/storage/database';
 import { PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../src/storage/postgres-bank-logins';
 import { PostgresShares } from '../src/storage/postgres-shares';
-import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
+import { PostgresTrackedItemEdits } from '../src/storage/postgres-tracked-item-edits';
 import { outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
 import { newKey } from './fixtures/postgres-store';
 import { coOwnedWithAssignments, grantOf, insertAccess, type ShareFixture, withShares } from './fixtures/share-data';
@@ -16,7 +16,7 @@ const depotRemovals: readonly (readonly [string, DepotRemoval])[] = [
     'removeDepot',
     ({ items }) =>
       (db) =>
-        new PostgresTrackedItems(db).removeDepot(items.depot),
+        new PostgresTrackedItemEdits(db).removeDepot(items.depot),
   ],
   [
     'login deletion',
@@ -42,7 +42,7 @@ describe.skipIf(!databaseAvailable)('PostgresShares racing item deletion', () =>
         race,
         (holder) => holder`select 1 from account_access where account_id = ${items.account} and user_id = ${carol} for update`,
         (db) => new PostgresShares(db).revoke('account', alice.userId, items.account, carol),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, items.account),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, items.account),
       );
       expect(outcomes(results)).toEqual(['done', 'done']);
       expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);
@@ -58,7 +58,7 @@ describe.skipIf(!databaseAvailable)('PostgresShares racing item deletion', () =>
         race,
         (holder) => holder`select 1 from account_access where account_id = ${items.account} and user_id = ${carol} for update`,
         (db) => new PostgresShares(db).revoke('account', alice.userId, items.account, carol),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, items.account),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, items.account),
       );
       expect(outcomes(results)).toEqual(['done', 'done']);
       expect(await sql`select login_id from accounts where id = ${items.account}`).toEqual([{ login_id: null }]);
@@ -73,7 +73,7 @@ describe.skipIf(!databaseAvailable)('PostgresShares racing item deletion', () =>
       const results = await raceWhileHeld(
         race,
         (holder) => holder`select 1 from accounts where id = ${items.account} for update`,
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, items.account),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, items.account),
         grantOf('account', alice.userId, items.account, 'carol'),
       );
       expect(outcomes(results)).toEqual(['done', { kind: 'notFound' }]);

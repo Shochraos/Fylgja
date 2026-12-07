@@ -6,7 +6,7 @@ import { closeDatabase, type Database, openDatabase } from '../src/storage/datab
 import { PostgresAccountStore } from '../src/storage/postgres-account-store';
 import { PostgresCategories } from '../src/storage/postgres-categories';
 import { PostgresShares } from '../src/storage/postgres-shares';
-import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
+import { PostgresTrackedItemEdits } from '../src/storage/postgres-tracked-item-edits';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import * as schema from '../src/storage/schema';
 import { sqlOptions } from '../src/storage/sql-options';
@@ -320,7 +320,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const ids = await seedBookings(sql, alice.held.accountId, days);
       const food = await created(categories, alice.userId, 'Food');
       expect(await categories.assign(alice.userId, ids, food)).toBe('done');
-      expect(await new PostgresTrackedItems(server.app.db).removeAccount(alice.userId, alice.held.accountId)).toBe('done');
+      expect(await new PostgresTrackedItemEdits(server.app.db).removeAccount(alice.userId, alice.held.accountId)).toBe('done');
       expect(await assignments(sql, alice.userId)).toEqual([]);
       expect(shape(await categories.list(alice.userId))).toEqual([transfer, { name: 'Food', colour: 1, builtIn: null }]);
     });
@@ -397,7 +397,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const results = await racedWhileHeld(
         fixture,
         holdRow(bob.userId, held),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
@@ -412,7 +412,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const results = await racedWhileHeld(
         fixture,
         holdRow(alice.userId, existing),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
@@ -484,7 +484,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const results = await racedWhileHeld(
         fixture,
         (holder) => holder`select 1 from bookings where id = 'zz-booking' for update`,
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, renamed, food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
@@ -499,7 +499,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
         fixture,
         hold,
         (db) => new PostgresCategories(db).remove(alice.userId, food),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, alice.held.accountId),
       );
       expect(results).toEqual(settled('done', 'done'));
       expect(await assignments(sql, alice.userId)).toEqual([]);
@@ -519,7 +519,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
         fixture,
         holdRow(alice.userId, 'mm-booking'),
         (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' }),
-        (db) => new PostgresTrackedItems(db).removeAccount(bob.userId, bob.held.accountId),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(bob.userId, bob.held.accountId),
       );
       expect(results).toEqual(settled('done', 'done'));
       expect(await assignments(sql, alice.userId)).toEqual([]);

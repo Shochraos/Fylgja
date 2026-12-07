@@ -4,6 +4,7 @@ import { closeDatabase, type Database, openDatabase, type Transaction } from '..
 import { decideCopy, type OwnedCopy } from '../src/storage/postgres-account-reattach';
 import { PostgresLoginRuns } from '../src/storage/postgres-login-runs';
 import { PostgresShares } from '../src/storage/postgres-shares';
+import { PostgresTrackedItemEdits } from '../src/storage/postgres-tracked-item-edits';
 import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
 import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { type HeldData, seedBareUser, seedHeldData } from './fixtures/held-data';
@@ -225,7 +226,7 @@ describe.skipIf(!databaseAvailable)('postgres account re-attach', () => {
           if (position !== at) return;
           const other = openDatabase(race.database);
           try {
-            expect(await new PostgresTrackedItems(other).removeAccount(holder, held.accountId)).toBe('done');
+            expect(await new PostgresTrackedItemEdits(other).removeAccount(holder, held.accountId)).toBe('done');
             injectedAt = at;
           } finally {
             await closeDatabase(other);

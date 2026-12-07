@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
-import { PostgresTrackedItems } from '../storage/postgres-tracked-items';
+import { PostgresTrackedItemEdits } from '../storage/postgres-tracked-item-edits';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
@@ -23,7 +23,7 @@ export function createTrackedAccountRoutes(context: AppContext) {
   const signedIn = sessionGuard(context);
   const accountId = notFoundParam(itemIdParam);
   const owned = ownedItem((userId, id) => context.access.accountRole(userId, id));
-  const items = new PostgresTrackedItems(context.db);
+  const items = new PostgresTrackedItemEdits(context.db);
   return new Hono<ApiEnv>()
     .patch(
       '/:id',
@@ -76,7 +76,7 @@ export function createTrackedDepotRoutes(context: AppContext) {
   const signedIn = sessionGuard(context);
   const depotId = notFoundParam(itemIdParam);
   const owned = ownedItem((userId, id) => context.access.depotRole(userId, id));
-  const items = new PostgresTrackedItems(context.db);
+  const items = new PostgresTrackedItemEdits(context.db);
   return new Hono<ApiEnv>()
     .patch(
       '/:id',
