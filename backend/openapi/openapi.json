@@ -5180,7 +5180,7 @@
             "description": "runInProgress, syncRunning"
           }
         },
-        "summary": "Delete a bank login with its credentials, accounts, depots and their history"
+        "summary": "Delete a bank login with its credentials, depots and the accounts only you own; joint accounts stay detached for their co-owners"
       },
       "get": {
         "operationId": "getApiBankLoginsById",
@@ -6219,7 +6219,7 @@
             "description": "runInProgress, trackLimitReached, alreadyTracked, syncRunning"
           }
         },
-        "summary": "Track an account of the last listing; the next sync reads it from 90 days back"
+        "summary": "Track an account of the last listing; a detached account you own re-attaches from its checkpoint, a new one syncs from 90 days back"
       }
     },
     "/api/bank-logins/{id}/credentials": {

@@ -169,7 +169,8 @@ export function createBankLoginRoutes(context: AppContext) {
     .delete(
       '/:id',
       describeRoute({
-        summary: 'Delete a bank login with its credentials, accounts, depots and their history',
+        summary:
+          'Delete a bank login with its credentials, depots and the accounts only you own; joint accounts stay detached for their co-owners',
         description: bodylessWrite,
         responses: { 204: { description: 'Bank login deleted' }, ...failureResponses(...runFailures, 'syncRunning') },
       }),
@@ -274,7 +275,8 @@ export function createBankLoginRoutes(context: AppContext) {
     .post(
       '/:id/accounts',
       describeRoute({
-        summary: 'Track an account of the last listing; the next sync reads it from 90 days back',
+        summary:
+          'Track an account of the last listing; a detached account you own re-attaches from its checkpoint, a new one syncs from 90 days back',
         requestBody: requiredJsonBody,
         responses: {
           201: describedJson('The tracked account', trackedResponse),
