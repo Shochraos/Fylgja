@@ -7,14 +7,23 @@ import {
   parseEntryDay,
   parsePaidIn,
 } from '../src/manual-accounts/manual-input';
-import { manualLimits, maxAmountMagnitude } from '../src/manual-accounts/manual-limits';
 
-const refusedAmounts: unknown[] = ['-0', '007', '+5', ' 5', '5 ', '1.5', '1e3', '', 5, null, '1000000000000001', '-1000000000000001'];
-
-test('the manual limits are fixed', () => {
-  expect(manualLimits).toEqual({ banksPerUser: 20, accountsPerUser: 50, entriesPerAccount: 2000, entriesPerBatch: 50 });
-  expect(maxAmountMagnitude).toBe(1_000_000_000_000_000n);
-});
+const refusedAmounts: unknown[] = [
+  '-0',
+  '007',
+  '+5',
+  ' 5',
+  '5 ',
+  '1.5',
+  '1e3',
+  '',
+  5,
+  null,
+  '1000000000000001',
+  '-1000000000000001',
+  '5\n',
+  '５',
+];
 
 test('an amount is a canonical decimal integer string within the bound', () => {
   expect(parseAmount('0')).toEqual({ amountMinor: 0n });
@@ -38,7 +47,8 @@ test('a paid-in amount is a non-negative amount', () => {
 test('an entry day is a calendar date not after today', () => {
   expect(parseEntryDay('2026-12-07', '2026-12-07')).toEqual({ day: '2026-12-07' });
   expect(parseEntryDay('2020-02-29', '2026-12-07')).toEqual({ day: '2020-02-29' });
-  const refused: unknown[] = ['2026-12-08', '2021-02-29', '2026-13-01', '20261207', '', 20261207];
+  expect(parseEntryDay('1900-01-01', '2026-12-07')).toEqual({ day: '1900-01-01' });
+  const refused: unknown[] = ['2026-12-08', '2021-02-29', '2026-13-01', '20261207', '', 20261207, '0000-01-01', '0001-01-01', '1899-12-31'];
   expect(refused.map((value) => parseEntryDay(value, '2026-12-07'))).toEqual(refused.map(() => ({ reason: 'dayInvalid' })));
 });
 

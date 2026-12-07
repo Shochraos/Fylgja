@@ -6,6 +6,8 @@ const canonicalInteger = /^(0|-?[1-9][0-9]*)$/;
 
 const currencyCode = /^[A-Z]{3}$/;
 
+const earliestEntryDay = '1900-01-01';
+
 function boundedAmount(value: unknown): bigint | null {
   if (typeof value !== 'string' || !canonicalInteger.test(value)) return null;
   const amount = BigInt(value);
@@ -37,5 +39,5 @@ export function parsePaidIn(value: unknown): { readonly paidInMinor: bigint } | 
 }
 
 export function parseEntryDay(value: unknown, today: string): { readonly day: string } | { readonly reason: 'dayInvalid' } {
-  return isCalendarDate(value) && value <= today ? { day: value } : { reason: 'dayInvalid' };
+  return isCalendarDate(value) && value >= earliestEntryDay && value <= today ? { day: value } : { reason: 'dayInvalid' };
 }
