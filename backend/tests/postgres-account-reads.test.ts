@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { withServer } from './fixtures/api-server';
 import { bookingId, seedAccount, seedBookings, seedReader, seedRun } from './fixtures/read-api-data';
+import { insertAccess } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 const noRange = { from: undefined, to: undefined };
@@ -26,6 +27,39 @@ describe.skipIf(!databaseAvailable)('PostgresAccountReads', () => {
       });
       expect(list[1]).toMatchObject({ balance: null, through: null, lastRun: null });
       expect(await app.accountReads.list('00000000-0000-4000-8000-000000000000')).toEqual([]);
+    });
+  });
+
+  test('the login ID goes only to its holder, synced follows the login, and sharedBy names the granter of the own row', async () => {
+    await withServer(async ({ app, sql }) => {
+      const alice = await seedReader(app, sql, 'alice');
+      const bob = await seedReader(app, sql, 'bob');
+      const detached = await seedAccount(sql, alice, 'detached');
+      await sql`update accounts set login_id = null where id = ${detached}`;
+      const viewed = await seedAccount(sql, alice, 'viewed');
+      await insertAccess(sql, 'account', alice.held.accountId, bob.userId, 'owner', alice.userId);
+      await insertAccess(sql, 'account', detached, bob.userId, 'owner', alice.userId);
+      await insertAccess(sql, 'account', viewed, bob.userId, 'viewer');
+      const facts = async (userId: string) =>
+        (await app.accountReads.list(userId)).map(({ id, role, loginId, synced, sharedBy }) => ({ id, role, loginId, synced, sharedBy }));
+      expect(await facts(alice.userId)).toEqual([
+        { id: alice.held.accountId, role: 'owner', loginId: alice.held.loginId, synced: true, sharedBy: null },
+        { id: detached, role: 'owner', loginId: null, synced: false, sharedBy: null },
+        { id: viewed, role: 'owner', loginId: alice.held.loginId, synced: true, sharedBy: null },
+      ]);
+      const aliceShares = { username: 'alice', displayName: 'alice' };
+      expect(await facts(bob.userId)).toEqual([
+        { id: alice.held.accountId, role: 'owner', loginId: null, synced: true, sharedBy: aliceShares },
+        { id: bob.held.accountId, role: 'owner', loginId: bob.held.loginId, synced: true, sharedBy: null },
+        { id: detached, role: 'owner', loginId: null, synced: false, sharedBy: aliceShares },
+        { id: viewed, role: 'viewer', loginId: null, synced: true, sharedBy: null },
+      ]);
+      await sql`update bank_logins set user_id = null where id = ${alice.held.loginId}`;
+      expect((await facts(alice.userId)).map(({ loginId, synced }) => [loginId, synced])).toEqual([
+        [null, true],
+        [null, false],
+        [null, true],
+      ]);
     });
   });
 

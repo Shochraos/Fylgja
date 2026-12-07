@@ -3,7 +3,7 @@ import type { Bucket, CurrencyTotal } from '../net-worth/figures';
 import type { CashBalance, CashDay } from './cash-balance';
 import type { ManualGroup, ManualOverviewEntry } from './manual-groups';
 import type { HistoryPoint, NetWorthHistory } from './net-worth-reads';
-import type { AccountEntry, BankGroup, DepotEntry, Overview, OverviewEntry, SharedGroup } from './overview-groups';
+import type { AccountEntry, BankEntry, BankGroup, DepotEntry, Overview, OverviewEntry, SharedGroup } from './overview-groups';
 import { type AmountJson, amountJson, timestamp } from './read-json';
 
 function optionalAmount(minor: bigint | null, currency: string): AmountJson | null {
@@ -19,6 +19,7 @@ function accountEntryJson({ account, counted, monthChange }: AccountEntry) {
     iban: account.iban,
     currency: account.currency,
     role: account.role,
+    sharedBy: account.sharedBy,
     counted,
     balance:
       account.current === null
@@ -37,6 +38,7 @@ function depotEntryJson({ depot, counted, value, paidIn, gain, monthChange }: De
     displayName: depot.displayName,
     depotNumber: depot.depotNumber,
     role: depot.role,
+    sharedBy: depot.sharedBy,
     counted,
     value: value === null ? null : { ...amountJson(value.amountMinor, depotValueCurrency), statementDate: value.statementDate },
     paidIn: optionalAmount(paidIn, depotValueCurrency),
@@ -46,23 +48,20 @@ function depotEntryJson({ depot, counted, value, paidIn, gain, monthChange }: De
   };
 }
 
-function entryJson(entry: OverviewEntry) {
+function bankEntryJson(entry: BankEntry) {
   return entry.kind === 'account' ? accountEntryJson(entry) : depotEntryJson(entry);
 }
 
-function bankJson({ loginId, login, lastCompleteSync, subtotals, entries }: BankGroup) {
+function bankJson(group: BankGroup) {
   const figures = {
-    lastCompleteSync: timestamp(lastCompleteSync),
-    subtotals: subtotals.map(({ currency, amountMinor }) => amountJson(amountMinor, currency)),
-    items: entries.map(entryJson),
+    lastCompleteSync: timestamp(group.lastCompleteSync),
+    subtotals: group.subtotals.map(({ currency, amountMinor }) => amountJson(amountMinor, currency)),
+    items: group.entries.map(bankEntryJson),
   };
-  if (login === null) return { id: loginId, login: null, ...figures };
-  const { accounts: _accounts, depots: _depots, ...state } = login;
+  if (group.loginId === null) return { id: null, login: null, bankCode: group.bankCode, ...figures };
+  if (group.login === null) return { id: group.loginId, login: null, ...figures };
+  const { accounts: _accounts, depots: _depots, ...state } = group.login;
   return { ...state, ...figures };
-}
-
-function sharedJson({ bankCode, entries }: SharedGroup) {
-  return { bankCode, items: entries.map(entryJson) };
 }
 
 function manualEntryJson({ manual, counted, balance, paidIn, gain, monthChange }: ManualOverviewEntry) {
@@ -73,12 +72,21 @@ function manualEntryJson({ manual, counted, balance, paidIn, gain, monthChange }
     accountKind: manual.accountKind,
     currency: manual.currency,
     role: manual.role,
+    sharedBy: manual.sharedBy,
     counted,
     balance: balance === null ? null : { ...amountJson(balance.amountMinor, manual.currency), day: balance.day },
     paidIn: optionalAmount(paidIn, manual.currency),
     gain: optionalAmount(gain, manual.currency),
     monthChange: optionalAmount(monthChange, manual.currency),
   };
+}
+
+function entryJson(entry: OverviewEntry) {
+  return entry.kind === 'manual' ? manualEntryJson(entry) : bankEntryJson(entry);
+}
+
+function sharedJson({ sharedBy, entries }: SharedGroup) {
+  return { sharedBy, items: entries.map(entryJson) };
 }
 
 function manualJson({ bank, lastEntryDay, subtotals, entries }: ManualGroup) {

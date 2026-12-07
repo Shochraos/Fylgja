@@ -15,6 +15,7 @@ import {
   seedSnapshot,
   seedStatement,
 } from './fixtures/read-api-data';
+import { insertAccess } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 const february = { from: '2026-02-01', to: '2026-02-28', day: '2026-02-28', amountMinor: 1000n, finishedAt: '2026-03-01T06:00:00Z' };
@@ -131,7 +132,8 @@ describe.skipIf(!databaseAvailable)('PostgresNetWorthReads', () => {
       expect(itemOf(accounts, bob.held.accountId)).toEqual({
         id: bob.held.accountId,
         role: 'viewer',
-        loginId: bob.held.loginId,
+        loginId: null,
+        sharedBy: null,
         bankCode: '50010517',
         iban: 'DE02500105170000000000',
         currency: 'EUR',
@@ -149,12 +151,44 @@ describe.skipIf(!databaseAvailable)('PostgresNetWorthReads', () => {
       } satisfies AccountFigures);
       expect(itemOf(depots, bob.held.depotId)).toMatchObject({
         role: 'viewer',
-        loginId: bob.held.loginId,
+        loginId: null,
+        sharedBy: null,
         bankCode: '50010517',
         depotNumber: '0000000045',
         displayName: 'depot-bob-login',
       });
       expect(itemOf(accounts, alice.held.accountId).role).toBe('owner');
+    });
+  });
+
+  test('figures carry the login ID only for its holder and sharedBy from the granter of the own row', async () => {
+    await withServer(async ({ app, sql }) => {
+      const alice = await seedReader(app, sql, 'alice');
+      const bob = await seedReader(app, sql, 'bob');
+      const detached = await seedAccount(sql, alice, 'detached');
+      await sql`update accounts set login_id = null where id = ${detached}`;
+      await insertAccess(sql, 'account', alice.held.accountId, bob.userId, 'owner', alice.userId);
+      await insertAccess(sql, 'account', detached, bob.userId, 'owner', alice.userId);
+      await insertAccess(sql, 'depot', alice.held.depotId, bob.userId, 'viewer', alice.userId);
+      const aliceShares = { username: 'alice', displayName: 'alice' };
+      const facts = (items: readonly (AccountFigures | DepotFigures)[]) =>
+        items.map(({ id, role, loginId, sharedBy }) => ({ id, role, loginId, sharedBy }));
+      expect(facts(await app.netWorthReads.accounts(bob.userId, '2026-01-01'))).toEqual([
+        { id: alice.held.accountId, role: 'owner', loginId: null, sharedBy: aliceShares },
+        { id: bob.held.accountId, role: 'owner', loginId: bob.held.loginId, sharedBy: null },
+        { id: detached, role: 'owner', loginId: null, sharedBy: aliceShares },
+      ]);
+      expect(facts(await app.netWorthReads.depots(bob.userId, '2026-01-01'))).toEqual([
+        { id: alice.held.depotId, role: 'viewer', loginId: null, sharedBy: aliceShares },
+        { id: bob.held.depotId, role: 'owner', loginId: bob.held.loginId, sharedBy: null },
+      ]);
+      expect(facts(await app.netWorthReads.accounts(alice.userId, '2026-01-01'))).toEqual([
+        { id: alice.held.accountId, role: 'owner', loginId: alice.held.loginId, sharedBy: null },
+        { id: detached, role: 'owner', loginId: null, sharedBy: null },
+      ]);
+      await sql`update bank_logins set user_id = null where id = ${alice.held.loginId}`;
+      expect((await app.netWorthReads.accounts(alice.userId, '2026-01-01')).map(({ loginId }) => loginId)).toEqual([null, null]);
+      expect((await app.netWorthReads.depots(alice.userId, '2026-01-01')).map(({ loginId }) => loginId)).toEqual([null]);
     });
   });
 

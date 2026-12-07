@@ -36,6 +36,7 @@ describe.skipIf(!databaseAvailable)('PostgresManualReads', () => {
           {
             id: depot,
             role: 'owner',
+            sharedBy: null,
             bankId,
             displayName: 'Depot',
             accountKind: 'securities',
@@ -86,15 +87,42 @@ describe.skipIf(!databaseAvailable)('PostgresManualReads', () => {
     });
   });
 
-  test("another user's manual data and a viewer access row stay out", async () => {
+  test("a viewer row reads as viewer with its sharer and no bank, while the owner's bank and other accounts stay out", async () => {
     await withManualData(async (fixture) => {
       const bobsBank = await createdBank(fixture, fixture.bob, 'Bob', 1);
       const bobs = await createdAccount(fixture, fixture.bob, { bankId: bobsBank, displayName: 'Bob', kind: 'cash', currency: 'EUR' }, 2);
+      const hidden = await createdAccount(fixture, fixture.bob, { bankId: null, displayName: 'Hidden', kind: 'cash', currency: 'EUR' }, 3);
+      const unnamed = await createdAccount(
+        fixture,
+        fixture.bob,
+        { bankId: null, displayName: 'Unnamed', kind: 'cash', currency: 'EUR' },
+        4,
+      );
+      const own = await createdAccount(fixture, fixture.alice, { bankId: null, displayName: 'Own', kind: 'cash', currency: 'EUR' }, 5);
       await put(fixture, fixture.bob, bobs, manualEntry('2026-01-10', 100n));
-      await fixture.sql`insert into manual_account_access (account_id, user_id, role) values (${bobs}, ${fixture.alice}, 'viewer')`;
-      expect(await new PostgresManualReads(fixture.db).figures(fixture.alice, since)).toEqual({ banks: [], accounts: [] });
+      await fixture.sql`
+        insert into manual_account_access (account_id, user_id, role, granted_by) values (${bobs}, ${fixture.alice}, 'viewer', ${fixture.bob})`;
+      await fixture.sql`insert into manual_account_access (account_id, user_id, role) values (${unnamed}, ${fixture.alice}, 'viewer')`;
+      const holdings = await new PostgresManualReads(fixture.db).figures(fixture.alice, since);
+      expect(holdings.banks).toEqual([]);
+      expect(holdings.accounts.map(({ id, role, bankId, sharedBy, latest }) => ({ id, role, bankId, sharedBy, latest }))).toEqual([
+        {
+          id: bobs,
+          role: 'viewer',
+          bankId: null,
+          sharedBy: { username: 'bob', displayName: 'bob' },
+          latest: manualEntry('2026-01-10', 100n),
+        },
+        { id: unnamed, role: 'viewer', bankId: null, sharedBy: null, latest: null },
+        { id: own, role: 'owner', bankId: null, sharedBy: null, latest: null },
+      ]);
+      expect(holdings.accounts.some((account) => account.id === hidden)).toBe(false);
       const bobsView = await new PostgresManualReads(fixture.db).figures(fixture.bob, since);
-      expect(bobsView.accounts.map((account) => account.id)).toEqual([bobs]);
+      expect(bobsView.accounts.map(({ id, role, bankId, sharedBy }) => ({ id, role, bankId, sharedBy }))).toEqual([
+        { id: bobs, role: 'owner', bankId: bobsBank, sharedBy: null },
+        { id: hidden, role: 'owner', bankId: null, sharedBy: null },
+        { id: unnamed, role: 'owner', bankId: null, sharedBy: null },
+      ]);
     });
   });
 });

@@ -156,6 +156,32 @@
                                 ],
                                 "type": "string"
                               },
+                              "sharedBy": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "displayName": {
+                                        "type": "string"
+                                      },
+                                      "username": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "username",
+                                      "displayName"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "synced": {
+                                "type": "boolean"
+                              },
                               "through": {
                                 "anyOf": [
                                   {
@@ -179,6 +205,8 @@
                               "displayName",
                               "accountKind",
                               "loginId",
+                              "synced",
+                              "sharedBy",
                               "balance",
                               "through",
                               "lastRun"
@@ -263,7 +291,10 @@
                                 ]
                               },
                               "loginId": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "role": {
                                 "enum": [
@@ -271,6 +302,33 @@
                                   "viewer"
                                 ],
                                 "type": "string"
+                              },
+                              "sharedBy": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "displayName": {
+                                        "type": "string"
+                                      },
+                                      "username": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "username",
+                                      "displayName"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "synced": {
+                                "const": true,
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -281,6 +339,8 @@
                               "depotNumber",
                               "displayName",
                               "loginId",
+                              "synced",
+                              "sharedBy",
                               "latest"
                             ],
                             "type": "object"
@@ -9605,10 +9665,42 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "role": {
+                            "enum": [
+                              "owner",
+                              "viewer"
+                            ],
+                            "type": "string"
+                          },
+                          "sharedBy": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "displayName": {
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "username",
+                                  "displayName"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
                           "id",
+                          "role",
+                          "sharedBy",
                           "bankId",
                           "displayName",
                           "kind",
@@ -11481,6 +11573,29 @@
                                           ],
                                           "type": "string"
                                         },
+                                        "sharedBy": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "displayName": {
+                                                  "type": "string"
+                                                },
+                                                "username": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "username",
+                                                "displayName"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
                                         "through": {
                                           "anyOf": [
                                             {
@@ -11502,6 +11617,7 @@
                                         "iban",
                                         "currency",
                                         "role",
+                                        "sharedBy",
                                         "counted",
                                         "balance",
                                         "monthChange",
@@ -11620,6 +11736,29 @@
                                           ],
                                           "type": "string"
                                         },
+                                        "sharedBy": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "displayName": {
+                                                  "type": "string"
+                                                },
+                                                "username": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "username",
+                                                "displayName"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
                                         "value": {
                                           "anyOf": [
                                             {
@@ -11657,6 +11796,7 @@
                                         "displayName",
                                         "depotNumber",
                                         "role",
+                                        "sharedBy",
                                         "counted",
                                         "value",
                                         "paidIn",
@@ -11994,6 +12134,29 @@
                                           ],
                                           "type": "string"
                                         },
+                                        "sharedBy": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "displayName": {
+                                                  "type": "string"
+                                                },
+                                                "username": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "username",
+                                                "displayName"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
                                         "through": {
                                           "anyOf": [
                                             {
@@ -12015,6 +12178,7 @@
                                         "iban",
                                         "currency",
                                         "role",
+                                        "sharedBy",
                                         "counted",
                                         "balance",
                                         "monthChange",
@@ -12133,6 +12297,29 @@
                                           ],
                                           "type": "string"
                                         },
+                                        "sharedBy": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "displayName": {
+                                                  "type": "string"
+                                                },
+                                                "username": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "username",
+                                                "displayName"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
                                         "value": {
                                           "anyOf": [
                                             {
@@ -12170,6 +12357,7 @@
                                         "displayName",
                                         "depotNumber",
                                         "role",
+                                        "sharedBy",
                                         "counted",
                                         "value",
                                         "paidIn",
@@ -12222,6 +12410,411 @@
                             "required": [
                               "id",
                               "login",
+                              "lastCompleteSync",
+                              "subtotals",
+                              "items"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "bankCode": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "null"
+                              },
+                              "items": {
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "accountKind": {
+                                          "anyOf": [
+                                            {
+                                              "enum": [
+                                                "checking",
+                                                "savings",
+                                                "creditCard"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "balance": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                },
+                                                "observedAt": {
+                                                  "format": "date-time",
+                                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency",
+                                                "observedAt"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "counted": {
+                                          "type": "boolean"
+                                        },
+                                        "currency": {
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "iban": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "const": "account",
+                                          "type": "string"
+                                        },
+                                        "lastCompleteSync": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date-time",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "monthChange": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "role": {
+                                          "enum": [
+                                            "owner",
+                                            "viewer"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "sharedBy": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "displayName": {
+                                                  "type": "string"
+                                                },
+                                                "username": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "username",
+                                                "displayName"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "through": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "id",
+                                        "accountKind",
+                                        "displayName",
+                                        "iban",
+                                        "currency",
+                                        "role",
+                                        "sharedBy",
+                                        "counted",
+                                        "balance",
+                                        "monthChange",
+                                        "through",
+                                        "lastCompleteSync"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "counted": {
+                                          "type": "boolean"
+                                        },
+                                        "depotNumber": {
+                                          "type": "string"
+                                        },
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "gain": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "const": "depot",
+                                          "type": "string"
+                                        },
+                                        "lastCompleteSync": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date-time",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "monthChange": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "paidIn": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "role": {
+                                          "enum": [
+                                            "owner",
+                                            "viewer"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "sharedBy": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "displayName": {
+                                                  "type": "string"
+                                                },
+                                                "username": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "username",
+                                                "displayName"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "value": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "amountMinor": {
+                                                  "pattern": "^-?(0|[1-9][0-9]*)$",
+                                                  "type": "string"
+                                                },
+                                                "currency": {
+                                                  "type": "string"
+                                                },
+                                                "statementDate": {
+                                                  "format": "date",
+                                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "amountMinor",
+                                                "currency",
+                                                "statementDate"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "id",
+                                        "displayName",
+                                        "depotNumber",
+                                        "role",
+                                        "sharedBy",
+                                        "counted",
+                                        "value",
+                                        "paidIn",
+                                        "gain",
+                                        "monthChange",
+                                        "lastCompleteSync"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                },
+                                "type": "array"
+                              },
+                              "lastCompleteSync": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "login": {
+                                "type": "null"
+                              },
+                              "subtotals": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "amountMinor": {
+                                      "pattern": "^-?(0|[1-9][0-9]*)$",
+                                      "type": "string"
+                                    },
+                                    "currency": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "amountMinor",
+                                    "currency"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "login",
+                              "bankCode",
                               "lastCompleteSync",
                               "subtotals",
                               "items"
@@ -12397,6 +12990,29 @@
                                     "viewer"
                                   ],
                                   "type": "string"
+                                },
+                                "sharedBy": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "username": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "username",
+                                        "displayName"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -12406,6 +13022,7 @@
                                 "accountKind",
                                 "currency",
                                 "role",
+                                "sharedBy",
                                 "counted",
                                 "balance",
                                 "paidIn",
@@ -12678,9 +13295,6 @@
                       "items": {
                         "additionalProperties": false,
                         "properties": {
-                          "bankCode": {
-                            "type": "string"
-                          },
                           "items": {
                             "items": {
                               "oneOf": [
@@ -12794,6 +13408,29 @@
                                       ],
                                       "type": "string"
                                     },
+                                    "sharedBy": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "displayName": {
+                                              "type": "string"
+                                            },
+                                            "username": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "username",
+                                            "displayName"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "through": {
                                       "anyOf": [
                                         {
@@ -12815,6 +13452,7 @@
                                     "iban",
                                     "currency",
                                     "role",
+                                    "sharedBy",
                                     "counted",
                                     "balance",
                                     "monthChange",
@@ -12933,6 +13571,29 @@
                                       ],
                                       "type": "string"
                                     },
+                                    "sharedBy": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "displayName": {
+                                              "type": "string"
+                                            },
+                                            "username": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "username",
+                                            "displayName"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "value": {
                                       "anyOf": [
                                         {
@@ -12970,6 +13631,7 @@
                                     "displayName",
                                     "depotNumber",
                                     "role",
+                                    "sharedBy",
                                     "counted",
                                     "value",
                                     "paidIn",
@@ -12978,14 +13640,215 @@
                                     "lastCompleteSync"
                                   ],
                                   "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "accountKind": {
+                                      "enum": [
+                                        "checking",
+                                        "savings",
+                                        "securities",
+                                        "creditCard",
+                                        "cash"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "balance": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "amountMinor": {
+                                              "pattern": "^-?(0|[1-9][0-9]*)$",
+                                              "type": "string"
+                                            },
+                                            "currency": {
+                                              "type": "string"
+                                            },
+                                            "day": {
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "amountMinor",
+                                            "currency",
+                                            "day"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "counted": {
+                                      "type": "boolean"
+                                    },
+                                    "currency": {
+                                      "type": "string"
+                                    },
+                                    "displayName": {
+                                      "type": "string"
+                                    },
+                                    "gain": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "amountMinor": {
+                                              "pattern": "^-?(0|[1-9][0-9]*)$",
+                                              "type": "string"
+                                            },
+                                            "currency": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "amountMinor",
+                                            "currency"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "const": "manual",
+                                      "type": "string"
+                                    },
+                                    "monthChange": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "amountMinor": {
+                                              "pattern": "^-?(0|[1-9][0-9]*)$",
+                                              "type": "string"
+                                            },
+                                            "currency": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "amountMinor",
+                                            "currency"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "paidIn": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "amountMinor": {
+                                              "pattern": "^-?(0|[1-9][0-9]*)$",
+                                              "type": "string"
+                                            },
+                                            "currency": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "amountMinor",
+                                            "currency"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "role": {
+                                      "enum": [
+                                        "owner",
+                                        "viewer"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "sharedBy": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "displayName": {
+                                              "type": "string"
+                                            },
+                                            "username": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "username",
+                                            "displayName"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "id",
+                                    "displayName",
+                                    "accountKind",
+                                    "currency",
+                                    "role",
+                                    "sharedBy",
+                                    "counted",
+                                    "balance",
+                                    "paidIn",
+                                    "gain",
+                                    "monthChange"
+                                  ],
+                                  "type": "object"
                                 }
                               ]
                             },
                             "type": "array"
+                          },
+                          "sharedBy": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "displayName": {
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "username",
+                                  "displayName"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
-                          "bankCode",
+                          "sharedBy",
                           "items"
                         ],
                         "type": "object"

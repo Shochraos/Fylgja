@@ -30,6 +30,7 @@ function account(id: string, overrides: Partial<AccountFigures> = {}): AccountFi
     id,
     role: 'owner',
     loginId: 'login',
+    sharedBy: null,
     bankCode: '50010517',
     iban: 'DE02500105170000000000',
     currency: 'EUR',
@@ -47,18 +48,28 @@ function statement(statementDate: string, observedAt: string): DepotStatementFig
   return { statementDate, observedAt: new Date(observedAt), totalMinor: 500n, totalCurrency: 'EUR', holdings: [] };
 }
 
-function depot(id: string, latest: DepotStatementFigures | null): DepotFigures {
+function depot(id: string, latest: DepotStatementFigures | null, overrides: Partial<DepotFigures> = {}): DepotFigures {
   return {
     id,
     role: 'owner',
     loginId: 'login',
+    sharedBy: null,
     bankCode: '50010517',
     depotNumber: '0000000045',
     displayName: id,
     statements: latest === null ? [] : [latest],
     latest,
     lastCompleteSync: latest?.observedAt ?? null,
+    ...overrides,
   };
+}
+
+function person(username: string) {
+  return { username, displayName: username.toUpperCase() };
+}
+
+function idOf(entry: { kind: string; account?: { id: string }; depot?: { id: string }; manual?: { id: string } }): string | undefined {
+  return entry.account?.id ?? entry.depot?.id ?? entry.manual?.id;
 }
 
 test('a bank without counted items keeps the last complete sync of its items and has no subtotals', () => {
@@ -112,47 +123,76 @@ test('subtotals are per currency and skip items without a current figure', () =>
   ]);
 });
 
-test('viewer items group by bank code in first-seen order and never enter a bank group', () => {
+test('viewer items of every kind group by sharer ordered by username with the unknown sharer last, and never count', () => {
   const items = netWorthItems(
     [
-      account('a', { role: 'viewer', bankCode: '2' }),
-      account('b', { role: 'viewer', bankCode: '1' }),
-      account('c', { role: 'viewer', bankCode: '2' }),
+      account('carols', { role: 'viewer', sharedBy: person('carol') }),
+      account('unknown', { role: 'viewer', sharedBy: null }),
+      account('bobs', { role: 'viewer', sharedBy: person('bob'), bankCode: '2' }),
     ],
-    [],
-    [],
+    [depot('bobs-depot', statement('2026-01-30', '2026-02-01T06:00:00Z'), { role: 'viewer', sharedBy: person('bob') })],
+    [
+      manualFigures('bobs-wallet', { role: 'viewer', sharedBy: person('bob'), entries: [manualEntry('2026-01-25', 30n)] }),
+      manualFigures('carols-wallet', { role: 'viewer', sharedBy: person('carol') }),
+    ],
   );
   const overview = overviewOf(items, [login('login')], [], '2026-01-31', all);
-  expect(
-    overview.shared.map((group) => [group.bankCode, group.entries.map((entry) => entry.kind === 'account' && entry.account.id)]),
-  ).toEqual([
-    ['2', ['a', 'c']],
-    ['1', ['b']],
+  expect(overview.shared.map((group) => [group.sharedBy, group.entries.map(idOf)])).toEqual([
+    [person('bob'), ['bobs', 'bobs-depot', 'bobs-wallet']],
+    [person('carol'), ['carols', 'carols-wallet']],
+    [null, ['unknown']],
   ]);
-  expect(overview.banks[0]?.entries).toEqual([]);
-  expect(overview.netWorth.totals).toEqual([]);
+  expect(overview.shared.flatMap((group) => group.entries.map((entry) => entry.counted))).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  expect(overview.banks.map((bank) => [bank.loginId, bank.entries])).toEqual([['login', []]]);
+  expect(overview.manual).toEqual([]);
+  expect(overview.netWorth).toEqual({ totals: [], missing: [] });
 });
 
-test('an owned item of a login the user does not hold forms its own bank group without login state and counts', () => {
-  const items = netWorthItems([account('held'), account('unheld', { loginId: 'gone' })], [], []);
+test('an owned item of a held login missing from the login list forms its own group by login without login state', () => {
+  const items = netWorthItems([account('held'), account('unlisted', { loginId: 'gone' })], [], []);
   const overview = overviewOf(items, [login('login')], [], '2026-01-31', all);
+  expect(overview.banks.map((bank) => [bank.loginId, bank.login?.id ?? null, bank.entries.map(idOf)])).toEqual([
+    ['login', 'login', ['held']],
+    ['gone', null, ['unlisted']],
+  ]);
+  expect(overview.netWorth.totals.map(({ currency, totalMinor }) => [currency, totalMinor])).toEqual([['EUR', 200n]]);
+});
+
+test('owned items on no held login form one group per bank code after the held logins, ordered by bank code, in item order', () => {
+  const items = netWorthItems(
+    [
+      account('joint', { loginId: null, bankCode: '50010517' }),
+      account('held'),
+      account('detached', { loginId: null, bankCode: '10010010', lastCompleteSync: null }),
+      account('joint-late', { loginId: null, bankCode: '50010517' }),
+    ],
+    [depot('holderless', null, { loginId: null, bankCode: '50010517' })],
+    [],
+  );
+  const overview = overviewOf(items, [login('login'), login('empty')], [], '2026-01-31', all);
   expect(
     overview.banks.map((bank) => [
       bank.loginId,
       bank.login?.id ?? null,
-      bank.entries.map((entry) => entry.kind === 'account' && entry.account.id),
+      'bankCode' in bank ? bank.bankCode : 'none',
+      bank.entries.map(idOf),
     ]),
   ).toEqual([
-    ['login', 'login', ['held']],
-    ['gone', null, ['unheld']],
+    ['login', 'login', 'none', ['held']],
+    ['empty', 'empty', 'none', []],
+    [null, null, '10010010', ['detached']],
+    [null, null, '50010517', ['joint', 'joint-late', 'holderless']],
   ]);
-  expect(overview.banks.map((bank) => bank.entries.map((entry) => entry.counted))).toEqual([[true], [true]]);
+  expect(overview.banks.map((bank) => bank.lastCompleteSync)).toEqual([new Date('2026-02-01T06:00:00Z'), null, null, null]);
+  expect(overview.banks.flatMap((bank) => bank.entries.map((entry) => entry.counted))).toEqual([true, true, true, true, true]);
   expect(overview.shared).toEqual([]);
-  expect(overview.banks.flatMap((bank) => bank.subtotals)).toEqual([
-    { currency: 'EUR', amountMinor: 100n },
-    { currency: 'EUR', amountMinor: 100n },
-  ]);
-  expect(overview.netWorth.totals.map(({ currency, totalMinor }) => [currency, totalMinor])).toEqual([['EUR', 200n]]);
 });
 
 test('an empty depot shows value, paid-in and gain of zero', () => {
@@ -166,15 +206,20 @@ test('bank and manual subtotals add up to the net worth for every item class, an
   const items = netWorthItems(
     [
       account('held', { current: { amountMinor: 1000n, observedAt: new Date('2026-02-01T06:00:00Z') } }),
-      account('unheld', { loginId: 'gone', accountKind: 'savings' }),
-      account('viewed', { role: 'viewer', bankCode: '2' }),
+      account('joint', { loginId: null, sharedBy: person('bob'), current: { amountMinor: 20_000n, observedAt: new Date() } }),
+      account('detached', { loginId: null, accountKind: 'savings', bankCode: '10010010' }),
+      account('viewed', { role: 'viewer', sharedBy: person('bob'), current: { amountMinor: 300_000n, observedAt: new Date() } }),
     ],
-    [],
+    [
+      depot('holderless', statement('2026-01-30', '2026-02-01T06:00:00Z'), { loginId: null }),
+      depot('viewed-depot', statement('2026-01-30', '2026-02-01T06:00:00Z'), { role: 'viewer', sharedBy: person('carol') }),
+    ],
     [
       manualFigures('depot', { bankId: 'BANK-A', accountKind: 'securities', entries: [manualEntry('2026-01-20', 5000n, 4000n)] }),
       manualFigures('wallet', { accountKind: 'cash', entries: [manualEntry('2026-01-25', 30n)] }),
       manualFigures('empty', { bankId: 'bank-a', accountKind: 'savings' }),
       manualFigures('card', { bankId: 'bank-a', accountKind: 'creditCard', entries: [manualEntry('2026-01-28', -400n)] }),
+      manualFigures('viewed-wallet', { role: 'viewer', sharedBy: null, entries: [manualEntry('2026-01-25', 4_000_000n)] }),
     ],
   );
   const banks = [
@@ -182,14 +227,17 @@ test('bank and manual subtotals add up to the net worth for every item class, an
     { id: 'bank-b', name: 'B' },
   ];
   const overview = overviewOf(items, [login('login')], banks, '2026-01-31', { investments: true, liabilities: false });
-  const ids = (entries: readonly { kind: string; account?: { id: string }; manual?: { id: string } }[]) =>
-    entries.map((entry) => entry.account?.id ?? entry.manual?.id);
-  expect(overview.banks.map((bank) => [bank.loginId, bank.login?.id ?? null, ids(bank.entries)])).toEqual([
+  expect(overview.banks.map((bank) => [bank.loginId, bank.login?.id ?? null, bank.entries.map(idOf)])).toEqual([
     ['login', 'login', ['held']],
-    ['gone', null, ['unheld']],
+    [null, null, ['detached']],
+    [null, null, ['joint', 'holderless']],
   ]);
-  expect(overview.shared.map((group) => [group.bankCode, ids(group.entries)])).toEqual([['2', ['viewed']]]);
-  expect(overview.manual.map((group) => [group.bank?.id ?? null, group.lastEntryDay, ids(group.entries)])).toEqual([
+  expect(overview.shared.map((group) => [group.sharedBy?.username ?? null, group.entries.map(idOf)])).toEqual([
+    ['bob', ['viewed']],
+    ['carol', ['viewed-depot']],
+    [null, ['viewed-wallet']],
+  ]);
+  expect(overview.manual.map((group) => [group.bank?.id ?? null, group.lastEntryDay, group.entries.map(idOf)])).toEqual([
     ['bank-a', '2026-01-28', ['depot', 'empty', 'card']],
     ['bank-b', null, []],
     [null, '2026-01-25', ['wallet']],
@@ -200,14 +248,15 @@ test('bank and manual subtotals add up to the net worth for every item class, an
     ['empty', true],
     ['card', false],
   ]);
-  expect(overview.shared[0]?.entries.map((entry) => entry.counted)).toEqual([false]);
+  expect(overview.shared.flatMap((group) => group.entries.map((entry) => entry.counted))).toEqual([false, false, false]);
+  expect(overview.banks.flatMap((bank) => bank.entries.map((entry) => entry.counted))).toEqual([true, true, true, true]);
   expect(overview.netWorth.missing).toEqual(['empty']);
   const sums = new Map<string, bigint>();
   for (const group of [...overview.banks, ...overview.manual])
     for (const { currency, amountMinor } of group.subtotals) sums.set(currency, (sums.get(currency) ?? 0n) + amountMinor);
-  expect(overview.netWorth.totals.map(({ currency, totalMinor }) => [currency, totalMinor])).toEqual([['EUR', 6130n]]);
-  expect([...sums]).toEqual([['EUR', 6130n]]);
+  expect(overview.netWorth.totals.map(({ currency, totalMinor }) => [currency, totalMinor])).toEqual([['EUR', 26_630n]]);
+  expect([...sums]).toEqual([['EUR', 26_630n]]);
   for (const { totalMinor, split } of overview.netWorth.totals)
     expect(Object.values(split).reduce<bigint>((sum, amount) => sum + (amount ?? 0n), 0n)).toBe(totalMinor);
-  expect(overview.netWorth.totals[0]?.split).toEqual({ cash: 1030n, savings: 100n, investments: 5000n, liabilities: null, other: null });
+  expect(overview.netWorth.totals[0]?.split).toEqual({ cash: 21_030n, savings: 100n, investments: 5500n, liabilities: null, other: null });
 });

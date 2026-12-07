@@ -161,13 +161,13 @@ describe.skipIf(!databaseAvailable)('PostgresManualAccounts', () => {
     });
   });
 
-  test("list returns only the caller's banks and owned accounts in creation order with the greatest day as latest", async () => {
+  test("list returns only the caller's banks and every readable account in creation order with the greatest day as latest", async () => {
     await withManualData(async (fixture) => {
       const accounts = new PostgresManualAccounts(fixture.db);
       const entries = new PostgresManualEntries(fixture.db);
       const late = await createdBank(fixture, fixture.alice, 'Late', 9);
       const early = await createdBank(fixture, fixture.alice, 'Early', 1);
-      await createdBank(fixture, fixture.bob, 'Bob bank', 5);
+      const bobsBank = await createdBank(fixture, fixture.bob, 'Bob bank', 5);
       const depot = await createdAccount(
         fixture,
         fixture.alice,
@@ -175,19 +175,46 @@ describe.skipIf(!databaseAvailable)('PostgresManualAccounts', () => {
         8,
       );
       const wallet = await createdAccount(fixture, fixture.alice, { ...giro, displayName: 'Wallet', kind: 'cash' }, 2);
-      const bobs = await createdAccount(fixture, fixture.bob, giro, 3);
-      await fixture.sql`insert into manual_account_access (account_id, user_id, role) values (${bobs}, ${fixture.alice}, 'viewer')`;
+      const bobs = await createdAccount(fixture, fixture.bob, { ...giro, bankId: bobsBank }, 3);
+      const unnamed = await createdAccount(fixture, fixture.bob, giro, 4);
+      await createdAccount(fixture, fixture.bob, { ...giro, displayName: 'Hidden' }, 6);
+      await fixture.sql`
+        insert into manual_account_access (account_id, user_id, role, granted_by) values (${bobs}, ${fixture.alice}, 'viewer', ${fixture.bob})`;
+      await fixture.sql`insert into manual_account_access (account_id, user_id, role) values (${unnamed}, ${fixture.alice}, 'viewer')`;
       expect(await entries.put(fixture.alice, depot, { day: '2026-11-30', amountMinor: 700n, paidInMinor: 500n }, at(10))).toBe('done');
       expect(await entries.put(fixture.alice, depot, { day: '2026-10-31', amountMinor: 600n, paidInMinor: null }, at(11))).toBe('done');
+      expect(await entries.put(fixture.bob, bobs, { day: '2026-11-01', amountMinor: 50n, paidInMinor: null }, at(12))).toBe('done');
+      const owned = { role: 'owner', sharedBy: null } as const;
       expect(await accounts.list(fixture.alice)).toEqual({
         banks: [
           { id: early, name: 'Early' },
           { id: late, name: 'Late' },
         ],
         accounts: [
-          { id: wallet, bankId: null, displayName: 'Wallet', kind: 'cash', currency: 'EUR', latest: null },
+          { id: wallet, ...owned, bankId: null, displayName: 'Wallet', kind: 'cash', currency: 'EUR', latest: null },
+          {
+            id: bobs,
+            role: 'viewer',
+            sharedBy: { username: 'bob', displayName: 'bob' },
+            bankId: null,
+            displayName: 'Giro',
+            kind: 'checking',
+            currency: 'EUR',
+            latest: { day: '2026-11-01', amountMinor: 50n, paidInMinor: null },
+          },
+          {
+            id: unnamed,
+            role: 'viewer',
+            sharedBy: null,
+            bankId: null,
+            displayName: 'Giro',
+            kind: 'checking',
+            currency: 'EUR',
+            latest: null,
+          },
           {
             id: depot,
+            ...owned,
             bankId: late,
             displayName: 'Depot',
             kind: 'securities',
@@ -195,6 +222,11 @@ describe.skipIf(!databaseAvailable)('PostgresManualAccounts', () => {
             latest: { day: '2026-11-30', amountMinor: 700n, paidInMinor: 500n },
           },
         ],
+      });
+      expect((await accounts.list(fixture.bob)).accounts.find((account) => account.id === bobs)).toMatchObject({
+        role: 'owner',
+        sharedBy: null,
+        bankId: bobsBank,
       });
     });
   });

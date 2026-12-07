@@ -7,6 +7,7 @@ import { bookingId } from './fixtures/booking-id';
 import {
   body,
   expectFailure,
+  expectOk,
   grantViewer,
   type SeededBooking,
   seedAccount,
@@ -14,6 +15,7 @@ import {
   seedDepot,
   seedReader,
 } from './fixtures/read-api-data';
+import { insertAccess } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 interface BookingPage {
@@ -58,6 +60,8 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             displayName: 'account-alice-login',
             accountKind: null,
             loginId: alice.held.loginId,
+            synced: true,
+            sharedBy: null,
             balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
             through: '2026-01-31',
             lastRun: { startedAt: expect.any(String), finishedAt: expect.any(String), result: 'complete', reason: null },
@@ -72,6 +76,8 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             displayName: 'Daily',
             accountKind: 'checking',
             loginId: alice.held.loginId,
+            synced: true,
+            sharedBy: null,
             balance: null,
             through: null,
             lastRun: null,
@@ -84,6 +90,8 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
             depotNumber: '0000000045',
             displayName: 'depot-alice-login',
             loginId: alice.held.loginId,
+            synced: true,
+            sharedBy: null,
             latest: {
               statementDate: '2026-01-31',
               observedAt: expect.any(String),
@@ -285,6 +293,29 @@ describe.skipIf(!databaseAvailable)('account read routes', () => {
       ]);
       expect(await body(server, `/api/accounts/${alice.held.accountId}/bookings`, alice)).toMatchObject({ nextCursor: null });
       expect(await body(server, `/api/depots/${alice.held.depotId}/latest`, alice)).toMatchObject({ statement: { holdingCount: 1 } });
+    });
+  });
+
+  test("a co-owner and a viewer never see the holder's login ID, and a detached account is not synced", async () => {
+    await withServer(async (server) => {
+      const alice = await seedReader(server.app, server.sql, 'alice');
+      const bob = await seedReader(server.app, server.sql, 'bob');
+      const detached = await seedAccount(server.sql, alice, 'detached');
+      await server.sql`update accounts set login_id = null where id = ${detached}`;
+      await insertAccess(server.sql, 'account', alice.held.accountId, bob.userId, 'owner', alice.userId);
+      await insertAccess(server.sql, 'account', detached, bob.userId, 'owner', alice.userId);
+      await insertAccess(server.sql, 'depot', alice.held.depotId, bob.userId, 'viewer', alice.userId);
+      const text = await expectOk(server, '/api/accounts', bob);
+      expect(text).not.toContain(alice.held.loginId);
+      const items = (JSON.parse(text) as { items: { id: string; loginId: string | null; synced: boolean; sharedBy: unknown }[] }).items;
+      const granter = { username: 'alice', displayName: 'alice' };
+      expect(items.map(({ id, loginId, synced, sharedBy }) => ({ id, loginId, synced, sharedBy }))).toEqual([
+        { id: alice.held.accountId, loginId: null, synced: true, sharedBy: granter },
+        { id: bob.held.accountId, loginId: bob.held.loginId, synced: true, sharedBy: null },
+        { id: detached, loginId: null, synced: false, sharedBy: granter },
+        { id: alice.held.depotId, loginId: null, synced: true, sharedBy: granter },
+        { id: bob.held.depotId, loginId: bob.held.loginId, synced: true, sharedBy: null },
+      ]);
     });
   });
 

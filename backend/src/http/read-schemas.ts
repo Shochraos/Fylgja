@@ -11,6 +11,8 @@ const timestamp = z.iso.datetime();
 
 const role = z.enum(['owner', 'viewer']);
 
+export const sharedBy = z.object({ username: z.string(), displayName: z.string() }).nullable();
+
 const balance = z.object({ amountMinor, currency: z.string(), observedAt: timestamp });
 
 const lastRun = z.object({
@@ -30,6 +32,8 @@ const account = z.object({
   displayName: z.string(),
   accountKind: z.enum(accountKinds).nullable(),
   loginId: z.string().nullable(),
+  synced: z.boolean(),
+  sharedBy,
   balance: balance.nullable(),
   through: calendarDate.nullable(),
   lastRun: lastRun.nullable(),
@@ -42,7 +46,9 @@ const depot = z.object({
   bankCode: z.string(),
   depotNumber: z.string(),
   displayName: z.string(),
-  loginId: z.string(),
+  loginId: z.string().nullable(),
+  synced: z.literal(true),
+  sharedBy,
   latest: z
     .object({ statementDate: calendarDate, observedAt: timestamp, total: amount.nullable(), holdingCount: z.number().int() })
     .nullable(),

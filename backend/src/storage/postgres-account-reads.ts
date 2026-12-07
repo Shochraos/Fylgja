@@ -1,10 +1,23 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, lte, or, type SQL, sql } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { AccountKind } from '../banking/account-kind';
 import type { BookingCursor } from '../read-api/booking-cursor';
 import type { Database } from './database';
 import { accountDisplayName } from './item-display-name';
-import { accountAccess, accounts, balanceSnapshots, bookingCategories, bookings, pendingBookings, syncRuns, syncState } from './schema';
+import { heldLoginOf } from './postgres-held-login';
+import { sharer, sharerColumns, sharerOf, withSharedBy } from './postgres-shared-by';
+import type { SharePerson } from './postgres-user-lookup';
+import {
+  accountAccess,
+  accounts,
+  balanceSnapshots,
+  bankLogins,
+  bookingCategories,
+  bookings,
+  pendingBookings,
+  syncRuns,
+  syncState,
+} from './schema';
 
 export interface DateRange {
   readonly from: string | undefined;
@@ -39,6 +52,8 @@ export interface AccountSummary {
   readonly displayName: string;
   readonly accountKind: AccountKind | null;
   readonly loginId: string | null;
+  readonly synced: boolean;
+  readonly sharedBy: SharePerson | null;
   readonly balance: BalanceRecord | null;
   readonly through: string | null;
   readonly lastRun: RunSummary | null;
@@ -139,19 +154,23 @@ export class PostgresAccountReads {
         currency: accounts.currency,
         displayName: accountDisplayName(),
         accountKind: accounts.kind,
-        loginId: accounts.loginId,
+        loginId: bankLogins.id,
+        synced: sql<boolean>`${accounts.loginId} is not null`,
         through: syncState.through,
+        ...sharerColumns,
       })
       .from(accountAccess)
       .innerJoin(accounts, eq(accounts.id, accountAccess.accountId))
+      .leftJoin(bankLogins, heldLoginOf(accounts.loginId, userId))
       .leftJoin(syncState, eq(syncState.accountId, accounts.id))
+      .leftJoin(sharer, sharerOf(accountAccess.grantedBy))
       .where(eq(accountAccess.userId, userId))
       .orderBy(asc(accounts.createdAt), asc(accounts.id));
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
     const balances = await this.#latestBalances(ids);
     const runs = await this.#latestRuns(ids);
-    return rows.map((row) => ({
+    return rows.map(withSharedBy).map((row) => ({
       ...row,
       through: row.through ?? null,
       balance: balances.get(row.id) ?? null,

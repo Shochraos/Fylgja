@@ -11,8 +11,10 @@ export function manualEntryJson(kind: ManualAccountKind, { day, amountMinor, pai
 export function manualListingJson({ banks, accounts }: ManualListing) {
   return {
     banks: banks.map(({ id, name }) => ({ id, name })),
-    accounts: accounts.map(({ id, bankId, displayName, kind, currency, latest }) => ({
+    accounts: accounts.map(({ id, role, sharedBy, bankId, displayName, kind, currency, latest }) => ({
       id,
+      role,
+      sharedBy,
       bankId,
       displayName,
       kind,

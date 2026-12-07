@@ -19,6 +19,8 @@ test('accountJson writes null for missing balance, checkpoint and run', () => {
     displayName: 'Giro',
     accountKind: null,
     loginId: 'l',
+    synced: true,
+    sharedBy: null,
     balance: null,
     through: null,
     lastRun: null,
@@ -35,14 +37,22 @@ test('accountJson writes timestamps as ISO strings', () => {
     currency: 'EUR',
     displayName: 'Giro',
     accountKind: 'creditCard',
-    loginId: 'l',
+    loginId: null,
+    synced: false,
+    sharedBy: { username: 'bob', displayName: 'Bob' },
     balance: { amountMinor: -5n, currency: 'EUR', observedAt },
     through: '2026-01-31',
     lastRun: { startedAt: observedAt, finishedAt: null, result: null, reason: null },
   });
   expect(json.balance).toEqual({ amountMinor: '-5', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' });
   expect(json.lastRun).toEqual({ startedAt: '2026-01-31T12:00:00.000Z', finishedAt: null, result: null, reason: null });
-  expect(json).toMatchObject({ displayName: 'Giro', accountKind: 'creditCard', loginId: 'l' });
+  expect(json).toMatchObject({
+    displayName: 'Giro',
+    accountKind: 'creditCard',
+    loginId: null,
+    synced: false,
+    sharedBy: { username: 'bob', displayName: 'Bob' },
+  });
 });
 
 test('pendingJson and runJson keep only public fields', () => {
@@ -70,9 +80,17 @@ test('pendingJson and runJson keep only public fields', () => {
 
 test('depot JSON keeps decimal strings and writes absent totals and values as null', () => {
   const statement = { id: 3, statementDate: '2026-01-31', observedAt, totalMinor: null, totalCurrency: null, holdingCount: 1 };
-  expect(
-    depotJson({ id: 'd', role: 'owner', bankCode: '50010517', depotNumber: '45', displayName: 'Shares', loginId: 'l', latest: null }),
-  ).toEqual({
+  const depot = {
+    id: 'd',
+    role: 'owner',
+    bankCode: '50010517',
+    depotNumber: '45',
+    displayName: 'Shares',
+    loginId: 'l',
+    synced: true,
+    sharedBy: null,
+  } as const;
+  expect(depotJson({ ...depot, latest: null })).toEqual({
     kind: 'depot',
     id: 'd',
     role: 'owner',
@@ -80,12 +98,13 @@ test('depot JSON keeps decimal strings and writes absent totals and values as nu
     depotNumber: '45',
     displayName: 'Shares',
     loginId: 'l',
+    synced: true,
+    sharedBy: null,
     latest: null,
   });
-  expect(
-    depotJson({ id: 'd', role: 'owner', bankCode: '50010517', depotNumber: '45', displayName: 'd', loginId: 'l', latest: statement })
-      .latest,
-  ).toEqual({
+  const viewed = depotJson({ ...depot, role: 'viewer', loginId: null, sharedBy: { username: 'bob', displayName: 'Bob' }, latest: null });
+  expect(viewed).toMatchObject({ loginId: null, synced: true, sharedBy: { username: 'bob', displayName: 'Bob' } });
+  expect(depotJson({ ...depot, latest: statement }).latest).toEqual({
     statementDate: '2026-01-31',
     observedAt: '2026-01-31T12:00:00.000Z',
     total: null,

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { withServer } from './fixtures/api-server';
 import { seedDepot, seedReader, seedStatement } from './fixtures/read-api-data';
+import { insertAccess } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 
 describe.skipIf(!databaseAvailable)('PostgresDepotReads', () => {
@@ -15,6 +16,29 @@ describe.skipIf(!databaseAvailable)('PostgresDepotReads', () => {
       expect(list.map((depot) => depot.id)).toEqual([alice.held.depotId, empty]);
       expect(list[0]).toMatchObject({ role: 'owner', depotNumber: '0000000045', latest: { id: Number(newest), totalMinor: null } });
       expect(list[1]).toMatchObject({ latest: null });
+    });
+  });
+
+  test('the login ID goes only to its holder, every depot is synced, and sharedBy names the granter of the own row', async () => {
+    await withServer(async ({ app, sql }) => {
+      const alice = await seedReader(app, sql, 'alice');
+      const bob = await seedReader(app, sql, 'bob');
+      const unnamed = await seedDepot(sql, alice, 'unnamed');
+      await insertAccess(sql, 'depot', alice.held.depotId, bob.userId, 'viewer', alice.userId);
+      await insertAccess(sql, 'depot', unnamed, bob.userId, 'viewer');
+      const facts = async (userId: string) =>
+        (await app.depotReads.list(userId)).map(({ id, role, loginId, synced, sharedBy }) => ({ id, role, loginId, synced, sharedBy }));
+      expect(await facts(alice.userId)).toEqual([
+        { id: alice.held.depotId, role: 'owner', loginId: alice.held.loginId, synced: true, sharedBy: null },
+        { id: unnamed, role: 'owner', loginId: alice.held.loginId, synced: true, sharedBy: null },
+      ]);
+      expect(await facts(bob.userId)).toEqual([
+        { id: alice.held.depotId, role: 'viewer', loginId: null, synced: true, sharedBy: { username: 'alice', displayName: 'alice' } },
+        { id: bob.held.depotId, role: 'owner', loginId: bob.held.loginId, synced: true, sharedBy: null },
+        { id: unnamed, role: 'viewer', loginId: null, synced: true, sharedBy: null },
+      ]);
+      await sql`update bank_logins set user_id = null where id = ${alice.held.loginId}`;
+      expect((await facts(alice.userId)).map(({ loginId }) => loginId)).toEqual([null, null]);
     });
   });
 

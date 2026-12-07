@@ -27,6 +27,87 @@ test('a group without login state shows the login ID with login null and its fig
   ]);
 });
 
+test('a group of owned items on no held login shows a null ID, no login state and its bank code', () => {
+  const json = overviewJson({
+    ...overview,
+    banks: [{ loginId: null, bankCode: '50010517', login: null, lastCompleteSync: null, subtotals: [], entries: [] }],
+  });
+  expect(json.banks).toEqual([{ id: null, login: null, bankCode: '50010517', lastCompleteSync: null, subtotals: [], items: [] }]);
+  expect(overviewResponse.safeParse(json).success).toBe(true);
+});
+
+test('shared groups show their sharer and items of every kind with sharedBy, and no item shows a login ID', () => {
+  const bob = { username: 'bob', displayName: 'Bob' };
+  const observedAt = new Date('2026-02-01T06:00:00Z');
+  const items = netWorthItems(
+    [
+      {
+        id: 'joint',
+        role: 'owner',
+        loginId: 'held-login',
+        sharedBy: bob,
+        bankCode: '50010517',
+        iban: 'DE02500105170000000000',
+        currency: 'EUR',
+        displayName: 'Joint',
+        accountKind: 'checking',
+        through: null,
+        current: { amountMinor: 5n, observedAt },
+        lastCompleteSync: observedAt,
+        history: null,
+      },
+      {
+        id: 'viewed',
+        role: 'viewer',
+        loginId: null,
+        sharedBy: bob,
+        bankCode: '50010517',
+        iban: 'DE02500105170000000001',
+        currency: 'EUR',
+        displayName: 'Viewed',
+        accountKind: null,
+        through: null,
+        current: null,
+        lastCompleteSync: null,
+        history: null,
+      },
+    ],
+    [
+      {
+        id: 'shares',
+        role: 'viewer',
+        loginId: null,
+        sharedBy: bob,
+        bankCode: '50010517',
+        depotNumber: '45',
+        displayName: 'Shares',
+        statements: [],
+        latest: null,
+        lastCompleteSync: null,
+      },
+    ],
+    [manualFigures('wallet', { role: 'viewer', sharedBy: null })],
+  );
+  const json = overviewJson(overviewOf(items, [], [], '2026-01-31', { investments: true, liabilities: true }));
+  expect(json.banks.map((bank) => [bank.id, bank.items.map((item) => [item.id, item.sharedBy])])).toEqual([
+    ['held-login', [['joint', bob]]],
+  ]);
+  expect(json.shared).toEqual([
+    {
+      sharedBy: bob,
+      items: [
+        expect.objectContaining({ kind: 'account', id: 'viewed', role: 'viewer', sharedBy: bob, counted: false }),
+        expect.objectContaining({ kind: 'depot', id: 'shares', role: 'viewer', sharedBy: bob, counted: false }),
+      ],
+    },
+    { sharedBy: null, items: [expect.objectContaining({ kind: 'manual', id: 'wallet', role: 'viewer', sharedBy: null, counted: false })] },
+  ]);
+  expect(JSON.stringify([...json.banks.flatMap((bank) => bank.items), ...json.shared.flatMap((group) => group.items)])).not.toContain(
+    'login',
+  );
+  expect(overviewResponse.safeParse(json).success).toBe(true);
+});
+
 test('a bucket without items is null in the split and a currency without a change has no changeSinceMonthEnd', () => {
   const json = overviewJson(overview);
   expect(json.netWorth.totals).toEqual([
@@ -77,6 +158,7 @@ test('manual groups show their bank, last entry day, subtotals and items with ba
           accountKind: 'securities',
           currency: 'USD',
           role: 'owner',
+          sharedBy: null,
           counted: true,
           balance: { amountMinor: '1200', currency: 'USD', day: '2026-02-02' },
           paidIn: { amountMinor: '1000', currency: 'USD' },
@@ -90,6 +172,7 @@ test('manual groups show their bank, last entry day, subtotals and items with ba
           accountKind: 'creditCard',
           currency: 'EUR',
           role: 'owner',
+          sharedBy: null,
           counted: false,
           balance: { amountMinor: '-50', currency: 'EUR', day: '2026-01-20' },
           paidIn: null,
@@ -110,6 +193,7 @@ test('manual groups show their bank, last entry day, subtotals and items with ba
           accountKind: 'cash',
           currency: 'EUR',
           role: 'owner',
+          sharedBy: null,
           counted: true,
           balance: null,
           paidIn: null,

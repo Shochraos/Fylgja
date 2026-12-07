@@ -5,6 +5,7 @@ import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { historyMonths } from '../read-api/net-worth-reads';
 import { loginResponse } from './bank-login-schemas';
 import { firstValue } from './read-query';
+import { sharedBy } from './read-schemas';
 
 const maxChosenAccounts = 20;
 
@@ -50,6 +51,7 @@ const accountItem = z.object({
   iban: z.string(),
   currency: z.string(),
   role,
+  sharedBy,
   counted: z.boolean(),
   balance: z.object({ amountMinor, currency: z.string(), observedAt: timestamp }).nullable(),
   monthChange: amount.nullable(),
@@ -63,6 +65,7 @@ const depotItem = z.object({
   displayName: z.string(),
   depotNumber: z.string(),
   role,
+  sharedBy,
   counted: z.boolean(),
   value: z.object({ amountMinor, currency: z.string(), statementDate: calendarDate }).nullable(),
   paidIn: amount.nullable(),
@@ -80,6 +83,7 @@ const manualItem = z.object({
   accountKind: z.enum(manualAccountKinds),
   currency: z.string(),
   role,
+  sharedBy,
   counted: z.boolean(),
   balance: z.object({ amountMinor, currency: z.string(), day: calendarDate }).nullable(),
   paidIn: amount.nullable(),
@@ -98,7 +102,11 @@ const groupFigures = { lastCompleteSync: timestamp.nullable(), subtotals: z.arra
 
 const heldBank = loginResponse.omit({ accounts: true, depots: true }).extend(groupFigures);
 
-const unheldBank = z.object({ id: z.string(), login: z.null(), ...groupFigures });
+const unlistedBank = z.object({ id: z.string(), login: z.null(), ...groupFigures });
+
+const codeBank = z.object({ id: z.null(), login: z.null(), bankCode: z.string(), ...groupFigures });
+
+const sharedItems = z.array(z.discriminatedUnion('kind', [accountItem, depotItem, manualItem]));
 
 const split = z.object({
   cash: amount.nullable(),
@@ -109,8 +117,8 @@ const split = z.object({
 });
 
 export const overviewResponse = z.object({
-  banks: z.array(z.union([heldBank, unheldBank])),
-  shared: z.array(z.object({ bankCode: z.string(), items })),
+  banks: z.array(z.union([heldBank, unlistedBank, codeBank])),
+  shared: z.array(z.object({ sharedBy, items: sharedItems })),
   manual: z.array(manualGroup),
   netWorth: z.object({
     totals: z.array(z.object({ currency: z.string(), total: amount, changeSinceMonthEnd: amount.nullable(), split })),

@@ -62,6 +62,8 @@ test('the account list tells accounts and depots apart by kind', () => {
     displayName: 'Giro',
     accountKind: 'checking',
     loginId: '00000000-0000-4000-8000-000000000002',
+    synced: true,
+    sharedBy: { username: 'bob', displayName: 'Bob' },
     balance: null,
     through: null,
     lastRun: null,
@@ -73,7 +75,9 @@ test('the account list tells accounts and depots apart by kind', () => {
     bankCode: '50010517',
     depotNumber: '1',
     displayName: 'Depot',
-    loginId: account.loginId,
+    loginId: null,
+    synced: true,
+    sharedBy: null,
     latest: null,
   };
   const items: unknown[] = [account, depot];
@@ -83,6 +87,10 @@ test('the account list tells accounts and depots apart by kind', () => {
   expect(accountsResponse.safeParse({ items: [{ ...account, accountKind: null }] }).success).toBe(true);
   expect(accountsResponse.safeParse({ items: [{ ...account, accountKind: 'loan' }] }).success).toBe(false);
   expect(accountsResponse.safeParse({ items: [{ ...depot, displayName: null }] }).success).toBe(false);
+  expect(accountsResponse.safeParse({ items: [{ ...account, loginId: null, synced: false, sharedBy: null }] }).success).toBe(true);
+  expect(accountsResponse.safeParse({ items: [{ ...account, synced: undefined }] }).success).toBe(false);
+  expect(accountsResponse.safeParse({ items: [{ ...depot, sharedBy: undefined }] }).success).toBe(false);
+  expect(accountsResponse.safeParse({ items: [{ ...depot, sharedBy: { username: 'bob' } }] }).success).toBe(false);
 });
 
 test('an empty depot has no statement and no holdings', () => {

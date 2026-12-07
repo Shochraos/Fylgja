@@ -7,10 +7,14 @@ import type { AccountHistory, DailySum, DayWindow, DepotStatementFigures, Holdin
 import type { Database, Transaction } from './database';
 import { accountDisplayName, depotDisplayName } from './item-display-name';
 import { newestFirst } from './postgres-depot-reads';
+import { heldLoginOf } from './postgres-held-login';
+import { sharer, sharerColumns, sharerOf, withSharedBy } from './postgres-shared-by';
+import type { SharePerson } from './postgres-user-lookup';
 import {
   accountAccess,
   accounts,
   balanceSnapshots,
+  bankLogins,
   bookings,
   closingBalances,
   depotAccess,
@@ -25,6 +29,7 @@ export interface AccountFigures {
   readonly id: string;
   readonly role: AccessRole;
   readonly loginId: string | null;
+  readonly sharedBy: SharePerson | null;
   readonly bankCode: string;
   readonly iban: string;
   readonly currency: string;
@@ -39,7 +44,8 @@ export interface AccountFigures {
 export interface DepotFigures {
   readonly id: string;
   readonly role: AccessRole;
-  readonly loginId: string;
+  readonly loginId: string | null;
+  readonly sharedBy: SharePerson | null;
   readonly bankCode: string;
   readonly depotNumber: string;
   readonly displayName: string;
@@ -154,17 +160,20 @@ export class PostgresNetWorthReads {
       .select({
         id: accounts.id,
         role: accountAccess.role,
-        loginId: accounts.loginId,
+        loginId: bankLogins.id,
         bankCode: accounts.bankCode,
         iban: accounts.iban,
         currency: accounts.currency,
         displayName: accountDisplayName(),
         accountKind: accounts.kind,
         through: syncState.through,
+        ...sharerColumns,
       })
       .from(accountAccess)
       .innerJoin(accounts, eq(accounts.id, accountAccess.accountId))
+      .leftJoin(bankLogins, heldLoginOf(accounts.loginId, userId))
       .leftJoin(syncState, eq(syncState.accountId, accounts.id))
+      .leftJoin(sharer, sharerOf(accountAccess.grantedBy))
       .where(eq(accountAccess.userId, userId))
       .orderBy(asc(accounts.createdAt), asc(accounts.id));
     if (rows.length === 0) return [];
@@ -172,7 +181,7 @@ export class PostgresNetWorthReads {
     const summaries = summarize(await this.#bankReads(tx, ids));
     const current = await this.#currentBalances(tx, ids);
     const sums = await this.#dailySums(tx, ids, since);
-    return rows.map((row) => ({
+    return rows.map(withSharedBy).map((row) => ({
       ...row,
       through: row.through ?? null,
       current: current.get(row.id) ?? null,
@@ -186,13 +195,16 @@ export class PostgresNetWorthReads {
       .select({
         id: depots.id,
         role: depotAccess.role,
-        loginId: depots.loginId,
+        loginId: bankLogins.id,
         bankCode: depots.bankCode,
         depotNumber: depots.depotNumber,
         displayName: depotDisplayName(),
+        ...sharerColumns,
       })
       .from(depotAccess)
       .innerJoin(depots, eq(depots.id, depotAccess.depotId))
+      .leftJoin(bankLogins, heldLoginOf(depots.loginId, userId))
+      .leftJoin(sharer, sharerOf(depotAccess.grantedBy))
       .where(eq(depotAccess.userId, userId))
       .orderBy(asc(depots.createdAt), asc(depots.id));
     if (rows.length === 0) return [];
@@ -209,7 +221,7 @@ export class PostgresNetWorthReads {
     });
     const statements = groupBy(recent, (statement) => statement.depotId);
     const latest = new Map(newest.map((statement) => [statement.depotId, withHoldings(statement)]));
-    return rows.map((row) => ({
+    return rows.map(withSharedBy).map((row) => ({
       ...row,
       statements: (statements.get(row.id) ?? []).map(withHoldings),
       latest: latest.get(row.id) ?? null,

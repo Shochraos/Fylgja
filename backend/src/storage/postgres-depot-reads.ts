@@ -2,7 +2,10 @@ import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { Database } from './database';
 import { depotDisplayName } from './item-display-name';
-import { depotAccess, depotHoldings, depotStatements, depots } from './schema';
+import { heldLoginOf } from './postgres-held-login';
+import { sharer, sharerColumns, sharerOf, withSharedBy } from './postgres-shared-by';
+import type { SharePerson } from './postgres-user-lookup';
+import { bankLogins, depotAccess, depotHoldings, depotStatements, depots } from './schema';
 
 export interface StatementRecord {
   readonly id: number;
@@ -19,7 +22,9 @@ export interface DepotSummary {
   readonly bankCode: string;
   readonly depotNumber: string;
   readonly displayName: string;
-  readonly loginId: string;
+  readonly loginId: string | null;
+  readonly synced: true;
+  readonly sharedBy: SharePerson | null;
   readonly latest: StatementRecord | null;
 }
 
@@ -88,16 +93,20 @@ export class PostgresDepotReads {
         bankCode: depots.bankCode,
         depotNumber: depots.depotNumber,
         displayName: depotDisplayName(),
-        loginId: depots.loginId,
+        loginId: bankLogins.id,
+        ...sharerColumns,
       })
       .from(depotAccess)
       .innerJoin(depots, eq(depots.id, depotAccess.depotId))
+      .leftJoin(bankLogins, heldLoginOf(depots.loginId, userId))
+      .leftJoin(sharer, sharerOf(depotAccess.grantedBy))
       .where(eq(depotAccess.userId, userId))
       .orderBy(asc(depots.createdAt), asc(depots.id));
     if (rows.length === 0) return [];
     const latest = await this.#latestStatements(rows.map((row) => row.id));
-    return rows.map((row) => ({
+    return rows.map(withSharedBy).map((row) => ({
       ...row,
+      synced: true as const,
       latest: latest.get(row.id) ?? null,
     }));
   }

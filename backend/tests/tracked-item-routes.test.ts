@@ -213,6 +213,8 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
           displayName: 'Daily',
           accountKind: 'checking',
           loginId,
+          synced: true,
+          sharedBy: null,
           balance: null,
           through: null,
           lastRun: null,
