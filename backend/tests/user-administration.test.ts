@@ -93,6 +93,9 @@ test('refuses self disable and self delete before the store', async () => {
   const deps = { store, now };
   expect(await setDisabled(deps, actor, actorId, true)).toBe('selfAction');
   expect(await deleteUser(deps, actor, actorId)).toBe('selfAction');
+  const lettered = { ...actor, id: '0000000a-0000-4000-8000-00000000000b' };
+  expect(await setDisabled(deps, lettered, lettered.id.toUpperCase(), true)).toBe('selfAction');
+  expect(await deleteUser(deps, lettered, lettered.id.toUpperCase())).toBe('selfAction');
   expect(store.calls).toEqual([]);
   expect(await setDisabled(deps, actor, actorId, false)).toBe('done');
   expect(await setAdmin(deps, actorId, false)).toBe('done');

@@ -284,6 +284,18 @@ describe.skipIf(!databaseAvailable)('admin user routes', () => {
     });
   });
 
+  test('an admin may not disable or delete themselves through an uppercase id', async () => {
+    await withServer(async (server) => {
+      const root = await seedUser(server.app, 'root', true);
+      await seedUser(server.app, 'second', true);
+      const cookie = await signIn(server, 'root');
+      const upper = root.id.toUpperCase();
+      await expectFailure(await server.post(`/api/admin/users/${upper}/disable`, {}, cookie), 403, 'selfAction');
+      await expectFailure(await server.send('DELETE', `/api/admin/users/${upper}`, {}, cookie), 403, 'selfAction');
+      expect(await server.app.users.findById(root.id)).toMatchObject({ disabled: false });
+    });
+  });
+
   test('an unknown or malformed id answers 404 notFound and a bad admin flag 400', async () => {
     await withServer(async (server) => {
       const root = await seedUser(server.app, 'root', true);
