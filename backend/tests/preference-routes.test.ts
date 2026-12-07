@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { createPreferenceRoutes } from '../src/http/preference-routes';
+import { createServerApp } from '../src/http/server-app';
 import { defaultPreferences } from '../src/preferences/preference-values';
 import { type DashboardOptions, defaultViewOptions } from '../src/preferences/view-options';
+import { PostgresUserPreferences } from '../src/storage/postgres-user-preferences';
+import { PostgresViewOptions } from '../src/storage/postgres-view-options';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
 import { type ApiServer, apiServerStart, withServer } from './fixtures/api-server';
 import { grantViewer, type Reader, seedAccount, seedReader, signedIn } from './fixtures/read-api-data';
@@ -52,6 +55,18 @@ async function readOptions(server: ApiServer, page: string, cookie: string): Pro
 
 async function setCurrency(server: ApiServer, accountId: string, currency: string): Promise<void> {
   await server.sql`update accounts set currency = ${currency} where id = ${accountId}`;
+}
+
+class MissingUserPreferences extends PostgresUserPreferences {
+  override async change(): Promise<'userMissing'> {
+    return 'userMissing';
+  }
+}
+
+class MissingUserViewOptions extends PostgresViewOptions {
+  override async replace(): Promise<'userMissing'> {
+    return 'userMissing';
+  }
 }
 
 async function member(server: ApiServer, username: string): Promise<Reader> {
@@ -307,6 +322,49 @@ describe.skipIf(!databaseAvailable)('preference routes', () => {
       expect(await server.app.preferences.read(bob.userId)).toEqual(defaultPreferences);
       await expectAnswer(await call(server, 'DELETE', '/api/preferences/views/categories', bob.cookie), 204);
       expect(await readOptions(server, 'categories', alice.cookie)).toEqual(categories);
+    });
+  });
+
+  test('a user deleted during PATCH or PUT answers signInRequired', async () => {
+    await withServer(async (server) => {
+      const alice = await member(server, 'alice');
+      const app = createServerApp(
+        { ...server.app, preferences: new MissingUserPreferences(server.app.db), viewOptions: new MissingUserViewOptions(server.app.db) },
+        { accessLog: () => undefined },
+      );
+      const headers = {
+        cookie: alice.cookie,
+        origin: server.origin,
+        host: new URL(server.origin).host,
+        'content-type': 'application/json',
+      };
+      const writes: [string, string, unknown][] = [
+        ['PATCH', '/api/preferences', { theme: 'dark' }],
+        ['PUT', '/api/preferences/views/categories', categories],
+      ];
+      for (const [method, path, body] of writes)
+        await expectAnswer(
+          await app.request(`${server.origin}${path}`, { method, headers, body: JSON.stringify(body) }),
+          401,
+          'signInRequired',
+        );
+    });
+  });
+
+  test('GET merges a stored object field by field over the defaults', async () => {
+    await withServer(async (server) => {
+      const alice = await member(server, 'alice');
+      const stored = { ...dashboard, history: '36m', sections: { recentTransactions: false, comingUp: 'no' }, footer: true };
+      await server.sql`
+        insert into user_view_options (user_id, page, options, updated_at)
+        values (${alice.userId}, 'dashboard', (${JSON.stringify(stored)}::text)::jsonb, now())`;
+      const [row] = await server.sql`select jsonb_typeof(options) as kind from user_view_options where user_id = ${alice.userId}`;
+      expect(row?.kind).toBe('object');
+      expect(await readOptions(server, 'dashboard', alice.cookie)).toEqual({
+        ...dashboard,
+        history: '12m',
+        sections: { recentTransactions: false, comingUp: true },
+      });
     });
   });
 });

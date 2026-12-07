@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { colourSchemes, locales, type Preferences, startPages, themes, weekStarts } from './preference-values';
 
-const preferenceChange = z.strictObject({
+export const preferenceChangeSchema = z.strictObject({
   locale: z.enum(locales).exactOptional(),
   weekStart: z.enum(weekStarts).exactOptional(),
   theme: z.enum(themes).exactOptional(),
@@ -14,7 +14,7 @@ const preferenceChange = z.strictObject({
 export type PreferenceChange = { readonly change: Partial<Preferences> } | { readonly reason: 'preferencesInvalid' };
 
 export function parsePreferenceChange(input: Record<string, unknown>): PreferenceChange {
-  const parsed = preferenceChange.safeParse(input);
+  const parsed = preferenceChangeSchema.safeParse(input);
   if (!parsed.success || Object.keys(parsed.data).length === 0) return { reason: 'preferencesInvalid' };
   return { change: parsed.data };
 }

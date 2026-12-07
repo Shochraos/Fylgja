@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
 import { describeRoute, validator } from 'hono-openapi';
 import type { ZodType } from 'zod';
-import { parsePreferenceChange } from '../preferences/preference-change';
-import { parseViewOptions, readViewOptions, sameCurrency } from '../preferences/view-options';
+import { parsePreferenceChange, preferenceChangeSchema } from '../preferences/preference-change';
+import { checkTrendAccounts } from '../preferences/trend-accounts';
+import { parseViewOptions, readViewOptions, viewOptionsSchema } from '../preferences/view-options';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
@@ -10,13 +11,7 @@ import { notFoundParam } from './item-param';
 import { jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
-import {
-  changedPreferencesResponse,
-  preferenceChangeBody,
-  viewOptionsBody,
-  viewOptionsResponse,
-  viewPageParam,
-} from './preference-schemas';
+import { changedPreferencesResponse, viewOptionsResponse, viewPageParam } from './preference-schemas';
 import { sessionGuard, signedInFailures } from './session-guard';
 import { writeFailures, writeGuards } from './write-guards';
 
@@ -50,7 +45,7 @@ export function createPreferenceRoutes(context: AppContext) {
       writes,
       signedIn,
       jsonObject,
-      bodyRefusedAs(preferenceChangeBody, 'preferencesInvalid'),
+      bodyRefusedAs(preferenceChangeSchema, 'preferencesInvalid'),
       async (c) => {
         const parsed = parsePreferenceChange(c.req.valid('json'));
         if ('reason' in parsed) return fail(c, parsed.reason);
@@ -84,7 +79,7 @@ export function createPreferenceRoutes(context: AppContext) {
       signedIn,
       viewPage,
       jsonObject,
-      bodyRefusedAs(viewOptionsBody, 'viewOptionsInvalid'),
+      bodyRefusedAs(viewOptionsSchema, 'viewOptionsInvalid'),
       async (c) => {
         const { page } = c.req.valid('param');
         const userId = c.var.user.id;
@@ -92,9 +87,8 @@ export function createPreferenceRoutes(context: AppContext) {
         if ('reason' in parsed) return fail(c, parsed.reason);
         const trendAccounts = 'trendAccounts' in parsed.options ? (parsed.options.trendAccounts ?? []) : [];
         if (trendAccounts.length > 0) {
-          const currencies = await context.readableAccounts.currencies(userId);
-          if (trendAccounts.some((id) => !currencies.has(id))) return fail(c, 'notFound');
-          if (!sameCurrency(trendAccounts, currencies)) return fail(c, 'viewOptionsInvalid');
+          const checked = checkTrendAccounts(trendAccounts, await context.readableAccounts.currencies(userId));
+          if ('reason' in checked) return fail(c, checked.reason);
         }
         const saved = await context.viewOptions.replace(userId, page, parsed.options, context.clock());
         return saved === 'saved' ? c.json({ options: parsed.options }, 200) : fail(c, 'signInRequired');

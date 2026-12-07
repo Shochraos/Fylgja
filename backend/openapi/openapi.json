@@ -16103,9 +16103,58 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": {},
-                "propertyNames": {
-                  "type": "string"
+                "additionalProperties": false,
+                "properties": {
+                  "colourScheme": {
+                    "enum": [
+                      "mono",
+                      "kanagawa",
+                      "catppuccin",
+                      "nord",
+                      "gruvbox",
+                      "rose-pine",
+                      "petrol"
+                    ],
+                    "type": "string"
+                  },
+                  "compactTables": {
+                    "type": "boolean"
+                  },
+                  "hideAmounts": {
+                    "type": "boolean"
+                  },
+                  "locale": {
+                    "enum": [
+                      "en-DE",
+                      "en-GB",
+                      "en-US",
+                      "de-DE"
+                    ],
+                    "type": "string"
+                  },
+                  "startPage": {
+                    "enum": [
+                      "dashboard",
+                      "categories",
+                      "forecast"
+                    ],
+                    "type": "string"
+                  },
+                  "theme": {
+                    "enum": [
+                      "system",
+                      "light",
+                      "dark"
+                    ],
+                    "type": "string"
+                  },
+                  "weekStart": {
+                    "enum": [
+                      "monday",
+                      "sunday"
+                    ],
+                    "type": "string"
+                  }
                 },
                 "type": "object"
               }
@@ -16457,9 +16506,11 @@
                                 {
                                   "items": {
                                     "format": "uuid",
-                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                     "type": "string"
                                   },
+                                  "maxItems": 20,
+                                  "minItems": 1,
                                   "type": "array"
                                 },
                                 {
@@ -16602,11 +16653,104 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": {},
-                "propertyNames": {
-                  "type": "string"
-                },
-                "type": "object"
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "compareLastMonth": {
+                        "type": "boolean"
+                      },
+                      "countInvestments": {
+                        "type": "boolean"
+                      },
+                      "history": {
+                        "enum": [
+                          "6m",
+                          "12m",
+                          "24m",
+                          "all"
+                        ],
+                        "type": "string"
+                      },
+                      "panelOpen": {
+                        "type": "boolean"
+                      },
+                      "sections": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "comingUp": {
+                            "type": "boolean"
+                          },
+                          "recentTransactions": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "recentTransactions",
+                          "comingUp"
+                        ],
+                        "type": "object"
+                      },
+                      "shadeWeekends": {
+                        "type": "boolean"
+                      },
+                      "showProjection": {
+                        "type": "boolean"
+                      },
+                      "subtractCreditCards": {
+                        "type": "boolean"
+                      },
+                      "trendAccounts": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "panelOpen",
+                      "trendAccounts",
+                      "showProjection",
+                      "compareLastMonth",
+                      "shadeWeekends",
+                      "countInvestments",
+                      "subtractCreditCards",
+                      "history",
+                      "sections"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "groupSmallShares": {
+                        "type": "boolean"
+                      },
+                      "includePending": {
+                        "type": "boolean"
+                      },
+                      "panelOpen": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "panelOpen",
+                      "groupSmallShares",
+                      "includePending"
+                    ],
+                    "type": "object"
+                  }
+                ]
               }
             }
           },
@@ -16672,9 +16816,11 @@
                                 {
                                   "items": {
                                     "format": "uuid",
-                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                     "type": "string"
                                   },
+                                  "maxItems": 20,
+                                  "minItems": 1,
                                   "type": "array"
                                 },
                                 {

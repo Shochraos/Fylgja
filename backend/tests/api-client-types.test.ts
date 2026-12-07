@@ -244,6 +244,22 @@ export async function depotRemoved(client: ApiClient, id: string): Promise<boole
   return (await client.api.depots[':id'].$delete({ param: { id } }, jsonType)).status === 204;
 }
 
+export async function savedTheme(client: ApiClient): Promise<string | undefined> {
+  const response = await client.api.preferences.$patch({ json: { theme: 'dark', hideAmounts: true } });
+  if (response.status === 200) return (await response.json()).preferences.theme;
+  if (response.status === 400) return (await response.json()).error;
+  return undefined;
+}
+
+export async function savedCategoriesOptions(client: ApiClient): Promise<boolean | undefined> {
+  const response = await client.api.preferences.views[':page'].$put({
+    param: { page: 'categories' },
+    json: { panelOpen: true, groupSmallShares: false, includePending: true },
+  });
+  if (response.status === 200) return (await response.json()).options.panelOpen;
+  return undefined;
+}
+
 test('the typed client narrows the health body by status', async () => {
   await withOfflineContext(async (context) => {
     const api = createApi(context);

@@ -5,13 +5,12 @@ const maxTrendAccounts = 20;
 
 const trendAccounts = z
   .array(z.guid())
+  .min(1)
   .transform((ids) => [...new Set(ids.map((id) => id.toLowerCase()))])
-  .pipe(z.array(z.string()).min(1).max(maxTrendAccounts))
+  .pipe(z.array(z.guid()).min(1).max(maxTrendAccounts))
   .nullable();
 
-export const histories = ['6m', '12m', '24m', 'all'] as const;
-
-const history = z.enum(histories);
+const history = z.enum(['6m', '12m', '24m', 'all']);
 
 const sections = z.strictObject({ recentTransactions: z.boolean(), comingUp: z.boolean() });
 
@@ -32,6 +31,8 @@ const categoriesSchema = z.strictObject({
   groupSmallShares: z.boolean(),
   includePending: z.boolean(),
 });
+
+export const viewOptionsSchema = z.union([dashboardSchema, categoriesSchema]);
 
 export type DashboardOptions = z.output<typeof dashboardSchema>;
 
