@@ -476,7 +476,7 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
       await new PostgresLoginRuns(db).replaceListing(held.loginId, standardListing, listedAt);
       expect(await items.accountLogin(held.accountId)).toBe(held.loginId);
       expect(await items.depotLogin(held.depotId)).toBe(held.loginId);
-      expect(await items.removeAccount(held.accountId)).toBe('done');
+      expect(await items.removeAccount(alice, held.accountId)).toBe('done');
       expect(await rowCounts(sql)).toEqual(
         eachTable(2, {
           accounts: 1,
@@ -495,7 +495,7 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
       expect(await sql`select id from depots`).toEqual([{ id: other.depotId }]);
       expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: standardListing.length }]);
       for (const id of [held.accountId, missing, 'not-a-uuid']) {
-        expect(await items.removeAccount(id)).toBe('notFound');
+        expect(await items.removeAccount(alice, id)).toBe('notFound');
         expect(await items.accountLogin(id)).toBeUndefined();
       }
       for (const id of [held.depotId, missing, 'not-a-uuid']) {
@@ -505,14 +505,16 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
     });
   });
 
-  test('an account without a login answers notFound for its login and its removal and keeps its rows', async () => {
+  test('an account without a login answers undefined for its login and its last owner removes it with its history', async () => {
     await withItems(async ({ sql, items }) => {
       const alice = await seedBareUser(sql, 'alice');
       const held = await seedHeldData(sql, alice, 'first');
       await sql`update accounts set login_id = null where id = ${held.accountId}`;
       expect(await items.accountLogin(held.accountId)).toBeUndefined();
-      expect(await items.removeAccount(held.accountId)).toBe('notFound');
-      expect(await rowCounts(sql)).toEqual(eachTable(1));
+      expect(await items.removeAccount(alice, held.accountId)).toBe('done');
+      expect(await rowCounts(sql)).toEqual(
+        eachTable(0, { bank_logins: 1, depots: 1, depot_access: 1, depot_statements: 1, depot_holdings: 1 }),
+      );
     });
   });
 
@@ -521,11 +523,11 @@ describe.skipIf(!databaseAvailable)('postgres tracked items', () => {
       const alice = await seedBareUser(sql, 'alice');
       const held = await seedHeldData(sql, alice, 'first');
       await withHeldLock(sql, `finance-tracker-login:${held.loginKey}`, async () => {
-        expect(await items.removeAccount(held.accountId)).toBe('syncRunning');
+        expect(await items.removeAccount(alice, held.accountId)).toBe('syncRunning');
         expect(await items.removeDepot(held.depotId)).toBe('syncRunning');
       });
       await withHeldLock(sql, `finance-tracker:${held.accountKey}`, async () => {
-        expect(await items.removeAccount(held.accountId)).toBe('syncRunning');
+        expect(await items.removeAccount(alice, held.accountId)).toBe('syncRunning');
       });
       expect(await rowCounts(sql)).toEqual(eachTable(1));
     });

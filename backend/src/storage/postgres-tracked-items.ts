@@ -5,11 +5,12 @@ import type { BankKind, EntryKind } from '../banking/listed-entry';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import type { Database, Transaction } from './database';
 import { paddedDepotNumber } from './depot-number';
+import { type RemoveResult, removeAccountFor } from './postgres-account-removal';
 import { hasPostgresError } from './postgres-errors';
-import { deleteAccounts, deleteDepots } from './postgres-login-deletion';
+import { deleteDepots } from './postgres-login-deletion';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { accountAccess, accounts, bankLoginListing, bankLogins, depotAccess, depots } from './schema';
-import { accountLockQuery, trackingLockQuery, tryAdvisoryXactLock, tryLoginLock } from './sync-locks';
+import { trackingLockQuery, tryLoginLock } from './sync-locks';
 import { isStoredUuid, isUuid } from './uuid-text';
 
 const lockNotAvailable = { sqlState: '55P03' } as const;
@@ -60,8 +61,6 @@ export interface AccountChange {
 export interface DepotChange {
   readonly displayName?: string;
 }
-
-export type RemoveResult = 'done' | 'notFound' | 'syncRunning';
 
 type Reader = Database | Transaction;
 
@@ -292,17 +291,9 @@ export class PostgresTrackedItems {
     return updated.length === 1 ? 'done' : 'notFound';
   }
 
-  async removeAccount(accountId: string): Promise<RemoveResult> {
-    if (!isUuid(accountId)) return 'notFound';
-    return this.#db.transaction(async (tx) => {
-      const [row] = await tx.select({ loginId: accounts.loginId }).from(accounts).where(eq(accounts.id, accountId));
-      if (row === undefined || row.loginId === null) return 'notFound';
-      const lock = await tryLoginLock(tx, row.loginId);
-      if (lock === 'gone') return 'notFound';
-      if (lock === 'busy' || !(await tryAdvisoryXactLock(tx, accountLockQuery(accountId)))) return 'syncRunning';
-      await deleteAccounts(tx, [accountId]);
-      return 'done';
-    }, readCommitted);
+  async removeAccount(userId: string, accountId: string): Promise<RemoveResult> {
+    if (!isUuid(userId) || !isUuid(accountId)) return 'notFound';
+    return this.#db.transaction((tx) => removeAccountFor(tx, userId.toLowerCase(), accountId.toLowerCase()), readCommitted);
   }
 
   async removeDepot(depotId: string): Promise<RemoveResult> {

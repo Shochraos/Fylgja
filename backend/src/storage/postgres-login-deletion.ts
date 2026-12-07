@@ -1,5 +1,6 @@
 import { inArray, type SQL } from 'drizzle-orm';
 import type { Transaction } from './database';
+import { detachAccount, lockAccountOwners, lockAccountRows } from './postgres-account-detach';
 import {
   accountAccess,
   accounts,
@@ -60,8 +61,13 @@ export async function deleteAccounts(tx: Transaction, accountIds: readonly strin
   await tx.delete(accounts).where(inArray(accounts.id, accountIds));
 }
 
-async function lockLoginRows(tx: Transaction, loginIds: readonly string[]): Promise<void> {
-  await tx.select({ id: bankLogins.id }).from(bankLogins).where(inArray(bankLogins.id, loginIds)).for('update');
+async function lockLoginHolders(tx: Transaction, loginIds: readonly string[]): Promise<ReadonlyMap<string, string | null>> {
+  const rows = await tx
+    .select({ id: bankLogins.id, userId: bankLogins.userId })
+    .from(bankLogins)
+    .where(inArray(bankLogins.id, loginIds))
+    .for('update');
+  return new Map(rows.map((row) => [row.id, row.userId]));
 }
 
 function accountIdsOn(tx: Transaction, loginIds: readonly string[]): Promise<string[]> {
@@ -72,15 +78,31 @@ function depotIdsOn(tx: Transaction, loginIds: readonly string[]): Promise<strin
   return idsOf(tx.select({ id: depots.id }).from(depots).where(inArray(depots.loginId, loginIds)));
 }
 
+async function detachJointAccounts(
+  tx: Transaction,
+  accountIds: readonly string[],
+  holders: ReadonlyMap<string, string | null>,
+): Promise<string[]> {
+  const locked = await lockAccountRows(tx, accountIds);
+  const owners = await lockAccountOwners(tx, accountIds);
+  const deleted: string[] = [];
+  for (const { id, loginId } of locked) {
+    const holder = loginId === null ? null : (holders.get(loginId) ?? null);
+    if ((owners.get(id) ?? []).some((owner) => owner !== holder)) await detachAccount(tx, id, holder);
+    else deleted.push(id);
+  }
+  return deleted;
+}
+
 export async function deleteLoginsWithData(tx: Transaction, requested: readonly string[]): Promise<'done' | 'syncRunning'> {
   const loginIds = await lockPresentLogins(tx, requested);
   if (loginIds === 'syncRunning') return 'syncRunning';
   if (loginIds.length === 0) return 'done';
-  await lockLoginRows(tx, loginIds);
+  const holders = await lockLoginHolders(tx, loginIds);
   const accountIds = await accountIdsOn(tx, loginIds);
   if (!(await lockAll(tx, accountIds, accountLockQuery))) return 'syncRunning';
   await deleteDepots(tx, await depotIdsOn(tx, loginIds));
-  await deleteAccounts(tx, accountIds);
+  await deleteAccounts(tx, await detachJointAccounts(tx, accountIds, holders));
   await tx.delete(bankLoginListing).where(inArray(bankLoginListing.loginId, loginIds));
   await tx.delete(bankLogins).where(inArray(bankLogins.id, loginIds));
   return 'done';

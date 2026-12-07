@@ -55,6 +55,70 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
     });
   });
 
+  test('deleting the holder keeps a joint account for its co-owner, detached', async () => {
+    await withDeletion(async (db, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const joint = await seedHeldData(sql, alice, 'alice-login');
+      await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${bob}, 'owner')`;
+      expect(await remove(db, alice)).toBe('done');
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: joint.accountId, login_id: null }]);
+      expect(await sql`select user_id from account_access`).toEqual([{ user_id: bob }]);
+      expect(await rowCounts(sql)).toEqual(
+        eachTable(1, { bank_logins: 0, depots: 0, depot_access: 0, depot_statements: 0, depot_holdings: 0 }),
+      );
+    });
+  });
+
+  test('deletes a detached account the user alone owned and keeps one another user co-owns', async () => {
+    await withDeletion(async (db, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const carol = await seedBareUser(sql, 'carol');
+      const sole = await seedHeldData(sql, bob, 'bob-login');
+      const joint = await seedHeldData(sql, carol, 'carol-login');
+      await sql`insert into account_access (account_id, user_id, role) values (${sole.accountId}, ${alice}, 'owner')`;
+      await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${alice}, 'owner')`;
+      await sql`delete from account_access where user_id in (${bob}, ${carol})`;
+      await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${bob}, 'owner')`;
+      await sql`insert into account_access (account_id, user_id, role) values (${sole.accountId}, ${carol}, 'viewer')`;
+      await sql`update accounts set login_id = null`;
+      expect(await remove(db, alice)).toBe('done');
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: joint.accountId, login_id: null }]);
+      expect(await sql`select account_id, user_id from account_access`).toEqual([{ account_id: joint.accountId, user_id: bob }]);
+      expect(await sql`select count(*)::int as n from bookings where account_id = ${sole.accountId}`).toEqual([{ n: 0 }]);
+      expect(await sql`select count(*)::int as n from bookings where account_id = ${joint.accountId}`).toEqual([{ n: 1 }]);
+    });
+  });
+
+  test('refuses with syncRunning and deletes nothing while a detached account it would delete is locked', async () => {
+    await withDeletion(async (db, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const sole = await seedHeldData(sql, bob, 'bob-login');
+      await sql`update account_access set user_id = ${alice} where account_id = ${sole.accountId}`;
+      await sql`update accounts set login_id = null`;
+      await withHeldLock(sql, `finance-tracker:${sole.accountKey}`, async () => {
+        expect(await remove(db, alice)).toBe('syncRunning');
+      });
+      expect(await rowCounts(sql)).toEqual(perLogin);
+      expect(await userIds(sql)).toEqual([alice, bob]);
+      expect(await remove(db, alice)).toBe('done');
+      expect(await rowCounts(sql)).toEqual(
+        eachTable(1, {
+          accounts: 0,
+          sync_runs: 0,
+          bookings: 0,
+          pending_bookings: 0,
+          balance_snapshots: 0,
+          closing_balances: 0,
+          sync_state: 0,
+          account_access: 0,
+        }),
+      );
+    });
+  });
+
   test('deletes a user who holds no login', async () => {
     await withDeletion(async (db, sql) => {
       const alice = await seedBareUser(sql, 'alice');

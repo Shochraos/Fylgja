@@ -18,11 +18,19 @@ export function trackingLockQuery(userId: string): SQL {
 
 export type LoginLock = 'locked' | 'busy' | 'gone';
 
-export async function tryLoginLock(tx: Transaction, loginId: string): Promise<LoginLock> {
-  const rows = (await tx.execute(loginLockQuery(loginId))) as unknown as readonly { locked: unknown }[];
+async function tryRowLock(tx: Transaction, query: SQL): Promise<LoginLock> {
+  const rows = (await tx.execute(query)) as unknown as readonly { locked: unknown }[];
   requireValid(rows.length <= 1, 'stateUnreadable');
   if (rows.length === 0) return 'gone';
   return rows[0]?.locked === true ? 'locked' : 'busy';
+}
+
+export function tryLoginLock(tx: Transaction, loginId: string): Promise<LoginLock> {
+  return tryRowLock(tx, loginLockQuery(loginId));
+}
+
+export function tryAccountLock(tx: Transaction, accountId: string): Promise<LoginLock> {
+  return tryRowLock(tx, accountLockQuery(accountId));
 }
 
 export async function tryAdvisoryXactLock(tx: Transaction, query: SQL): Promise<boolean> {

@@ -410,7 +410,7 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
     });
   });
 
-  test('an account without a login reads with loginId null and answers 404 on removal', async () => {
+  test('an account without a login reads with loginId null and its last owner removes it', async () => {
     await withHarness(async (harness) => {
       const { cookie } = await signedIn(harness, 'alice');
       const loginId = await listedLogin(harness, cookie);
@@ -419,8 +419,33 @@ describe.skipIf(!databaseAvailable)('tracked item routes', () => {
       );
       await harness.server.sql`update accounts set login_id = null where id = ${accountId}`;
       expect((await items(harness, cookie)).map((item) => [item.id, item.loginId])).toEqual([[accountId, null]]);
-      await expectFailure(await harness.call('DELETE', `/api/accounts/${accountId}`, cookie), 404, 'notFound');
-      expect(await rowCounts(harness.server.sql)).toMatchObject({ accounts: 1, account_access: 1 });
+      const removed = await harness.call('DELETE', `/api/accounts/${accountId}`, cookie);
+      expect(`${removed.status} ${await removed.text()}`).toBe('204 ');
+      expect(await rowCounts(harness.server.sql)).toMatchObject({ accounts: 0, account_access: 0 });
+    });
+  });
+
+  test("the holder's DELETE detaches a joint account, a viewer's answers 404 and the co-owner's deletes it", async () => {
+    await withHarness(async (harness) => {
+      const alice = await signedIn(harness, 'alice');
+      const bob = await signedIn(harness, 'bob');
+      const carol = await signedIn(harness, 'carol');
+      const loginId = await listedLogin(harness, alice.cookie);
+      const accountId = await trackedId(
+        await harness.call('POST', `/api/bank-logins/${loginId}/accounts`, alice.cookie, { iban: fakeIng.iban, displayName: 'Giro' }),
+      );
+      await harness.server.sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${bob.userId}, 'owner')`;
+      await harness.server.sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${carol.userId}, 'viewer')`;
+      const detached = await harness.call('DELETE', `/api/accounts/${accountId.toUpperCase()}`, alice.cookie);
+      expect(`${detached.status} ${await detached.text()}`).toBe('204 ');
+      expect(await harness.server.sql`select login_id from accounts where id = ${accountId}`).toEqual([{ login_id: null }]);
+      await expectFailure(await harness.call('GET', `/api/accounts/${accountId}/bookings`, alice.cookie), 404, 'notFound');
+      expect((await harness.call('GET', `/api/accounts/${accountId}/bookings`, bob.cookie)).status).toBe(200);
+      await expectFailure(await harness.call('DELETE', `/api/accounts/${accountId}`, carol.cookie), 404, 'notFound');
+      await expectFailure(await harness.call('DELETE', `/api/accounts/${accountId}`, alice.cookie), 404, 'notFound');
+      const removed = await harness.call('DELETE', `/api/accounts/${accountId}`, bob.cookie);
+      expect(`${removed.status} ${await removed.text()}`).toBe('204 ');
+      expect(await rowCounts(harness.server.sql)).toMatchObject({ bank_logins: 1, accounts: 0, account_access: 0 });
     });
   });
 

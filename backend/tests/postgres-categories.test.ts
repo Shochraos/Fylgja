@@ -320,7 +320,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const ids = await seedBookings(sql, alice.held.accountId, days);
       const food = await created(categories, alice.userId, 'Food');
       expect(await categories.assign(alice.userId, ids, food)).toBe('done');
-      expect(await new PostgresTrackedItems(server.app.db).removeAccount(alice.held.accountId)).toBe('done');
+      expect(await new PostgresTrackedItems(server.app.db).removeAccount(alice.userId, alice.held.accountId)).toBe('done');
       expect(await assignments(sql, alice.userId)).toEqual([]);
       expect(shape(await categories.list(alice.userId))).toEqual([transfer, { name: 'Food', colour: 1, builtIn: null }]);
     });
@@ -391,10 +391,11 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
     await withCategories(async (fixture) => {
       const { sql, alice, bob } = fixture;
       const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
+      await sql`delete from account_access where account_id = ${alice.held.accountId} and user_id = ${bob.userId}`;
       const results = await racedWhileHeld(
         fixture,
         holdRow(bob.userId, held),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.held.accountId),
+        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
@@ -402,10 +403,28 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
     });
   });
 
+  test("assign mixing new and existing rows during the holder's detach answers notFound and keeps the co-owner's", async () => {
+    await withCategories(async (fixture) => {
+      const { sql, alice, bob } = fixture;
+      const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
+      const results = await racedWhileHeld(
+        fixture,
+        holdRow(alice.userId, existing),
+        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
+        (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
+      );
+      expect(results).toEqual(settled('done', 'notFound'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+      expect((await assignments(sql, bob.userId)).map((row) => row.booking_id)).toEqual([held]);
+      expect(await sql`select login_id from accounts where id = ${alice.held.accountId}`).toEqual([{ login_id: null }]);
+    });
+  });
+
   test('assign mixing new and existing rows while the user is deleted answers notFound', async () => {
     await withCategories(async (fixture) => {
       const { sql, alice, bob } = fixture;
       const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
+      await sql`delete from account_access where account_id = ${alice.held.accountId} and user_id = ${bob.userId}`;
       const results = await racedWhileHeld(
         fixture,
         holdRow(bob.userId, held),
@@ -415,6 +434,23 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       expect(results).toEqual(settled('done', 'notFound'));
       expect(await assignments(sql, alice.userId)).toEqual([]);
       expect(await categoryCount(sql, alice.userId)).toBe(0);
+    });
+  });
+
+  test('assign mixing new and existing rows while the holder is deleted and the account detached answers notFound', async () => {
+    await withCategories(async (fixture) => {
+      const { sql, alice, bob } = fixture;
+      const { held, existing, fresh, food } = await coOwnedAssignments(fixture);
+      const results = await racedWhileHeld(
+        fixture,
+        holdRow(alice.userId, existing),
+        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
+        (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
+      );
+      expect(results).toEqual(settled('done', 'notFound'));
+      expect(await assignments(sql, alice.userId)).toEqual([]);
+      expect((await assignments(sql, bob.userId)).map((row) => row.booking_id)).toEqual([held]);
+      expect(await sql`select login_id from accounts where id = ${alice.held.accountId}`).toEqual([{ login_id: null }]);
     });
   });
 
@@ -446,7 +482,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const results = await racedWhileHeld(
         fixture,
         (holder) => holder`select 1 from bookings where id = 'zz-booking' for update`,
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.held.accountId),
+        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
         (db) => new PostgresCategories(db).assign(alice.userId, renamed, food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
@@ -461,7 +497,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
         fixture,
         hold,
         (db) => new PostgresCategories(db).remove(alice.userId, food),
-        (db) => new PostgresTrackedItems(db).removeAccount(alice.held.accountId),
+        (db) => new PostgresTrackedItems(db).removeAccount(alice.userId, alice.held.accountId),
       );
       expect(results).toEqual(settled('done', 'done'));
       expect(await assignments(sql, alice.userId)).toEqual([]);
@@ -481,7 +517,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
         fixture,
         holdRow(alice.userId, 'mm-booking'),
         (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
-        (db) => new PostgresTrackedItems(db).removeAccount(bob.held.accountId),
+        (db) => new PostgresTrackedItems(db).removeAccount(bob.userId, bob.held.accountId),
       );
       expect(results).toEqual(settled('done', 'done'));
       expect(await assignments(sql, alice.userId)).toEqual([]);

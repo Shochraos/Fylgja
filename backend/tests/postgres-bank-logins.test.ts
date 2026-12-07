@@ -4,6 +4,7 @@ import { fakeIng } from '../src/banking/fints/fake-ing-bank';
 import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../src/storage/postgres-bank-logins';
+import { deleteLoginsWithData } from '../src/storage/postgres-login-deletion';
 import { eachTable, rowCounts, seedBareUser, seedHeldData, withHeldLock } from './fixtures/held-data';
 import { newKey, withClient } from './fixtures/postgres-store';
 import { isLoginLockFor, withStatementHook } from './fixtures/statement-hook';
@@ -358,6 +359,42 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
       expect(await credentials.state(held.loginId)).toBe('missing');
       expect(await logins.remove(alice, held.loginId)).toBe('notFound');
       expect(await sql`select id from users order by username`).toEqual([{ id: alice }, { id: bob }]);
+    });
+  });
+
+  test('remove the login and keep an account another user co-owns detached, deleting one only a viewer shares', async () => {
+    await withLogins(async ({ sql, logins }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const bob = await seedBareUser(sql, 'bob');
+      const joint = await seedHeldData(sql, alice, 'alice-login');
+      const viewed = await seedHeldData(sql, alice, 'alice-second');
+      await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${bob}, 'owner')`;
+      await sql`insert into account_access (account_id, user_id, role) values (${viewed.accountId}, ${bob}, 'viewer')`;
+      expect(await logins.remove(alice, joint.loginId)).toBe('done');
+      expect(await logins.remove(alice, viewed.loginId)).toBe('done');
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: joint.accountId, login_id: null }]);
+      expect(await sql`select account_id, user_id, role from account_access`).toEqual([
+        { account_id: joint.accountId, user_id: bob, role: 'owner' },
+      ]);
+      expect(await rowCounts(sql)).toEqual(
+        eachTable(1, { bank_logins: 0, depots: 0, depot_access: 0, depot_statements: 0, depot_holdings: 0 }),
+      );
+    });
+  });
+
+  test('deleting a login without a holder detaches every account that has an owner', async () => {
+    await withLogins(async ({ db, sql }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const owned = await seedHeldData(sql, alice, 'setup-login');
+      const orphan = await seedHeldData(sql, alice, 'orphan-login');
+      await sql`update accounts set login_id = ${owned.loginId} where id = ${orphan.accountId}`;
+      await sql`delete from account_access where account_id = ${orphan.accountId}`;
+      await sql`update bank_logins set user_id = null where id = ${owned.loginId}`;
+      expect(await db.transaction((tx) => deleteLoginsWithData(tx, [owned.loginId]))).toBe('done');
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: owned.accountId, login_id: null }]);
+      expect(await sql`select account_id, user_id, role from account_access`).toEqual([
+        { account_id: owned.accountId, user_id: alice, role: 'owner' },
+      ]);
     });
   });
 

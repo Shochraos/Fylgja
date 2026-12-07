@@ -1,0 +1,46 @@
+import { eq } from 'drizzle-orm';
+import type { Transaction } from './database';
+import { detachAccount, type LockedAccount, lockAccountOwners, lockAccountRows, removeOwnerAccess } from './postgres-account-detach';
+import { deleteAccounts } from './postgres-login-deletion';
+import { requireReadCommitted } from './read-committed';
+import { accounts, bankLogins } from './schema';
+import { tryAccountLock, tryLoginLock } from './sync-locks';
+
+export type RemoveResult = 'done' | 'notFound' | 'syncRunning';
+
+type LockedRemoval = { readonly kind: 'locked'; readonly account: LockedAccount } | { readonly kind: Exclude<RemoveResult, 'done'> };
+
+async function lockRemoval(tx: Transaction, accountId: string): Promise<LockedRemoval> {
+  const [row] = await tx.select({ loginId: accounts.loginId }).from(accounts).where(eq(accounts.id, accountId));
+  if (row === undefined) return { kind: 'notFound' };
+  const login = row.loginId === null ? 'none' : await tryLoginLock(tx, row.loginId);
+  if (login === 'busy') return { kind: 'syncRunning' };
+  const lock = await tryAccountLock(tx, accountId);
+  if (lock !== 'locked') return { kind: lock === 'gone' ? 'notFound' : 'syncRunning' };
+  const [account] = await lockAccountRows(tx, [accountId]);
+  if (account === undefined) return { kind: 'notFound' };
+  const loginHeld = login === 'locked' && account.loginId === row.loginId;
+  if (account.loginId !== null && !loginHeld) return { kind: 'syncRunning' };
+  return { kind: 'locked', account };
+}
+
+async function holderOf(tx: Transaction, loginId: string | null): Promise<string | null> {
+  if (loginId === null) return null;
+  const [login] = await tx.select({ userId: bankLogins.userId }).from(bankLogins).where(eq(bankLogins.id, loginId));
+  return login?.userId ?? null;
+}
+
+export async function removeAccountFor(tx: Transaction, userId: string, accountId: string): Promise<RemoveResult> {
+  await requireReadCommitted(tx);
+  const locked = await lockRemoval(tx, accountId);
+  if (locked.kind !== 'locked') return locked.kind;
+  const owners = (await lockAccountOwners(tx, [accountId])).get(accountId) ?? [];
+  if (!owners.includes(userId)) return 'notFound';
+  if (owners.length === 1) {
+    await deleteAccounts(tx, [accountId]);
+    return 'done';
+  }
+  if ((await holderOf(tx, locked.account.loginId)) === userId) await detachAccount(tx, accountId, userId);
+  else await removeOwnerAccess(tx, userId, accountId);
+  return 'done';
+}

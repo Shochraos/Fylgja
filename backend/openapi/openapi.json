@@ -365,7 +365,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Account deleted"
+            "description": "Account removed"
           },
           "400": {
             "content": {
@@ -480,7 +480,7 @@
             "description": "runInProgress, syncRunning"
           }
         },
-        "summary": "Stop tracking an account you own and delete its history"
+        "summary": "Remove an account you own for yourself; the last owner deletes it with its history"
       },
       "patch": {
         "operationId": "patchApiAccountsById",
