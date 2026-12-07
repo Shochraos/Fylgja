@@ -233,4 +233,44 @@ describe.skipIf(!databaseAvailable)('PostgresShares', () => {
       expect(await accessRows(sql, 'account', items.account)).toHaveLength(2);
     });
   });
+
+  test('neighbouring refusals keep their order', async () => {
+    await withShares(async ({ sql, shares, alice, bob, carol, items }) => {
+      expect(await shares.grant('depot', alice.userId, items.depot, { username: 'nobody', role: 'owner' }, grantedAt)).toEqual({
+        kind: 'invalidRequest',
+      });
+      expect(await shares.change('depot', alice.userId, items.depot, carol, 'owner')).toBe('notFound');
+      await insertAccess(sql, 'account', bob.held.accountId, carol, 'owner');
+      await insertAccess(sql, 'account', items.account, bob.userId, 'viewer');
+      for (const viewer of await seedUsers(sql, 18)) await insertAccess(sql, 'account', items.account, viewer, 'viewer');
+      expect(await shares.grant('account', alice.userId, items.account, { username: 'bob', role: 'viewer' }, grantedAt)).toEqual({
+        kind: 'alreadyShared',
+      });
+      expect(await shares.grant('account', alice.userId, items.account, { username: 'carol', role: 'owner' }, grantedAt)).toEqual({
+        kind: 'shareLimitReached',
+      });
+    });
+  });
+
+  test('an uppercase target ID is still the holder or the caller', async () => {
+    await withShares(async ({ shares, alice, carol, items }) => {
+      await granted(shares, 'account', alice.userId, items.account, { username: 'carol', role: 'owner' });
+      const holder = alice.userId.toUpperCase();
+      expect(await shares.revoke('account', carol, items.account, holder)).toBe('holderAccess');
+      expect(await shares.change('account', carol, items.account, holder, 'viewer')).toBe('holderAccess');
+      expect(await shares.change('account', alice.userId, items.account, holder, 'viewer')).toBe('selfAction');
+      expect(await shares.revoke('account', alice.userId, items.account, holder)).toBe('selfAction');
+    });
+  });
+
+  test('a co-owner grant records the co-owner as the granter', async () => {
+    await withShares(async ({ sql, shares, alice, bob, carol, items }) => {
+      await granted(shares, 'account', alice.userId, items.account, { username: 'carol', role: 'owner' });
+      const share = await granted(shares, 'account', carol, items.account, { username: 'bob', role: 'viewer' });
+      expect(share.sharedBy).toEqual(person('carol'));
+      expect((await accessRows(sql, 'account', items.account)).find((row) => row.user_id === bob.userId)?.granted_by).toBe(carol);
+      const listed = await shares.list('account', alice.userId, items.account);
+      expect(listed !== 'notFound' && listed.find((row) => row.userId === bob.userId)?.sharedBy).toEqual(person('carol'));
+    });
+  });
 });
