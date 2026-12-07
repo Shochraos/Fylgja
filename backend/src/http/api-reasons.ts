@@ -45,6 +45,11 @@ export const apiReasons = [
   'colourInvalid',
   'categoryBuiltIn',
   'categoryLimitReached',
+  'nameInvalid',
+  'currencyInvalid',
+  'amountInvalid',
+  'dayInvalid',
+  'manualLimitReached',
   'settingsWriteFailed',
   'internalError',
 ] as const;
@@ -96,6 +101,11 @@ export const apiReasonStatus = {
   colourInvalid: 400,
   categoryBuiltIn: 409,
   categoryLimitReached: 409,
+  nameInvalid: 400,
+  currencyInvalid: 400,
+  amountInvalid: 400,
+  dayInvalid: 400,
+  manualLimitReached: 409,
   settingsWriteFailed: 500,
   internalError: 500,
 } as const satisfies Record<ApiReason, ContentfulStatusCode>;
