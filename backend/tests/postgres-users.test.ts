@@ -112,6 +112,41 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
     });
   });
 
+  test('sets the display name and answers the changed user', async () => {
+    await withUsers(async (store, sql) => {
+      const user = await created(store, 'gina');
+      const renamed = await store.setDisplayName(user.id.toUpperCase(), 'Gina G', later);
+      expect(renamed).toEqual({ ...user, displayName: 'Gina G' });
+      expect(await store.findById(user.id)).toEqual({ ...user, displayName: 'Gina G' });
+      expect(await sql`select display_name, updated_at from users`).toEqual([{ display_name: 'Gina G', updated_at: later }]);
+    });
+  });
+
+  test('setDisplayName misses an unknown or non-uuid id', async () => {
+    await withUsers(async (store) => {
+      const user = await created(store, 'hank');
+      expect(await store.setDisplayName('00000000-0000-4000-8000-000000000000', 'X', later)).toBeUndefined();
+      expect(await store.setDisplayName('not-a-uuid', 'X', later)).toBeUndefined();
+      expect(await store.findById(user.id)).toEqual(user);
+    });
+  });
+
+  test('setDisplayName writes in read committed when the database default is repeatable read', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        await sql.unsafe(`alter database ${database.name} set default_transaction_isolation = 'repeatable read'`);
+        const db = openDatabase(database);
+        try {
+          const store = new PostgresUserStore(db);
+          const user = await created(store, 'iris');
+          expect(await store.setDisplayName(user.id, 'Iris', later)).toMatchObject({ displayName: 'Iris' });
+        } finally {
+          await closeDatabase(db);
+        }
+      });
+    });
+  });
+
   test('reports disabled users', async () => {
     await withUsers(async (store, sql) => {
       const user = await created(store, 'dave');

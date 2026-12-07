@@ -32,6 +32,18 @@ test('accepts 64 KiB and refuses one byte more', async () => {
   expect(await readJsonBody(post(`${exact} `, 'application/json'))).toBe('invalidRequest');
 });
 
+test('takes a larger limit for one route and refuses one byte more', async () => {
+  const exact = `{"a":"${'x'.repeat(100_000 - 8)}"}`;
+  expect(await readJsonBody(post(exact, 'application/json'), 100_000)).toEqual({ a: 'x'.repeat(100_000 - 8) });
+  expect(await readJsonBody(post(`${exact} `, 'application/json'), 100_000)).toBe('invalidRequest');
+  const declared = new Request('http://localhost/api/x', {
+    method: 'POST',
+    body: exact,
+    headers: { 'content-type': 'application/json', 'content-length': '100001' },
+  });
+  expect(await readJsonBody(declared, 100_000)).toBe('invalidRequest');
+});
+
 test('refuses an oversized stream without a length', async () => {
   const chunk = new Uint8Array(16_384).fill(0x20);
   let sent = 0;

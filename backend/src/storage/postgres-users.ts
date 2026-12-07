@@ -1,8 +1,11 @@
 import { eq } from 'drizzle-orm';
 import type { NewUser, UserRecord, UserStore } from '../auth/auth-store';
 import type { Database, Transaction } from './database';
+import { requireReadCommitted } from './read-committed';
 import { users } from './schema';
 import { isUuid } from './uuid-text';
+
+const readCommitted = { isolationLevel: 'read committed' } as const;
 
 export const userColumns = {
   id: users.id,
@@ -71,5 +74,18 @@ export class PostgresUserStore implements UserStore {
       .update(users)
       .set({ passwordHash: hash, mustChangePassword: mustChange, updatedAt: now, passwordChangedAt: now })
       .where(eq(users.id, id));
+  }
+
+  async setDisplayName(id: string, displayName: string, now: Date): Promise<UserRecord | undefined> {
+    if (!isUuid(id)) return undefined;
+    return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
+      const [row] = await tx
+        .update(users)
+        .set({ displayName, updatedAt: now })
+        .where(eq(users.id, id.toLowerCase()))
+        .returning(userColumns);
+      return row === undefined ? undefined : toRecord(row);
+    }, readCommitted);
   }
 }

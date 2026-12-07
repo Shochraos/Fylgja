@@ -14,6 +14,7 @@ import { createManualBankRoutes } from './manual-bank-routes';
 import { createManualEntryRoutes } from './manual-entry-routes';
 import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } from './net-worth-routes';
 import { createOidcRoutes } from './oidc-routes';
+import { createProfileRoutes } from './profile-routes';
 import { createSetupRoutes } from './setup-routes';
 import { createShareRoutes } from './share-routes';
 import { createSpendingRoutes } from './spending-routes';
@@ -45,7 +46,8 @@ export function createApi(context: AppContext) {
     .route('/manual-accounts', createManualEntryRoutes(context))
     .route('/manual-accounts', createShareRoutes(context, 'manualAccount'))
     .route('/users', createUserLookupRoutes(context))
-    .route('/spending', createSpendingRoutes(context));
+    .route('/spending', createSpendingRoutes(context))
+    .route('/profile', createProfileRoutes(context));
 }
 
 export type AppType = ReturnType<typeof createApi>;

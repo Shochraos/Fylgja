@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createSetupRoutes } from '../src/http/setup-routes';
+import { defaultPreferences } from '../src/preferences/preference-values';
 import { routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
@@ -40,7 +41,7 @@ describe.skipIf(!databaseAvailable)('setup routes', () => {
       expect(cookie).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
       const me = await get('/api/auth/me', cookie);
       expect(me.status).toBe(200);
-      expect(await me.json()).toEqual({ user: body.user });
+      expect(await me.json()).toEqual({ user: body.user, hasPhoto: false, preferences: defaultPreferences });
       expect(await (await get('/api/setup')).json()).toEqual({ needed: false });
       const again = await post('/api/setup', { username: 'other', password });
       expect(again.status).toBe(403);

@@ -9,8 +9,8 @@ export const writeFailures = ['invalidRequest', 'originRejected'] as const;
 
 const safeMethods: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export function writeGuards(publicUrl: URL | undefined) {
-  const limit = bodyLimit({ maxSize: maxBodyBytes, onError: (c) => fail(c, 'invalidRequest') });
+export function writeGuards(publicUrl: URL | undefined, maxSize = maxBodyBytes) {
+  const limit = bodyLimit({ maxSize, onError: (c) => fail(c, 'invalidRequest') });
   return createMiddleware<ApiEnv>(async (c, next) => {
     if (safeMethods.has(c.req.method)) return next();
     const origin = { origin: c.req.header('origin') ?? null, host: c.req.header('host') ?? null };

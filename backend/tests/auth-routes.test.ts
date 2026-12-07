@@ -5,6 +5,7 @@ import { newSessionToken } from '../src/auth/session-token';
 import type { AppContext } from '../src/http/app-context';
 import { createAuthRoutes } from '../src/http/auth-routes';
 import { userJson } from '../src/http/user-json';
+import { defaultPreferences } from '../src/preferences/preference-values';
 import { publicRoutes, routeKeys, servedRoutes, withOfflineContext } from './fixtures/api-routes';
 import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { cookieParts } from './fixtures/cookie-parts';
@@ -24,6 +25,10 @@ afterEach(() => {
   verifySpy?.mockRestore();
   verifySpy = undefined;
 });
+
+function meOf(user: UserRecord) {
+  return { user: userJson(user), hasPhoto: false, preferences: defaultPreferences };
+}
 
 async function seedUser(app: AppContext, username: string, password: string): Promise<UserRecord> {
   const user = await app.users.create(
@@ -136,9 +141,9 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       const bobLogin = await post('/api/auth/login', { username: 'bob', password: bobPassword });
       const rows = await sql`select user_id from sessions where user_id = ${alice.id}`;
       expect(rows.length).toBe(2);
-      expect(await (await get('/api/auth/me', sessionCookieOf(first))).json()).toEqual({ user: userJson(alice) });
-      expect(await (await get('/api/auth/me', sessionCookieOf(second))).json()).toEqual({ user: userJson(alice) });
-      expect(await (await get('/api/auth/me', sessionCookieOf(bobLogin))).json()).toEqual({ user: userJson(bob) });
+      expect(await (await get('/api/auth/me', sessionCookieOf(first))).json()).toEqual(meOf(alice));
+      expect(await (await get('/api/auth/me', sessionCookieOf(second))).json()).toEqual(meOf(alice));
+      expect(await (await get('/api/auth/me', sessionCookieOf(bobLogin))).json()).toEqual(meOf(bob));
       expectNoSecrets(texts);
     });
   });
@@ -192,7 +197,11 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
         hasPassword: true,
         passwordChangedAt: start.toISOString(),
       });
-      expect(await (await get('/api/auth/me', sessionCookieOf(created))).json()).toEqual(body);
+      expect(await (await get('/api/auth/me', sessionCookieOf(created))).json()).toEqual({
+        ...body,
+        hasPhoto: false,
+        preferences: defaultPreferences,
+      });
       await expectFailure(await post('/api/auth/register', { username: 'carol', password: alicePassword }), 409, 'usernameTaken');
       await expectFailure(await post('/api/auth/register', { username: 'dave', password: 'short' }), 400, 'passwordInvalid');
       await expectFailure(await post('/api/auth/register', { username: '!', password: alicePassword }), 400, 'usernameInvalid');
@@ -252,7 +261,7 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
       expect(await changed.text()).toBe('');
       const after = await get('/api/auth/me', cookie);
       expect(after.status).toBe(200);
-      expect(await after.json()).toEqual({ user: { ...userJson(alice), mustChangePassword: false } });
+      expect(await after.json()).toEqual({ ...meOf(alice), user: { ...userJson(alice), mustChangePassword: false } });
       await expectFailure(await post('/api/auth/login', { username: 'alice', password: alicePassword }), 401, 'credentialsRejected');
       expect((await post('/api/auth/login', { username: 'alice', password: nextPassword })).status).toBe(200);
       expectNoSecrets(texts);

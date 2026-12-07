@@ -114,6 +114,8 @@ test('every JSON request body is required and every body-less write states the c
       'PUT /api/depots/:id/shares/:userId',
       'POST /api/manual-accounts/:id/shares',
       'PUT /api/manual-accounts/:id/shares/:userId',
+      'PATCH /api/profile',
+      'PUT /api/profile/photo',
     ].sort(),
   );
 });

@@ -4,6 +4,7 @@ import { hashPassword } from '../src/auth/password-hashing';
 import { newSessionToken } from '../src/auth/session-token';
 import type { AppContext } from '../src/http/app-context';
 import { userJson } from '../src/http/user-json';
+import { defaultPreferences } from '../src/preferences/preference-values';
 import { apiServerStart, sessionCookieOf, withServer } from './fixtures/api-server';
 import { databaseAvailable } from './fixtures/test-database';
 
@@ -36,7 +37,11 @@ describe.skipIf(!databaseAvailable)('session start', () => {
       expect((await sql`select id from sessions where id = ${expired.id}`).length).toBe(0);
       expect((await sql`select id from sessions where user_id = ${bob.id}`).length).toBe(1);
       expect((await sql`select id from sessions where user_id = ${alice.id}`).length).toBe(1);
-      expect(await (await get('/api/auth/me', sessionCookieOf(bobLogin))).json()).toEqual({ user: userJson(bob) });
+      expect(await (await get('/api/auth/me', sessionCookieOf(bobLogin))).json()).toEqual({
+        user: userJson(bob),
+        hasPhoto: false,
+        preferences: defaultPreferences,
+      });
     });
   });
 });

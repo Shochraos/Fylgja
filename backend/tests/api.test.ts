@@ -85,6 +85,10 @@ const nativeRoutes = [
   'PUT /api/manual-accounts/:id/shares/:userId',
   'DELETE /api/manual-accounts/:id/shares/:userId',
   'GET /api/users/lookup',
+  'PATCH /api/profile',
+  'PUT /api/profile/photo',
+  'GET /api/profile/photo',
+  'DELETE /api/profile/photo',
 ];
 
 const queryParameters: Record<string, readonly string[]> = {
@@ -156,6 +160,11 @@ test('describes every route with a summary and its success and failure responses
       expect(statuses.some((status) => status.startsWith('4'))).toBe(true);
     }
     for (const [status, response] of Object.entries(operation?.responses ?? {})) {
+      if (route === 'GET /api/profile/photo' && status === '200') {
+        const binary = { schema: { type: 'string', format: 'binary' } };
+        expect(response.content).toEqual({ 'image/png': binary, 'image/jpeg': binary });
+        continue;
+      }
       if (status !== '204')
         expect(`${route} ${status} ${response.content?.['application/json']?.schema === undefined}`).toBe(`${route} ${status} false`);
     }
