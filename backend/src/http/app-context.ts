@@ -21,13 +21,17 @@ import { PostgresManualEntries } from '../storage/postgres-manual-entries';
 import { PostgresManualReads } from '../storage/postgres-manual-reads';
 import { PostgresNetWorthReads } from '../storage/postgres-net-worth-reads';
 import { PostgresOidcFlowStore } from '../storage/postgres-oidc-flows';
+import { PostgresReadableAccounts } from '../storage/postgres-readable-accounts';
 import { PostgresSessionStore } from '../storage/postgres-sessions';
 import { PostgresSetupStore } from '../storage/postgres-setup';
 import { PostgresShares } from '../storage/postgres-shares';
 import { PostgresSpendingReads } from '../storage/postgres-spending-reads';
 import { PostgresUserAdminStore } from '../storage/postgres-user-admin';
 import { PostgresUserLookup } from '../storage/postgres-user-lookup';
+import { PostgresUserPhotos } from '../storage/postgres-user-photos';
+import { PostgresUserPreferences } from '../storage/postgres-user-preferences';
 import { PostgresUserStore } from '../storage/postgres-users';
+import { PostgresViewOptions } from '../storage/postgres-view-options';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
 import type { ServerSettings } from './server-settings';
@@ -56,6 +60,10 @@ export interface AppContext {
   readonly spendingReads: PostgresSpendingReads;
   readonly shares: PostgresShares;
   readonly userLookup: PostgresUserLookup;
+  readonly preferences: PostgresUserPreferences;
+  readonly viewOptions: PostgresViewOptions;
+  readonly photos: PostgresUserPhotos;
+  readonly readableAccounts: PostgresReadableAccounts;
   readonly flows: OidcFlowStore;
   readonly identities: IdentityStore;
   readonly oidc: OidcClient;
@@ -113,6 +121,10 @@ export function createAppContext(
     spendingReads: new PostgresSpendingReads(db),
     shares: new PostgresShares(db),
     userLookup: new PostgresUserLookup(db),
+    preferences: new PostgresUserPreferences(db),
+    viewOptions: new PostgresViewOptions(db),
+    photos: new PostgresUserPhotos(db),
+    readableAccounts: new PostgresReadableAccounts(db),
     flows: new PostgresOidcFlowStore(db),
     identities: new PostgresIdentityStore(db),
     oidc,
