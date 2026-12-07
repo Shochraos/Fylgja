@@ -39,6 +39,7 @@ async function idsOf(rows: Promise<readonly { readonly id: string }[]>): Promise
 
 export async function deleteDepots(tx: Transaction, depotIds: readonly string[]): Promise<void> {
   if (depotIds.length === 0) return;
+  await tx.select({ id: depots.id }).from(depots).where(inArray(depots.id, depotIds)).orderBy(depots.id).for('update');
   const statementIds = tx.select({ id: depotStatements.id }).from(depotStatements).where(inArray(depotStatements.depotId, depotIds));
   await tx.delete(depotHoldings).where(inArray(depotHoldings.statementId, statementIds));
   await tx.delete(depotStatements).where(inArray(depotStatements.depotId, depotIds));
