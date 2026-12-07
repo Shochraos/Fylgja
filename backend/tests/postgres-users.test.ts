@@ -47,10 +47,19 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
         disabled: false,
         mustChangePassword: false,
         createdAt: now,
+        passwordChangedAt: now,
       });
       if (user === 'usernameTaken') throw new Error('taken');
       expect(await store.findByUsername('alice')).toEqual(user);
       expect(await store.findById(user.id)).toEqual(user);
+    });
+  });
+
+  test('a user created without a password has no password change date', async () => {
+    await withUsers(async (store) => {
+      const user = await created(store, 'oscar');
+      expect(user.passwordChangedAt).toBeNull();
+      expect(await store.findById(user.id)).toMatchObject({ passwordHash: null, passwordChangedAt: null });
     });
   });
 
@@ -84,7 +93,11 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
     await withUsers(async (store, sql) => {
       const user = await created(store, 'carol');
       await store.setPassword(user.id, '$argon2id$new', true, later);
-      expect(await store.findById(user.id)).toMatchObject({ passwordHash: '$argon2id$new', mustChangePassword: true });
+      expect(await store.findById(user.id)).toMatchObject({
+        passwordHash: '$argon2id$new',
+        mustChangePassword: true,
+        passwordChangedAt: later,
+      });
       expect(await sql`select updated_at from users`).toEqual([{ updated_at: later }]);
       await store.setPassword(user.id, '$argon2id$newer', false, later);
       expect(await store.findById(user.id)).toMatchObject({ passwordHash: '$argon2id$newer', mustChangePassword: false });
@@ -121,7 +134,7 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
         await expect(rolledBack).rejects.toBeInstanceOf(TransactionRollbackError);
         expect(inside).toEqual([expect.objectContaining({ username: 'frank' }), 'usernameTaken']);
         expect(await new PostgresUserStore(db).findByUsername('frank')).toBeUndefined();
-        expect(await insertUser(db, input, now)).toMatchObject({ username: 'frank', passwordHash: null });
+        expect(await insertUser(db, input, now)).toMatchObject({ username: 'frank', passwordHash: null, passwordChangedAt: null });
       } finally {
         await closeDatabase(db);
       }

@@ -13,6 +13,7 @@ export const userColumns = {
   disabledAt: users.disabledAt,
   mustChangePassword: users.mustChangePassword,
   createdAt: users.createdAt,
+  passwordChangedAt: users.passwordChangedAt,
 };
 
 export type UserRow = Omit<UserRecord, 'disabled'> & { readonly disabledAt: Date | null };
@@ -28,7 +29,15 @@ export async function insertUser(
 ): Promise<UserRecord | 'usernameTaken'> {
   const [row] = await executor
     .insert(users)
-    .values({ username: username.toLowerCase(), displayName, passwordHash, isAdmin, createdAt: now, updatedAt: now })
+    .values({
+      username: username.toLowerCase(),
+      displayName,
+      passwordHash,
+      isAdmin,
+      createdAt: now,
+      updatedAt: now,
+      passwordChangedAt: passwordHash === null ? null : now,
+    })
     .onConflictDoNothing({ target: users.username })
     .returning(userColumns);
   return row === undefined ? 'usernameTaken' : toRecord(row);
@@ -58,6 +67,9 @@ export class PostgresUserStore implements UserStore {
 
   async setPassword(id: string, hash: string, mustChange: boolean, now: Date): Promise<void> {
     if (!isUuid(id)) return;
-    await this.#db.update(users).set({ passwordHash: hash, mustChangePassword: mustChange, updatedAt: now }).where(eq(users.id, id));
+    await this.#db
+      .update(users)
+      .set({ passwordHash: hash, mustChangePassword: mustChange, updatedAt: now, passwordChangedAt: now })
+      .where(eq(users.id, id));
   }
 }

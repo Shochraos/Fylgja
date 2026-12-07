@@ -34,6 +34,7 @@ describe.skipIf(!databaseAvailable)('setup routes', () => {
         isAdmin: true,
         mustChangePassword: false,
         hasPassword: true,
+        passwordChangedAt: apiServerStart.toISOString(),
       });
       const cookie = sessionCookieOf(created);
       expect(cookie).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);

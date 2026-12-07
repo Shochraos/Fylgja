@@ -25,6 +25,7 @@ const actor: UserRecord = {
   disabled: false,
   mustChangePassword: false,
   createdAt: now,
+  passwordChangedAt: null,
 };
 
 class RecordingStore implements UserAdminStore {

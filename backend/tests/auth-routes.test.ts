@@ -190,6 +190,7 @@ describe.skipIf(!databaseAvailable)('auth routes', () => {
         isAdmin: false,
         mustChangePassword: false,
         hasPassword: true,
+        passwordChangedAt: start.toISOString(),
       });
       expect(await (await get('/api/auth/me', sessionCookieOf(created))).json()).toEqual(body);
       await expectFailure(await post('/api/auth/register', { username: 'carol', password: alicePassword }), 409, 'usernameTaken');

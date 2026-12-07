@@ -27,7 +27,10 @@ import {
   syncRuns,
   syncState,
   userIdentities,
+  userPhotos,
+  userPreferences,
   users,
+  userViewOptions,
 } from '../src/storage/schema';
 import { sqlOptions } from '../src/storage/sql-options';
 import { databaseAvailable, withTestDatabase } from './fixtures/test-database';
@@ -57,6 +60,9 @@ const tables = [
   'sync_runs',
   'sync_state',
   'user_identities',
+  'user_photos',
+  'user_preferences',
+  'user_view_options',
   'users',
 ];
 
@@ -161,7 +167,7 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the twenty-four tables', () => {
+test('the schema exports the twenty-seven tables', () => {
   expect(
     [
       accounts,
@@ -188,6 +194,9 @@ test('the schema exports the twenty-four tables', () => {
       manualAccounts,
       manualAccountAccess,
       manualEntries,
+      userPreferences,
+      userViewOptions,
+      userPhotos,
     ].every(Boolean),
   ).toBe(true);
 });
@@ -209,7 +218,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the twenty-four tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates the twenty-seven tables, and a second migration is a no-op', async () => {
     await withTestDatabase(async (database) => {
       await withClient(database, async (sql) => {
         const listTables = async () =>

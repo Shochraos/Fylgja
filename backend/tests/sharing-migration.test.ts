@@ -71,7 +71,7 @@ describe.skipIf(!databaseAvailable)('the sharing migration', () => {
           column_default: 'now()',
         })),
       );
-      expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 12 }]);
+      expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 13 }]);
     });
   });
 

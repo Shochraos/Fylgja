@@ -37,10 +37,12 @@ describe.skipIf(!databaseAvailable)('the manual accounts migration', () => {
       });
       await migrateFully(database);
       await withClient(database, async (sql) => {
-        expect(await kept(sql)).toEqual(before);
+        const [users, categories] = await kept(sql);
+        expect(users).toEqual(before[0].map((row: object) => ({ ...row, password_changed_at: null })));
+        expect(categories).toEqual(before[1]);
         expect(await presentTables(sql)).toEqual(manualTables);
         for (const table of manualTables) expect(await sql`select count(*)::int as n from ${sql(table)}`).toEqual([{ n: 0 }]);
-        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 12 }]);
+        expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([{ n: 13 }]);
         expect(
           await sql`
             select conname from pg_constraint

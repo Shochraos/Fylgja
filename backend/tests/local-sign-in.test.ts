@@ -24,6 +24,7 @@ function user(overrides: Partial<UserRecord> = {}): UserRecord {
     disabled: false,
     mustChangePassword: false,
     createdAt,
+    passwordChangedAt: null,
     ...overrides,
   };
 }

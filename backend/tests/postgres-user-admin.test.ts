@@ -172,7 +172,11 @@ describe.skipIf(!databaseAvailable)('PostgresUserAdminStore', () => {
       const bob = await created(users, 'bob', false, '$argon2id$old');
       await addSession(sql, bob.id, 'bob');
       expect(await admin.resetPassword(bob.id, '$argon2id$new', later)).toBe('done');
-      expect(await users.findById(bob.id)).toMatchObject({ passwordHash: '$argon2id$new', mustChangePassword: true });
+      expect(await users.findById(bob.id)).toMatchObject({
+        passwordHash: '$argon2id$new',
+        mustChangePassword: true,
+        passwordChangedAt: later,
+      });
       expect(await sessionCount(sql, bob.id)).toBe(0);
     });
   });

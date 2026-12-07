@@ -16,7 +16,7 @@ async function anyUserExists(executor: Database | Transaction): Promise<boolean>
 async function insertAdmin(tx: Transaction, { username, displayName, passwordHash }: FirstAdmin, now: Date): Promise<UserRecord> {
   const [row] = await tx
     .insert(users)
-    .values({ username, displayName, passwordHash, isAdmin: true, createdAt: now, updatedAt: now })
+    .values({ username, displayName, passwordHash, isAdmin: true, createdAt: now, updatedAt: now, passwordChangedAt: now })
     .returning(userColumns);
   requireValid(row, 'stateWriteFailed');
   return toRecord(row);

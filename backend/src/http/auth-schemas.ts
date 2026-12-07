@@ -17,6 +17,7 @@ export const userResponse = z.object({
   isAdmin: z.boolean(),
   mustChangePassword: z.boolean(),
   hasPassword: z.boolean(),
+  passwordChangedAt: z.iso.datetime().nullable(),
 });
 
 export const signedInResponse = z.object({ user: userResponse });

@@ -34,6 +34,7 @@ test('response schemas describe the JSON the routes send', () => {
     passwordHash: null,
     disabled: false,
     createdAt: new Date('2026-12-04T10:00:00.000Z'),
+    passwordChangedAt: new Date('2026-12-04T10:00:00.000Z'),
   });
   expect(signedInResponse.parse({ user })).toEqual({ user });
   expect(authOptionsResponse.safeParse({ registration: true, oidc: null }).success).toBe(true);

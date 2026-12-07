@@ -7,6 +7,7 @@ export interface UserRecord {
   readonly disabled: boolean;
   readonly mustChangePassword: boolean;
   readonly createdAt: Date;
+  readonly passwordChangedAt: Date | null;
 }
 
 export interface NewUser {
