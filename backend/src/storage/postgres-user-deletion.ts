@@ -1,7 +1,8 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type { Transaction } from './database';
 import { lockUserAssignments } from './postgres-assignment-locks';
 import { deleteLoginsWithData } from './postgres-login-deletion';
+import { ownerRows } from './postgres-manual-owner';
 import { bankLogins, bookingCategories, manualAccountAccess, manualAccounts, users } from './schema';
 
 async function heldLoginIds(tx: Transaction, userId: string): Promise<string[]> {
@@ -10,10 +11,7 @@ async function heldLoginIds(tx: Transaction, userId: string): Promise<string[]> 
 }
 
 async function deleteOwnedManualAccounts(tx: Transaction, userId: string): Promise<void> {
-  const owned = tx
-    .select({ id: manualAccountAccess.accountId })
-    .from(manualAccountAccess)
-    .where(and(eq(manualAccountAccess.userId, userId), eq(manualAccountAccess.role, 'owner')));
+  const owned = tx.select({ id: manualAccountAccess.accountId }).from(manualAccountAccess).where(ownerRows(userId));
   await tx.delete(manualAccounts).where(inArray(manualAccounts.id, owned));
 }
 

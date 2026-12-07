@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { AccessRole, AccessStore } from '../access/item-access';
 import type { Database } from './database';
+import { ownedBank } from './postgres-manual-owner';
 import { accountAccess, depotAccess, manualAccountAccess, manualBanks } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -40,10 +41,7 @@ export class PostgresAccessStore implements AccessStore {
 
   async manualBankRole(userId: string, bankId: string): Promise<AccessRole | undefined> {
     if (!isUuid(userId) || !isUuid(bankId)) return undefined;
-    const [row] = await this.#db
-      .select({ id: manualBanks.id })
-      .from(manualBanks)
-      .where(and(eq(manualBanks.userId, userId), eq(manualBanks.id, bankId)));
+    const [row] = await this.#db.select({ id: manualBanks.id }).from(manualBanks).where(ownedBank(userId, bankId));
     return row === undefined ? undefined : 'owner';
   }
 }
