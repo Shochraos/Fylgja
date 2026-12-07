@@ -188,6 +188,23 @@ describe.skipIf(!databaseAvailable)('removing an account for one owner', () => {
     });
   });
 
+  test('a viewer or a stranger answers notFound before any sync lock, even while the login or account is busy', async () => {
+    await withShares(async (fixture) => {
+      const { sql, bob, items } = fixture;
+      await jointAccount(fixture);
+      const stranger = await seedBareUser(sql, 'dave');
+      const [keys]: { login_key: string; account_key: string }[] = await sql`
+        select l.login_key, a.account_key from accounts a join bank_logins l on l.id = a.login_id where a.id = ${items.account}`;
+      const before = await accountState(fixture);
+      for (const key of [`finance-tracker-login:${keys?.login_key}`, `finance-tracker:${keys?.account_key}`])
+        await withHeldLock(sql, key, async () => {
+          expect(await removeFor(fixture, bob.userId)).toBe('notFound');
+          expect(await removeFor(fixture, stranger)).toBe('notFound');
+        });
+      expect(await accountState(fixture)).toEqual(before);
+    });
+  });
+
   test('a busy login or account refuses the detach with syncRunning', async () => {
     await withShares(async (fixture) => {
       const { sql, alice, carol } = fixture;

@@ -1,18 +1,27 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Transaction } from './database';
 import { detachAccount, removeOwnerAccess } from './postgres-account-detach';
 import { type LockedAccount, lockAccountOwners, lockAccountRows } from './postgres-account-owner-locks';
 import { deleteAccounts } from './postgres-login-deletion';
 import { requireReadCommitted } from './read-committed';
-import { accounts, bankLogins } from './schema';
+import { accountAccess, accounts, bankLogins } from './schema';
 import { tryAccountLock, tryLoginLock } from './sync-locks';
 
 export type RemoveResult = 'done' | 'notFound' | 'syncRunning';
 
 type LockedRemoval = { readonly kind: 'locked'; readonly account: LockedAccount } | { readonly kind: Exclude<RemoveResult, 'done'> };
 
-async function lockRemoval(tx: Transaction, accountId: string): Promise<LockedRemoval> {
-  const [row] = await tx.select({ loginId: accounts.loginId }).from(accounts).where(eq(accounts.id, accountId));
+async function ownedLogin(tx: Transaction, userId: string, accountId: string): Promise<{ readonly loginId: string | null } | undefined> {
+  const [row] = await tx
+    .select({ loginId: accounts.loginId })
+    .from(accounts)
+    .innerJoin(accountAccess, eq(accountAccess.accountId, accounts.id))
+    .where(and(eq(accounts.id, accountId), eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner')));
+  return row;
+}
+
+async function lockRemoval(tx: Transaction, userId: string, accountId: string): Promise<LockedRemoval> {
+  const row = await ownedLogin(tx, userId, accountId);
   if (row === undefined) return { kind: 'notFound' };
   const login = row.loginId === null ? 'none' : await tryLoginLock(tx, row.loginId);
   if (login === 'busy') return { kind: 'syncRunning' };
@@ -33,7 +42,7 @@ async function holderOf(tx: Transaction, loginId: string | null): Promise<string
 
 export async function removeAccountFor(tx: Transaction, userId: string, accountId: string): Promise<RemoveResult> {
   await requireReadCommitted(tx);
-  const locked = await lockRemoval(tx, accountId);
+  const locked = await lockRemoval(tx, userId, accountId);
   if (locked.kind !== 'locked') return locked.kind;
   const owners = (await lockAccountOwners(tx, [accountId])).get(accountId) ?? [];
   if (!owners.includes(userId)) return 'notFound';
