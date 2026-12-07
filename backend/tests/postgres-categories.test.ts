@@ -334,7 +334,9 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const bobsFood = await created(categories, bob.userId, 'Food');
       expect(await categories.assign(alice.userId, ids, alicesFood)).toBe('done');
       expect(await categories.assign(bob.userId, ids, bobsFood)).toBe('done');
-      expect(await server.app.db.transaction((tx) => deleteUserWithData(tx, alice.userId))).toBe('done');
+      expect(await server.app.db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' })).toBe(
+        'done',
+      );
       expect(await assignments(sql, alice.userId)).toEqual([]);
       expect(await categoryCount(sql, alice.userId)).toBe(0);
       expect(await assignments(sql, bob.userId)).toEqual(rowsFor(ids, bobsFood));
@@ -428,7 +430,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const results = await racedWhileHeld(
         fixture,
         holdRow(bob.userId, held),
-        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
+        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' }),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
@@ -444,7 +446,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const results = await racedWhileHeld(
         fixture,
         holdRow(alice.userId, existing),
-        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
+        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' }),
         (db) => new PostgresCategories(db).assign(alice.userId, [existing, fresh], food),
       );
       expect(results).toEqual(settled('done', 'notFound'));
@@ -516,7 +518,7 @@ describe.skipIf(!databaseAvailable)('PostgresCategories', () => {
       const results = await racedWhileHeld(
         fixture,
         holdRow(alice.userId, 'mm-booking'),
-        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
+        (db) => db.transaction((tx) => deleteUserWithData(tx, alice.userId), { isolationLevel: 'read committed' }),
         (db) => new PostgresTrackedItems(db).removeAccount(bob.userId, bob.held.accountId),
       );
       expect(results).toEqual(settled('done', 'done'));

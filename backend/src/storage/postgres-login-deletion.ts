@@ -2,6 +2,7 @@ import { inArray, type SQL } from 'drizzle-orm';
 import type { Transaction } from './database';
 import { detachAccount } from './postgres-account-detach';
 import { lockAccountOwners, lockAccountRows } from './postgres-account-owner-locks';
+import { requireReadCommitted } from './read-committed';
 import {
   accountAccess,
   accounts,
@@ -102,6 +103,7 @@ export interface LockedLogins {
 }
 
 export async function lockLoginsForDeletion(tx: Transaction, requested: readonly string[]): Promise<LockedLogins | 'syncRunning'> {
+  await requireReadCommitted(tx);
   const loginIds = await lockPresentLogins(tx, requested);
   if (loginIds === 'syncRunning') return 'syncRunning';
   if (loginIds.length === 0) return { loginIds, holders: new Map(), accountIds: [] };

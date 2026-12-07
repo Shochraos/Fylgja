@@ -31,8 +31,10 @@ async function withDeletion(run: (db: Database, sql: SQL) => Promise<void>): Pro
   });
 }
 
+const readCommitted = { isolationLevel: 'read committed' } as const;
+
 function remove(db: Database, userId: string): Promise<'done' | 'syncRunning'> {
-  return db.transaction((tx) => deleteUserWithData(tx, userId));
+  return db.transaction((tx) => deleteUserWithData(tx, userId), readCommitted);
 }
 
 async function everyRow(sql: SQL): Promise<Record<string, unknown[]>> {
@@ -159,6 +161,17 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
     });
   });
 
+  test('refuses a repeatable read transaction with stateWriteFailed and deletes nothing', async () => {
+    await withDeletion(async (db, sql) => {
+      const alice = await seedBareUser(sql, 'alice');
+      await seedHeldData(sql, alice, 'alice-login');
+      const deletion = db.transaction((tx) => deleteUserWithData(tx, alice), { isolationLevel: 'repeatable read' });
+      await expect(deletion).rejects.toMatchObject({ reason: 'stateWriteFailed' });
+      expect(await rowCounts(sql)).toEqual(perLogin);
+      expect(await userIds(sql)).toEqual([alice]);
+    });
+  });
+
   test('deletes a user who holds no login', async () => {
     await withDeletion(async (db, sql) => {
       const alice = await seedBareUser(sql, 'alice');
@@ -220,7 +233,7 @@ describe.skipIf(!databaseAvailable)('deleteUserWithData', () => {
         const deleted = await sql`delete from bank_logins where id = ${bareId} returning id`;
         deletions += deleted.length;
       });
-      expect(await hooked.transaction((tx) => deleteUserWithData(tx, alice))).toBe('done');
+      expect(await hooked.transaction((tx) => deleteUserWithData(tx, alice), readCommitted)).toBe('done');
       expect(lockQueries).toBe(1);
       expect(deletions).toBe(1);
       expect(await rowCounts(sql)).toEqual(eachTable(0));
@@ -302,7 +315,7 @@ async function seedManualOf(fixture: ManualFixture, userId: string): Promise<{ b
 }
 
 function removeManualUser({ db }: ManualFixture, userId: string): Promise<'done' | 'syncRunning'> {
-  return db.transaction((tx) => deleteUserWithData(tx, userId));
+  return db.transaction((tx) => deleteUserWithData(tx, userId), readCommitted);
 }
 
 describe.skipIf(!databaseAvailable)('deleteUserWithData with manual data', () => {

@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import type { Database } from '../src/storage/database';
+import { closeDatabase, type Database, openDatabase } from '../src/storage/database';
 import { PostgresBankCredentials } from '../src/storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../src/storage/postgres-bank-logins';
 import { PostgresCategories } from '../src/storage/postgres-categories';
 import { PostgresTrackedItems } from '../src/storage/postgres-tracked-items';
+import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { deleteUserWithData } from '../src/storage/postgres-user-deletion';
 import { seedBareUser, withHeldLock } from './fixtures/held-data';
 import { outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
@@ -13,6 +14,7 @@ import { accessRows, assignedBookings, categoryOf, insertAccess, type ShareFixtu
 import { databaseAvailable } from './fixtures/test-database';
 
 const missing = '00000000-0000-4000-8000-000000000000';
+const readCommitted = { isolationLevel: 'read committed' } as const;
 const journalStart = new Date('2026-12-06T10:00:00.000Z');
 
 interface Joint {
@@ -71,7 +73,7 @@ const holderDeletions: readonly (readonly [string, Deletion])[] = [
     'user deletion',
     ({ alice }) =>
       (db) =>
-        db.transaction((tx) => deleteUserWithData(tx, alice.userId)),
+        db.transaction((tx) => deleteUserWithData(tx, alice.userId), readCommitted),
   ],
 ];
 
@@ -320,7 +322,7 @@ describe.skipIf(!databaseAvailable)('removing an account for one owner', () => {
           (holder) =>
             holder`select 1 from booking_categories where user_id = ${alice.userId} and booking_id = ${bookings[0] ?? ''} for update`,
           detach(fixture),
-          (db) => db.transaction((tx) => deleteUserWithData(tx, carol)),
+          (db) => db.transaction((tx) => deleteUserWithData(tx, carol), readCommitted),
         );
         expect(outcomes(results)).toEqual(['done', 'done']);
         expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);
@@ -338,12 +340,38 @@ describe.skipIf(!databaseAvailable)('removing an account for one owner', () => {
         const results = await raceWhileHeld(
           race,
           (holder) => holder`select 1 from booking_categories where user_id = ${carol} and booking_id = ${bookings[0] ?? ''} for update`,
-          (db) => db.transaction((tx) => deleteUserWithData(tx, carol)),
+          (db) => db.transaction((tx) => deleteUserWithData(tx, carol), readCommitted),
           detach(fixture),
         );
         expect(outcomes(results)).toEqual(['done', 'done']);
         expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);
         expect(await ownerlessAccounts(fixture)).toEqual([]);
+      });
+    },
+  );
+
+  test.each(holderDetaches)(
+    "under a repeatable read default an admin deleting the co-owner after the holder's %s locked the account deletes it",
+    async (_, detach) => {
+      await withShares(async (fixture) => {
+        const { sql, race, alice, carol, items } = fixture;
+        const { bookings } = await jointAccount(fixture);
+        await sql.unsafe(`alter database ${race.database.name} set default_transaction_isolation = 'repeatable read'`);
+        const db = openDatabase(race.database);
+        try {
+          const results = await raceWhileHeld(
+            { ...race, db },
+            (holder) =>
+              holder`select 1 from booking_categories where user_id = ${alice.userId} and booking_id = ${bookings[0] ?? ''} for update`,
+            detach(fixture),
+            (other) => new PostgresUserAdminStore(other).deleteUser(carol),
+          );
+          expect(outcomes(results)).toEqual(['done', 'done']);
+          expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);
+          expect(await ownerlessAccounts(fixture)).toEqual([]);
+        } finally {
+          await closeDatabase(db);
+        }
       });
     },
   );

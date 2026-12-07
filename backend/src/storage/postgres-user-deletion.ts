@@ -4,6 +4,7 @@ import { lockAccountOwners, lockAccountRows } from './postgres-account-owner-loc
 import { lockUserAssignments } from './postgres-assignment-locks';
 import { deleteAccounts, deleteLockedLogins, lockLoginsForDeletion } from './postgres-login-deletion';
 import { ownerRows } from './postgres-manual-owner';
+import { requireReadCommitted } from './read-committed';
 import { accountAccess, bankLogins, bookingCategories, manualAccountAccess, manualAccounts, users } from './schema';
 import { tryAccountLock } from './sync-locks';
 
@@ -40,6 +41,7 @@ async function deleteOwnedManualAccounts(tx: Transaction, userId: string): Promi
 }
 
 export async function deleteUserWithData(tx: Transaction, requestedId: string): Promise<'done' | 'syncRunning'> {
+  await requireReadCommitted(tx);
   const userId = requestedId.toLowerCase();
   await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
   const logins = await lockLoginsForDeletion(tx, await heldLoginIds(tx, userId));

@@ -310,6 +310,7 @@ export class PostgresTrackedItems {
   async removeDepot(depotId: string): Promise<RemoveResult> {
     if (!isUuid(depotId)) return 'notFound';
     return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
       const [row] = await tx.select({ loginId: depots.loginId }).from(depots).where(eq(depots.id, depotId));
       if (row === undefined) return 'notFound';
       const lock = await tryLoginLock(tx, row.loginId);

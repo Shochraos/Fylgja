@@ -382,6 +382,16 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
     });
   });
 
+  test('deleting logins refuses a repeatable read transaction with stateWriteFailed and deletes nothing', async () => {
+    await withLogins(async ({ db, sql }) => {
+      const alice = await seedBareUser(sql, 'alice');
+      const held = await seedHeldData(sql, alice, 'alice-login');
+      const deletion = db.transaction((tx) => deleteLoginsWithData(tx, [held.loginId]), { isolationLevel: 'repeatable read' });
+      await expect(deletion).rejects.toMatchObject({ reason: 'stateWriteFailed' });
+      expect(await rowCounts(sql)).toEqual(eachTable(1));
+    });
+  });
+
   test('deleting a login without a holder detaches every account that has an owner', async () => {
     await withLogins(async ({ db, sql }) => {
       const alice = await seedBareUser(sql, 'alice');
@@ -390,7 +400,7 @@ describe.skipIf(!databaseAvailable)('postgres bank logins', () => {
       await sql`update accounts set login_id = ${owned.loginId} where id = ${orphan.accountId}`;
       await sql`delete from account_access where account_id = ${orphan.accountId}`;
       await sql`update bank_logins set user_id = null where id = ${owned.loginId}`;
-      expect(await db.transaction((tx) => deleteLoginsWithData(tx, [owned.loginId]))).toBe('done');
+      expect(await db.transaction((tx) => deleteLoginsWithData(tx, [owned.loginId]), { isolationLevel: 'read committed' })).toBe('done');
       expect(await sql`select id, login_id from accounts`).toEqual([{ id: owned.accountId, login_id: null }]);
       expect(await sql`select account_id, user_id, role from account_access`).toEqual([
         { account_id: owned.accountId, user_id: alice, role: 'owner' },

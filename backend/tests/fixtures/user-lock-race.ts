@@ -3,6 +3,8 @@ import { closeDatabase, type Database, openDatabase } from '../../src/storage/da
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { deleteUserWithData } from '../../src/storage/postgres-user-deletion';
 
+const readCommitted = { isolationLevel: 'read committed' } as const;
+
 export interface RaceDatabase {
   readonly database: DatabaseSettings;
   readonly db: Database;
@@ -60,7 +62,7 @@ export async function writeWhileDeletionOpen<R>(
     deleted.resolve();
     await release.promise;
     return result;
-  });
+  }, readCommitted);
   let written: Promise<PromiseSettledResult<R>[]> | undefined;
   try {
     await Promise.race([deleted.promise, deletion]);
@@ -94,7 +96,7 @@ export async function deletionWhileWriteOpen<R>(
     await holder`select id from ${holder(held.table)} where id = ${held.id} for update`;
     writing = write(other);
     await waitingForLocks(sql, 1);
-    deletion = db.transaction((tx) => deleteUserWithData(tx, userId));
+    deletion = db.transaction((tx) => deleteUserWithData(tx, userId), readCommitted);
     await waitingForLocks(sql, 2);
     await holder`commit`;
     open = false;
