@@ -2,6 +2,7 @@ import { accountDay } from '../banking/fints/checks';
 import { isCalendarMonth, lastDayOfPreviousMonth, monthEndsBefore, monthOf } from '../dates/calendar-month';
 import type { ItemFigure, NetWorthOptions } from '../net-worth/figures';
 import { netWorth } from '../net-worth/net-worth-total';
+import type { ManualHoldings, PostgresManualReads } from '../storage/postgres-manual-reads';
 import type { PostgresNetWorthReads } from '../storage/postgres-net-worth-reads';
 import type { BankLoginReads } from './bank-login-reads';
 import { type CashBalance, cashBalanceOf, cashBalanceSince } from './cash-balance';
@@ -9,6 +10,8 @@ import { figureAt, figureNow, type NetWorthItem, netWorthItems } from './net-wor
 import { type Overview, overviewOf } from './overview-groups';
 
 type Figures = Pick<PostgresNetWorthReads, 'accounts' | 'depots'>;
+
+type Manual = Pick<PostgresManualReads, 'figures'>;
 
 type Logins = Pick<BankLoginReads, 'logins'>;
 
@@ -35,26 +38,28 @@ function isMonthCount(months: number): boolean {
 
 export class NetWorthReads {
   readonly #figures: Figures;
+  readonly #manual: Manual;
   readonly #logins: Logins;
   readonly #clock: () => Date;
 
-  constructor(figures: Figures, logins: Logins, clock: () => Date) {
+  constructor(figures: Figures, manual: Manual, logins: Logins, clock: () => Date) {
     this.#figures = figures;
+    this.#manual = manual;
     this.#logins = logins;
     this.#clock = clock;
   }
 
   async overview(userId: string, options: NetWorthOptions): Promise<Overview> {
     const monthEnd = lastDayOfPreviousMonth(this.#today());
-    const items = await this.#items(userId, monthEnd);
-    return overviewOf(items, await this.#logins.logins(userId), monthEnd, options);
+    const { items, manual } = await this.#items(userId, monthEnd);
+    return overviewOf(items, await this.#logins.logins(userId), manual.banks, monthEnd, options);
   }
 
   async history(userId: string, months: number, options: NetWorthOptions): Promise<NetWorthHistory | 'invalidRequest'> {
     if (!isMonthCount(months)) return 'invalidRequest';
     const today = this.#today();
     const ends = monthEndsBefore(today, months);
-    const items = await this.#items(userId, ends[0] ?? today);
+    const { items } = await this.#items(userId, ends[0] ?? today);
     return {
       points: [
         ...ends.map((day) =>
@@ -83,9 +88,10 @@ export class NetWorthReads {
     return accountDay(this.#clock());
   }
 
-  async #items(userId: string, since: string): Promise<NetWorthItem[]> {
+  async #items(userId: string, since: string): Promise<{ items: NetWorthItem[]; manual: ManualHoldings }> {
     const accounts = await this.#figures.accounts(userId, since);
     const depots = await this.#figures.depots(userId, since);
-    return netWorthItems(accounts, depots);
+    const manual = await this.#manual.figures(userId, since);
+    return { items: netWorthItems(accounts, depots, manual.accounts), manual };
   }
 }

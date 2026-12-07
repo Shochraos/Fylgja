@@ -16,7 +16,12 @@ const queryFailures = [...signedInFailures, 'invalidRequest'] as const;
 const cashFailures = [...queryFailures, 'notFound'] as const;
 
 function netWorthReads(context: AppContext): NetWorthReads {
-  return new NetWorthReads(context.netWorthReads, new BankLoginReads(context.bankLogins, context.runner, context.clock), context.clock);
+  return new NetWorthReads(
+    context.netWorthReads,
+    context.manualReads,
+    new BankLoginReads(context.bankLogins, context.runner, context.clock),
+    context.clock,
+  );
 }
 
 export function createOverviewRoutes(context: AppContext) {
