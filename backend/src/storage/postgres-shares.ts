@@ -31,6 +31,11 @@ export type GrantResult = { readonly kind: 'granted'; readonly share: ShareRecor
 
 type LockedTarget = { readonly kind: 'locked'; readonly role: AccessRole } | { readonly kind: ShareRefusal };
 
+interface LockedUser {
+  readonly person: SharePerson;
+  readonly enabled: boolean;
+}
+
 interface TargetIds {
   readonly caller: string;
   readonly item: string;
@@ -52,14 +57,14 @@ async function roleOf(tx: Transaction, tables: ShareItemTables, itemId: string, 
   return row?.role;
 }
 
-async function lockUsers(tx: Transaction, ids: readonly string[]): Promise<ReadonlyMap<string, SharePerson>> {
+async function lockUsers(tx: Transaction, ids: readonly string[]): Promise<ReadonlyMap<string, LockedUser>> {
   const rows = await tx
-    .select({ id: users.id, username: users.username, displayName: users.displayName })
+    .select({ id: users.id, username: users.username, displayName: users.displayName, disabledAt: users.disabledAt })
     .from(users)
     .where(inArray(users.id, [...ids]))
     .orderBy(asc(users.id))
     .for('key share');
-  return new Map(rows.map(({ id, ...person }) => [id, person]));
+  return new Map(rows.map(({ id, disabledAt, ...person }) => [id, { person, enabled: disabledAt === null }]));
 }
 
 async function lockedOwner(tx: Transaction, tables: ShareItemTables, itemId: string, callerId: string): Promise<boolean> {
@@ -161,16 +166,16 @@ export class PostgresShares {
       if (recipient.id === caller) return { kind: 'selfAction' };
       if (input.role === 'owner') await tx.execute(trackingLockQuery(recipient.id));
       const people = await lockUsers(tx, [caller, recipient.id]);
-      const sharedBy = people.get(caller);
-      const person = people.get(recipient.id);
-      if (sharedBy === undefined) return { kind: 'notFound' };
-      if (person === undefined) return { kind: 'userNotFound' };
+      const granter = people.get(caller);
+      const locked = people.get(recipient.id);
+      if (granter === undefined) return { kind: 'notFound' };
+      if (locked === undefined || !locked.enabled) return { kind: 'userNotFound' };
       if (!(await lockedOwner(tx, tables, item, caller))) return { kind: 'notFound' };
       if ((await roleOf(tx, tables, item, recipient.id)) !== undefined) return { kind: 'alreadyShared' };
       if ((await rowCount(tx, tables, item)) >= maxSharesPerItem) return { kind: 'shareLimitReached' };
       if (input.role === 'owner' && (await ownsIbanElsewhere(tx, recipient.id, item))) return { kind: 'ibanTracked' };
       await tables.insert(tx, { itemId: item, userId: recipient.id, role: input.role, grantedBy: caller, grantedAt: at });
-      const share = { userId: recipient.id, ...person, role: input.role, holder: false, sharedBy, grantedAt: at };
+      const share = { userId: recipient.id, ...locked.person, role: input.role, holder: false, sharedBy: granter.person, grantedAt: at };
       return { kind: 'granted', share };
     }, readCommitted);
   }

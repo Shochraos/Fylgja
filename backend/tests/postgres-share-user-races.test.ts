@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Database } from '../src/storage/database';
 import { PostgresUserAdminStore } from '../src/storage/postgres-user-admin';
 import { outcomeOf, outcomes, raceWhileHeld } from './fixtures/held-transaction-race';
-import { grantOf, insertAccess, shareKinds, withShares } from './fixtures/share-data';
+import { accessRows, grantOf, insertAccess, shareKinds, withShares } from './fixtures/share-data';
 import { databaseAvailable } from './fixtures/test-database';
 import { writeWhileDeletionOpen } from './fixtures/user-lock-race';
 
@@ -43,6 +43,19 @@ describe.skipIf(!databaseAvailable)('PostgresShares racing user changes', () => 
         grantOf('depot', highAdmin, items.depot, 'low'),
       );
       expect(outcomes(results)).toEqual(['done', { kind: 'granted', share: expect.objectContaining({ userId: lowTarget }) }]);
+    });
+  });
+
+  test.each(shareKinds)('a grant waiting while the recipient is disabled answers userNotFound (%s)', async (kind) => {
+    await withShares(async ({ sql, race, alice, carol, items }) => {
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select id from users where id = ${carol} for update`,
+        (db) => new PostgresUserAdminStore(db).setDisabled(carol, true, now),
+        grantOf(kind, alice.userId, items[kind], 'carol'),
+      );
+      expect(outcomes(results)).toEqual(['done', { kind: 'userNotFound' }]);
+      expect((await accessRows(sql, kind, items[kind])).map((row) => row.user_id)).toEqual([alice.userId]);
     });
   });
 });
