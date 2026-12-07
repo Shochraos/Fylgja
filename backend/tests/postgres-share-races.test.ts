@@ -79,4 +79,32 @@ describe.skipIf(!databaseAvailable)('PostgresShares races', () => {
       }
     });
   });
+
+  test('tracking that takes the IBAN first makes the co-ownership grant ibanTracked', async () => {
+    await withShares(async ({ sql, race, alice, carol, items }) => {
+      const loginId = await seedOwnLogin(sql, carol, heldIban);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select id from users where id = ${carol} for update`,
+        (db) => new PostgresTrackedItems(db).trackAccount(carol, loginId, { iban: heldIban, displayName: 'Own', kind: 'checking' }),
+        grantOf('account', alice.userId, items.account, 'carol', 'owner'),
+      );
+      expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
+      expect((await accessRows(sql, 'account', items.account)).map((row) => row.user_id)).toEqual([alice.userId]);
+    });
+  });
+
+  test('a promotion holding the tracking lock makes the racing track alreadyTracked', async () => {
+    await withShares(async ({ sql, race, alice, carol, items }) => {
+      const loginId = await seedOwnLogin(sql, carol, heldIban);
+      await insertAccess(sql, 'account', items.account, carol, 'viewer', alice.userId);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from account_access where account_id = ${items.account} and user_id = ${carol} for update`,
+        (db) => new PostgresShares(db).change('account', alice.userId, items.account, carol, 'owner'),
+        (db) => new PostgresTrackedItems(db).trackAccount(carol, loginId, { iban: heldIban, displayName: 'Own', kind: 'checking' }),
+      );
+      expect(outcomes(results)).toEqual(['done', { kind: 'alreadyTracked' }]);
+    });
+  });
 });
