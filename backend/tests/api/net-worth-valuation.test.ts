@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { historyResponse } from '../../src/http/net-worth-schemas';
 import type { ApiServer } from '../fixtures/api-server';
 import {
   type Holding,
   heldAt,
+  heldReader,
   member,
   netWorthClock,
   okJson,
@@ -369,5 +371,45 @@ describe.skipIf(!databaseAvailable)('net worth valuation', () => {
       missing: [empty],
       changeMissing: sortedIds(fresh, empty),
     });
+  });
+
+  test('GET /api/net-worth/history answers each month end oldest first and today, twelve months by default', async () => {
+    const server = shared();
+    const alice = await heldReader(server, 'h-alice');
+    const history = async (query: string) => {
+      const json = await okJson<unknown>(server, `/api/net-worth/history${query}`, alice.cookie);
+      expect(historyResponse.safeParse(json).success).toBe(true);
+      return json;
+    };
+    expect(await history('?months=2&investments=false')).toEqual({
+      points: [
+        { day: '2025-12-31', totals: [], missing: [alice.held.accountId] },
+        { day: '2026-01-31', totals: [{ currency: 'EUR', amountMinor: '99500' }], missing: [] },
+        { day: '2026-02-10', totals: [{ currency: 'EUR', amountMinor: '100000' }], missing: [] },
+      ],
+    });
+    expect(await history('?months=2')).toEqual({
+      points: [
+        { day: '2025-12-31', totals: [], missing: sortedIds(alice.held.accountId, alice.held.depotId) },
+        { day: '2026-01-31', totals: [{ currency: 'EUR', amountMinor: '599500' }], missing: [] },
+        { day: '2026-02-10', totals: [{ currency: 'EUR', amountMinor: '600000' }], missing: [] },
+      ],
+    });
+    const defaults = (await history('')) as { points: { day: string }[] };
+    expect(defaults.points.map((point) => point.day)).toEqual([
+      '2025-02-28',
+      '2025-03-31',
+      '2025-04-30',
+      '2025-05-31',
+      '2025-06-30',
+      '2025-07-31',
+      '2025-08-31',
+      '2025-09-30',
+      '2025-10-31',
+      '2025-11-30',
+      '2025-12-31',
+      '2026-01-31',
+      '2026-02-10',
+    ]);
   });
 });
