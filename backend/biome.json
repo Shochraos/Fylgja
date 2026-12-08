@@ -31,7 +31,7 @@
       }
     },
     {
-      "includes": ["tests/packaging.test.ts"],
+      "includes": ["tests/repository/packaging.test.ts"],
       "linter": {
         "rules": {
           "suspicious": {
