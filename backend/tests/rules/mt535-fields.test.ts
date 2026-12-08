@@ -32,10 +32,12 @@ test('reads pages, safekeeping and dates', () => {
   expect(pageMark('123456/LAST')).toBeUndefined();
   expect(safekeeping('50010517/ABC123')).toEqual({ bankCode: '50010517', account: 'ABC123' });
   expect(safekeeping('50010517/')).toBeUndefined();
+  expect(safekeeping('5001051/9999999901')).toBeUndefined();
   expect(swiftDate('98A', '20240229')).toBe('2024-02-29');
   expect(swiftDate('98A', '20250229')).toBeUndefined();
   expect(swiftDate('98C', '20240229235959')).toBe('2024-02-29');
   expect(swiftDate('98C', '20240229236000')).toBeUndefined();
+  expect(swiftDate('98C', '20240229240000')).toBeUndefined();
   expect(swiftDate('98C', '20240229')).toBeUndefined();
 });
 

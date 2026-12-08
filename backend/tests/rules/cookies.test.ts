@@ -1,5 +1,16 @@
 import { expect, test } from 'bun:test';
-import { readCookie } from '../../src/http/cookies';
+import { Hono } from 'hono';
+import { readCookie, setOidcCookie, setSessionCookie } from '../../src/http/cookies';
+
+test('setting the session cookie keeps an earlier Set-Cookie', async () => {
+  const app = new Hono().get('/', (c) => {
+    setOidcCookie(c, 'binding');
+    setSessionCookie(c, 'abc');
+    return c.body(null, 204);
+  });
+  const cookies = (await app.request('/')).headers.getSetCookie();
+  expect(cookies.map((cookie) => cookie.split(';')[0])).toEqual(['ft_oidc=binding', 'ft_session=abc']);
+});
 
 test('reads a cookie by exact name, the first of repeated ones, skipping a malformed quoted value', () => {
   const request = new Request('http://localhost/', { headers: { cookie: 'other=1; ft_session=tok-en_1;x_ft_session=no' } });
