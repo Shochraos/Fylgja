@@ -3,6 +3,7 @@ import { createPreferenceRoutes } from '../src/http/preference-routes';
 import { createServerApp } from '../src/http/server-app';
 import { defaultPreferences } from '../src/preferences/preference-values';
 import { type DashboardOptions, defaultViewOptions } from '../src/preferences/view-options';
+import { PostgresReadableAccounts } from '../src/storage/postgres-readable-accounts';
 import { PostgresUserPreferences } from '../src/storage/postgres-user-preferences';
 import { PostgresViewOptions } from '../src/storage/postgres-view-options';
 import { routeKeys, withOfflineContext } from './fixtures/api-routes';
@@ -66,6 +67,12 @@ class MissingUserPreferences extends PostgresUserPreferences {
 class MissingUserViewOptions extends PostgresViewOptions {
   override async replace(): Promise<'userMissing'> {
     return 'userMissing';
+  }
+}
+
+class UnreadableAccounts extends PostgresReadableAccounts {
+  override async currencies(): Promise<never> {
+    throw new Error('readable accounts queried');
   }
 }
 
@@ -172,6 +179,21 @@ describe.skipIf(!databaseAvailable)('preference routes', () => {
       await expectOptions(await call(server, 'PUT', '/api/preferences/views/categories', alice.cookie, categories), categories);
       expect(await readOptions(server, 'categories', alice.cookie)).toEqual(categories);
       expect(await readOptions(server, 'dashboard', alice.cookie)).toEqual(defaultViewOptions('dashboard'));
+    });
+  });
+
+  test('GET of the categories page does not query the readable accounts', async () => {
+    await withServer(async (server) => {
+      const alice = await member(server, 'alice');
+      await expectAnswer(await call(server, 'PUT', '/api/preferences/views/categories', alice.cookie, categories), 200);
+      const app = createServerApp(
+        { ...server.app, readableAccounts: new UnreadableAccounts(server.app.db) },
+        { accessLog: () => undefined },
+      );
+      const response = await app.request(`${server.origin}/api/preferences/views/categories`, {
+        headers: { cookie: alice.cookie, host: new URL(server.origin).host },
+      });
+      await expectOptions(response, categories);
     });
   });
 

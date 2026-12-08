@@ -4,6 +4,7 @@ import type { ZodType } from 'zod';
 import { parsePreferenceChange, preferenceChangeSchema } from '../preferences/preference-change';
 import { checkTrendAccounts } from '../preferences/trend-accounts';
 import { parseViewOptions, readViewOptions, viewOptionsSchema } from '../preferences/view-options';
+import type { ViewPage } from '../preferences/view-pages';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
@@ -25,6 +26,11 @@ const resetFailures = [...writeFailures, ...signedInFailures, 'notFound'] as con
 
 function bodyRefusedAs<S extends ZodType>(schema: S, reason: 'preferencesInvalid' | 'viewOptionsInvalid') {
   return validator('json', schema, (result, c) => (result.success ? undefined : fail(c, reason)));
+}
+
+async function readableIds(context: AppContext, page: ViewPage, userId: string): Promise<ReadonlySet<string>> {
+  if (page !== 'dashboard') return new Set();
+  return new Set((await context.readableAccounts.currencies(userId)).keys());
 }
 
 export function createPreferenceRoutes(context: AppContext) {
@@ -64,8 +70,8 @@ export function createPreferenceRoutes(context: AppContext) {
       async (c) => {
         const { page } = c.req.valid('param');
         const userId = c.var.user.id;
-        const [stored, readable] = await Promise.all([context.viewOptions.read(userId, page), context.readableAccounts.currencies(userId)]);
-        return c.json({ options: readViewOptions(page, stored, new Set(readable.keys())) }, 200);
+        const [stored, readable] = await Promise.all([context.viewOptions.read(userId, page), readableIds(context, page, userId)]);
+        return c.json({ options: readViewOptions(page, stored, readable) }, 200);
       },
     )
     .put(
