@@ -1,9 +1,18 @@
 import { expect, test } from 'bun:test';
 import { type AppConfig, defaultAppConfig } from '../../src/config/app-config';
 import { parseConfigDocument } from '../../src/config/config-document';
+import { ConfigSettingsStore } from '../../src/config/config-settings-store';
 import { ConfigStore } from '../../src/config/config-store';
+import { newConfigStore } from '../fixtures/config-store';
 
 const configPath = '/nowhere/config.yaml';
+
+const oidc = {
+  issuer: 'https://id.example.test/',
+  clientId: 'app',
+  clientSecretCiphertext: new Uint8Array(40).fill(7),
+  label: 'Company',
+};
 
 function recordingWriter() {
   const writes: { path: string; text: string }[] = [];
@@ -14,16 +23,11 @@ function recordingWriter() {
   return { writes, write };
 }
 
-test('starts with the initial config', () => {
-  const store = new ConfigStore(configPath, defaultAppConfig, recordingWriter().write);
-  expect(store.current()).toEqual(defaultAppConfig);
-});
-
-test('saves a change, writes the canonical text and swaps the current config', async () => {
+test('starts with the initial config, then saves a change as canonical text and swaps the current config', async () => {
   const { writes, write } = recordingWriter();
   const store = new ConfigStore(configPath, defaultAppConfig, write);
-  const result = await store.update((current) => ({ ...current, registrationOpen: true }));
-  expect(result).toBe('saved');
+  expect(store.current()).toEqual(defaultAppConfig);
+  expect(await store.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
   expect(store.current().registrationOpen).toBe(true);
   expect(writes).toHaveLength(1);
   expect(writes[0]?.path).toBe(configPath);
@@ -50,24 +54,25 @@ test('runs concurrent updates one at a time in call order', async () => {
   expect(writes).toHaveLength(2);
 });
 
-test('a change that returns a reason writes nothing', async () => {
+test('a refused change, a failed write and a config that does not survive a round trip keep the config and notify nobody', async () => {
   const { writes, write } = recordingWriter();
   const store = new ConfigStore(configPath, defaultAppConfig, write);
   const notified: AppConfig[] = [];
   store.subscribe((config) => notified.push(config));
   expect(await store.update(() => 'invalidRequest' as const)).toBe('invalidRequest');
+  const changes: ((current: AppConfig) => AppConfig)[] = [
+    (current) => ({ ...current, productId: 'bad!' }),
+    (current) => ({ ...current, sync: { enabled: true, time: { hour: 25, minute: 0 } } }),
+    (current) => ({ ...current, sync: { enabled: true, time: { hour: 6.5, minute: 0 } } }),
+  ];
+  for (const change of changes) expect(await store.update(change)).toBe('settingsWriteFailed');
   expect(writes).toEqual([]);
+  const unwritable = new ConfigStore(configPath, defaultAppConfig, async () => 'configUnwritable');
+  unwritable.subscribe((config) => notified.push(config));
+  expect(await unwritable.update((current) => ({ ...current, registrationOpen: true }))).toBe('settingsWriteFailed');
   expect(notified).toEqual([]);
   expect(store.current()).toEqual(defaultAppConfig);
-});
-
-test('a failed write keeps the current config and notifies nobody', async () => {
-  const store = new ConfigStore(configPath, defaultAppConfig, async () => 'configUnwritable');
-  const notified: AppConfig[] = [];
-  store.subscribe((config) => notified.push(config));
-  expect(await store.update((current) => ({ ...current, registrationOpen: true }))).toBe('settingsWriteFailed');
-  expect(store.current()).toEqual(defaultAppConfig);
-  expect(notified).toEqual([]);
+  expect(unwritable.current()).toEqual(defaultAppConfig);
 });
 
 test('a failed update does not block the next one', async () => {
@@ -88,46 +93,31 @@ test('a failed update does not block the next one', async () => {
   expect(store.current()).toEqual({ ...defaultAppConfig, registrationOpen: true });
 });
 
-test('notifies each listener once per save with the new config', async () => {
+test('notifies each listener once per save with the new config until it unsubscribes', async () => {
   const store = new ConfigStore(configPath, defaultAppConfig, recordingWriter().write);
   const notified: AppConfig[] = [];
+  const unsubscribed: AppConfig[] = [];
   store.subscribe((config) => notified.push(config));
+  store.subscribe((config) => unsubscribed.push(config))();
   await store.update((current) => ({ ...current, registrationOpen: true }));
   await store.update((current) => ({ ...current, productId: 'next' }));
   expect(notified).toEqual([
     { ...defaultAppConfig, registrationOpen: true },
     { ...defaultAppConfig, registrationOpen: true, productId: 'next' },
   ]);
+  expect(unsubscribed).toEqual([]);
 });
 
-test('a throwing listener does not affect the save or other listeners', async () => {
-  const store = new ConfigStore(configPath, defaultAppConfig, recordingWriter().write);
-  const notified: AppConfig[] = [];
-  store.subscribe(() => {
-    throw new Error('listener failed');
-  });
-  store.subscribe((config) => notified.push(config));
-  expect(await store.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
-  expect(notified).toHaveLength(1);
-  expect(store.current().registrationOpen).toBe(true);
-});
-
-test('an unsubscribed listener is not notified', async () => {
-  const store = new ConfigStore(configPath, defaultAppConfig, recordingWriter().write);
-  const notified: AppConfig[] = [];
-  const unsubscribe = store.subscribe((config) => notified.push(config));
-  unsubscribe();
-  await store.update((current) => ({ ...current, registrationOpen: true }));
-  expect(notified).toEqual([]);
-});
-
-test('an async listener that rejects does not affect the save or other listeners', async () => {
+test('a throwing or rejecting listener does not affect the save or other listeners', async () => {
   const store = new ConfigStore(configPath, defaultAppConfig, recordingWriter().write);
   const unhandled: unknown[] = [];
   const recordUnhandled = (reason: unknown) => unhandled.push(reason);
   process.on('unhandledRejection', recordUnhandled);
   try {
     const notified: AppConfig[] = [];
+    store.subscribe(() => {
+      throw new Error('listener failed');
+    });
     store.subscribe(async () => {
       throw new Error('x');
     });
@@ -135,24 +125,19 @@ test('an async listener that rejects does not affect the save or other listeners
     expect(await store.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
     await Bun.sleep(10);
     expect(notified).toHaveLength(1);
+    expect(store.current().registrationOpen).toBe(true);
     expect(unhandled).toEqual([]);
   } finally {
     process.off('unhandledRejection', recordUnhandled);
   }
 });
 
-test('a config that does not survive a round trip writes nothing', async () => {
-  const { writes, write } = recordingWriter();
-  const store = new ConfigStore(configPath, defaultAppConfig, write);
-  const notified: AppConfig[] = [];
-  store.subscribe((config) => notified.push(config));
-  const changes: ((current: AppConfig) => AppConfig)[] = [
-    (current) => ({ ...current, productId: 'bad!' }),
-    (current) => ({ ...current, sync: { enabled: true, time: { hour: 25, minute: 0 } } }),
-    (current) => ({ ...current, sync: { enabled: true, time: { hour: 6.5, minute: 0 } } }),
-  ];
-  for (const change of changes) expect(await store.update(change)).toBe('settingsWriteFailed');
-  expect(writes).toEqual([]);
-  expect(notified).toEqual([]);
-  expect(store.current()).toEqual(defaultAppConfig);
+test('the settings store reads only registration and OIDC from the config and offers no write', async () => {
+  const config = await newConfigStore({ productId: 'SETTINGSREAD1' });
+  const settings = new ConfigSettingsStore(config);
+  expect(await settings.read()).toEqual({ registrationOpen: false, oidc: null });
+  expect(await config.update((current) => ({ ...current, registrationOpen: true, oidc }))).toBe('saved');
+  expect(await settings.read()).toEqual({ registrationOpen: true, oidc });
+  expect('setRegistrationOpen' in settings).toBe(false);
+  expect('setOidc' in settings).toBe(false);
 });
