@@ -17,9 +17,9 @@ import {
   cookieNamed,
   navigate,
   oidcCookieAttributes,
+  oidcRowCounts,
   pair,
   publicUrl,
-  rowCounts,
   saveOidc,
   signInAs,
   startSignIn,
@@ -158,12 +158,14 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     const lateNonce = late.authorizationUrl.searchParams.get('nonce') ?? '';
     expect(await server().sql`select count(*)::int as n from oidc_flows where nonce = ${lateNonce}`).toEqual([{ n: 1 }]);
     const fresh = await startSignIn(server());
-    expect(await server().sql`select nonce from oidc_flows`).toEqual([{ nonce: fresh.authorizationUrl.searchParams.get('nonce') }]);
+    const freshNonce = fresh.authorizationUrl.searchParams.get('nonce') ?? '';
+    expect(await server().sql`select nonce from oidc_flows where nonce in (${lateNonce}, ${freshNonce})`).toEqual([{ nonce: freshNonce }]);
+    expect(await server().sql`select count(*)::int as n from oidc_flows where expires_at <= ${now}`).toEqual([{ n: 0 }]);
   });
 
   test('a first sign-in with registration open creates a password-less user linked to the identity, and the identity signs in again while registration is closed', async () => {
     await openRegistration();
-    const before = await rowCounts(server());
+    const before = await oidcRowCounts(server());
     const first = await signInAs(server(), provider, 'subject-1', { preferred_username: 'Alice.Smith', name: '  Alice Smith  ' });
     expect(first.status).toBe(302);
     expect(first.headers.get('location')).toBe('/');
@@ -192,7 +194,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     const second = await signInAs(server(), provider, 'subject-1', { preferred_username: 'someone-else' });
     expect(second.headers.get('location')).toBe('/');
     expect((await signedInUser(server(), second)).id).toBe(user.id);
-    expect(await rowCounts(server())).toEqual({
+    expect(await oidcRowCounts(server())).toEqual({
       users: before.users + 1,
       sessions: before.sessions + 2,
       identities: before.identities + 1,
@@ -203,18 +205,18 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
       const elsewhere = await signInAs(server(), other, 'subject-1', { preferred_username: 'alice.smith' });
       expect(await signedInUser(server(), elsewhere)).toMatchObject({ username: 'alice.smith-2' });
     });
-    expect(await rowCounts(server())).toMatchObject({ users: before.users + 2, identities: before.identities + 2 });
+    expect(await oidcRowCounts(server())).toMatchObject({ users: before.users + 2, identities: before.identities + 2 });
   });
 
   test('registration closed refuses an unknown identity', async () => {
-    const before = await rowCounts(server());
+    const before = await oidcRowCounts(server());
     const response = await signInAs(server(), provider, 'subject-unknown');
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe('/?error=registrationClosed');
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(cookieNamed(response, 'ft_session')).toBeUndefined();
     expect(cookieParts(cookieNamed(response, 'ft_oidc'))).toEqual(clearedOidcCookie);
-    expect(await rowCounts(server())).toEqual(before);
+    expect(await oidcRowCounts(server())).toEqual(before);
   });
 
   test('a disabled user is refused', async () => {
@@ -232,6 +234,13 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     await seedUser(server().app, 'carl', null);
     await seedUser(server().app, 'carl-2', null);
     const long = 'a'.repeat(64);
+    const hundred = 'b'.repeat(100);
+    for (const taken of [
+      'b'.repeat(64),
+      ...Array.from({ length: 11 }, (_, index) => `${'b'.repeat(63 - String(index + 2).length)}-${index + 2}`),
+    ]) {
+      await seedUser(server().app, taken, null);
+    }
     const names: Record<string, unknown>[] = [];
     for (const [subject, claims] of [
       ['subject-carl-a', { preferred_username: 'carl' }],
@@ -240,6 +249,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
       ['subject-fallback-b', { preferred_username: '!!', name: '   ' }],
       ['subject-long-a', { preferred_username: long }],
       ['subject-long-b', { preferred_username: long }],
+      ['subject-hundred', { preferred_username: hundred }],
     ] as const) {
       const user = await signedInUser(server(), await signInAs(server(), provider, subject, claims));
       names.push({ username: user.username, displayName: user.displayName });
@@ -251,12 +261,13 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
       { username: 'user-2', displayName: 'user-2' },
       { username: long, displayName: long },
       { username: `${'a'.repeat(62)}-2`, displayName: `${'a'.repeat(62)}-2` },
+      { username: `${'b'.repeat(61)}-13`, displayName: `${'b'.repeat(61)}-13` },
     ]);
   });
 
   test('two first sign-ins of one identity at once end as the same single user', async () => {
     await openRegistration();
-    const before = await rowCounts(server());
+    const before = await oidcRowCounts(server());
     const flows = [await startSignIn(server()), await startSignIn(server())];
     const callbacks = await Promise.all(
       flows.map((flow) => provider.approve(flow.authorizationUrl, 'subject-twice', { preferred_username: 'twice' })),
@@ -266,7 +277,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     );
     const users = await Promise.all(responses.map((response) => signedInUser(server(), response)));
     expect(users[0]?.id).toBe(users[1]?.id ?? '');
-    expect(await rowCounts(server())).toEqual({
+    expect(await oidcRowCounts(server())).toEqual({
       users: before.users + 1,
       sessions: before.sessions + 2,
       identities: before.identities + 1,
@@ -275,7 +286,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
 
   test('an ID token with a wrong nonce, issuer or audience, an expired one or a wrong client secret is refused after one token request and signs nobody in', async () => {
     await openRegistration();
-    const before = await rowCounts(server());
+    const before = await oidcRowCounts(server());
     const refused = async (from: FakeOidcProvider, tokensBefore: number) => {
       const response = await signInAs(server(), from, 'subject-mallory', { preferred_username: 'mallory' });
       expect(response.headers.get('location')).toBe('/?error=oidcRejected');
@@ -296,7 +307,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     await saveOidc(server(), provider);
     await storeOidc(server(), { clientSecretCiphertext: await sealText(server().app.sessionKey, 'oidc-client-secret', 'wrong') });
     await refused(provider, provider.tokenRequests());
-    expect(await rowCounts(server())).toEqual(before);
+    expect(await oidcRowCounts(server())).toEqual(before);
   });
 
   test('a replayed state is refused without another token request and the used flow is gone', async () => {
@@ -398,6 +409,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
       { ...valid, clientId: 'app\udc00' },
       { ...valid, label: '  ' },
       { ...valid, label: 'x'.repeat(101) },
+      { ...valid, label: 'x\ud800y' },
       { ...valid, clientSecret: '' },
       { ...valid, clientSecret: 7 },
       { ...valid, clientSecret: 'x'.repeat(1025) },
@@ -408,11 +420,14 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     }
     expect(answers.filter((answer) => !answer.endsWith(' 400 {"error":"invalidRequest"}'))).toEqual([]);
     expect(server().app.config.current().oidc).toEqual(stored);
+    const loopback = await put({ ...valid, issuer: 'http://localhost:8081/realm' });
+    expect(`${loopback.status} ${await loopback.text()}`).toBe('502 {"error":"oidcDiscoveryFailed"}');
+    expect(server().app.config.current().oidc).toEqual(stored);
   });
 
   test('start and link answer oidcNotConfigured when OIDC is off', async () => {
     expect(await server().app.config.update((current) => ({ ...current, oidc: null }))).toBe('saved');
-    const before = await rowCounts(server());
+    const before = await oidcRowCounts(server());
     const refused = await navigate(server(), '/api/auth/oidc/start');
     expect(refused.status).toBe(302);
     expect(refused.headers.get('location')).toBe('/?error=oidcNotConfigured');
@@ -420,7 +435,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     const link = await server().post('/api/auth/oidc/link', {}, admin);
     expect(link.status).toBe(400);
     expect(await link.json()).toEqual({ error: 'oidcNotConfigured' });
-    expect(await rowCounts(server())).toEqual(before);
+    expect(await oidcRowCounts(server())).toEqual(before);
   });
 
   test('discovery is cached per issuer for ten minutes, and start answers oidcDiscoveryFailed once the provider is unreachable', async () => {

@@ -81,7 +81,7 @@ export async function startLink(
   return { url: new URL(url), oidcCookie: pair(cookieNamed(response, 'ft_oidc')), response };
 }
 
-export async function rowCounts(server: ApiServer): Promise<{ users: number; sessions: number; identities: number }> {
+export async function oidcRowCounts(server: ApiServer): Promise<{ users: number; sessions: number; identities: number }> {
   const [row]: { users: number; sessions: number; identities: number }[] = await server.sql`
     select (select count(*)::int from users) as users,
       (select count(*)::int from sessions) as sessions,

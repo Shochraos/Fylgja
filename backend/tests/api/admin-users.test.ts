@@ -30,10 +30,13 @@ async function adminRoutes(): Promise<readonly (readonly [string, string])[]> {
     .filter(([, path]) => path.startsWith('/api/admin/'));
 }
 
-async function members(server: ApiServer, ...names: readonly string[]): Promise<Record<string, { id: string; cookie: string }>> {
+async function members(
+  server: ApiServer,
+  admins: Readonly<Record<string, boolean>>,
+): Promise<Record<string, { id: string; cookie: string }>> {
   const signedIn: Record<string, { id: string; cookie: string }> = {};
-  for (const name of names) {
-    const user = await seedUser(server.app, name, password, name === 'root' || name === 'second');
+  for (const [name, isAdmin] of Object.entries(admins)) {
+    const user = await seedUser(server.app, name, password, isAdmin);
     signedIn[name] = { id: user.id, cookie: await signIn(server, name, password) };
   }
   return signedIn;
@@ -91,7 +94,7 @@ async function seedManualOf(fixture: ManualFixture, userId: string): Promise<str
 describe.skipIf(!databaseAvailable)('admin users', () => {
   test('every admin route refuses a signed-in non-admin with 403 adminRequired', async () => {
     await withServer(async (server) => {
-      const { root, bob } = await members(server, 'root', 'bob');
+      const { root, bob } = await members(server, { root: true, bob: false });
       const guarded = await adminRoutes();
       expect(guarded.length).toBeGreaterThanOrEqual(8);
       for (const [method, template] of guarded) {
@@ -108,7 +111,7 @@ describe.skipIf(!databaseAvailable)('admin users', () => {
 
   test('lists every user with password, identity and disabled flags and never a password hash', async () => {
     await withServer(async (server) => {
-      const { root, bob } = await members(server, 'root', 'bob');
+      const { root, bob } = await members(server, { root: true, bob: false });
       const carol = await seedUser(server.app, 'carol', null);
       await server.sql`insert into user_identities (user_id, issuer, subject, created_at) values (${carol.id}, 'https://idp.test', 'sub', now())`;
       await server.sql`update users set disabled_at = now() where id = ${carol.id}`;
@@ -133,13 +136,13 @@ describe.skipIf(!databaseAvailable)('admin users', () => {
 
   test('the only active admin cannot be demoted, even by themselves, while one of two may be and loses admin access on the next request', async () => {
     await withServer(async (server) => {
-      const { root } = await members(server, 'root');
+      const { root } = await members(server, { root: true });
       const retired = await seedUser(server.app, 'retired', null, true);
       await server.sql`update users set disabled_at = now() where id = ${retired.id}`;
       const demote = (id: string, admin: boolean) => server.post(`/api/admin/users/${id}/admin`, { admin }, root?.cookie);
       await expectFailure(await demote(root?.id ?? '', false), 403, 'lastAdmin');
       expect(await server.app.users.findById(root?.id ?? '')).toMatchObject({ isAdmin: true });
-      const { second } = await members(server, 'second');
+      const { second } = await members(server, { second: true });
       expect((await server.get('/api/admin/users', second?.cookie)).status).toBe(200);
       expect((await demote(second?.id ?? '', false)).status).toBe(204);
       await expectFailure(await server.get('/api/admin/users', second?.cookie), 403, 'adminRequired');
@@ -156,7 +159,7 @@ describe.skipIf(!databaseAvailable)('admin users', () => {
     let now = start;
     await withServer(
       async (server) => {
-        const { root, bob } = await members(server, 'root', 'bob');
+        const { root, bob } = await members(server, { root: true, bob: false });
         const bobAgain = await signIn(server, 'bob', password);
         const disable = () => server.post(`/api/admin/users/${bob?.id}/disable`, {}, root?.cookie);
         expect((await disable()).status).toBe(204);
@@ -180,7 +183,7 @@ describe.skipIf(!databaseAvailable)('admin users', () => {
     let now = start;
     await withServer(
       async (server) => {
-        const { root, bob } = await members(server, 'root', 'bob');
+        const { root, bob } = await members(server, { root: true, bob: false });
         now = later;
         const response = await server.post(`/api/admin/users/${bob?.id}/password-reset`, {}, root?.cookie);
         expect(response.status).toBe(200);
@@ -212,7 +215,7 @@ describe.skipIf(!databaseAvailable)('admin users', () => {
 
   test('an admin may not disable or delete themselves, even through an uppercase id, but may enable themselves', async () => {
     await withServer(async (server) => {
-      const { root } = await members(server, 'root', 'second');
+      const { root } = await members(server, { root: true, second: true });
       for (const id of [root?.id ?? '', (root?.id ?? '').toUpperCase()]) {
         await expectFailure(await server.post(`/api/admin/users/${id}/disable`, {}, root?.cookie), 403, 'selfAction');
         await expectFailure(await remove(server, id, root?.cookie ?? ''), 403, 'selfAction');
@@ -224,7 +227,7 @@ describe.skipIf(!databaseAvailable)('admin users', () => {
 
   test('an unknown or malformed id answers 404 notFound on every route with an id, and a non-boolean admin flag 400', async () => {
     await withServer(async (server) => {
-      const { root, bob } = await members(server, 'root', 'bob');
+      const { root, bob } = await members(server, { root: true, bob: false });
       const withId = (await adminRoutes()).filter(([, path]) => path.includes(':id'));
       expect(withId.length).toBe(5);
       const answers: string[] = [];
@@ -257,7 +260,7 @@ describe.skipIf(!databaseAvailable)('admin users', () => {
 
   test('body-less writes need the JSON content type and origin but no body', async () => {
     await withServer(async (server) => {
-      const { root, bob } = await members(server, 'root', 'bob');
+      const { root, bob } = await members(server, { root: true, bob: false });
       const cookie = root?.cookie ?? '';
       const path = `${server.base}/api/admin/users/${bob?.id}/disable`;
       const plain = await fetch(path, { method: 'POST', headers: { origin: server.origin, 'content-type': 'text/plain', cookie } });
@@ -285,7 +288,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
   test('delete removes the user, their sessions, logins and everything on them, and keeps the data and access of others', async () => {
     await withServer(async (server) => {
       const { sql } = server;
-      const { root, alice, carol } = await members(server, 'root', 'alice', 'carol');
+      const { root, alice, carol } = await members(server, { root: true, alice: false, carol: false });
       await seedHeldData(sql, alice?.id ?? '', 'alice-login');
       const kept = await seedHeldData(sql, root?.id ?? '', 'root-login');
       await sql`insert into account_access (account_id, user_id, role) values (${kept.accountId}, ${alice?.id ?? ''}, 'viewer')`;
@@ -307,7 +310,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
   test('deleting the holder keeps a joint account for its co-owner, detached', async () => {
     await withServer(async (server) => {
       const { sql } = server;
-      const { root, alice, bob } = await members(server, 'root', 'alice', 'bob');
+      const { root, alice, bob } = await members(server, { root: true, alice: false, bob: false });
       const joint = await seedHeldData(sql, alice?.id ?? '', 'alice-login');
       await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${bob?.id ?? ''}, 'owner')`;
       expect((await remove(server, alice?.id ?? '', root?.cookie ?? '')).status).toBe(204);
@@ -322,7 +325,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
   test('delete through an uppercase id removes a co-owner of a held account and keeps the account, its holder and all of the holder data', async () => {
     await withServer(async (server) => {
       const { sql } = server;
-      const { root, alice, bob } = await members(server, 'root', 'alice', 'bob');
+      const { root, alice, bob } = await members(server, { root: true, alice: false, bob: false });
       const joint = await seedHeldData(sql, alice?.id ?? '', 'alice-login');
       await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${bob?.id ?? ''}, 'owner')`;
       const before = await everyRow(sql);
@@ -344,7 +347,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
   test('delete removes a detached account the user alone owned, also through an uppercase id, and keeps one another user co-owns', async () => {
     await withServer(async (server) => {
       const { sql } = server;
-      const { root, alice, bob, carol } = await members(server, 'root', 'alice', 'bob', 'carol');
+      const { root, alice, bob, carol } = await members(server, { root: true, alice: false, bob: false, carol: false });
       const sole = await seedHeldData(sql, bob?.id ?? '', 'bob-login');
       const joint = await seedHeldData(sql, carol?.id ?? '', 'carol-login');
       await sql`delete from account_access`;
@@ -368,7 +371,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
   test('delete answers 409 syncRunning and changes nothing while the login, an account or a detached account it would delete is locked', async () => {
     await withServer(async (server) => {
       const { sql } = server;
-      const { root, alice, bob } = await members(server, 'root', 'alice', 'bob');
+      const { root, alice, bob } = await members(server, { root: true, alice: false, bob: false });
       const sole = await seedHeldData(sql, bob?.id ?? '', 'bob-login');
       await sql`update account_access set user_id = ${alice?.id ?? ''} where account_id = ${sole.accountId}`;
       await sql`update accounts set login_id = null where id = ${sole.accountId}`;
@@ -410,7 +413,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
     };
     await withServer(
       async (server) => {
-        const { root, bob } = await members(server, 'root', 'bob');
+        const { root, bob } = await members(server, { root: true, bob: false });
         const first = await seedHeldData(server.sql, bob?.id ?? '', 'bob-login');
         const second = await seedHeldData(server.sql, bob?.id ?? '', 'bob-second');
         expect(await server.app.bankCredentials.save(second.loginId, { username: fakeIng.userId, pin: fakeIng.pin }, new Date())).toBe(
@@ -435,7 +438,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
 
   test('delete succeeds despite an interrupted journal and an open sync run when no lock is held', async () => {
     await withServer(async (server) => {
-      const { root, bob } = await members(server, 'root', 'bob');
+      const { root, bob } = await members(server, { root: true, bob: false });
       const held = await seedHeldData(server.sql, bob?.id ?? '', 'bob-login');
       await server.sql`update bank_logins set run_started_at = now() where id = ${held.loginId}`;
       await server.sql`
@@ -449,7 +452,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
   test('delete removes the manual banks, accounts, access rows and entries of the user and keeps those of others, but keeps them all while a sync runs', async () => {
     await withServer(async (server) => {
       const { sql } = server;
-      const { root, alice, bob } = await members(server, 'root', 'alice', 'bob');
+      const { root, alice, bob } = await members(server, { root: true, alice: false, bob: false });
       const fixture = { database: server.app.settings.database, db: server.app.db, sql, alice: alice?.id ?? '', bob: bob?.id ?? '' };
       await seedManualOf(fixture, fixture.alice);
       const kept = await seedManualOf(fixture, fixture.bob);

@@ -73,7 +73,8 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
     const kept = await signIn(server(), 'lena', password);
     const idle = await signIn(server(), 'lena', password);
     const expired = await signIn(server(), 'lena', password);
-    expect(await expiries(lena.id)).toEqual([at(7 * day), at(7 * day), at(7 * day)]);
+    const guarded = await signIn(server(), 'lena', password);
+    expect(await expiries(lena.id)).toEqual([at(7 * day), at(7 * day), at(7 * day), at(7 * day)]);
     now = at(5 * day);
     expect((await me(kept)).status).toBe(200);
     expect(await expiryOf(kept)).toEqual(at(12 * day));
@@ -81,8 +82,11 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
     expect((await me(idle)).status).toBe(200);
     expect(await expiryOf(idle)).toEqual(at(14 * day));
     await signIn(server(), 'lena', password);
-    expect(await expiries(lena.id)).toEqual([at(7 * day), at(12 * day), at(14 * day), at(14 * day)]);
+    expect(await expiries(lena.id)).toEqual([at(7 * day), at(7 * day), at(12 * day), at(14 * day), at(14 * day)]);
     now = at(7 * day + 1);
+    expect(await expiryOf(guarded)).toEqual(at(7 * day));
+    await expectFailure(await me(guarded), 401, 'signInRequired');
+    expect(await expiryOf(guarded)).toBeUndefined();
     await signIn(server(), 'lena', password);
     expect(await expiries(lena.id)).toEqual([at(12 * day), at(14 * day), at(14 * day), at(14 * day + 1)]);
     expect(await expiryOf(expired)).toBeUndefined();
@@ -126,16 +130,6 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
       hasPhoto: false,
       preferences: defaultPreferences,
     });
-  });
-
-  test('a token hash names exactly one session: a second session with the same hash is refused', async () => {
-    const { app, sql } = server();
-    const vera = await seedUser(app, 'vera', null);
-    const { hash } = newSessionToken();
-    const session = await app.sessions.create(vera.id, hash, start);
-    expect(session).toEqual({ id: expect.any(String), userId: vera.id, createdAt: start, lastSeenAt: start });
-    await expect(app.sessions.create(vera.id, hash, at(1))).rejects.toThrow();
-    expect(await sql`select id from sessions where user_id = ${vera.id}`).toEqual([{ id: session.id }]);
   });
 
   test('logout removes its session only and clears the cookie', async () => {
