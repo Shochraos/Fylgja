@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { apiReasonStatus } from '../../src/http/api-reasons';
 import { openApiFileText, openApiFileUrl } from '../../src/http/openapi-file';
 import { defaultPreferences } from '../../src/preferences/preference-values';
 import { defaultViewOptions } from '../../src/preferences/view-options';
@@ -12,17 +13,27 @@ interface JsonSchema {
   readonly anyOf?: readonly JsonSchema[];
   readonly items?: JsonSchema;
   readonly format?: string;
+  readonly enum?: readonly string[];
+  readonly required?: readonly string[];
 }
 
 interface JsonContent {
   readonly content?: { readonly 'application/json'?: { readonly schema?: JsonSchema } };
 }
 
+interface DescribedResponse {
+  readonly description: string;
+  readonly content?: Record<string, { readonly schema?: JsonSchema }>;
+  readonly headers?: Record<string, unknown>;
+}
+
 interface Operation {
+  readonly summary?: string;
   readonly description?: string;
+  readonly parameters?: readonly { readonly name?: string; readonly in?: string }[];
   readonly requestBody?: { readonly required?: boolean } & JsonContent;
   readonly security?: readonly unknown[];
-  readonly responses: Record<string, { readonly description: string } & JsonContent>;
+  readonly responses: Record<string, DescribedResponse>;
 }
 
 interface OpenApiFile {
@@ -32,6 +43,22 @@ interface OpenApiFile {
   readonly components: { readonly securitySchemes: Record<string, unknown> };
   readonly paths: Record<string, Record<string, Operation>>;
 }
+
+const queryParameters: Record<string, readonly string[]> = {
+  'GET /api/accounts/:id/bookings': ['from', 'to', 'cursor', 'limit'],
+  'GET /api/accounts/:id/balances': ['from', 'to'],
+  'GET /api/accounts/:id/runs': ['limit'],
+  'GET /api/depots/:id/statements': ['limit'],
+  'GET /api/auth/oidc/callback': ['code', 'state'],
+  'GET /api/overview': ['investments', 'liabilities'],
+  'GET /api/net-worth/history': ['months', 'investments', 'liabilities'],
+  'GET /api/cash-balance': ['month', 'accounts'],
+  'GET /api/spending': ['from', 'to', 'accounts', 'pending'],
+  'GET /api/spending/monthly': ['from', 'to', 'accounts', 'pending'],
+  'GET /api/users/lookup': ['username'],
+};
+
+const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];
 
 const committed = readFileSync(openApiFileUrl, 'utf8');
 const document = JSON.parse(committed) as OpenApiFile;
@@ -83,17 +110,20 @@ test('no route carries the generic validation error response', () => {
     expect(`${route} ${Object.keys(operation.responses).join(' ')}`).toBe(`${route} 200 401 403 404`);
 });
 
-test('every JSON request body is required and every body-less write states the content type rule', () => {
+test('every JSON request body is required with its schema and every body-less write states the content type and Origin rule', () => {
   const writes = operations().filter(([route]) => !route.startsWith('GET '));
   expect(writes.length).toBeGreaterThanOrEqual(13);
   const described = writes.map(([route, operation]) =>
     operation.requestBody === undefined
-      ? `${route} ${operation.description?.includes('Content-Type: application/json')}`
+      ? `${route} ${operation.description?.includes('Content-Type: application/json') && operation.description.includes('Origin')}`
       : `${route} required ${operation.requestBody.required}`,
   );
   expect(described).toEqual(
     writes.map(([route, operation]) => (operation.requestBody === undefined ? `${route} true` : `${route} required true`)),
   );
+  for (const [route, operation] of writes.filter(([, candidate]) => candidate.requestBody !== undefined)) {
+    expect(`${route} ${operation.requestBody?.content?.['application/json']?.schema === undefined}`).toBe(`${route} false`);
+  }
   expect(
     writes
       .filter(([, operation]) => operation.requestBody !== undefined)
@@ -174,4 +204,61 @@ test('the view options answer lists the fields of each page', () => {
   const options =
     operation('GET /api/preferences/views/:page')?.responses['200']?.content?.['application/json']?.schema?.properties?.options;
   expect((options?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories')]);
+});
+
+test('every route has a summary, its path and query parameters, and a success and failure answer, or is a body-less redirect', () => {
+  for (const [route, operation] of operations()) {
+    const [, path = ''] = route.split(' ');
+    expect(`${route} ${typeof operation.summary}`).toBe(`${route} string`);
+    const parameters = (operation.parameters ?? []).map((parameter) => `${parameter.in} ${parameter.name}`);
+    const expected = [
+      ...[...path.matchAll(/:(\w+)/g)].map((match) => `path ${match[1]}`),
+      ...(queryParameters[route] ?? []).map((name) => `query ${name}`),
+    ];
+    expect(`${route} ${parameters.join(', ')}`).toBe(`${route} ${expected.join(', ')}`);
+    const statuses = Object.keys(operation.responses);
+    if (redirectRoutes.includes(route)) {
+      expect(statuses).toEqual(['302']);
+      expect(operation.responses['302']?.description).toEqual(expect.any(String));
+      expect(operation.responses['302']?.headers).toEqual({ Location: { description: 'Redirect target', schema: { type: 'string' } } });
+      expect(operation.responses['302']?.content).toBeUndefined();
+      continue;
+    }
+    expect(statuses.some((status) => status.startsWith('2'))).toBe(true);
+    if (route !== 'GET /api/health' && route !== 'GET /api/setup' && route !== 'GET /api/auth/options') {
+      expect(statuses.some((status) => status.startsWith('4'))).toBe(true);
+    }
+    for (const [status, response] of Object.entries(operation.responses)) {
+      if (route === 'GET /api/profile/photo' && status === '200') {
+        const binary = { schema: { type: 'string', format: 'binary' } };
+        expect(response.content).toEqual({ 'image/png': binary, 'image/jpeg': binary });
+        continue;
+      }
+      if (route === 'GET /api/export/bookings' && status === '200') {
+        expect(response.content).toEqual({ 'text/csv': { schema: { type: 'string' } } });
+        continue;
+      }
+      if (status !== '204')
+        expect(`${route} ${status} ${response.content?.['application/json']?.schema === undefined}`).toBe(`${route} ${status} false`);
+    }
+  }
+});
+
+test('every failure answer lists its reasons under their fixed status in a closed error schema', () => {
+  const failures = operations().flatMap(([route, operation]) =>
+    Object.entries(operation.responses)
+      .filter(([status]) => status.startsWith('4') || status.startsWith('5'))
+      .map(([status, response]) => [route, status, response] as const),
+  );
+  expect(failures.length).toBeGreaterThan(operations().length);
+  for (const [route, status, response] of failures) {
+    const schema = response.content?.['application/json']?.schema;
+    const reasons = schema?.properties?.error?.enum ?? [];
+    expect(`${route} ${status} ${response.description}`).toBe(`${route} ${status} ${reasons.join(', ')}`);
+    expect(`${route} ${status} ${schema?.type} ${schema?.additionalProperties} ${schema?.required}`).toBe(
+      `${route} ${status} object false error`,
+    );
+    for (const reason of reasons)
+      expect(`${route} ${reason} ${apiReasonStatus[reason as keyof typeof apiReasonStatus]}`).toBe(`${route} ${reason} ${status}`);
+  }
 });
