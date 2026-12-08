@@ -26,6 +26,8 @@ import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
 import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
 import { viewPages } from '../preferences/view-pages';
+import { photoMaximumBytes } from '../profile/photo-data';
+import { photoContentTypes } from '../profile/photo-format';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
@@ -562,7 +564,7 @@ export const userPhotos = pgTable(
     updatedAt: timestamptz('updated_at').notNull(),
   },
   (table) => [
-    check('user_photos_content_type_check', sql`${table.contentType} in ('image/png', 'image/jpeg')`),
-    check('user_photos_bytes_check', sql`octet_length(${table.bytes}) between 1 and 2097152`),
+    check('user_photos_content_type_check', sql`${table.contentType} in (${quotedList(photoContentTypes)})`),
+    check('user_photos_bytes_check', sql`octet_length(${table.bytes}) between 1 and ${sql.raw(String(photoMaximumBytes))}`),
   ],
 );
