@@ -6,6 +6,7 @@ import { loginResponse } from '../../src/http/bank-login-schemas';
 import {
   type BankHarness,
   createdLogin,
+  earlier,
   expectFailure,
   type Gate,
   gatedExchange,
@@ -13,19 +14,19 @@ import {
   loginOf,
   loginsOf,
   member,
+  newCredentials,
   now,
+  otherCredentials,
   runStartRecorded,
   settled,
   storedUsername,
+  trackedAccount,
   withBankHarness,
 } from '../fixtures/bank-login-api';
 import { seedHeldData, withHeldLock } from '../fixtures/held-data';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const bankCode = '50010517';
-const otherCredentials = { username: 'second-customer', pin: 'second-secret' };
-const newCredentials = { username: 'third-customer', pin: 'third-secret' };
-const earlier = new Date('2026-01-10T08:00:00.000Z');
 const syncedWindow = syncWindow(null, accountDay(fakeNow()));
 
 const changes = [
@@ -36,15 +37,6 @@ const changes = [
   ['POST', '/recover', undefined],
   ['POST', '/web-sign-in', undefined],
 ] as const;
-
-async function trackedAccount(harness: BankHarness, loginId: string, userId: string): Promise<{ id: string; key: string }> {
-  const [account]: { id: string }[] = await harness.server.sql`
-    insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
-    values (${fakeIng.accountKey}, ${bankCode}, ${fakeIng.iban}, 'EUR', ${loginId}, now()) returning id`;
-  if (account === undefined) throw new Error('no account');
-  await harness.server.sql`insert into account_access (account_id, user_id, role) values (${account.id}, ${userId}, 'owner')`;
-  return { id: account.id, key: fakeIng.accountKey };
-}
 
 async function journalOpened(harness: BankHarness, id: string): Promise<boolean> {
   for (let attempt = 0; attempt < 500; attempt += 1) {
@@ -123,6 +115,19 @@ describe.skipIf(!databaseAvailable)('bank login runs', () => {
           await expectFailure(await harness.call(method, `${base}${suffix}`, cookie, body), 409, 'runInProgress');
         expect(await storedUsername(harness, login.id)).toBe(fakeIng.userId);
         expect(harness.server.app.runner.running(login.id)).toEqual({ kind: 'listing', startedAt: fakeNow() });
+        await harness.server.sql`
+          update bank_logins set last_run_kind = 'sync', last_run_started_at = ${earlier}, last_run_finished_at = ${earlier},
+            last_run_result = 'complete', last_run_reason = null where id = ${login.id}`;
+        const stale = await loginOf(harness, login.id, cookie);
+        expect(stale.run).toEqual({ kind: 'listing', startedAt: now });
+        expect(stale.lastRun).toEqual({
+          kind: 'sync',
+          startedAt: earlier.toISOString(),
+          finishedAt: earlier.toISOString(),
+          result: 'complete',
+          reason: null,
+        });
+        expect(stale.interrupted).toBe(false);
       } finally {
         gate.open();
       }

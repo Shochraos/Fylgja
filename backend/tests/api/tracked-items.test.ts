@@ -3,6 +3,7 @@ import { accountDay } from '../../src/banking/fints/checks';
 import { fakeDepot, fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
 import { createTrackedAccountRoutes, createTrackedDepotRoutes } from '../../src/http/tracked-item-routes';
+import { loadLoginStores } from '../../src/sync-jobs/login-stores';
 import { routeKeys, servedRoutes, withOfflineContext } from '../fixtures/api-routes';
 import {
   type BankHarness,
@@ -15,6 +16,7 @@ import {
   type Member,
   member,
   missingId,
+  numbered,
   settled,
   trackedId,
   withBankHarness,
@@ -54,10 +56,6 @@ interface Item {
 interface ListingJson {
   readonly listedAt: string | null;
   readonly entries: readonly Record<string, unknown>[];
-}
-
-function numbered(index: number): string {
-  return `DE00500105170000${String(index).padStart(6, '0')}`;
 }
 
 function track(harness: BankHarness, cookie: string, loginId: string, body: unknown): Promise<Response> {
@@ -513,6 +511,9 @@ describe.skipIf(!databaseAvailable)('tracked items', () => {
         { id: held.accountId, login_id: bobs, display_name: 'Joint', kind: 'savings' },
       ]);
       expect(await sql`select * from sync_state where account_id = ${held.accountId}`).toEqual(state);
+      expect((await loadLoginStores(harness.server.app.db, harness.server.app.sessionKey, bobs))?.accounts).toEqual([
+        { accountKey: held.accountKey, bankCode: ing, iban: heldIban, currency: 'EUR', through: '2026-01-31' },
+      ]);
       const login = await loginOf(harness, bobs, bob.cookie);
       expect(login.interrupted).toBe(false);
       expect(login.accounts).toEqual([

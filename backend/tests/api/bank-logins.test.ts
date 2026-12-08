@@ -11,6 +11,7 @@ import { routeKeys, servedRoutes, withOfflineContext } from '../fixtures/api-rou
 import {
   type BankHarness,
   createdLogin,
+  earlier,
   expectFailure,
   type LoginBody,
   loginOf,
@@ -18,8 +19,11 @@ import {
   type Method,
   member,
   missingId,
+  newCredentials,
   newLogin,
   now,
+  otherCredentials,
+  session,
   storedUsername,
   withBankHarness,
 } from '../fixtures/bank-login-api';
@@ -28,11 +32,7 @@ import { newKey } from '../fixtures/postgres-store';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const ing = '50010517';
-const otherCredentials = { username: 'second-customer', pin: 'second-secret' };
-const newCredentials = { username: 'third-customer', pin: 'third-secret' };
 const dueAt = new Date(fakeNow().getTime() + ingWebSignInRule.intervalDays * 86_400_000).toISOString();
-const earlier = new Date('2026-01-10T08:00:00.000Z');
-const session = new Uint8Array([1, 2, 3]);
 
 const loginRoutes: readonly (readonly [Method, string, unknown])[] = [
   ['GET', '', undefined],

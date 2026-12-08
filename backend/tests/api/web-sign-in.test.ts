@@ -5,13 +5,23 @@ import { ingWebSignInRule } from '../../src/banking/fints/ing-web-sign-in';
 import { syncWindow } from '../../src/banking/sync-window';
 import { webSignInStatuses } from '../../src/banking/web-sign-in';
 import { loginResponse } from '../../src/http/bank-login-schemas';
-import { createdLogin, loginOf, member, newLogin, now, settled, storedUsername, withBankHarness } from '../fixtures/bank-login-api';
+import {
+  createdLogin,
+  loginOf,
+  member,
+  newLogin,
+  now,
+  session,
+  settled,
+  storedUsername,
+  trackedAccount,
+  withBankHarness,
+} from '../fixtures/bank-login-api';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const day = 86_400_000;
 const dueAt = new Date(fakeNow().getTime() + ingWebSignInRule.intervalDays * day).toISOString();
 const syncedWindow = syncWindow(null, accountDay(fakeNow()));
-const session = new Uint8Array([1, 2, 3]);
 const approvalNeeded = new Date('2026-02-01T06:00:00.000Z');
 
 describe.skipIf(!databaseAvailable)('web sign-in', () => {
@@ -21,10 +31,7 @@ describe.skipIf(!databaseAvailable)('web sign-in', () => {
       const { id: userId, cookie } = await member(harness, 'alice');
       const login = await createdLogin(harness, cookie);
       const other = await createdLogin(harness, cookie, { ...newLogin, username: 'second-customer' });
-      const [account]: { id: string }[] = await sql`
-        insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
-        values (${fakeIng.accountKey}, '50010517', ${fakeIng.iban}, 'EUR', ${login.id}, now()) returning id`;
-      await sql`insert into account_access (account_id, user_id, role) values (${account?.id ?? ''}, ${userId}, 'owner')`;
+      const account = await trackedAccount(harness, login.id, userId);
       for (const id of [login.id, other.id])
         await sql`
           update bank_logins set auth_halted = true, web_sign_in_confirmed_at = null, session_ciphertext = ${session},
@@ -57,7 +64,7 @@ describe.skipIf(!databaseAvailable)('web sign-in', () => {
       expect((await harness.call('POST', `/api/bank-logins/${login.id}/sync`, cookie)).status).toBe(202);
       const synced = await settled(harness, login.id, cookie);
       expect(synced.lastRun).toMatchObject({ kind: 'sync', result: 'complete', reason: null });
-      expect(synced.accounts).toMatchObject([{ id: account?.id, lastResult: 'complete' }]);
+      expect(synced.accounts).toMatchObject([{ id: account.id, lastResult: 'complete' }]);
       expect(synced).toMatchObject({ authHalted: false, credentials: 'stored', webSignIn: confirmed.webSignIn });
       expect(wires.length).toBeGreaterThan(0);
       expect(wires.every((wire) => wire.includes(fakeIng.userId))).toBe(true);
@@ -91,6 +98,11 @@ describe.skipIf(!databaseAvailable)('web sign-in', () => {
         expect<unknown>(loginResponse.parse(shown)).toEqual(shown);
         return shown.webSignIn;
       };
+      expect(Object.keys(await loginOf(harness, login.id, cookie)).slice(5, 8)).toEqual([
+        'approvalNeededSince',
+        'webSignIn',
+        'interrupted',
+      ]);
       expect(await shownAfter(10 * day)).toEqual({
         confirmedAt: new Date(at - 10 * day).toISOString(),
         dueAt: new Date(at + 80 * day).toISOString(),

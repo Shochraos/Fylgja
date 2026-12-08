@@ -4,6 +4,7 @@ import { fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow } from '../../src/bank
 import { syncWindow } from '../../src/banking/sync-window';
 import { PostgresCategories } from '../../src/storage/postgres-categories';
 import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
+import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
 import { ScheduledSync } from '../../src/sync-jobs/scheduled-sync';
 import {
   type BankHarness,
@@ -224,12 +225,23 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
 
   test("a co-owner's DELETE drops only their row and assignments and leaves the account on the holder's login", async () => {
     await withBankHarness(async (harness) => {
+      const { app, sql } = harness.server;
       const { alice, bob, carol, held, bookings } = await jointAccount(harness);
+      const dave = await member(harness, 'dave');
+      await sql`insert into account_access (account_id, user_id, role, granted_by) values (${held.accountId}, ${dave.id}, 'owner', ${alice.id})`;
+      const categories = new PostgresCategories(app.db);
+      const food = await categories.create(dave.id, { name: 'Food', colour: 1 });
+      if (typeof food === 'string') throw new Error(food);
+      expect(await categories.assign(dave.id, bookings, food.id)).toBe('done');
       const before = await accountState(harness, held.accountId);
       await removed(await remove(harness, carol.cookie, held.accountId.toUpperCase()));
+      expect(await accountState(harness, held.accountId)).toEqual({ ...before, access: 3 });
+      expect(await assigned(harness, carol.id, held.accountId)).toEqual([]);
+      const edits = new PostgresTrackedItemEdits(app.db);
+      expect(await edits.removeAccount(dave.id.toUpperCase(), held.accountId.toUpperCase())).toBe('done');
       expect(await accountState(harness, held.accountId)).toEqual({ ...before, access: 2 });
       expect(await accessOf(harness, held.accountId)).toEqual([`${alice.id} owner`, `${bob.id} viewer`].sort());
-      expect(await assigned(harness, carol.id, held.accountId)).toEqual([]);
+      expect(await assigned(harness, dave.id, held.accountId)).toEqual([]);
       expect(await assigned(harness, alice.id, held.accountId)).toEqual([...bookings].sort());
     });
   });

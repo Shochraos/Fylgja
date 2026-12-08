@@ -7,6 +7,7 @@ import { PostgresShares } from '../../src/storage/postgres-shares';
 import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
 import { PostgresTrackedItems, type TrackResult } from '../../src/storage/postgres-tracked-items';
 import { PostgresUserAdminStore } from '../../src/storage/postgres-user-admin';
+import { listedAccount, numbered } from '../fixtures/bank-login-api';
 import { type HeldData, rowCounts, seedBareUser, seedHeldData } from '../fixtures/held-data';
 import { type Holder, oneWhileHeld, outcomeOf, outcomes, raceWhileHeld, waitingForLocks } from '../fixtures/held-transaction-race';
 import { withClient } from '../fixtures/postgres-store';
@@ -43,19 +44,11 @@ async function withReattach(run: (fixture: Fixture) => Promise<void>): Promise<v
   });
 }
 
-function listed(iban: string): ListedEntry<unknown> {
-  return { labels: {}, entryKind: 'account', iban, depotNumber: null, currency: 'EUR', bankKind: 'checking', supported: true };
-}
-
-function numbered(index: number): string {
-  return `DE00500105170000${String(index).padStart(6, '0')}`;
-}
-
 async function ownLogin(
   sql: SQL,
   db: Database,
   userId: string,
-  entries: readonly ListedEntry<unknown>[] = [listed(heldIban)],
+  entries: readonly ListedEntry<unknown>[] = [listedAccount(heldIban)],
 ): Promise<string> {
   const id = crypto.randomUUID();
   await sql`insert into bank_logins (id, login_key, bank_code, updated_at, user_id) values (${id}, ${id}, ${ing}, now(), ${userId})`;
@@ -166,7 +159,7 @@ describe.skipIf(!databaseAvailable)('tracking races', () => {
         sql,
         race.db,
         alice,
-        Array.from({ length: 11 }, (_, index) => listed(numbered(index))),
+        Array.from({ length: 11 }, (_, index) => listedAccount(numbered(index))),
       );
       for (let index = 0; index < 9; index += 1) {
         const tracked = await items.trackAccount(alice, loginId, { iban: numbered(index), displayName: `a${index}` });
@@ -192,7 +185,7 @@ describe.skipIf(!databaseAvailable)('tracking races', () => {
         bankKind: 'depot',
         supported: true,
       };
-      const entries = [listed(heldIban), depot];
+      const entries = [listedAccount(heldIban), depot];
       const first = await ownLogin(sql, race.db, alice, entries);
       const second = await ownLogin(sql, race.db, alice, entries);
       const results = await Promise.all([

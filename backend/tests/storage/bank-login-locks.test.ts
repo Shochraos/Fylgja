@@ -7,6 +7,7 @@ import { PostgresBankCredentials } from '../../src/storage/postgres-bank-credent
 import { PostgresBankLogins } from '../../src/storage/postgres-bank-logins';
 import { deleteLoginsWithData } from '../../src/storage/postgres-login-deletion';
 import { PostgresWebSignIn } from '../../src/storage/postgres-web-sign-in';
+import { session } from '../fixtures/bank-login-api';
 import { eachTable, rowCounts, seedBareUser, seedHeldData } from '../fixtures/held-data';
 import { waitingForLocks } from '../fixtures/held-transaction-race';
 import { newKey, withClient } from '../fixtures/postgres-store';
@@ -16,7 +17,6 @@ import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 const ing = '50010517';
 const login = { username: fakeIng.userId, pin: fakeIng.pin };
 const savedAt = new Date('2026-03-01T09:00:00.000Z');
-const session = new Uint8Array([1, 2, 3]);
 
 interface Fixture {
   readonly db: Database;

@@ -9,6 +9,10 @@ export const newLogin = { bank: 'ing', label: 'Giro login', username: fakeIng.us
 export const credentialCanaries = [fakeIng.pin, fakeIng.userId];
 export const missingId = '00000000-0000-4000-8000-000000000000';
 export const now = fakeNow().toISOString();
+export const otherCredentials = { username: 'second-customer', pin: 'second-secret' };
+export const newCredentials = { username: 'third-customer', pin: 'third-secret' };
+export const earlier = new Date('2026-01-10T08:00:00.000Z');
+export const session = new Uint8Array([1, 2, 3]);
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -193,4 +197,17 @@ export async function trackedId(response: Response): Promise<string> {
   const text = await response.text();
   expect(`${response.status} ${text.replace(/[0-9a-f-]{36}/, 'ID')}`).toBe('201 {"id":"ID"}');
   return (JSON.parse(text) as { id: string }).id;
+}
+
+export function numbered(index: number): string {
+  return `DE00500105170000${String(index).padStart(6, '0')}`;
+}
+
+export async function trackedAccount(harness: BankHarness, loginId: string, userId: string): Promise<{ id: string; key: string }> {
+  const [account]: { id: string }[] = await harness.server.sql`
+    insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
+    values (${fakeIng.accountKey}, '50010517', ${fakeIng.iban}, 'EUR', ${loginId}, now()) returning id`;
+  if (account === undefined) throw new Error('no account');
+  await harness.server.sql`insert into account_access (account_id, user_id, role) values (${account.id}, ${userId}, 'owner')`;
+  return { id: account.id, key: fakeIng.accountKey };
 }
