@@ -1,16 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
+import type { ListedEntry } from '../../src/banking/listed-entry';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
-import { decideCopy, type OwnedCopy } from '../../src/storage/postgres-account-reattach';
 import { PostgresLoginRuns } from '../../src/storage/postgres-login-runs';
 import { PostgresShares } from '../../src/storage/postgres-shares';
 import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
-import { PostgresTrackedItems } from '../../src/storage/postgres-tracked-items';
+import { PostgresTrackedItems, type TrackResult } from '../../src/storage/postgres-tracked-items';
 import { PostgresUserAdminStore } from '../../src/storage/postgres-user-admin';
-import { type HeldData, seedBareUser, seedHeldData } from '../fixtures/held-data';
-import { type Holder, oneWhileHeld, outcomeOf, outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
+import { type HeldData, rowCounts, seedBareUser, seedHeldData } from '../fixtures/held-data';
+import { type Holder, oneWhileHeld, outcomeOf, outcomes, raceWhileHeld, waitingForLocks } from '../fixtures/held-transaction-race';
 import { withClient } from '../fixtures/postgres-store';
 import { beforeSelect } from '../fixtures/select-hook';
+import { isLoginLockFor, withStatementHook } from '../fixtures/statement-hook';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 import type { RaceDatabase } from '../fixtures/user-lock-race';
 
@@ -25,10 +26,6 @@ interface Fixture {
   readonly items: PostgresTrackedItems;
   readonly alice: string;
   readonly bob: string;
-}
-
-function copy(id: string, overrides: Partial<OwnedCopy> = {}): OwnedCopy {
-  return { id, loginId: null, bankCode: ing, createdAt: early, ...overrides };
 }
 
 async function withReattach(run: (fixture: Fixture) => Promise<void>): Promise<void> {
@@ -46,14 +43,23 @@ async function withReattach(run: (fixture: Fixture) => Promise<void>): Promise<v
   });
 }
 
-async function ownLogin(sql: SQL, db: Database, userId: string): Promise<string> {
+function listed(iban: string): ListedEntry<unknown> {
+  return { labels: {}, entryKind: 'account', iban, depotNumber: null, currency: 'EUR', bankKind: 'checking', supported: true };
+}
+
+function numbered(index: number): string {
+  return `DE00500105170000${String(index).padStart(6, '0')}`;
+}
+
+async function ownLogin(
+  sql: SQL,
+  db: Database,
+  userId: string,
+  entries: readonly ListedEntry<unknown>[] = [listed(heldIban)],
+): Promise<string> {
   const id = crypto.randomUUID();
   await sql`insert into bank_logins (id, login_key, bank_code, updated_at, user_id) values (${id}, ${id}, ${ing}, now(), ${userId})`;
-  await new PostgresLoginRuns(db).replaceListing(
-    id,
-    [{ labels: {}, entryKind: 'account', iban: heldIban, depotNumber: null, currency: 'EUR', bankKind: 'checking', supported: true }],
-    early,
-  );
+  await new PostgresLoginRuns(db).replaceListing(id, entries, early);
   return id;
 }
 
@@ -136,23 +142,89 @@ async function datedCopies(sql: SQL, alice: string, bob: string, count: number, 
   return ordered;
 }
 
-describe('re-attach decision', () => {
-  test('any attached owned copy makes the IBAN already tracked, whatever its bank code', () => {
-    expect(decideCopy([copy('b'), copy('a', { loginId: 'login', bankCode: '12030000' })], ing)).toEqual({ kind: 'alreadyTracked' });
+describe.skipIf(!databaseAvailable)('tracking races', () => {
+  test('deleting the user while tracking holds the login answers syncRunning without a deadlock, and tracking then completes', async () => {
+    await withReattach(async ({ race, sql, alice }) => {
+      const loginId = await ownLogin(sql, race.db, alice);
+      const items = new PostgresTrackedItems(race.db);
+      let tracking: Promise<TrackResult> | undefined;
+      const hooked = withStatementHook(race.db, async (statement) => {
+        if (tracking !== undefined || !isLoginLockFor(statement, loginId)) return;
+        tracking = items.trackAccount(alice, loginId, { iban: heldIban, displayName: 'x' });
+        await waitingForLocks(sql, 1);
+      });
+      expect(await new PostgresUserAdminStore(hooked).deleteUser(alice)).toBe('syncRunning');
+      expect((await tracking)?.kind).toBe('tracked');
+      expect(await rowCounts(sql)).toMatchObject({ bank_logins: 1, accounts: 1, account_access: 1 });
+      expect(await sql`select count(*)::int as n from users`).toEqual([{ n: 2 }]);
+    });
   });
 
-  test('the oldest detached copy of the login bank code is re-attached, ties broken by the lowest id', () => {
-    const copies = [copy('0', { createdAt: late }), copy('2'), copy('1'), copy('00', { bankCode: '12030000', createdAt: new Date(0) })];
-    expect(decideCopy(copies, ing)).toEqual({ kind: 'reattach', id: '1' });
+  test('parallel tracking on one login never exceeds the cap', async () => {
+    await withReattach(async ({ race, sql, items, alice }) => {
+      const loginId = await ownLogin(
+        sql,
+        race.db,
+        alice,
+        Array.from({ length: 11 }, (_, index) => listed(numbered(index))),
+      );
+      for (let index = 0; index < 9; index += 1) {
+        const tracked = await items.trackAccount(alice, loginId, { iban: numbered(index), displayName: `a${index}` });
+        expect(tracked.kind).toBe('tracked');
+      }
+      const results = await Promise.all([
+        items.trackAccount(alice, loginId, { iban: numbered(9), displayName: 'x' }),
+        items.trackAccount(alice, loginId, { iban: numbered(10), displayName: 'y' }),
+      ]);
+      expect(results.map((result) => result.kind).sort()).toEqual(['trackLimitReached', 'tracked']);
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 10 });
+    });
   });
 
-  test('no copy or only copies of another bank code means a fresh insert', () => {
-    expect(decideCopy([], ing)).toEqual({ kind: 'insert' });
-    expect(decideCopy([copy('a', { bankCode: '12030000' })], ing)).toEqual({ kind: 'insert' });
+  test('parallel tracking of one IBAN or depot number on two logins of one user tracks it once', async () => {
+    await withReattach(async ({ race, sql, items, alice }) => {
+      const depot: ListedEntry<unknown> = {
+        labels: {},
+        entryKind: 'depot',
+        iban: null,
+        depotNumber: '0000000045',
+        currency: 'EUR',
+        bankKind: 'depot',
+        supported: true,
+      };
+      const entries = [listed(heldIban), depot];
+      const first = await ownLogin(sql, race.db, alice, entries);
+      const second = await ownLogin(sql, race.db, alice, entries);
+      const results = await Promise.all([
+        items.trackAccount(alice, first, { iban: heldIban, displayName: 'one' }),
+        items.trackAccount(alice, second, { iban: heldIban, displayName: 'two' }),
+        items.trackDepot(alice, first, { depotNumber: '45', displayName: 'one' }),
+        items.trackDepot(alice, second, { depotNumber: '0000000045', displayName: 'two' }),
+      ]);
+      expect(results.map((result) => result.kind).sort()).toEqual(['alreadyTracked', 'alreadyTracked', 'tracked', 'tracked']);
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1, depots: 1 });
+    });
+  });
+
+  test('a re-attach and a second track of the same IBAN on another login admit one', async () => {
+    await withReattach(async ({ race, sql, items, alice, bob }) => {
+      const held = await detachedCopy(sql, alice, bob, 'first');
+      const first = await ownLogin(sql, race.db, bob);
+      const second = await ownLogin(sql, race.db, bob);
+      const results = await Promise.all([
+        items.trackAccount(bob, first, { iban: heldIban, displayName: 'one' }),
+        items.trackAccount(bob, second, { iban: heldIban, displayName: 'two' }),
+      ]);
+      expect(results.map((result) => result.kind).sort()).toEqual(['alreadyTracked', 'tracked']);
+      expect(results.find((result) => result.kind === 'tracked')).toEqual({ kind: 'tracked', id: held.accountId });
+      const [row]: { login_id: string }[] = await sql`select login_id from accounts`;
+      expect([first, second]).toContain(row?.login_id ?? '');
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1 });
+    });
   });
 });
 
-describe.skipIf(!databaseAvailable)('postgres account re-attach', () => {
+describe.skipIf(!databaseAvailable)('re-attach races', () => {
   test('of several detached owned copies the oldest is re-attached even when the newest has the lowest id', async () => {
     await withReattach(async ({ race, sql, items, alice, bob }) => {
       const copies: string[] = [];
