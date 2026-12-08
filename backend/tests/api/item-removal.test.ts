@@ -212,6 +212,8 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
       expect(await sql`select count(*)::int as n from accounts where login_id = ${held.loginId}`).toEqual([{ n: 0 }]);
       await expectFailure(await harness.call('GET', `/api/accounts/${held.accountId}/bookings`, alice.cookie), 404, 'notFound');
       expect((await harness.call('GET', `/api/accounts/${held.accountId}/bookings`, carol.cookie)).status).toBe(200);
+      for (const id of [held.accountId, held.accountId.toUpperCase()])
+        await removed(await harness.call('PATCH', `/api/accounts/${id}`, carol.cookie, {}));
       await expectFailure(await remove(harness, bob.cookie, held.accountId), 404, 'notFound');
       await expectFailure(await remove(harness, alice.cookie, held.accountId), 404, 'notFound');
       await removed(await remove(harness, carol.cookie, held.accountId));
