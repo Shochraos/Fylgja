@@ -153,11 +153,14 @@ describe.skipIf(!databaseAvailable)('write guards', () => {
       );
     }
     const withoutHost = createServerApp(server().app, { testRoutes: testRoutes(server().app), accessLog: () => undefined });
-    const response = await withoutHost.request('/api/test/echo', {
+    const local = { origin: 'http://localhost:8080', 'content-type': 'application/json' };
+    const withHost = await withoutHost.request('http://localhost:8080/api/test/echo', {
       method: 'POST',
       body: '{}',
-      headers: { origin: 'http://localhost:8080', 'content-type': 'application/json' },
+      headers: { ...local, host: 'localhost:8080' },
     });
+    expect(withHost.status).toBe(200);
+    const response = await withoutHost.request('http://localhost:8080/api/test/echo', { method: 'POST', body: '{}', headers: local });
     await expectFailure(response, 403, 'originRejected');
   });
 

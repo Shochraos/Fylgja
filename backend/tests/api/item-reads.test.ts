@@ -114,9 +114,12 @@ describe.skipIf(!databaseAvailable)('item reads', () => {
     const [run] = ((await body(server(), `/api/accounts/${accountId}/runs`, reader)) as { runs: Item[] }).runs;
     expect(runsResponse.safeParse({ runs: [{ ...run, windowFrom: '2026-01-01T00:00:00Z' }] }).success).toBe(false);
     const items = ((await body(server(), '/api/accounts', reader)) as { items: Item[] }).items;
-    const account = items.find((item) => item.kind === 'account' && item.id === accountId) ?? {};
-    const depot = items.find((item) => item.kind === 'depot' && item.id === depotId) ?? {};
+    const account = items.find((item) => item.kind === 'account' && item.id === accountId);
+    const depot = items.find((item) => item.kind === 'depot' && item.id === depotId);
+    if (account === undefined || depot === undefined) throw new Error('account or depot not listed');
     const accepts = (item: Item) => accountsResponse.safeParse({ items: [item] }).success;
+    expect(accepts(account)).toBe(true);
+    expect(accepts(depot)).toBe(true);
     expect(accepts({ ...depot, kind: 'account' })).toBe(false);
     expect(accepts({ ...account, role: 'admin' })).toBe(false);
     expect(accepts({ ...account, accountKind: null })).toBe(true);
@@ -188,25 +191,33 @@ describe.skipIf(!databaseAvailable)('item reads', () => {
     }
   });
 
-  test('an item id is any hyphenated hex UUID and a malformed one answers 404 notFound, never 400', async () => {
+  test('an item id is any hyphenated hex UUID, also uppercase or of another version, and a malformed one answers 404 notFound, never 400', async () => {
     const { alice, accountId } = await seed();
+    const { sql } = server();
+    const versionZero = '00000000-0000-0000-0000-0000000000a1';
+    await sql`
+      insert into accounts (id, account_key, bank_code, iban, currency, created_at, login_id)
+      values (${versionZero}, 'version-zero', '50010517', 'DE89370400440532013000', 'EUR', now(), ${alice.held.loginId})`;
+    await sql`insert into account_access (account_id, user_id, role) values (${versionZero}, ${alice.userId}, 'owner')`;
     await body(server(), `/api/accounts/${accountId.toUpperCase()}/bookings`, alice);
-    for (const id of [
-      '00000000-0000-0000-0000-000000000000',
-      'not-a-uuid',
-      '1',
-      '00000000000040008000000000000001',
-      `%20${accountId}`,
-      `${accountId.slice(0, -1)}g`,
-    ]) {
+    await body(server(), `/api/accounts/${versionZero.toUpperCase()}/bookings`, alice);
+    for (const id of ['not-a-uuid', '1', '00000000000040008000000000000001', `%20${accountId}`, `${accountId.slice(0, -1)}g`]) {
       await expectFailure(server(), `/api/accounts/${id}/bookings`, alice, 404, 'notFound');
     }
   });
 
-  test('a statement id is a positive integer of at most 15 digits, anything else answers 404 notFound', async () => {
-    const { alice, manyDepot, statementId } = await seed();
+  test('a statement id is a positive integer of up to 15 digits and anything else answers 404 notFound', async () => {
+    const { alice, depotId, manyDepot, statementId } = await seed();
+    const { sql } = server();
+    await sql`
+      insert into depot_statements (id, depot_id, statement_date, observed_at, total_minor, total_currency, holding_count)
+      overriding system value
+      values (123456789012345, ${depotId}, '2026-04-01', '2026-04-01T18:00:00Z', null, null, 0)`;
     await body(server(), `/api/depots/${manyDepot}/statements/${statementId}`, alice);
-    for (const id of ['123456789012345', '', '0', '-1', '01', '1.0', 'abc', '1234567890123456']) {
+    expect(await body(server(), `/api/depots/${depotId}/statements/123456789012345`, alice)).toMatchObject({
+      statement: { id: '123456789012345' },
+    });
+    for (const id of ['0', '-1', '01', '1.0', 'abc', '1234567890123456']) {
       await expectFailure(server(), `/api/depots/${manyDepot}/statements/${id}`, alice, 404, 'notFound');
     }
     await expectFailure(server(), `/api/depots/x/statements/${statementId}`, alice, 404, 'notFound');
