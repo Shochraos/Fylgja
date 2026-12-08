@@ -39,7 +39,7 @@ test('no rows give the byte order mark, the header and a CRLF', () => {
   expect(bookingsCsv([])).toBe(`\uFEFF${header}\r\n`);
 });
 
-test('every field is quoted, rows end with CRLF in the given order', () => {
+test('every field is quoted, rows end with CRLF in the given order, and amount, dates, IBAN and currency are never prefixed', () => {
   const second = {
     ...base,
     account: 'Savings',
@@ -75,7 +75,7 @@ test('amounts use the currency exponent without floats', () => {
   expect(amount(-9_007_199_254_740_993n, 'EUR')).toBe('"-90071992547409.93"');
 });
 
-test('text fields that a spreadsheet would run as a formula get a leading quote', () => {
+test('text fields that a spreadsheet would run as a formula get a leading quote, also behind leading whitespace or with a fullwidth sign', () => {
   expect(field({ description: '=SUM(A1)' }, 6)).toBe("'=SUM(A1)");
   expect(field({ description: '-x' }, 6)).toBe("'-x");
   expect(field({ description: '+1' }, 6)).toBe("'+1");
@@ -87,9 +87,6 @@ test('text fields that a spreadsheet would run as a formula get a leading quote'
   expect(field({ account: '=Giro' }, 0)).toBe('"\'=Giro');
   expect(field({ bankReference: '-REF' }, 7)).toBe("'-REF");
   expect(field({ category: '@Home' }, 8)).toBe('\'@Home"');
-});
-
-test('a formula behind leading whitespace or with a fullwidth sign gets a leading quote', () => {
   expect(field({ description: ' =1+1' }, 6)).toBe("' =1+1");
   expect(field({ description: '\n=1+1' }, 6)).toBe("'\n=1+1");
   expect(field({ description: '\u00a0=1+1' }, 6)).toBe("'\u00a0=1+1");
@@ -107,10 +104,4 @@ test('leading whitespace before anything but a formula sign stays unprefixed', (
   expect(field({ description: '\u00a0hello' }, 6)).toBe('\u00a0hello');
   expect(field({ description: ' ' }, 6)).toBe(' ');
   expect(field({ description: 'x=1' }, 6)).toBe('x=1');
-});
-
-test('the amount, dates, IBAN and currency are never prefixed', () => {
-  expect(line({ amountMinor: -1234n })).toBe(
-    '"Giro","DE02500105170000000000","2026-11-03","2026-11-04","-12.34","EUR","Rent","REF-1","Home"',
-  );
 });

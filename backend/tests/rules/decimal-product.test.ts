@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { decimalProduct, decimalSum, productMinor, roundedMinor } from '../../src/net-worth/decimal-product';
 
-test('multiplies exactly into minor units', () => {
+test('multiplies exactly into minor units, trailing fraction zeros included', () => {
   expect(productMinor('10', '12.345', 2)).toBe(12345n);
   expect(productMinor('3', '2', 2)).toBe(600n);
   expect(productMinor('1.5', '2.25', 4)).toBe(33750n);
+  expect(productMinor('10.000', '12.3450', 2)).toBe(12345n);
 });
 
 test('rounds once, half away from zero', () => {
@@ -14,10 +15,6 @@ test('rounds once, half away from zero', () => {
   expect(productMinor('0.333', '0.333', 2)).toBe(11n);
   expect(productMinor('2.5', '1', 0)).toBe(3n);
   expect(productMinor('-2.5', '1', 0)).toBe(-3n);
-});
-
-test('accepts trailing fraction zeros', () => {
-  expect(productMinor('10.000', '12.3450', 2)).toBe(12345n);
 });
 
 test('a non-decimal input has no product', () => {

@@ -9,28 +9,19 @@ describe('normalizePassword', () => {
 });
 
 describe('isAcceptablePassword', () => {
-  test('rejects 11 and 257 code points', () => {
+  test('accepts 12 to 256 code points of any kind, not UTF-16 units', () => {
     expect(isAcceptablePassword('a'.repeat(11))).toBe(false);
-    expect(isAcceptablePassword('a'.repeat(257))).toBe(false);
-  });
-
-  test('accepts 12 and 256 code points', () => {
     expect(isAcceptablePassword('a'.repeat(12))).toBe(true);
     expect(isAcceptablePassword('a'.repeat(256))).toBe(true);
-  });
-
-  test('counts code points, not UTF-16 units', () => {
+    expect(isAcceptablePassword('a'.repeat(257))).toBe(false);
     expect(isAcceptablePassword('\u{1F600}'.repeat(12))).toBe(true);
     expect(isAcceptablePassword('\u{1F600}'.repeat(256))).toBe(true);
     expect(isAcceptablePassword('\u{1F600}'.repeat(257))).toBe(false);
+    expect(isAcceptablePassword(' '.repeat(12))).toBe(true);
   });
 
   test('counts after NFC', () => {
     expect(isAcceptablePassword('e\u0301'.repeat(11))).toBe(false);
     expect(isAcceptablePassword('e\u0301'.repeat(12))).toBe(true);
-  });
-
-  test('has no composition rules', () => {
-    expect(isAcceptablePassword(' '.repeat(12))).toBe(true);
   });
 });

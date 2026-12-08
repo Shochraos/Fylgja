@@ -33,7 +33,7 @@ test('joins continuation lines into the open tag and keeps sequence tags closed'
   ]);
 });
 
-test('stops at the first broken line after emitting the open tag', () => {
+test('stops at the first broken or indented tag line after emitting the open tag', () => {
   expect(mt535Lines(':20C::SEME//A\n \n:16S:X').items).toEqual([
     { kind: 'field', line: 1, tag: '20C', value: ':SEME//A' },
     { kind: 'broken', line: 2 },
@@ -43,9 +43,6 @@ test('stops at the first broken line after emitting the open tag', () => {
     { kind: 'broken', line: 2 },
   ]);
   expect(mt535Lines('').items).toEqual([]);
-});
-
-test('breaks an indented tag line instead of joining it to the open field', () => {
   expect(mt535Lines(':94B::PRIC//LMAR/XETR\n :19A::HOLD//EUR5,\n\t:16S:FIN').items).toEqual([
     { kind: 'field', line: 1, tag: '94B', value: ':PRIC//LMAR/XETR' },
     { kind: 'broken', line: 2 },

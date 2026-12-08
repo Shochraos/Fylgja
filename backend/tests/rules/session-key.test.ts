@@ -16,19 +16,13 @@ test('a missing or empty passphrase is missing', async () => {
   expect(await deriveSessionKey('')).toBe('sessionKeyMissing');
 });
 
-test('a passphrase shorter than 20 or longer than 1024 code points is invalid', async () => {
+test('a passphrase of 20 to 1024 code points gives a key, astral characters counting once', async () => {
   expect(await deriveSessionKey('a'.repeat(19))).toBe('sessionKeyInvalid');
-  expect(await deriveSessionKey('a'.repeat(1025))).toBe('sessionKeyInvalid');
-});
-
-test('a passphrase of 20 or 1024 code points gives a key', async () => {
   expect(await deriveSessionKey('a'.repeat(20))).toBeInstanceOf(CryptoKey);
   expect(await deriveSessionKey('a'.repeat(1024))).toBeInstanceOf(CryptoKey);
-});
-
-test('astral characters count as one code point each', async () => {
-  expect(await deriveSessionKey('💶'.repeat(20))).toBeInstanceOf(CryptoKey);
+  expect(await deriveSessionKey('a'.repeat(1025))).toBe('sessionKeyInvalid');
   expect(await deriveSessionKey('💶'.repeat(19))).toBe('sessionKeyInvalid');
+  expect(await deriveSessionKey('💶'.repeat(20))).toBeInstanceOf(CryptoKey);
 });
 
 test('a passphrase with a lone surrogate is invalid', async () => {
@@ -42,20 +36,13 @@ test('a fixed passphrase opens a frozen sealed text', async () => {
   expect(await openText(key, 'session-key-known-answer', sealed)).toEqual({ kind: 'opened', text: 'known answer' });
 });
 
-test('the passphrase is used as is, without trimming', async () => {
-  const spaced = '  spaced passphrase value  ';
-  const sealed = await sealText(await derivedKey(spaced), associatedData, 'fixture-text');
-  expect(await openText(await derivedKey(spaced.trim()), associatedData, sealed)).toEqual({ kind: 'undecryptable' });
-});
-
-test('the same passphrase derives the same key', async () => {
+test('only the exact same passphrase, untrimmed, derives the same key', async () => {
   const sealed = await sealText(await derivedKey(passphrase), associatedData, 'fixture-text');
   expect(await openText(await derivedKey(passphrase), associatedData, sealed)).toEqual({ kind: 'opened', text: 'fixture-text' });
-});
-
-test('different passphrases derive different keys', async () => {
-  const sealed = await sealText(await derivedKey(passphrase), associatedData, 'fixture-text');
   expect(await openText(await derivedKey(`${passphrase}!`), associatedData, sealed)).toEqual({ kind: 'undecryptable' });
+  const spaced = '  spaced passphrase value  ';
+  const spacedSeal = await sealText(await derivedKey(spaced), associatedData, 'fixture-text');
+  expect(await openText(await derivedKey(spaced.trim()), associatedData, spacedSeal)).toEqual({ kind: 'undecryptable' });
 });
 
 test('a base64 key text is a passphrase, not raw key bytes', async () => {
@@ -69,14 +56,11 @@ test('a base64 key text is a passphrase, not raw key bytes', async () => {
   expect(await openText(await derivedKey(base64Text), associatedData, sealed)).toEqual({ kind: 'undecryptable' });
 });
 
-test('the derived key is a non-extractable AES-GCM key for encrypt and decrypt', async () => {
+test('derives a non-extractable AES-GCM key for encrypt and decrypt with fixed Argon2id parameters', async () => {
   const key = await derivedKey(passphrase);
   expect(key.extractable).toBe(false);
   expect(key.algorithm.name).toBe('AES-GCM');
   expect([...key.usages].sort()).toEqual(['decrypt', 'encrypt']);
-});
-
-test('the derivation parameters are fixed', () => {
   expect(sessionKeyDerivation).toEqual({
     algorithm: 'argon2id',
     nonce: 'finance-tracker-session-key-v1',

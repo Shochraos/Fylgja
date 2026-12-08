@@ -18,13 +18,10 @@ test('parses HH:MM in 24 hour form and formats it back', () => {
   expect(formatClockTime({ hour: 23, minute: 5 })).toBe('23:05');
 });
 
-test('refuses anything else', () => {
+test('refuses anything else and has no reader for the removed sync time variable', async () => {
   for (const text of ['', 'off', '6:00', '24:00', ' 06:00', '06:00 ', 'OFF', 'Off', '06:60', '0600', '06:00:00', '6', '-1:00', '٠٦:٠٠']) {
     expect(parseClockTime(text)).toBeUndefined();
   }
-});
-
-test('has no reader for the removed sync time variable', async () => {
   expect(Object.keys(await import('../../src/sync-jobs/sync-time'))).not.toContain('parseSyncTime');
 });
 
@@ -32,26 +29,25 @@ function next(now: string, time: { hour: number; minute: number }): string {
   return nextRunAt(new Date(now), time).toISOString();
 }
 
-test('runs later the same day when the time is still ahead', () => {
+test('runs later the same local day while the time is ahead, in the Berlin winter and summer offset', () => {
   expect(next('2026-01-15T04:00:00.000Z', six)).toBe('2026-01-15T05:00:00.000Z');
-});
-
-test('runs later the same local day when now is in local hour 0', () => {
+  expect(next('2026-01-15T00:00:00.000Z', six)).toBe('2026-01-15T05:00:00.000Z');
+  expect(next('2026-07-15T00:00:00.000Z', six)).toBe('2026-07-15T04:00:00.000Z');
   expect(next('2026-07-14T22:30:00.000Z', six)).toBe('2026-07-15T04:00:00.000Z');
 });
 
-test('runs the next day when the time has passed', () => {
+test('runs the next day once the time is reached or has passed', () => {
+  expect(next('2026-01-15T05:00:00.000Z', six)).toBe('2026-01-16T05:00:00.000Z');
   expect(next('2026-01-15T05:00:00.001Z', six)).toBe('2026-01-16T05:00:00.000Z');
   expect(next('2026-01-15T12:00:00.000Z', six)).toBe('2026-01-16T05:00:00.000Z');
 });
 
-test('runs the next day when now is exactly the time', () => {
-  expect(next('2026-01-15T05:00:00.000Z', six)).toBe('2026-01-16T05:00:00.000Z');
-});
-
-test('follows the Berlin offset in winter and summer', () => {
-  expect(next('2026-01-15T00:00:00.000Z', six)).toBe('2026-01-15T05:00:00.000Z');
-  expect(next('2026-07-15T00:00:00.000Z', six)).toBe('2026-07-15T04:00:00.000Z');
+test('rolls over the local day, month and year ends', () => {
+  expect(next('2026-01-31T20:00:00.000Z', six)).toBe('2026-02-01T05:00:00.000Z');
+  expect(next('2026-12-31T20:00:00.000Z', six)).toBe('2027-01-01T05:00:00.000Z');
+  expect(next('2026-12-31T23:30:00.000Z', { hour: 0, minute: 15 })).toBe('2027-01-01T23:15:00.000Z');
+  expect(next('2026-07-14T21:59:00.000Z', { hour: 0, minute: 0 })).toBe('2026-07-14T22:00:00.000Z');
+  expect(next('2026-07-14T22:00:00.000Z', { hour: 23, minute: 59 })).toBe('2026-07-15T21:59:00.000Z');
 });
 
 test('crosses the DST changes at the local wall time', () => {
@@ -70,17 +66,6 @@ test('runs once at the first occurrence of a repeated wall time', () => {
   expect(next('2026-10-24T12:00:00.000Z', time)).toBe('2026-10-25T00:30:00.000Z');
   expect(next('2026-10-25T00:30:00.000Z', time)).toBe('2026-10-26T01:30:00.000Z');
   expect(next('2026-10-25T01:00:00.000Z', time)).toBe('2026-10-26T01:30:00.000Z');
-});
-
-test('rolls over month and year ends', () => {
-  expect(next('2026-01-31T20:00:00.000Z', six)).toBe('2026-02-01T05:00:00.000Z');
-  expect(next('2026-12-31T20:00:00.000Z', six)).toBe('2027-01-01T05:00:00.000Z');
-  expect(next('2026-12-31T23:30:00.000Z', { hour: 0, minute: 15 })).toBe('2027-01-01T23:15:00.000Z');
-});
-
-test('handles midnight and late times near the local day boundary', () => {
-  expect(next('2026-07-14T21:59:00.000Z', { hour: 0, minute: 0 })).toBe('2026-07-14T22:00:00.000Z');
-  expect(next('2026-07-14T22:00:00.000Z', { hour: 23, minute: 59 })).toBe('2026-07-15T21:59:00.000Z');
 });
 
 test('leaves its input unchanged', () => {

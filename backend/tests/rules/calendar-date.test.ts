@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { isCalendarDate as fintsCalendarDate } from '../../src/banking/fints/checks';
 import { isCalendarDate } from '../../src/dates/calendar-date';
 
-test('accepts real calendar dates in YYYY-MM-DD form', () => {
+test('accepts real calendar dates in YYYY-MM-DD form, also through the FinTS checks module', () => {
+  expect(fintsCalendarDate).toBe(isCalendarDate);
   for (const value of ['2026-01-31', '2024-02-29', '1999-12-31', '0001-01-01']) expect(isCalendarDate(value)).toBe(true);
 });
 
@@ -23,8 +24,4 @@ test('refuses impossible dates, other formats and non-strings', () => {
   ]) {
     expect(isCalendarDate(value)).toBe(false);
   }
-});
-
-test('the FinTS checks module re-exports the same function', () => {
-  expect(fintsCalendarDate).toBe(isCalendarDate);
 });

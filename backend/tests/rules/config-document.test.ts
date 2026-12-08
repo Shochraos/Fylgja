@@ -62,46 +62,33 @@ function withoutKey(record: Record<string, unknown>, key: string): Record<string
 }
 
 describe('canonical form', () => {
-  test('serializes the default to the pinned text', () => {
+  test('serializes the default to the pinned text and parses it back', () => {
     expect(serializeConfigDocument(defaultAppConfig)).toBe(canonicalDefault);
-  });
-
-  test('parses the default text back to the default', () => {
     expect(parseConfigDocument(canonicalDefault)).toEqual(defaultAppConfig);
   });
 
-  test('round-trips a full OIDC config', () => {
+  test('round-trips a full OIDC config in key order and re-serializes it unchanged', () => {
     const text = serializeConfigDocument(fullConfig);
-    expect(parseConfigDocument(text)).toEqual(fullConfig);
+    const again = parseConfigDocument(text);
+    expect(again).toEqual(fullConfig);
     expect(text.indexOf('version')).toBeLessThan(text.indexOf('sync'));
     expect(text.indexOf('issuer')).toBeLessThan(text.indexOf('clientId'));
     expect(text.indexOf('label')).toBeLessThan(text.indexOf('clientSecret'));
-  });
-
-  test('re-serializing parsed text is stable', () => {
-    const text = serializeConfigDocument(fullConfig);
-    const again = parseConfigDocument(text);
     expect('kind' in again).toBe(false);
     expect(serializeConfigDocument(again as AppConfig)).toBe(text);
   });
 
-  test('accepts the quoted time of the spec example and hand-edit comments', () => {
-    const text = canonicalDefault.replace('time: 06:00', 'time: "06:00"').concat('# note\n');
-    expect(parseConfigDocument(text)).toEqual(defaultAppConfig);
-  });
-
-  test('accepts anchors and aliases', () => {
-    const text = canonicalDefault.replace('fints:\n  productId: null', 'fints: &f\n  productId: null');
-    expect(parseConfigDocument(text)).toEqual(defaultAppConfig);
+  test('accepts hand-edited YAML: the quoted time of the spec example, comments, anchors and aliases', () => {
+    const quoted = canonicalDefault.replace('time: 06:00', 'time: "06:00"').concat('# note\n');
+    expect(parseConfigDocument(quoted)).toEqual(defaultAppConfig);
+    const anchored = canonicalDefault.replace('fints:\n  productId: null', 'fints: &f\n  productId: null');
+    expect(parseConfigDocument(anchored)).toEqual(defaultAppConfig);
   });
 });
 
 describe('syntax', () => {
-  test('refuses text that is not YAML', () => {
+  test('refuses text that is not YAML or whose top level is not one mapping', () => {
     expect(parseConfigDocument('sync: [')).toEqual({ kind: 'configSyntaxInvalid' });
-  });
-
-  test('refuses a top level that is not a mapping', () => {
     for (const text of ['- 1\n- 2', 'scalar', 'null', '', '42', '---\nversion: 1\n---\nversion: 1']) {
       expect(parseConfigDocument(text)).toEqual({ kind: 'configSyntaxInvalid' });
     }
@@ -160,22 +147,16 @@ describe('invalid values', () => {
     [{ oidc: 'none' }, 'oidc'],
   ];
 
-  for (const [overrides, path] of cases) {
-    test(`names ${path} for ${JSON.stringify(overrides).slice(0, 60)}`, () => {
-      expect(parsed(documentWith(overrides))).toEqual({ kind: 'configValueInvalid', path });
-    });
-  }
+  test('names the path of every invalid value', () => {
+    for (const [overrides, path] of cases) {
+      expect({ overrides, problem: parsed(documentWith(overrides)) }).toEqual({ overrides, problem: { kind: 'configValueInvalid', path } });
+    }
+  });
 });
 
 describe('missing keys', () => {
   const full = documentWith({});
   const topLevel: ConfigPath[] = ['sync', 'fints', 'registration', 'oidc'];
-  for (const key of topLevel) {
-    test(`names ${key} when it is missing`, () => {
-      expect(parsed(withoutKey(full, key))).toEqual({ kind: 'configValueInvalid', path: key });
-    });
-  }
-
   const nested: ConfigPath[] = [
     'sync.enabled',
     'sync.time',
@@ -186,11 +167,15 @@ describe('missing keys', () => {
     'oidc.label',
     'oidc.clientSecret',
   ];
-  for (const path of nested) {
-    test(`names ${path} when it is missing`, () => {
+
+  test('names every missing section and nested key by its path', () => {
+    for (const key of topLevel) {
+      expect(parsed(withoutKey(full, key))).toEqual({ kind: 'configValueInvalid', path: key });
+    }
+    for (const path of nested) {
       const [section = '', key = ''] = path.split('.');
       const document = documentWith({ [section]: withoutKey(full[section] as Record<string, unknown>, key) });
       expect(parsed(document)).toEqual({ kind: 'configValueInvalid', path });
-    });
-  }
+    }
+  });
 });

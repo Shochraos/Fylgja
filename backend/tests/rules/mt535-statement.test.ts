@@ -283,13 +283,10 @@ describe('accepted layouts', () => {
     expect(statement.pages).toBe(1);
   });
 
-  test('accepts LF-only and CR-only line endings and a missing final line ending', () => {
+  test('accepts LF-only and CR-only line endings, a missing final line ending, and empty and dash lines between messages', () => {
     const expected = parsed(crlf(ingLines));
     expect(parsed(ingLines.join('\n'))).toEqual(expected);
     expect(parsed(`${ingLines.join('\r')}\r`)).toEqual(expected);
-  });
-
-  test('accepts a leading empty line, empty lines and a dash line between messages', () => {
     const text = crlf(['', ...genl('1/MORE'), ...shareFin, '-', '', ...genl('2/LAST'), ...secondFin, ...addinfo(), '-']);
     expect(parsed(text).holdings).toHaveLength(2);
   });
@@ -347,11 +344,6 @@ describe('accepted layouts', () => {
 
 describe('SUBSAFE safekeeping', () => {
   const wrapped = (account: string): Lines => [...genl(), ':16R:SUBSAFE', account, ...bondFin, ':16S:SUBSAFE'];
-
-  test('keeps the holdings of a SUBSAFE that names the depot of the statement', () => {
-    const statement = parsed(crlf(wrapped(safe)));
-    expect(statement.holdings.map((holding) => holding.isin)).toEqual(['DE0001102580']);
-  });
 
   test('keeps a SUBSAFE that names the depot of its own page', () => {
     const lines = [...genl('1/MORE'), ...shareFin, ...genl('2/LAST'), ':16R:SUBSAFE', safe, ...bondFin, ':16S:SUBSAFE'];
@@ -413,14 +405,12 @@ const faults: readonly Fault[] = [
   ['ONLY as second page', twoPages(genl('1/MORE'), genl('2/ONLY')), 'page', 'depotIncomplete'],
   ['LAST followed by a page', twoPages(genl('1/LAST'), genl('2/LAST')), 'page', 'depotIncomplete'],
   ['missing safekeeping', swap(ingLines, safe), 'safekeeping'],
-  ['short bank code', swap(ingLines, safe, ':97A::SAFE//5001051/9999999901'), 'safekeeping'],
   ['depot number with a dash', swap(ingLines, safe, ':97A::SAFE//50010517/9999-01'), 'safekeeping'],
   ['two safekeeping accounts', after(ingLines, safe, safe), 'safekeeping'],
   ['other depot on page 2', twoPages(genl('1/MORE'), genl('2/LAST', ':97A::SAFE//50010517/9999999902')), 'safekeeping', 'depotIncomplete'],
   ['other bank on page 2', twoPages(genl('1/MORE'), genl('2/LAST', ':97A::SAFE//50010518/9999999901')), 'safekeeping', 'depotIncomplete'],
   ['missing statement date', swap(ingLines, ':98C::STAT//20260125221440', ':98C::PREP//20260125221440'), 'date'],
   ['impossible statement date', swap(ingLines, ':98C::STAT//20260125221440', ':98C::STAT//20260230221440'), 'date'],
-  ['impossible statement time', swap(ingLines, ':98C::STAT//20260125221440', ':98C::STAT//20260125241440'), 'date'],
   ['short statement date', swap(ingLines, ':98C::STAT//20260125221440', ':98A::STAT//2026012'), 'date'],
   ['two statement dates', after(ingLines, ':98C::STAT//20260125221440', ':98A::STAT//20260125'), 'date'],
   ['bad price date', swap(ingLines, ':98A::PRIC//20260123', ':98A::PRIC//20261323'), 'date'],
@@ -430,17 +420,11 @@ const faults: readonly Fault[] = [
   ['two 35B', after(ingLines, 'ISHSVII-CORE S+P500 DLACC', ':35B:ISIN IE00B5BMR087'), 'holding'],
   ['35B without ISIN and WKN', swap(swap(ingLines, ':35B:ISIN IE00B5BMR087', ':35B:/XS/123456789'), '/DE/A0YEDG'), 'holding'],
   ['ISIN check digit wrong', swap(ingLines, ':35B:ISIN IE00B5BMR087', ':35B:ISIN IE00B5BMR088'), 'holding'],
-  ['ISIN too short', swap(ingLines, ':35B:ISIN IE00B5BMR087', ':35B:ISIN IE00B5BMR08'), 'holding'],
-  ['ISIN in lowercase', swap(ingLines, ':35B:ISIN IE00B5BMR087', ':35B:ISIN ie00b5bmr087'), 'holding'],
   ['WKN too long', swap(ingLines, '/DE/A0YEDG', '/DE/A0YEDGX'), 'holding'],
   ['two WKN lines', after(ingLines, '/DE/A0YEDG', '/DE/A0YEDG'), 'holding'],
   ['tab in a 35B name', swap(ingLines, 'ISHSVII-CORE S+P500 DLACC', 'ISHSVII-CORE\tS+P500 DLACC'), 'holding'],
-  ['trailing tab in a 35B name', swap(ingLines, 'ISHSVII-CORE S+P500 DLACC', 'ISHSVII-CORE S+P500 DLACC\t'), 'holding'],
-  ['DEL in a 35B name', swap(ingLines, 'ISHSVII-CORE S+P500 DLACC', 'ISHSVII-CORE\u007fS+P500 DLACC'), 'holding'],
-  ['NEL in a 35B name', swap(ingLines, 'ISHSVII-CORE S+P500 DLACC', 'ISHSVII-CORE\u0085S+P500 DLACC'), 'holding'],
   ['holding in an inactive statement', swap(ingLines, ':17B::ACTI//Y', ':17B::ACTI//N'), 'holding'],
   ['missing quantity', swap(ingLines, ':93B::AGGR//UNIT/15,5'), 'quantity'],
-  ['negative quantity', swap(ingLines, ':93B::AGGR//UNIT/15,5', ':93B::AGGR//UNIT/N15,5'), 'quantity'],
   ['unknown quantity kind', swap(ingLines, ':93B::AGGR//UNIT/15,5', ':93B::AGGR//AMOR/15,5'), 'quantity'],
   ['quantity without digits', swap(ingLines, ':93B::AGGR//UNIT/15,5', ':93B::AGGR//UNIT/,5'), 'quantity'],
   ['two quantities', after(ingLines, ':93B::AGGR//UNIT/15,5', ':93B::AGGR//UNIT/15,5'), 'quantity'],

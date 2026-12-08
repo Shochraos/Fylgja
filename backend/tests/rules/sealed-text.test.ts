@@ -9,16 +9,15 @@ function goldenKey(): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
-test('a key round-trips a text', async () => {
+test('seals as version byte 1, a fresh 12-byte nonce, ciphertext and a 16-byte tag, and opens again', async () => {
   const secretKey = await newKey();
-  const sealed = await sealText(secretKey, associatedData, 'fixture-text');
-  expect(await openText(secretKey, associatedData, sealed)).toEqual({ kind: 'opened', text: 'fixture-text' });
-});
-
-test('the layout is version byte 1, a 12-byte nonce, then ciphertext and a 16-byte tag', async () => {
-  const sealed = await sealText(await newKey(), associatedData, 'fixture-text');
+  const sealed = await sealText(secretKey, associatedData, 'fixture-plain-secret');
   expect(sealed[0]).toBe(1);
-  expect(sealed.length).toBe(1 + 12 + 'fixture-text'.length + 16);
+  expect(sealed.length).toBe(1 + 12 + 'fixture-plain-secret'.length + 16);
+  expect(Buffer.from(sealed).includes('fixture-plain-secret')).toBe(false);
+  expect(await openText(secretKey, associatedData, sealed)).toEqual({ kind: 'opened', text: 'fixture-plain-secret' });
+  const again = await sealText(secretKey, associatedData, 'fixture-plain-secret');
+  expect(Buffer.from(again).equals(Buffer.from(sealed))).toBe(false);
 });
 
 test('a text sealed with one associated data does not open with another', async () => {
@@ -29,19 +28,7 @@ test('a text sealed with one associated data does not open with another', async 
   expect(await openText(secretKey, `${associatedData} `, sealed)).toEqual({ kind: 'undecryptable' });
 });
 
-test('the plain text does not appear in the sealed bytes', async () => {
-  const sealed = await sealText(await newKey(), associatedData, 'fixture-plain-secret');
-  expect(Buffer.from(sealed).includes('fixture-plain-secret')).toBe(false);
-});
-
-test('two seals of the same text differ', async () => {
-  const secretKey = await newKey();
-  const first = await sealText(secretKey, associatedData, 'fixture-text');
-  const second = await sealText(secretKey, associatedData, 'fixture-text');
-  expect(Buffer.from(first).equals(Buffer.from(second))).toBe(false);
-});
-
-test('tampered, truncated or foreign-key version-1 ciphertexts are undecryptable', async () => {
+test('tampered, truncated, empty or foreign-key version-1 ciphertexts are undecryptable', async () => {
   const secretKey = await newKey();
   const sealed = await sealText(secretKey, associatedData, 'fixture-text');
   for (let index = 1; index < sealed.length; index++) {
@@ -53,14 +40,10 @@ test('tampered, truncated or foreign-key version-1 ciphertexts are undecryptable
   expect(await openText(secretKey, associatedData, sealed.slice(0, 1 + 12 + 15))).toEqual({ kind: 'undecryptable' });
   expect(await openText(secretKey, associatedData, Uint8Array.of(1))).toEqual({ kind: 'undecryptable' });
   expect(await openText(await newKey(), associatedData, sealed)).toEqual({ kind: 'undecryptable' });
-});
-
-test('a flipped tag byte is undecryptable', async () => {
-  const secretKey = await newKey();
-  const sealed = await sealText(secretKey, associatedData, 'fixture-text');
-  const tampered = sealed.slice();
-  tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 0x80;
-  expect(await openText(secretKey, associatedData, tampered)).toEqual({ kind: 'undecryptable' });
+  const flippedTag = sealed.slice();
+  flippedTag[flippedTag.length - 1] = (flippedTag[flippedTag.length - 1] ?? 0) ^ 0x80;
+  expect(await openText(secretKey, associatedData, flippedTag)).toEqual({ kind: 'undecryptable' });
+  expect(await openText(secretKey, associatedData, new Uint8Array())).toEqual({ kind: 'undecryptable' });
 });
 
 test('invalid UTF-8 under a valid seal is undecryptable', async () => {
@@ -87,19 +70,11 @@ test('any version byte other than 1 is an unknown format, even when short', asyn
   expect(await openText(secretKey, associatedData, Uint8Array.of(2))).toEqual({ kind: 'unknownFormat' });
 });
 
-test('an empty buffer has no version byte and is undecryptable', async () => {
-  expect(await openText(await newKey(), associatedData, new Uint8Array())).toEqual({ kind: 'undecryptable' });
-});
-
-test('opens a frozen ASCII vector byte for byte', async () => {
+test('opens frozen ASCII and multi-byte vectors byte for byte', async () => {
   const frozenKey = await goldenKey();
-  const sealed = new Uint8Array(Buffer.from('ASzh1Su04QYVP79yegS38f2A1dGX9a1ilS52D0FzsE97UQbXHIF+Uky8E5lTAA==', 'base64'));
-  expect(await openText(frozenKey, 'golden-associated-data', sealed)).toEqual({ kind: 'opened', text: 'golden plain text' });
-  expect(await openText(frozenKey, 'other-associated-data', sealed)).toEqual({ kind: 'undecryptable' });
-});
-
-test('opens a frozen vector with multi-byte associated data and plain text byte for byte', async () => {
-  const frozenKey = await goldenKey();
+  const ascii = new Uint8Array(Buffer.from('ASzh1Su04QYVP79yegS38f2A1dGX9a1ilS52D0FzsE97UQbXHIF+Uky8E5lTAA==', 'base64'));
+  expect(await openText(frozenKey, 'golden-associated-data', ascii)).toEqual({ kind: 'opened', text: 'golden plain text' });
+  expect(await openText(frozenKey, 'other-associated-data', ascii)).toEqual({ kind: 'undecryptable' });
   const sealed = new Uint8Array(
     Buffer.from('ARYEq4QmxvxDerGOdqlzZMPGMt49TYSg3RTXeox3XZfgWtZdPdYySOvpnvvadxFaiE6y0l0r3vnnSOR7ly/G1+/caQQLnw==', 'base64'),
   );

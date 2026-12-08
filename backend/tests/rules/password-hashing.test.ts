@@ -20,24 +20,17 @@ describe('password hashing', () => {
     expect(await verifyPassword(composed, await hashPassword(decomposed))).toBe(true);
   });
 
-  test('a missing hash never verifies', async () => {
-    expect(await verifyPassword('x', null)).toBe(false);
-    expect(await verifyPassword('correct horse battery', null)).toBe(false);
-  });
-
-  test('a malformed stored hash does not verify', async () => {
-    expect(await verifyPassword('correct horse battery', 'not-a-hash')).toBe(false);
-  });
-
-  test('a missing hash verifies once against the argon2id dummy hash', async () => {
+  test('a missing hash never verifies and verifies once against the argon2id dummy hash', async () => {
     const verify = spyOn(Bun.password, 'verify');
     expect(await verifyPassword('x', null)).toBe(false);
     expect(verify).toHaveBeenCalledTimes(1);
     const [, hash] = verify.mock.calls[0] ?? [];
     expect(String(hash).startsWith('$argon2id$v=19$m=65536,t=2,p=1$')).toBe(true);
+    expect(await verifyPassword('correct horse battery', null)).toBe(false);
   });
 
-  test('a failing dummy verify surfaces while a failing stored verify is false', async () => {
+  test('a malformed or failing stored hash is false while a failing dummy verify surfaces', async () => {
+    expect(await verifyPassword('correct horse battery', 'not-a-hash')).toBe(false);
     spyOn(Bun.password, 'verify').mockRejectedValue(new Error('broken'));
     await expect(verifyPassword('x', null)).rejects.toThrow('broken');
     expect(await verifyPassword('x', 'h')).toBe(false);

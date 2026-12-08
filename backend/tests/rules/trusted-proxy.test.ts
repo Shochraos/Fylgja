@@ -26,11 +26,8 @@ test('a trusted peer without a usable forwarded entry stays the peer', () => {
   expect(clientAddress('10.1.2.3', '', proxies)).toBe('10.1.2.3');
 });
 
-test('matches IPv4-mapped IPv6 peers against IPv4 proxies', () => {
+test('matches IPv6 prefixes and IPv4-mapped IPv6 peers against IPv4 proxies', () => {
   expect(clientAddress('::ffff:10.1.2.3', '198.51.100.7', trusted('10.0.0.0/8'))).toBe('198.51.100.7');
-});
-
-test('matches IPv6 prefixes', () => {
   const proxies = trusted('fd00::/8');
   expect(clientAddress('fd12::1', '2001:db8::7', proxies)).toBe('2001:db8::7');
   expect(clientAddress('fe80::1', '2001:db8::7', proxies)).toBe('fe80::1');

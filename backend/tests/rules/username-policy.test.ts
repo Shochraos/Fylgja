@@ -2,12 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { normalizeUsername, usernameFromClaim } from '../../src/auth/username-policy';
 
 describe('normalizeUsername', () => {
-  test('trims and lower-cases', () => {
+  test('trims, lower-cases and accepts 3 to 64 characters', () => {
     expect(normalizeUsername(' Alice ')).toBe('alice');
     expect(normalizeUsername('A.b_c-1')).toBe('a.b_c-1');
-  });
-
-  test('accepts 3 and 64 characters', () => {
     expect(normalizeUsername('abc')).toBe('abc');
     expect(normalizeUsername('a'.repeat(64))).toBe('a'.repeat(64));
   });
@@ -39,12 +36,9 @@ describe('usernameFromClaim', () => {
     expect(usernameFromClaim('a.b')).toBe('a.b');
   });
 
-  test('strips punctuation left at the end by the 64-character cut', () => {
-    expect(usernameFromClaim(`${'a'.repeat(63)} b`)).toBe('a'.repeat(63));
-  });
-
-  test('trims to 64 characters', () => {
+  test('cuts to 64 characters and strips punctuation the cut leaves at the end', () => {
     expect(usernameFromClaim('B'.repeat(80))).toBe('b'.repeat(64));
+    expect(usernameFromClaim(`${'a'.repeat(63)} b`)).toBe('a'.repeat(63));
   });
 
   test('always yields a valid username', () => {
