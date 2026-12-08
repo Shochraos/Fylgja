@@ -41,13 +41,13 @@ function decimal(amountMinor: bigint, digits: number): string {
   return `${sign}${padded.slice(0, -digits)}.${padded.slice(-digits)}`;
 }
 
-function fields(row: ExportRow): string[] {
+function fields(row: ExportRow, digits: number): string[] {
   return [
     text(row.account),
     row.iban,
     row.bookingDate,
     row.valueDate,
-    decimal(row.amountMinor, exponent(row.currency)),
+    decimal(row.amountMinor, digits),
     row.currency,
     text(row.description),
     text(row.bankReference),
@@ -59,6 +59,18 @@ function line(values: readonly string[]): string {
   return `${values.map(quoted).join(',')}${lineEnd}`;
 }
 
+function exponents(): (currency: string) => number {
+  const known = new Map<string, number>();
+  return (currency) => {
+    const cached = known.get(currency);
+    if (cached !== undefined) return cached;
+    const digits = exponent(currency);
+    known.set(currency, digits);
+    return digits;
+  };
+}
+
 export function bookingsCsv(rows: readonly ExportRow[]): string {
-  return `${byteOrderMark}${line(header)}${rows.map((row) => line(fields(row))).join('')}`;
+  const digitsOf = exponents();
+  return `${byteOrderMark}${line(header)}${rows.map((row) => line(fields(row, digitsOf(row.currency)))).join('')}`;
 }
