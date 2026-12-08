@@ -15,7 +15,7 @@ function sourceFiles(directory: string): string[] {
 
 const readSource = (file: string) => readFileSync(join(backendRoot, file), 'utf8');
 
-test('every declared failure reason is a fixed code produced somewhere in the backend, the pending ones by the pending reader', () => {
+test('every declared failure reason appears as a quoted literal outside its declaration, the pending ones in the pending reader', () => {
   const code = sourceFiles('src')
     .filter((file) => file !== declaration)
     .map(readSource)

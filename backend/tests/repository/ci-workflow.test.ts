@@ -28,6 +28,12 @@ const composeImage = (
 const containerJobs = ['docker', 'podman'];
 const stepsOf = (name: string) => workflow.jobs[name]?.steps ?? [];
 const runOf = (name: string, step: string) => stepsOf(name).find((item) => item.name === step)?.run ?? '';
+const linesOf = (name: string, step: string) => runOf(name, step).split('\n');
+const removalLine = /^(?:\S+ compose down\b|\S+ rm\b|\S+ network rm\b|rm -f\b)/;
+const removesOnly = (run: string) => {
+  const lines = run.split('\n').filter((line) => line !== '');
+  return lines.length > 0 && lines.every((line) => removalLine.test(line));
+};
 
 function runGeneration(generate: string): { masks: string[]; env: Map<string, string>; mode: number } {
   const directory = mkdtempSync(join(tmpdir(), 'ft-ci-env-'));
@@ -147,6 +153,38 @@ describe.each(containerJobs)('the %s job', (name) => {
     }
   });
 
+  test('imports the synthetic bookings file only through the offline live-check import from a read-only mount', () => {
+    const steps = stepsOf(name).filter((step) => / app import --file=/.test(step.run ?? ''));
+    expect(steps).toHaveLength(1);
+    const run = steps[0]?.run ?? '';
+    const command = run.split('\n').find((line) => line.includes(' app import ')) ?? '';
+    expect(command).toStartWith(`out="$(${name} compose run --rm -T `);
+    expect(command).toContain('--entrypoint live-check');
+    expect(command).toContain(' -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" ');
+    expect(command).toEndWith(' app import --file=/import/bookings.json </dev/null)"');
+    expect(forbiddenWorkflowText(`run: ${command}`)).toEqual([]);
+    expect(run).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
+    expect(run).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
+  });
+
+  test('ends with cleanup steps that always run and keep going after a failed command', () => {
+    const steps = stepsOf(name);
+    const lastWork = steps.map((step) => removesOnly(step.run ?? '')).lastIndexOf(false);
+    const cleanup = steps.slice(lastWork + 1);
+    const commands = cleanup.flatMap((step) => (step.run ?? '').split('\n').filter((line) => line !== ''));
+    expect(cleanup.length).toBeGreaterThanOrEqual(2);
+    for (const step of cleanup) expect(step.if).toBe('always()');
+    expect(commands).toContain(`${name} compose down --volumes`);
+    expect(commands.some((line) => line.startsWith(`${name} rm --force --volumes own-postgres`))).toBe(true);
+    expect(commands.some((line) => line.startsWith(`${name} network rm ft-own-db`))).toBe(true);
+    expect(commands).toContain('rm -f compose.override.yaml');
+    expect(cleanup.at(-1)?.run).toBe(`${name} compose down --volumes`);
+    for (const step of cleanup) {
+      const lines = (step.run ?? '').split('\n').filter((line) => line !== '');
+      if (lines.length > 1) for (const line of lines.filter((item) => !item.startsWith('rm -f '))) expect(line).toEndWith(' || true');
+    }
+  });
+
   test('starts its own PostgreSQL server from the pinned image with the password passed through the environment', () => {
     const lines = linesOf(name, 'Start an own PostgreSQL server');
     expect(composeImage).toMatch(pinnedPostgres);
@@ -156,10 +194,6 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(lines.join('\n')).not.toContain('--env-file');
   });
 });
-
-function linesOf(name: string, step: string): string[] {
-  return runOf(name, step).split('\n');
-}
 
 const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
 const job = (step: string) => `jobs:\n  backend:\n    steps:\n      ${step}`;

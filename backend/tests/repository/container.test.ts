@@ -82,9 +82,10 @@ describe('docker-compose.yml', () => {
     expect(postgres?.healthcheck?.test).toEqual(['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'finance', '-d', 'finance']);
   });
 
-  test('keeps config.yaml of the app in the named config volume', () => {
+  test('keeps config.yaml of the app and the database in their named volumes', () => {
     const compose = readCompose();
     expect(compose.services.app?.volumes).toEqual(['config:/config']);
+    expect(compose.services.postgres?.volumes).toEqual(['postgres-data:/var/lib/postgresql']);
     expect(compose.volumes).toEqual({ 'postgres-data': {}, config: {} });
   });
 
