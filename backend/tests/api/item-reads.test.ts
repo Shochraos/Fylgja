@@ -311,6 +311,7 @@ describe.skipIf(!databaseAvailable)('item reads', () => {
     }
     await expectFailure(server(), `/api/depots/x/statements/${statementId}`, alice, 404, 'notFound');
   });
+
   test('the item list shows the reader accounts then depots by creation with name, kind, login, newest balance and run, checkpoint and latest statement', async () => {
     const { app, sql } = server();
     const lister = await seedReader(app, sql, 'lister');

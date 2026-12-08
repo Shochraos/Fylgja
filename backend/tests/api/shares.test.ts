@@ -16,6 +16,7 @@ import {
   type ShareFixture,
   seedUsers,
   shareKinds,
+  sharesPath,
   withShares,
 } from '../fixtures/share-data';
 import { sharedServer } from '../fixtures/shared-server';
@@ -25,16 +26,6 @@ const missing = '00000000-0000-4000-8000-000000000000';
 const ownedIso = '2026-12-01T08:00:00.000Z';
 const grantedIso = '2026-12-05T09:00:00.000Z';
 const nowIso = apiServerStart.toISOString();
-
-const bases: Readonly<Record<ShareKind, string>> = {
-  account: '/api/accounts',
-  depot: '/api/depots',
-  manualAccount: '/api/manual-accounts',
-};
-
-function sharesPath(kind: ShareKind, itemId: string): string {
-  return `${bases[kind]}/${itemId}/shares`;
-}
 
 function sharePath(kind: ShareKind, itemId: string, userId: string): string {
   return `${sharesPath(kind, itemId)}/${userId}`;

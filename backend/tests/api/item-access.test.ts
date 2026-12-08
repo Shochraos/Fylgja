@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
-import type { ShareKind } from '../../src/access/share-rules';
 import { servedRoutes } from '../fixtures/api-routes';
 import { call, entriesOf, expectAnswer, type Method, newAccount, newBank, putEntry, today } from '../fixtures/manual-api';
 import { expectFailure, expectOk, type Reader, seedDepot, signedIn } from '../fixtures/read-api-data';
-import { accessRows, categoryOf, insertAccess, type ShareFixture, shareKinds, withShares } from '../fixtures/share-data';
+import { accessRows, categoryOf, insertAccess, type ShareFixture, shareKinds, sharesPath, withShares } from '../fixtures/share-data';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const missing = '00000000-0000-4000-8000-000000000000';
@@ -26,11 +25,30 @@ const readRoutes = [
   'GET /api/manual-accounts/:id/shares',
 ];
 
-const sharesBases: Readonly<Record<ShareKind, string>> = {
-  account: '/api/accounts',
-  depot: '/api/depots',
-  manualAccount: '/api/manual-accounts',
-};
+const writeRoutes = [
+  'PATCH /api/accounts/:id',
+  'DELETE /api/accounts/:id',
+  'POST /api/accounts/:id/shares',
+  'PUT /api/accounts/:id/shares/:userId',
+  'DELETE /api/accounts/:id/shares/:userId',
+  'PATCH /api/depots/:id',
+  'DELETE /api/depots/:id',
+  'POST /api/depots/:id/shares',
+  'PUT /api/depots/:id/shares/:userId',
+  'DELETE /api/depots/:id/shares/:userId',
+  'PATCH /api/categories/:id',
+  'DELETE /api/categories/:id',
+  'PATCH /api/manual-banks/:id',
+  'DELETE /api/manual-banks/:id',
+  'PUT /api/manual-banks/:id/balances',
+  'PATCH /api/manual-accounts/:id',
+  'DELETE /api/manual-accounts/:id',
+  'PUT /api/manual-accounts/:id/entries/:day',
+  'DELETE /api/manual-accounts/:id/entries/:day',
+  'POST /api/manual-accounts/:id/shares',
+  'PUT /api/manual-accounts/:id/shares/:userId',
+  'DELETE /api/manual-accounts/:id/shares/:userId',
+];
 
 interface OwnItems {
   readonly account: string;
@@ -39,10 +57,6 @@ interface OwnItems {
   readonly manualAccount: string;
   readonly manualBank: string;
   readonly category: string;
-}
-
-function sharesOf(kind: ShareKind, itemId: string): string {
-  return `${sharesBases[kind]}/${itemId}/shares`;
 }
 
 async function itemRoutes(): Promise<string[]> {
@@ -138,9 +152,9 @@ async function itemWrites(fixture: ShareFixture, reader: Reader): Promise<[Metho
   const manual = items.manualAccount;
   const [booking]: { id: string }[] = await fixture.sql`select id from bookings where account_id = ${items.account}`;
   const shareWrites = shareKinds.flatMap((kind): [Method, string, unknown][] => [
-    ['POST', sharesOf(kind, items[kind]), { username: 'carol', role: 'viewer' }],
-    ['PUT', `${sharesOf(kind, items[kind])}/${alice.userId}`, { role: 'viewer' }],
-    ['DELETE', `${sharesOf(kind, items[kind])}/${alice.userId}`, undefined],
+    ['POST', sharesPath(kind, items[kind]), { username: 'carol', role: 'viewer' }],
+    ['PUT', `${sharesPath(kind, items[kind])}/${alice.userId}`, { role: 'viewer' }],
+    ['DELETE', `${sharesPath(kind, items[kind])}/${alice.userId}`, undefined],
   ]);
   return [
     ['PATCH', `/api/accounts/${items.account}`, { displayName: 'Mine' }],
@@ -211,12 +225,11 @@ describe.skipIf(!databaseAvailable)('item access', () => {
       const { alice, bob, sql } = fixture;
       const own = await ownItems(fixture, alice, fixture.items.manualAccount);
       const foreign = await ownItems(fixture, bob);
-      const writes = (await itemRoutes()).filter((route) => !route.startsWith('GET '));
-      expect(writes.length).toBe(22);
+      expect((await itemRoutes()).filter((route) => !route.startsWith('GET '))).toEqual(writeRoutes);
       const before = await databaseState(sql);
       const answers: string[] = [];
       const expected: string[] = [];
-      for (const route of writes) {
+      for (const route of writeRoutes) {
         for (const id of [itemOf(route, foreign), missing, malformed, otherKindOf(route, own)]) {
           const path = pathOf(route, id, own.statement, bob.userId);
           answers.push(await answer(fixture, route, path, alice.cookie, bodyOf(route, own.manualAccount)));
@@ -255,7 +268,7 @@ describe.skipIf(!databaseAvailable)('item access', () => {
     await withShares(async (fixture) => {
       const { server, alice, bob, items } = fixture;
       for (const kind of shareKinds) {
-        const granted = await call(server, 'POST', sharesOf(kind, items[kind]), alice.cookie, { username: 'bob', role: 'viewer' });
+        const granted = await call(server, 'POST', sharesPath(kind, items[kind]), alice.cookie, { username: 'bob', role: 'viewer' });
         expect(granted.status).toBe(201);
       }
       const own = await ownItems(fixture, alice, items.manualAccount);
@@ -263,7 +276,7 @@ describe.skipIf(!databaseAvailable)('item access', () => {
       expect(reads.length).toBe(16);
       for (const path of reads) await expectOk(server, path, bob);
       for (const kind of shareKinds) {
-        const path = `${sharesOf(kind, items[kind].toUpperCase())}/${bob.userId.toUpperCase()}`;
+        const path = `${sharesPath(kind, items[kind].toUpperCase())}/${bob.userId.toUpperCase()}`;
         await expectAnswer(await call(server, 'DELETE', path, alice.cookie), 204);
       }
       for (const path of reads) await expectFailure(server, path, bob, 404, 'notFound');
@@ -278,7 +291,7 @@ describe.skipIf(!databaseAvailable)('item access', () => {
         await insertAccess(sql, kind, items[kind], carol, kind === 'account' ? 'owner' : 'viewer', alice.userId);
       const reader: Reader = { userId: carol, cookie: await signedIn(server.app, carol), held: alice.held };
       const writes = await itemWrites(fixture, reader);
-      const demoted = await call(server, 'PUT', `${sharesOf('account', items.account)}/${carol}`, alice.cookie, { role: 'viewer' });
+      const demoted = await call(server, 'PUT', `${sharesPath('account', items.account)}/${carol}`, alice.cookie, { role: 'viewer' });
       await expectAnswer(demoted, 204);
       const before = await itemState(fixture);
       for (const [method, path, body] of writes) await expectAnswer(await call(server, method, path, reader.cookie, body), 404, 'notFound');

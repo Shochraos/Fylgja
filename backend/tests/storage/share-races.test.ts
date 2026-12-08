@@ -8,8 +8,7 @@ import { PostgresShares } from '../../src/storage/postgres-shares';
 import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
 import { PostgresTrackedItems } from '../../src/storage/postgres-tracked-items';
 import { PostgresUserAdminStore } from '../../src/storage/postgres-user-admin';
-import { deleteUserWithData } from '../../src/storage/postgres-user-deletion';
-import { outcomeKinds, outcomeOf, outcomes, raceWhileHeld, waitingForLocks } from '../fixtures/held-transaction-race';
+import { outcomeKinds, outcomeOf, outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
 import { refusalUnderRepeatableRead } from '../fixtures/manual-data';
 import { newKey } from '../fixtures/postgres-store';
 import {
@@ -27,14 +26,13 @@ import {
   withShares,
 } from '../fixtures/share-data';
 import { databaseAvailable } from '../fixtures/test-database';
-import type { RaceDatabase } from '../fixtures/user-lock-race';
+import { writeWhileDeletionOpen } from '../fixtures/user-lock-race';
 
 type DepotRemoval = (fixture: ShareFixture) => (db: Database) => Promise<string>;
 
 const highAdmin = 'ffffffff-ffff-4fff-bfff-ffffffffffff';
 const lowTarget = '00000000-0000-4000-8000-000000000001';
 const now = new Date('2026-12-06T10:00:00.000Z');
-const readCommitted = { isolationLevel: 'read committed' } as const;
 
 const depotRemovals: readonly (readonly [string, DepotRemoval])[] = [
   [
@@ -95,38 +93,6 @@ async function depotRows(fixture: ShareFixture): Promise<unknown> {
   return sql`
     select (select count(*)::int from depots where id = ${items.depot}) as depots,
       (select count(*)::int from depot_access where depot_id = ${items.depot}) as rows`;
-}
-
-async function writeWhileDeletionOpen<R>(
-  { database, db, sql }: RaceDatabase,
-  userId: string,
-  write: (other: Database) => Promise<R>,
-  expected: readonly string[],
-): Promise<[string, PromiseSettledResult<R>]> {
-  const other = openDatabase(database);
-  const deleted = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const deletion = db.transaction(async (tx) => {
-    const result = await deleteUserWithData(tx, userId);
-    deleted.resolve();
-    await release.promise;
-    return result;
-  }, readCommitted);
-  let written: Promise<PromiseSettledResult<R>[]> | undefined;
-  try {
-    await Promise.race([deleted.promise, deletion]);
-    written = Promise.allSettled([write(other)]);
-    await waitingForLocks(sql, 1);
-    await waitsOn(sql, expected)();
-    release.resolve();
-    const [settled] = await written;
-    if (settled === undefined) throw new Error('no outcome');
-    return [await deletion, settled];
-  } finally {
-    release.resolve();
-    await Promise.allSettled([deletion, written]);
-    await closeDatabase(other);
-  }
 }
 
 describe.skipIf(!databaseAvailable)('shares racing tracking and assignments', () => {
@@ -245,6 +211,7 @@ describe.skipIf(!databaseAvailable)('shares racing tracking and assignments', ()
       expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
       expect((await accessRows(sql, 'account', items.account)).find((row) => row.user_id === carol)?.role).toBe('viewer');
       expect(await sql`select count(*)::int as n from accounts where login_id = ${loginId}`).toEqual([{ n: 1 }]);
+      expect(await ownerless(sql)).toEqual([]);
     });
   });
 
@@ -376,19 +343,26 @@ describe.skipIf(!databaseAvailable)('shares racing item deletion', () => {
 describe.skipIf(!databaseAvailable)('shares racing user changes', () => {
   test.each(shareKinds)('granting to a user being deleted fails cleanly (%s)', async (kind) => {
     await withShares(async ({ sql, race, alice, carol, items }) => {
-      const [deletion, write] = await writeWhileDeletionOpen(race, carol, grantOf(kind, alice.userId, items[kind], 'carol'), [
-        'select users for key share (transactionid) behind the holder',
-      ]);
+      const [deletion, write] = await writeWhileDeletionOpen(
+        race,
+        carol,
+        grantOf(kind, alice.userId, items[kind], 'carol'),
+        waitsOn(sql, ['select users for key share (transactionid) behind the holder']),
+      );
       expect([deletion, outcomeOf(write)]).toEqual(['done', { kind: 'userNotFound' }]);
       expect((await accessRows(sql, kind, items[kind])).map((row) => row.user_id)).toEqual([alice.userId]);
+      expect(await ownerless(sql)).toEqual([]);
     });
   });
 
   test.each(shareKinds)('granting while the granting user is deleted answers notFound (%s)', async (kind) => {
     await withShares(async ({ sql, race, alice, items }) => {
-      const [deletion, write] = await writeWhileDeletionOpen(race, alice.userId, grantOf(kind, alice.userId, items[kind], 'carol'), [
-        'select users for key share (transactionid) behind the holder',
-      ]);
+      const [deletion, write] = await writeWhileDeletionOpen(
+        race,
+        alice.userId,
+        grantOf(kind, alice.userId, items[kind], 'carol'),
+        waitsOn(sql, ['select users for key share (transactionid) behind the holder']),
+      );
       expect([deletion, outcomeOf(write)]).toEqual(['done', { kind: 'notFound' }]);
       expect(await ownerless(sql)).toEqual([]);
     });
@@ -409,6 +383,7 @@ describe.skipIf(!databaseAvailable)('shares racing user changes', () => {
         waitsOn(sql, ['select users for update (transactionid) behind the holder']),
       );
       expect(outcomes(results)).toEqual(['done', { kind: 'granted', share: expect.objectContaining({ userId: lowTarget }) }]);
+      expect(await ownerless(sql)).toEqual([]);
     });
   });
 
@@ -424,6 +399,7 @@ describe.skipIf(!databaseAvailable)('shares racing user changes', () => {
       );
       expect(outcomes(results)).toEqual(['done', { kind: 'userNotFound' }]);
       expect((await accessRows(sql, kind, items[kind])).map((row) => row.user_id)).toEqual([alice.userId]);
+      expect(await ownerless(sql)).toEqual([]);
     });
   });
 });
