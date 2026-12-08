@@ -8,12 +8,15 @@ import { createAuthRoutes } from './auth-routes';
 import { createBankLoginRoutes } from './bank-login-routes';
 import { createCategoryRoutes } from './category-routes';
 import { createDepotReadRoutes } from './depot-read-routes';
+import { createExportRoutes } from './export-routes';
 import { createHealthRoutes } from './health-routes';
 import { createManualAccountRoutes } from './manual-account-routes';
 import { createManualBankRoutes } from './manual-bank-routes';
 import { createManualEntryRoutes } from './manual-entry-routes';
 import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } from './net-worth-routes';
 import { createOidcRoutes } from './oidc-routes';
+import { createPreferenceRoutes } from './preference-routes';
+import { createProfileRoutes } from './profile-routes';
 import { createSetupRoutes } from './setup-routes';
 import { createShareRoutes } from './share-routes';
 import { createSpendingRoutes } from './spending-routes';
@@ -45,7 +48,10 @@ export function createApi(context: AppContext) {
     .route('/manual-accounts', createManualEntryRoutes(context))
     .route('/manual-accounts', createShareRoutes(context, 'manualAccount'))
     .route('/users', createUserLookupRoutes(context))
-    .route('/spending', createSpendingRoutes(context));
+    .route('/spending', createSpendingRoutes(context))
+    .route('/profile', createProfileRoutes(context))
+    .route('/preferences', createPreferenceRoutes(context))
+    .route('/export', createExportRoutes(context));
 }
 
 export type AppType = ReturnType<typeof createApi>;

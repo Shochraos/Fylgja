@@ -124,6 +124,7 @@ describe.skipIf(!databaseAvailable)('PostgresSetupStore', () => {
         disabled: false,
         mustChangePassword: false,
         createdAt: now,
+        passwordChangedAt: now,
       });
       expect(await users.findById(admin.id)).toEqual(admin);
     });

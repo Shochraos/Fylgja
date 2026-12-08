@@ -24,6 +24,7 @@ function user(overrides: Partial<UserRecord> = {}): UserRecord {
     disabled: false,
     mustChangePassword: false,
     createdAt,
+    passwordChangedAt: null,
     ...overrides,
   };
 }
@@ -34,6 +35,7 @@ function usersWith(...records: UserRecord[]): UserStore {
     findById: async (id: string) => records.find((record) => record.id === id),
     create: async (_input: NewUser) => 'usernameTaken',
     setPassword: async () => undefined,
+    setDisplayName: async () => undefined,
   };
 }
 

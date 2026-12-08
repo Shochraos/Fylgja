@@ -9,7 +9,7 @@
     }
   },
   "info": {
-    "description": "JSON API of Finance Tracker. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.",
+    "description": "JSON API of Finance Tracker. All routes answer with JSON, except GET /api/profile/photo, which answers the image itself, and GET /api/export/bookings, which answers a CSV file. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.",
     "title": "Finance Tracker API",
     "version": "0.2.0"
   },
@@ -3353,6 +3353,18 @@
                         "mustChangePassword": {
                           "type": "boolean"
                         },
+                        "passwordChangedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "username": {
                           "type": "string"
                         }
@@ -3363,7 +3375,8 @@
                         "displayName",
                         "isAdmin",
                         "mustChangePassword",
-                        "hasPassword"
+                        "hasPassword",
+                        "passwordChangedAt"
                       ],
                       "type": "object"
                     }
@@ -3559,6 +3572,74 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "hasPhoto": {
+                      "type": "boolean"
+                    },
+                    "preferences": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "colourScheme": {
+                          "enum": [
+                            "mono",
+                            "kanagawa",
+                            "catppuccin",
+                            "nord",
+                            "gruvbox",
+                            "rose-pine",
+                            "petrol"
+                          ],
+                          "type": "string"
+                        },
+                        "compactTables": {
+                          "type": "boolean"
+                        },
+                        "hideAmounts": {
+                          "type": "boolean"
+                        },
+                        "locale": {
+                          "enum": [
+                            "en-DE",
+                            "en-GB",
+                            "en-US",
+                            "de-DE"
+                          ],
+                          "type": "string"
+                        },
+                        "startPage": {
+                          "enum": [
+                            "dashboard",
+                            "categories",
+                            "forecast"
+                          ],
+                          "type": "string"
+                        },
+                        "theme": {
+                          "enum": [
+                            "system",
+                            "light",
+                            "dark"
+                          ],
+                          "type": "string"
+                        },
+                        "weekStart": {
+                          "enum": [
+                            "monday",
+                            "sunday"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "locale",
+                        "weekStart",
+                        "theme",
+                        "colourScheme",
+                        "startPage",
+                        "hideAmounts",
+                        "compactTables"
+                      ],
+                      "type": "object"
+                    },
                     "user": {
                       "additionalProperties": false,
                       "properties": {
@@ -3577,6 +3658,18 @@
                         "mustChangePassword": {
                           "type": "boolean"
                         },
+                        "passwordChangedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "username": {
                           "type": "string"
                         }
@@ -3587,13 +3680,16 @@
                         "displayName",
                         "isAdmin",
                         "mustChangePassword",
-                        "hasPassword"
+                        "hasPassword",
+                        "passwordChangedAt"
                       ],
                       "type": "object"
                     }
                   },
                   "required": [
-                    "user"
+                    "user",
+                    "hasPhoto",
+                    "preferences"
                   ],
                   "type": "object"
                 }
@@ -3624,7 +3720,7 @@
             "description": "signInRequired"
           }
         },
-        "summary": "Show the signed-in user"
+        "summary": "Show the signed-in user, whether they have a profile photo and their preferences"
       }
     },
     "/api/auth/oidc/callback": {
@@ -4108,6 +4204,18 @@
                         "mustChangePassword": {
                           "type": "boolean"
                         },
+                        "passwordChangedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "username": {
                           "type": "string"
                         }
@@ -4118,7 +4226,8 @@
                         "displayName",
                         "isAdmin",
                         "mustChangePassword",
-                        "hasPassword"
+                        "hasPassword",
+                        "passwordChangedAt"
                       ],
                       "type": "object"
                     }
@@ -10942,6 +11051,68 @@
         "summary": "Show one statement of a depot with its holdings"
       }
     },
+    "/api/export/bookings": {
+      "get": {
+        "operationId": "getApiExportBookings",
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The CSV file, UTF-8 with a byte order mark"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "passwordChangeRequired"
+          }
+        },
+        "summary": "Download your booked bookings with your categories as a CSV file"
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "getApiHealth",
@@ -15987,6 +16158,1309 @@
         "summary": "Show the bank groups with their items, the shared items, the manual groups and the net worth"
       }
     },
+    "/api/preferences": {
+      "patch": {
+        "operationId": "patchApiPreferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "colourScheme": {
+                    "enum": [
+                      "mono",
+                      "kanagawa",
+                      "catppuccin",
+                      "nord",
+                      "gruvbox",
+                      "rose-pine",
+                      "petrol"
+                    ],
+                    "type": "string"
+                  },
+                  "compactTables": {
+                    "type": "boolean"
+                  },
+                  "hideAmounts": {
+                    "type": "boolean"
+                  },
+                  "locale": {
+                    "enum": [
+                      "en-DE",
+                      "en-GB",
+                      "en-US",
+                      "de-DE"
+                    ],
+                    "type": "string"
+                  },
+                  "startPage": {
+                    "enum": [
+                      "dashboard",
+                      "categories",
+                      "forecast"
+                    ],
+                    "type": "string"
+                  },
+                  "theme": {
+                    "enum": [
+                      "system",
+                      "light",
+                      "dark"
+                    ],
+                    "type": "string"
+                  },
+                  "weekStart": {
+                    "enum": [
+                      "monday",
+                      "sunday"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "preferences": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "colourScheme": {
+                          "enum": [
+                            "mono",
+                            "kanagawa",
+                            "catppuccin",
+                            "nord",
+                            "gruvbox",
+                            "rose-pine",
+                            "petrol"
+                          ],
+                          "type": "string"
+                        },
+                        "compactTables": {
+                          "type": "boolean"
+                        },
+                        "hideAmounts": {
+                          "type": "boolean"
+                        },
+                        "locale": {
+                          "enum": [
+                            "en-DE",
+                            "en-GB",
+                            "en-US",
+                            "de-DE"
+                          ],
+                          "type": "string"
+                        },
+                        "startPage": {
+                          "enum": [
+                            "dashboard",
+                            "categories",
+                            "forecast"
+                          ],
+                          "type": "string"
+                        },
+                        "theme": {
+                          "enum": [
+                            "system",
+                            "light",
+                            "dark"
+                          ],
+                          "type": "string"
+                        },
+                        "weekStart": {
+                          "enum": [
+                            "monday",
+                            "sunday"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "locale",
+                        "weekStart",
+                        "theme",
+                        "colourScheme",
+                        "startPage",
+                        "hideAmounts",
+                        "compactTables"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "All preferences after the change"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest",
+                        "preferencesInvalid"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest, preferencesInvalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          }
+        },
+        "summary": "Change some of your preferences"
+      }
+    },
+    "/api/preferences/views/{page}": {
+      "delete": {
+        "description": "This request has no body, but like every request other than GET it must send Content-Type: application/json and an allowed Origin header.",
+        "operationId": "deleteApiPreferencesViewsByPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dashboard",
+                "categories"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "View options reset, or there were none"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Reset the view options of one page to the defaults"
+      },
+      "get": {
+        "operationId": "getApiPreferencesViewsByPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dashboard",
+                "categories"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "options": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "compareLastMonth": {
+                              "type": "boolean"
+                            },
+                            "countInvestments": {
+                              "type": "boolean"
+                            },
+                            "history": {
+                              "enum": [
+                                "6m",
+                                "12m",
+                                "24m",
+                                "all"
+                              ],
+                              "type": "string"
+                            },
+                            "panelOpen": {
+                              "type": "boolean"
+                            },
+                            "sections": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "comingUp": {
+                                  "type": "boolean"
+                                },
+                                "recentTransactions": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "recentTransactions",
+                                "comingUp"
+                              ],
+                              "type": "object"
+                            },
+                            "shadeWeekends": {
+                              "type": "boolean"
+                            },
+                            "showProjection": {
+                              "type": "boolean"
+                            },
+                            "subtractCreditCards": {
+                              "type": "boolean"
+                            },
+                            "trendAccounts": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                    "type": "string"
+                                  },
+                                  "maxItems": 20,
+                                  "minItems": 1,
+                                  "type": "array"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "panelOpen",
+                            "trendAccounts",
+                            "showProjection",
+                            "compareLastMonth",
+                            "shadeWeekends",
+                            "countInvestments",
+                            "subtractCreditCards",
+                            "history",
+                            "sections"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "groupSmallShares": {
+                              "type": "boolean"
+                            },
+                            "includePending": {
+                              "type": "boolean"
+                            },
+                            "panelOpen": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "panelOpen",
+                            "groupSmallShares",
+                            "includePending"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "options"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "View options"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Show the view options of one page, stored or default"
+      },
+      "put": {
+        "operationId": "putApiPreferencesViewsByPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dashboard",
+                "categories"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "compareLastMonth": {
+                        "type": "boolean"
+                      },
+                      "countInvestments": {
+                        "type": "boolean"
+                      },
+                      "history": {
+                        "enum": [
+                          "6m",
+                          "12m",
+                          "24m",
+                          "all"
+                        ],
+                        "type": "string"
+                      },
+                      "panelOpen": {
+                        "type": "boolean"
+                      },
+                      "sections": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "comingUp": {
+                            "type": "boolean"
+                          },
+                          "recentTransactions": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "recentTransactions",
+                          "comingUp"
+                        ],
+                        "type": "object"
+                      },
+                      "shadeWeekends": {
+                        "type": "boolean"
+                      },
+                      "showProjection": {
+                        "type": "boolean"
+                      },
+                      "subtractCreditCards": {
+                        "type": "boolean"
+                      },
+                      "trendAccounts": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "panelOpen",
+                      "trendAccounts",
+                      "showProjection",
+                      "compareLastMonth",
+                      "shadeWeekends",
+                      "countInvestments",
+                      "subtractCreditCards",
+                      "history",
+                      "sections"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "groupSmallShares": {
+                        "type": "boolean"
+                      },
+                      "includePending": {
+                        "type": "boolean"
+                      },
+                      "panelOpen": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "panelOpen",
+                      "groupSmallShares",
+                      "includePending"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "options": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "compareLastMonth": {
+                              "type": "boolean"
+                            },
+                            "countInvestments": {
+                              "type": "boolean"
+                            },
+                            "history": {
+                              "enum": [
+                                "6m",
+                                "12m",
+                                "24m",
+                                "all"
+                              ],
+                              "type": "string"
+                            },
+                            "panelOpen": {
+                              "type": "boolean"
+                            },
+                            "sections": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "comingUp": {
+                                  "type": "boolean"
+                                },
+                                "recentTransactions": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "recentTransactions",
+                                "comingUp"
+                              ],
+                              "type": "object"
+                            },
+                            "shadeWeekends": {
+                              "type": "boolean"
+                            },
+                            "showProjection": {
+                              "type": "boolean"
+                            },
+                            "subtractCreditCards": {
+                              "type": "boolean"
+                            },
+                            "trendAccounts": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                    "type": "string"
+                                  },
+                                  "maxItems": 20,
+                                  "minItems": 1,
+                                  "type": "array"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "panelOpen",
+                            "trendAccounts",
+                            "showProjection",
+                            "compareLastMonth",
+                            "shadeWeekends",
+                            "countInvestments",
+                            "subtractCreditCards",
+                            "history",
+                            "sections"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "groupSmallShares": {
+                              "type": "boolean"
+                            },
+                            "includePending": {
+                              "type": "boolean"
+                            },
+                            "panelOpen": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "panelOpen",
+                            "groupSmallShares",
+                            "includePending"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "options"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "View options saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest",
+                        "viewOptionsInvalid"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest, viewOptionsInvalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Replace the view options of one page"
+      }
+    },
+    "/api/profile": {
+      "patch": {
+        "operationId": "patchApiProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "displayName": {}
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "user": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "displayName": {
+                          "type": "string"
+                        },
+                        "hasPassword": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "isAdmin": {
+                          "type": "boolean"
+                        },
+                        "mustChangePassword": {
+                          "type": "boolean"
+                        },
+                        "passwordChangedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "username": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "username",
+                        "displayName",
+                        "isAdmin",
+                        "mustChangePassword",
+                        "hasPassword",
+                        "passwordChangedAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "user"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Display name changed"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest",
+                        "displayNameInvalid"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest, displayNameInvalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          }
+        },
+        "summary": "Change your display name"
+      }
+    },
+    "/api/profile/photo": {
+      "delete": {
+        "description": "This request has no body, but like every request other than GET it must send Content-Type: application/json and an allowed Origin header.",
+        "operationId": "deleteApiProfilePhoto",
+        "responses": {
+          "204": {
+            "description": "Photo removed, or there was none"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          }
+        },
+        "summary": "Remove your profile photo"
+      },
+      "get": {
+        "operationId": "getApiProfilePhoto",
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The photo as uploaded"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Show your profile photo"
+      },
+      "put": {
+        "operationId": "putApiProfilePhoto",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "contentType": {},
+                  "data": {}
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Photo saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest",
+                        "photoInvalid"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest, photoInvalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "photoTooLarge"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "photoTooLarge"
+          }
+        },
+        "summary": "Upload your profile photo, a PNG or JPEG of at most 2 MiB as standard base64"
+      }
+    },
     "/api/setup": {
       "get": {
         "operationId": "getApiSetup",
@@ -16056,6 +17530,18 @@
                         "mustChangePassword": {
                           "type": "boolean"
                         },
+                        "passwordChangedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "username": {
                           "type": "string"
                         }
@@ -16066,7 +17552,8 @@
                         "displayName",
                         "isAdmin",
                         "mustChangePassword",
-                        "hasPassword"
+                        "hasPassword",
+                        "passwordChangedAt"
                       ],
                       "type": "object"
                     }

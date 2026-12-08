@@ -24,9 +24,17 @@ import { runKinds } from '../banking/run-kind';
 import { builtInCategories, colourSlots } from '../categories/category-rules';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
+import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
+import { viewPages } from '../preferences/view-pages';
+import { photoMaximumBytes } from '../profile/photo-data';
+import { photoContentTypes } from '../profile/photo-format';
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => 'bytea',
+});
+
+const jsonbValue = customType<{ data: unknown; driverData: unknown }>({
+  dataType: () => 'jsonb',
 });
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -47,6 +55,7 @@ export const users = pgTable('users', {
   mustChangePassword: boolean('must_change_password').notNull().default(false),
   createdAt: timestamptz('created_at').notNull(),
   updatedAt: timestamptz('updated_at').notNull(),
+  passwordChangedAt: timestamptz('password_changed_at'),
 });
 
 export const userIdentities = pgTable(
@@ -501,5 +510,61 @@ export const manualEntries = pgTable(
     primaryKey({ columns: [table.accountId, table.day] }),
     check('manual_entries_amount_check', sql`${table.amountMinor} between -${maxAmount} and ${maxAmount}`),
     check('manual_entries_paid_in_check', sql`${table.paidInMinor} is null or ${table.paidInMinor} between 0 and ${maxAmount}`),
+  ],
+);
+
+export const userPreferences = pgTable(
+  'user_preferences',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    locale: text('locale').notNull(),
+    weekStart: text('week_start').notNull(),
+    theme: text('theme').notNull(),
+    colourScheme: text('colour_scheme').notNull(),
+    startPage: text('start_page').notNull(),
+    hideAmounts: boolean('hide_amounts').notNull(),
+    compactTables: boolean('compact_tables').notNull(),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    check('user_preferences_locale_check', sql`${table.locale} in (${quotedList(locales)})`),
+    check('user_preferences_week_start_check', sql`${table.weekStart} in (${quotedList(weekStarts)})`),
+    check('user_preferences_theme_check', sql`${table.theme} in (${quotedList(themes)})`),
+    check('user_preferences_colour_scheme_check', sql`${table.colourScheme} in (${quotedList(colourSchemes)})`),
+    check('user_preferences_start_page_check', sql`${table.startPage} in (${quotedList(startPages)})`),
+  ],
+);
+
+export const userViewOptions = pgTable(
+  'user_view_options',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    page: text('page').notNull(),
+    options: jsonbValue('options').notNull(),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.page] }),
+    check('user_view_options_page_check', sql`${table.page} in (${quotedList(viewPages)})`),
+  ],
+);
+
+export const userPhotos = pgTable(
+  'user_photos',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    contentType: text('content_type').notNull(),
+    bytes: bytea('bytes').notNull(),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    check('user_photos_content_type_check', sql`${table.contentType} in (${quotedList(photoContentTypes)})`),
+    check('user_photos_bytes_check', sql`octet_length(${table.bytes}) between 1 and ${sql.raw(String(photoMaximumBytes))}`),
   ],
 );

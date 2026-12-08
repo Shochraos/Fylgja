@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { preferencesResponse } from './preference-schemas';
 
 export const newUserBody = z.object({
   username: z.unknown().optional(),
@@ -17,9 +18,12 @@ export const userResponse = z.object({
   isAdmin: z.boolean(),
   mustChangePassword: z.boolean(),
   hasPassword: z.boolean(),
+  passwordChangedAt: z.iso.datetime().nullable(),
 });
 
 export const signedInResponse = z.object({ user: userResponse });
+
+export const meResponse = z.object({ user: userResponse, hasPhoto: z.boolean(), preferences: preferencesResponse });
 
 export const authOptionsResponse = z.object({
   registration: z.boolean(),

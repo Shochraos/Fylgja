@@ -81,6 +81,16 @@ test('a body of 64 KiB + 1 answers 400 invalidRequest', async () => {
   await expectFailure(await guarded().request('/x', { method: 'POST', body: tooLarge, headers: json }), 400, 'invalidRequest');
 });
 
+test('a route may raise the body limit for itself only', async () => {
+  const app = new Hono().put('/x', writeGuards(undefined, 100_000), async (c) => new Response(await c.req.raw.text()));
+  const exact = `{"a":"${'x'.repeat(100_000 - 8)}"}`;
+  const ok = await app.request('/x', { method: 'PUT', body: exact, headers: json });
+  expect(ok.status).toBe(200);
+  expect(await ok.text()).toBe(exact);
+  await expectFailure(await app.request('/x', { method: 'PUT', body: `${exact} `, headers: json }), 400, 'invalidRequest');
+  await expectFailure(await guarded().request('/x', { method: 'PUT', body: exact, headers: json }), 400, 'invalidRequest');
+});
+
 test('a streamed body is limited and stays readable for the handler', async () => {
   const exact = `{"a":"${'x'.repeat(65_536 - 8)}"}`;
   const init = { method: 'POST', headers: json, duplex: 'half' } as const;

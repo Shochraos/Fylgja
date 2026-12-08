@@ -7,6 +7,7 @@ export interface UserRecord {
   readonly disabled: boolean;
   readonly mustChangePassword: boolean;
   readonly createdAt: Date;
+  readonly passwordChangedAt: Date | null;
 }
 
 export interface NewUser {
@@ -21,6 +22,7 @@ export interface UserStore {
   findById(id: string): Promise<UserRecord | undefined>;
   create(input: NewUser, now: Date): Promise<UserRecord | 'usernameTaken'>;
   setPassword(id: string, hash: string, mustChange: boolean, now: Date): Promise<void>;
+  setDisplayName(id: string, displayName: string, now: Date): Promise<UserRecord | undefined>;
 }
 
 export interface AdminUserView {

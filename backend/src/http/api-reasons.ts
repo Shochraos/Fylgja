@@ -56,6 +56,10 @@ export const apiReasons = [
   'holderAccess',
   'shareLimitReached',
   'settingsWriteFailed',
+  'photoInvalid',
+  'photoTooLarge',
+  'preferencesInvalid',
+  'viewOptionsInvalid',
   'internalError',
 ] as const;
 
@@ -117,5 +121,9 @@ export const apiReasonStatus = {
   holderAccess: 409,
   shareLimitReached: 409,
   settingsWriteFailed: 500,
+  photoInvalid: 400,
+  photoTooLarge: 413,
+  preferencesInvalid: 400,
+  viewOptionsInvalid: 400,
   internalError: 500,
 } as const satisfies Record<ApiReason, ContentfulStatusCode>;

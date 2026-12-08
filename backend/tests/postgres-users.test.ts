@@ -47,10 +47,19 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
         disabled: false,
         mustChangePassword: false,
         createdAt: now,
+        passwordChangedAt: now,
       });
       if (user === 'usernameTaken') throw new Error('taken');
       expect(await store.findByUsername('alice')).toEqual(user);
       expect(await store.findById(user.id)).toEqual(user);
+    });
+  });
+
+  test('a user created without a password has no password change date', async () => {
+    await withUsers(async (store) => {
+      const user = await created(store, 'oscar');
+      expect(user.passwordChangedAt).toBeNull();
+      expect(await store.findById(user.id)).toMatchObject({ passwordHash: null, passwordChangedAt: null });
     });
   });
 
@@ -84,7 +93,11 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
     await withUsers(async (store, sql) => {
       const user = await created(store, 'carol');
       await store.setPassword(user.id, '$argon2id$new', true, later);
-      expect(await store.findById(user.id)).toMatchObject({ passwordHash: '$argon2id$new', mustChangePassword: true });
+      expect(await store.findById(user.id)).toMatchObject({
+        passwordHash: '$argon2id$new',
+        mustChangePassword: true,
+        passwordChangedAt: later,
+      });
       expect(await sql`select updated_at from users`).toEqual([{ updated_at: later }]);
       await store.setPassword(user.id, '$argon2id$newer', false, later);
       expect(await store.findById(user.id)).toMatchObject({ passwordHash: '$argon2id$newer', mustChangePassword: false });
@@ -96,6 +109,41 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
       const user = await created(store, 'erin');
       await store.setPassword('not-a-uuid', '$argon2id$new', true, later);
       expect(await store.findById(user.id)).toEqual(user);
+    });
+  });
+
+  test('sets the display name and answers the changed user', async () => {
+    await withUsers(async (store, sql) => {
+      const user = await created(store, 'gina');
+      const renamed = await store.setDisplayName(user.id.toUpperCase(), 'Gina G', later);
+      expect(renamed).toEqual({ ...user, displayName: 'Gina G' });
+      expect(await store.findById(user.id)).toEqual({ ...user, displayName: 'Gina G' });
+      expect(await sql`select display_name, updated_at from users`).toEqual([{ display_name: 'Gina G', updated_at: later }]);
+    });
+  });
+
+  test('setDisplayName misses an unknown or non-uuid id', async () => {
+    await withUsers(async (store) => {
+      const user = await created(store, 'hank');
+      expect(await store.setDisplayName('00000000-0000-4000-8000-000000000000', 'X', later)).toBeUndefined();
+      expect(await store.setDisplayName('not-a-uuid', 'X', later)).toBeUndefined();
+      expect(await store.findById(user.id)).toEqual(user);
+    });
+  });
+
+  test('setDisplayName writes in read committed when the database default is repeatable read', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        await sql.unsafe(`alter database ${database.name} set default_transaction_isolation = 'repeatable read'`);
+        const db = openDatabase(database);
+        try {
+          const store = new PostgresUserStore(db);
+          const user = await created(store, 'iris');
+          expect(await store.setDisplayName(user.id, 'Iris', later)).toMatchObject({ displayName: 'Iris' });
+        } finally {
+          await closeDatabase(db);
+        }
+      });
     });
   });
 
@@ -121,7 +169,7 @@ describe.skipIf(!databaseAvailable)('PostgresUserStore', () => {
         await expect(rolledBack).rejects.toBeInstanceOf(TransactionRollbackError);
         expect(inside).toEqual([expect.objectContaining({ username: 'frank' }), 'usernameTaken']);
         expect(await new PostgresUserStore(db).findByUsername('frank')).toBeUndefined();
-        expect(await insertUser(db, input, now)).toMatchObject({ username: 'frank', passwordHash: null });
+        expect(await insertUser(db, input, now)).toMatchObject({ username: 'frank', passwordHash: null, passwordChangedAt: null });
       } finally {
         await closeDatabase(db);
       }

@@ -1,13 +1,28 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { openApiFileText, openApiFileUrl } from '../src/http/openapi-file';
+import { defaultPreferences } from '../src/preferences/preference-values';
+import { defaultViewOptions } from '../src/preferences/view-options';
 import { publicRoutes, servedRoutes } from './fixtures/api-routes';
+
+interface JsonSchema {
+  readonly type?: string;
+  readonly properties?: Record<string, JsonSchema>;
+  readonly additionalProperties?: unknown;
+  readonly anyOf?: readonly JsonSchema[];
+  readonly items?: JsonSchema;
+  readonly format?: string;
+}
+
+interface JsonContent {
+  readonly content?: { readonly 'application/json'?: { readonly schema?: JsonSchema } };
+}
 
 interface Operation {
   readonly description?: string;
-  readonly requestBody?: { readonly required?: boolean };
+  readonly requestBody?: { readonly required?: boolean } & JsonContent;
   readonly security?: readonly unknown[];
-  readonly responses: Record<string, { readonly description: string }>;
+  readonly responses: Record<string, { readonly description: string } & JsonContent>;
 }
 
 interface OpenApiFile {
@@ -114,6 +129,49 @@ test('every JSON request body is required and every body-less write states the c
       'PUT /api/depots/:id/shares/:userId',
       'POST /api/manual-accounts/:id/shares',
       'PUT /api/manual-accounts/:id/shares/:userId',
+      'PATCH /api/profile',
+      'PUT /api/profile/photo',
+      'PATCH /api/preferences',
+      'PUT /api/preferences/views/:page',
     ].sort(),
   );
+});
+
+function operation(route: string): Operation | undefined {
+  return operations().find(([candidate]) => candidate === route)?.[1];
+}
+
+function requestSchema(route: string): JsonSchema | undefined {
+  return operation(route)?.requestBody?.content?.['application/json']?.schema;
+}
+
+function closedKeys(schema: JsonSchema | undefined): string {
+  return `${schema?.type} ${schema?.additionalProperties} ${Object.keys(schema?.properties ?? {})
+    .sort()
+    .join(',')}`;
+}
+
+function pageKeys(page: 'dashboard' | 'categories'): string {
+  return `object false ${Object.keys(defaultViewOptions(page)).sort().join(',')}`;
+}
+
+test('the preference change body lists the seven preferences and no other key', () => {
+  expect(closedKeys(requestSchema('PATCH /api/preferences'))).toBe(`object false ${Object.keys(defaultPreferences).sort().join(',')}`);
+});
+
+test('the view options body is the closed dashboard or categories object, not a free-form object', () => {
+  const body = requestSchema('PUT /api/preferences/views/:page');
+  expect(body?.additionalProperties).not.toEqual({});
+  expect((body?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories')]);
+  const trendAccounts = body?.anyOf?.[0]?.properties?.trendAccounts;
+  expect(trendAccounts?.anyOf?.map((choice) => `${choice.type} ${choice.items?.type ?? ''} ${choice.items?.format ?? ''}`.trim())).toEqual([
+    'array string uuid',
+    'null',
+  ]);
+});
+
+test('the view options answer lists the fields of each page', () => {
+  const options =
+    operation('GET /api/preferences/views/:page')?.responses['200']?.content?.['application/json']?.schema?.properties?.options;
+  expect((options?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories')]);
 });

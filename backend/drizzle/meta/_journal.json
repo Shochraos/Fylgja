@@ -85,6 +85,13 @@
       "when": 1796650400579,
       "tag": "0011_yielding_supernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796681526131,
+      "tag": "0012_smart_black_panther",
+      "breakpoints": true
     }
   ]
 }

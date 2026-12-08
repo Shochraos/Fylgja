@@ -1,8 +1,11 @@
 import { eq } from 'drizzle-orm';
 import type { NewUser, UserRecord, UserStore } from '../auth/auth-store';
 import type { Database, Transaction } from './database';
+import { requireReadCommitted } from './read-committed';
 import { users } from './schema';
 import { isUuid } from './uuid-text';
+
+const readCommitted = { isolationLevel: 'read committed' } as const;
 
 export const userColumns = {
   id: users.id,
@@ -13,6 +16,7 @@ export const userColumns = {
   disabledAt: users.disabledAt,
   mustChangePassword: users.mustChangePassword,
   createdAt: users.createdAt,
+  passwordChangedAt: users.passwordChangedAt,
 };
 
 export type UserRow = Omit<UserRecord, 'disabled'> & { readonly disabledAt: Date | null };
@@ -28,7 +32,15 @@ export async function insertUser(
 ): Promise<UserRecord | 'usernameTaken'> {
   const [row] = await executor
     .insert(users)
-    .values({ username: username.toLowerCase(), displayName, passwordHash, isAdmin, createdAt: now, updatedAt: now })
+    .values({
+      username: username.toLowerCase(),
+      displayName,
+      passwordHash,
+      isAdmin,
+      createdAt: now,
+      updatedAt: now,
+      passwordChangedAt: passwordHash === null ? null : now,
+    })
     .onConflictDoNothing({ target: users.username })
     .returning(userColumns);
   return row === undefined ? 'usernameTaken' : toRecord(row);
@@ -58,6 +70,22 @@ export class PostgresUserStore implements UserStore {
 
   async setPassword(id: string, hash: string, mustChange: boolean, now: Date): Promise<void> {
     if (!isUuid(id)) return;
-    await this.#db.update(users).set({ passwordHash: hash, mustChangePassword: mustChange, updatedAt: now }).where(eq(users.id, id));
+    await this.#db
+      .update(users)
+      .set({ passwordHash: hash, mustChangePassword: mustChange, updatedAt: now, passwordChangedAt: now })
+      .where(eq(users.id, id));
+  }
+
+  async setDisplayName(id: string, displayName: string, now: Date): Promise<UserRecord | undefined> {
+    if (!isUuid(id)) return undefined;
+    return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
+      const [row] = await tx
+        .update(users)
+        .set({ displayName, updatedAt: now })
+        .where(eq(users.id, id.toLowerCase()))
+        .returning(userColumns);
+      return row === undefined ? undefined : toRecord(row);
+    }, readCommitted);
   }
 }

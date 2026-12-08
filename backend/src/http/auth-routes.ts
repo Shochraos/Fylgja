@@ -8,7 +8,7 @@ import { registerLocalUser } from '../auth/registration';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
-import { authOptionsResponse, loginBody, newUserBody, passwordBody, signedInResponse } from './auth-schemas';
+import { authOptionsResponse, loginBody, meResponse, newUserBody, passwordBody, signedInResponse } from './auth-schemas';
 import { clearSessionCookie } from './cookies';
 import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
@@ -111,11 +111,15 @@ export function createAuthRoutes(context: AppContext) {
     .get(
       '/me',
       describeRoute({
-        summary: 'Show the signed-in user',
-        responses: { 200: describedJson('Signed-in user', signedInResponse), ...failureResponses('signInRequired') },
+        summary: 'Show the signed-in user, whether they have a profile photo and their preferences',
+        responses: { 200: describedJson('Signed-in user', meResponse), ...failureResponses('signInRequired') },
       }),
       signedIn,
-      (c) => c.json({ user: userJson(c.var.user) }, 200),
+      async (c) => {
+        const { user } = c.var;
+        const [hasPhoto, preferences] = await Promise.all([context.photos.exists(user.id), context.preferences.read(user.id)]);
+        return c.json({ user: userJson(user), hasPhoto, preferences }, 200);
+      },
     )
     .post(
       '/password',

@@ -17,6 +17,7 @@ function signedInAs(isAdmin: boolean): Hono<SignedInEnv> {
     disabled: false,
     mustChangePassword: false,
     createdAt,
+    passwordChangedAt: null,
   };
   const signIn = createMiddleware<SignedInEnv>(async (c, next) => {
     c.set('user', user);

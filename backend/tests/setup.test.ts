@@ -15,7 +15,15 @@ function recordingStore(result: 'created' | 'setupClosed' = 'created'): { store:
     createFirstAdmin: async (input: FirstAdmin, at: Date) => {
       calls.push(input);
       if (result === 'setupClosed') return 'setupClosed';
-      const user: UserRecord = { id: 'admin-id', ...input, isAdmin: true, disabled: false, mustChangePassword: false, createdAt: at };
+      const user: UserRecord = {
+        id: 'admin-id',
+        ...input,
+        isAdmin: true,
+        disabled: false,
+        mustChangePassword: false,
+        createdAt: at,
+        passwordChangedAt: at,
+      };
       return user;
     },
   };

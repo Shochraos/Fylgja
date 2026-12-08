@@ -58,6 +58,10 @@ test('lists the reasons in order', () => {
     'holderAccess',
     'shareLimitReached',
     'settingsWriteFailed',
+    'photoInvalid',
+    'photoTooLarge',
+    'preferencesInvalid',
+    'viewOptionsInvalid',
     'internalError',
   ]);
 });
@@ -100,6 +104,9 @@ test('maps every reason to its status', () => {
       'currencyInvalid',
       'amountInvalid',
       'dayInvalid',
+      'photoInvalid',
+      'preferencesInvalid',
+      'viewOptionsInvalid',
     ],
     404: ['notFound', 'userNotFound'],
     405: ['methodNotAllowed'],
@@ -121,6 +128,7 @@ test('maps every reason to its status', () => {
       'holderAccess',
       'shareLimitReached',
     ],
+    413: ['photoTooLarge'],
     429: ['tooManyAttempts'],
     502: ['oidcDiscoveryFailed'],
     500: ['recoveryFailed', 'settingsWriteFailed', 'internalError'],

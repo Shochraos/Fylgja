@@ -83,7 +83,7 @@ export class PostgresUserAdminStore implements UserAdminStore {
       await requireReadCommitted(tx);
       const rows = await tx
         .update(users)
-        .set({ passwordHash: hash, mustChangePassword: true, updatedAt: now })
+        .set({ passwordHash: hash, mustChangePassword: true, updatedAt: now, passwordChangedAt: now })
         .where(eq(users.id, id))
         .returning({ id: users.id });
       if (rows.length === 0) return 'notFound';

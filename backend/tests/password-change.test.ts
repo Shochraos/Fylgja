@@ -90,6 +90,7 @@ describe.skipIf(!databaseAvailable)('changePassword', () => {
       expect(await verifyPassword(next, await storedHash(users, alice.id))).toBe(true);
       const [row]: { updated_at: Date }[] = await sql`select updated_at from users where id = ${alice.id}`;
       expect(row?.updated_at).toEqual(later);
+      expect((await users.findById(alice.id))?.passwordChangedAt).toEqual(later);
     });
   });
 

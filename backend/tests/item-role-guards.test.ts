@@ -18,6 +18,7 @@ const user: UserRecord = {
   disabled: false,
   mustChangePassword: false,
   createdAt,
+  passwordChangedAt: null,
 };
 
 function itemApp(

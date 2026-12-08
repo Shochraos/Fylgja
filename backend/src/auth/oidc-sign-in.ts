@@ -1,5 +1,5 @@
 import type { IdentityStore, OidcFlowPurpose, OidcFlowStore, SettingsStore, UserRecord } from './auth-store';
-import { displayNameMaximum } from './new-user-input';
+import { displayNameMaximum } from './display-name';
 import type { OidcClaims } from './oidc-client';
 import { newSessionToken } from './session-token';
 import { usernameFromClaim } from './username-policy';

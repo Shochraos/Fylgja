@@ -31,9 +31,10 @@ test('response schemas describe the JSON the routes send', () => {
     displayName: 'Alice',
     isAdmin: false,
     mustChangePassword: false,
-    passwordHash: null,
+    passwordHash: '$argon2id$x',
     disabled: false,
     createdAt: new Date('2026-12-04T10:00:00.000Z'),
+    passwordChangedAt: new Date('2026-12-04T10:00:00.000Z'),
   });
   expect(signedInResponse.parse({ user })).toEqual({ user });
   expect(authOptionsResponse.safeParse({ registration: true, oidc: null }).success).toBe(true);

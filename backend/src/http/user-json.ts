@@ -7,6 +7,7 @@ export interface UserJson {
   readonly isAdmin: boolean;
   readonly mustChangePassword: boolean;
   readonly hasPassword: boolean;
+  readonly passwordChangedAt: string | null;
 }
 
 export function userJson(user: UserRecord): UserJson {
@@ -17,5 +18,6 @@ export function userJson(user: UserRecord): UserJson {
     isAdmin: user.isAdmin,
     mustChangePassword: user.mustChangePassword,
     hasPassword: user.passwordHash !== null,
+    passwordChangedAt: user.passwordChangedAt?.toISOString() ?? null,
   };
 }

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { ApiEnv } from '../src/http/api-env';
-import { jsonBody, jsonObject } from '../src/http/json-body';
+import { jsonBody, jsonObject, limitedJsonObject } from '../src/http/json-body';
 
 const schema = z.object({ name: z.string(), rest: z.unknown() });
 
@@ -36,6 +36,17 @@ test('answers invalidRequest for malformed JSON, invalid UTF-8 and non-objects',
   await expectInvalid(await post('null'));
   await expectInvalid(await post(''));
   await expectInvalid(await post('{"name":"a"}', 'text/plain'));
+});
+
+test('a limited JSON object reader takes a larger body and refuses one byte more', async () => {
+  const large = new Hono<ApiEnv>().post('/', limitedJsonObject(100_000), jsonBody(schema), (c) => c.json(c.req.valid('json')));
+  const exact = `{"name":"a","rest":"${'x'.repeat(100_000 - 22)}"}`;
+  expect(exact.length).toBe(100_000);
+  const headers = { 'content-type': 'application/json' };
+  const ok = await large.request('/', { method: 'POST', body: exact, headers });
+  expect(await ok.json()).toEqual({ name: 'a', rest: 'x'.repeat(100_000 - 22) });
+  await expectInvalid(await large.request('/', { method: 'POST', body: `${exact} `, headers }));
+  await expectInvalid(await post(exact));
 });
 
 test('answers invalidRequest without schema messages for a shape mismatch', async () => {
