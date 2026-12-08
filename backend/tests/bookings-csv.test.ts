@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { bookingsCsv, type ExportRow } from '../src/exports/bookings-csv';
 
-const header = 'account,iban,booking_date,value_date,amount,currency,description,bank_reference,category';
+const header = '"account","iban","booking_date","value_date","amount","currency","description","bank_reference","category"';
 
 const base: ExportRow = {
   account: 'Giro',
@@ -83,9 +83,30 @@ test('text fields that a spreadsheet would run as a formula get a leading quote'
   expect(field({ description: '\tx' }, 6)).toBe("'\tx");
   expect(field({ description: '\rx' }, 6)).toBe("'\rx");
   expect(field({ description: 'a=b' }, 6)).toBe('a=b');
+  expect(field({ description: '\nhello' }, 6)).toBe("'\nhello");
   expect(field({ account: '=Giro' }, 0)).toBe('"\'=Giro');
   expect(field({ bankReference: '-REF' }, 7)).toBe("'-REF");
   expect(field({ category: '@Home' }, 8)).toBe('\'@Home"');
+});
+
+test('a formula behind leading whitespace or with a fullwidth sign gets a leading quote', () => {
+  expect(field({ description: ' =1+1' }, 6)).toBe("' =1+1");
+  expect(field({ description: '\n=1+1' }, 6)).toBe("'\n=1+1");
+  expect(field({ description: '\u00a0=1+1' }, 6)).toBe("'\u00a0=1+1");
+  expect(field({ description: '\u3000=1+1' }, 6)).toBe("'\u3000=1+1");
+  expect(field({ description: ' \u00a0\u3000+1' }, 6)).toBe("' \u00a0\u3000+1");
+  expect(field({ description: '＝1+1' }, 6)).toBe("'＝1+1");
+  expect(field({ description: '＋1' }, 6)).toBe("'＋1");
+  expect(field({ description: '－1' }, 6)).toBe("'－1");
+  expect(field({ description: '＠cmd' }, 6)).toBe("'＠cmd");
+  expect(field({ account: ' -Giro' }, 0)).toBe('"\' -Giro');
+});
+
+test('leading whitespace before anything but a formula sign stays unprefixed', () => {
+  expect(field({ description: ' hello' }, 6)).toBe(' hello');
+  expect(field({ description: '\u00a0hello' }, 6)).toBe('\u00a0hello');
+  expect(field({ description: ' ' }, 6)).toBe(' ');
+  expect(field({ description: 'x=1' }, 6)).toBe('x=1');
 });
 
 test('the amount, dates, IBAN and currency are never prefixed', () => {

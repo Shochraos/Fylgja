@@ -16,7 +16,7 @@ const lineEnd = '\r\n';
 
 const header = ['account', 'iban', 'booking_date', 'value_date', 'amount', 'currency', 'description', 'bank_reference', 'category'];
 
-const formulaStart = /^[=+\-@\t\r]/;
+const formulaStart = /^(?:[\t\r\n]|\s*[=+\-@＝＋－＠])/u;
 
 function quoted(field: string): string {
   return `"${field.replaceAll('"', '""')}"`;
@@ -60,5 +60,5 @@ function line(values: readonly string[]): string {
 }
 
 export function bookingsCsv(rows: readonly ExportRow[]): string {
-  return `${byteOrderMark}${header.join(',')}${lineEnd}${rows.map((row) => line(fields(row))).join('')}`;
+  return `${byteOrderMark}${line(header)}${rows.map((row) => line(fields(row))).join('')}`;
 }

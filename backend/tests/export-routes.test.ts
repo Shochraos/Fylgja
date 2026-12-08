@@ -5,7 +5,7 @@ import { type ApiServer, apiServerStart, withServer } from './fixtures/api-serve
 import { type Reader, seedAccount, seedBookings, seedReader, signedIn } from './fixtures/read-api-data';
 import { databaseAvailable } from './fixtures/test-database';
 
-const header = 'account,iban,booking_date,value_date,amount,currency,description,bank_reference,category';
+const header = '"account","iban","booking_date","value_date","amount","currency","description","bank_reference","category"';
 
 const nextDayInBerlin = new Date('2026-12-04T23:30:00.000Z');
 
