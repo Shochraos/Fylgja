@@ -4,7 +4,7 @@ export const photoMaximumBytes = 2_097_152;
 
 const standardBase64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-export type Photo = { readonly contentType: PhotoContentType; readonly bytes: Uint8Array };
+export type Photo = { readonly contentType: PhotoContentType; readonly bytes: Uint8Array<ArrayBuffer> };
 
 export type ParsedPhoto = { readonly photo: Photo } | { readonly reason: 'photoInvalid' | 'photoTooLarge' };
 

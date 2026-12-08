@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
+import type { Photo } from '../profile/photo-data';
 import { type PhotoContentType, photoContentTypes } from '../profile/photo-format';
 import type { Database } from './database';
 import { hasPostgresError } from './postgres-errors';
@@ -9,11 +10,6 @@ import { userPhotos } from './schema';
 export interface StoredPhoto {
   readonly contentType: PhotoContentType;
   readonly bytes: Uint8Array<ArrayBuffer>;
-}
-
-export interface PhotoUpload {
-  readonly contentType: PhotoContentType;
-  readonly bytes: Uint8Array;
 }
 
 const readCommitted = { isolationLevel: 'read committed' } as const;
@@ -45,7 +41,7 @@ export class PostgresUserPhotos {
     return row !== undefined;
   }
 
-  async replace(userId: string, photo: PhotoUpload, now: Date): Promise<'saved' | 'userMissing'> {
+  async replace(userId: string, photo: Photo, now: Date): Promise<'saved' | 'userMissing'> {
     const { contentType, bytes } = photo;
     try {
       return await this.#db.transaction(async (tx) => {
