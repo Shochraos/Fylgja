@@ -14,7 +14,7 @@ const offlineDatabase = { host: '127.0.0.1', port: 1, name: 'openapi', user: 'op
 const offlineConfigPath = '/nonexistent/openapi/config.yaml';
 
 const description =
-  'JSON API of Finance Tracker. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.';
+  'JSON API of Finance Tracker. All routes answer with JSON, except GET /api/profile/photo, which answers the image itself, and GET /api/export/bookings, which answers a CSV file. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.';
 
 function sortedKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortedKeys);
