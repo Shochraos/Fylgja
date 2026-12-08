@@ -123,8 +123,3 @@ const readers: { [P in ViewPage]: (stored: StoredFields, readable: ReadonlySet<s
 export function readViewOptions<P extends ViewPage>(page: P, stored: unknown, readable: ReadonlySet<string>): ViewOptions<P> {
   return readers[page](fieldsOf(stored), readable);
 }
-
-export function sameCurrency(ids: readonly string[], currencyOf: ReadonlyMap<string, string>): boolean {
-  const currencies = new Set<string | undefined>(ids.map((id) => currencyOf.get(id)));
-  return !currencies.has(undefined) && currencies.size <= 1;
-}

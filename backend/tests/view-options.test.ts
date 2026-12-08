@@ -5,7 +5,6 @@ import {
   defaultViewOptions,
   parseViewOptions,
   readViewOptions,
-  sameCurrency,
 } from '../src/preferences/view-options';
 
 const first = '0e5f2a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
@@ -167,26 +166,5 @@ describe('readViewOptions', () => {
 
   test('defaults stored trend accounts that no longer parse', () => {
     expect(readViewOptions('dashboard', { trendAccounts: ['abc'] }, readable)).toEqual(dashboard);
-  });
-});
-
-describe('sameCurrency', () => {
-  const currencyOf = new Map([
-    [first, 'EUR'],
-    [second, 'USD'],
-    [idNumber(1), 'EUR'],
-  ]);
-
-  test('accepts accounts that share one currency', () => {
-    expect(sameCurrency([first, idNumber(1)], currencyOf)).toBe(true);
-    expect(sameCurrency([second], currencyOf)).toBe(true);
-  });
-
-  test('refuses accounts with two currencies', () => {
-    expect(sameCurrency([first, second], currencyOf)).toBe(false);
-  });
-
-  test('refuses an account without a known currency', () => {
-    expect(sameCurrency([first, idNumber(2)], currencyOf)).toBe(false);
   });
 });

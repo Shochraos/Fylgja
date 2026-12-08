@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { checkTrendAccounts } from '../src/preferences/trend-accounts';
+import { checkTrendAccounts, sameCurrency } from '../src/preferences/trend-accounts';
 
 const euro = '0e5f2a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
 const otherEuro = '1a2b3c4d-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
@@ -11,6 +11,21 @@ const currencies = new Map([
   [otherEuro, 'EUR'],
   [dollar, 'USD'],
 ]);
+
+describe('sameCurrency', () => {
+  test('accepts accounts that share one currency', () => {
+    expect(sameCurrency([euro, otherEuro], currencies)).toBe(true);
+    expect(sameCurrency([dollar], currencies)).toBe(true);
+  });
+
+  test('refuses accounts with two currencies', () => {
+    expect(sameCurrency([euro, dollar], currencies)).toBe(false);
+  });
+
+  test('refuses an account without a known currency', () => {
+    expect(sameCurrency([euro, unreadable], currencies)).toBe(false);
+  });
+});
 
 describe('checkTrendAccounts', () => {
   test('accepts readable accounts in one currency', () => {
