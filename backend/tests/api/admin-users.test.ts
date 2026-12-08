@@ -319,6 +319,28 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
     });
   });
 
+  test('delete through an uppercase id removes a co-owner of a held account and keeps the account, its holder and all of the holder data', async () => {
+    await withServer(async (server) => {
+      const { sql } = server;
+      const { root, alice, bob } = await members(server, 'root', 'alice', 'bob');
+      const joint = await seedHeldData(sql, alice?.id ?? '', 'alice-login');
+      await sql`insert into account_access (account_id, user_id, role) values (${joint.accountId}, ${bob?.id ?? ''}, 'owner')`;
+      const before = await everyRow(sql);
+      expect((await remove(server, (bob?.id ?? '').toUpperCase(), root?.cookie ?? '')).status).toBe(204);
+      expect(await server.app.users.findById(bob?.id ?? '')).toBeUndefined();
+      expect(await sql`select id, login_id from accounts`).toEqual([{ id: joint.accountId, login_id: joint.loginId }]);
+      expect(await sql`select account_id, user_id, role from account_access`).toEqual([
+        { account_id: joint.accountId, user_id: alice?.id, role: 'owner' },
+      ]);
+      expect(await rowCounts(sql)).toEqual(perLogin);
+      const after = await everyRow(sql);
+      for (const table of Object.keys(before).filter((name) => name !== 'account_access' && name !== 'users')) {
+        expect(`${table} ${JSON.stringify(after[table])}`).toBe(`${table} ${JSON.stringify(before[table])}`);
+      }
+      expect(await sql`select username from users order by username`).toEqual([{ username: 'alice' }, { username: 'root' }]);
+    });
+  });
+
   test('delete removes a detached account the user alone owned, also through an uppercase id, and keeps one another user co-owns', async () => {
     await withServer(async (server) => {
       const { sql } = server;

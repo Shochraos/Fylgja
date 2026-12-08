@@ -46,3 +46,7 @@ test('the account store bounds an idle held transaction at ten minutes instead o
   const source = readSource(join('src', 'storage', 'postgres-account-store.ts'));
   expect(source.match(/idle_in_transaction_session_timeout[^`]*/g)).toEqual(["idle_in_transaction_session_timeout = '10min'"]);
 });
+
+test('OIDC settings have no save step of their own, so they are written only through the config store update', async () => {
+  expect(Object.keys(await import('../../src/auth/oidc-settings'))).not.toContain('saveOidcSettings');
+});

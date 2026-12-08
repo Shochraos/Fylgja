@@ -3,7 +3,6 @@ import type { SQL } from 'bun';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { UserRecord } from '../../src/auth/auth-store';
-import { hashPassword } from '../../src/auth/password-hashing';
 import { newSessionToken } from '../../src/auth/session-token';
 import { adminFailures, adminGuard } from '../../src/http/admin-guard';
 import type { ApiEnv } from '../../src/http/api-env';
@@ -12,10 +11,8 @@ import { jsonBody, jsonObject, limitedJsonObject } from '../../src/http/json-bod
 import { createServerApp } from '../../src/http/server-app';
 import { readServerSettings } from '../../src/http/server-settings';
 import { sessionGuard, signedInFailures } from '../../src/http/session-guard';
-import { userJson } from '../../src/http/user-json';
 import { writeFailures, writeGuards } from '../../src/http/write-guards';
-import { defaultPreferences } from '../../src/preferences/preference-values';
-import { apiServerStart, sessionCookieOf, withServer } from '../fixtures/api-server';
+import { apiServerStart, withServer } from '../fixtures/api-server';
 import { cookieParts } from '../fixtures/cookie-parts';
 import { testSessionPassphrase } from '../fixtures/session-passphrase';
 import { sharedServer } from '../fixtures/shared-server';
@@ -407,30 +404,5 @@ describe.skipIf(!databaseAvailable)('write guards', () => {
     now = new Date(start.getTime() + 60_000);
     expect(await (await call('/api/test/plain', { headers: { cookie } })).json()).toMatchObject({ lastSeenAt: now.toISOString() });
     expect(await lastSeen(sql, user.id)).toEqual([now]);
-  });
-
-  test('a sign-in removes expired sessions and keeps live sessions of other users', async () => {
-    const { app, sql, get, post } = server();
-    const erinPassword = 'erin correct horse';
-    const frankPassword = 'frank battery staple';
-    const erin = await seedUser(app, 'erin', false, await hashPassword(erinPassword));
-    const frank = await seedUser(app, 'frank', false, await hashPassword(frankPassword));
-    const frankLogin = await post('/api/auth/login', { username: 'frank', password: frankPassword });
-    expect(frankLogin.status).toBe(200);
-    const expiredAt = new Date(start.getTime() - 1000);
-    const createdAt = new Date(start.getTime() - 40 * day);
-    const [expired] = await sql`
-      insert into sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
-      values (${newSessionToken().hash}, ${erin.id}, ${createdAt}, ${createdAt}, ${expiredAt})
-      returning id`;
-    expect((await post('/api/auth/login', { username: 'erin', password: erinPassword })).status).toBe(200);
-    expect((await sql`select id from sessions where id = ${expired.id}`).length).toBe(0);
-    expect((await sql`select id from sessions where user_id = ${frank.id}`).length).toBe(1);
-    expect((await sql`select id from sessions where user_id = ${erin.id}`).length).toBe(1);
-    expect(await (await get('/api/auth/me', sessionCookieOf(frankLogin))).json()).toEqual({
-      user: userJson(frank),
-      hasPhoto: false,
-      preferences: defaultPreferences,
-    });
   });
 });

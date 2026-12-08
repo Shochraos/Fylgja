@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { verifyPassword } from '../../src/auth/password-hashing';
 import { hashSessionToken, newSessionToken } from '../../src/auth/session-token';
 import { parseTrustedProxies } from '../../src/http/trusted-proxy';
+import { userJson } from '../../src/http/user-json';
+import { defaultPreferences } from '../../src/preferences/preference-values';
 import { publicRoutes, servedRoutes } from '../fixtures/api-routes';
-import { apiServerStart, type WriteMethod } from '../fixtures/api-server';
+import { apiServerStart, sessionCookieOf, type WriteMethod } from '../fixtures/api-server';
 import { expectFailure, expectNoSecrets, seedUser, signIn } from '../fixtures/auth-users';
 import { cookieParts } from '../fixtures/cookie-parts';
 import { sharedServer } from '../fixtures/shared-server';
@@ -99,6 +101,31 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
     now = at(30 * day + 1);
     await expectFailure(await me(kept), 401, 'signInRequired');
     expect(await expiryOf(kept)).toBeUndefined();
+  });
+
+  test('a sign-in removes expired sessions and keeps live sessions of other users', async () => {
+    const { app, sql, get, post } = server();
+    const erinPassword = 'erin correct horse';
+    const frankPassword = 'frank battery staple';
+    const erin = await seedUser(app, 'erin', erinPassword);
+    const frank = await seedUser(app, 'frank', frankPassword);
+    const frankLogin = await post('/api/auth/login', { username: 'frank', password: frankPassword });
+    expect(frankLogin.status).toBe(200);
+    const expiredAt = new Date(start.getTime() - 1000);
+    const createdAt = new Date(start.getTime() - 40 * day);
+    const [expired] = await sql`
+      insert into sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
+      values (${newSessionToken().hash}, ${erin.id}, ${createdAt}, ${createdAt}, ${expiredAt})
+      returning id`;
+    expect((await post('/api/auth/login', { username: 'erin', password: erinPassword })).status).toBe(200);
+    expect((await sql`select id from sessions where id = ${expired.id}`).length).toBe(0);
+    expect((await sql`select id from sessions where user_id = ${frank.id}`).length).toBe(1);
+    expect((await sql`select id from sessions where user_id = ${erin.id}`).length).toBe(1);
+    expect(await (await get('/api/auth/me', sessionCookieOf(frankLogin))).json()).toEqual({
+      user: userJson(frank),
+      hasPhoto: false,
+      preferences: defaultPreferences,
+    });
   });
 
   test('a token hash names exactly one session: a second session with the same hash is refused', async () => {
