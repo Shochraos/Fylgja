@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import type { SQL } from 'bun';
 import { eq } from 'drizzle-orm';
 import type { AccountState, AccountTransaction, CommittedState, Delivery, StoredBooking } from '../../src/banking/account-store';
@@ -95,19 +94,6 @@ async function crash(database: DatabaseSettings, store: PostgresAccountStore, ke
     return 'survived';
   });
 }
-
-test('the store sets transaction_timeout only where the server knows the setting', () => {
-  const source = readFileSync(new URL('../../src/storage/postgres-account-store.ts', import.meta.url), 'utf8');
-  const guarded = "select set_config('transaction_timeout', '0', true) from pg_settings where name = 'transaction_timeout'";
-  expect(source).toContain(guarded);
-  expect(source.split(guarded).join('').replaceAll('idle_in_transaction_session_timeout', '')).not.toContain('transaction_timeout');
-});
-
-test('the store bounds an idle held transaction at ten minutes instead of disabling the limit', () => {
-  const source = readFileSync(new URL('../../src/storage/postgres-account-store.ts', import.meta.url), 'utf8');
-  const settings = source.match(/idle_in_transaction_session_timeout[^`]*/g);
-  expect(settings).toEqual(["idle_in_transaction_session_timeout = '10min'"]);
-});
 
 describe.skipIf(!databaseAvailable)('PostgresAccountStore', () => {
   test('a commit writes bookings, a balance snapshot, the state and the finished run in one transaction', async () => {

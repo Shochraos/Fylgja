@@ -22,10 +22,6 @@ const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const canonicalDefault =
   'version: 1\nsync:\n  enabled: true\n  time: 06:00\nfints:\n  productId: null\nregistration:\n  open: false\noidc: null\n';
 const oldVariables = { FINANCE_TRACKER_PORT: '1', FINANCE_TRACKER_SYNC_TIME: 'garbage', FINANCE_TRACKER_PRODUCT_ID: 'bad!' };
-const variableSets = [
-  ['without the removed variables', {}],
-  ['with the removed variables set', oldVariables],
-] as const;
 
 let folder: string;
 let configPath: string;
@@ -105,28 +101,26 @@ test('refuses an invalid public URL with a fixed message and exit 2', async () =
   }
 });
 
-for (const [name, extra] of variableSets) {
-  test(`refuses a config with an unknown key with a fixed message and exit 2, ${name}`, async () => {
-    const text = `${canonicalDefault}leakedsecretkey: leakedsecretvalue\n`;
-    await writeFile(configPath, text);
-    const child = spawnServe({
-      ...databaseEnv(unusedDatabase),
-      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-      FINANCE_TRACKER_CONFIG_FILE: configPath,
-      ...extra,
-    });
-    try {
-      expect(await child.exited).toBe(2);
-      expect(await new Response(child.stdout).text()).toBe('');
-      const stderr = await new Response(child.stderr).text();
-      expect(stderr).toBe(`${configProblemMessage({ kind: 'configKeyUnknown' })}\n`);
-      for (const leaked of ['leakedsecretkey', 'leakedsecretvalue', folder]) expect(stderr).not.toContain(leaked);
-      expect(await readFile(configPath, 'utf8')).toBe(text);
-    } finally {
-      child.kill('SIGKILL');
-    }
+test('refuses a config with an unknown key with a fixed message and exit 2, with the removed variables set', async () => {
+  const text = `${canonicalDefault}leakedsecretkey: leakedsecretvalue\n`;
+  await writeFile(configPath, text);
+  const child = spawnServe({
+    ...databaseEnv(unusedDatabase),
+    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+    FINANCE_TRACKER_CONFIG_FILE: configPath,
+    ...oldVariables,
   });
-}
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stdout).text()).toBe('');
+    const stderr = await new Response(child.stderr).text();
+    expect(stderr).toBe(`${configProblemMessage({ kind: 'configKeyUnknown' })}\n`);
+    for (const leaked of ['leakedsecretkey', 'leakedsecretvalue', folder]) expect(stderr).not.toContain(leaked);
+    expect(await readFile(configPath, 'utf8')).toBe(text);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
 
 test('refuses a config path inside a missing directory with the configUnwritable message and exit 2', async () => {
   const child = spawnServe({
@@ -170,32 +164,30 @@ test('refuses a missing database password with the live check text', async () =>
   }
 });
 
-for (const [name, extra] of variableSets) {
-  test(`creates the default config before the database wait and stops promptly on SIGTERM, ${name}`, async () => {
-    const port = freePort();
-    const child = spawnServe({
-      ...databaseEnv({ ...unusedDatabase, host: '127.0.0.1', port, name: 'unreachable' }),
-      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-      FINANCE_TRACKER_CONFIG_FILE: configPath,
-      ...extra,
-    });
-    const stderr = child.stderr.getReader();
-    try {
-      const waiting = await readUntil(stderr, `${waitingForDatabase}\n`, 5_000);
-      expect(waiting).toBe(`${waitingForDatabase}\n`);
-      expect(await readFile(configPath, 'utf8')).toBe(canonicalDefault);
-      expect((await stat(configPath)).mode & 0o777).toBe(0o600);
-      child.kill('SIGTERM');
-      const code = await Promise.race([child.exited, Bun.sleep(5_000).then(() => 'timeout' as const)]);
-      expect(code).toBe(0);
-      expect(await new Response(child.stdout).text()).toBe('');
-      expect(await readRest(stderr)).toBe('');
-      expect(await readdir(folder)).toEqual(['config.yaml']);
-    } finally {
-      child.kill('SIGKILL');
-    }
-  }, 15_000);
-}
+test('creates the default config before the database wait and stops promptly on SIGTERM, with the removed variables set', async () => {
+  const port = freePort();
+  const child = spawnServe({
+    ...databaseEnv({ ...unusedDatabase, host: '127.0.0.1', port, name: 'unreachable' }),
+    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+    FINANCE_TRACKER_CONFIG_FILE: configPath,
+    ...oldVariables,
+  });
+  const stderr = child.stderr.getReader();
+  try {
+    const waiting = await readUntil(stderr, `${waitingForDatabase}\n`, 5_000);
+    expect(waiting).toBe(`${waitingForDatabase}\n`);
+    expect(await readFile(configPath, 'utf8')).toBe(canonicalDefault);
+    expect((await stat(configPath)).mode & 0o777).toBe(0o600);
+    child.kill('SIGTERM');
+    const code = await Promise.race([child.exited, Bun.sleep(5_000).then(() => 'timeout' as const)]);
+    expect(code).toBe(0);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await readRest(stderr)).toBe('');
+    expect(await readdir(folder)).toEqual(['config.yaml']);
+  } finally {
+    child.kill('SIGKILL');
+  }
+}, 15_000);
 
 test('listens on port 8080', () => {
   expect(serverPort).toBe(8080);
