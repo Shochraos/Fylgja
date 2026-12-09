@@ -5,6 +5,7 @@ import { mt535FrameSummary } from '../../src/banking/fints/failure-stage';
 import {
   fakeDepot,
   fakeDepotStatement,
+  fakeExtraAccounts,
   fakeIng,
   fakeIngBank,
   fakeNow,
@@ -16,6 +17,7 @@ import { createIngConnection, type IngLoginProfile } from '../../src/banking/fin
 import type { DiagnosticEvent } from '../../src/banking/fints/ing-reader';
 import { parseMt535 } from '../../src/banking/fints/mt535-statement';
 import { describeDiagnostic } from '../../src/live-check/diagnostic-trace';
+import { changed, editedBank, editFirstBinary } from '../fixtures/ing-wire';
 import { expectSafeDiagnostic } from '../fixtures/reason-privacy';
 import { dialogsOf } from '../fixtures/sync-dialog';
 
@@ -72,13 +74,25 @@ async function readDepot(scenario: DepotScenario, wrap?: (exchange: FinTSTranspo
 
 const frameEvents = (events: readonly DiagnosticEvent[]) => events.filter((event) => event.kind === 'mt535Frame');
 
-test('reads the depot digit for digit over one login', async () => {
+test('reads the depot digit for digit over one login as a frozen statement', async () => {
   const { result, seen, connection } = await readDepot('depot');
   expect(result).toEqual({ kind: 'complete', statement: fakeDepotStatement, session: connection.session() ?? '' });
   expect(dialogsOf(seen)).toEqual([
     ['HKSYN', 'HKEND'],
     ['HKIDN', 'HKWPD', 'HKEND'],
   ]);
+  if (result.kind !== 'complete') return;
+  const { statement } = result;
+  expect(Object.keys(statement)).toEqual(['statementDate', 'holdings', 'total']);
+  expect(Object.isFrozen(statement)).toBe(true);
+  expect(Object.isFrozen(statement.holdings)).toBe(true);
+  expect(Object.isFrozen(statement.total)).toBe(true);
+  for (const holding of statement.holdings) {
+    expect(Object.isFrozen(holding)).toBe(true);
+    expect(Object.isFrozen(holding.price)).toBe(true);
+    expect(Object.isFrozen(holding.value)).toBe(true);
+  }
+  expect(Object.isFrozen(statement.holdings[0]?.acquisitionPrice)).toBe(true);
 });
 
 test('reads a depot answer paged over two HKWPD exchanges', async () => {
@@ -137,6 +151,33 @@ test.each([
   expectSafeDiagnostic(result).toEqual(expected);
   expect(seen).toContain('HKWPD');
   expect(frameEvents(events)).toHaveLength(scenario === 'depot-frame' ? 1 : 0);
+});
+
+const statementEdits = [
+  ['a statement date after today', ':98A::STAT//20260131', ':98A::STAT//20260202', 'depotInvalid'],
+  ['a holding value in another currency', ':19A::HOLD//EUR4475,00', ':19A::HOLD//USD4475,00', 'depotInvalid'],
+  ['a total in another currency', ':19A::HOLP//EUR14325,00', ':19A::HOLP//USD14325,00', 'depotInvalid'],
+  ['a holding value beyond the cent', ':19A::HOLD//EUR4475,00', ':19A::HOLD//EUR4475,001', 'depotInvalid'],
+  ['a total beyond the cent', ':19A::HOLP//EUR14325,00', ':19A::HOLP//EUR14325,001', 'depotInvalid'],
+  ['a total one cent below the holding values', ':19A::HOLP//EUR14325,00', ':19A::HOLP//EUR14324,99', 'depotIncomplete'],
+  ['a safekeeping account at another bank', ':97A::SAFE//50010517/', ':97A::SAFE//12030000/', 'statementAccountMismatch'],
+] as const;
+
+const editStatement = (search: string, replacement: string) => (reply: string, request: string) =>
+  request.includes("'HKWPD:") ? editFirstBinary(reply, (payload) => changed(payload, search, replacement)) : reply;
+
+test.each(statementEdits)('a depot statement with %s ends incomplete after HKWPD was sent', async (_name, search, replacement, reason) => {
+  const edit = editStatement(search, replacement);
+  const { result, seen } = await readDepot('depot', (exchange) => async (url, wire) => edit(await exchange(url, wire), wire));
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason });
+  expect(seen).toContain('HKWPD');
+});
+
+test('accepts a depot statement dated today', async () => {
+  const { exchange, state } = editedBank('depot', editStatement(':98A::STAT//20260131', ':98A::STAT//20260201'));
+  const result = await createIngConnection(profile, exchange, fakeNow).readDepot(fakeDepot.depotKey);
+  expect(state.edits).toBe(1);
+  expect(result).toMatchObject({ kind: 'complete', statement: { ...fakeDepotStatement, statementDate: '2026-02-01' } });
 });
 
 test('locates a broken depot frame with labels and line numbers only', async () => {
@@ -305,10 +346,15 @@ test.each(orderEdits)('an HKWPD with %s is stopped before it is sent', async (_n
 test('reads the depot when lib-fints queues HKSPA inside the depot dialog', async () => {
   const { result, seen, connection } = await readDepot('depot-sepa');
   expect(result).toEqual({ kind: 'complete', statement: fakeDepotStatement, session: connection.session() ?? '' });
-  expect(dialogsOf(seen)).toEqual([
+  const dialogs = [
     ['HKSYN', 'HKEND'],
     ['HKIDN', 'HKSPA', 'HKWPD', 'HKEND'],
-  ]);
+  ];
+  expect(dialogsOf(seen)).toEqual(dialogs);
+  const unlistedBank = fakeIngBank('depot-sepa');
+  const unlisted = createIngConnection({ ...profile, accounts: [fakeExtraAccounts.discovered] }, unlistedBank.exchange, fakeNow);
+  expect(await unlisted.readDepot(fakeDepot.depotKey)).toMatchObject({ kind: 'complete', statement: fakeDepotStatement });
+  expect(dialogsOf(unlistedBank.seen)).toEqual(dialogs);
 });
 
 test('a failed depot read leaves no state for the next account read', async () => {
@@ -324,3 +370,55 @@ test('a failed depot read leaves no state for the next account read', async () =
     ['HKIDN', 'HKSAL', 'HKEND'],
   ]);
 });
+
+const emptyProfile: IngLoginProfile = { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: [], depots: [] };
+const giroEntry = { entryKind: 'account', iban: fakeIng.iban, depotNumber: null, currency: 'EUR', bankKind: 'checking', supported: true };
+const otherEntry = { ...giroEntry, iban: 'DE43500105170000000041' };
+
+test('the depot scenario lists the depot by its number as supported', async () => {
+  const bank = fakeIngBank('depot');
+  const connection = createIngConnection(emptyProfile, bank.exchange, fakeNow);
+  const result = await connection.listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts).toMatchObject([
+    otherEntry,
+    giroEntry,
+    { entryKind: 'depot', iban: null, depotNumber: fakeDepot.depotNumber, currency: 'EUR', bankKind: 'depot', supported: true },
+  ]);
+  expect(result.accounts.map((listed) => listed.labels.configured)).toEqual([undefined, undefined, undefined]);
+  expect(result.accounts[2]?.labels).toMatchObject({ depot: true, supported: false });
+  expect(JSON.stringify(result.accounts)).not.toContain(privateCanary);
+  expect(bank.seen).not.toContain('HKWPD');
+});
+
+test('a depot entry without the depot order is an unsupported account without IBAN', async () => {
+  const result = await createIngConnection(emptyProfile, fakeIngBank('depot-unsupported').exchange, fakeNow).listAccounts();
+  expect(result.kind).toBe('listed');
+  if (result.kind !== 'listed') return;
+  expect(result.accounts[2]).toMatchObject({
+    entryKind: 'account',
+    iban: null,
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: 'depot',
+    supported: false,
+  });
+});
+
+test.each(['depot-tan', 'depot-no-order'] as const)(
+  '%s: lists the depot as unsupported because its read would not be sent',
+  async (scenario) => {
+    const bank = fakeIngBank(scenario);
+    const result = await createIngConnection(emptyProfile, bank.exchange, fakeNow).listAccounts();
+    expect(result.kind).toBe('listed');
+    if (result.kind !== 'listed') return;
+    expect(result.accounts[2]).toMatchObject({
+      entryKind: 'depot',
+      depotNumber: fakeDepot.depotNumber,
+      bankKind: 'depot',
+      supported: false,
+    });
+    expect(bank.seen).not.toContain('HKWPD');
+  },
+);
