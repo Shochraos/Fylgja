@@ -65,7 +65,7 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-export type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'configWrite' | 'oidcClient' | 'bankTransport'>;
+type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'configWrite' | 'oidcClient' | 'bankTransport'>;
 
 async function withContext(
   options: AppContextOptions,
@@ -97,10 +97,6 @@ async function withContext(
       await closeDatabase(db);
     }
   });
-}
-
-export function withAppContext(run: (app: AppContext) => Promise<void>, options: AppContextOptions = {}): Promise<void> {
-  return withContext(options, (app) => run(app));
 }
 
 export function withServer(run: (server: ApiServer) => Promise<void>, options: ApiServerOptions = {}): Promise<void> {

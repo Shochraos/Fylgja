@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { accountDay } from '../../src/banking/fints/checks';
 import { addDays } from '../../src/dates/calendar-month';
-import { type ApiServer, apiServerStart, withServer } from './api-server';
+import { type ApiServer, apiServerStart } from './api-server';
 import { signedIn } from './read-api-data';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -24,16 +24,6 @@ export interface ManualListingJson {
     readonly currency: string;
     readonly latest: { readonly day: string; readonly amountMinor: string; readonly paidInMinor: string | null } | null;
   }[];
-}
-
-export function withManualServer(run: (server: ApiServer) => Promise<void>): Promise<void> {
-  let tick = 0;
-  return withServer(run, {
-    clock: () => {
-      tick += 1;
-      return new Date(apiServerStart.getTime() + tick);
-    },
-  });
 }
 
 export interface ManualEntryJson {

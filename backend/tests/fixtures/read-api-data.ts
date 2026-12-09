@@ -106,13 +106,6 @@ export async function seedClosingRun(sql: SQL, accountId: string, run: ClosingRu
   return runId;
 }
 
-export function seedSnapshot(sql: SQL, accountId: string, runId: string, amountMinor: bigint, observedAt: string): Promise<string> {
-  return one(sql`
-    insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
-    values (${accountId}, 'booked', ${amountMinor.toString()}, 'EUR', ${observedAt}, ${runId})
-    returning id`);
-}
-
 export async function grantViewer(
   sql: SQL,
   userId: string,
