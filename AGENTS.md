@@ -26,7 +26,7 @@
 - Write tests only when they are necessary, and keep the suite slim. Do not add a unit test for every function; cover behaviour with integration tests that exercise the functions together.
 - Store bank credentials only through `postgres-bank-credentials.ts`: sealed with the session key derived from `FINANCE_TRACKER_SESSION_KEY` and bound to the login ID, never returned, logged, cached or put in `c.var`, opened only in a run, a save and the state check. Only a credential save, Done (the user's web sign-in confirmation) or the live check's `reset-auth` lifts an auth halt; never retry a refused login automatically, and the scheduled sync starts no halted login.
 - Validate unattended sync before building the frontend, ML or an importer for bank export files. A synthetic pass is not live validation.
-- Use Biome for TypeScript formatting and lint. Do not add comments to code, config or tests.
+- Use Biome for TypeScript formatting and lint.
 - Keep the planned mobile-first frontend on TanStack Start with React, TypeScript, Tailwind CSS and shadcn/ui. Verify the current stable TanStack Start release and its Bun support before pinning a version. Use the application API through the typed Hono client; keep credentials and private financial data out of client bundles, static output and shared caches. Keep Python separate for ML, not banking.
 
 ## Environment and verification
