@@ -1,6 +1,6 @@
 # Banking and sync
 
-This guide covers bank logins, Sync now, the scheduled sync and what the sync code guarantees. The routes themselves are listed in the [API guide](api.md#with-a-session).
+This guide covers bank logins, Sync now, the scheduled sync and how a sync saves what it reads. The routes themselves are listed in the [API guide](api.md#with-a-session).
 
 ## Bank logins and Sync now
 

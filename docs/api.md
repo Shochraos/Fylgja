@@ -1,6 +1,6 @@
 # API
 
-The JSON API serves everything the app does. The machine-readable description of every route is `backend/openapi/openapi.json`; this guide adds the rules that the OpenAPI file does not state.
+`backend/openapi/openapi.json` describes every route with its request and response schemas. This guide adds the rules that the OpenAPI file does not state.
 
 ## Conventions
 

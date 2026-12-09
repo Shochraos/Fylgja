@@ -6,7 +6,7 @@ A personal financial planner for ING Deutschland accounts. The backend has a rea
 
 ## Installation
 
-You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. Run every command from the repository root.
+You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`; [Deployment](docs/deployment.md#docker) covers the Podman setup. Run every command from the repository root.
 
 1. Create your private settings file. Git ignores `.env`; keep it on your machine:
 
