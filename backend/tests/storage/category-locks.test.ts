@@ -215,7 +215,7 @@ describe.skipIf(!databaseAvailable)('category locks', () => {
     expect(await assignments(server.sql, alice.userId)).toEqual([]);
   });
 
-  test('an assignment racing removeAccount over bookings it locks in the opposite order answers notFound', async () => {
+  test('an assignment racing removeAccount waits on the account lock and answers notFound', async () => {
     const fixture = await pair('order');
     const { server, race, categories, alice } = fixture;
     const names = ['order-zz', 'order-aa', 'order-ab'];

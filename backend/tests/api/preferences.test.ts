@@ -400,6 +400,14 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
         'viewOptionsInvalid',
       );
     expect(await storedPages(server, alice)).toEqual([]);
+    const carol = await bareMember(server, 'unreadable-carol');
+    for (const ids of [[foreign], [unknownId]])
+      await expectAnswer(
+        await call(server, 'PUT', '/api/preferences/views/dashboard', carol.cookie, { ...dashboard, trendAccounts: ids }),
+        404,
+        'notFound',
+      );
+    expect(await storedPages(server, carol)).toEqual([]);
   });
 
   test('GET drops a trend account whose viewer share was revoked and reads null when none is left, keeping the stored list', async () => {
