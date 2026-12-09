@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { SQL } from 'bun';
 import { databaseSettingsFromUrl } from '../../scripts/support/database-url';
 import {
   createScratchDatabase,
@@ -5,9 +7,9 @@ import {
   ephemeralPostgresAvailable,
   type ScratchDatabase,
   startEphemeralPostgres,
-  withScratchDatabase,
 } from '../../scripts/support/ephemeral-postgres';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
+import { sqlOptions } from '../../src/storage/sql-options';
 
 const configuredUrl = process.env.FINANCE_TRACKER_TEST_DATABASE_URL || undefined;
 
@@ -21,12 +23,19 @@ if (!databaseAvailable) {
 }
 
 let cluster: EphemeralPostgres | undefined;
+let template: Promise<ScratchDatabase> | undefined;
 
 export type { ScratchDatabase };
 
-export function stopTestDatabase(): void {
-  cluster?.stop();
-  cluster = undefined;
+export async function stopTestDatabase(): Promise<void> {
+  const migrated = template;
+  template = undefined;
+  try {
+    if (migrated !== undefined) await (await migrated).drop();
+  } finally {
+    cluster?.stop();
+    cluster = undefined;
+  }
 }
 
 export function testDatabaseServer(): DatabaseSettings {
@@ -36,9 +45,32 @@ export function testDatabaseServer(): DatabaseSettings {
 }
 
 export async function withTestDatabase<R>(run: (database: DatabaseSettings) => Promise<R>): Promise<R> {
-  return withScratchDatabase(testDatabaseServer(), run);
+  const scratch = await createTestDatabase();
+  try {
+    return await run(scratch.database);
+  } finally {
+    await scratch.drop();
+  }
 }
 
-export function createTestDatabase(): Promise<ScratchDatabase> {
-  return createScratchDatabase(testDatabaseServer());
+export async function createTestDatabase(): Promise<ScratchDatabase> {
+  const server = testDatabaseServer();
+  template ??= createScratchDatabase(server);
+  const source = (await template).database.name;
+  const name = `ft_test_${randomBytes(8).toString('hex')}`;
+  const admin = new SQL(sqlOptions(server));
+  const drop = async () => {
+    try {
+      await admin.unsafe(`drop database if exists ${name} with (force)`);
+    } finally {
+      await admin.close();
+    }
+  };
+  try {
+    await admin.unsafe(`create database ${name} template ${source}`);
+    return { database: { ...server, name }, drop };
+  } catch (error) {
+    await drop();
+    throw error;
+  }
 }
