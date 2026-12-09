@@ -1,6 +1,6 @@
 # Finance Tracker UI mockup
 
-`index.html` is a static picture of the planned frontend. It is the reference for building the real one with Next.js App Router, React, Tailwind CSS v4 and shadcn/ui. It contains no data handling. Every name, bank, balance and transaction in it is made up.
+`index.html` is a static picture of the planned frontend. It is the reference for building the real one with TanStack Start, React, Tailwind CSS v4 and shadcn/ui. It contains no data handling. Every name, bank, balance and transaction in it is made up.
 
 Open `index.html` in a browser. The file is self-contained: its CSS is compiled and inlined, so it needs no build step, no other file from this folder and no network connection. Only the IBM Plex Sans font loads from Google Fonts. Without a connection the page falls back to the system sans-serif and looks slightly different.
 
@@ -15,7 +15,7 @@ This file is the written handoff. The mockup also has a "Mockup reference" entry
 | `data-custom="X"` | An app-specific component to build from shadcn primitives. See [Custom components](#custom-components). |
 | `data-icon="x"` | The lucide icon. In the app, import the PascalCase name from `lucide-react`. |
 | `data-chart="X"` | The Recharts chart type behind a `ChartContainer`. |
-| `data-route="/path"` | The App Router route a view stands for. |
+| `data-route="/path"` | The TanStack Router route a view stands for. |
 | `data-switch="group=value"` and `data-panel="group=value"` | A control and the content it reveals. The groups: `view` is routing, `chart` is `Tabs`, `settings` is `Tabs` whose tabs are routes, `horizon` and `txfilter` are a `ToggleGroup`, `month` is the grid of `ForecastMonthTile` buttons. The last three have no panel in the mockup; only the selected state moves. |
 | `data-series`, `data-marker`, `data-category` | Names of the series, markers and categories inside a chart SVG. Use them as Recharts `dataKey`s. |
 | `data-sync-state`, `data-state-example` | Which status or state a block demonstrates. |
