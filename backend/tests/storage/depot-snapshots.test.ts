@@ -68,7 +68,7 @@ async function depotCounts(sql: SQL) {
 const empty = { depots: 0, statements: 0, holdings: 0, pending: 0 };
 const noBankData = { bookings: 0, snapshots: 0, states: 0, runs: 0, open: 0 };
 
-describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
+describe.skipIf(!databaseAvailable)('depot snapshots in PostgreSQL', () => {
   test('stores a snapshot digit for digit and touches no booking table', async () => {
     await withDepotDatabase(async (_database, db, sql) => {
       const loginId = await seedLogin(sql);
@@ -317,32 +317,19 @@ describe.skipIf(!databaseAvailable)('PostgresDepotStore', () => {
     });
   });
 
-  test('a read-back that differs from the statement reports stateWriteFailed and writes nothing', async () => {
+  test.each([
+    ['a holding', 'depot_holdings', 'new.quantity := new.quantity::numeric(30, 10)'],
+    ['a statement row', 'depot_statements', 'new.statement_date := new.statement_date - 1'],
+  ])('%s that differs on read-back reports stateWriteFailed and writes nothing', async (_label, table, change) => {
     await withDepotDatabase(async (_database, db, sql) => {
       await seedLogin(sql);
       await sql.unsafe(`
-        create function pad_quantity() returns trigger language plpgsql as $$
+        create function differ_on_read() returns trigger language plpgsql as $$
         begin
-          new.quantity := new.quantity::numeric(30, 10);
+          ${change};
           return new;
         end $$;
-        create trigger pad_quantity before insert on depot_holdings for each row execute function pad_quantity();`);
-      const result = await new PostgresDepotStore(db, loginKey, [depot]).saveDepotStatement(depot.depotKey, fakeDepotStatement);
-      expect(result).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
-      expect(await depotCounts(sql)).toEqual(empty);
-    });
-  });
-
-  test('a statement row that differs on read-back reports stateWriteFailed and writes nothing', async () => {
-    await withDepotDatabase(async (_database, db, sql) => {
-      await seedLogin(sql);
-      await sql.unsafe(`
-        create function shift_date() returns trigger language plpgsql as $$
-        begin
-          new.statement_date := new.statement_date - 1;
-          return new;
-        end $$;
-        create trigger shift_date before insert on depot_statements for each row execute function shift_date();`);
+        create trigger differ_on_read before insert on ${table} for each row execute function differ_on_read();`);
       const result = await new PostgresDepotStore(db, loginKey, [depot]).saveDepotStatement(depot.depotKey, fakeDepotStatement);
       expect(result).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
       expect(await depotCounts(sql)).toEqual(empty);

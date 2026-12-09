@@ -71,10 +71,19 @@ async function listing(sql: SQL, loginId: string) {
     from bank_login_listing where login_id = ${loginId} order by position`;
 }
 
-describe.skipIf(!databaseAvailable)('PostgresLoginRuns', () => {
-  test('start records the kind and time and clears the previous result', async () => {
+describe.skipIf(!databaseAvailable)('login run records in PostgreSQL', () => {
+  test('start records the kind and time and clears the previous result, and finish records the result, reason and time', async () => {
     await withRuns(async ({ sql, runs, loginId }) => {
       await runs.start(loginId, 'sync', startedAt);
+      await runs.finish(loginId, partial, finishedAt);
+      expect(await lastRun(sql, loginId)).toEqual({
+        last_run_kind: 'sync',
+        last_run_started_at: startedAt,
+        last_run_finished_at: finishedAt,
+        last_run_result: 'partial',
+        last_run_reason: 'windowSkipsCheckpoint',
+        approval_needed_at: null,
+      });
       await runs.finish(loginId, failed, finishedAt);
       await runs.start(loginId, 'listing', laterAt);
       expect(await lastRun(sql, loginId)).toEqual({
@@ -88,22 +97,7 @@ describe.skipIf(!databaseAvailable)('PostgresLoginRuns', () => {
     });
   });
 
-  test('finish records the result, reason and time', async () => {
-    await withRuns(async ({ sql, runs, loginId }) => {
-      await runs.start(loginId, 'sync', startedAt);
-      await runs.finish(loginId, partial, finishedAt);
-      expect(await lastRun(sql, loginId)).toEqual({
-        last_run_kind: 'sync',
-        last_run_started_at: startedAt,
-        last_run_finished_at: finishedAt,
-        last_run_result: 'partial',
-        last_run_reason: 'windowSkipsCheckpoint',
-        approval_needed_at: null,
-      });
-    });
-  });
-
-  test('an approval request sets approval_needed_at once and keeps the first time', async () => {
+  test('an approval request sets approval_needed_at once, a failed run keeps it and a complete or partial run clears it', async () => {
     await withRuns(async ({ sql, runs, loginId }) => {
       await runs.start(loginId, 'sync', startedAt);
       await runs.finish(loginId, approval, finishedAt);
@@ -111,11 +105,6 @@ describe.skipIf(!databaseAvailable)('PostgresLoginRuns', () => {
       await runs.start(loginId, 'sync', laterAt);
       await runs.finish(loginId, approval, laterAt);
       expect((await lastRun(sql, loginId))?.approval_needed_at).toEqual(finishedAt);
-    });
-  });
-
-  test('a failed run keeps approval_needed_at and a complete or partial run clears it', async () => {
-    await withRuns(async ({ sql, runs, loginId }) => {
       for (const clearing of [complete, partial]) {
         await runs.finish(loginId, approval, finishedAt);
         await runs.finish(loginId, failed, laterAt);
@@ -126,33 +115,25 @@ describe.skipIf(!databaseAvailable)('PostgresLoginRuns', () => {
     });
   });
 
-  test('recordDepot writes the depot result, reason and time', async () => {
+  test('recordDepot writes the result, reason and time of its own depot and never touches a depot of another login', async () => {
     await withRuns(async ({ sql, runs, loginId }) => {
+      const otherId = crypto.randomUUID();
+      await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${otherId}, ${otherId}, ${bankCode}, now())`;
       await sql`insert into depots (depot_key, bank_code, depot_number, login_id, created_at)
-        values ('runs-depot', ${bankCode}, '0000000045', ${loginId}, now()), ('other-depot', ${bankCode}, '0000000046', ${loginId}, now())`;
+        values ('runs-depot', ${bankCode}, '0000000045', ${loginId}, now()), ('other-depot', ${bankCode}, '0000000046', ${loginId}, now()),
+          ('foreign-depot', ${bankCode}, '0000000047', ${otherId}, now())`;
       await runs.recordDepot(loginId, 'runs-depot', 'failed', 'depotInvalid', finishedAt);
       await runs.recordDepot(loginId, 'runs-depot', 'saved', null, laterAt);
+      await runs.recordDepot(loginId, 'foreign-depot', 'saved', null, laterAt);
       expect(await sql`select depot_key, last_run_at, last_result, last_reason from depots order by depot_key`).toEqual([
+        { depot_key: 'foreign-depot', last_run_at: null, last_result: null, last_reason: null },
         { depot_key: 'other-depot', last_run_at: null, last_result: null, last_reason: null },
         { depot_key: 'runs-depot', last_run_at: laterAt, last_result: 'saved', last_reason: null },
       ]);
     });
   });
 
-  test('recordDepot leaves a depot of another login untouched', async () => {
-    await withRuns(async ({ sql, runs, loginId }) => {
-      const otherId = crypto.randomUUID();
-      await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${otherId}, ${otherId}, ${bankCode}, now())`;
-      await sql`insert into depots (depot_key, bank_code, depot_number, login_id, created_at)
-        values ('foreign-depot', ${bankCode}, '0000000045', ${otherId}, now())`;
-      await runs.recordDepot(loginId, 'foreign-depot', 'saved', null, laterAt);
-      expect(await sql`select last_run_at, last_result, last_reason from depots`).toEqual([
-        { last_run_at: null, last_result: null, last_reason: null },
-      ]);
-    });
-  });
-
-  test('replaceListing replaces the previous listing and skips account entries without IBAN', async () => {
+  test('replaceListing replaces the previous listing, skips account entries without IBAN and leaves none for an empty list', async () => {
     await withRuns(async ({ sql, runs, loginId }) => {
       await runs.replaceListing(loginId, [entry({ iban: 'DE30500105170000000043' })], startedAt);
       await runs.replaceListing(
@@ -197,33 +178,22 @@ describe.skipIf(!databaseAvailable)('PostgresLoginRuns', () => {
           listed_at: laterAt,
         },
       ]);
-    });
-  });
-
-  test('replaceListing with no entries leaves an empty listing', async () => {
-    await withRuns(async ({ sql, runs, loginId }) => {
-      await runs.replaceListing(loginId, [entry({})], startedAt);
       await runs.replaceListing(loginId, [], laterAt);
       expect(await listing(sql, loginId)).toEqual([]);
     });
   });
 
-  test('replaceListing is one transaction: a refused entry keeps the previous listing', async () => {
+  test('replaceListing is one transaction and leaves the listing of another login', async () => {
     await withRuns(async ({ sql, runs, loginId }) => {
+      const otherId = crypto.randomUUID();
+      await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${otherId}, ${otherId}, ${bankCode}, now())`;
+      await runs.replaceListing(otherId, [entry({})], startedAt);
       await runs.replaceListing(loginId, [entry({})], startedAt);
       const refused = runs.replaceListing(loginId, [entry({ iban: 'DE30500105170000000043' }), entry({ currency: 'EURO' })], laterAt);
       expect(await refused.then(() => 'resolved').catch(() => 'rejected')).toBe('rejected');
       const kept = await listing(sql, loginId);
       expect(kept).toHaveLength(1);
       expect(kept[0]).toMatchObject({ iban: 'DE57500105170000000042', listed_at: startedAt });
-    });
-  });
-
-  test('another login listing stays untouched', async () => {
-    await withRuns(async ({ sql, runs, loginId }) => {
-      const otherId = crypto.randomUUID();
-      await sql`insert into bank_logins (id, login_key, bank_code, updated_at) values (${otherId}, ${otherId}, ${bankCode}, now())`;
-      await runs.replaceListing(otherId, [entry({})], startedAt);
       await runs.replaceListing(loginId, [], laterAt);
       expect(await listing(sql, otherId)).toHaveLength(1);
     });

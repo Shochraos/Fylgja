@@ -158,7 +158,7 @@ function refused(result: RunSummary['result']): RunSummary {
   return { result, reason: null, approvalRequested: false };
 }
 
-describe.skipIf(!databaseAvailable)('runLoginJob', () => {
+describe.skipIf(!databaseAvailable)('a bank login run', () => {
   test('a sync reads a tracked account in its own window and records complete', async () => {
     await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
       const loginId = await seedLogin();

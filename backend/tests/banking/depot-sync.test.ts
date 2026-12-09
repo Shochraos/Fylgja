@@ -1,13 +1,20 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+import type { SQL } from 'bun';
 import type { LoginState, LoginStore } from '../../src/banking/account-store';
-import type { DepotStore } from '../../src/banking/depot-store';
-import { type DepotReader, syncDepots } from '../../src/banking/depot-sync';
+import type { StoreAccount } from '../../src/banking/account-store-checks';
+import type { DepotStore, StoreDepot } from '../../src/banking/depot-store';
+import { type DepotOutcome, type DepotReader, syncDepots } from '../../src/banking/depot-sync';
 import { fakeDepot, fakeDepotStatement, fakeIng, fakeIngBank, fakeNow, privateCanary } from '../../src/banking/fints/fake-ing-bank';
 import { createIngConnection } from '../../src/banking/fints/ing-connection';
-import type { DepotReadResult, DepotStatement, FailureReason } from '../../src/banking/fints/types';
+import type { DepotHolding, DepotReadResult, DepotStatement, FailureReason } from '../../src/banking/fints/types';
+import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
+import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
+import { PostgresDepotStore } from '../../src/storage/postgres-depot-store';
 import { expectNoCanaries } from '../fixtures/canaries';
 import { MemoryAccountStore } from '../fixtures/memory-account-store';
 import { MemoryDepotStore } from '../fixtures/memory-depot-store';
+import { account, counts, newKey, withClient } from '../fixtures/postgres-store';
+import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 
 const loginKey = '50010517';
 const oldSession = 'fixture-old-session';
@@ -99,6 +106,21 @@ function setup(results: Record<string, unknown>, session: string | null = newSes
 }
 
 const reads = (...depotKeys: string[]) => depotKeys.map((key) => `read ${key} ${oldSession} journal=true`);
+
+const share = fakeDepotStatement.holdings[0] as DepotHolding;
+const bond = fakeDepotStatement.holdings[1] as DepotHolding;
+
+function statementWithHolding(change: Record<string, unknown>, remove: readonly string[] = []): unknown {
+  const holding: Record<string, unknown> = { ...share, ...change };
+  for (const key of remove) delete holding[key];
+  return { ...fakeDepotStatement, holdings: [holding, bond] };
+}
+
+function statementWith(change: Record<string, unknown>, remove: readonly string[] = []): unknown {
+  const statement: Record<string, unknown> = { ...fakeDepotStatement, ...change };
+  for (const key of remove) delete statement[key];
+  return statement;
+}
 
 test('reads and saves every depot in order, then commits the new session and closes the journal', async () => {
   const { calls, login, depots, run } = setup({
@@ -352,6 +374,10 @@ test.each([
     { kind: 'complete', statement: { ...second, total: { amountMinor: 1, currency: 'EUR' } }, session: newSession },
   ],
 ] as const)('a malformed read result (%s) ends that depot as readResultInvalid and stops the run', async (_name, malformed) => {
+  await expectReadInvalid(malformed);
+});
+
+async function expectReadInvalid(malformed: unknown) {
   const { calls, login, depots, run } = setup({ 'first-depot': complete(), 'second-depot': malformed, 'third-depot': complete() }, null);
   const result = await run();
   expect(result).toEqual({
@@ -368,6 +394,72 @@ test.each([
   expect(calls.at(-1)).toBe(`commit {false,${oldSession}}`);
   expect(depots.saved('second-depot')).toEqual([]);
   expect(loginRow(login)).toEqual({ authHalted: false, session: oldSession, journalOpen: false });
+}
+
+test('saves the fixture statement, an empty one and holdings with only the required fields or the largest quantity', async () => {
+  const minimal: DepotStatement = { statementDate: '2026-01-31', holdings: [{ wkn: 'A0B1C2', quantity: '0', quantityKind: 'units' }] };
+  for (const statement of [
+    fakeDepotStatement,
+    { statementDate: '2026-01-31', holdings: [] },
+    minimal,
+    statementWithHolding({}, ['wkn']),
+    statementWithHolding({}, ['isin']),
+    statementWithHolding({ quantity: '123456789012345.1234567891' }),
+  ] as DepotStatement[]) {
+    const { depots, run } = setup({ 'first-depot': complete(statement) });
+    expect(await run(['first-depot'])).toEqual({
+      kind: 'synced',
+      depots: [{ depotKey: 'first-depot', result: { kind: 'saved', statement } }],
+    });
+    expect(depots.saved('first-depot')).toEqual([statement]);
+  }
+});
+
+test.each([
+  ['not a record', null],
+  ['an array', []],
+  ['an unknown statement field', statementWith({ extra: 1 })],
+  ['a missing statement date', statementWith({}, ['statementDate'])],
+  ['an impossible statement date', statementWith({ statementDate: '2026-02-30' })],
+  ['a statement date with a time', statementWith({ statementDate: '2026-01-31T00:00:00Z' })],
+  ['holdings that are not an array', statementWith({ holdings: {} })],
+  ['a holding that is not a record', statementWith({ holdings: ['holding'] })],
+  ['a total in another currency', statementWith({ total: { amountMinor: 1432500n, currency: 'USD' } })],
+  ['a total as a number', statementWith({ total: { amountMinor: 1432500, currency: 'EUR' } })],
+  ['a total with an unknown field', statementWith({ total: { amountMinor: 1432500n, currency: 'EUR', extra: 1 } })],
+  ['a total beyond bigint storage', statementWith({ total: { amountMinor: 2n ** 63n, currency: 'EUR' } })],
+  ['an unknown holding field', statementWithHolding({ extra: 'x' })],
+  ['neither ISIN nor WKN', statementWithHolding({}, ['isin', 'wkn'])],
+  ['a lower-case ISIN', statementWithHolding({ isin: 'de0005190003' })],
+  ['a short ISIN', statementWithHolding({ isin: 'DE000519000' })],
+  ['an ISIN ending in a letter', statementWithHolding({ isin: 'DE000519000X' })],
+  ['a five-character WKN', statementWithHolding({ wkn: '51900' })],
+  ['a lower-case WKN', statementWithHolding({ wkn: 'a0b1c2' })],
+  ['a name with a control character', statementWithHolding({ name: 'BMW\nAG' })],
+  ['a name that is not text', statementWithHolding({ name: 5 })],
+  ['a missing quantity', statementWithHolding({}, ['quantity'])],
+  ['a quantity with a trailing zero', statementWithHolding({ quantity: '50.0' })],
+  ['a quantity with a comma', statementWithHolding({ quantity: '50,5' })],
+  ['a negative quantity', statementWithHolding({ quantity: '-50' })],
+  ['a quantity as a number', statementWithHolding({ quantity: 50 })],
+  ['an unknown quantity kind', statementWithHolding({ quantityKind: 'pieces' })],
+  ['an unknown price kind', statementWithHolding({ price: { kind: 'yield', value: '1' } })],
+  ['a price with a non-canonical value', statementWithHolding({ price: { kind: 'amount', value: '089.5', currency: 'EUR' } })],
+  ['an amount price without currency', statementWithHolding({ price: { kind: 'amount', value: '89.5' } })],
+  ['an amount price with a bad currency', statementWithHolding({ price: { kind: 'amount', value: '89.5', currency: 'eur' } })],
+  ['a percent price with a currency', statementWithHolding({ price: { kind: 'percent', value: '98.5', currency: 'EUR' } })],
+  ['an impossible price date', statementWithHolding({ priceDate: '2026-13-01' })],
+  ['a value in another currency', statementWithHolding({ value: { amountMinor: 447500n, currency: 'USD' } })],
+  ['a value as a string', statementWithHolding({ value: { amountMinor: '447500', currency: 'EUR' } })],
+  ['a value beyond bigint storage', statementWithHolding({ value: { amountMinor: -(2n ** 63n) - 1n, currency: 'EUR' } })],
+  ['an acquisition price with a trailing zero', statementWithHolding({ acquisitionPrice: { value: '81.250', currency: 'EUR' } })],
+  ['an acquisition price with a two-letter currency', statementWithHolding({ acquisitionPrice: { value: '81.25', currency: 'EU' } })],
+  [
+    'an acquisition price with an unknown field',
+    statementWithHolding({ acquisitionPrice: { value: '81.25', currency: 'EUR', kind: 'x' } }),
+  ],
+] as const)('a statement with %s ends that depot as readResultInvalid and stops the run', async (_label, statement) => {
+  await expectReadInvalid({ kind: 'complete', statement, session: newSession });
 });
 
 test('a read result keeps only its known fields', async () => {
@@ -432,4 +524,118 @@ test('runs the real ING connection against the synthetic depot and saves its sta
   expect(depots.saved(fakeDepot.depotKey)).toEqual([fakeDepotStatement]);
   expect(loginRow(login)).toEqual({ authHalted: false, session: connection.session() ?? 'missing', journalOpen: false });
   expect(json(result)).not.toContain(privateCanary);
+});
+
+const lockBound = 20_000;
+const pgSession = 'fixture-depot-session';
+const depotKeys = ['postgres-first-depot', 'postgres-second-depot'] as const;
+const pgConfigured: readonly StoreDepot[] = depotKeys.map((depotKey, index) => ({
+  depotKey,
+  bankCode: loginKey,
+  depotNumber: `000000004${index + 1}`,
+}));
+const pgSaved: readonly DepotOutcome[] = depotKeys.map((depotKey) => ({
+  depotKey,
+  result: { kind: 'saved', statement: fakeDepotStatement },
+}));
+const noBankData = { bookings: 0, snapshots: 0, states: 0, runs: 0, open: 0 };
+
+interface Run {
+  readonly db: Database;
+  readonly sql: SQL;
+  readonly sync: () => ReturnType<typeof syncDepots>;
+  readonly journal: boolean[];
+}
+
+async function journalOpen(sql: SQL): Promise<boolean> {
+  const rows: { open: boolean }[] = await sql`select run_started_at is not null as open from bank_logins where login_key = ${loginKey}`;
+  return rows.length === 1 && rows[0]?.open === true;
+}
+
+function journalReader(sql: SQL, journal: boolean[]): DepotReader {
+  return {
+    readDepot: async () => {
+      journal.push(await journalOpen(sql));
+      return { kind: 'complete', statement: fakeDepotStatement, session: pgSession };
+    },
+    session: () => pgSession,
+  };
+}
+
+async function withDepotRun(accounts: readonly StoreAccount[], run: (context: Run) => Promise<void>): Promise<void> {
+  const key = await newKey();
+  await withTestDatabase(async (database) => {
+    const db = openDatabase(database);
+    try {
+      await withClient(database, async (sql) => {
+        const journal: boolean[] = [];
+        const logins = new PostgresAccountStore(db, key, accounts, { loginKey, bankCode: loginKey });
+        const depots = new PostgresDepotStore(db, loginKey, pgConfigured);
+        const sync = () => syncDepots(logins, depots, loginKey, depotKeys, journalReader(sql, journal));
+        await run({ db, sql, sync, journal });
+      });
+    } finally {
+      await closeDatabase(db);
+    }
+  });
+}
+
+async function depotCounts(sql: SQL) {
+  const [row]: { depots: number; statements: number; holdings: number; pending: number }[] = await sql`
+    select (select count(*)::int from depots) as depots,
+      (select count(*)::int from depot_statements) as statements,
+      (select count(*)::int from depot_holdings) as holdings,
+      (select count(*)::int from pending_bookings) as pending`;
+  return row;
+}
+
+async function pgLoginRow(sql: SQL) {
+  const [row]: { auth_halted: boolean; sealed: boolean; journal: boolean }[] = await sql`
+    select auth_halted, session_ciphertext is not null as sealed, run_started_at is not null as journal
+    from bank_logins where login_key = ${loginKey}`;
+  return row;
+}
+
+describe.skipIf(!databaseAvailable)('depot sync against PostgreSQL', () => {
+  test.each([
+    ['no accounts', []],
+    ['one account', [account]],
+  ] as const)(
+    'saves both depots under the login with %s, keeps the journal open only while reading and runs again',
+    async (_name, accounts) => {
+      await withDepotRun(accounts, async ({ sql, sync, journal }) => {
+        expect(await sync()).toEqual({ kind: 'synced', depots: pgSaved });
+        expect(journal).toEqual([true, true]);
+        expect(await pgLoginRow(sql)).toEqual({ auth_halted: false, sealed: true, journal: false });
+        expect(await depotCounts(sql)).toEqual({ depots: 2, statements: 2, holdings: 4, pending: 0 });
+        expect(await counts(sql)).toEqual(noBankData);
+        expect(await sync()).toEqual({ kind: 'synced', depots: pgSaved });
+        expect(journal).toEqual([true, true, true, true]);
+        expect(await pgLoginRow(sql)).toEqual({ auth_halted: false, sealed: true, journal: false });
+        expect(await depotCounts(sql)).toEqual({ depots: 2, statements: 4, holdings: 8, pending: 0 });
+        expect(await counts(sql)).toEqual(noBankData);
+      });
+    },
+    lockBound,
+  );
+
+  test(
+    'a journal that cannot open ends the run before any read, and the next run reads',
+    async () => {
+      await withDepotRun([], async ({ sql, sync, journal }) => {
+        await sql.unsafe(`create function refuse_journal() returns trigger language plpgsql as $$
+          begin raise exception 'journal refused'; end $$`);
+        await sql.unsafe(`create trigger refuse_journal before update on bank_logins for each row
+          when (old.run_started_at is null and new.run_started_at is not null) execute function refuse_journal()`);
+        expect(await sync()).toEqual({ kind: 'failed', reason: 'stateWriteFailed' });
+        expect(journal).toEqual([]);
+        expect(await pgLoginRow(sql)).toEqual({ auth_halted: false, sealed: false, journal: false });
+        expect(await depotCounts(sql)).toEqual({ depots: 0, statements: 0, holdings: 0, pending: 0 });
+        await sql.unsafe('drop trigger refuse_journal on bank_logins');
+        expect(await sync()).toEqual({ kind: 'synced', depots: pgSaved });
+        expect(journal).toEqual([true, true]);
+      });
+    },
+    lockBound,
+  );
 });

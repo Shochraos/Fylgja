@@ -4,443 +4,34 @@ import type { FinTSTransport } from 'lib-fints';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { ingBankCode } from '../../src/banking/fints/ing-account-match';
-import type { RunKind } from '../../src/banking/run-kind';
 import { syncWindow } from '../../src/banking/sync-window';
-import type { SyncSettings } from '../../src/config/app-config';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import { PostgresBankCredentials } from '../../src/storage/postgres-bank-credentials';
 import { PostgresLoginRuns } from '../../src/storage/postgres-login-runs';
-import { PostgresScheduledLogins, type ScheduledLogin } from '../../src/storage/postgres-scheduled-logins';
+import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
 import { runLoginJob } from '../../src/sync-jobs/login-job';
 import { LoginRunner, type StartResult } from '../../src/sync-jobs/login-runner';
 import { ScheduledSync } from '../../src/sync-jobs/scheduled-sync';
 import { seedBareUser } from '../fixtures/held-data';
 import { newKey, withClient } from '../fixtures/postgres-store';
+import {
+  dailyAtSix,
+  dayMs,
+  fakeClock,
+  fakeRunner,
+  fakeTimer,
+  fixedLogins,
+  login,
+  otherBank,
+  scheduler,
+  until,
+} from '../fixtures/scheduled-sync';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 
-const sixAm = { hour: 6, minute: 0 };
-const dailyAtSix = { enabled: true, time: sixAm };
-const minuteMs = 60_000;
-const dayMs = 86_400_000;
-const otherBank = '12345678';
-
-interface Gate {
-  readonly promise: Promise<void>;
-  readonly open: () => void;
-}
-
-function gate(): Gate {
-  let open = () => {};
-  const promise = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { promise, open };
-}
-
-interface Armed {
-  readonly callback: () => void;
-  readonly ms: number;
-  cancelled: boolean;
-  fired: boolean;
-}
-
-function fakeTimer() {
-  const armed: Armed[] = [];
-  const pending = () => armed.filter((entry) => !entry.cancelled && !entry.fired);
-  return {
-    armed,
-    pending,
-    fire: () => {
-      const [entry] = pending();
-      if (entry === undefined) throw new Error('no timer armed');
-      entry.fired = true;
-      entry.callback();
-    },
-    timer: {
-      set(callback: () => void, ms: number): () => void {
-        const entry: Armed = { callback, ms, cancelled: false, fired: false };
-        armed.push(entry);
-        return () => {
-          entry.cancelled = true;
-        };
-      },
-    },
-  };
-}
-
-function fakeClock(start: string) {
-  let now = new Date(start).getTime();
-  return {
-    clock: () => new Date(now),
-    set: (at: string) => {
-      now = new Date(at).getTime();
-    },
-  };
-}
-
-function fakeRunner(busy: readonly string[] = []) {
-  const starts: string[] = [];
-  const jobs = new Map<string, Gate>();
-  return {
-    starts,
-    release: (loginId: string) => jobs.get(loginId)?.open(),
-    runner: {
-      start(loginId: string, kind: RunKind): StartResult {
-        if (busy.includes(loginId) || jobs.has(loginId)) return 'runInProgress';
-        starts.push(`${loginId}:${kind}`);
-        jobs.set(loginId, gate());
-        return 'started';
-      },
-      finished(loginId: string): Promise<void> | undefined {
-        return jobs.get(loginId)?.promise;
-      },
-    },
-  };
-}
-
-function login(id: string, overrides: Partial<ScheduledLogin> = {}): ScheduledLogin {
-  return { id, bankCode: ingBankCode, webSignInConfirmedAt: new Date('2026-03-01T00:00:00.000Z'), ...overrides };
-}
-
-function fixedLogins(list: readonly ScheduledLogin[]) {
-  let reads = 0;
-  return {
-    reads: () => reads,
-    logins: {
-      candidates: async () => {
-        reads += 1;
-        return list;
-      },
-    },
-  };
-}
-
-async function until(condition: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200 && !condition(); attempt++) await Bun.sleep(1);
-  expect(condition()).toBe(true);
-}
-
-function scheduler(options: {
-  readonly runner: ReturnType<typeof fakeRunner>['runner'];
-  readonly logins: { candidates: () => Promise<readonly ScheduledLogin[]> };
-  readonly clock?: () => Date;
-  readonly timer?: ReturnType<typeof fakeTimer>['timer'];
-  readonly sync?: SyncSettings;
-}) {
-  const logs: string[] = [];
-  const timer = options.timer ?? fakeTimer().timer;
-  const sync = new ScheduledSync({
-    runner: options.runner,
-    logins: options.logins,
-    sync: options.sync ?? dailyAtSix,
-    clock: options.clock ?? (() => new Date('2026-03-10T10:00:00.000Z')),
-    timer,
-    log: (line) => logs.push(line),
-  });
-  return { sync, logs };
-}
-
-describe('scheduled sync timer', () => {
-  test('start arms the timer once for the next 06:00 Berlin time', () => {
-    const timer = fakeTimer();
-    const { sync } = scheduler({
-      runner: fakeRunner().runner,
-      logins: fixedLogins([]).logins,
-      clock: () => new Date('2026-03-10T10:00:00.000Z'),
-      timer: timer.timer,
-    });
-    sync.start();
-    sync.start();
-    expect(timer.armed.map((entry) => entry.ms)).toEqual([19 * 3_600_000]);
-  });
-
-  test('start before 06:00 arms for the same morning', () => {
-    const timer = fakeTimer();
-    const { sync } = scheduler({
-      runner: fakeRunner().runner,
-      logins: fixedLogins([]).logins,
-      clock: () => new Date('2026-07-10T03:30:00.000Z'),
-      timer: timer.timer,
-    });
-    sync.start();
-    expect(timer.armed.map((entry) => entry.ms)).toEqual([30 * 60_000]);
-  });
-
-  test('the timer runs a pass, writes the log line and re-arms for the next day', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const bank = fakeRunner();
-    const stored = fixedLogins([login('login-a')]);
-    const { sync, logs } = scheduler({ runner: bank.runner, logins: stored.logins, clock: clock.clock, timer: timer.timer });
-    sync.start();
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await until(() => bank.starts.length === 1);
-    expect(timer.pending()).toHaveLength(0);
-    clock.set('2026-03-11T05:20:00.000Z');
-    bank.release('login-a');
-    await until(() => logs.length === 1);
-    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.']);
-    await until(() => timer.armed.length === 2);
-    expect(timer.armed[1]?.ms).toBe(dayMs - 20 * 60_000);
-    expect(timer.pending()).toHaveLength(1);
-  });
-
-  test('a timer that fires a moment early still re-arms for the next day', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const { sync, logs } = scheduler({
-      runner: fakeRunner().runner,
-      logins: fixedLogins([]).logins,
-      clock: clock.clock,
-      timer: timer.timer,
-    });
-    sync.start();
-    clock.set('2026-03-11T04:59:59.990Z');
-    timer.fire();
-    await until(() => timer.armed.length === 2);
-    expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.']);
-    expect(timer.armed[1]?.ms).toBe(dayMs + 10);
-  });
-
-  test('a failing candidate read ends the pass with zero counts, writes the failure line and re-arms', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const bank = fakeRunner();
-    const { sync, logs } = scheduler({
-      runner: bank.runner,
-      logins: {
-        candidates: async () => {
-          throw new Error('database gone');
-        },
-      },
-      clock: clock.clock,
-      timer: timer.timer,
-    });
-    expect(await sync.runPass()).toEqual({ started: 0, skipped: 0 });
-    expect(logs).toEqual(['Scheduled sync failed.']);
-    sync.start();
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await until(() => timer.armed.length === 2);
-    expect(logs).toEqual(['Scheduled sync failed.', 'Scheduled sync failed.']);
-    expect(timer.armed[1]?.ms).toBe(dayMs);
-    expect(bank.starts).toEqual([]);
-  });
-
-  test('a runner that throws still writes one log line and the timer re-arms', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const runner = {
-      start(): StartResult {
-        throw new Error('runner broken');
-      },
-      finished: (): Promise<void> | undefined => undefined,
-    };
-    const { sync, logs } = scheduler({
-      runner,
-      logins: fixedLogins([login('login-a'), login('login-b')]).logins,
-      clock: clock.clock,
-      timer: timer.timer,
-    });
-    await expect(sync.runPass()).rejects.toThrow('runner broken');
-    expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.']);
-    sync.start();
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await until(() => timer.armed.length === 2);
-    expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.', 'Scheduled sync: 0 started, 0 skipped.']);
-    expect(timer.armed[1]?.ms).toBe(dayMs);
-    expect(timer.pending()).toHaveLength(1);
-  });
-
-  test('a job wait that fails still writes one log line and the timer re-arms', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const starts: string[] = [];
-    const runner = {
-      start(loginId: string): StartResult {
-        starts.push(loginId);
-        return 'started';
-      },
-      finished: (): Promise<void> | undefined => Promise.reject(new Error('job wait broken')),
-    };
-    const { sync, logs } = scheduler({
-      runner,
-      logins: fixedLogins([login('login-a'), login('login-b')]).logins,
-      clock: clock.clock,
-      timer: timer.timer,
-    });
-    sync.start();
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await until(() => timer.armed.length === 2);
-    expect(starts).toEqual(['login-a']);
-    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.']);
-    expect(timer.armed[1]?.ms).toBe(dayMs);
-    expect(timer.pending()).toHaveLength(1);
-  });
-
-  test('a timer that fires during a pass started by hand joins it, logs once and re-arms once', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const bank = fakeRunner();
-    const stored = fixedLogins([login('login-a')]);
-    const { sync, logs } = scheduler({ runner: bank.runner, logins: stored.logins, clock: clock.clock, timer: timer.timer });
-    sync.start();
-    clock.set('2026-03-11T04:59:00.000Z');
-    const pass = sync.runPass();
-    await until(() => bank.starts.length === 1);
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await Bun.sleep(5);
-    expect(timer.armed).toHaveLength(1);
-    clock.set('2026-03-11T05:10:00.000Z');
-    bank.release('login-a');
-    expect(await pass).toEqual({ started: 1, skipped: 0 });
-    await until(() => timer.armed.length === 2);
-    await Bun.sleep(5);
-    expect(timer.armed).toHaveLength(2);
-    expect(timer.armed[1]?.ms).toBe(dayMs - 10 * 60_000);
-    expect(timer.pending()).toHaveLength(1);
-    expect(bank.starts).toEqual(['login-a:sync']);
-    expect(stored.reads()).toBe(1);
-    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.']);
-  });
-
-  test('stop cancels the armed timer and a later start arms nothing', async () => {
-    const timer = fakeTimer();
-    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });
-    sync.start();
-    expect(timer.pending()).toHaveLength(1);
-    await sync.stop();
-    expect(timer.pending()).toHaveLength(0);
-    sync.start();
-    expect(timer.armed).toHaveLength(1);
-  });
-});
-
-describe('scheduled sync settings', () => {
-  test('a disabled schedule arms nothing at start and arms once enabled', () => {
-    const timer = fakeTimer();
-    const { sync } = scheduler({
-      runner: fakeRunner().runner,
-      logins: fixedLogins([]).logins,
-      clock: () => new Date('2026-03-10T10:00:00.000Z'),
-      timer: timer.timer,
-      sync: { enabled: false, time: sixAm },
-    });
-    sync.start();
-    expect(timer.armed).toEqual([]);
-    sync.apply(dailyAtSix);
-    expect(timer.pending().map((entry) => entry.ms)).toEqual([19 * 3_600_000]);
-  });
-
-  test('apply to an earlier time later today runs today', () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T02:00:00.000Z');
-    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, clock: clock.clock, timer: timer.timer });
-    sync.start();
-    expect(timer.armed.map((entry) => entry.ms)).toEqual([3 * 3_600_000]);
-    clock.set('2026-03-10T03:00:00.000Z');
-    sync.apply({ enabled: true, time: { hour: 5, minute: 0 } });
-    expect(timer.armed[0]?.cancelled).toBe(true);
-    expect(timer.pending().map((entry) => entry.ms)).toEqual([3_600_000]);
-  });
-
-  test('after the pass at 06:00, apply 07:00 at 06:30 arms for 07:00 today', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const { sync, logs } = scheduler({
-      runner: fakeRunner().runner,
-      logins: fixedLogins([]).logins,
-      clock: clock.clock,
-      timer: timer.timer,
-    });
-    sync.start();
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await until(() => timer.armed.length === 2);
-    expect(logs).toEqual(['Scheduled sync: 0 started, 0 skipped.']);
-    clock.set('2026-03-11T05:30:00.000Z');
-    sync.apply({ enabled: true, time: { hour: 7, minute: 0 } });
-    expect(timer.pending().map((entry) => entry.ms)).toEqual([30 * minuteMs]);
-  });
-
-  test('apply with enabled false cancels the armed timer', () => {
-    const timer = fakeTimer();
-    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });
-    sync.start();
-    sync.apply({ enabled: false, time: sixAm });
-    expect(timer.armed).toHaveLength(1);
-    expect(timer.pending()).toEqual([]);
-  });
-
-  test('apply before start only stores the settings', () => {
-    const timer = fakeTimer();
-    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });
-    sync.apply({ enabled: true, time: { hour: 12, minute: 0 } });
-    expect(timer.armed).toEqual([]);
-    sync.start();
-    expect(timer.armed.map((entry) => entry.ms)).toEqual([60 * minuteMs]);
-  });
-
-  test('apply after stop arms nothing', async () => {
-    const timer = fakeTimer();
-    const { sync } = scheduler({ runner: fakeRunner().runner, logins: fixedLogins([]).logins, timer: timer.timer });
-    sync.start();
-    await sync.stop();
-    sync.apply({ enabled: true, time: { hour: 12, minute: 0 } });
-    expect(timer.armed).toHaveLength(1);
-    expect(timer.pending()).toEqual([]);
-  });
-
-  test('apply during a running pass leaves exactly one timer, at the new time, after the pass', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const bank = fakeRunner();
-    const { sync, logs } = scheduler({
-      runner: bank.runner,
-      logins: fixedLogins([login('login-a')]).logins,
-      clock: clock.clock,
-      timer: timer.timer,
-    });
-    sync.start();
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await until(() => bank.starts.length === 1);
-    clock.set('2026-03-11T05:10:00.000Z');
-    sync.apply({ enabled: true, time: { hour: 7, minute: 0 } });
-    expect(timer.pending().map((entry) => entry.ms)).toEqual([50 * minuteMs]);
-    bank.release('login-a');
-    await until(() => logs.length === 1);
-    await Bun.sleep(5);
-    expect(timer.armed).toHaveLength(2);
-    expect(timer.pending().map((entry) => entry.ms)).toEqual([50 * minuteMs]);
-  });
-
-  test('a disable during a running pass leaves no timer after the pass', async () => {
-    const timer = fakeTimer();
-    const clock = fakeClock('2026-03-10T10:00:00.000Z');
-    const bank = fakeRunner();
-    const { sync, logs } = scheduler({
-      runner: bank.runner,
-      logins: fixedLogins([login('login-a')]).logins,
-      clock: clock.clock,
-      timer: timer.timer,
-    });
-    sync.start();
-    clock.set('2026-03-11T05:00:00.000Z');
-    timer.fire();
-    await until(() => bank.starts.length === 1);
-    sync.apply({ enabled: false, time: sixAm });
-    bank.release('login-a');
-    await until(() => logs.length === 1);
-    await Bun.sleep(5);
-    expect(timer.armed).toHaveLength(1);
-    expect(timer.pending()).toEqual([]);
-  });
-});
+const ing = '50010517';
+const otherBankCode = '12030000';
+const credentialBytes = new Uint8Array([4, 5, 6]);
+const confirmed = new Date('2026-03-01T12:00:00.000Z');
 
 describe('scheduled sync pass', () => {
   test('starts eligible logins one at a time, each after the previous job finished', async () => {
@@ -469,16 +60,17 @@ describe('scheduled sync pass', () => {
       login('due-soon', { webSignInConfirmedAt: dueSoonAt }),
       login('unknown', { webSignInConfirmedAt: null }),
       login('other-bank', { bankCode: otherBank, webSignInConfirmedAt: overdueAt }),
+      login('near-bank', { bankCode: '50010518', webSignInConfirmedAt: overdueAt }),
     ]);
     const { sync, logs } = scheduler({ runner: bank.runner, logins: stored.logins, clock: () => now });
     const pass = sync.runPass();
-    for (const id of ['due-soon', 'unknown', 'other-bank']) {
+    for (const id of ['due-soon', 'unknown', 'other-bank', 'near-bank']) {
       await until(() => bank.starts.includes(`${id}:sync`));
       bank.release(id);
     }
-    expect(await pass).toEqual({ started: 3, skipped: 2 });
-    expect(bank.starts).toEqual(['due-soon:sync', 'unknown:sync', 'other-bank:sync']);
-    expect(logs).toEqual(['Scheduled sync: 3 started, 2 skipped.']);
+    expect(await pass).toEqual({ started: 4, skipped: 2 });
+    expect(bank.starts).toEqual(['due-soon:sync', 'unknown:sync', 'other-bank:sync', 'near-bank:sync']);
+    expect(logs).toEqual(['Scheduled sync: 4 started, 2 skipped.']);
     expect(stored.reads()).toBe(1);
   });
 
@@ -685,6 +277,156 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
           expect(bank.requests()).toBe(requests);
           expect(await lastRun(sql, loginId)).toEqual(refused);
           expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.', 'Scheduled sync: 0 started, 0 skipped.']);
+        });
+      } finally {
+        await closeDatabase(db);
+      }
+    });
+  });
+});
+
+interface SeededLogin {
+  readonly loginKey: string;
+  readonly createdAt: string;
+  readonly userId?: string | null;
+  readonly bankCode?: string;
+  readonly stored?: boolean;
+  readonly halted?: boolean;
+  readonly runStartedAt?: Date | null;
+  readonly approvalNeededAt?: Date | null;
+  readonly confirmedAt?: Date | null;
+  readonly account?: boolean;
+  readonly depot?: boolean;
+}
+
+async function seedLogin(sql: SQL, input: SeededLogin): Promise<string> {
+  const {
+    loginKey,
+    createdAt,
+    userId = null,
+    bankCode = ing,
+    stored = true,
+    halted = false,
+    runStartedAt = null,
+    approvalNeededAt = null,
+    confirmedAt = null,
+    account = false,
+    depot = false,
+  } = input;
+  const [row]: { id: string }[] = await sql`
+    insert into bank_logins (login_key, bank_code, auth_halted, credentials_ciphertext, run_started_at, approval_needed_at,
+      web_sign_in_confirmed_at, updated_at, created_at, user_id)
+    values (${loginKey}, ${bankCode}, ${halted}, ${stored ? credentialBytes : null}, ${runStartedAt}, ${approvalNeededAt},
+      ${confirmedAt}, now(), ${createdAt}, ${userId}) returning id`;
+  if (!row) throw new Error('no login');
+  if (account) {
+    await sql`
+      insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
+      values (${`account-${loginKey}`}, ${bankCode}, 'DE02500105170000000000', 'EUR', now(), ${row.id})`;
+  }
+  if (depot) {
+    await sql`
+      insert into depots (depot_key, bank_code, depot_number, created_at, login_id)
+      values (${`depot-${loginKey}`}, ${bankCode}, '0000000045', now(), ${row.id})`;
+  }
+  return row.id;
+}
+
+describe.skipIf(!databaseAvailable)('scheduled sync candidates', () => {
+  test('the pass offers only held ING logins with credentials, no halt, no open journal, no approval need and something tracked', async () => {
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
+      try {
+        await withClient(database, async (sql) => {
+          const alice = await seedBareUser(sql, 'alice');
+          const started = new Date('2026-03-02T06:00:00.000Z');
+          const depotOnly = await seedLogin(sql, { loginKey: 'depot-only', createdAt: '2026-01-03T00:00:00Z', userId: alice, depot: true });
+          const eligible = await seedLogin(sql, {
+            loginKey: 'eligible',
+            createdAt: '2026-01-01T00:00:00Z',
+            userId: alice,
+            confirmedAt: confirmed,
+            account: true,
+            depot: true,
+          });
+          await seedLogin(sql, {
+            loginKey: 'other-bank',
+            createdAt: '2026-01-02T00:00:00Z',
+            userId: alice,
+            bankCode: otherBankCode,
+            confirmedAt: confirmed,
+            account: true,
+            depot: true,
+          });
+          await seedLogin(sql, { loginKey: 'unheld', createdAt: '2026-01-04T00:00:00Z', account: true });
+          await seedLogin(sql, {
+            loginKey: 'no-credentials',
+            createdAt: '2026-01-05T00:00:00Z',
+            userId: alice,
+            stored: false,
+            account: true,
+          });
+          await seedLogin(sql, { loginKey: 'halted', createdAt: '2026-01-06T00:00:00Z', userId: alice, halted: true, account: true });
+          await seedLogin(sql, {
+            loginKey: 'journal-open',
+            createdAt: '2026-01-07T00:00:00Z',
+            userId: alice,
+            runStartedAt: started,
+            account: true,
+          });
+          await seedLogin(sql, {
+            loginKey: 'approval-needed',
+            createdAt: '2026-01-08T00:00:00Z',
+            userId: alice,
+            approvalNeededAt: started,
+            account: true,
+          });
+          await seedLogin(sql, { loginKey: 'nothing-tracked', createdAt: '2026-01-09T00:00:00Z', userId: alice });
+          const logins = new PostgresScheduledLogins(db);
+          expect(await logins.candidates()).toEqual([
+            { id: eligible, bankCode: ing, webSignInConfirmedAt: confirmed },
+            { id: depotOnly, bankCode: ing, webSignInConfirmedAt: null },
+          ]);
+          const bank = fakeRunner();
+          const { sync, logs } = scheduler({ runner: { ...bank.runner, finished: () => undefined }, logins });
+          expect(await sync.runPass()).toEqual({ started: 2, skipped: 0 });
+          expect(bank.starts).toEqual([`${eligible}:sync`, `${depotOnly}:sync`]);
+          expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
+        });
+      } finally {
+        await closeDatabase(db);
+      }
+    });
+  });
+
+  test('a disabled user hides the login until enabled again, logins created together are ordered by id, and none are offered from an empty database', async () => {
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
+      try {
+        await withClient(database, async (sql) => {
+          const logins = new PostgresScheduledLogins(db);
+          expect(await logins.candidates()).toEqual([]);
+          const bob = await seedBareUser(sql, 'bob');
+          const loginId = await seedLogin(sql, {
+            loginKey: 'held-by-bob',
+            createdAt: '2026-01-01T00:00:00Z',
+            userId: bob,
+            confirmedAt: confirmed,
+            account: true,
+          });
+          const listed = [{ id: loginId, bankCode: ing, webSignInConfirmedAt: confirmed }];
+          expect(await logins.candidates()).toEqual(listed);
+          await sql`update users set disabled_at = now() where id = ${bob}`;
+          expect(await logins.candidates()).toEqual([]);
+          await sql`update users set disabled_at = null where id = ${bob}`;
+          expect(await logins.candidates()).toEqual(listed);
+          await sql`update users set disabled_at = now() where id = ${bob}`;
+          const alice = await seedBareUser(sql, 'alice');
+          const ids: string[] = [];
+          for (const loginKey of ['a', 'b', 'c']) {
+            ids.push(await seedLogin(sql, { loginKey, createdAt: '2026-01-02T00:00:00Z', userId: alice, account: true }));
+          }
+          expect((await logins.candidates()).map((login) => login.id)).toEqual([...ids].sort());
         });
       } finally {
         await closeDatabase(db);

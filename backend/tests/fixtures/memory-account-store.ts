@@ -258,8 +258,10 @@ export class MemoryAccountStore implements BankStore {
   #precheck(accountKey: string): StoreFailure | undefined {
     if (!isAccountKey(accountKey)) return failed('invalidWindow');
     if (!this.#profile.valid) return failed('invalidProfile');
-    if (!this.#profile.accounts.some((account) => account.accountKey === accountKey)) return failed('accountKeyMismatch');
-    if (this.bank.accounts.get(accountKey)?.login !== this.login) return failed('accountKeyMismatch');
+    const configured = this.#profile.accounts.find((account) => account.accountKey === accountKey);
+    if (!configured) return failed('accountKeyMismatch');
+    const stored = this.bank.accounts.get(accountKey);
+    if (stored?.login !== this.login || stored.iban !== configured.iban) return failed('accountKeyMismatch');
     return undefined;
   }
 
@@ -268,8 +270,11 @@ export class MemoryAccountStore implements BankStore {
     if (!this.#profile.valid) return failed('invalidProfile');
     if (loginKey !== this.#profile.loginKey) return failed('accountKeyMismatch');
     const login = this.login;
-    if (this.#profile.accounts.some(({ accountKey }) => this.bank.accounts.get(accountKey)?.login !== login))
-      return failed('accountKeyMismatch');
+    const mismatched = ({ accountKey, iban }: StoreAccount) => {
+      const stored = this.bank.accounts.get(accountKey);
+      return stored?.login !== login || stored.iban !== iban;
+    };
+    if (this.#profile.accounts.some(mismatched)) return failed('accountKeyMismatch');
     return undefined;
   }
 
