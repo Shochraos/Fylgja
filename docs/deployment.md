@@ -1,0 +1,136 @@
+# Deployment
+
+This guide covers running Finance Tracker with Docker or Podman: the `.env` settings, the database, the network setup, backups and the session passphrase. The settings an admin changes at runtime are in [App settings in config.yaml](configuration.md).
+
+## Docker
+
+The app runs in a container: the API server is its main process, and the live check runs inside the same container. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. With Podman, enable its API socket once with `systemctl --user enable --now podman.socket`; `podman compose` must use Docker Compose 2.20 or later as its provider. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
+
+Create your private configuration file from the template. `.env` is ignored by Git and must stay on your machine:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+```
+
+Open `.env` in a text editor and replace every placeholder, so that your values never become shell commands or land in your shell history. Every value is plain text that you type yourself; no line needs a generated key or a connection URL. The server and the live check refuse the placeholder passphrase, and the live check refuses the placeholder IBAN. Nothing checks the placeholder password, so replace `CHANGE_ME` in `DATABASE_PASSWORD` too: the PostgreSQL container takes whatever value it finds on its first start.
+
+| Setting | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_PASSWORD` | Required | none | Password of the database user. The PostgreSQL container sets it on its first start. |
+| `FINANCE_TRACKER_SESSION_KEY` | Required | none | A passphrase of 20 to 1024 characters that encrypts the stored username and PIN of each bank login, the FinTS session and the OIDC client secret. Read [the session passphrase](#the-session-passphrase) before you lose or change it. |
+| `FINANCE_TRACKER_PUBLIC_URL` | Optional | none | The `https://` address users open through your [reverse proxy](#reverse-proxy), without a path. OIDC needs it. |
+| `FINANCE_TRACKER_TRUSTED_PROXY` | Optional | none | The address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. Delete the line if you do not know the address yet. |
+| `DATABASE_HOST` | Optional | `postgres` | Host name or address of the database server. An absolute path, such as `/run/postgresql`, names the directory of its Unix socket. |
+| `DATABASE_PORT` | Optional | `5432` | Port of the database server, 1 to 65535. |
+| `DATABASE_NAME` | Optional | `finance` | Name of the database. |
+| `DATABASE_USER` | Optional | `finance` | Database user. |
+
+Leave out the four `DATABASE_HOST` to `DATABASE_USER` lines for the PostgreSQL container; you need them only for your [own PostgreSQL server](#own-postgresql-server). An empty line counts as missing and gets the default.
+
+Compose reads `.env` line by line and treats a few characters in an unquoted value specially. A password or passphrase must therefore not contain `$`, must not contain a space followed by `#`, must not start or end with whitespace such as a space or a tab, and must not start with a quote (`'` or `"`). Everything else, including letters, digits, `@`, `:`, `/`, `#`, `%`, `?`, `&` and other punctuation, reaches the app unchanged. Do not put quotes around a value. Do not export `DATABASE_PASSWORD` in the shell you run `docker compose` from: Compose then gives the shell value to the PostgreSQL container, while the app reads the value in `.env`.
+
+The live check, a temporary command-line tool, also reads `FINANCE_TRACKER_ACCOUNTS` and `FINANCE_TRACKER_DEPOTS` from `.env`; [Temporary command-line steps](temporary-cli.md#settings-in-env) describes them.
+
+The FinTS product ID, the scheduled sync, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them through the API.
+
+Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
+
+Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, and the database migrations. Then start the PostgreSQL container and the API server:
+
+```sh
+docker compose up -d
+```
+
+The server reads `.env`, then reads `config.yaml` or writes the default file on the first start, waits for the database, applies pending migrations, then prints `Listening on port 8080.` Read its messages with `docker compose logs app`. While the database is not reachable yet, it prints `Waiting up to 30 seconds for the database.` If a setting in `.env` is missing or invalid, the server prints one message that names the setting and stops; fix the value and run `docker compose up -d` again. A problem with `config.yaml` stops it the same way, as described in [App settings in config.yaml](configuration.md). Compose publishes the server only on `127.0.0.1:8080` of your machine; you can [choose another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy). Then create the first admin, as described in [First admin and sign-in](temporary-cli.md#first-admin-and-sign-in). Do this right after the first start: whoever completes the setup first becomes the admin.
+
+The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port, so only the other containers of this project can reach it, under the name `postgres`. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
+
+The live check waits up to 30 seconds for the database before it reports that the database is unavailable, and so does the server. This applies to the PostgreSQL container and to your [own PostgreSQL server](#own-postgresql-server).
+
+The PostgreSQL container reads `DATABASE_PASSWORD` only when it creates the volume for the first time. Changing the value in `.env` later does not change the password. To change it, set the new password in the database first, then put it into `DATABASE_PASSWORD` and run `docker compose up -d --force-recreate app`. Open an interactive `psql` session:
+
+```sh
+docker compose exec postgres psql -U finance -d finance
+```
+
+At the `finance=#` prompt, type `\password finance`, enter the new value twice at the hidden prompts, then type `\q`. The password never appears on a command line or in your shell history. Follow the `.env` rules above when you choose it.
+
+The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation; it can write only to `/tmp` and to the `config` volume. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. It also waits up to 30 seconds for a listing or sync started through the API to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it. A run that is still going when the server stops counts as interrupted; see [Bank logins and Sync now](banking-and-sync.md#bank-logins-and-sync-now). Every start of the server or of a live check command applies pending migrations first.
+
+## Own PostgreSQL server
+
+You can use your own PostgreSQL server instead of the PostgreSQL container. Create `compose.override.yaml` next to `docker-compose.yml`. Compose reads it with every command, and Git ignores it:
+
+```yaml
+services:
+  postgres:
+    profiles: [disabled]
+```
+
+Compose starts a service with a profile only when that profile is active or you name the service, so `docker compose up -d` without a service name starts only the app. Then set `DATABASE_HOST`, and if they differ from the defaults `DATABASE_PORT`, `DATABASE_NAME` and `DATABASE_USER`, in `.env`, and set `DATABASE_PASSWORD` to the password of that user. Inside the container, `localhost` is the container itself, so use a host name or address that the container can reach. If the server runs in a container on another network, add that network to the app in the same file; the steps for the own server in `.github/workflows/backend.yml` show such a file.
+
+Each start applies the migrations, and the migration tool first runs `CREATE SCHEMA IF NOT EXISTS "drizzle"`. The user therefore needs the `CREATE` privilege on the database itself, not only on a schema, on every start, and must be allowed to create tables in that database.
+
+The app always connects without TLS, so use a server on the same machine or on a network you trust. It removes `PGHOST`, `PGSSLMODE` and every other variable that starts with `PG` from its environment before it connects, and reads only the `DATABASE_` settings above.
+
+## Another host port
+
+The app always listens on port 8080 inside its container, and Compose publishes that port on `127.0.0.1:8080`. To publish another port of your machine, for example 9090, put this into `compose.override.yaml`, in the same file as the lines for an own server if you have them:
+
+```yaml
+services:
+  app:
+    ports: !override
+      - '127.0.0.1:9090:8080'
+```
+
+`!override` replaces the port list; without it, Compose adds the new entry and also keeps `127.0.0.1:8080`. It needs Compose 2.24.4 or later. Run `docker compose up -d` again, then point your reverse proxy at the new port. Without a public URL, open the app as `http://localhost:9090`.
+
+## Reverse proxy
+
+Users reach the app over HTTPS through your own reverse proxy. The proxy must:
+
+- terminate TLS for the address users open, for example `https://finance.example.internal`;
+- forward every request under `/api/` over plain HTTP to `127.0.0.1:8080`, or to the [host port](#another-host-port) you chose, with its path, its `Origin`, `Cookie` and `Content-Type` headers and the `Set-Cookie` header of the answer unchanged;
+- set `X-Forwarded-For` to the address of the client.
+
+Set `FINANCE_TRACKER_PUBLIC_URL` to the `https://` address users open, without a path. The server accepts a write only when its `Origin` header equals this address, and it builds the OIDC redirect address from it. An `http://` address is accepted only for `localhost` and `127.0.0.1`. The server never reads `X-Forwarded-Proto` or `X-Forwarded-Host`.
+
+Set `FINANCE_TRACKER_TRUSTED_PROXY` to the address from which the container sees the proxy's connections. It takes IP addresses or CIDRs, separated by commas. The server reads `X-Forwarded-For` only on connections from these addresses and uses the client address to limit failed sign-ins. Without the setting, it ignores the header and counts every client behind the proxy as one. List only addresses that clients cannot connect from directly, because a listed address can claim any client address.
+
+Under Docker, a proxy on the same machine reaches the container through the gateway of the project's network. Show that address with `docker network inspect finance-tracker_default --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`; Compose names the network after the project directory. The value `172.17.0.1` in `.env.example` is the gateway of Docker's default network and is only a placeholder. If the proxy runs in a container on the same network, use that container's address instead. Under rootless Podman, the address the app sees depends on the rootless network setup and can be the same for every client. Use the address the app actually sees for the proxy's connections. If you cannot confirm it, delete the line; sign-in limits then count all clients together.
+
+Both settings are read when the server starts. After changing them, run `docker compose up -d --force-recreate app`. An invalid value stops the server with a message that names the setting.
+
+## Backups
+
+The bookings, balances and checkpoints exist only in the database, and the app settings only in `config.yaml`. Back up both, and keep a copy of `.env` with them. Back up the database with `pg_dump`. For the PostgreSQL container, these commands save the database and `config.yaml`:
+
+```sh
+(umask 077; docker compose exec -T postgres pg_dump -U finance -d finance --format=custom > finance-backup.dump)
+(umask 077; docker compose run --rm -T --entrypoint cat app /config/config.yaml > config-backup.yaml)
+```
+
+Delete or move an older `finance-backup.dump` first, and an older `config-backup.yaml` too: the shell writes into an existing file without changing its permissions, so only a new file gets the private permissions.
+
+Store both files privately: the dump contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login added through the API, and `config-backup.yaml` contains the encrypted OIDC client secret. To restore them, stop the server first with `docker compose stop app`, which also ends any running live check, and start it again with `docker compose up -d` afterwards:
+
+```sh
+docker compose exec -T postgres pg_restore -U finance -d finance --clean --if-exists < finance-backup.dump
+docker compose run --rm -T --entrypoint sh app -c 'cat > /config/config.yaml' < config-backup.yaml
+```
+
+For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that server; the two `config.yaml` commands stay the same. A restored database and a restored `config.yaml` need the same `FINANCE_TRACKER_SESSION_KEY` as the installation they came from.
+
+## The session passphrase
+
+`FINANCE_TRACKER_SESSION_KEY` is a passphrase of 20 to 1024 characters that you choose and type into `.env` as plain text. The app uses it exactly as written, including spaces, and counts characters, not bytes. It derives the encryption key from it with Argon2id, which takes a moment and 64 MiB of memory at every start of the server and of a live check command. The derivation uses a fixed salt, so two installations with the same passphrase get the same key. Choose a long passphrase that you use nowhere else: whoever has a copy of the database or of `config.yaml` can try to guess it, and its strength decides how well your stored PINs resist.
+
+The passphrase encrypts the FinTS session that ING assigned to this installation. The server and the live check refuse to start without a valid passphrase. Keep a copy of `.env` with your backups.
+
+The passphrase also encrypts the username and PIN of every bank login added through the API. After a passphrase change they cannot be decrypted: the login shows `credentials: "unreadable"`, Sync now ends with `credentialsUnreadable`, and you save them again with `PUT /api/bank-logins/:id/credentials`.
+
+The passphrase also encrypts the OIDC client secret in `config.yaml`. After a passphrase change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
+
+The live check keeps its own FinTS session. If the passphrase is lost or changed, follow [Lost or changed session passphrase](temporary-cli.md#lost-or-changed-session-passphrase).
