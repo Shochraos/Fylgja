@@ -24,19 +24,29 @@ function started<T>(run: Promise<T>): Run<T> {
   return { outcome, done: () => done };
 }
 
-export async function waitersOrDone(sql: SQL, expected: number, done: () => boolean): Promise<void> {
+async function lockWaiters(sql: SQL): Promise<number> {
+  const [row]: { n: number }[] = await sql`
+    select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+  return row?.n ?? 0;
+}
+
+async function waitersBefore(sql: SQL, expected: number, done: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (done()) return;
-    const [row]: { n: number }[] = await sql`
-      select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-    if ((row?.n ?? 0) >= expected) return;
+    if (done()) throw new Error(`an operation finished before ${expected} lock waiters were seen`);
+    if ((await lockWaiters(sql)) >= expected) return;
     await Bun.sleep(25);
   }
   throw new Error('no operation waited for a lock');
 }
 
+async function finishedWhileWaiting(sql: SQL, finished: () => boolean, waiterDone: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !finished(); attempt += 1) await Bun.sleep(25);
+  if (!finished()) throw new Error('the operation expected to finish waited for a lock');
+  if (waiterDone() || (await lockWaiters(sql)) < 1) throw new Error('the waiting operation stopped waiting before the holder ended');
+}
+
 export function waitingForLocks(sql: SQL, expected: number): Promise<void> {
-  return waitersOrDone(sql, expected, () => false);
+  return waitersBefore(sql, expected, () => false);
 }
 
 export async function oneWhileHeld<T>(
@@ -54,7 +64,7 @@ export async function oneWhileHeld<T>(
     await hold(holder);
     const running = started(run(db));
     pending = running.outcome;
-    await waitersOrDone(sql, 1, running.done);
+    await waitersBefore(sql, 1, running.done);
     await holder.unsafe(end);
     open = false;
     return await running.outcome;
@@ -78,6 +88,7 @@ export async function raceWhileHeld<Left, Right>(
   right: (db: Database) => Promise<Right>,
   end: HolderEnd = 'commit',
   beforeEnd: () => Promise<void> = async () => {},
+  rightSide: 'waits' | 'finishesWhileLeftWaits' = 'waits',
 ): Promise<[PromiseSettledResult<Left>, PromiseSettledResult<Right>]> {
   const other = openDatabase(database);
   const holder = await sql.reserve();
@@ -89,10 +100,11 @@ export async function raceWhileHeld<Left, Right>(
     await hold(holder);
     const leftRun = started(left(db));
     runs.push(leftRun.outcome);
-    await waitersOrDone(sql, 1, leftRun.done);
+    await waitersBefore(sql, 1, leftRun.done);
     const rightRun = started(right(other));
     runs.push(rightRun.outcome);
-    await waitersOrDone(sql, 2, () => leftRun.done() || rightRun.done());
+    if (rightSide === 'waits') await waitersBefore(sql, 2, () => leftRun.done() || rightRun.done());
+    else await finishedWhileWaiting(sql, rightRun.done, leftRun.done);
     await beforeEnd();
     await holder.unsafe(end);
     open = false;

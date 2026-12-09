@@ -356,6 +356,7 @@ describe.skipIf(!databaseAvailable)('shares racing user changes', () => {
         grantOf('depot', highAdmin, items.depot, 'low'),
         'commit',
         waitsOn(sql, ['select users for update (transactionid) behind the holder']),
+        'finishesWhileLeftWaits',
       );
       expect(outcomes(results)).toEqual(['done', { kind: 'granted', share: expect.objectContaining({ userId: lowTarget }) }]);
       expect(await ownerless(sql)).toEqual([]);
