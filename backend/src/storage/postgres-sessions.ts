@@ -1,10 +1,13 @@
-import { and, eq, lt, ne } from 'drizzle-orm';
+import { and, eq, isNull, lt, ne } from 'drizzle-orm';
 import type { SessionRecord, SessionStore } from '../auth/auth-store';
 import { sessionExpiry } from '../auth/session-lifetime';
 import { requireValid } from '../banking/fints/checks';
-import type { Database } from './database';
-import { sessions } from './schema';
+import type { Database, Transaction } from './database';
+import { requireReadCommitted } from './read-committed';
+import { sessions, users } from './schema';
 import { isUuid } from './uuid-text';
+
+const readCommitted = { isolationLevel: 'read committed' } as const;
 
 const sessionColumns = {
   id: sessions.id,
@@ -13,6 +16,16 @@ const sessionColumns = {
   lastSeenAt: sessions.lastSeenAt,
 };
 
+async function lockSignedInUser(tx: Transaction, userId: string, verifiedPasswordHash: string | undefined): Promise<boolean> {
+  const stillVerified = verifiedPasswordHash === undefined ? undefined : eq(users.passwordHash, verifiedPasswordHash);
+  const rows = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), isNull(users.disabledAt), stillVerified))
+    .for('share');
+  return rows.length === 1;
+}
+
 export class PostgresSessionStore implements SessionStore {
   readonly #db: Database;
 
@@ -20,14 +33,19 @@ export class PostgresSessionStore implements SessionStore {
     this.#db = db;
   }
 
-  async create(userId: string, tokenHash: Uint8Array, now: Date): Promise<SessionRecord> {
-    const expiresAt = sessionExpiry({ createdAt: now, lastSeenAt: now });
-    const [row] = await this.#db
-      .insert(sessions)
-      .values({ tokenHash, userId, createdAt: now, lastSeenAt: now, expiresAt })
-      .returning(sessionColumns);
-    requireValid(row, 'stateWriteFailed');
-    return row;
+  async create(userId: string, tokenHash: Uint8Array, now: Date, verifiedPasswordHash?: string): Promise<SessionRecord | undefined> {
+    if (!isUuid(userId)) return undefined;
+    return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
+      if (!(await lockSignedInUser(tx, userId, verifiedPasswordHash))) return undefined;
+      const expiresAt = sessionExpiry({ createdAt: now, lastSeenAt: now });
+      const [row] = await tx
+        .insert(sessions)
+        .values({ tokenHash, userId, createdAt: now, lastSeenAt: now, expiresAt })
+        .returning(sessionColumns);
+      requireValid(row, 'stateWriteFailed');
+      return row;
+    }, readCommitted);
   }
 
   async findByHash(tokenHash: Uint8Array): Promise<SessionRecord | undefined> {

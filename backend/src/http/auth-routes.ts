@@ -14,7 +14,7 @@ import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
 import { sessionGuard } from './session-guard';
-import { startSession } from './session-start';
+import { startNewUserSession, startSession } from './session-start';
 import { userJson } from './user-json';
 import { writeFailures, writeGuards } from './write-guards';
 
@@ -59,7 +59,8 @@ export function createAuthRoutes(context: AppContext) {
         const input = { username: body.username, password: body.password };
         const result = await signInLocally({ users: context.users, throttle: context.throttle }, input, c.var.clientIp);
         if (typeof result === 'string') return fail(c, result);
-        await startSession(c, context, result);
+        const verified = result.passwordHash;
+        if (verified === null || !(await startSession(c, context, result, verified))) return fail(c, 'credentialsRejected');
         return c.json({ user: userJson(result) }, 200);
       },
     )
@@ -89,7 +90,7 @@ export function createAuthRoutes(context: AppContext) {
         const input = { username: body.username, password: body.password, displayName: body.displayName };
         const result = await registerLocalUser({ users: context.users, settings: context.appSettings, now: context.clock() }, input);
         if (typeof result === 'string') return fail(c, result);
-        await startSession(c, context, result);
+        await startNewUserSession(c, context, result);
         return c.json({ user: userJson(result) }, 201);
       },
     )

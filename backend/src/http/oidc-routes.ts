@@ -142,9 +142,9 @@ export function createOidcRoutes(context: AppContext) {
       }),
       async (c) => {
         const outcome = await completeCallback(context, { request: c.req.raw, binding: readOidcCookie(c) });
-        if (typeof outcome === 'object') await startSession(c, context, outcome);
+        const started = typeof outcome !== 'object' || (await startSession(c, context, outcome));
         clearOidcCookie(c);
-        return c.redirect(callbackLocation(outcome), 302);
+        return c.redirect(callbackLocation(started ? outcome : 'accountDisabled'), 302);
       },
     )
     .post(
