@@ -420,9 +420,12 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     }
     expect(answers.filter((answer) => !answer.endsWith(' 400 {"error":"invalidRequest"}'))).toEqual([]);
     expect(server().app.config.current().oidc).toEqual(stored);
-    const loopback = await put({ ...valid, issuer: 'http://localhost:8081/realm' });
-    expect(`${loopback.status} ${await loopback.text()}`).toBe('502 {"error":"oidcDiscoveryFailed"}');
-    expect(server().app.config.current().oidc).toEqual(stored);
+    await withProvider({ hostname: 'localhost' }, async (loopback) => {
+      expect(loopback.issuer.hostname).toBe('localhost');
+      const answer = await put({ ...valid, issuer: loopback.issuer.href, clientSecret: loopback.clientSecret });
+      expect(`${answer.status} ${await answer.text()}`).toBe('204 ');
+      expect(server().app.config.current().oidc?.issuer).toBe(loopback.issuer.href);
+    });
   });
 
   test('start and link answer oidcNotConfigured when OIDC is off', async () => {
