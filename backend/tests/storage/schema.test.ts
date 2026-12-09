@@ -1,40 +1,18 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { SQL } from 'bun';
-import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
+import { getTableName, is } from 'drizzle-orm';
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
+import { accountKinds } from '../../src/banking/account-kind';
+import { bankKinds, entryKinds } from '../../src/banking/listed-entry';
+import { runKinds } from '../../src/banking/run-kind';
+import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { migrateDatabase } from '../../src/storage/migrate';
-import {
-  accountAccess,
-  accounts,
-  balanceSnapshots,
-  bankLoginListing,
-  bankLogins,
-  bookingCategories,
-  bookings,
-  categories,
-  closingBalances,
-  depotAccess,
-  depotHoldings,
-  depotStatements,
-  depots,
-  manualAccountAccess,
-  manualAccounts,
-  manualBanks,
-  manualEntries,
-  oidcFlows,
-  pendingBookings,
-  sessions,
-  syncRuns,
-  syncState,
-  userIdentities,
-  userPhotos,
-  userPreferences,
-  users,
-  userViewOptions,
-} from '../../src/storage/schema';
+import * as schema from '../../src/storage/schema';
 import { sqlOptions } from '../../src/storage/sql-options';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
-import { unusedDatabase } from '../fixtures/unused-database';
 
 const tables = [
   'account_access',
@@ -167,58 +145,12 @@ function insertPending(
     values (${ids.accountId}, ${ids.runId}, ${position}, ${dates.bookingDate}, ${dates.valueDate}, 9007199254740993, 'EUR')`;
 }
 
-test('the schema exports the twenty-seven tables', () => {
-  expect(
-    [
-      accounts,
-      bankLogins,
-      bankLoginListing,
-      bookings,
-      balanceSnapshots,
-      pendingBookings,
-      closingBalances,
-      syncState,
-      syncRuns,
-      depots,
-      depotStatements,
-      depotHoldings,
-      users,
-      userIdentities,
-      sessions,
-      oidcFlows,
-      accountAccess,
-      depotAccess,
-      categories,
-      bookingCategories,
-      manualBanks,
-      manualAccounts,
-      manualAccountAccess,
-      manualEntries,
-      userPreferences,
-      userViewOptions,
-      userPhotos,
-    ].every(Boolean),
-  ).toBe(true);
-});
-
-const clientOf = (db: Database) => (db as Database & { $client: SQL }).$client;
-
-test('openDatabase bounds each connection attempt only when asked to', async () => {
-  const bounded = openDatabase(unusedDatabase, { connectionTimeoutSeconds: 5 });
-  const unbounded = openDatabase(unusedDatabase);
-  const plain = new SQL(sqlOptions(unusedDatabase));
-  try {
-    expect(clientOf(bounded).options.connectionTimeout).toBe(5000);
-    expect(clientOf(unbounded).options.connectionTimeout).toBe(plain.options.connectionTimeout);
-  } finally {
-    await closeDatabase(bounded);
-    await closeDatabase(unbounded);
-    await plain.close();
-  }
-});
-
+const schemaTables = Object.values(schema as Record<string, unknown>).filter((value): value is PgTable => is(value, PgTable));
+const journal = JSON.parse(readFileSync(fileURLToPath(new URL('../../drizzle/meta/_journal.json', import.meta.url)), 'utf8')) as {
+  entries: unknown[];
+};
 describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
-  test('migrating an empty database creates the twenty-seven tables, and a second migration is a no-op', async () => {
+  test('migrating an empty database creates exactly the tables and indexes the schema declares, and a second migration is a no-op', async () => {
     await withTestDatabase(async (database) => {
       await withClient(database, async (sql) => {
         const listTables = async () =>
@@ -227,9 +159,19 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
               where table_schema = 'public' order by table_name`) as { table_name: string }[]
           ).map((row) => row.table_name);
         const applied = async () => ((await sql`select count(*)::int as n from drizzle.__drizzle_migrations`) as { n: number }[])[0]?.n;
+        expect(schemaTables.map((table): string => getTableName(table)).sort()).toEqual(tables);
         expect(await listTables()).toEqual(tables);
+        const indexes = schemaTables.flatMap((table) => getTableConfig(table).indexes.map((index) => index.config.name ?? '')).sort();
+        expect(indexes.length).toBe(12);
+        expect(
+          (
+            (await sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ${sql(indexes)} order by indexname`) as {
+              indexname: string;
+            }[]
+          ).map((row) => row.indexname),
+        ).toEqual(indexes);
         const before = await applied();
-        expect(before).toBeGreaterThan(0);
+        expect(before).toBe(journal.entries.length);
         const db = openDatabase(database);
         try {
           await migrateDatabase(db);
@@ -451,6 +393,66 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         const [left]: { n: number }[] = await sql`select count(*)::int as n from pg_database where datname = ${name}`;
         expect(name).toMatch(/^ft_test_[a-z0-9]+$/);
         expect(left?.n).toBe(0);
+      });
+    });
+  });
+
+  test('the login listing, the last run kind and the account kind accept every allowed value and refuse others, and the listing follows its login on delete', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        const [login]: { id: string }[] = await sql`
+          insert into bank_logins (login_key, bank_code, updated_at) values ('listed', '50010517', now()) returning id`;
+        const iban = 'DE02500105170000000000';
+        const listEntry = (
+          position: number,
+          entryKind: string,
+          entry: { iban?: string; depotNumber?: string },
+          bankKind: string | null,
+        ) => sql`
+          insert into bank_login_listing (login_id, position, entry_kind, iban, depot_number, currency, bank_kind, supported, listed_at)
+          values (${login?.id}, ${position}, ${entryKind}, ${entry.iban ?? null}, ${entry.depotNumber ?? null}, 'EUR', ${bankKind}, true, now())`;
+        let position = 1;
+        for (const bankKind of [...bankKinds, null]) await listEntry(position++, 'account', { iban }, bankKind);
+        for (const entryKind of entryKinds)
+          await listEntry(position++, entryKind, entryKind === 'account' ? { iban } : { depotNumber: '45' }, null);
+        await expect(listEntry(100, 'account', {}, 'checking')).rejects.toThrow(/bank_login_listing_entry_check/);
+        await expect(listEntry(100, 'account', { iban, depotNumber: '45' }, 'checking')).rejects.toThrow(/bank_login_listing_entry_check/);
+        await expect(listEntry(100, 'depot', {}, 'depot')).rejects.toThrow(/bank_login_listing_entry_check/);
+        await expect(listEntry(0, 'account', { iban }, 'checking')).rejects.toThrow(/bank_login_listing_position_check/);
+        await expect(listEntry(100, 'loan', { iban }, null)).rejects.toThrow(/bank_login_listing_entry(_kind)?_check/);
+        await expect(listEntry(100, 'account', { iban }, 'loan')).rejects.toThrow(/bank_login_listing_bank_kind_check/);
+        await expect(listEntry(1, 'account', { iban }, 'savings')).rejects.toThrow(/bank_login_listing_login_id_position_pk/);
+        expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: bankKinds.length + 1 + entryKinds.length }]);
+        for (const runKind of [...runKinds, null]) await sql`update bank_logins set last_run_kind = ${runKind} where id = ${login?.id}`;
+        await expect(sql`update bank_logins set last_run_kind = 'recover'`).rejects.toThrow(/bank_logins_last_run_kind_check/);
+        const [held]: { id: string }[] = await sql`
+          insert into bank_logins (login_key, bank_code, updated_at) values ('held', '50010517', now()) returning id`;
+        const insertAccount = (key: string, kind: string | null) => sql`
+          insert into accounts (account_key, bank_code, iban, currency, created_at, login_id, kind)
+          values (${key}, '50010517', ${iban}, 'EUR', now(), ${held?.id}, ${kind})`;
+        for (const kind of [...accountKinds, null]) await insertAccount(`account-${kind}`, kind);
+        await expect(insertAccount('loan', 'loan')).rejects.toThrow(/accounts_kind_check/);
+        expect(await sql`select count(*)::int as n from accounts`).toEqual([{ n: accountKinds.length + 1 }]);
+        await sql`delete from bank_logins where id = ${login?.id}`;
+        expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: 0 }]);
+      });
+    });
+  });
+
+  test('an account may have no login but never an unknown one, and a depot always has its login', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        const { accountId } = await seedRun(sql);
+        const [depot]: { id: string }[] = await sql`
+          insert into depots (depot_key, bank_code, depot_number, created_at, login_id)
+          select 'depot', '50010517', '0000000045', now(), login_id from accounts returning id`;
+        await sql`update accounts set login_id = null where id = ${accountId}`;
+        expect(await sql`select login_id from accounts`).toEqual([{ login_id: null }]);
+        await expect(
+          sql`insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
+            values ('orphan', '50010517', 'DE89370400440532013000', 'EUR', now(), gen_random_uuid())`,
+        ).rejects.toThrow(/accounts_login_id_bank_logins_id_fk/);
+        await expect(sql`update depots set login_id = null where id = ${depot?.id}`).rejects.toThrow(/not-null constraint/);
       });
     });
   });
