@@ -13,7 +13,7 @@
   - data-icon="x"        the lucide icon name (lucide-react: PascalCase of the same name)
   - data-panel="group=value"   content shown when that group is switched to that value
   - data-switch="group=value"  the control that switches it (stands for Tabs, routing, ToggleGroup)
-  - data-route="/path"   the App Router route a view stands for
+  - data-route="/path"   the TanStack Router route a view stands for
   - data-mockup-only     scaffolding that must not be ported (icon sprite, backdrop, demo script)
 
   Styling
@@ -61,7 +61,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* ───────────── Design tokens: copy into app/globals.css ───────────── */
+/* ───────────── Design tokens: copy into the app's global stylesheet ───────────── */
 
 :root {
   --radius: 0.5rem;
@@ -647,7 +647,7 @@
   --color-category-10: var(--category-10);
 }
 
-/* ───────────── Base: copy into app/globals.css ───────────── */
+/* ───────────── Base: copy into the app's global stylesheet ───────────── */
 
 @layer base {
   * {

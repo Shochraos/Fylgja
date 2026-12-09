@@ -1,0 +1,103 @@
+# Banking and sync
+
+This guide covers bank logins, Sync now, the scheduled sync and how a sync saves what it reads. The routes themselves are listed in the [API guide](api.md#with-a-session).
+
+## Bank logins and Sync now
+
+A bank login holds your ING username and PIN so that the server can read your accounts when you ask. Only you can see, use or change your bank logins; admins cannot.
+
+`POST /api/bank-logins` adds a bank login and answers with it. Saving checks only the form of the username and PIN and never contacts ING. The server encrypts both with `FINANCE_TRACKER_SESSION_KEY`, bound to this login, and no answer, log line or error ever contains them; the login shows only whether they are `stored`, `missing` or `unreadable`. You cannot store the same ING username in two of your bank logins (`loginDuplicate`), because two logins with one access would log in twice with a wrong PIN.
+
+Next, ask the server to list what ING shows for the login with `POST /api/bank-logins/:id/listing`, and track the accounts and depots you want. `POST` starts a run in the background and answers `202` at once; poll `GET /api/bank-logins/:id` every few seconds until `run` is `null`, then read `lastRun`. [Temporary command-line steps](temporary-cli.md#adding-a-bank-login-with-curl) shows the requests with `curl`.
+
+Tracking takes only entries of the last listing that the app can read. If the listing shows no `bankKind` for the account, also send `kind` with `checking`, `savings` or `creditCard`.
+
+Sync now is `POST /api/bank-logins/:id/sync`, polled the same way. It reads every tracked account of the login, each from its checkpoint day to yesterday, or the last 90 days for an account without a checkpoint, and then every tracked depot. Each account keeps its own checkpoint. When `run` is `null` again, `lastRun.result` is one of these:
+
+| Result | Meaning |
+| --- | --- |
+| `complete` | Every tracked account and depot was read and saved. |
+| `partial` | Some accounts or depots failed for a reason that concerns only them, and the others were saved. `lastResult` and `lastReason` of each account and depot show which; `GET /api/accounts/:id/runs` shows the history of an account. |
+| `actionRequired` | ING asked for approval. Nothing was submitted, and the login shows `approvalNeededSince`. |
+| `authHalted` | ING refused the login in this run, or the login was already halted, in which case nothing was sent. Either way the login shows `authHalted: true`. |
+| `recoveryRequired` | An earlier run of the login was interrupted, so nothing was sent. The login shows `interrupted: true`. |
+| `busy` | A live check was using the same login. Try again when it has finished. |
+| `failed` | The run stopped for a reason that concerns the whole login, such as a lost connection to ING; `reason` names it. |
+| `credentialsMissing` | No username and PIN are stored for the login. Nothing was sent. |
+| `credentialsUnreadable` | The stored username and PIN cannot be decrypted, for example after a change of the session passphrase. Nothing was sent; save them again. |
+| `bankAccessUnconfigured` | No FinTS product ID is set in `config.yaml`. Nothing was sent. |
+
+`lastRun.reason` is one of the fixed codes from [Sync diagnostics](#sync-diagnostics), or `null`. A listing ends with the same results, except `partial`. A second start while a run of the same login is in progress answers `runInProgress`.
+
+### Online banking sign-in every 90 days
+
+ING requires you to sign in to ING online banking (ing.de or the ING app) at least every 90 days. Otherwise ING refuses the FinTS sign-in; the app treats that refusal like a wrong PIN and halts the login (`authHalted`). ING never asks for a TAN when the app reads. The app cannot see when you sign in at ING, so it counts 90 days from the last time you saved the username and PIN or pressed Done, and shows the result in `webSignIn`: `confirmedAt` is that time, `dueAt` is 90 days later, and `status` is `unknown` (no time recorded), `ok`, `dueSoon` (from 7 days before `dueAt`) or `overdue` (from `dueAt` on). Treat `dueSoon` as the warning: sign in to ING online banking or the ING app once, then press Done with `POST /api/bank-logins/:id/web-sign-in`. Done needs no body; it records the current time, restarts the 90 days, lifts an authentication halt and answers `200` with the login. The stored username and PIN stay as they are, so you never need to enter them again for this. Done answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses the login.
+
+### Approval
+
+If ING ever asks for approval, the run stops with `actionRequired`, nothing is submitted, and the login shows the time in `approvalNeededSince`. The app cannot approve. Log in to ING online banking or the ING app once and confirm what it asks for, then start Sync now again. The next listing or sync that ends with `complete` or `partial` clears `approvalNeededSince`; Done does not clear it.
+
+### Authentication halt
+
+If ING refuses the login, the run ends with `authHalted` and the server never tries this login again by itself, because ING locks your online access after repeated wrong PINs. The usual causes are a wrong PIN and the 90-day rule above. Sign in to ING online banking at ing.de with the same username and PIN first. If that works, press Done with `POST /api/bank-logins/:id/web-sign-in`. If ING says the PIN is wrong, save the correct username and PIN with `PUT /api/bank-logins/:id/credentials`. Either way the halt is lifted; saving lifts it even with unchanged values, and it also restarts the 90 days. Start Sync now after that. The app cannot tell a wrong PIN from the 90-day lockout, because ING may refuse both alike. So check at ing.de before you press Done: Done after a wrong PIN costs one more failed sign-in at ING.
+
+### Interrupted runs
+
+If the server stops in the middle of a run, for example because the container was killed or the 30-second wait at stop ran out, the login shows `interrupted: true` and every further run ends with `recoveryRequired`. `interrupted` also reads `true` while a live check is reading with the login, and `recover` then answers `syncRunning`; wait until the live check has finished. A run of this server never shows as interrupted while it is in progress. Run `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The checkpoints from before the run still apply. After `recovered`, the login is halted. Before the next run, sign in to ING online banking at ing.de and press Done with `POST /api/bank-logins/:id/web-sign-in`, or save the username and PIN again with `PUT /api/bank-logins/:id/credentials`. It answers `runInProgress` while a run of the login is in progress, `syncRunning` while a live check uses the login, and `recoveryFailed` if the run could not be closed. Do not delete rows from the database to force a retry. If runs keep ending with `failed` and `stateUnreadable`, restore the database from a backup from the last 90 days, as described in [Backups](deployment.md#backups).
+
+### Scheduled sync
+
+Besides Sync now, the server syncs your bank logins by itself once a day at `sync.time` from [`config.yaml`](configuration.md), by default `06:00` Europe/Berlin time, while `sync.enabled` is `true`. It runs one login after the other, each exactly like Sync now, and each result appears in that login's `lastRun`. It leaves out a login without stored username and PIN, without a tracked account or depot, with `authHalted: true` or `approvalNeededSince`, a login of the live check that no user holds, and a login held by a disabled user. So a halted login stays untouched until you press Done or save the username and PIN. A login that shows `interrupted: true`, or whose username and PIN are `unreadable`, never reaches ING either: it is left out, or its run ends at once with `recoveryRequired` or `credentialsUnreadable`. It also leaves out a login whose run is still in progress, and a login whose `webSignIn.status` is `overdue`, because ING would probably refuse that sign-in and halt the login. Sync now still runs an overdue login when you start it.
+
+On the day the clocks go forward, a time inside the skipped hour runs at 03:00; on the day they go back, a repeated time runs once. A pass missed while the server was stopped does not run when the server starts again; the next pass runs at the next scheduled time. Each account is read from its checkpoint, so that pass also reads the missed days. After each pass, the server prints one line with counts only, such as `Scheduled sync: 1 started, 0 skipped.`, which `docker compose logs app` shows. `skipped` counts the logins whose web sign-in is overdue and those busy with another run or change when the pass reached them. If the server cannot read its bank logins from the database, it prints `Scheduled sync failed.` and tries again at the next scheduled time. When the server stops during a pass, it starts no further login. To turn the scheduled sync off, set `sync.enabled` to `false` with `PUT /api/admin/settings`; runs then start only on request. A change of `sync.enabled` or `sync.time` applies at once: the server drops the planned pass and plans the next one at the new time. That can be later on the same day, even if a pass already ran that day. A pass that is running when you change the settings finishes first.
+
+### Deleting a bank login
+
+`DELETE /api/bank-logins/:id` deletes the login, its username and PIN, its last listing, every depot tracked under it and every account tracked under it that no other user co-owns, with all their bookings, balances, runs and snapshots. An account that another user co-owns stays with that user, with its history but without a bank login, as described in [Sharing](api.md#sharing). This cannot be undone, so make a [backup](deployment.md#backups) first if you might need the history. It answers `runInProgress` while a run of the login is in progress and `syncRunning` while a live check uses it. To stop tracking a single account or depot instead, use `DELETE /api/accounts/:id` or `DELETE /api/depots/:id`.
+
+### The live check's bank login
+
+The bank login of the [live check](temporary-cli.md#live-check) also appears in `GET /api/bank-logins` for the user who holds it. It is labelled `ING` and shows `credentials: "missing"`, because the live check never stores your PIN, and it lists the accounts and depots that the live check saved. Sync now on it ends with `credentialsMissing` until you store the username and PIN with `PUT /api/bank-logins/:id/credentials`. After that, Sync now reads the same accounts and depots and continues their history from their checkpoints. Store the username and PIN on this existing `ING` login; do not add a second bank login for the same ING access, because the duplicate check cannot see the live check's username, and the two logins would then log in in parallel. The live check keeps working next to it; while one of them is reading, the other ends with `busy`.
+
+### Known limits
+
+- The API path has not run against ING yet, only against the simulated bank. The first live listing or sync may stop with `actionRequired` if ING treats the server like a new device. Approve as described above and start again.
+- An account or depot first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives it its own internal name, and the live check refuses the same IBAN or depot number on that login under another name with `accountKeyMismatch`.
+- Only ING is supported, and the step that opens the bank connection for a listing or sync is still specific to ING. It becomes bank-neutral when a second bank is added.
+- At most one run per login runs at a time, whether you started it or the scheduled sync did.
+- Run one API server per database and per `config` volume. Runs and changes of a login, and changes of `config.yaml`, are kept apart only inside that process; a second server would overwrite the settings changes of the first.
+- If another user tracks the same IBAN, that user gets a separate account with its own history. To keep one account with one history for both of you, make that user a co-owner before they track it, as described in [Sharing](api.md#sharing).
+
+## How sync works
+
+`syncAccount` saves the bookings in the window, the booked balance, the statement's closing balance on the window end, the new checkpoint and the account's pending entries in one database transaction. If the database refuses those writes, it returns `deliveryFailed`, and neither the bookings, the checkpoint nor the saved pending entries change. If the connection is lost or the final COMMIT fails, the outcome is unknown: the run ends with `failed` and `stateWriteFailed`, and the next run returns `recoveryRequired` with `interruptedRun`. Follow the recovery steps for [API bank logins](#interrupted-runs) or [the live check](temporary-cli.md#interrupted-runs). Bookings are stored as an insert-or-update by `id`.
+
+Sync matches bookings by booking date, value date, amount and currency. It updates changed descriptions or bank references under the matched ID. Bookings with the same key get distinct IDs. Sync matches unchanged text first, then assigns the remaining IDs in read order. If two same-key bookings both change text, their IDs can swap. If a different booking replaces one with the same key, sync can treat that as a text edit. IDs also depend on the account key: use a stable key that no other account in the same database uses.
+
+If the reader throws, sync saves nothing, leaves the checkpoint unchanged and returns `failed` with `readerThrew`. If the process stops during a read, the database keeps a record of the unfinished run, and the next sync returns `recoveryRequired`. Follow the recovery steps for [API bank logins](#interrupted-runs) or [the live check](temporary-cli.md#interrupted-runs).
+
+After `deliveryFailed`, retry the same window. Once a checkpoint exists, a window that starts after it returns `incomplete` with `windowSkipsCheckpoint`. Before the first successful sync, nothing enforces this. Retrying with the same bookings in the same order assigns the same IDs. Retry before the dates fall outside the bank's lookback period.
+
+The reader requests closed booking dates within the period the bank advertises. It accepts MT940 and CAMT.052.001.08 statements that identify the requested account, reconcile their booked balances and cover the requested end date. A period without bookings, which ING answers with code 3010 and a statement without bookings, counts as complete; code 3010 without such a statement still fails the read. It also checks the list of pending entries that can come with a statement (MT942, or camt.052 entries with status `PDNG`), and a damaged pending list fails that account's read. A later balance does not prove that missing statement days were empty. If approval is required, the reader stops without submitting or polling for a TAN. A `9xxx` reply during login halts authentication. An unreadable login reply also halts authentication. Sync won't try again until the halt is lifted, as described in [Authentication halt](#authentication-halt) for API bank logins or with [`reset-auth`](temporary-cli.md#interrupted-runs) for the live check. [ING's FinTS help](https://www.ing.de/hilfe/log-in/fints/) distinguishes the Girokonto's 90-day transaction lookback from the separate requirement to log in to online banking every 90 days. A successful read alone does not prove unattended sync: compare an initial read locally, then repeat from a fresh process after a new booking appears.
+
+## Sync diagnostics
+
+Every non-complete reader result and every sync failure carries a fixed `reason` code. `busy` has no reason, and `authHalted` has one only if the current run caused the halt. Log `kind` and `reason` rather than entire results, which may contain banking data.
+
+| Area | Reasons |
+| --- | --- |
+| Inputs and checkpoint | `invalidProfile`, `invalidWindow`, `invalidSession`, `windowSkipsCheckpoint`, `accountKeyMismatch` |
+| Transport and FinTS dialogue | `transportFailed`, `replyMalformed`, `replyUncorrelated`, `unexpectedBankAnswer`, `tooManyExchanges` |
+| Authentication | `approvalRequired`, `loginRejected`, `initializationRefused`, `loginReplyUnreadable` |
+| Account and orders | `accountNotFound`, `accountNotSupported`, `ordersUnavailable`, `lookbackExceeded` |
+| Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
+| Pending entries with an invalid date, amount, currency or reference, or a missing part | `pendingInvalid` |
+| Pending entries, incomplete (for example small amounts hidden) | `pendingIncomplete` |
+| Securities depot answer invalid (format, date, number or currency) | `depotInvalid` |
+| Securities depot answer incomplete (pages or total do not add up) | `depotIncomplete` |
+| Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |
+| Sync and delivery | `readResultInvalid`, `readerThrew`, `committedBookingMissing`, `referenceReused`, `deliveryFailed`, `unexpectedError` |
+| Import | `importInvalid`, `importConflict`, `importRejected` |
+| State and recovery | `stateUnreadable`, `stateWriteFailed`, `sessionUnreadable`, `sessionFormatUnknown`, `interruptedRun`, `recoveryAcknowledgementRequired` |
+
+The live check's `--diagnose` trace is described in [Temporary command-line steps](temporary-cli.md#diagnostics).

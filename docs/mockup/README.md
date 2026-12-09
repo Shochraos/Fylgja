@@ -1,6 +1,6 @@
 # Finance Tracker UI mockup
 
-`index.html` is a static picture of the planned frontend. It is the reference for building the real one with Next.js App Router, React, Tailwind CSS v4 and shadcn/ui. It contains no data handling. Every name, bank, balance and transaction in it is made up.
+`index.html` is a static picture of the planned frontend. It is the reference for building the real one with TanStack Start, React, Tailwind CSS v4 and shadcn/ui. It contains no data handling. Every name, bank, balance and transaction in it is made up.
 
 Open `index.html` in a browser. The file is self-contained: its CSS is compiled and inlined, so it needs no build step, no other file from this folder and no network connection. Only the IBM Plex Sans font loads from Google Fonts. Without a connection the page falls back to the system sans-serif and looks slightly different.
 
@@ -15,7 +15,7 @@ This file is the written handoff. The mockup also has a "Mockup reference" entry
 | `data-custom="X"` | An app-specific component to build from shadcn primitives. See [Custom components](#custom-components). |
 | `data-icon="x"` | The lucide icon. In the app, import the PascalCase name from `lucide-react`. |
 | `data-chart="X"` | The Recharts chart type behind a `ChartContainer`. |
-| `data-route="/path"` | The App Router route a view stands for. |
+| `data-route="/path"` | The TanStack Router route a view stands for. |
 | `data-switch="group=value"` and `data-panel="group=value"` | A control and the content it reveals. The groups: `view` is routing, `chart` is `Tabs`, `settings` is `Tabs` whose tabs are routes, `horizon` and `txfilter` are a `ToggleGroup`, `month` is the grid of `ForecastMonthTile` buttons. The last three have no panel in the mockup; only the selected state moves. |
 | `data-series`, `data-marker`, `data-category` | Names of the series, markers and categories inside a chart SVG. Use them as Recharts `dataKey`s. |
 | `data-sync-state`, `data-state-example` | Which status or state a block demonstrates. |
@@ -257,7 +257,7 @@ How it works:
 - The state colours (`destructive`, `positive`, `negative`, `warning` and their `-subtle` and `-foreground` partners) and the ten `category-N` colours are shared. They are in `:root` and `.dark` only and do not change with the scheme.
 - No component or utility class refers to a scheme. Everything goes through the token names, so adding or dropping a scheme is a CSS change only.
 
-To port: copy the blocks into `app/globals.css` as they are, set `data-scheme` on `<html>` on the server from the stored user setting (a cookie, so the first paint is right), and keep `next-themes` for the `dark` class.
+To port: copy the blocks into the app's global stylesheet as they are, set `data-scheme` on `<html>` on the server from the stored user setting (a cookie, so the first paint is right), and keep `next-themes` for the `dark` class.
 
 Rules every scheme meets, checked by script for each light and dark variant:
 
@@ -302,7 +302,7 @@ Extensions to the shadcn token set:
 | `category-1` to `category-10` | The palette a user picks a category colour from. Used as dots, chart fills and tints (`/15` fill with a `/50` border). Never as a text colour. |
 | `chart-1` to `chart-5` | Series that are not categories. `chart-1` balance and net worth, `chart-2` investments, `chart-3` credit cards, `chart-4` savings, `chart-5` planned events. |
 
-Type: IBM Plex Sans in 400, 500 and 600. In the app load it with `next/font` so it is self-hosted. The scale is fixed, not fluid:
+Type: IBM Plex Sans in 400, 500 and 600. Self-host the font files in the app instead of loading them from Google Fonts. The scale is fixed, not fluid:
 
 | Role | Classes |
 | --- | --- |

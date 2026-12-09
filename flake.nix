@@ -10,17 +10,26 @@
           (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      packages = forAllSystems (pkgs: {
-        default = pkgs.runCommandNoCC "finance-tracker-bootstrap" {
-          meta = {
-            description = "Finance Tracker README and license";
-            license = pkgs.lib.licenses.unlicense;
+      packages = forAllSystems (pkgs:
+        let
+          guides = builtins.path {
+            name = "finance-tracker-guides";
+            path = ./docs;
+            filter = path: type: type == "regular" && pkgs.lib.hasSuffix ".md" path;
           };
-        } ''
-          install -Dm644 ${./README.md} "$out/share/finance-tracker/README.md"
-          install -Dm644 ${./UNLICENSE} "$out/share/finance-tracker/UNLICENSE"
-        '';
-      });
+        in
+        {
+          default = pkgs.runCommandNoCC "finance-tracker-bootstrap" {
+            meta = {
+              description = "Finance Tracker README, guides and license";
+              license = pkgs.lib.licenses.unlicense;
+            };
+          } ''
+            install -Dm644 ${./README.md} "$out/share/finance-tracker/README.md"
+            install -Dm644 ${./UNLICENSE} "$out/share/finance-tracker/UNLICENSE"
+            install -Dm644 -t "$out/share/finance-tracker/docs" ${guides}/*.md
+          '';
+        });
 
       devShells = forAllSystems (pkgs:
         let
