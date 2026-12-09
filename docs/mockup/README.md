@@ -257,7 +257,7 @@ How it works:
 - The state colours (`destructive`, `positive`, `negative`, `warning` and their `-subtle` and `-foreground` partners) and the ten `category-N` colours are shared. They are in `:root` and `.dark` only and do not change with the scheme.
 - No component or utility class refers to a scheme. Everything goes through the token names, so adding or dropping a scheme is a CSS change only.
 
-To port: copy the blocks into `app/globals.css` as they are, set `data-scheme` on `<html>` on the server from the stored user setting (a cookie, so the first paint is right), and keep `next-themes` for the `dark` class.
+To port: copy the blocks into the app's global stylesheet as they are, set `data-scheme` on `<html>` on the server from the stored user setting (a cookie, so the first paint is right), and keep `next-themes` for the `dark` class.
 
 Rules every scheme meets, checked by script for each light and dark variant:
 
@@ -302,7 +302,7 @@ Extensions to the shadcn token set:
 | `category-1` to `category-10` | The palette a user picks a category colour from. Used as dots, chart fills and tints (`/15` fill with a `/50` border). Never as a text colour. |
 | `chart-1` to `chart-5` | Series that are not categories. `chart-1` balance and net worth, `chart-2` investments, `chart-3` credit cards, `chart-4` savings, `chart-5` planned events. |
 
-Type: IBM Plex Sans in 400, 500 and 600. In the app load it with `next/font` so it is self-hosted. The scale is fixed, not fluid:
+Type: IBM Plex Sans in 400, 500 and 600. Self-host the font files in the app instead of loading them from Google Fonts. The scale is fixed, not fluid:
 
 | Role | Classes |
 | --- | --- |

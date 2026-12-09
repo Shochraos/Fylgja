@@ -121,7 +121,7 @@ docker compose exec -T postgres pg_restore -U finance -d finance --clean --if-ex
 docker compose run --rm -T --entrypoint sh app -c 'cat > /config/config.yaml' < config-backup.yaml
 ```
 
-For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that server; the two `config.yaml` commands stay the same. A restored database and a restored `config.yaml` need the same `FINANCE_TRACKER_SESSION_KEY` as the installation they came from.
+For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that server; the two `config.yaml` commands stay the same. A restored database and a restored `config.yaml` need the same `FINANCE_TRACKER_SESSION_KEY` as the installation they came from. The next bank read must start on or before the restored checkpoint, so restore from a backup from the last 90 days.
 
 ## The session passphrase
 
@@ -133,4 +133,4 @@ The passphrase also encrypts the username and PIN of every bank login added thro
 
 The passphrase also encrypts the OIDC client secret in `config.yaml`. After a passphrase change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
 
-The live check keeps its own FinTS session. If the passphrase is lost or changed, follow [Lost or changed session passphrase](temporary-cli.md#lost-or-changed-session-passphrase).
+Each bank login also stores the FinTS session that ING assigned to it, encrypted with the passphrase. Saving the username and PIN again with `PUT /api/bank-logins/:id/credentials` also discards a session that the current passphrase cannot decrypt. For a bank login that only the live check uses, or for `sessionFormatUnknown`, follow [Lost or changed session passphrase](temporary-cli.md#lost-or-changed-session-passphrase).

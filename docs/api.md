@@ -97,7 +97,7 @@ Known limits:
 - Any signed-in user can find out whether a username exists, with `GET /api/users/lookup`.
 - A detached account is attached again only when you track it; a listing alone does not do that.
 - A sync reads at most 90 days back. If an account stays detached for longer, its history keeps a gap. The app records which days the bank reads covered and counts back only through days without a gap, so the net worth history lists the account as missing for month ends in or before the gap rather than giving a wrong figure.
-- The live check takes its accounts from `.env` and requires each one on the live check's bank login. If an account configured there was detached or attached to another login, the live check refuses it with `accountKeyMismatch` until you remove it from `FINANCE_TRACKER_ACCOUNTS`.
+- The [live check](temporary-cli.md#live-check) takes its accounts from `.env` and requires each one on the live check's bank login. If an account configured there was detached or attached to another login, the live check refuses it with `accountKeyMismatch` until you remove it from `FINANCE_TRACKER_ACCOUNTS`.
 - Like other changes of a bank login, removing a joint account is kept apart from runs of its login only inside one server process, so run one API server per database.
 
 ## Reasons
