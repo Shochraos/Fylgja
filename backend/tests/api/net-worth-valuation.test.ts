@@ -231,10 +231,19 @@ describe.skipIf(!databaseAvailable)('net worth valuation', () => {
     await seedDepotStatement(sql, later, '2026-02-01', 400n);
     const firstOfMonth = await depot('l-first-of-month');
     await seedDepotStatement(sql, firstOfMonth, '2026-01-30', 800n, '2026-02-01T06:00:00Z');
+    const windowStart = await depot('l-window-start');
+    await seedDepotStatement(sql, windowStart, '2025-12-25', 625n);
+    await seedDepotStatement(sql, windowStart, '2025-12-24', 624n);
+    const monthEnd = await depot('l-month-end');
+    await seedDepotStatement(sql, monthEnd, '2026-01-31', 900n, '2026-01-31T18:00:00Z');
     expect(await history(server, alice.cookie)).toEqual([
-      { day: '2025-12-31', totals: [], missing: sortedIds(sixDays, sevenDays, newest, later, firstOfMonth) },
-      { day: '2026-01-31', totals: [{ currency: 'EUR', amountMinor: '1710' }], missing: sortedIds(sevenDays, later) },
-      { day: '2026-02-10', totals: [{ currency: 'EUR', amountMinor: '2810' }], missing: [] },
+      {
+        day: '2025-12-31',
+        totals: [{ currency: 'EUR', amountMinor: '625' }],
+        missing: sortedIds(sixDays, sevenDays, newest, later, firstOfMonth, monthEnd),
+      },
+      { day: '2026-01-31', totals: [{ currency: 'EUR', amountMinor: '2610' }], missing: sortedIds(sevenDays, later, windowStart) },
+      { day: '2026-02-10', totals: [{ currency: 'EUR', amountMinor: '4335' }], missing: [] },
     ]);
     const json = await overview(server, alice.cookie);
     expect(bankItems(json).map(({ id, value, monthChange }): unknown[] => [id, value, monthChange])).toEqual([
@@ -243,11 +252,13 @@ describe.skipIf(!databaseAvailable)('net worth valuation', () => {
       [newest, { ...eur('310'), statementDate: '2026-01-30' }, eur('0')],
       [later, { ...eur('400'), statementDate: '2026-02-01' }, null],
       [firstOfMonth, { ...eur('800'), statementDate: '2026-01-30' }, eur('0')],
+      [windowStart, { ...eur('625'), statementDate: '2025-12-25' }, null],
+      [monthEnd, { ...eur('900'), statementDate: '2026-01-31' }, null],
     ]);
     expect(json.netWorth).toMatchObject({
-      totals: [{ currency: 'EUR', total: eur('2810'), changeSinceMonthEnd: eur('0') }],
+      totals: [{ currency: 'EUR', total: eur('4335'), changeSinceMonthEnd: eur('0') }],
       missing: [],
-      changeMissing: sortedIds(sixDays, sevenDays, later),
+      changeMissing: sortedIds(sixDays, sevenDays, later, windowStart, monthEnd),
     });
   });
 

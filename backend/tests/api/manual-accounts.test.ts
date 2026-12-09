@@ -137,6 +137,13 @@ describe.skipIf(!databaseAvailable)('manual accounts', () => {
     await expectAnswer(await call(server, 'POST', '/api/manual-accounts', cookie, body), 409, 'manualLimitReached');
     await newAccount(server, bob, body);
     const entries = accounts.map((accountId, index) => ({ accountId, amountMinor: String(index) }));
+    const oneTooMany = [...entries, { accountId: missing, amountMinor: '50' }];
+    await expectAnswer(
+      await call(server, 'PUT', `/api/manual-banks/${bank}/balances`, cookie, { day: today, entries: oneTooMany }),
+      400,
+      'invalidRequest',
+    );
+    expect((await listing(server, cookie)).accounts.every(({ latest }) => latest === null)).toBe(true);
     await expectAnswer(await call(server, 'PUT', `/api/manual-banks/${bank}/balances`, cookie, { day: today, entries }), 204);
     const listed = await listing(server, cookie);
     expect(listed.accounts.map(({ id, latest }) => [id, latest?.amountMinor])).toEqual(accounts.map((id, index) => [id, String(index)]));

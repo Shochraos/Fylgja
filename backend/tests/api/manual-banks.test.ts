@@ -146,7 +146,14 @@ describe.skipIf(!databaseAvailable)('manual banks', () => {
         subtotals: [{ amountMinor: '249995', currency: 'EUR' }],
         items: [
           { kind: 'manual', id: cash, balance: { amountMinor: '-5', currency: 'EUR', day: today }, counted: true },
-          { kind: 'manual', id: depot, accountKind: 'securities', paidIn: { amountMinor: '200000', currency: 'EUR' }, counted: true },
+          {
+            kind: 'manual',
+            id: depot,
+            displayName: 'Depot',
+            accountKind: 'securities',
+            paidIn: { amountMinor: '200000', currency: 'EUR' },
+            counted: true,
+          },
         ],
       },
       { bank: null, lastEntryDay: null, subtotals: [], items: [{ kind: 'manual', id: loose, balance: null }] },
