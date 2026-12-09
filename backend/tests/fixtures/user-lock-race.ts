@@ -44,6 +44,7 @@ export async function writeWhileDeletionOpen<R>(
   { database, db, sql }: RaceDatabase,
   userId: string,
   write: (other: Database) => Promise<R>,
+  beforeRelease: () => Promise<void> = async () => {},
 ): Promise<[DeletionOutcome, PromiseSettledResult<R>]> {
   const other = openDatabase(database);
   const deleted = Promise.withResolvers<void>();
@@ -59,6 +60,7 @@ export async function writeWhileDeletionOpen<R>(
     await Promise.race([deleted.promise, deletion]);
     written = Promise.allSettled([write(other)]);
     await waitingForLocks(sql, 1);
+    await beforeRelease();
     release.resolve();
     const [settled] = await written;
     if (settled === undefined) throw new Error('no outcome');

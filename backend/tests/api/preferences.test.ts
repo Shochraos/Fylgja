@@ -1,0 +1,558 @@
+import { describe, expect, test } from 'bun:test';
+import { servedRoutes } from '../fixtures/api-routes';
+import { type ApiServer, apiServerStart } from '../fixtures/api-server';
+import { seedUser } from '../fixtures/auth-users';
+import { grantViewer, type Reader, seedAccount, seedReader, signedIn } from '../fixtures/read-api-data';
+import { sharedServer } from '../fixtures/shared-server';
+import { databaseAvailable } from '../fixtures/test-database';
+
+type Method = 'GET' | 'PUT' | 'PATCH' | 'DELETE';
+
+const unknownId = '00000000-0000-4000-8000-0000000000aa';
+const later = new Date('2026-12-04T11:00:00.000Z');
+
+const defaults = {
+  locale: 'en-DE',
+  weekStart: 'monday',
+  theme: 'system',
+  colourScheme: 'mono',
+  startPage: 'dashboard',
+  hideAmounts: false,
+  compactTables: false,
+};
+
+const allowed: [string, readonly unknown[]][] = [
+  ['locale', ['en-DE', 'en-GB', 'en-US', 'de-DE']],
+  ['weekStart', ['monday', 'sunday']],
+  ['theme', ['system', 'light', 'dark']],
+  ['colourScheme', ['mono', 'kanagawa', 'catppuccin', 'nord', 'gruvbox', 'rose-pine', 'petrol']],
+  ['startPage', ['dashboard', 'categories', 'forecast']],
+  ['hideAmounts', [true, false]],
+  ['compactTables', [true, false]],
+];
+
+const dashboardDefaults = {
+  panelOpen: true,
+  trendAccounts: null,
+  showProjection: true,
+  compareLastMonth: true,
+  shadeWeekends: true,
+  countInvestments: true,
+  subtractCreditCards: true,
+  history: '12m',
+  sections: { recentTransactions: true, comingUp: true },
+};
+
+const categoriesDefaults = { panelOpen: true, groupSmallShares: true, includePending: false };
+
+const dashboard = {
+  panelOpen: false,
+  trendAccounts: null,
+  showProjection: false,
+  compareLastMonth: true,
+  shadeWeekends: false,
+  countInvestments: true,
+  subtractCreditCards: false,
+  history: '24m',
+  sections: { recentTransactions: false, comingUp: true },
+};
+
+const categories = { panelOpen: false, groupSmallShares: false, includePending: true };
+
+let now = apiServerStart;
+
+async function call(server: ApiServer, method: Method, path: string, cookie?: string, body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = cookie === undefined ? {} : { cookie };
+  if (method !== 'GET') {
+    headers.origin = server.origin;
+    headers['content-type'] = 'application/json';
+  }
+  return fetch(`${server.base}${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+}
+
+async function expectAnswer(response: Response, status: number, reason?: string): Promise<void> {
+  const text = await response.text();
+  expect(`${response.status} ${text}`).toBe(`${status} ${reason === undefined ? text : `{"error":"${reason}"}`}`);
+}
+
+async function changed(server: ApiServer, reader: Reader, change: unknown): Promise<unknown> {
+  const response = await call(server, 'PATCH', '/api/preferences', reader.cookie, change);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { preferences: unknown }).preferences;
+}
+
+async function shownOnMe(server: ApiServer, cookie: string): Promise<unknown> {
+  const response = await call(server, 'GET', '/api/auth/me', cookie);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { preferences: unknown }).preferences;
+}
+
+async function readOptions(server: ApiServer, page: string, reader: Reader): Promise<unknown> {
+  const response = await call(server, 'GET', `/api/preferences/views/${page}`, reader.cookie);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { options: unknown }).options;
+}
+
+async function putOptions(server: ApiServer, page: string, reader: Reader, options: unknown, stored = options): Promise<void> {
+  const response = await call(server, 'PUT', `/api/preferences/views/${page}`, reader.cookie, options);
+  expect(`${response.status} ${await response.text()}`).toBe(`200 ${JSON.stringify({ options: stored })}`);
+}
+
+async function storeRaw(server: ApiServer, reader: Reader, page: string, options: unknown): Promise<void> {
+  await server.sql`
+    insert into user_view_options (user_id, page, options, updated_at)
+    values (${reader.userId}, ${page}, (${JSON.stringify(options)}::text)::jsonb, now())
+    on conflict (user_id, page) do update set options = excluded.options`;
+}
+
+async function storedPages(server: ApiServer, reader: Pick<Reader, 'userId'>): Promise<string[]> {
+  const rows: { page: string }[] = await server.sql`select page from user_view_options where user_id = ${reader.userId} order by page`;
+  return rows.map((row) => row.page);
+}
+
+async function preferenceRows(server: ApiServer, reader: Pick<Reader, 'userId'>): Promise<unknown[]> {
+  return server.sql`
+    select locale, week_start, theme, colour_scheme, start_page, hide_amounts, compact_tables, updated_at
+    from user_preferences where user_id = ${reader.userId}`;
+}
+
+async function accountIn(server: ApiServer, reader: Reader, key: string, currency = 'EUR'): Promise<string> {
+  const id = await seedAccount(server.sql, reader, key);
+  await server.sql`update accounts set currency = ${currency} where id = ${id}`;
+  return id;
+}
+
+async function bareMember(server: ApiServer, username: string): Promise<Pick<Reader, 'userId' | 'cookie'>> {
+  const user = await seedUser(server.app, username, null);
+  return { userId: user.id, cookie: await signedIn(server.app, user.id) };
+}
+
+function without(options: object, key: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(options).filter(([field]) => field !== key));
+}
+
+describe.skipIf(!databaseAvailable)('preferences', () => {
+  const shared = sharedServer({ clock: () => now });
+
+  const everyRoute: [Method, string, unknown][] = [
+    ['PATCH', '/api/preferences', { theme: 'dark' }],
+    ['GET', '/api/preferences/views/dashboard', undefined],
+    ['PUT', '/api/preferences/views/categories', categories],
+    ['DELETE', '/api/preferences/views/dashboard', undefined],
+  ];
+
+  test('every preference route needs a session and, during a forced password change, answers passwordChangeRequired and stores nothing', async () => {
+    const server = shared();
+    const routes = (await servedRoutes()).filter((route) => route.includes('/api/preferences'));
+    expect([...routes].sort()).toEqual([
+      'DELETE /api/preferences/views/:page',
+      'GET /api/preferences/views/:page',
+      'PATCH /api/preferences',
+      'PUT /api/preferences/views/:page',
+    ]);
+    for (const [method, path, body] of everyRoute)
+      await expectAnswer(await call(server, method, path, undefined, body), 401, 'signInRequired');
+    const alice = await seedReader(server.app, server.sql, 'forced-alice');
+    await server.app.users.setPassword(alice.userId, '$argon2id$x', true, apiServerStart);
+    for (const [method, path, body] of everyRoute)
+      await expectAnswer(await call(server, method, path, alice.cookie, body), 403, 'passwordChangeRequired');
+    expect(await preferenceRows(server, alice)).toEqual([]);
+    expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test('a fresh user reads the default preferences without a stored row, and a first change stores the defaults with the change', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'first-alice');
+    const other = await signedIn(server.app, alice.userId);
+    expect(await shownOnMe(server, alice.cookie)).toEqual(defaults);
+    expect(await preferenceRows(server, alice)).toEqual([]);
+    expect(await changed(server, alice, { theme: 'dark', hideAmounts: true })).toEqual({ ...defaults, theme: 'dark', hideAmounts: true });
+    expect(await preferenceRows(server, alice)).toEqual([
+      {
+        locale: 'en-DE',
+        week_start: 'monday',
+        theme: 'dark',
+        colour_scheme: 'mono',
+        start_page: 'dashboard',
+        hide_amounts: true,
+        compact_tables: false,
+        updated_at: apiServerStart,
+      },
+    ]);
+    now = later;
+    try {
+      expect(await changed(server, alice, { theme: 'light', locale: 'en-GB' })).toEqual({
+        ...defaults,
+        theme: 'light',
+        locale: 'en-GB',
+        hideAmounts: true,
+      });
+    } finally {
+      now = apiServerStart;
+    }
+    expect(await preferenceRows(server, alice)).toEqual([
+      {
+        locale: 'en-GB',
+        week_start: 'monday',
+        theme: 'light',
+        colour_scheme: 'mono',
+        start_page: 'dashboard',
+        hide_amounts: true,
+        compact_tables: false,
+        updated_at: later,
+      },
+    ]);
+    expect(await shownOnMe(server, other)).toEqual({ ...defaults, theme: 'light', locale: 'en-GB', hideAmounts: true });
+  });
+
+  test('PATCH accepts every listed value of each preference, alone or together, and reads every column back', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'values-alice');
+    let expected: Record<string, unknown> = { ...defaults };
+    for (const [key, values] of allowed)
+      for (const value of values) {
+        expected = { ...expected, [key]: value };
+        expect(await changed(server, alice, { [key]: value })).toEqual(expected);
+      }
+    const everything = {
+      locale: 'de-DE',
+      weekStart: 'sunday',
+      theme: 'dark',
+      colourScheme: 'rose-pine',
+      startPage: 'forecast',
+      hideAmounts: true,
+      compactTables: true,
+    };
+    expect(await changed(server, alice, everything)).toEqual(everything);
+    expect(await shownOnMe(server, alice.cookie)).toEqual(everything);
+    expect(await preferenceRows(server, alice)).toEqual([
+      {
+        locale: 'de-DE',
+        week_start: 'sunday',
+        theme: 'dark',
+        colour_scheme: 'rose-pine',
+        start_page: 'forecast',
+        hide_amounts: true,
+        compact_tables: true,
+        updated_at: apiServerStart,
+      },
+    ]);
+  });
+
+  test('PATCH refuses a value outside its list, a non-boolean switch, an unknown key even beside a valid one, a smuggled userId and an empty change', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'refused-alice');
+    const bob = await seedReader(server.app, server.sql, 'refused-bob');
+    expect(await changed(server, alice, { locale: 'en-GB' })).toEqual({ ...defaults, locale: 'en-GB' });
+    const refused: unknown[] = [
+      { locale: 'fr-FR' },
+      { locale: 'en-de' },
+      { locale: null },
+      { weekStart: 'saturday' },
+      { theme: 'Dark' },
+      { theme: 'sepia' },
+      { theme: null },
+      { colourScheme: 'solarized' },
+      { startPage: 'settings' },
+      { hideAmounts: 'true' },
+      { compactTables: 1 },
+      { theme: 'dark', fontSize: 'large' },
+      { theme: 'dark', userId: bob.userId },
+      {},
+    ];
+    for (const body of refused)
+      await expectAnswer(await call(server, 'PATCH', '/api/preferences', alice.cookie, body), 400, 'preferencesInvalid');
+    expect(await shownOnMe(server, alice.cookie)).toEqual({ ...defaults, locale: 'en-GB' });
+    expect(await preferenceRows(server, bob)).toEqual([]);
+  });
+
+  test('a fresh user reads the defaults of both view pages without a stored row', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'views-alice');
+    expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboardDefaults);
+    expect(await readOptions(server, 'categories', alice)).toEqual(categoriesDefaults);
+    expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test('PUT replaces the options of one page as a jsonb object with the newer time, and GET reads them back', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'replace-alice');
+    await putOptions(server, 'categories', alice, categoriesDefaults);
+    now = later;
+    try {
+      await putOptions(server, 'categories', alice, categories);
+    } finally {
+      now = apiServerStart;
+    }
+    expect(await readOptions(server, 'categories', alice)).toEqual(categories);
+    expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboardDefaults);
+    await putOptions(server, 'dashboard', alice, dashboard);
+    expect(
+      await server.sql`
+        select page, jsonb_typeof(options) as kind, options->>'history' as history, options->>'panelOpen' as panel,
+          options->>'includePending' as pending, updated_at
+        from user_view_options where user_id = ${alice.userId} order by page`,
+    ).toEqual([
+      { page: 'categories', kind: 'object', history: null, panel: 'false', pending: 'true', updated_at: later },
+      { page: 'dashboard', kind: 'object', history: '24m', panel: 'false', pending: null, updated_at: apiServerStart },
+    ]);
+    expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboard);
+  });
+
+  test('PUT accepts each history and refuses an unknown or missing field, a wrong type, an unknown section and the other page with viewOptionsInvalid', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'shape-alice');
+    for (const history of ['6m', '12m', '24m', 'all']) await putOptions(server, 'dashboard', alice, { ...dashboard, history });
+    await server.sql`delete from user_view_options where user_id = ${alice.userId}`;
+    const ids = Array.from({ length: 21 }, (_, index) => `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`);
+    const refused: [string, unknown][] = [
+      ['categories', { ...categories, colour: 'red' }],
+      ['categories', { ...categories, panelOpen: 'yes' }],
+      ['categories', { panelOpen: true, groupSmallShares: true }],
+      ['categories', dashboard],
+      ...Object.keys(categories).map((key): [string, unknown] => ['categories', without(categories, key)]),
+      ['dashboard', { ...dashboard, layout: 'wide' }],
+      ['dashboard', { ...dashboard, shadeWeekends: 'yes' }],
+      ['dashboard', { ...dashboard, sections: { ...dashboard.sections, footer: true } }],
+      ['dashboard', { ...dashboard, sections: { recentTransactions: true } }],
+      ['dashboard', { ...dashboard, history: '3m' }],
+      ['dashboard', { ...dashboard, history: '36m' }],
+      ['dashboard', { ...dashboard, trendAccounts: [] }],
+      ['dashboard', { ...dashboard, trendAccounts: ['not-a-uuid'] }],
+      ['dashboard', { ...dashboard, trendAccounts: ids }],
+      ['dashboard', categories],
+      ...Object.keys(dashboard).map((key): [string, unknown] => ['dashboard', without(dashboard, key)]),
+    ];
+    for (const [page, body] of refused)
+      await expectAnswer(await call(server, 'PUT', `/api/preferences/views/${page}`, alice.cookie, body), 400, 'viewOptionsInvalid');
+    for (const body of [null, 'dashboard', [dashboard]])
+      await expectAnswer(await call(server, 'PUT', '/api/preferences/views/dashboard', alice.cookie, body), 400, 'invalidRequest');
+    expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test('PUT stores trend accounts lowercased once each in first-seen order, twenty at most after duplicates collapse', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'trend-alice');
+    const ids: string[] = [];
+    for (let index = 0; index < 20; index += 1) ids.push(await accountIn(server, alice, `trend-${index}`));
+    const [first = '', second = ''] = ids;
+    await putOptions(
+      server,
+      'dashboard',
+      alice,
+      { ...dashboard, trendAccounts: [second.toUpperCase(), first, second] },
+      {
+        ...dashboard,
+        trendAccounts: [second, first],
+      },
+    );
+    expect(await readOptions(server, 'dashboard', alice)).toEqual({ ...dashboard, trendAccounts: [second, first] });
+    await putOptions(server, 'dashboard', alice, { ...dashboard, trendAccounts: ids });
+    await putOptions(
+      server,
+      'dashboard',
+      alice,
+      { ...dashboard, trendAccounts: [...ids, first.toUpperCase()] },
+      { ...dashboard, trendAccounts: ids },
+    );
+    expect(await server.sql`select options->'trendAccounts' as ids from user_view_options where user_id = ${alice.userId}`).toEqual([
+      { ids },
+    ]);
+  });
+
+  test('PUT accepts readable accounts in one currency, an account the user only views and no trend accounts', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'readable-alice');
+    const bob = await seedReader(server.app, server.sql, 'readable-bob');
+    const euro = await accountIn(server, alice, 'readable-euro');
+    const otherEuro = await accountIn(server, alice, 'readable-other-euro');
+    const dollar = await accountIn(server, alice, 'readable-dollar', 'USD');
+    const viewedByBob = await accountIn(server, alice, 'readable-shared');
+    await grantViewer(server.sql, bob.userId, { accountId: viewedByBob });
+    await putOptions(server, 'dashboard', alice, { ...dashboard, trendAccounts: [euro, otherEuro] });
+    await putOptions(server, 'dashboard', alice, { ...dashboard, trendAccounts: [dollar] });
+    await putOptions(server, 'dashboard', alice, dashboard);
+    await putOptions(server, 'dashboard', bob, { ...dashboard, trendAccounts: [viewedByBob] });
+  });
+
+  test('PUT answers notFound for an account the user cannot read, also among two currencies, before viewOptionsInvalid for two currencies, and stores nothing', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'unreadable-alice');
+    const bob = await seedReader(server.app, server.sql, 'unreadable-bob');
+    const euro = await accountIn(server, alice, 'unreadable-euro');
+    const dollar = await accountIn(server, alice, 'unreadable-dollar', 'USD');
+    const foreign = await accountIn(server, bob, 'unreadable-foreign');
+    const viewedDollar = await accountIn(server, bob, 'unreadable-viewed', 'USD');
+    await grantViewer(server.sql, alice.userId, { accountId: viewedDollar });
+    for (const ids of [[euro, foreign], [foreign.toUpperCase()], [unknownId], [euro, dollar, foreign], [foreign, euro, dollar]])
+      await expectAnswer(
+        await call(server, 'PUT', '/api/preferences/views/dashboard', alice.cookie, { ...dashboard, trendAccounts: ids }),
+        404,
+        'notFound',
+      );
+    for (const ids of [
+      [euro, dollar],
+      [euro, viewedDollar],
+    ])
+      await expectAnswer(
+        await call(server, 'PUT', '/api/preferences/views/dashboard', alice.cookie, { ...dashboard, trendAccounts: ids }),
+        400,
+        'viewOptionsInvalid',
+      );
+    expect(await storedPages(server, alice)).toEqual([]);
+    const carol = await bareMember(server, 'unreadable-carol');
+    for (const ids of [[foreign], [unknownId]])
+      await expectAnswer(
+        await call(server, 'PUT', '/api/preferences/views/dashboard', carol.cookie, { ...dashboard, trendAccounts: ids }),
+        404,
+        'notFound',
+      );
+    expect(await storedPages(server, carol)).toEqual([]);
+  });
+
+  test('GET drops a trend account whose viewer share was revoked and reads null when none is left, keeping the stored list', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'revoked-alice');
+    const bob = await seedReader(server.app, server.sql, 'revoked-bob');
+    const kept = await accountIn(server, alice, 'revoked-kept');
+    const revoked = await accountIn(server, alice, 'revoked-gone');
+    for (const accountId of [kept, revoked]) await grantViewer(server.sql, bob.userId, { accountId });
+    const sent = { ...dashboard, trendAccounts: [kept, revoked] };
+    await putOptions(server, 'dashboard', bob, sent);
+    await server.sql`delete from account_access where account_id = ${revoked} and user_id = ${bob.userId}`;
+    expect(await readOptions(server, 'dashboard', bob)).toEqual({ ...dashboard, trendAccounts: [kept] });
+    await server.sql`delete from account_access where account_id = ${kept} and user_id = ${bob.userId}`;
+    expect(await readOptions(server, 'dashboard', bob)).toEqual({ ...dashboard, trendAccounts: null });
+    expect(await server.app.viewOptions.read(bob.userId, 'dashboard')).toEqual(sent);
+  });
+
+  test('GET of the categories page does not query the readable accounts', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'cheap-alice');
+    await putOptions(server, 'categories', alice, categories);
+    const readable = server.app.readableAccounts;
+    const currencies = readable.currencies;
+    readable.currencies = async () => {
+      throw new Error('readable accounts queried');
+    };
+    try {
+      expect(await readOptions(server, 'categories', alice)).toEqual(categories);
+    } finally {
+      readable.currencies = currencies;
+    }
+  });
+
+  test('GET reads a stored object field by field over the defaults and drops what no longer parses', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'stored-alice');
+    const own = await accountIn(server, alice, 'stored-own');
+    const read = async (page: string, stored: unknown, expected: unknown) => {
+      await storeRaw(server, alice, page, stored);
+      expect(await readOptions(server, page, alice)).toEqual(expected);
+    };
+    await read(
+      'dashboard',
+      { ...dashboard, history: '36m', sections: { recentTransactions: false, comingUp: 'no' }, footer: true },
+      {
+        ...dashboard,
+        history: '12m',
+        sections: { recentTransactions: false, comingUp: true },
+      },
+    );
+    expect(await server.sql`select jsonb_typeof(options) as kind from user_view_options where user_id = ${alice.userId}`).toEqual([
+      { kind: 'object' },
+    ]);
+    for (const stored of [null, 'broken', [true], { sections: 'none' }, { trendAccounts: ['abc'] }])
+      await read('dashboard', stored, dashboardDefaults);
+    await read('categories', 7, categoriesDefaults);
+    await read(
+      'dashboard',
+      { ...dashboardDefaults, panelOpen: false, history: '3m', trendAccounts: [own], legacy: 1 },
+      {
+        ...dashboardDefaults,
+        panelOpen: false,
+        trendAccounts: [own],
+      },
+    );
+    await read('dashboard', { trendAccounts: [own.toUpperCase(), own] }, { ...dashboardDefaults, trendAccounts: [own] });
+    await read(
+      'categories',
+      { panelOpen: true, groupSmallShares: false, showPending: true },
+      {
+        panelOpen: true,
+        groupSmallShares: false,
+        includePending: false,
+      },
+    );
+    await read(
+      'categories',
+      { panelOpen: false, includePending: true },
+      { panelOpen: false, groupSmallShares: true, includePending: true },
+    );
+  });
+
+  test('an unknown page answers notFound on every view route', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'pages-alice');
+    for (const page of ['forecast', 'Dashboard', 'settings']) {
+      await expectAnswer(await call(server, 'GET', `/api/preferences/views/${page}`, alice.cookie), 404, 'notFound');
+      await expectAnswer(await call(server, 'PUT', `/api/preferences/views/${page}`, alice.cookie, categories), 404, 'notFound');
+      await expectAnswer(await call(server, 'DELETE', `/api/preferences/views/${page}`, alice.cookie), 404, 'notFound');
+    }
+    expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test('DELETE resets only that page to its defaults and answers 204 also without a stored object', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'reset-alice');
+    await putOptions(server, 'categories', alice, categories);
+    await putOptions(server, 'dashboard', alice, dashboard);
+    await expectAnswer(await call(server, 'DELETE', '/api/preferences/views/categories', alice.cookie), 204);
+    expect(await storedPages(server, alice)).toEqual(['dashboard']);
+    expect(await readOptions(server, 'categories', alice)).toEqual(categoriesDefaults);
+    expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboard);
+    await expectAnswer(await call(server, 'DELETE', '/api/preferences/views/categories', alice.cookie), 204);
+  });
+
+  test('view options and preferences of one user stay apart from another user', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'apart-alice');
+    const bob = await seedReader(server.app, server.sql, 'apart-bob');
+    await putOptions(server, 'categories', alice, categories);
+    expect(await changed(server, alice, { theme: 'light', startPage: 'categories' })).toEqual({
+      ...defaults,
+      theme: 'light',
+      startPage: 'categories',
+    });
+    expect(await readOptions(server, 'categories', bob)).toEqual(categoriesDefaults);
+    expect(await shownOnMe(server, bob.cookie)).toEqual(defaults);
+    await expectAnswer(await call(server, 'DELETE', '/api/preferences/views/categories', bob.cookie), 204);
+    expect(await readOptions(server, 'categories', alice)).toEqual(categories);
+  });
+
+  test('a user deleted during a PATCH or PUT answers signInRequired', async () => {
+    const server = shared();
+    const alice = await bareMember(server, 'deleted-alice');
+    const bob = await bareMember(server, 'deleted-bob');
+    const { preferences, viewOptions } = server.app;
+    const change = preferences.change;
+    const replace = viewOptions.replace;
+    preferences.change = async (userId, values, at) => {
+      await server.sql`delete from users where id = ${userId}`;
+      return change.call(preferences, userId, values, at);
+    };
+    viewOptions.replace = async (userId, page, options, at) => {
+      await server.sql`delete from users where id = ${userId}`;
+      return replace.call(viewOptions, userId, page, options, at);
+    };
+    try {
+      await expectAnswer(await call(server, 'PATCH', '/api/preferences', alice.cookie, { theme: 'dark' }), 401, 'signInRequired');
+      await expectAnswer(await call(server, 'PUT', '/api/preferences/views/categories', bob.cookie, categories), 401, 'signInRequired');
+    } finally {
+      preferences.change = change;
+      viewOptions.replace = replace;
+    }
+    expect(await preferenceRows(server, alice)).toEqual([]);
+    expect(await storedPages(server, bob)).toEqual([]);
+  });
+});

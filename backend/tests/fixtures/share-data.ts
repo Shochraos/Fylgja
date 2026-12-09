@@ -21,6 +21,16 @@ const accessTables: Readonly<Record<ShareKind, { readonly table: string; readonl
   manualAccount: { table: 'manual_account_access', item: 'account_id' },
 };
 
+const shareBases: Readonly<Record<ShareKind, string>> = {
+  account: '/api/accounts',
+  depot: '/api/depots',
+  manualAccount: '/api/manual-accounts',
+};
+
+export function sharesPath(kind: ShareKind, itemId: string): string {
+  return `${shareBases[kind]}/${itemId}/shares`;
+}
+
 export interface ShareFixture {
   readonly server: ApiServer;
   readonly sql: SQL;
