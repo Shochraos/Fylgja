@@ -35,6 +35,7 @@ import { PostgresUserStore } from '../storage/postgres-users';
 import { PostgresViewOptions } from '../storage/postgres-view-options';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
+import { maxConcurrentRuns } from '../sync-jobs/run-capacity';
 import type { ServerSettings } from './server-settings';
 
 export interface AppContext {
@@ -135,6 +136,6 @@ export function createAppContext(
     bankLogins: new PostgresBankLogins(db, bankCredentials),
     loginRuns,
     bankTransport,
-    runner: new LoginRunner((loginId, kind) => runLoginJob(jobDeps, loginId, kind), clock),
+    runner: new LoginRunner((loginId, kind) => runLoginJob(jobDeps, loginId, kind), clock, maxConcurrentRuns),
   };
 }

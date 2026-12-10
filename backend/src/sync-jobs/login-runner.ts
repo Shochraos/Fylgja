@@ -14,12 +14,28 @@ interface RunningJob extends RunningRun {
 export class LoginRunner {
   readonly #job: (loginId: string, kind: RunKind) => Promise<unknown>;
   readonly #clock: () => Date;
+  readonly #capacity: number;
   readonly #running = new Map<string, RunningJob>();
   readonly #reserved = new Set<string>();
+  readonly #waiting: (() => void)[] = [];
+  #active = 0;
 
-  constructor(job: (loginId: string, kind: RunKind) => Promise<unknown>, clock: () => Date) {
+  constructor(job: (loginId: string, kind: RunKind) => Promise<unknown>, clock: () => Date, capacity: number) {
     this.#job = job;
     this.#clock = clock;
+    this.#capacity = capacity;
+  }
+
+  async #inTurn(loginId: string, kind: RunKind): Promise<void> {
+    if (this.#active < this.#capacity) this.#active += 1;
+    else await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    try {
+      await this.#job(loginId, kind);
+    } finally {
+      const next = this.#waiting.shift();
+      if (next === undefined) this.#active -= 1;
+      else next();
+    }
   }
 
   #busy(loginId: string): boolean {
@@ -30,7 +46,7 @@ export class LoginRunner {
     if (this.#busy(loginId)) return 'runInProgress';
     const startedAt = this.#clock();
     const done = Promise.resolve()
-      .then(() => this.#job(loginId, kind))
+      .then(() => this.#inTurn(loginId, kind))
       .then(
         () => undefined,
         () => undefined,

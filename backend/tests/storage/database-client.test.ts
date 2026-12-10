@@ -9,7 +9,7 @@ import { closeDatabase, type Database, openDatabase } from '../../src/storage/da
 import { clearDatabaseClientEnvironment } from '../../src/storage/database-client-environment';
 import { type DatabaseSettings, type DatabaseSettingsProblem, readDatabaseSettings } from '../../src/storage/database-settings';
 import { openMigratedDatabase } from '../../src/storage/migrated-database';
-import { sqlOptions } from '../../src/storage/sql-options';
+import { poolConnections, sqlOptions } from '../../src/storage/sql-options';
 import { withClient } from '../fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 import { unusedDatabase } from '../fixtures/unused-database';
@@ -288,7 +288,7 @@ test('after clearing, the client holds only our settings and Bun defaults', asyn
     database: 'ledger',
     username: 'owner',
     password: tcp.password,
-    max: 10,
+    max: poolConnections,
     prepare: true,
     query: '',
     sslMode: 0,

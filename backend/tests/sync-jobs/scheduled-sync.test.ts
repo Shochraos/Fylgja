@@ -11,6 +11,7 @@ import { PostgresLoginRuns } from '../../src/storage/postgres-login-runs';
 import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
 import { runLoginJob } from '../../src/sync-jobs/login-job';
 import { LoginRunner, type StartResult } from '../../src/sync-jobs/login-runner';
+import { maxConcurrentRuns } from '../../src/sync-jobs/run-capacity';
 import { ScheduledSync } from '../../src/sync-jobs/scheduled-sync';
 import { seedBareUser } from '../fixtures/held-data';
 import { newKey, withClient } from '../fixtures/postgres-store';
@@ -205,7 +206,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
             transport: bank.transport,
             clock: fakeNow,
           };
-          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow);
+          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow, maxConcurrentRuns);
           const logs: string[] = [];
           const sync = new ScheduledSync({
             runner,
@@ -257,7 +258,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
             transport: bank.transport,
             clock: fakeNow,
           };
-          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow);
+          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow, maxConcurrentRuns);
           const logs: string[] = [];
           const sync = new ScheduledSync({
             runner,
