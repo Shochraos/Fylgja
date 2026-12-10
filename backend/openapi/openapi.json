@@ -3863,8 +3863,20 @@
         "summary": "Unlink the OIDC identity of the signed-in user"
       },
       "post": {
-        "description": "This request has no body, but like every request other than GET it must send Content-Type: application/json and an allowed Origin header.",
         "operationId": "postApiAuthOidcLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "current": {}
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -3894,7 +3906,8 @@
                     "error": {
                       "enum": [
                         "invalidRequest",
-                        "oidcNotConfigured"
+                        "oidcNotConfigured",
+                        "currentPasswordRejected"
                       ],
                       "type": "string"
                     }
@@ -3906,7 +3919,7 @@
                 }
               }
             },
-            "description": "invalidRequest, oidcNotConfigured"
+            "description": "invalidRequest, oidcNotConfigured, currentPasswordRejected"
           },
           "401": {
             "content": {
@@ -3953,6 +3966,28 @@
             },
             "description": "passwordChangeRequired, originRejected"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "tooManyAttempts"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "tooManyAttempts"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -3976,7 +4011,7 @@
             "description": "oidcDiscoveryFailed"
           }
         },
-        "summary": "Start linking an OIDC identity to the signed-in user"
+        "summary": "Start linking an OIDC identity to the signed-in user, confirmed with the current password"
       }
     },
     "/api/auth/oidc/start": {

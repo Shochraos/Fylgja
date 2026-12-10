@@ -1,6 +1,7 @@
 import type { AuthFailure } from './auth-failure';
 import type { SessionStore, UserRecord, UserStore } from './auth-store';
-import { hashPassword, verifyPassword } from './password-hashing';
+import { type CurrentPasswordCheck, confirmCurrentPassword } from './current-password';
+import { hashPassword } from './password-hashing';
 import { isAcceptablePassword } from './password-policy';
 import type { SignInThrottle } from './sign-in-throttle';
 
@@ -26,17 +27,8 @@ function needsCurrentPassword(user: UserRecord): boolean {
   return !user.mustChangePassword && user.passwordHash !== null;
 }
 
-async function checkCurrentPassword(
-  throttle: SignInThrottle,
-  { user, ip }: PasswordChangeCaller,
-  current: unknown,
-): Promise<'accepted' | AuthFailure> {
-  if (!needsCurrentPassword(user)) return 'accepted';
-  if (throttle.isBlocked(user.username, ip)) return 'tooManyAttempts';
-  throttle.recordFailure(user.username, ip);
-  if (typeof current !== 'string' || !(await verifyPassword(current, user.passwordHash))) return 'currentPasswordRejected';
-  throttle.recordSuccess(user.username, ip);
-  return 'accepted';
+function checkCurrentPassword(throttle: SignInThrottle, caller: PasswordChangeCaller, current: unknown): Promise<CurrentPasswordCheck> {
+  return needsCurrentPassword(caller.user) ? confirmCurrentPassword(throttle, caller, current) : Promise.resolve('accepted');
 }
 
 export async function changePassword(

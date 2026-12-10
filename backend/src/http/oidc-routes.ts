@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
 import type { OidcFlowPurpose, OidcFlowRecord, UserRecord } from '../auth/auth-store';
+import { confirmCurrentPassword } from '../auth/current-password';
 import type { OidcClientConfig, OidcProvider } from '../auth/oidc-client';
 import { oidcRedirectUri, openClientSecret } from '../auth/oidc-settings';
 import { beginOidcFlow, linkMayProceed, signInWithOidc } from '../auth/oidc-sign-in';
@@ -10,9 +11,11 @@ import { fail } from './api-failure';
 import type { ApiReason } from './api-reasons';
 import type { AppContext } from './app-context';
 import { clearOidcCookie, readOidcCookie, setOidcCookie } from './cookies';
-import { callbackParameters, linkStartResponse } from './oidc-schemas';
-import { bodylessWrite } from './openapi-requests';
+import { jsonBody, jsonObject } from './json-body';
+import { callbackParameters, linkBody, linkStartResponse } from './oidc-schemas';
+import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses, redirectResponses } from './openapi-responses';
+import { rateLimitAddress } from './rate-limit-address';
 import { resolveSession } from './request-auth';
 import { sessionGuard, signedInFailures } from './session-guard';
 import { startSession } from './session-start';
@@ -152,18 +155,23 @@ export function createOidcRoutes(context: AppContext) {
     .post(
       '/link',
       describeRoute({
-        summary: 'Start linking an OIDC identity to the signed-in user',
-        description: bodylessWrite,
+        summary: 'Start linking an OIDC identity to the signed-in user, confirmed with the current password',
+        requestBody: requiredJsonBody,
         responses: {
           200: describedJson('Authorization URL to open in the browser', linkStartResponse),
-          ...failureResponses(...sessionFailures, 'oidcNotConfigured', 'oidcDiscoveryFailed'),
+          ...failureResponses(...sessionFailures, 'oidcNotConfigured', 'oidcDiscoveryFailed', 'currentPasswordRejected', 'tooManyAttempts'),
         },
       }),
       writes,
       signedIn,
+      jsonObject,
+      jsonBody(linkBody),
       async (c) => {
         const loaded = await loadProvider(context);
         if (typeof loaded === 'string') return fail(c, loaded);
+        const caller = { user: c.var.user, ip: rateLimitAddress(c.var.clientIp) };
+        const confirmed = await confirmCurrentPassword(context.throttle, caller, c.req.valid('json').current);
+        if (confirmed !== 'accepted') return fail(c, confirmed);
         const { url, binding } = await startFlow(context, loaded, 'link', c.var.user.id);
         setOidcCookie(c, binding);
         return c.json({ url: url.href }, 200);

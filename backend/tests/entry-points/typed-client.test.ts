@@ -20,7 +20,7 @@ export async function loginFailure(client: ApiClient): Promise<string | undefine
 }
 
 export async function oidcLinkUrl(client: ApiClient): Promise<string | undefined> {
-  const response = await client.api.auth.oidc.link.$post(undefined, jsonType);
+  const response = await client.api.auth.oidc.link.$post({ json: {} });
   if (response.status === 200) return (await response.json()).url;
   if (response.status === 400 || response.status === 502) return (await response.json()).error;
   return undefined;
