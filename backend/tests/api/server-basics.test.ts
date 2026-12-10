@@ -68,6 +68,7 @@ const reasonStatuses = [
   'credentialsInvalid 400',
   'labelInvalid 400',
   'loginDuplicate 409',
+  'loginLimitReached 409',
   'runInProgress 409',
   'bankUnsupported 400',
   'recoveryFailed 500',

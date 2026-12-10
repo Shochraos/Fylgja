@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { z } from 'zod';
 import { fakeIng, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { ingWebSignInRule } from '../../src/banking/fints/ing-web-sign-in';
+import { maxLoginsPerUser } from '../../src/banking/login-limits';
 import { runResults } from '../../src/banking/run-summary';
 import { sealText } from '../../src/crypto/sealed-text';
 import { createBankLoginRoutes } from '../../src/http/bank-login-routes';
@@ -305,6 +306,24 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
         const login = await createdLogin(harness, cookie, { ...newLogin, ...credentials });
         expect(await harness.server.app.bankCredentials.open(login.id)).toEqual({ kind: 'opened', credentials });
       }
+    });
+  });
+
+  test('a member holds at most twenty bank logins, counted per member and also when several are added at once', async () => {
+    await withBankHarness(async (harness) => {
+      const alice = await member(harness, 'alice');
+      const bob = await member(harness, 'bob');
+      const numbered = (index: number) => ({ ...newLogin, username: `limit-user-${index}` });
+      const add = (index: number) => harness.call('POST', '/api/bank-logins', alice.cookie, numbered(index));
+      for (let index = 0; index < maxLoginsPerUser - 1; index += 1) await createdLogin(harness, alice.cookie, numbered(index));
+      const together = await Promise.all([20, 21, 22, 23].map(add));
+      expect(together.map((response) => response.status).sort()).toEqual([201, 409, 409, 409]);
+      await expectFailure(await add(24), 409, 'loginLimitReached');
+      const held = await loginsOf(harness, alice.cookie);
+      expect(held).toHaveLength(maxLoginsPerUser);
+      await createdLogin(harness, bob.cookie, numbered(0));
+      expect((await harness.call('DELETE', `/api/bank-logins/${held[0]?.id}`, alice.cookie)).status).toBe(204);
+      await createdLogin(harness, alice.cookie, numbered(25));
     });
   });
 

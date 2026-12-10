@@ -5197,7 +5197,8 @@
                   "properties": {
                     "error": {
                       "enum": [
-                        "loginDuplicate"
+                        "loginDuplicate",
+                        "loginLimitReached"
                       ],
                       "type": "string"
                     }
@@ -5209,7 +5210,7 @@
                 }
               }
             },
-            "description": "loginDuplicate"
+            "description": "loginDuplicate, loginLimitReached"
           }
         },
         "summary": "Add a bank login with its username and PIN, stored sealed and never returned"

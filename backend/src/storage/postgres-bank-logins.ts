@@ -1,7 +1,8 @@
-import { and, asc, eq, TransactionRollbackError } from 'drizzle-orm';
+import { and, asc, count, eq, TransactionRollbackError } from 'drizzle-orm';
 import type { BankCredentials } from '../banking/bank-credentials';
 import { requireValid } from '../banking/fints/checks';
-import type { Database } from './database';
+import { maxLoginsPerUser } from '../banking/login-limits';
+import type { Database, Transaction } from './database';
 import type { PostgresBankCredentials } from './postgres-bank-credentials';
 import { hasPostgresError } from './postgres-errors';
 import { deleteLoginsWithData } from './postgres-login-deletion';
@@ -21,6 +22,7 @@ export interface NewBankLogin {
 export type CreateBankLoginResult =
   | { readonly kind: 'created'; readonly id: string }
   | { readonly kind: 'loginDuplicate' }
+  | { readonly kind: 'loginLimitReached' }
   | { readonly kind: 'notFound' };
 
 const missingHolder = { sqlState: '23503', constraint: 'bank_logins_user_id_users_id_fk' } as const;
@@ -32,6 +34,11 @@ function selectLogins(db: Database, userId: string, loginId?: string) {
     .from(bankLogins)
     .where(loginId === undefined ? held : and(held, eq(bankLogins.id, loginId)))
     .orderBy(asc(bankLogins.createdAt), asc(bankLogins.id));
+}
+
+async function heldLoginCount(tx: Transaction, userId: string): Promise<number> {
+  const [row] = await tx.select({ held: count() }).from(bankLogins).where(eq(bankLogins.userId, userId));
+  return row?.held ?? 0;
 }
 
 export class PostgresBankLogins {
@@ -48,6 +55,7 @@ export class PostgresBankLogins {
   async create(userId: string, input: NewBankLogin, at: Date): Promise<CreateBankLoginResult> {
     if (!isUuid(userId)) return { kind: 'notFound' };
     const id = crypto.randomUUID();
+    let refused: 'loginDuplicate' | 'loginLimitReached' = 'loginDuplicate';
     try {
       return await this.#db.transaction(
         async (tx) => {
@@ -55,12 +63,16 @@ export class PostgresBankLogins {
           const saved = await this.#credentials.saveInTransaction(tx, id, input.credentials, at);
           if (saved === 'loginDuplicate') tx.rollback();
           requireValid(saved === 'saved', 'stateWriteFailed');
+          if ((await heldLoginCount(tx, userId)) > maxLoginsPerUser) {
+            refused = 'loginLimitReached';
+            tx.rollback();
+          }
           return { kind: 'created', id } as const;
         },
         { isolationLevel: 'read committed' },
       );
     } catch (error) {
-      if (error instanceof TransactionRollbackError) return { kind: 'loginDuplicate' };
+      if (error instanceof TransactionRollbackError) return { kind: refused };
       if (hasPostgresError(error, missingHolder)) return { kind: 'notFound' };
       throw error;
     }
