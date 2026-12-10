@@ -219,17 +219,17 @@ test.each([
   else expectSafeDiagnostic(result).toEqual(expected);
 });
 
-test('mt940: a reply with twenty segments of ten thousand repeated empty values is decoded without quadratic work', async () => {
+test('mt940: a reply with forty segments of ten thousand repeated empty values is decoded without quadratic work', async () => {
   const repeated = `HIKKU:9:1+CARD${'+'.repeat(10_004)}`;
   const { exchange, state } = editedBank('initial', (reply, request) =>
-    sendsOrder(request, 'HKKAZ') && state.edits === 0 ? withExtraSegments(reply, Array<string>(20).fill(repeated)) : reply,
+    sendsOrder(request, 'HKKAZ') && state.edits === 0 ? withExtraSegments(reply, Array<string>(40).fill(repeated)) : reply,
   );
   const started = performance.now();
   const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
   const elapsed = performance.now() - started;
   expect(state.edits).toBe(1);
   expect(result.kind).toBe('complete');
-  expect(elapsed).toBeLessThan(1_000);
+  expect(elapsed).toBeLessThan(2_000);
 });
 
 test('bank parameters that list one transaction nine hundred times are not written out once per entry on every answer', async () => {
@@ -274,9 +274,12 @@ test('a depot read leaves the MT535 payload to the reader and never runs the lib
   }
 });
 
-test('mt940: a booking text with a NUL character ends incomplete as bookingInvalid', async () => {
+test.each([
+  ['booking text', 'Fixture shop', 'Fixture\u0000shop'],
+  ['bank reference', 'NMSCNONREF', 'NMSCNONREF//BANK\u0000REF'],
+] as const)('mt940: a %s with a NUL character ends incomplete as bookingInvalid', async (_name, search, replacement) => {
   const { exchange, state } = editedBank('initial', (reply, request) =>
-    sendsOrder(request, 'HKKAZ') ? editFirstBinary(reply, (part) => part.replace('Fixture shop', 'Fixture\u0000shop')) : reply,
+    sendsOrder(request, 'HKKAZ') ? editFirstBinary(reply, (part) => changed(part, search, replacement)) : reply,
   );
   const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
   expect(state.edits).toBeGreaterThan(0);

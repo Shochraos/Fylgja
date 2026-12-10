@@ -32,7 +32,7 @@ Compose reads `.env` line by line and treats a few characters in an unquoted val
 
 The live check, a temporary command-line tool, also reads `FINANCE_TRACKER_ACCOUNTS` and `FINANCE_TRACKER_DEPOTS` from `.env`; [Temporary command-line steps](temporary-cli.md#settings-in-env) describes them.
 
-The server and the live check do not start while `NODE_TLS_REJECT_UNAUTHORIZED` is set to anything but `1`, because that variable switches off the certificate checks for the connections to the bank and the OIDC provider.
+The server and the live check do not start while `NODE_TLS_REJECT_UNAUTHORIZED` is set to anything other than `1` or an empty value, because that variable switches off the certificate checks for the connections to the bank and the OIDC provider.
 
 The FinTS product ID, the scheduled sync, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them through the API.
 
