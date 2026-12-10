@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { OidcClient, type OidcProvider } from '../../src/auth/oidc-client';
 import { openClientSecret } from '../../src/auth/oidc-settings';
@@ -226,6 +226,26 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     const response = await signInAs(server(), provider, 'subject-disabled');
     expect(response.headers.get('location')).toBe('/?error=accountDisabled');
     expect(cookieNamed(response, 'ft_session')).toBeUndefined();
+    expect(await server().sql`select count(*)::int as n from sessions where user_id = ${user.id as string}`).toEqual([{ n: 1 }]);
+  });
+
+  test('a user disabled while the callback runs gets no session', async () => {
+    await openRegistration();
+    const user = await signedInUser(server(), await signInAs(server(), provider, 'subject-straddle', { preferred_username: 'straddler' }));
+    const { sessions } = server().app;
+    const create = sessions.create.bind(sessions);
+    const spy = spyOn(sessions, 'create').mockImplementationOnce(async (...args: Parameters<typeof create>) => {
+      await server().sql`update users set disabled_at = now() where id = ${user.id as string}`;
+      return create(...args);
+    });
+    try {
+      const response = await signInAs(server(), provider, 'subject-straddle');
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(response.headers.get('location')).toBe('/?error=accountDisabled');
+      expect(cookieNamed(response, 'ft_session')).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
     expect(await server().sql`select count(*)::int as n from sessions where user_id = ${user.id as string}`).toEqual([{ n: 1 }]);
   });
 
@@ -466,6 +486,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
       fetch: async () => {
         requests += 1;
         await answer.promise;
+        if (requests === 1) discoveryNow += 5_000;
         return new Response('unavailable', { status: 503 });
       },
     });

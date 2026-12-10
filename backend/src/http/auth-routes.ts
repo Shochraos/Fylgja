@@ -4,7 +4,7 @@ import type { AppSettings } from '../auth/auth-store';
 import { signInLocally } from '../auth/local-sign-in';
 import { openClientSecret } from '../auth/oidc-settings';
 import { changePassword } from '../auth/password-change';
-import { registerLocalUser } from '../auth/registration';
+import { isRegistrationOpen, registerLocalUser } from '../auth/registration';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
@@ -40,7 +40,8 @@ export function createAuthRoutes(context: AppContext) {
       }),
       async (c) => {
         const settings = await context.appSettings.read();
-        return c.json({ registration: settings.registrationOpen, oidc: await oidcOption(context, settings) }, 200);
+        const registration = await isRegistrationOpen({ settings: context.appSettings, setup: context.setup });
+        return c.json({ registration, oidc: await oidcOption(context, settings) }, 200);
       },
     )
     .post(

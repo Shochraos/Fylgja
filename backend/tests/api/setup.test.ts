@@ -118,6 +118,33 @@ describe.skipIf(!databaseAvailable)('setup', () => {
     });
   });
 
+  test('a setup beyond the hashing limit is turned away at once without hashing', async () => {
+    await withServer(async ({ post }) => {
+      const hash = Bun.password.hash.bind(Bun.password);
+      const gate = Promise.withResolvers<void>();
+      const spy = spyOn(Bun.password, 'hash').mockImplementation(async (...args: Parameters<typeof hash>) => {
+        await gate.promise;
+        return hash(...args);
+      });
+      hashSpy = spy;
+      const early: number[] = [];
+      const pending = Array.from({ length: maxConcurrentHashing + 1 }, (_, index) =>
+        post('/api/setup', { username: `admin-${index}`, password }),
+      );
+      for (const answer of pending) answer.then((response) => early.push(response.status));
+      for (let attempt = 0; attempt < 300 && (early.length < 1 || spy.mock.calls.length < maxConcurrentHashing); attempt += 1) {
+        await Bun.sleep(10);
+      }
+      const turnedAway = [...early];
+      const hashing = spy.mock.calls.length;
+      gate.resolve();
+      const statuses = (await Promise.all(pending)).map((response) => response.status);
+      expect(turnedAway).toEqual([429]);
+      expect(hashing).toBe(maxConcurrentHashing);
+      expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+    });
+  });
+
   test('as many setups as may hash at once create exactly one admin, named after its username', async () => {
     await withServer(async ({ sql, post }) => {
       const responses = await Promise.all(

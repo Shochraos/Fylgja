@@ -69,7 +69,7 @@ export class OidcClient {
     if (cached !== undefined && now - cached.fetchedAt < discoveryCacheMs) return cached.provider;
     const provider = await this.#fetchProvider(issuer);
     if (provider === 'oidcDiscoveryFailed') {
-      this.#failedAt.set(issuer.href, now);
+      this.#failedAt.set(issuer.href, this.#clock());
       return provider;
     }
     this.#failedAt.delete(issuer.href);
