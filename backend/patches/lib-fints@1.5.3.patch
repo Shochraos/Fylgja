@@ -418,10 +418,10 @@ index ad209fd6853501c871e03ed9a3d9e3dc67ff27ca..1ff37a00608cf0ce75648b45384d89ab
          return [hkwpd];
      }
 diff --git a/dist/interactions/statementInteractionCAMT.js b/dist/interactions/statementInteractionCAMT.js
-index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..c43cbce40142cca3700d95f242f3e9b211999970 100644
+index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..870f8ad68957d03a3b67838ce4b1903c6d617bd7 100644
 --- a/dist/interactions/statementInteractionCAMT.js
 +++ b/dist/interactions/statementInteractionCAMT.js
-@@ -46,30 +46,42 @@ export class StatementInteractionCAMT extends CustomerOrderInteraction {
+@@ -46,30 +46,41 @@ export class StatementInteractionCAMT extends CustomerOrderInteraction {
                  // Parse all CAMT messages (one per booking day) and combine statements
                  const allStatements = [];
                  for (const camtMessage of camtMessages) {
@@ -467,12 +467,11 @@ index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..c43cbce40142cca3700d95f242f3e9b2
 +        }
 +    }
 +}
++const xmlDeclaration = /^(?:\xEF\xBB\xBF)?\s{0,16}<\?xml\s[^>]{0,256}\?>/;
 +function camtXml(camtMessage) {
-+    // The regex looks for the XML declaration `<?xml ... ?>`
-+    // and checks if it contains the attribute encoding="UTF-8".
-+    // The 'i' flag makes the match case-insensitive (e.g., for "utf-8").
-+    const isUtf8Encoded = /<\?xml[^>]*encoding="UTF-8"[^>]*\?>/i.test(camtMessage);
-+    if (!isUtf8Encoded) {
++    // Only an XML declaration at the start of the document, bounded in length, decides the encoding.
++    const declaration = xmlDeclaration.exec(camtMessage)?.[0];
++    if (declaration === undefined || !/encoding="UTF-8"/i.test(declaration)) {
 +        return camtMessage;
      }
 +    // camtMessage is initially encoded as 'latin1' (ISO-8859-1), but actually contains UTF-8 data.

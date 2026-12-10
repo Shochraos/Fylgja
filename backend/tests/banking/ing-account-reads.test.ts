@@ -147,6 +147,38 @@ test.each([
   expectSafeDiagnostic(await readWithNoted(format, change)).toEqual({ kind: 'incomplete', reason });
 });
 
+const sendsOrder = (request: string, order: string) => new RegExp(`(?:^|')${order}:\\d+:\\d+`).test(request);
+
+test('camt: a part that declares UTF-8 in its XML prolog is read as UTF-8', async () => {
+  const utf8AsLatin1 = Buffer.from('Fixture Bücher', 'utf8').toString('latin1');
+  const { exchange, state } = editedBank(
+    'initial',
+    (reply, request) =>
+      sendsOrder(request, 'HKCAZ')
+        ? editFirstBinary(reply, (part) => `<?xml version="1.0" encoding="UTF-8"?>${part.replace('Fixture shop', utf8AsLatin1)}`)
+        : reply,
+    'camt',
+  );
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect(state.edits).toBeGreaterThan(0);
+  expect(result.kind === 'complete' ? result.bookings.map((booking) => booking.description) : result).toContain('Fixture Bücher');
+});
+
+test('camt: a part of repeated unterminated XML prologs ends incomplete without superlinear work', async () => {
+  const hostile = '<?xml encoding="UTF-8"'.repeat(1_200);
+  const { exchange, state } = editedBank(
+    'initial',
+    (reply, request) => (sendsOrder(request, 'HKCAZ') && state.edits === 0 ? editFirstBinary(reply, () => hostile) : reply),
+    'camt',
+  );
+  const started = performance.now();
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  const elapsed = performance.now() - started;
+  expect(state.edits).toBe(1);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(elapsed).toBeLessThan(2_000);
+});
+
 test('camt: a floor in the MT942 part does not touch the camt pending part', async () => {
   const result = await createIngReader(fakeIng, fakeIngBank('pending-floor', 'camt').exchange, fakeNow)(fakeWindow);
   expect(result).toMatchObject({ kind: 'complete', pending: [{ ...fakePending }] });
