@@ -339,6 +339,21 @@ describe.skipIf(!databaseAvailable)('shares', () => {
       });
     });
 
+    test('promoting a disabled user to co-owner answers userNotFound and keeps the viewer row', async () => {
+      await withShares(async (fixture) => {
+        const { alice, sql, items } = fixture;
+        const dave = await seedBareUser(sql, 'dave');
+        expect(
+          (await send(fixture, 'POST', sharesPath('account', items.account), alice.cookie, { username: 'dave', role: 'viewer' })).status,
+        ).toBe(201);
+        await sql`update users set disabled_at = now() where id = ${dave}`;
+        const target = sharePath('account', items.account, dave);
+        await expectAnswer(await send(fixture, 'PUT', target, alice.cookie, { role: 'owner' }), 404, 'userNotFound');
+        expect((await accessRows(sql, 'account', items.account)).find((row) => row.user_id === dave)?.role).toBe('viewer');
+        await expectAnswer(await send(fixture, 'PUT', target, alice.cookie, { role: 'viewer' }), 204);
+      });
+    });
+
     test('demoting or revoking a co-owner deletes exactly their assignments on that account', async () => {
       await withShares(async (fixture) => {
         const { sql, db, alice, carol, items } = fixture;

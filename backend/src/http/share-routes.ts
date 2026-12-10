@@ -81,7 +81,7 @@ export function createShareRoutes(context: AppContext, kind: ShareKind) {
         requestBody: requiredJsonBody,
         responses: {
           204: { description: 'Role changed' },
-          ...failureResponses(...writeBase, ...accountOnly(kind, 'holderAccess', 'ibanTracked')),
+          ...failureResponses(...writeBase, ...accountOnly(kind, 'userNotFound', 'holderAccess', 'ibanTracked')),
         },
       }),
       writes,
