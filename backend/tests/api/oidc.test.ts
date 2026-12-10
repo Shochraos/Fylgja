@@ -492,6 +492,22 @@ describe.skipIf(!databaseAvailable)('OIDC outside a configured public URL and te
     });
   });
 
+  test('an open registration creates no user through OIDC until the first admin exists', async () => {
+    await withProvider({}, async (provider) => {
+      await withServer(
+        async (server) => {
+          await saveOidc(server, provider);
+          expect(await server.app.config.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
+          const refused = await signInAs(server, provider, 'subject-early', { preferred_username: 'early' });
+          expect(refused.headers.get('location')).toBe('/?error=registrationClosed');
+          expect(await oidcRowCounts(server)).toEqual({ users: 0, sessions: 0, identities: 0 });
+          expect(await (await server.get('/api/setup')).json()).toEqual({ needed: true });
+        },
+        { settings: { publicUrl }, oidcClient: new OidcClient({ allowInsecureRequests: true }) },
+      );
+    });
+  });
+
   test('the production OIDC client refuses a provider on plain HTTP', async () => {
     await withProvider({}, async (provider) => {
       await withServer(

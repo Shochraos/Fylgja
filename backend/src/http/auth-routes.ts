@@ -94,7 +94,10 @@ export function createAuthRoutes(context: AppContext) {
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password, displayName: body.displayName };
-        const result = await registerLocalUser({ users: context.users, settings: context.appSettings, now: context.clock() }, input);
+        const result = await registerLocalUser(
+          { users: context.users, settings: context.appSettings, setup: context.setup, now: context.clock() },
+          input,
+        );
         if (typeof result === 'string') return fail(c, result);
         await startNewUserSession(c, context, result);
         return c.json({ user: userJson(result) }, 201);

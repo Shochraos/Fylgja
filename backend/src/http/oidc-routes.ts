@@ -89,7 +89,9 @@ async function finishFlow(
   });
   if (claims === 'oidcRejected') return claims;
   const now = context.clock();
-  if (flow.purpose === 'signIn') return signInWithOidc({ identities: context.identities, settings: context.appSettings, now }, claims);
+  if (flow.purpose === 'signIn') {
+    return signInWithOidc({ identities: context.identities, settings: context.appSettings, setup: context.setup, now }, claims);
+  }
   if (flow.userId === null) return 'oidcFlowInvalid';
   return context.identities.link(flow.userId, claims.issuer, claims.subject, now);
 }
