@@ -179,6 +179,15 @@ test('camt: a part of repeated unterminated XML prologs ends incomplete without 
   expect(elapsed).toBeLessThan(2_000);
 });
 
+test('mt940: a booking text with a NUL character ends incomplete as bookingInvalid', async () => {
+  const { exchange, state } = editedBank('initial', (reply, request) =>
+    sendsOrder(request, 'HKKAZ') ? editFirstBinary(reply, (part) => part.replace('Fixture shop', 'Fixture\u0000shop')) : reply,
+  );
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect(state.edits).toBeGreaterThan(0);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'bookingInvalid' });
+});
+
 test('camt: a floor in the MT942 part does not touch the camt pending part', async () => {
   const result = await createIngReader(fakeIng, fakeIngBank('pending-floor', 'camt').exchange, fakeNow)(fakeWindow);
   expect(result).toMatchObject({ kind: 'complete', pending: [{ ...fakePending }] });

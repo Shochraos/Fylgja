@@ -4,6 +4,10 @@ import type { Booking, ClosingBalance, FailureReason, ReadWindow } from './types
 export type StatementOrder = 'HKKAZ' | 'HKCAZ';
 export const ingCamtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
 
+function isStorableText(value: unknown): value is string {
+  return typeof value === 'string' && !value.includes('\u0000');
+}
+
 function bookingDay(monthDay: unknown, { from, to }: ReadWindow): string {
   requireValid(typeof monthDay === 'string' && /^\d{4}$/.test(monthDay), 'bookingInvalid');
   const suffix = `-${monthDay.slice(0, 2)}-${monthDay.slice(2)}`;
@@ -52,8 +56,8 @@ function pageOf(statement: Record<string, unknown>, order: StatementOrder, openi
 export function entryTexts(entry: Record<string, unknown>, reason: FailureReason): { bankReference?: string; description?: string } {
   const { purpose, bookingText, bankReference } = entry;
   const description = purpose || bookingText;
-  requireValid(description === undefined || typeof description === 'string', reason);
-  requireValid(bankReference === undefined || typeof bankReference === 'string', reason);
+  requireValid(description === undefined || isStorableText(description), reason);
+  requireValid(bankReference === undefined || isStorableText(bankReference), reason);
   return { ...(bankReference ? { bankReference } : {}), ...(description ? { description } : {}) };
 }
 
