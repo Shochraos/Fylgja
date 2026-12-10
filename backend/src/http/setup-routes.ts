@@ -6,6 +6,7 @@ import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { newUserBody, signedInResponse } from './auth-schemas';
+import { hashingGuard } from './hashing-guard';
 import { jsonBody, jsonObject } from './json-body';
 import { requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
@@ -37,13 +38,21 @@ export function createSetupRoutes(context: AppContext) {
         security: [],
         responses: {
           201: describedJson('First admin created and signed in', signedInResponse),
-          ...failureResponses(...writeFailures, 'usernameInvalid', 'passwordInvalid', 'displayNameInvalid', 'setupClosed'),
+          ...failureResponses(
+            ...writeFailures,
+            'usernameInvalid',
+            'passwordInvalid',
+            'displayNameInvalid',
+            'setupClosed',
+            'tooManyAttempts',
+          ),
         },
       }),
       writeGuards(context.settings.publicUrl),
       setupOpen,
       jsonObject,
       jsonBody(newUserBody),
+      hashingGuard(context.hashing),
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password, displayName: body.displayName };

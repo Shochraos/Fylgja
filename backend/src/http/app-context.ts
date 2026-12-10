@@ -1,6 +1,7 @@
 import type { FinTSTransport } from 'lib-fints';
 import type { AccessStore } from '../access/item-access';
 import type { IdentityStore, OidcFlowStore, SessionStore, SettingsStore, SetupStore, UserAdminStore, UserStore } from '../auth/auth-store';
+import { HashingSlots } from '../auth/hashing-slots';
 import { OidcClient } from '../auth/oidc-client';
 import { SignInThrottle } from '../auth/sign-in-throttle';
 import { createIngTransport } from '../banking/fints/ing-transport';
@@ -49,6 +50,7 @@ export interface AppContext {
   readonly setup: SetupStore;
   readonly appSettings: SettingsStore;
   readonly throttle: SignInThrottle;
+  readonly hashing: HashingSlots;
   readonly userAdmin: UserAdminStore;
   readonly access: AccessStore;
   readonly accountReads: PostgresAccountReads;
@@ -111,6 +113,7 @@ export function createAppContext(
     setup: new PostgresSetupStore(db),
     appSettings: new ConfigSettingsStore(config),
     throttle: new SignInThrottle(() => clock().getTime()),
+    hashing: new HashingSlots(),
     userAdmin: new PostgresUserAdminStore(db),
     access: new PostgresAccessStore(db),
     accountReads: new PostgresAccountReads(db),

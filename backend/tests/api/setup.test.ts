@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { SQL } from 'bun';
+import { maxConcurrentHashing } from '../../src/auth/hashing-slots';
 import { verifyPassword } from '../../src/auth/password-hashing';
 import { setupStateResponse } from '../../src/http/setup-schemas';
 import { defaultPreferences } from '../../src/preferences/preference-values';
@@ -117,10 +118,10 @@ describe.skipIf(!databaseAvailable)('setup', () => {
     });
   });
 
-  test('ten setups sent at once create exactly one admin, named after its username', async () => {
+  test('as many setups as may hash at once create exactly one admin, named after its username', async () => {
     await withServer(async ({ sql, post }) => {
       const responses = await Promise.all(
-        Array.from({ length: 10 }, (_, index) => post('/api/setup', { username: `admin-${index}`, password })),
+        Array.from({ length: maxConcurrentHashing }, (_, index) => post('/api/setup', { username: `admin-${index}`, password })),
       );
       const created = responses.filter((response) => response.status === 201);
       expect(created).toHaveLength(1);

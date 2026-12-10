@@ -10,6 +10,7 @@ import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { authOptionsResponse, loginBody, meResponse, newUserBody, passwordBody, signedInResponse } from './auth-schemas';
 import { clearSessionCookie } from './cookies';
+import { hashingGuard } from './hashing-guard';
 import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
@@ -28,6 +29,7 @@ async function oidcOption(context: AppContext, settings: AppSettings): Promise<{
 export function createAuthRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
   const signedIn = sessionGuard(context, { duringPasswordChange: true });
+  const hashing = hashingGuard(context.hashing);
   return new Hono<ApiEnv>()
     .get(
       '/options',
@@ -55,6 +57,7 @@ export function createAuthRoutes(context: AppContext) {
       writes,
       jsonObject,
       jsonBody(loginBody),
+      hashing,
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password };
@@ -80,12 +83,14 @@ export function createAuthRoutes(context: AppContext) {
             'displayNameInvalid',
             'registrationClosed',
             'usernameTaken',
+            'tooManyAttempts',
           ),
         },
       }),
       writes,
       jsonObject,
       jsonBody(newUserBody),
+      hashing,
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password, displayName: body.displayName };

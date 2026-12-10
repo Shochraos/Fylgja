@@ -4311,6 +4311,28 @@
               }
             },
             "description": "usernameTaken"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "tooManyAttempts"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "tooManyAttempts"
           }
         },
         "security": [],
@@ -17615,6 +17637,28 @@
               }
             },
             "description": "originRejected, setupClosed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "tooManyAttempts"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "tooManyAttempts"
           }
         },
         "security": [],
