@@ -237,6 +237,7 @@ describe.skipIf(!databaseAvailable)('bank login runs', () => {
       try {
         const starts = await Promise.all(ids.map((id) => harness.call('POST', `/api/bank-logins/${id}/listing`, mallory.cookie)));
         expect(starts.map((response) => response.status)).toEqual(ids.map(() => 202));
+        for (let attempt = 0; attempt < 200 && harness.built() < maxConcurrentRuns; attempt += 1) await Bun.sleep(25);
         await Bun.sleep(300);
         const answered = await fetch(`${harness.server.base}/api/auth/me`, {
           headers: { cookie: victor.cookie },

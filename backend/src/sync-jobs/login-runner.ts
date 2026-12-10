@@ -39,7 +39,7 @@ export class LoginRunner {
   async #inTurn(loginId: string, kind: RunKind): Promise<void> {
     if (!(await this.#turn())) return;
     try {
-      await this.#job(loginId, kind);
+      if (!this.#stopped) await this.#job(loginId, kind);
     } finally {
       const next = this.#waiting.shift();
       if (next === undefined) this.#active -= 1;

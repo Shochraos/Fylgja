@@ -283,8 +283,8 @@ async function checkedWithConfig(
     const client = apiClient(`http://127.0.0.1:${server.port}`);
     return reported(label, await checkedThroughApi(context, client, database, bank), client.bodies);
   } finally {
-    await context.runner.settle(runSettleMs);
     await server?.stop(true);
+    await context.runner.stop(runSettleMs);
     await closeDatabase(db);
   }
 }

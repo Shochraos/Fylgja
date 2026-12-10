@@ -91,6 +91,31 @@ describe('scheduled sync pass', () => {
     expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
   });
 
+  test('a pass that cannot read the logins again starts no further login and reports the failure after its counts', async () => {
+    const bank = fakeRunner();
+    let reads = 0;
+    const logins = {
+      candidates: async () => {
+        reads += 1;
+        if (reads > 1) throw new Error('database gone');
+        return [login('login-a'), login('login-b')];
+      },
+    };
+    const { sync, logs } = scheduler({ runner: bank.runner, logins });
+    let settled = false;
+    const pass = sync.runPass().finally(() => {
+      settled = true;
+    });
+    await until(() => bank.starts.length === 1);
+    bank.release('login-a');
+    await until(() => settled || bank.starts.length === 2).catch(() => undefined);
+    const starts = [...bank.starts];
+    bank.release('login-b');
+    expect(starts).toEqual(['login-a:sync']);
+    expect(await pass).toEqual({ started: 1, skipped: 0 });
+    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.', 'Scheduled sync failed.']);
+  });
+
   test('a pass starts no further login once scheduled sync is switched off', async () => {
     const bank = fakeRunner();
     const { sync, logs } = scheduler({ runner: bank.runner, logins: fixedLogins([login('login-a'), login('login-b')]).logins });

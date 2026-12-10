@@ -106,11 +106,15 @@ export class ScheduledSync {
     let eligible: readonly ScheduledLogin[] | undefined = candidates;
     let started = 0;
     let skipped = 0;
+    let unreadable = false;
     try {
       for (const { id } of candidates) {
         if (this.#stopped || (wasEnabled && !this.#sync.enabled)) break;
         eligible ??= await this.#candidates();
-        if (eligible === undefined) break;
+        if (eligible === undefined) {
+          unreadable = true;
+          break;
+        }
         const login = eligible.find((candidate) => candidate.id === id);
         if (login === undefined) continue;
         if (this.#overdue(login) || this.#deps.runner.start(id, 'sync') === 'runInProgress') {
@@ -126,6 +130,7 @@ export class ScheduledSync {
     } finally {
       this.#deps.log(`Scheduled sync: ${started} started, ${skipped} skipped.`);
     }
+    if (unreadable) this.#deps.log('Scheduled sync failed.');
     return { started, skipped };
   }
 

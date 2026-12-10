@@ -221,6 +221,29 @@ describe('server stop', () => {
   });
 });
 
+describe('a stop in the tick that hands over a turn', () => {
+  test('the job that was just handed the turn does not start', async () => {
+    const calls: string[] = [];
+    const first = Promise.withResolvers<void>();
+    const runner = new LoginRunner(
+      (loginId: string) => {
+        calls.push(loginId);
+        return loginId === 'login-a' ? first.promise : Promise.resolve();
+      },
+      steppingClock(),
+      1,
+    );
+    expect(runner.start('login-a', 'sync')).toBe('started');
+    expect(runner.start('login-b', 'sync')).toBe('started');
+    await Bun.sleep(0);
+    first.resolve();
+    queueMicrotask(() => void runner.stop(200));
+    await runner.settle(1_000);
+    expect(calls).toEqual(['login-a']);
+    expect(runner.running('login-b')).toBeUndefined();
+  });
+});
+
 describe('exclusive writes', () => {
   test('an exclusive operation refuses runs and other exclusive operations until it ends, and is refused while a run holds the login', async () => {
     const { runner, calls, release } = gatedRunner();
