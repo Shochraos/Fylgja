@@ -6,10 +6,11 @@ import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { newUserBody, signedInResponse } from './auth-schemas';
+import { hashingGuard } from './hashing-guard';
 import { jsonBody, jsonObject } from './json-body';
 import { requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
-import { startSession } from './session-start';
+import { startNewUserSession } from './session-start';
 import { setupStateResponse } from './setup-schemas';
 import { userJson } from './user-json';
 import { writeFailures, writeGuards } from './write-guards';
@@ -37,19 +38,27 @@ export function createSetupRoutes(context: AppContext) {
         security: [],
         responses: {
           201: describedJson('First admin created and signed in', signedInResponse),
-          ...failureResponses(...writeFailures, 'usernameInvalid', 'passwordInvalid', 'displayNameInvalid', 'setupClosed'),
+          ...failureResponses(
+            ...writeFailures,
+            'usernameInvalid',
+            'passwordInvalid',
+            'displayNameInvalid',
+            'setupClosed',
+            'tooManyAttempts',
+          ),
         },
       }),
       writeGuards(context.settings.publicUrl),
       setupOpen,
       jsonObject,
       jsonBody(newUserBody),
+      hashingGuard(context.hashing),
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password, displayName: body.displayName };
         const result = await runSetup({ setup: context.setup, now: context.clock() }, input);
         if (typeof result === 'string') return fail(c, result);
-        await startSession(c, context, result);
+        await startNewUserSession(c, context, result);
         return c.json({ user: userJson(result) }, 201);
       },
     );

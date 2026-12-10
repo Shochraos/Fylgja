@@ -20,6 +20,7 @@ function gate(): Gate {
 }
 
 const firstStart = new Date('2026-02-01T12:00:00.000Z');
+const unlimited = Number.POSITIVE_INFINITY;
 
 function steppingClock() {
   let ticks = 0;
@@ -30,17 +31,66 @@ function at(seconds: number): Date {
   return new Date(firstStart.getTime() + 1_000 * seconds);
 }
 
-function gatedRunner() {
+function gatedRunner(capacity = unlimited) {
   const gates = new Map<string, Gate>();
   const calls: string[] = [];
-  const runner = new LoginRunner(async (loginId: string, kind: RunKind) => {
-    calls.push(`${loginId}:${kind}`);
-    const opened = gate();
-    gates.set(loginId, opened);
-    await opened.promise;
-  }, steppingClock());
+  const runner = new LoginRunner(
+    async (loginId: string, kind: RunKind) => {
+      calls.push(`${loginId}:${kind}`);
+      const opened = gate();
+      gates.set(loginId, opened);
+      await opened.promise;
+    },
+    steppingClock(),
+    capacity,
+  );
   return { runner, calls, release: (loginId: string) => gates.get(loginId)?.open() };
 }
+
+describe('run capacity', () => {
+  test('only as many jobs as the capacity run at once, and the others wait in start order while counting as running', async () => {
+    const { runner, calls, release } = gatedRunner(2);
+    for (const loginId of ['login-a', 'login-b', 'login-c', 'login-d']) expect(runner.start(loginId, 'sync')).toBe('started');
+    await Bun.sleep(0);
+    expect(calls).toEqual(['login-a:sync', 'login-b:sync']);
+    expect(runner.running('login-d')).toEqual({ kind: 'sync', startedAt: at(3) });
+    expect(runner.start('login-d', 'listing')).toBe('runInProgress');
+    expect(await runner.exclusive('login-c', async () => 'ran')).toBe('runInProgress');
+    release('login-a');
+    await runner.finished('login-a');
+    await Bun.sleep(0);
+    expect(calls).toEqual(['login-a:sync', 'login-b:sync', 'login-c:sync']);
+    release('login-c');
+    await runner.finished('login-c');
+    await Bun.sleep(0);
+    expect(calls).toEqual(['login-a:sync', 'login-b:sync', 'login-c:sync', 'login-d:sync']);
+    release('login-b');
+    release('login-d');
+    await runner.settle(1_000);
+    expect(['login-a', 'login-b', 'login-c', 'login-d'].map((loginId) => runner.running(loginId))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  test('a failed job frees its place for the next one', async () => {
+    const calls: string[] = [];
+    const runner = new LoginRunner(
+      async (loginId: string) => {
+        calls.push(loginId);
+        throw new Error('job failed');
+      },
+      steppingClock(),
+      1,
+    );
+    expect(runner.start('login-a', 'sync')).toBe('started');
+    expect(runner.start('login-b', 'sync')).toBe('started');
+    await runner.settle(1_000);
+    expect(calls).toEqual(['login-a', 'login-b']);
+  });
+});
 
 describe('one run per login', () => {
   test('a second start of the same login answers runInProgress while the first runs and leaves its kind and start time', async () => {
@@ -89,7 +139,7 @@ describe('one run per login', () => {
         throw new Error('job failed');
       },
     ]) {
-      const runner = new LoginRunner(job, steppingClock());
+      const runner = new LoginRunner(job, steppingClock(), unlimited);
       expect(runner.start('login-a', 'sync')).toBe('started');
       await runner.finished('login-a');
       expect(runner.running('login-a')).toBeUndefined();
@@ -136,17 +186,61 @@ describe('shutdown wait', () => {
     await settling;
     expect(settled).toBe(true);
 
-    const hanging = new LoginRunner(() => new Promise(() => {}), steppingClock());
+    const hanging = new LoginRunner(() => new Promise(() => {}), steppingClock(), unlimited);
     hanging.start('login-a', 'sync');
     const started = performance.now();
     await hanging.settle(50);
     expect(performance.now() - started).toBeGreaterThanOrEqual(45);
     expect(hanging.running('login-a')).toEqual({ kind: 'sync', startedAt: at(0) });
 
-    const idle = new LoginRunner(async () => {}, steppingClock());
+    const idle = new LoginRunner(async () => {}, steppingClock(), unlimited);
     const idleStarted = performance.now();
     await idle.settle(10_000);
     expect(performance.now() - idleStarted).toBeLessThan(1_000);
+  });
+});
+
+describe('server stop', () => {
+  test('stop waits for the running jobs and never starts a job that still waits for its turn or comes later', async () => {
+    const { runner, calls, release } = gatedRunner(1);
+    expect(runner.start('login-a', 'sync')).toBe('started');
+    expect(runner.start('login-b', 'sync')).toBe('started');
+    await Bun.sleep(0);
+    const stopping = runner.stop(200);
+    release('login-a');
+    await stopping;
+    release('login-b');
+    expect(runner.start('login-c', 'sync')).toBe('started');
+    for (const loginId of ['login-b', 'login-c']) {
+      await Bun.sleep(5);
+      release(loginId);
+    }
+    await runner.settle(1_000);
+    expect(calls).toEqual(['login-a:sync']);
+    expect(['login-a', 'login-b', 'login-c'].map((loginId) => runner.running(loginId))).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe('a stop in the tick that hands over a turn', () => {
+  test('the job that was just handed the turn does not start', async () => {
+    const calls: string[] = [];
+    const first = Promise.withResolvers<void>();
+    const runner = new LoginRunner(
+      (loginId: string) => {
+        calls.push(loginId);
+        return loginId === 'login-a' ? first.promise : Promise.resolve();
+      },
+      steppingClock(),
+      1,
+    );
+    expect(runner.start('login-a', 'sync')).toBe('started');
+    expect(runner.start('login-b', 'sync')).toBe('started');
+    await Bun.sleep(0);
+    first.resolve();
+    queueMicrotask(() => void runner.stop(200));
+    await runner.settle(1_000);
+    expect(calls).toEqual(['login-a']);
+    expect(runner.running('login-b')).toBeUndefined();
   });
 });
 
@@ -216,7 +310,7 @@ describe('exclusive writes', () => {
   });
 
   test('an exclusive operation that throws releases its logins and passes the error on', async () => {
-    const runner = new LoginRunner(async () => {}, steppingClock());
+    const runner = new LoginRunner(async () => {}, steppingClock(), unlimited);
     await expect(
       runner.exclusive('login-a', async () => {
         throw new Error('save failed');

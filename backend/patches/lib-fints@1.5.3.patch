@@ -245,6 +245,43 @@ index 96da595ca40b7afdf29b4e48546eac3062d557bb..5bf32adfc699099a1654e914b5ab3aea
 +        return balance;
 +    }
  }
+diff --git a/dist/decoder.js b/dist/decoder.js
+index 9e7e0ab998a9ce7b9ae9fd3a4090acc5782622db..96a6f4ec28e97b895687d343670227189c0183e1 100644
+--- a/dist/decoder.js
++++ b/dist/decoder.js
+@@ -32,11 +32,16 @@ export function decodeElements(text, elements, separator, version, context) {
+             if (Array.isArray(result)) {
+                 if (element.maxCount > 1) {
+                     if (elements.length === 1) {
+-                        result = [...result, value];
++                        result.push(value);
+                     }
+                     else {
+                         const currentValue = result[elementIndex];
+-                        result[elementIndex] = Array.isArray(currentValue) ? [...currentValue, value] : [value];
++                        if (Array.isArray(currentValue)) {
++                            currentValue.push(value);
++                        }
++                        else {
++                            result[elementIndex] = [value];
++                        }
+                     }
+                 }
+                 else {
+@@ -46,7 +51,12 @@ export function decodeElements(text, elements, separator, version, context) {
+             else {
+                 if (element.maxCount > 1) {
+                     const currentValue = result[element.name];
+-                    result[element.name] = Array.isArray(currentValue) ? [...currentValue, value] : [value];
++                    if (Array.isArray(currentValue)) {
++                        currentValue.push(value);
++                    }
++                    else {
++                        result[element.name] = [value];
++                    }
+                 }
+                 else {
+                     result[element.name] = value;
 diff --git a/dist/dialog.js b/dist/dialog.js
 index 0022e5d3a5007fb6f960912a71d000df8d366934..f562ffcd44de15fd3b64473ce0794d7840fc466b 100644
 --- a/dist/dialog.js
@@ -359,6 +396,46 @@ index 0d87f59aa8a0cec564a8d062d7c0327701e00192..4e1039f1210d535c8b7f761ec38974a9
          }
      }
  }
+diff --git a/dist/interactions/customerInteraction.js b/dist/interactions/customerInteraction.js
+index 0ddd97ac6de24f9b9648f2516ade5b2bcec5818f..91c44467a93f67492604745b0c1cb844063086bf 100644
+--- a/dist/interactions/customerInteraction.js
++++ b/dist/interactions/customerInteraction.js
+@@ -1,5 +1,20 @@
+ import { HITAN } from '../segments/HITAN.js';
+ import { HNHBK } from '../segments/HNHBK.js';
++// Writes each object once, so that entries sharing one object do not multiply the snapshot.
++function bankingInformationSnapshot(bankingInformation) {
++    const seen = new Map();
++    return JSON.stringify(bankingInformation, (_key, value) => {
++        if (typeof value !== 'object' || value === null) {
++            return value;
++        }
++        const known = seen.get(value);
++        if (known !== undefined) {
++            return { sameAs: known };
++        }
++        seen.set(value, seen.size);
++        return value;
++    });
++}
+ export class CustomerInteraction {
+     segId;
+     dialog;
+@@ -11,12 +26,12 @@ export class CustomerInteraction {
+     }
+     handleClientResponse(message) {
+         const clientResponse = this.handleBaseResponse(message);
+-        const currentBankingInformationSnapshot = JSON.stringify(this.dialog?.config.bankingInformation);
++        const currentBankingInformationSnapshot = bankingInformationSnapshot(this.dialog?.config.bankingInformation);
+         if (clientResponse.success && !clientResponse.requiresTan) {
+             this.handleResponse(message, clientResponse);
+         }
+         clientResponse.bankingInformationUpdated =
+-            currentBankingInformationSnapshot !== JSON.stringify(this.dialog?.config.bankingInformation);
++            currentBankingInformationSnapshot !== bankingInformationSnapshot(this.dialog?.config.bankingInformation);
+         return clientResponse;
+     }
+     parseHHDUC(tanChallengeHHDUC) {
 diff --git a/dist/interactions/initDialogInteraction.js b/dist/interactions/initDialogInteraction.js
 index fb1b0de93b76d1d60357678c89e28a8c332bba1c..93d2af745a3349c322cae84a2d395bc5274ba405 100644
 --- a/dist/interactions/initDialogInteraction.js
@@ -405,10 +482,10 @@ index fb1b0de93b76d1d60357678c89e28a8c332bba1c..93d2af745a3349c322cae84a2d395bc5
              this.config.selectedTanMethod.tanMediaRequirement > TanMediaRequirement.NotAllowed &&
              this.config.isTransactionSupported(HKTAB.Id)) {
 diff --git a/dist/interactions/portfolioInteraction.js b/dist/interactions/portfolioInteraction.js
-index ad209fd6853501c871e03ed9a3d9e3dc67ff27ca..1ff37a00608cf0ce75648b45384d89ab9a24a1ff 100644
+index ad209fd6853501c871e03ed9a3d9e3dc67ff27ca..439865c6eccbf7245d2c885897bf01405392596b 100644
 --- a/dist/interactions/portfolioInteraction.js
 +++ b/dist/interactions/portfolioInteraction.js
-@@ -37,7 +37,7 @@ export class PortfolioInteraction extends CustomerOrderInteraction {
+@@ -37,11 +37,15 @@ export class PortfolioInteraction extends CustomerOrderInteraction {
              currency: this.currency,
              priceQuality: this.priceQuality,
              maxEntries: this.maxEntries,
@@ -417,11 +494,19 @@ index ad209fd6853501c871e03ed9a3d9e3dc67ff27ca..1ff37a00608cf0ce75648b45384d89ab
          };
          return [hkwpd];
      }
+     handleResponse(response, clientResponse) {
++        // A caller that injects the transport reads and parses the HIWPD payloads itself.
++        if (this.dialog?.httpClient.transport) {
++            return;
++        }
+         // A response the bank spread over several messages arrives as several HIWPD
+         // segments carrying one continuous MT535 stream, so their payloads are joined.
+         const portfolioStatement = response
 diff --git a/dist/interactions/statementInteractionCAMT.js b/dist/interactions/statementInteractionCAMT.js
-index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..c43cbce40142cca3700d95f242f3e9b211999970 100644
+index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..870f8ad68957d03a3b67838ce4b1903c6d617bd7 100644
 --- a/dist/interactions/statementInteractionCAMT.js
 +++ b/dist/interactions/statementInteractionCAMT.js
-@@ -46,30 +46,42 @@ export class StatementInteractionCAMT extends CustomerOrderInteraction {
+@@ -46,30 +46,41 @@ export class StatementInteractionCAMT extends CustomerOrderInteraction {
                  // Parse all CAMT messages (one per booking day) and combine statements
                  const allStatements = [];
                  for (const camtMessage of camtMessages) {
@@ -467,12 +552,11 @@ index d6874b633ef0ba69c4bcd72491d8bbfb4aae2151..c43cbce40142cca3700d95f242f3e9b2
 +        }
 +    }
 +}
++const xmlDeclaration = /^(?:\xEF\xBB\xBF)?\s{0,16}<\?xml\s[^>]{0,256}\?>/;
 +function camtXml(camtMessage) {
-+    // The regex looks for the XML declaration `<?xml ... ?>`
-+    // and checks if it contains the attribute encoding="UTF-8".
-+    // The 'i' flag makes the match case-insensitive (e.g., for "utf-8").
-+    const isUtf8Encoded = /<\?xml[^>]*encoding="UTF-8"[^>]*\?>/i.test(camtMessage);
-+    if (!isUtf8Encoded) {
++    // Only an XML declaration at the start of the document, bounded in length, decides the encoding.
++    const declaration = xmlDeclaration.exec(camtMessage)?.[0];
++    if (declaration === undefined || !/encoding="UTF-8"/i.test(declaration)) {
 +        return camtMessage;
      }
 +    // camtMessage is initially encoded as 'latin1' (ISO-8859-1), but actually contains UTF-8 data.

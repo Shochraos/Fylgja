@@ -1,4 +1,5 @@
 import { configPathFrom } from '../config/app-config';
+import { certificateChecksDisabled, type TlsVerificationProblem } from '../crypto/tls-verification';
 import { readStoreSettings, type StoreSettingsProblem } from '../live-check/store-settings';
 import type { DatabaseSettings } from '../storage/database-settings';
 import { type ParsedCidr, parseTrustedProxies } from './trusted-proxy';
@@ -11,7 +12,7 @@ export interface ServerSettings {
   readonly configPath: string;
 }
 
-export type ServerSettingsProblem = StoreSettingsProblem | 'publicUrlInvalid' | 'trustedProxyInvalid';
+export type ServerSettingsProblem = StoreSettingsProblem | TlsVerificationProblem | 'publicUrlInvalid' | 'trustedProxyInvalid';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -38,6 +39,7 @@ function readPublicUrl(text: string | undefined): URL | undefined | 'publicUrlIn
 }
 
 export async function readServerSettings(env: Env): Promise<ServerSettings | ServerSettingsProblem> {
+  if (certificateChecksDisabled(env)) return 'tlsVerificationDisabled';
   const store = await readStoreSettings(env);
   if (typeof store === 'string') return store;
   const publicUrl = readPublicUrl(env.FINANCE_TRACKER_PUBLIC_URL);

@@ -82,6 +82,7 @@ export function createBankLoginRoutes(context: AppContext) {
             'labelInvalid',
             'credentialsInvalid',
             'loginDuplicate',
+            'loginLimitReached',
           ),
         },
       }),
@@ -98,7 +99,7 @@ export function createBankLoginRoutes(context: AppContext) {
         if (credentials === undefined) return fail(c, 'credentialsInvalid');
         const created = await context.bankLogins.create(c.var.user.id, { bankCode: ingBankCode, label, credentials }, context.clock());
         if (created.kind === 'notFound') return fail(c, 'signInRequired');
-        if (created.kind === 'loginDuplicate') return fail(c, 'loginDuplicate');
+        if (created.kind === 'loginDuplicate' || created.kind === 'loginLimitReached') return fail(c, created.kind);
         const login = await reads.login(c.var.user.id, created.id);
         return login === undefined ? fail(c, 'notFound') : c.json(login, 201);
       },

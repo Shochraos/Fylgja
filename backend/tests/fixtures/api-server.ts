@@ -93,7 +93,7 @@ async function withContext(
     try {
       await run(app, database, configPath);
     } finally {
-      await app.runner.settle(runSettleMs);
+      await app.runner.stop(runSettleMs);
       await closeDatabase(db);
     }
   });

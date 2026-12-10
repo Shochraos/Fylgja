@@ -34,10 +34,13 @@ export class PostgresDepotStore implements DepotStore {
     if (!depot) return failed('accountKeyMismatch');
     if (!isDepotStatement(statement, depotValueCurrency)) return failed('readResultInvalid');
     try {
-      await this.#db.transaction(async (tx) => {
-        const depotId = await this.#depotId(tx, depot);
-        await insertDepotSnapshot(tx, depotId, statement);
-      });
+      await this.#db.transaction(
+        async (tx) => {
+          const depotId = await this.#depotId(tx, depot);
+          await insertDepotSnapshot(tx, depotId, statement);
+        },
+        { isolationLevel: 'read committed' },
+      );
       return { kind: 'saved' };
     } catch (error) {
       return failed(storeFailureReason(error, 'deliveryFailed'));

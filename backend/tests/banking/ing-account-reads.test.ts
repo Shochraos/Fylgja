@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import type { FinTSTransport } from 'lib-fints';
-import { FinTSClient } from 'lib-fints';
+import { FinTSClient, Message, Mt535Parser } from 'lib-fints';
 import { accountDay } from '../../src/banking/fints/checks';
 import type { IngScenario } from '../../src/banking/fints/fake-ing-bank';
 import {
@@ -145,6 +145,145 @@ test.each([
   ['mt940', 'not records', (noted: unknown) => (Array.isArray(noted) ? noted.map(() => privateCanary) : noted), 'replyMalformed'],
 ] as const)('%s: pending statements that are %s end incomplete', async (format, _name, change, reason) => {
   expectSafeDiagnostic(await readWithNoted(format, change)).toEqual({ kind: 'incomplete', reason });
+});
+
+const sendsOrder = (request: string, order: string) => new RegExp(`(?:^|')${order}:\\d+:\\d+`).test(request);
+
+test('camt: a part that declares UTF-8 in its XML prolog is read as UTF-8', async () => {
+  const utf8AsLatin1 = Buffer.from('Fixture Bücher', 'utf8').toString('latin1');
+  const { exchange, state } = editedBank(
+    'initial',
+    (reply, request) =>
+      sendsOrder(request, 'HKCAZ')
+        ? editFirstBinary(reply, (part) => `<?xml version="1.0" encoding="UTF-8"?>${part.replace('Fixture shop', utf8AsLatin1)}`)
+        : reply,
+    'camt',
+  );
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect(state.edits).toBeGreaterThan(0);
+  expect(result.kind === 'complete' ? result.bookings.map((booking) => booking.description) : result).toContain('Fixture Bücher');
+});
+
+test('camt: a part of repeated unterminated XML prologs ends incomplete without superlinear work', async () => {
+  const hostile = '<?xml encoding="UTF-8"'.repeat(1_200);
+  const { exchange, state } = editedBank(
+    'initial',
+    (reply, request) => (sendsOrder(request, 'HKCAZ') && state.edits === 0 ? editFirstBinary(reply, () => hostile) : reply),
+    'camt',
+  );
+  const started = performance.now();
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  const elapsed = performance.now() - started;
+  expect(state.edits).toBe(1);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expect(elapsed).toBeLessThan(2_000);
+});
+
+const withExtraSegments = (reply: string, segments: readonly string[]) => {
+  const trailer = reply.lastIndexOf("'HNHBS:");
+  if (trailer < 0) throw new Error('no trailer');
+  return `${reply.slice(0, trailer)}'${segments.join("'")}${reply.slice(trailer)}`;
+};
+
+const segmentsOf = (reply: string, id?: string) =>
+  Message.decode(reply).segments.filter((segment) => id === undefined || segment.header.segId === id).length;
+const filledTo = (reply: string, total: number, segment: (index: number) => string, id?: string) =>
+  withExtraSegments(
+    reply,
+    Array.from({ length: total - segmentsOf(reply, id) }, (_, index) => segment(index)),
+  );
+const unknownSegment = () => 'XQ:99:1+x';
+const accountEntry = (index: number) => {
+  const number = String(1_000_000 + index).padStart(10, '0');
+  return `HIUPD:99:6+${number}::280:50010517+DE0050010517${number}+${fakeIng.userId}+1+EUR+H++++HKKAZ:1+HKSAL:1`;
+};
+const tanMethods = () =>
+  `HITANS:99:7+1+1+0+J:N:0:${['100', '2', 'M', 'HHD', '1', 'T', '6', '1', 'C', '9', 'N', '0', 'N', '0', '0', 'N', 'N', '00', '0', 'N', '0', '1', '1', '1', 'N', 'N'].join(':')}`;
+const refusedLogin = { kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' } as const;
+
+test.each([
+  ['1000 segments in a statement answer', 'HKKAZ', 1000, unknownSegment, undefined, 'complete'],
+  ['1001 segments in a statement answer', 'HKKAZ', 1001, unknownSegment, undefined, { kind: 'incomplete', reason: 'replyMalformed' }],
+  ['1001 segments in the login answer', 'HKSYN', 1001, unknownSegment, undefined, refusedLogin],
+  ['200 account entries in the login answer', 'HKSYN', 200, accountEntry, 'HIUPD', 'complete'],
+  ['201 account entries in the login answer', 'HKSYN', 201, accountEntry, 'HIUPD', refusedLogin],
+  ['16 TAN method segments in the login answer', 'HKSYN', 16, tanMethods, 'HITANS', 'complete'],
+  ['17 TAN method segments in the login answer', 'HKSYN', 17, tanMethods, 'HITANS', refusedLogin],
+] as const)('a bank answer is bounded in shape before the library works on it: %s', async (_name, order, total, segment, id, expected) => {
+  const { exchange, state } = editedBank('initial', (reply, request) =>
+    sendsOrder(request, order) && state.edits === 0 ? filledTo(reply, total, segment, id) : reply,
+  );
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect(state.edits).toBe(1);
+  if (expected === 'complete') expect(result.kind).toBe('complete');
+  else expectSafeDiagnostic(result).toEqual(expected);
+});
+
+test('mt940: a reply with forty segments of ten thousand repeated empty values is decoded without quadratic work', async () => {
+  const repeated = `HIKKU:9:1+CARD${'+'.repeat(10_004)}`;
+  const { exchange, state } = editedBank('initial', (reply, request) =>
+    sendsOrder(request, 'HKKAZ') && state.edits === 0 ? withExtraSegments(reply, Array<string>(40).fill(repeated)) : reply,
+  );
+  const started = performance.now();
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  const elapsed = performance.now() - started;
+  expect(state.edits).toBe(1);
+  expect(result.kind).toBe('complete');
+  expect(elapsed).toBeLessThan(2_000);
+});
+
+test('bank parameters that list one transaction nine hundred times are not written out once per entry on every answer', async () => {
+  const { exchange, state } = editedBank('initial', (reply, request) => {
+    if (!sendsOrder(request, 'HKSYN')) return reply;
+    const listed = changed(reply, /(HIPINS:5:1\+1\+1\+0\+4:30:8:::[^']*)/, `$1${':HKEKA:N'.repeat(900)}`);
+    return withExtraSegments(listed, [`HIEKAS:99:5+1+1+0+J:N:N:${'F'.repeat(20_000)}`]);
+  });
+  const stringify = JSON.stringify;
+  let longest = 0;
+  JSON.stringify = ((...args: Parameters<typeof JSON.stringify>) => {
+    const text: unknown = stringify.apply(JSON, args);
+    if (typeof text === 'string') longest = Math.max(longest, text.length);
+    return text;
+  }) as typeof JSON.stringify;
+  try {
+    const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+    expect(result.kind).toBe('complete');
+  } finally {
+    JSON.stringify = stringify;
+  }
+  expect(state.edits).toBe(1);
+  expect(longest).toBeGreaterThan(20_000);
+  expect(longest).toBeLessThan(200_000);
+});
+
+test('a depot read leaves the MT535 payload to the reader and never runs the library parser on it', async () => {
+  const profile: IngLoginProfile = { ...login, accounts: [], depots: [fakeDepot] };
+  const hostile = `\r\n:16R:FIN\r\n:35B:ISIN DE0005190003\r\n:70E::HOLD//1${'+'.repeat(320)}\r\n:16S:FIN\r\n`;
+  const untouched = editedBank('depot', (reply) => reply);
+  const edited = editedBank('depot', (reply, request) => (sendsOrder(request, 'HKWPD') ? editFirstBinary(reply, () => hostile) : reply));
+  const libraryParse = spyOn(Mt535Parser.prototype, 'parse');
+  try {
+    const complete = await createIngConnection(profile, untouched.exchange, fakeNow).readDepot(fakeDepot.depotKey);
+    const refused = await createIngConnection(profile, edited.exchange, fakeNow).readDepot(fakeDepot.depotKey);
+    expect(complete.kind).toBe('complete');
+    expect(edited.state.edits).toBe(1);
+    expectSafeDiagnostic(refused).toEqual({ kind: 'incomplete', reason: 'depotInvalid' });
+    expect(libraryParse).toHaveBeenCalledTimes(0);
+  } finally {
+    libraryParse.mockRestore();
+  }
+});
+
+test.each([
+  ['booking text', 'Fixture shop', 'Fixture\u0000shop'],
+  ['bank reference', 'NMSCNONREF', 'NMSCNONREF//BANK\u0000REF'],
+] as const)('mt940: a %s with a NUL character ends incomplete as bookingInvalid', async (_name, search, replacement) => {
+  const { exchange, state } = editedBank('initial', (reply, request) =>
+    sendsOrder(request, 'HKKAZ') ? editFirstBinary(reply, (part) => changed(part, search, replacement)) : reply,
+  );
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect(state.edits).toBeGreaterThan(0);
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'bookingInvalid' });
 });
 
 test('camt: a floor in the MT942 part does not touch the camt pending part', async () => {

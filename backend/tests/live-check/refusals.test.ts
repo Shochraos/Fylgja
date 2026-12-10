@@ -126,6 +126,8 @@ describe('command line', () => {
     [['import', '--owner=Admin', '--file=rel/bookings.json'], undefined],
     [['import', '--file=/f', '--owner= Admin '], undefined],
   ] as const)('accepts %p and goes on to the database settings', async (args, now) => {
+    const unchecked = await live.run('initial', { args, env: { ...depotEnv, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, ...(now ? { now } : {}) });
+    expectRefused(unchecked, setupMessages.tlsVerificationDisabled);
     const result = await live.run('initial', { args, env: { ...depotEnv, ...noPassword }, ...(now ? { now } : {}) });
     expectRefused(result, setupMessages.databasePasswordMissing);
   });

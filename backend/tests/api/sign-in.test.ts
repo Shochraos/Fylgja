@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { maxConcurrentHashing } from '../../src/auth/hashing-slots';
 import { signedInResponse } from '../../src/http/auth-schemas';
 import { parseTrustedProxies } from '../../src/http/trusted-proxy';
 import { defaultPreferences } from '../../src/preferences/preference-values';
@@ -154,6 +155,37 @@ describe.skipIf(!databaseAvailable)('sign-in', () => {
       expect(text).not.toContain(password);
       expect(text).not.toContain(otherPassword);
     }
+  });
+
+  test('wrong guesses from addresses in one IPv6 /64 share a limit, another /64 does not', async () => {
+    await seedUser(server().app, 'ida', password);
+    for (let host = 1; host <= 5; host += 1) {
+      await expectFailure(await loginFrom(`2001:db8:1:2::${host}`, { username: 'ida', password: wrong }), 401, 'credentialsRejected');
+    }
+    await expectFailure(await loginFrom('2001:db8:1:2:ffff::6', { username: 'ida', password }), 429, 'tooManyAttempts');
+    expect((await loginFrom('2001:db8:1:3::1', { username: 'ida', password })).status).toBe(200);
+  });
+
+  test('sign-ins beyond the hashing limit are turned away at once without hashing, whatever the username', async () => {
+    const original = Bun.password.verify.bind(Bun.password);
+    const gate = Promise.withResolvers<void>();
+    verify = spyOn(Bun.password, 'verify').mockImplementation(async (secret, hash, algorithm) => {
+      await gate.promise;
+      return original(secret, hash, algorithm);
+    });
+    const early: number[] = [];
+    const pending = Array.from({ length: maxConcurrentHashing + 4 }, (_, index) => login(index % 2 === 0 ? 42 : `nobody-${index}`, wrong));
+    for (const answer of pending) answer.then((response) => early.push(response.status));
+    try {
+      for (let attempt = 0; attempt < 300 && early.length < 4; attempt += 1) await Bun.sleep(10);
+      expect(early).toEqual([429, 429, 429, 429]);
+      expect(verify).toHaveBeenCalledTimes(maxConcurrentHashing);
+    } finally {
+      gate.resolve();
+    }
+    const statuses = (await Promise.all(pending)).map((response) => response.status);
+    expect(statuses.filter((status) => status === 401)).toHaveLength(maxConcurrentHashing);
+    await expectFailure(await login('nobody', wrong), 401, 'credentialsRejected');
   });
 
   test('twenty parallel wrong guesses for one username and address verify at most five times', async () => {

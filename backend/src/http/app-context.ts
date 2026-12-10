@@ -1,6 +1,7 @@
 import type { FinTSTransport } from 'lib-fints';
 import type { AccessStore } from '../access/item-access';
 import type { IdentityStore, OidcFlowStore, SessionStore, SettingsStore, SetupStore, UserAdminStore, UserStore } from '../auth/auth-store';
+import { HashingSlots } from '../auth/hashing-slots';
 import { OidcClient } from '../auth/oidc-client';
 import { SignInThrottle } from '../auth/sign-in-throttle';
 import { createIngTransport } from '../banking/fints/ing-transport';
@@ -35,6 +36,7 @@ import { PostgresUserStore } from '../storage/postgres-users';
 import { PostgresViewOptions } from '../storage/postgres-view-options';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
+import { maxConcurrentRuns } from '../sync-jobs/run-capacity';
 import type { ServerSettings } from './server-settings';
 
 export interface AppContext {
@@ -48,6 +50,7 @@ export interface AppContext {
   readonly setup: SetupStore;
   readonly appSettings: SettingsStore;
   readonly throttle: SignInThrottle;
+  readonly hashing: HashingSlots;
   readonly userAdmin: UserAdminStore;
   readonly access: AccessStore;
   readonly accountReads: PostgresAccountReads;
@@ -110,6 +113,7 @@ export function createAppContext(
     setup: new PostgresSetupStore(db),
     appSettings: new ConfigSettingsStore(config),
     throttle: new SignInThrottle(() => clock().getTime()),
+    hashing: new HashingSlots(),
     userAdmin: new PostgresUserAdminStore(db),
     access: new PostgresAccessStore(db),
     accountReads: new PostgresAccountReads(db),
@@ -135,6 +139,6 @@ export function createAppContext(
     bankLogins: new PostgresBankLogins(db, bankCredentials),
     loginRuns,
     bankTransport,
-    runner: new LoginRunner((loginId, kind) => runLoginJob(jobDeps, loginId, kind), clock),
+    runner: new LoginRunner((loginId, kind) => runLoginJob(jobDeps, loginId, kind), clock, maxConcurrentRuns),
   };
 }

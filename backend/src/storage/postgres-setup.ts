@@ -3,7 +3,10 @@ import type { FirstAdmin, SetupStore, UserRecord } from '../auth/auth-store';
 import { requireValid } from '../banking/fints/checks';
 import type { Database, Transaction } from './database';
 import { toRecord, userColumns } from './postgres-users';
+import { requireReadCommitted } from './read-committed';
 import { users } from './schema';
+
+const readCommitted = { isolationLevel: 'read committed' } as const;
 
 async function lockSetup(tx: Transaction): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('finance-tracker-setup', 0))`);
@@ -47,11 +50,12 @@ export class PostgresSetupStore implements SetupStore {
 
   createFirstAdmin(input: FirstAdmin, now: Date): Promise<UserRecord | 'setupClosed'> {
     return this.#db.transaction(async (tx) => {
+      await requireReadCommitted(tx);
       await lockSetup(tx);
       if (await anyUserExists(tx)) return 'setupClosed';
       const admin = await insertAdmin(tx, input, now);
       await adoptUnownedData(tx, admin.id);
       return admin;
-    });
+    }, readCommitted);
   }
 }

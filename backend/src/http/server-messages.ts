@@ -5,6 +5,8 @@ export type ServerProblem = ServerSettingsProblem | 'databaseUnavailable' | 'sta
 
 export const serverMessages: Readonly<Record<ServerProblem, string>> = {
   databasePasswordMissing: setupMessages.databasePasswordMissing,
+  databasePasswordPlaceholder: setupMessages.databasePasswordPlaceholder,
+  tlsVerificationDisabled: setupMessages.tlsVerificationDisabled,
   databasePortInvalid: setupMessages.databasePortInvalid,
   databaseSettingInvalid: setupMessages.databaseSettingInvalid,
   sessionKeyMissing: setupMessages.sessionKeyMissing,

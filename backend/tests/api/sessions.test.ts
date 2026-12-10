@@ -27,10 +27,13 @@ function at(ms: number): Date {
 }
 
 let verify: ReturnType<typeof spyOn<typeof Bun.password, 'verify'>> | undefined;
+let lookup: { mockRestore(): void } | undefined;
 
 afterEach(() => {
   verify?.mockRestore();
   verify = undefined;
+  lookup?.mockRestore();
+  lookup = undefined;
 });
 
 describe.skipIf(!databaseAvailable)('sessions', () => {
@@ -244,6 +247,58 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
     await expectFailure(await server().post('/api/auth/login', { username: 'rita', password }), 401, 'credentialsRejected');
     expect((await server().post('/api/auth/login', { username: 'rita', password: nextPassword })).status).toBe(200);
   });
+
+  function heldLookup(username: string): { readonly reached: Promise<void>; readonly release: () => void } {
+    const { users } = server().app;
+    const original = users.findByUsername.bind(users);
+    let reach = (): void => undefined;
+    let release = (): void => undefined;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    lookup = spyOn(users, 'findByUsername').mockImplementation(async (name) => {
+      const user = await original(name);
+      if (name === username) {
+        reach();
+        await gate;
+      }
+      return user;
+    });
+    return { reached, release };
+  }
+
+  const superseded: readonly (readonly [string, string, number, (userId: string, own: string, admin: string) => Promise<Response>])[] = [
+    ['changes the password', 'uma', 1, (_userId, own) => changePassword({ current: password, next: nextPassword }, own)],
+    [
+      'gets a password reset from an admin',
+      'una',
+      0,
+      (id, _own, admin) => server().post(`/api/admin/users/${id}/password-reset`, {}, admin),
+    ],
+    ['is disabled by an admin', 'ursel', 0, (id, _own, admin) => server().post(`/api/admin/users/${id}/disable`, {}, admin)],
+  ];
+
+  test.each(superseded)(
+    'a sign-in that read the user before the user %s gets no session',
+    async (_event, username, sessionsLeft, supersede) => {
+      const { app, post, sql } = server();
+      const user = await seedUser(app, username, password);
+      const admin = await seedUser(app, `${username}-admin`, null, true);
+      const own = await sessionCookie(user.id);
+      const held = heldLookup(username);
+      const straddling = post('/api/auth/login', { username, password });
+      await held.reached;
+      const changed = await supersede(user.id, own, await sessionCookie(admin.id));
+      held.release();
+      const answer = await straddling;
+      expect(changed.ok).toBe(true);
+      await expectFailure(answer, 401, 'credentialsRejected');
+      expect((await sql`select id from sessions where user_id = ${user.id}`).length).toBe(sessionsLeft);
+    },
+  );
 
   test('wrong current passwords count against the sign-in throttle of that address, a right one clears it', async () => {
     const { app } = server();
