@@ -17,8 +17,9 @@ export class LoginRunner {
   readonly #capacity: number;
   readonly #running = new Map<string, RunningJob>();
   readonly #reserved = new Set<string>();
-  readonly #waiting: (() => void)[] = [];
+  readonly #waiting: ((mayRun: boolean) => void)[] = [];
   #active = 0;
+  #stopped = false;
 
   constructor(job: (loginId: string, kind: RunKind) => Promise<unknown>, clock: () => Date, capacity: number) {
     this.#job = job;
@@ -26,15 +27,23 @@ export class LoginRunner {
     this.#capacity = capacity;
   }
 
+  #turn(): Promise<boolean> {
+    if (this.#stopped) return Promise.resolve(false);
+    if (this.#active < this.#capacity) {
+      this.#active += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => this.#waiting.push(resolve));
+  }
+
   async #inTurn(loginId: string, kind: RunKind): Promise<void> {
-    if (this.#active < this.#capacity) this.#active += 1;
-    else await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    if (!(await this.#turn())) return;
     try {
       await this.#job(loginId, kind);
     } finally {
       const next = this.#waiting.shift();
       if (next === undefined) this.#active -= 1;
-      else next();
+      else next(true);
     }
   }
 
@@ -80,6 +89,12 @@ export class LoginRunner {
   running(loginId: string): RunningRun | undefined {
     const job = this.#running.get(loginId);
     return job === undefined ? undefined : { kind: job.kind, startedAt: new Date(job.startedAt.getTime()) };
+  }
+
+  stop(timeoutMs: number): Promise<void> {
+    this.#stopped = true;
+    for (const waiting of this.#waiting.splice(0)) waiting(false);
+    return this.settle(timeoutMs);
   }
 
   async settle(timeoutMs: number): Promise<void> {

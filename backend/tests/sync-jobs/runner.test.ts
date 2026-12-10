@@ -200,6 +200,27 @@ describe('shutdown wait', () => {
   });
 });
 
+describe('server stop', () => {
+  test('stop waits for the running jobs and never starts a job that still waits for its turn or comes later', async () => {
+    const { runner, calls, release } = gatedRunner(1);
+    expect(runner.start('login-a', 'sync')).toBe('started');
+    expect(runner.start('login-b', 'sync')).toBe('started');
+    await Bun.sleep(0);
+    const stopping = runner.stop(200);
+    release('login-a');
+    await stopping;
+    release('login-b');
+    expect(runner.start('login-c', 'sync')).toBe('started');
+    for (const loginId of ['login-b', 'login-c']) {
+      await Bun.sleep(5);
+      release(loginId);
+    }
+    await runner.settle(1_000);
+    expect(calls).toEqual(['login-a:sync']);
+    expect(['login-a', 'login-b', 'login-c'].map((loginId) => runner.running(loginId))).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 describe('exclusive writes', () => {
   test('an exclusive operation refuses runs and other exclusive operations until it ends, and is refused while a run holds the login', async () => {
     const { runner, calls, release } = gatedRunner();

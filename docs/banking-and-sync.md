@@ -67,7 +67,7 @@ The bank login of the [live check](temporary-cli.md#live-check) also appears in 
 - An account or depot first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives it its own internal name, and the live check refuses the same IBAN or depot number on that login under another name with `accountKeyMismatch`.
 - Only ING is supported, and the step that opens the bank connection for a listing or sync is still specific to ING. It becomes bank-neutral when a second bank is added.
 - At most one run per login runs at a time, whether you started it or the scheduled sync did.
-- At most two runs read from the bank at the same time, across all users. A further run waits for its turn in the order of the starts and shows as the login's current run while it waits.
+- At most two runs read from the bank at the same time, across all users. A further run waits for its turn in the order of the starts and shows as the login's current run while it waits. A run that still waits when the server stops is not started.
 - Run one API server per database and per `config` volume. Runs and changes of a login, and changes of `config.yaml`, are kept apart only inside that process; a second server would overwrite the settings changes of the first.
 - If another user tracks the same IBAN, that user gets a separate account with its own history. To keep one account with one history for both of you, make that user a co-owner before they track it, as described in [Sharing](api.md#sharing).
 
