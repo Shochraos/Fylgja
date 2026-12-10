@@ -28,7 +28,13 @@ export type MismatchDetail =
   | 'synchronizationUnrequested'
   | 'synchronizationReference'
   | 'dialogNotOpened'
-  | 'continuationCount';
+  | 'continuationCount'
+  | 'pendingDebitSummaryZero'
+  | 'pendingCreditSummaryZero'
+  | 'pendingDebitCount'
+  | 'pendingCreditCount'
+  | 'pendingDebitSum'
+  | 'pendingCreditSum';
 
 export class ValidationError extends Error {
   constructor(

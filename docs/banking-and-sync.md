@@ -92,7 +92,7 @@ Every non-complete reader result and every sync failure carries a fixed `reason`
 | Account and orders | `accountNotFound`, `accountNotSupported`, `ordersUnavailable`, `lookbackExceeded` |
 | Statements and bookings | `statementAccountMismatch`, `statementSequenceBroken`, `statementUnbalanced`, `statementEndNotCovered`, `bookingInvalid`, `bookingOutsideWindow` |
 | Pending entries with an invalid date, amount, currency or reference, or a missing part | `pendingInvalid` |
-| Pending entries, incomplete (for example small amounts hidden) | `pendingIncomplete` |
+| Pending entries, incomplete (for example summary counts or totals do not match) | `pendingIncomplete` |
 | Securities depot answer invalid (format, date, number or currency) | `depotInvalid` |
 | Securities depot answer incomplete (pages or total do not add up) | `depotIncomplete` |
 | Booked balance | `balanceInvalid`, `balanceBeforeWindowEnd` |

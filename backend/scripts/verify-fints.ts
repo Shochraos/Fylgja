@@ -306,7 +306,7 @@ async function pendingRead(store: PostgresAccountStore, sql: SQL): Promise<[stri
   if (first.kind !== 'complete') return [`${checkNames.pending}: ${describeOutcome(first)}`, false];
   const stored = await pendingCount(sql);
   const before = await pendingState(sql);
-  const floor = await syncAccount(store, fakeWindow, fixtureReader('pending-floor'));
+  const incomplete = await syncAccount(store, fakeWindow, fixtureReader('pending-sum'));
   const unchanged = (await pendingState(sql)) === before;
   const cleared = await syncAccount(store, fakeWindow, fixtureReader('no-pending'));
   if (cleared.kind !== 'complete') return [`${checkNames.pending}: no-pending: ${describeOutcome(cleared)}`, false];
@@ -315,13 +315,13 @@ async function pendingRead(store: PostgresAccountStore, sql: SQL): Promise<[stri
     first.pending.length === 1 &&
     first.bookings.length === 2 &&
     stored === 1 &&
-    floor.kind === 'incomplete' &&
-    floor.reason === 'pendingIncomplete' &&
+    incomplete.kind === 'incomplete' &&
+    incomplete.reason === 'pendingIncomplete' &&
     unchanged &&
     cleared.pending.length === 0 &&
     remaining === 0;
-  const floorLine = `pending-floor: ${describeOutcome(floor)}, bookings, checkpoint and pending entries unchanged`;
-  return [`${checkNames.pending}: ${stored} stored; ${floorLine}; no-pending: ${remaining} stored`, held];
+  const incompleteLine = `pending-sum: ${describeOutcome(incomplete)}, bookings, checkpoint and pending entries unchanged`;
+  return [`${checkNames.pending}: ${stored} stored; ${incompleteLine}; no-pending: ${remaining} stored`, held];
 }
 
 export function reportLines(checks: ReadonlyMap<CheckSlot, readonly [string, boolean]>, repeat?: Complete): string[] {

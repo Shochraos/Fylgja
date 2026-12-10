@@ -141,7 +141,7 @@ test('every read traces frozen labels only, a stage exactly for unexpectedError 
 
       const failures = events.filter((event) => event.kind === 'failure');
       expect(failures.length).toBeLessThanOrEqual(1);
-      if (failures.length > 0) expect('reason' in result && result.reason).toBe('replyUncorrelated');
+      if (failures.length > 0) expect(['replyUncorrelated', 'pendingIncomplete']).toContain('reason' in result ? result.reason : '');
       if (scenario === 'missing')
         expect({ result, failures }).toEqual({ result: { kind: 'incomplete', reason: 'statementSequenceBroken' }, failures: [] });
       const isUnexpected = 'reason' in result && result.reason === 'unexpectedError';

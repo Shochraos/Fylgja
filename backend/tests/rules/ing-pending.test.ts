@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Message, Segment } from 'lib-fints';
+import type { MismatchDetail } from '../../src/banking/fints/checks';
 import { ValidationError } from '../../src/banking/fints/checks';
 import { readPendingEntries } from '../../src/banking/fints/ing-pending';
 import { readStatementPortions, startAccountRead } from '../../src/banking/fints/ing-statement-pages';
@@ -56,18 +57,21 @@ function withEntry(order: StatementOrder, change: (entry: Fields) => Fields): Fi
   return { ...statement, transactions: [change(entry)] };
 }
 
-function failure(run: () => unknown): FailureReason | undefined {
+function failureDetailOf(run: () => unknown): { reason: FailureReason; detail: MismatchDetail | undefined } | undefined {
   try {
     run();
     return undefined;
   } catch (error) {
     expect(error).toBeInstanceOf(ValidationError);
-    return error instanceof ValidationError ? error.reason : undefined;
+    return error instanceof ValidationError ? { reason: error.reason, detail: error.detail } : undefined;
   }
 }
 
+const failure = (run: () => unknown): FailureReason | undefined => failureDetailOf(run)?.reason;
+
 const read = (noted: unknown, order: StatementOrder, parts = 1) => readPendingEntries(noted, order, parts, matchesOwn);
 const reasonOf = (noted: unknown, order: StatementOrder, parts = 1) => failure(() => read(noted, order, parts));
+const detailOf = (noted: unknown, order: StatementOrder, parts = 1) => failureDetailOf(() => read(noted, order, parts));
 
 test('reads the MT942 fixture entry', () => {
   expect(read([mtStatement()], 'HKKAZ')).toEqual([
@@ -160,18 +164,9 @@ test.each([
   ],
   ['a floor that is not a record', { floorLimits: ['EUR0,'] }, 'pendingInvalid'],
   ['a non-EUR floor', { floorLimits: [{ currency: 'USD', mark: undefined, amountText: '0.' }] }, 'pendingInvalid'],
+  ['a floor with an unknown mark', { floorLimits: [{ currency: 'EUR', mark: 'X', amountText: '0.' }] }, 'pendingInvalid'],
   ['an unparsable floor', { floorLimits: [{ currency: 'EUR', mark: undefined, amountText: 'x' }] }, 'pendingInvalid'],
-  ['a non-zero floor', { floorLimits: [{ currency: 'EUR', mark: undefined, amountText: '10.00' }] }, 'pendingIncomplete'],
-  [
-    'a non-zero second floor',
-    {
-      floorLimits: [
-        { currency: 'EUR', mark: 'D', amountText: '0.' },
-        { currency: 'EUR', mark: 'C', amountText: '0.01' },
-      ],
-    },
-    'pendingIncomplete',
-  ],
+  ['a negative floor', { floorLimits: [{ currency: 'EUR', mark: 'D', amountText: '-1.00' }] }, 'pendingInvalid'],
   ['a :90D: sum mismatch', { debitSummary: { count: 1, currency: 'EUR', amountText: '6.00' } }, 'pendingIncomplete'],
   ['a :90D: count mismatch', { debitSummary: { count: 2, currency: 'EUR', amountText: '5.00' } }, 'pendingIncomplete'],
   ['a :90C: sum mismatch', { creditSummary: { count: 0, currency: 'EUR', amountText: '0.01' } }, 'pendingIncomplete'],
@@ -185,12 +180,39 @@ test.each([
   expect(reasonOf([{ ...mtStatement(), ...change }], 'HKKAZ')).toBe(reason);
 });
 
-test('MT942: accepts two zero floors for debit and credit', () => {
+test.each([
+  ['a zero :90D: summary with debit entries', { debitSummary: { count: 0, currency: 'EUR', amountText: '0.' } }, 'pendingDebitSummaryZero'],
+  ['a :90D: count mismatch', { debitSummary: { count: 2, currency: 'EUR', amountText: '5.00' } }, 'pendingDebitCount'],
+  ['a :90D: sum mismatch', { debitSummary: { count: 1, currency: 'EUR', amountText: '6.00' } }, 'pendingDebitSum'],
+  [
+    'a zero :90C: summary with credit entries',
+    {
+      transactions: [{ ...mtEntry(), amountText: '5.00' }],
+      debitSummary: undefined,
+      creditSummary: { count: 0, currency: 'EUR', amountText: '0.' },
+    },
+    'pendingCreditSummaryZero',
+  ],
+  ['a :90C: count mismatch', { creditSummary: { count: 1, currency: 'EUR', amountText: '0.' } }, 'pendingCreditCount'],
+  ['a :90C: sum mismatch', { creditSummary: { count: 0, currency: 'EUR', amountText: '0.01' } }, 'pendingCreditSum'],
+] as const)('MT942: %s reports pendingIncomplete detail %s', (_name, change, detail) => {
+  expect(detailOf([{ ...mtStatement(), ...change }], 'HKKAZ')).toEqual({ reason: 'pendingIncomplete', detail });
+});
+
+test('MT942: accepts zero and non-zero EUR floors for debit and credit', () => {
   const floorLimits = [
     { currency: 'EUR', mark: 'D', amountText: '0.' },
-    { currency: 'EUR', mark: 'C', amountText: '0.00' },
+    { currency: 'EUR', mark: 'C', amountText: '12.50' },
   ];
   expect(read([{ ...mtStatement(), floorLimits }], 'HKKAZ')).toHaveLength(1);
+  const ingObserved = {
+    ...mtStatement(),
+    floorLimits: [{ currency: 'EUR', mark: 'D', amountText: '10.00' }],
+    debitSummary: undefined,
+    creditSummary: undefined,
+    transactions: [mtEntry(), { ...mtEntry(), amountText: '-10.00' }],
+  };
+  expect(read([ingObserved], 'HKKAZ').map((entry) => entry.amountMinor)).toEqual([-500n, -1000n]);
 });
 
 test('MT942: accepts a statement without summaries', () => {
