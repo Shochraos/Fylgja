@@ -2,9 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import type { StoreDepot } from '../../src/banking/depot-store';
 import { fakeDepotStatement } from '../../src/banking/fints/fake-ing-bank';
-import type { Database } from '../../src/storage/database';
+import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { PostgresDepotStore } from '../../src/storage/postgres-depot-store';
+import { grantHolderOwnership } from '../../src/storage/postgres-ownership-rows';
+import { oneWhileHeld, outcomeOf } from '../fixtures/held-transaction-race';
 import { accountKey, loginKey, newKey, window, withClient, withStore } from '../fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 
@@ -100,4 +102,44 @@ describe.skipIf(!databaseAvailable)('holder ownership of read items', () => {
       });
     },
   );
+
+  test('the holder is granted an account only while it belongs to that login, and the grant waits for a detach in progress', async () => {
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
+      try {
+        await withClient(database, async (sql) => {
+          const holder = await seedUser(sql, 'holder');
+          const loginId = await seedLogin(sql, holder);
+          const seedAccount = async (key: string, login: string | null): Promise<string> => {
+            const [row]: { id: string }[] = await sql`
+              insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
+              values (${key}, ${loginKey}, ${`DE00${key}`}, 'EUR', now(), ${login}) returning id`;
+            if (!row) throw new Error('no account');
+            return row.id;
+          };
+          const owners = (accountId: string) => sql`select user_id, role from account_access where account_id = ${accountId}`;
+          const attached = await seedAccount('attached', loginId);
+          const detached = await seedAccount('detached', null);
+          const leaving = await seedAccount('leaving', loginId);
+          const [otherLogin]: { id: string }[] = await sql`
+            insert into bank_logins (login_key, bank_code, updated_at, user_id)
+            values ('another-login', ${loginKey}, now(), ${await seedUser(sql, 'someone')}) returning id`;
+          const elsewhere = await seedAccount('elsewhere', otherLogin?.id ?? null);
+          for (const id of [attached, detached, elsewhere]) await grantHolderOwnership(db, { kind: 'account', id }, loginId);
+          expect(await owners(attached)).toEqual([{ user_id: holder, role: 'owner' }]);
+          expect(await owners(detached)).toEqual([]);
+          expect(await owners(elsewhere)).toEqual([]);
+          const waited = await oneWhileHeld(
+            { database, db, sql },
+            (detach) => detach`update accounts set login_id = null where id = ${leaving}`,
+            (waiting) => grantHolderOwnership(waiting, { kind: 'account', id: leaving }, loginId),
+          );
+          expect(outcomeOf(waited)).toBeUndefined();
+          expect(await owners(leaving)).toEqual([]);
+        });
+      } finally {
+        await closeDatabase(db);
+      }
+    });
+  });
 });

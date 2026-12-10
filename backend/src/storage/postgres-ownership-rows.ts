@@ -1,19 +1,24 @@
-import { eq } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import type { Database, Transaction } from './database';
-import { accountAccess, bankLogins, depotAccess } from './schema';
+import { accountAccess, accounts, bankLogins, depotAccess, depots } from './schema';
 
 export interface OwnedItem {
   readonly kind: 'account' | 'depot';
   readonly id: string;
 }
 
+const tables = {
+  account: { items: accounts, access: accountAccess, itemColumn: sql.raw('account_id') },
+  depot: { items: depots, access: depotAccess, itemColumn: sql.raw('depot_id') },
+};
+
 export async function grantHolderOwnership(tx: Database | Transaction, item: OwnedItem, loginId: string): Promise<void> {
-  const [login] = await tx.select({ userId: bankLogins.userId }).from(bankLogins).where(eq(bankLogins.id, loginId));
-  const userId = login?.userId;
-  if (userId === undefined || userId === null) return;
-  if (item.kind === 'account') {
-    await tx.insert(accountAccess).values({ accountId: item.id, userId, role: 'owner' }).onConflictDoNothing();
-    return;
-  }
-  await tx.insert(depotAccess).values({ depotId: item.id, userId, role: 'owner' }).onConflictDoNothing();
+  const { items, access, itemColumn } = tables[item.kind];
+  await tx.execute(sql`
+    insert into ${access} (${itemColumn}, user_id, role)
+    select ${items.id}, ${bankLogins.userId}, 'owner'
+    from ${items} inner join ${bankLogins} on ${bankLogins.id} = ${items.loginId}
+    where ${items.id} = ${item.id} and ${items.loginId} = ${loginId} and ${bankLogins.userId} is not null
+    for share of ${items}
+    on conflict do nothing`);
 }
