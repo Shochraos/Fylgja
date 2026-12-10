@@ -13,6 +13,7 @@ import { clearSessionCookie } from './cookies';
 import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
+import { rateLimitAddress } from './rate-limit-address';
 import { sessionGuard } from './session-guard';
 import { startNewUserSession, startSession } from './session-start';
 import { userJson } from './user-json';
@@ -57,7 +58,7 @@ export function createAuthRoutes(context: AppContext) {
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password };
-        const result = await signInLocally({ users: context.users, throttle: context.throttle }, input, c.var.clientIp);
+        const result = await signInLocally({ users: context.users, throttle: context.throttle }, input, rateLimitAddress(c.var.clientIp));
         if (typeof result === 'string') return fail(c, result);
         const verified = result.passwordHash;
         if (verified === null || !(await startSession(c, context, result, verified))) return fail(c, 'credentialsRejected');
@@ -139,7 +140,7 @@ export function createAuthRoutes(context: AppContext) {
       async (c) => {
         const body = c.req.valid('json');
         const deps = { users: context.users, sessions: context.sessions, throttle: context.throttle, now: context.clock() };
-        const caller = { user: c.var.user, sessionId: c.var.session.id, ip: c.var.clientIp };
+        const caller = { user: c.var.user, sessionId: c.var.session.id, ip: rateLimitAddress(c.var.clientIp) };
         const result = await changePassword(deps, caller, { current: body.current, next: body.next });
         return result === 'changed' ? c.body(null, 204) : fail(c, result);
       },

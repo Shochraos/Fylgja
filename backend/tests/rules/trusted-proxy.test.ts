@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { rateLimitAddress } from '../../src/http/rate-limit-address';
 import { clientAddress, type ParsedCidr, parseTrustedProxies } from '../../src/http/trusted-proxy';
 
 function trusted(text: string): readonly ParsedCidr[] {
@@ -52,4 +53,32 @@ test('parses addresses and CIDRs, refusing malformed entries', () => {
   ]) {
     expect(parseTrustedProxies(value)).toBeUndefined();
   }
+});
+
+test('a forwarded entry with a port or in brackets counts as its address', () => {
+  const proxies = trusted('10.0.0.0/8');
+  expect(clientAddress('10.1.2.3', '198.51.100.7:51234', proxies)).toBe('198.51.100.7');
+  expect(clientAddress('10.1.2.3', '[2001:db8::7]:443', proxies)).toBe('2001:db8::7');
+  expect(clientAddress('10.1.2.3', '[2001:DB8::7]', proxies)).toBe('2001:db8::7');
+  expect(clientAddress('10.1.2.3', '198.51.100.7, 10.9.9.9:8080', proxies)).toBe('198.51.100.7');
+  for (const malformed of [
+    '198.51.100.7:',
+    '198.51.100.7:x',
+    '[2001:db8::7',
+    '2001:db8::7]:443',
+    '[198.51.100.7]:443',
+    '[2001:db8::7]:x',
+  ]) {
+    expect(clientAddress('10.1.2.3', malformed, proxies)).toBe('10.1.2.3');
+  }
+});
+
+test('rate limits count an IPv6 client by its /64 network and any other client by its address', () => {
+  expect(rateLimitAddress('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2::/64');
+  expect(rateLimitAddress('2001:db8:1:2::9')).toBe('2001:db8:1:2::/64');
+  expect(rateLimitAddress('2001:db8:1:3::9')).toBe('2001:db8:1:3::/64');
+  expect(rateLimitAddress('::1')).toBe('0:0:0:0::/64');
+  expect(rateLimitAddress('::ffff:198.51.100.7')).toBe('198.51.100.7');
+  expect(rateLimitAddress('198.51.100.7')).toBe('198.51.100.7');
+  expect(rateLimitAddress('unknown')).toBe('unknown');
 });

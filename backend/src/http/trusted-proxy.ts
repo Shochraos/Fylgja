@@ -3,7 +3,7 @@ export interface ParsedCidr {
   readonly prefix: number;
 }
 
-interface ParsedAddress {
+export interface ParsedAddress {
   readonly bytes: readonly number[];
   readonly text: string;
 }
@@ -11,6 +11,8 @@ interface ParsedAddress {
 const ipv4Pattern = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 const ipv6Pattern = /^[0-9A-Fa-f:.]+$/;
 const mappedPrefix = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255];
+const bracketedPattern = /^\[([^\]]+)\](?::\d{1,5})?$/;
+const portPattern = /:\d{1,5}$/;
 
 function parseIpv4(text: string): ParsedAddress | undefined {
   return ipv4Pattern.test(text) ? { bytes: text.split('.').map(Number), text } : undefined;
@@ -44,8 +46,14 @@ function parseIpv6(text: string): ParsedAddress | undefined {
   return mapped ? { bytes: bytes.slice(12), text: bytes.slice(12).join('.') } : { bytes, text: canonical };
 }
 
-function parseAddress(text: string): ParsedAddress | undefined {
+export function parseAddress(text: string): ParsedAddress | undefined {
   return parseIpv4(text) ?? parseIpv6(text);
+}
+
+function parseForwardedEntry(entry: string): ParsedAddress | undefined {
+  const bracketed = bracketedPattern.exec(entry);
+  if (bracketed !== null) return parseIpv6(bracketed[1] ?? '');
+  return parseAddress(entry) ?? parseIpv4(entry.replace(portPattern, ''));
 }
 
 function parseCidr(entry: string): ParsedCidr | undefined {
@@ -85,7 +93,7 @@ export function clientAddress(peer: string, forwardedFor: string | null, trusted
   if (parsedPeer === undefined || forwardedFor === null || !isTrusted(parsedPeer, trusted)) return peer;
   const entries = forwardedFor.split(',').map((entry) => entry.trim());
   for (const entry of entries.reverse()) {
-    const address = parseAddress(entry);
+    const address = parseForwardedEntry(entry);
     if (address === undefined) return peer;
     if (!isTrusted(address, trusted)) return address.text;
   }

@@ -156,6 +156,15 @@ describe.skipIf(!databaseAvailable)('sign-in', () => {
     }
   });
 
+  test('wrong guesses from addresses in one IPv6 /64 share a limit, another /64 does not', async () => {
+    await seedUser(server().app, 'ida', password);
+    for (let host = 1; host <= 5; host += 1) {
+      await expectFailure(await loginFrom(`2001:db8:1:2::${host}`, { username: 'ida', password: wrong }), 401, 'credentialsRejected');
+    }
+    await expectFailure(await loginFrom('2001:db8:1:2:ffff::6', { username: 'ida', password }), 429, 'tooManyAttempts');
+    expect((await loginFrom('2001:db8:1:3::1', { username: 'ida', password })).status).toBe(200);
+  });
+
   test('twenty parallel wrong guesses for one username and address verify at most five times', async () => {
     await seedUser(server().app, 'frank', password);
     const verifies = countVerifies();
