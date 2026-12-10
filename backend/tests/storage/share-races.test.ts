@@ -163,7 +163,7 @@ describe.skipIf(!databaseAvailable)('shares racing tracking and assignments', ()
             }),
           grantOf('account', alice.userId, items.account, 'carol', 'owner'),
           'commit',
-          waitsOn(sql, ['insert account_access (transactionid) behind the holder', 'tracking lock (advisory) behind a waiter']),
+          waitsOn(sql, ['select users for key share (transactionid) behind the holder', 'tracking lock (advisory) behind a waiter']),
         );
         expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
         expect((await accessRows(sql, 'account', items.account)).map((row) => row.user_id)).toEqual([alice.userId]);
@@ -181,7 +181,7 @@ describe.skipIf(!databaseAvailable)('shares racing tracking and assignments', ()
         (db) => new PostgresTrackedItems(db).trackAccount(carol, loginId, { iban: heldIban, displayName: 'Own', kind: 'checking' }),
         async (db) => ({ kind: await new PostgresShares(db).change('account', alice.userId, items.account, carol, 'owner') }),
         'commit',
-        waitsOn(sql, ['insert account_access (transactionid) behind the holder', 'tracking lock (advisory) behind a waiter']),
+        waitsOn(sql, ['select users for key share (transactionid) behind the holder', 'tracking lock (advisory) behind a waiter']),
       );
       expect(outcomeKinds(results)).toEqual(['ibanTracked', 'tracked']);
       expect((await accessRows(sql, 'account', items.account)).find((row) => row.user_id === carol)?.role).toBe('viewer');

@@ -150,7 +150,9 @@ export class PostgresAccountStore implements BankStore {
       row && row.bankCode === bankCode && row.iban === iban && row.currency === currency && row.loginId === loginId,
       'accountKeyMismatch',
     );
-    await grantHolderOwnership(this.#db, { kind: 'account', id: row.id }, loginId);
+    await this.#db.transaction((tx) => grantHolderOwnership(tx, { kind: 'account', id: row.id }, loginId), {
+      isolationLevel: 'read committed',
+    });
     return row.id;
   }
 
