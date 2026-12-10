@@ -126,7 +126,7 @@ If ING asks for approval, the command stops without submitting anything. If the 
 
 ### Diagnostics
 
-If an account ends with `pendingInvalid` or `pendingIncomplete`, ING's list of pending entries for that account was damaged or incomplete. Nothing was saved for that account and its checkpoint did not move. Read again later. If it repeats, run the read once with `--diagnose` as described below. For these two reasons the trace shows the exchanges with ING but no `failed stage:` line.
+If an account ends with `pendingInvalid` or `pendingIncomplete`, ING's list of pending entries for that account was damaged or incomplete. Nothing was saved for that account and its checkpoint did not move. Read again later. If it repeats, run the read once with `--diagnose` as described below. For these two reasons the trace shows the exchanges with ING, a `failed check:` line when a pending-summary check failed, and no `failed stage:` line.
 
 If the banking library itself cannot read ING's list of pending entries, the account ends with `unexpectedError` instead. Nothing is saved for that account, the command stops, and every remaining account prints `not read`. With `--diagnose`, the `failed stage:` line then names an `mt942` label or `camtPending`, as described below.
 

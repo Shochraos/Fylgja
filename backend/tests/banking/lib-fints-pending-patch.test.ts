@@ -361,7 +361,9 @@ describe('pending part of the simulated ING statement answer', () => {
     const wrongAccount = noted(await readPending('pending-wrong-account', 'mt940'));
     expect(wrongAccount.map((statement) => statement.account)).toEqual(['50010517/0000000041']);
     const floor = noted(await readPending('pending-floor', 'mt940'));
-    expect(floor[0]?.floorLimits).toEqual([{ currency: 'EUR', mark: undefined, amountText: '10.00' }]);
+    expect(floor[0]?.floorLimits).toEqual([{ currency: 'EUR', mark: 'D', amountText: '10.00' }]);
+    expect(floor[0]?.debitSummary).toBeUndefined();
+    expect(floor[0]?.creditSummary).toBeUndefined();
     const sum = noted(await readPending('pending-sum', 'mt940'));
     expect(sum[0]?.debitSummary).toEqual({ count: 1, currency: 'EUR', amountText: '6.00' });
     const badDate = await failedRead('pending-bad-date', 'mt940');
