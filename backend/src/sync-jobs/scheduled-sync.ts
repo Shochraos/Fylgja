@@ -102,17 +102,26 @@ export class ScheduledSync {
       this.#deps.log('Scheduled sync failed.');
       return { started: 0, skipped: 0 };
     }
+    const wasEnabled = this.#sync.enabled;
+    let eligible: readonly ScheduledLogin[] | undefined = candidates;
     let started = 0;
     let skipped = 0;
     try {
-      for (const login of candidates) {
-        if (this.#stopped) break;
-        if (this.#overdue(login) || this.#deps.runner.start(login.id, 'sync') === 'runInProgress') {
+      for (const { id } of candidates) {
+        if (this.#stopped || (wasEnabled && !this.#sync.enabled)) break;
+        eligible ??= await this.#candidates();
+        if (eligible === undefined) break;
+        const login = eligible.find((candidate) => candidate.id === id);
+        if (login === undefined) continue;
+        if (this.#overdue(login) || this.#deps.runner.start(id, 'sync') === 'runInProgress') {
           skipped += 1;
           continue;
         }
         started += 1;
-        await Promise.race([this.#deps.runner.finished(login.id) ?? Promise.resolve(), this.#stopSignal]);
+        const job = this.#deps.runner.finished(id);
+        if (job === undefined) continue;
+        await Promise.race([job, this.#stopSignal]);
+        eligible = undefined;
       }
     } finally {
       this.#deps.log(`Scheduled sync: ${started} started, ${skipped} skipped.`);

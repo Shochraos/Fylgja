@@ -72,7 +72,36 @@ describe('scheduled sync pass', () => {
     expect(await pass).toEqual({ started: 4, skipped: 2 });
     expect(bank.starts).toEqual(['due-soon:sync', 'unknown:sync', 'other-bank:sync', 'near-bank:sync']);
     expect(logs).toEqual(['Scheduled sync: 4 started, 2 skipped.']);
-    expect(stored.reads()).toBe(1);
+    expect(stored.reads()).toBe(4);
+  });
+
+  test('a login that stops being eligible while an earlier job runs is not started', async () => {
+    const bank = fakeRunner();
+    let offered = [login('login-a'), login('login-b'), login('login-c')];
+    const { sync, logs } = scheduler({ runner: bank.runner, logins: { candidates: async () => offered } });
+    const pass = sync.runPass();
+    await until(() => bank.starts.length === 1);
+    offered = [login('login-a'), login('login-c')];
+    bank.release('login-a');
+    await until(() => bank.starts.length === 2);
+    const startedSecond = [...bank.starts];
+    for (const id of ['login-b', 'login-c']) bank.release(id);
+    expect(startedSecond).toEqual(['login-a:sync', 'login-c:sync']);
+    expect(await pass).toEqual({ started: 2, skipped: 0 });
+    expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
+  });
+
+  test('a pass starts no further login once scheduled sync is switched off', async () => {
+    const bank = fakeRunner();
+    const { sync, logs } = scheduler({ runner: bank.runner, logins: fixedLogins([login('login-a'), login('login-b')]).logins });
+    const pass = sync.runPass();
+    await until(() => bank.starts.length === 1);
+    sync.apply({ ...dailyAtSix, enabled: false });
+    bank.release('login-a');
+    await until(() => logs.length === 1 || bank.starts.length === 2);
+    bank.release('login-b');
+    expect(bank.starts).toEqual(['login-a:sync']);
+    expect(await pass).toEqual({ started: 1, skipped: 0 });
   });
 
   test('a second pass requested while one runs joins it and starts no login twice', async () => {
@@ -88,7 +117,7 @@ describe('scheduled sync pass', () => {
     expect(await first).toEqual({ started: 2, skipped: 0 });
     expect(await second).toEqual({ started: 2, skipped: 0 });
     expect(bank.starts).toEqual(['login-a:sync', 'login-b:sync']);
-    expect(stored.reads()).toBe(1);
+    expect(stored.reads()).toBe(2);
     expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
   });
 
