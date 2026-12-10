@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import type { FinTSTransport } from 'lib-fints';
-import { FinTSClient, Mt535Parser } from 'lib-fints';
+import { FinTSClient, Message, Mt535Parser } from 'lib-fints';
 import { accountDay } from '../../src/banking/fints/checks';
 import type { IngScenario } from '../../src/banking/fints/fake-ing-bank';
 import {
@@ -184,6 +184,40 @@ const withExtraSegments = (reply: string, segments: readonly string[]) => {
   if (trailer < 0) throw new Error('no trailer');
   return `${reply.slice(0, trailer)}'${segments.join("'")}${reply.slice(trailer)}`;
 };
+
+const segmentsOf = (reply: string, id?: string) =>
+  Message.decode(reply).segments.filter((segment) => id === undefined || segment.header.segId === id).length;
+const filledTo = (reply: string, total: number, segment: (index: number) => string, id?: string) =>
+  withExtraSegments(
+    reply,
+    Array.from({ length: total - segmentsOf(reply, id) }, (_, index) => segment(index)),
+  );
+const unknownSegment = () => 'XQ:99:1+x';
+const accountEntry = (index: number) => {
+  const number = String(1_000_000 + index).padStart(10, '0');
+  return `HIUPD:99:6+${number}::280:50010517+DE0050010517${number}+${fakeIng.userId}+1+EUR+H++++HKKAZ:1+HKSAL:1`;
+};
+const tanMethods = () =>
+  `HITANS:99:7+1+1+0+J:N:0:${['100', '2', 'M', 'HHD', '1', 'T', '6', '1', 'C', '9', 'N', '0', 'N', '0', '0', 'N', 'N', '00', '0', 'N', '0', '1', '1', '1', 'N', 'N'].join(':')}`;
+const refusedLogin = { kind: 'failed', authRejected: true, reason: 'loginReplyUnreadable' } as const;
+
+test.each([
+  ['1000 segments in a statement answer', 'HKKAZ', 1000, unknownSegment, undefined, 'complete'],
+  ['1001 segments in a statement answer', 'HKKAZ', 1001, unknownSegment, undefined, { kind: 'incomplete', reason: 'replyMalformed' }],
+  ['1001 segments in the login answer', 'HKSYN', 1001, unknownSegment, undefined, refusedLogin],
+  ['200 account entries in the login answer', 'HKSYN', 200, accountEntry, 'HIUPD', 'complete'],
+  ['201 account entries in the login answer', 'HKSYN', 201, accountEntry, 'HIUPD', refusedLogin],
+  ['16 TAN method segments in the login answer', 'HKSYN', 16, tanMethods, 'HITANS', 'complete'],
+  ['17 TAN method segments in the login answer', 'HKSYN', 17, tanMethods, 'HITANS', refusedLogin],
+] as const)('a bank answer is bounded in shape before the library works on it: %s', async (_name, order, total, segment, id, expected) => {
+  const { exchange, state } = editedBank('initial', (reply, request) =>
+    sendsOrder(request, order) && state.edits === 0 ? filledTo(reply, total, segment, id) : reply,
+  );
+  const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
+  expect(state.edits).toBe(1);
+  if (expected === 'complete') expect(result.kind).toBe('complete');
+  else expectSafeDiagnostic(result).toEqual(expected);
+});
 
 test('mt940: a reply with twenty segments of ten thousand repeated empty values is decoded without quadratic work', async () => {
   const repeated = `HIKKU:9:1+CARD${'+'.repeat(10_004)}`;

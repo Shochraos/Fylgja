@@ -16,6 +16,7 @@ import { type DepotRead, readDepotPortions } from './ing-depot-pages';
 import { type Diagnostics, exchangeEvent, feedbackAnswers, referencesDialog, report } from './ing-diagnostic-events';
 import { checkEmptyPeriodReply, confirmsEmptyPeriod, isEmptyPeriodAnswer } from './ing-empty-period';
 import { checkedEnvelope, checkedMessage, checkOrderReply, decodedMessage, segmentFields } from './ing-message-envelope';
+import { checkReplyBounds } from './ing-reply-bounds';
 import { isValidSystemId } from './ing-session-token';
 import { type AccountRead, followContinuation, readStatementPortions } from './ing-statement-pages';
 import { ingFinTsUrl, isUnreadableIngBody } from './ing-transport';
@@ -254,6 +255,7 @@ export function createCheckedTransport(
     let decoded: ReturnType<typeof decodedMessage>;
     try {
       decoded = decodedMessage(reply, replyReason, sdk);
+      checkReplyBounds(decoded.message, replyReason);
     } catch (error) {
       report(diagnostics, () => exchangeEvent(index, outgoing));
       throw error;
