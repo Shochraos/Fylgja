@@ -56,7 +56,7 @@ async function loadProvider(context: AppContext): Promise<LoadedProvider | 'oidc
   if (oidc === null || publicUrl === undefined) return 'oidcNotConfigured';
   const clientSecret = await openClientSecret(context.sessionKey, oidc);
   if (clientSecret === undefined) return 'oidcNotConfigured';
-  const provider = await context.oidc.discover(new URL(oidc.issuer));
+  const provider = await context.oidc.discoverForFlow(new URL(oidc.issuer));
   if (provider === 'oidcDiscoveryFailed') return provider;
   return { provider, client: { clientId: oidc.clientId, clientSecret }, redirectUri: oidcRedirectUri(publicUrl) };
 }

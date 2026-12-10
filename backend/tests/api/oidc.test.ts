@@ -456,6 +456,42 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     await storeOidc(server(), { issuer: 'http://127.0.0.1:1/' });
     expect((await navigate(server(), '/api/auth/oidc/start')).headers.get('location')).toBe('/?error=oidcDiscoveryFailed');
   });
+
+  test('a failed discovery is shared by concurrent starts and remembered for 30 seconds, and a settings check still asks anew', async () => {
+    let requests = 0;
+    const answer = Promise.withResolvers<void>();
+    const broken = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async () => {
+        requests += 1;
+        await answer.promise;
+        return new Response('unavailable', { status: 503 });
+      },
+    });
+    const issuer = `http://127.0.0.1:${broken.port}/`;
+    const start = async () => (await navigate(server(), '/api/auth/oidc/start')).headers.get('location');
+    try {
+      await storeOidc(server(), { issuer });
+      const together = [start(), start(), start()];
+      for (let attempt = 0; attempt < 200 && requests === 0; attempt += 1) await Bun.sleep(5);
+      await Bun.sleep(50);
+      answer.resolve();
+      expect(await Promise.all(together)).toEqual(Array(3).fill('/?error=oidcDiscoveryFailed'));
+      expect(requests).toBe(1);
+      discoveryNow += 29_999;
+      expect(await start()).toBe('/?error=oidcDiscoveryFailed');
+      expect(requests).toBe(1);
+      expect(await server().app.oidc.discover(new URL(issuer))).toBe('oidcDiscoveryFailed');
+      expect(requests).toBe(2);
+      discoveryNow += 30_000;
+      expect(await start()).toBe('/?error=oidcDiscoveryFailed');
+      expect(requests).toBe(3);
+    } finally {
+      answer.resolve();
+      broken.stop(true);
+    }
+  });
 });
 
 describe.skipIf(!databaseAvailable)('OIDC outside a configured public URL and test client', () => {
