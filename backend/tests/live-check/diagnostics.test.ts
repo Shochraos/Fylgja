@@ -170,6 +170,15 @@ const cases: readonly (readonly [string, TraceCase])[] = [
     },
   ],
   [
+    'the failed summary check for an incomplete pending list',
+    {
+      scenario: 'pending-sum',
+      first: [`${fakeIng.accountKey}: incomplete (pendingIncomplete)`, unfinishedRead],
+      tail: ['failed check: pendingDebitSum'],
+      hidden: [fakePending.description, 'Pending fixture', 'MT942', '-500', '5,00', '6,00'],
+    },
+  ],
+  [
     'the frame position of a statement line with private text',
     {
       scenario: 'initial',

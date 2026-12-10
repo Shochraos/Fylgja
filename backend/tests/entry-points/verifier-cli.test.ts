@@ -76,7 +76,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       'PASS  malformed: incomplete (unexpectedError), checkpoint unchanged',
       'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
       'PASS  Several accounts read with one login',
-      'PASS  Pending entries stored and replaced: 1 stored; pending-floor: incomplete (pendingIncomplete), bookings, checkpoint and pending entries unchanged; no-pending: 0 stored',
+      'PASS  Pending entries stored and replaced: 1 stored; pending-sum: incomplete (pendingIncomplete), bookings, checkpoint and pending entries unchanged; no-pending: 0 stored',
       'PASS  Depot holdings stored: 1 snapshot with 2 holdings; depot-total: incomplete (depotIncomplete), no snapshot added',
       'PASS  Bank login synced through the API: 5 listed entries, 1 tracked account, 2 bookings; scheduled pass: 1 started, 0 skipped; Done: web sign-in ok',
     ]);

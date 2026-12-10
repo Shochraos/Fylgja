@@ -120,7 +120,6 @@ test.each([
 test.each([
   ['mt940', 'pending-wrong-account', 'statementAccountMismatch'],
   ['camt', 'pending-wrong-account', 'statementAccountMismatch'],
-  ['mt940', 'pending-floor', 'pendingIncomplete'],
   ['mt940', 'pending-sum', 'pendingIncomplete'],
 ] as const)('%s: a pending list the reader refuses after %s traces no stage', async (format: Format, scenario, reason) => {
   const { result, events } = await trace(scenario, format);

@@ -91,7 +91,6 @@ test.each(formats)('%s: reads the pending entry of each account over one login',
 test.each([
   ['mt940', 'pending-wrong-account', 'statementAccountMismatch'],
   ['camt', 'pending-wrong-account', 'statementAccountMismatch'],
-  ['mt940', 'pending-floor', 'pendingIncomplete'],
   ['mt940', 'pending-sum', 'pendingIncomplete'],
   ['camt', 'pending-sum', 'unexpectedError'],
   ['mt940', 'pending-frame', 'unexpectedError'],
@@ -286,8 +285,8 @@ test.each([
   expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'bookingInvalid' });
 });
 
-test('camt: a floor in the MT942 part does not touch the camt pending part', async () => {
-  const result = await createIngReader(fakeIng, fakeIngBank('pending-floor', 'camt').exchange, fakeNow)(fakeWindow);
+test.each(formats)('%s: accepts a non-zero MT942 floor limit', async (format) => {
+  const result = await createIngReader(fakeIng, fakeIngBank('pending-floor', format).exchange, fakeNow)(fakeWindow);
   expect(result).toMatchObject({ kind: 'complete', pending: [{ ...fakePending }] });
 });
 
@@ -613,8 +612,8 @@ test('reasons never carry private data', async () => {
           'savings',
           'several-accounts',
           'no-pending',
+          'pending-floor',
         ].includes(scenario) ||
-        (scenario === 'pending-floor' && format === 'camt') ||
         (scenario === 'bad-booking-date' && format === 'camt');
       expect(result.kind === 'complete').toBe(completes);
       if (result.kind !== 'complete') expectSafeDiagnostic(result);

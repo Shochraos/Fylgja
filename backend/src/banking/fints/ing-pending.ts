@@ -56,7 +56,8 @@ function checkFloorLimits(floors: unknown) {
   requireValid(isUnknownArray(floors) && floors.length >= 1 && floors.length <= 2, 'pendingInvalid');
   for (const floor of floors) {
     requireValid(isRecord(floor) && floor.currency === 'EUR', 'pendingInvalid');
-    requireValid(euroMinor(floor.amountText, 'pendingInvalid') === 0n, 'pendingIncomplete');
+    requireValid(floor.mark === undefined || floor.mark === 'D' || floor.mark === 'C', 'pendingInvalid');
+    requireValid(euroMinor(floor.amountText, 'pendingInvalid') >= 0n, 'pendingInvalid');
   }
 }
 
@@ -73,7 +74,13 @@ function checkSummary(summary: unknown, signed: readonly SignedEntry[], debit: b
   const sum = euroMinor(summary.amountText, 'pendingInvalid');
   const counted = signed.filter((item) => item.debit === debit).map(({ entry }) => entry.amountMinor);
   const total = counted.reduce((amount, minor) => amount + (minor < 0n ? -minor : minor), 0n);
-  requireValid(count === counted.length && sum === total, 'pendingIncomplete');
+  requireValid(
+    !(count === 0 && sum === 0n && counted.length > 0),
+    'pendingIncomplete',
+    debit ? 'pendingDebitSummaryZero' : 'pendingCreditSummaryZero',
+  );
+  requireValid(count === counted.length, 'pendingIncomplete', debit ? 'pendingDebitCount' : 'pendingCreditCount');
+  requireValid(sum === total, 'pendingIncomplete', debit ? 'pendingDebitSum' : 'pendingCreditSum');
 }
 
 function readPendingStatement(statement: unknown, order: StatementOrder, matchesAccount: (identity: string) => boolean): PendingEntry[] {
