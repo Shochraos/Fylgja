@@ -4,6 +4,7 @@ import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { isValidIngAccount } from '../banking/fints/ing-profile';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
 import { isAccountKey } from '../banking/state-values';
+import type { TlsVerificationProblem } from '../crypto/tls-verification';
 import type { StoreSettingsProblem } from './store-settings';
 
 type BareCommand =
@@ -46,6 +47,7 @@ export type SetupProblem =
   | ConfigProblem
   | 'productIdMissing'
   | StoreSettingsProblem
+  | TlsVerificationProblem
   | 'importFileUnreadable'
   | 'databaseUnavailable'
   | 'loginUnowned'
@@ -74,6 +76,9 @@ export const setupMessages: Readonly<Record<SetupProblem, string>> = {
     'Set FINANCE_TRACKER_DEPOTS to your securities depot as name=depot number first. The ING app shows the depot number with your depot.',
   productIdMissing: 'Set the FinTS product ID first: start the app once, then set productId through PUT /api/admin/settings.',
   databasePasswordMissing: 'Set DATABASE_PASSWORD to the database password first.',
+  databasePasswordPlaceholder: 'Replace the placeholder CHANGE_ME in DATABASE_PASSWORD with the database password first.',
+  tlsVerificationDisabled:
+    'Remove NODE_TLS_REJECT_UNAUTHORIZED from the environment first. The bank and the OIDC provider are only contacted with certificate checks on.',
   databasePortInvalid: 'DATABASE_PORT must be a whole number from 1 to 65535.',
   databaseSettingInvalid: 'DATABASE_HOST, DATABASE_NAME and DATABASE_USER must not be empty or contain control characters.',
   sessionKeyMissing: 'Set FINANCE_TRACKER_SESSION_KEY to a passphrase of at least 20 characters first.',

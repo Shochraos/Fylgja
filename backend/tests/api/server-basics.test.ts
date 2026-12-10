@@ -428,8 +428,16 @@ describe('server settings', () => {
     expect(await readServerSettings({ ...storeEnv, DATABASE_PORT: '0' })).toBe('databasePortInvalid');
     expect(await readServerSettings({ ...storeEnv, DATABASE_USER: 'fin\tance' })).toBe('databaseSettingInvalid');
     expect(await readServerSettings({ DATABASE_PASSWORD: storeEnv.DATABASE_PASSWORD })).toBe('sessionKeyMissing');
+    for (const off of ['0', 'false', 'no']) {
+      expect(await readServerSettings({ ...storeEnv, NODE_TLS_REJECT_UNAUTHORIZED: off })).toBe('tlsVerificationDisabled');
+    }
+    for (const on of ['1', '']) {
+      expect(typeof (await readServerSettings({ ...storeEnv, NODE_TLS_REJECT_UNAUTHORIZED: on }))).toBe('object');
+    }
     for (const problem of [
       'databasePasswordMissing',
+      'databasePasswordPlaceholder',
+      'tlsVerificationDisabled',
       'databasePortInvalid',
       'databaseSettingInvalid',
       'sessionKeyMissing',

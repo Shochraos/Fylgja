@@ -8,6 +8,7 @@ import { type DiagnosticEvent, ingBankCode } from '../banking/fints/ing-reader';
 import { listLogin } from '../banking/login-listing';
 import { type AccountOutcome, syncLogin } from '../banking/login-sync';
 import { configProblemMessage } from '../config/config-messages';
+import { certificateChecksDisabled } from '../crypto/tls-verification';
 import { withBankStores } from './account-database';
 import { describeAccount } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
@@ -233,6 +234,7 @@ async function prepareJob(io: LiveCheckIo, command: LiveCommand, scope: LiveScop
 export async function runLiveCheck(io: LiveCheckIo): Promise<number> {
   const command = parseCommand(io.args);
   if (command === undefined) return refuse(io, setupMessages.usage);
+  if (certificateChecksDisabled(io.env)) return refuse(io, setupMessages.tlsVerificationDisabled);
   if (command.kind === 'read' && !checkWindow(command.from, command.to, io.clock())) return refuse(io, setupMessages.windowInvalid);
   const scope = readLiveConfig(io.env, {
     requireAccounts: command.kind !== 'accounts' && command.kind !== 'depot',
