@@ -103,6 +103,18 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     expect(provider.tokenRequests()).toBe(tokens);
   });
 
+  test('a link flow completed by a session that must change its password links nothing', async () => {
+    const ivan = await localUser('ivan');
+    const started = await startLink(server(), ivan.cookie);
+    const callback = await provider.approve(started.url, 'subject-ivan');
+    await server().sql`update users set must_change_password = true where id = ${ivan.id}`;
+    const tokens = provider.tokenRequests();
+    const response = await navigate(server(), callbackPath(callback), `${started.oidcCookie}; ${ivan.cookie}`);
+    expect(response.headers.get('location')).toBe('/?error=oidcFlowInvalid');
+    expect(await identities(ivan.id)).toEqual([]);
+    expect(provider.tokenRequests()).toBe(tokens);
+  });
+
   test('the callback guard refuses a link flow without a user before any exchange', async () => {
     const judy = await localUser('judy');
     const state = newSessionToken();

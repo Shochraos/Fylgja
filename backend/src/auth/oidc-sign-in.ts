@@ -72,6 +72,6 @@ export async function signInWithOidc(
   return registerOidcUser(deps.identities, claims, deps.now);
 }
 
-export function linkMayProceed(flowUserId: string | null, sessionUserId: string | undefined): flowUserId is string {
-  return flowUserId !== null && sessionUserId === flowUserId;
+export function linkMayProceed(flowUserId: string | null, sessionUser: UserRecord | undefined): flowUserId is string {
+  return flowUserId !== null && sessionUser?.id === flowUserId && !sessionUser.mustChangePassword;
 }

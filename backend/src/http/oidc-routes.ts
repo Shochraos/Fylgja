@@ -102,7 +102,7 @@ async function completeCallback(context: AppContext, { request, binding }: Callb
   if (state === null || stateHash === undefined || bindingHash === undefined) return 'oidcFlowInvalid';
   const flow = await context.flows.consume(stateHash, bindingHash, context.clock());
   if (flow === undefined) return 'oidcFlowInvalid';
-  if (flow.purpose === 'link' && !linkMayProceed(flow.userId, (await resolveSession(context, request))?.user.id)) {
+  if (flow.purpose === 'link' && !linkMayProceed(flow.userId, (await resolveSession(context, request))?.user)) {
     return 'oidcFlowInvalid';
   }
   const loaded = await loadProvider(context);
