@@ -12,6 +12,8 @@ export interface SqlOptions {
   readonly adapter: 'postgres';
 }
 
+export const poolConnections = 10;
+
 export function sqlOptions(settings: DatabaseSettings): SqlOptions {
   const { host, port, name: database, user: username, password } = settings;
   const connection = { port, database, username, password, tls: false, adapter: 'postgres' } as const;

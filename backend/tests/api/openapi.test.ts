@@ -135,6 +135,7 @@ test('every JSON request body is required with its schema and every body-less wr
       'POST /api/auth/login',
       'POST /api/auth/register',
       'POST /api/auth/password',
+      'POST /api/auth/oidc/link',
       'POST /api/admin/users/:id/admin',
       'PUT /api/admin/settings',
       'POST /api/bank-logins',

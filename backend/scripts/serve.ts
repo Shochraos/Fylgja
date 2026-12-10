@@ -90,7 +90,7 @@ export async function serve(
   await signal.stopped;
   await stopScheduler();
   await server.stop();
-  await context.runner.settle(runSettleMs);
+  await context.runner.stop(runSettleMs);
   return 0;
 }
 

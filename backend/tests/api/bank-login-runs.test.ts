@@ -3,6 +3,7 @@ import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
 import { loginResponse } from '../../src/http/bank-login-schemas';
+import { maxConcurrentRuns } from '../../src/sync-jobs/run-capacity';
 import {
   type BankHarness,
   createdLogin,
@@ -219,6 +220,46 @@ describe.skipIf(!databaseAvailable)('bank login runs', () => {
       expect(await storedUsername(harness, login.id)).toBe(otherCredentials.username);
       expect(harness.built()).toBe(0);
       expect((await harness.call('POST', `${base}/sync`, cookie)).status).toBe(202);
+    });
+  });
+
+  test('runs started on twelve logins of one member leave database connections for the requests of another user', async () => {
+    await withBankHarness(async (harness) => {
+      const mallory = await member(harness, 'mallory');
+      const victor = await member(harness, 'victor');
+      const gate = gatedExchange();
+      harness.use(gate.exchange);
+      const ids: string[] = [];
+      for (let index = 0; index < 12; index += 1) {
+        const login = { ...otherCredentials, bank: 'ing', label: `Login ${index}`, username: `customer-${index}` };
+        ids.push((await createdLogin(harness, mallory.cookie, login)).id);
+      }
+      try {
+        const starts = await Promise.all(ids.map((id) => harness.call('POST', `/api/bank-logins/${id}/listing`, mallory.cookie)));
+        expect(starts.map((response) => response.status)).toEqual(ids.map(() => 202));
+        for (let attempt = 0; attempt < 200 && harness.built() < maxConcurrentRuns; attempt += 1) await Bun.sleep(25);
+        await Bun.sleep(300);
+        const answered = await fetch(`${harness.server.base}/api/auth/me`, {
+          headers: { cookie: victor.cookie },
+          signal: AbortSignal.timeout(3_000),
+        }).then(
+          (response) => response.status,
+          () => 'no answer',
+        );
+        expect(answered).toBe(200);
+        expect(harness.built()).toBe(maxConcurrentRuns);
+        expect((await loginsOf(harness, mallory.cookie)).filter((login) => login.run !== null)).toHaveLength(12);
+      } finally {
+        gate.open();
+        if (harness.built() > maxConcurrentRuns) {
+          await harness.server.sql`
+            select pg_terminate_backend(pid) from pg_stat_activity
+            where datname = current_database() and pid <> pg_backend_pid() and state = 'idle in transaction'`;
+        }
+      }
+      for (const id of ids)
+        expect((await settled(harness, id, mallory.cookie)).lastRun).toMatchObject({ kind: 'listing', result: 'failed' });
+      expect(harness.built()).toBe(12);
     });
   });
 

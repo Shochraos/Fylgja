@@ -30,6 +30,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
 
   beforeAll(async () => {
     provider = await startFakeOidcProvider();
+    await seedUser(server().app, 'root', null, true);
   });
 
   afterAll(() => {
@@ -52,7 +53,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
 
   test('a signed-in user links an identity, signs in with it, links it again harmlessly and unlinks it', async () => {
     const carol = await localUser('carol');
-    const started = await startLink(server(), carol.cookie);
+    const started = await startLink(server(), carol.cookie, password);
     const body = await started.response.json();
     expect(linkStartResponse.parse(body)).toEqual(body);
     expect(Object.keys(body)).toEqual(['url']);
@@ -73,7 +74,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     const signedIn = await signInAs(server(), provider, 'subject-carol');
     const me = await server().get('/api/auth/me', pair(cookieNamed(signedIn, 'ft_session')));
     expect(((await me.json()) as { user: { id: string } }).user.id).toBe(carol.id);
-    const again = await startLink(server(), carol.cookie);
+    const again = await startLink(server(), carol.cookie, password);
     const relinked = await navigate(
       server(),
       callbackPath(await provider.approve(again.url, 'subject-carol')),
@@ -92,7 +93,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     const eric = await localUser('eric');
     const tokens = provider.tokenRequests();
     for (const session of [eric.cookie, undefined]) {
-      const started = await startLink(server(), dana.cookie);
+      const started = await startLink(server(), dana.cookie, password);
       const callback = await provider.approve(started.url, 'subject-x');
       const cookies = session === undefined ? started.oidcCookie : `${started.oidcCookie}; ${session}`;
       const response = await navigate(server(), callbackPath(callback), cookies);
@@ -100,6 +101,18 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
       expect(cookieNamed(response, 'ft_session')).toBeUndefined();
     }
     expect(await server().sql`select count(*)::int as n from user_identities where subject = 'subject-x'`).toEqual([{ n: 0 }]);
+    expect(provider.tokenRequests()).toBe(tokens);
+  });
+
+  test('a link flow completed by a session that must change its password links nothing', async () => {
+    const ivan = await localUser('ivan');
+    const started = await startLink(server(), ivan.cookie, password);
+    const callback = await provider.approve(started.url, 'subject-ivan');
+    await server().sql`update users set must_change_password = true where id = ${ivan.id}`;
+    const tokens = provider.tokenRequests();
+    const response = await navigate(server(), callbackPath(callback), `${started.oidcCookie}; ${ivan.cookie}`);
+    expect(response.headers.get('location')).toBe('/?error=oidcFlowInvalid');
+    expect(await identities(ivan.id)).toEqual([]);
     expect(provider.tokenRequests()).toBe(tokens);
   });
 
@@ -125,7 +138,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     expect(await server().app.config.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
     await signInAs(server(), provider, 'subject-taken', { preferred_username: 'erin' });
     const frank = await localUser('frank');
-    const started = await startLink(server(), frank.cookie);
+    const started = await startLink(server(), frank.cookie, password);
     const callback = await provider.approve(started.url, 'subject-taken');
     const response = await navigate(server(), callbackPath(callback), `${started.oidcCookie}; ${frank.cookie}`);
     expect(response.headers.get('location')).toBe('/?error=identityInUse');
@@ -143,7 +156,31 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     expect(await server().sql`select count(*)::int as n from user_identities where subject = 'subject-gina'`).toEqual([{ n: 1 }]);
   });
 
-  test('link routes need a session and a JSON content type but no body', async () => {
+  test('linking needs the current password of a user who has one and counts wrong ones against the sign-in throttle', async () => {
+    const kate = await localUser('kate');
+    const link = (body: unknown) => server().post('/api/auth/oidc/link', body, kate.cookie);
+    const flows = async () => (await server().sql`select count(*)::int as n from oidc_flows where user_id = ${kate.id}`)[0]?.n;
+    for (const body of [{}, { current: 'not the passphrase' }, { current: 12 }]) {
+      const refused = await link(body);
+      await expectFailure(refused, 400, 'currentPasswordRejected');
+    }
+    expect(await flows()).toBe(0);
+    expect((await link({ current: password })).status).toBe(200);
+    expect(await flows()).toBe(1);
+    for (let attempt = 0; attempt < 5; attempt += 1)
+      await expectFailure(await link({ current: 'not the passphrase' }), 400, 'currentPasswordRejected');
+    await expectFailure(await link({ current: password }), 429, 'tooManyAttempts');
+    expect(await flows()).toBe(1);
+  });
+
+  test('a user without a password links without one', async () => {
+    expect(await server().app.config.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
+    const signedIn = await signInAs(server(), provider, 'subject-lena', { preferred_username: 'lena' });
+    const started = await startLink(server(), pair(cookieNamed(signedIn, 'ft_session')));
+    expect(started.url.searchParams.get('client_id')).toBe(provider.clientId);
+  });
+
+  test('link routes need a session and a JSON content type, and only unlinking takes no body', async () => {
     const { cookie } = await localUser('hank');
     const { base, origin, post, send } = server();
     await expectFailure(await post('/api/auth/oidc/link', {}), 401, 'signInRequired');
@@ -152,7 +189,8 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     await expectFailure(await fetch(`${base}/api/auth/oidc/link`, { method: 'POST', headers: plain }), 400, 'invalidRequest');
     await expectFailure(await fetch(`${base}/api/auth/oidc/link`, { method: 'DELETE', headers: plain }), 400, 'invalidRequest');
     const headers = { origin, 'content-type': 'application/json', cookie };
-    const link = await fetch(`${base}/api/auth/oidc/link`, { method: 'POST', headers });
+    await expectFailure(await fetch(`${base}/api/auth/oidc/link`, { method: 'POST', headers }), 400, 'invalidRequest');
+    const link = await post('/api/auth/oidc/link', { current: password }, cookie);
     expect(link.status).toBe(200);
     expect(Object.keys(await link.json())).toEqual(['url']);
     expect((await fetch(`${base}/api/auth/oidc/link`, { method: 'DELETE', headers })).status).toBe(204);

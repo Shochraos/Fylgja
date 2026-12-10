@@ -4,17 +4,19 @@ import type { AppSettings } from '../auth/auth-store';
 import { signInLocally } from '../auth/local-sign-in';
 import { openClientSecret } from '../auth/oidc-settings';
 import { changePassword } from '../auth/password-change';
-import { registerLocalUser } from '../auth/registration';
+import { isRegistrationOpen, registerLocalUser } from '../auth/registration';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { authOptionsResponse, loginBody, meResponse, newUserBody, passwordBody, signedInResponse } from './auth-schemas';
 import { clearSessionCookie } from './cookies';
+import { hashingGuard } from './hashing-guard';
 import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
+import { rateLimitAddress } from './rate-limit-address';
 import { sessionGuard } from './session-guard';
-import { startSession } from './session-start';
+import { startNewUserSession, startSession } from './session-start';
 import { userJson } from './user-json';
 import { writeFailures, writeGuards } from './write-guards';
 
@@ -27,6 +29,7 @@ async function oidcOption(context: AppContext, settings: AppSettings): Promise<{
 export function createAuthRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
   const signedIn = sessionGuard(context, { duringPasswordChange: true });
+  const hashing = hashingGuard(context.hashing);
   return new Hono<ApiEnv>()
     .get(
       '/options',
@@ -37,7 +40,8 @@ export function createAuthRoutes(context: AppContext) {
       }),
       async (c) => {
         const settings = await context.appSettings.read();
-        return c.json({ registration: settings.registrationOpen, oidc: await oidcOption(context, settings) }, 200);
+        const registration = await isRegistrationOpen({ settings: context.appSettings, setup: context.setup });
+        return c.json({ registration, oidc: await oidcOption(context, settings) }, 200);
       },
     )
     .post(
@@ -54,12 +58,14 @@ export function createAuthRoutes(context: AppContext) {
       writes,
       jsonObject,
       jsonBody(loginBody),
+      hashing,
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password };
-        const result = await signInLocally({ users: context.users, throttle: context.throttle }, input, c.var.clientIp);
+        const result = await signInLocally({ users: context.users, throttle: context.throttle }, input, rateLimitAddress(c.var.clientIp));
         if (typeof result === 'string') return fail(c, result);
-        await startSession(c, context, result);
+        const verified = result.passwordHash;
+        if (verified === null || !(await startSession(c, context, result, verified))) return fail(c, 'credentialsRejected');
         return c.json({ user: userJson(result) }, 200);
       },
     )
@@ -78,18 +84,23 @@ export function createAuthRoutes(context: AppContext) {
             'displayNameInvalid',
             'registrationClosed',
             'usernameTaken',
+            'tooManyAttempts',
           ),
         },
       }),
       writes,
       jsonObject,
       jsonBody(newUserBody),
+      hashing,
       async (c) => {
         const body = c.req.valid('json');
         const input = { username: body.username, password: body.password, displayName: body.displayName };
-        const result = await registerLocalUser({ users: context.users, settings: context.appSettings, now: context.clock() }, input);
+        const result = await registerLocalUser(
+          { users: context.users, settings: context.appSettings, setup: context.setup, now: context.clock() },
+          input,
+        );
         if (typeof result === 'string') return fail(c, result);
-        await startSession(c, context, result);
+        await startNewUserSession(c, context, result);
         return c.json({ user: userJson(result) }, 201);
       },
     )
@@ -138,7 +149,7 @@ export function createAuthRoutes(context: AppContext) {
       async (c) => {
         const body = c.req.valid('json');
         const deps = { users: context.users, sessions: context.sessions, throttle: context.throttle, now: context.clock() };
-        const caller = { user: c.var.user, sessionId: c.var.session.id, ip: c.var.clientIp };
+        const caller = { user: c.var.user, sessionId: c.var.session.id, ip: rateLimitAddress(c.var.clientIp) };
         const result = await changePassword(deps, caller, { current: body.current, next: body.next });
         return result === 'changed' ? c.body(null, 204) : fail(c, result);
       },

@@ -43,6 +43,7 @@ interface CachedProvider {
 }
 
 const discoveryCacheMs = 600_000;
+const failureCacheMs = 30_000;
 const requestTimeoutMs = 10_000;
 const scope = 'openid profile';
 
@@ -50,6 +51,8 @@ export class OidcClient {
   readonly #insecure: boolean;
   readonly #clock: () => number;
   readonly #cache = new Map<string, CachedProvider>();
+  readonly #failedAt = new Map<string, number>();
+  readonly #pending = new Map<string, Promise<OidcProvider | 'oidcDiscoveryFailed'>>();
 
   constructor(options: OidcClientOptions = {}) {
     this.#insecure = options.allowInsecureRequests === true;
@@ -64,13 +67,32 @@ export class OidcClient {
     const now = this.#clock();
     const cached = this.#cache.get(issuer.href);
     if (cached !== undefined && now - cached.fetchedAt < discoveryCacheMs) return cached.provider;
+    const provider = await this.#fetchProvider(issuer);
+    if (provider === 'oidcDiscoveryFailed') {
+      this.#failedAt.set(issuer.href, this.#clock());
+      return provider;
+    }
+    this.#failedAt.delete(issuer.href);
+    this.#cache.set(issuer.href, { provider, fetchedAt: now });
+    return provider;
+  }
+
+  discoverForFlow(issuer: URL): Promise<OidcProvider | 'oidcDiscoveryFailed'> {
+    const failedAt = this.#failedAt.get(issuer.href);
+    if (failedAt !== undefined && this.#clock() - failedAt < failureCacheMs) return Promise.resolve('oidcDiscoveryFailed');
+    const pending = this.#pending.get(issuer.href);
+    if (pending !== undefined) return pending;
+    const started = this.discover(issuer).finally(() => this.#pending.delete(issuer.href));
+    this.#pending.set(issuer.href, started);
+    return started;
+  }
+
+  async #fetchProvider(issuer: URL): Promise<OidcProvider | 'oidcDiscoveryFailed'> {
     try {
       const response = await oauth.discoveryRequest(issuer, this.#requestOptions());
       const server = await oauth.processDiscoveryResponse(issuer, response);
       if (server.authorization_endpoint === undefined || server.token_endpoint === undefined) return 'oidcDiscoveryFailed';
-      const provider = { issuer: server.issuer, server };
-      this.#cache.set(issuer.href, { provider, fetchedAt: now });
-      return provider;
+      return { issuer: server.issuer, server };
     } catch {
       return 'oidcDiscoveryFailed';
     }

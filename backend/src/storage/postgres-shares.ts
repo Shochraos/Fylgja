@@ -107,6 +107,7 @@ async function lockTarget(tx: Transaction, tables: ShareItemTables, ids: TargetI
   const role = await lockedRole(tx, tables, ids.item, ids.target);
   if (role === undefined) return { kind: 'notFound' };
   if ((await tables.holder(tx, ids.item)) === ids.target) return { kind: 'holderAccess' };
+  if (promote && role !== 'owner' && people.get(ids.target)?.enabled !== true) return { kind: 'userNotFound' };
   return { kind: 'locked', role };
 }
 

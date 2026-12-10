@@ -11,6 +11,7 @@ import { PostgresLoginRuns } from '../../src/storage/postgres-login-runs';
 import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
 import { runLoginJob } from '../../src/sync-jobs/login-job';
 import { LoginRunner, type StartResult } from '../../src/sync-jobs/login-runner';
+import { maxConcurrentRuns } from '../../src/sync-jobs/run-capacity';
 import { ScheduledSync } from '../../src/sync-jobs/scheduled-sync';
 import { seedBareUser } from '../fixtures/held-data';
 import { newKey, withClient } from '../fixtures/postgres-store';
@@ -71,7 +72,61 @@ describe('scheduled sync pass', () => {
     expect(await pass).toEqual({ started: 4, skipped: 2 });
     expect(bank.starts).toEqual(['due-soon:sync', 'unknown:sync', 'other-bank:sync', 'near-bank:sync']);
     expect(logs).toEqual(['Scheduled sync: 4 started, 2 skipped.']);
-    expect(stored.reads()).toBe(1);
+    expect(stored.reads()).toBe(4);
+  });
+
+  test('a login that stops being eligible while an earlier job runs is not started', async () => {
+    const bank = fakeRunner();
+    let offered = [login('login-a'), login('login-b'), login('login-c')];
+    const { sync, logs } = scheduler({ runner: bank.runner, logins: { candidates: async () => offered } });
+    const pass = sync.runPass();
+    await until(() => bank.starts.length === 1);
+    offered = [login('login-a'), login('login-c')];
+    bank.release('login-a');
+    await until(() => bank.starts.length === 2);
+    const startedSecond = [...bank.starts];
+    for (const id of ['login-b', 'login-c']) bank.release(id);
+    expect(startedSecond).toEqual(['login-a:sync', 'login-c:sync']);
+    expect(await pass).toEqual({ started: 2, skipped: 0 });
+    expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
+  });
+
+  test('a pass that cannot read the logins again starts no further login and reports the failure after its counts', async () => {
+    const bank = fakeRunner();
+    let reads = 0;
+    const logins = {
+      candidates: async () => {
+        reads += 1;
+        if (reads > 1) throw new Error('database gone');
+        return [login('login-a'), login('login-b')];
+      },
+    };
+    const { sync, logs } = scheduler({ runner: bank.runner, logins });
+    let settled = false;
+    const pass = sync.runPass().finally(() => {
+      settled = true;
+    });
+    await until(() => bank.starts.length === 1);
+    bank.release('login-a');
+    await until(() => settled || bank.starts.length === 2).catch(() => undefined);
+    const starts = [...bank.starts];
+    bank.release('login-b');
+    expect(starts).toEqual(['login-a:sync']);
+    expect(await pass).toEqual({ started: 1, skipped: 0 });
+    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.', 'Scheduled sync failed.']);
+  });
+
+  test('a pass starts no further login once scheduled sync is switched off', async () => {
+    const bank = fakeRunner();
+    const { sync, logs } = scheduler({ runner: bank.runner, logins: fixedLogins([login('login-a'), login('login-b')]).logins });
+    const pass = sync.runPass();
+    await until(() => bank.starts.length === 1);
+    sync.apply({ ...dailyAtSix, enabled: false });
+    bank.release('login-a');
+    await until(() => logs.length === 1 || bank.starts.length === 2);
+    bank.release('login-b');
+    expect(bank.starts).toEqual(['login-a:sync']);
+    expect(await pass).toEqual({ started: 1, skipped: 0 });
   });
 
   test('a second pass requested while one runs joins it and starts no login twice', async () => {
@@ -87,7 +142,7 @@ describe('scheduled sync pass', () => {
     expect(await first).toEqual({ started: 2, skipped: 0 });
     expect(await second).toEqual({ started: 2, skipped: 0 });
     expect(bank.starts).toEqual(['login-a:sync', 'login-b:sync']);
-    expect(stored.reads()).toBe(1);
+    expect(stored.reads()).toBe(2);
     expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
   });
 
@@ -205,7 +260,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
             transport: bank.transport,
             clock: fakeNow,
           };
-          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow);
+          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow, maxConcurrentRuns);
           const logs: string[] = [];
           const sync = new ScheduledSync({
             runner,
@@ -257,7 +312,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
             transport: bank.transport,
             clock: fakeNow,
           };
-          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow);
+          const runner = new LoginRunner((id, kind) => runLoginJob(jobDeps, id, kind), fakeNow, maxConcurrentRuns);
           const logs: string[] = [];
           const sync = new ScheduledSync({
             runner,

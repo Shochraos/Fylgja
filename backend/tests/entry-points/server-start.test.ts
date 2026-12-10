@@ -154,6 +154,16 @@ test('refuses a config path that is a directory with the configUnreadable messag
   }
 });
 
+test('refuses to start while NODE_TLS_REJECT_UNAUTHORIZED switches certificate checks off', async () => {
+  const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase, NODE_TLS_REJECT_UNAUTHORIZED: '0' });
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stderr).text()).toBe(`${serverMessages.tlsVerificationDisabled}\n`);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
 test('refuses a missing database password with the live check text', async () => {
   const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase });
   try {

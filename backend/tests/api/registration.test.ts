@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { maxConcurrentHashing } from '../../src/auth/hashing-slots';
 import { verifyPassword } from '../../src/auth/password-hashing';
 import { defaultAppConfig } from '../../src/config/app-config';
 import { defaultPreferences } from '../../src/preferences/preference-values';
 import { apiServerStart, sessionCookieOf } from '../fixtures/api-server';
-import { expectFailure, expectNoSecrets } from '../fixtures/auth-users';
+import { expectFailure, expectNoSecrets, seedUser } from '../fixtures/auth-users';
 import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
 
@@ -19,8 +20,12 @@ afterEach(() => {
 describe.skipIf(!databaseAvailable)('registration', () => {
   const server = sharedServer();
   const register = (body: unknown) => server().post('/api/auth/register', body);
-  const open = async () => {
+  const openSetting = async () => {
     expect(await server().app.config.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
+  };
+  const open = async () => {
+    if ((await server().app.users.findByUsername('root')) === undefined) await seedUser(server().app, 'root', null, true);
+    await openSetting();
   };
 
   beforeEach(async () => {
@@ -43,6 +48,40 @@ describe.skipIf(!databaseAvailable)('registration', () => {
     }
     expect(hashSpy).toHaveBeenCalledTimes(0);
     expect(await server().sql`select username from users`).toEqual([]);
+  });
+
+  test('an open registration stays closed until the first admin exists', async () => {
+    await openSetting();
+    hashSpy = spyOn(Bun.password, 'hash');
+    await expectFailure(await register({ username: 'carol', password }), 403, 'registrationClosed');
+    expect(hashSpy).toHaveBeenCalledTimes(0);
+    expect(await server().sql`select username from users`).toEqual([]);
+    expect(await (await server().get('/api/setup')).json()).toEqual({ needed: true });
+    expect(await (await server().get('/api/auth/options')).json()).toMatchObject({ registration: false });
+  });
+
+  test('a registration beyond the hashing limit is turned away at once without hashing', async () => {
+    await open();
+    const hash = Bun.password.hash.bind(Bun.password);
+    const gate = Promise.withResolvers<void>();
+    const spy = spyOn(Bun.password, 'hash').mockImplementation(async (...args: Parameters<typeof hash>) => {
+      await gate.promise;
+      return hash(...args);
+    });
+    hashSpy = spy;
+    const early: number[] = [];
+    const pending = Array.from({ length: maxConcurrentHashing + 1 }, (_, index) => register({ username: `crowd-${index}`, password }));
+    for (const answer of pending) answer.then((response) => early.push(response.status));
+    for (let attempt = 0; attempt < 300 && (early.length < 1 || spy.mock.calls.length < maxConcurrentHashing); attempt += 1) {
+      await Bun.sleep(10);
+    }
+    const turnedAway = [...early];
+    const hashing = spy.mock.calls.length;
+    gate.resolve();
+    const statuses = (await Promise.all(pending)).map((response) => response.status);
+    expect(turnedAway).toEqual([429]);
+    expect(hashing).toBe(maxConcurrentHashing);
+    expect(statuses.filter((status) => status === 201)).toHaveLength(maxConcurrentHashing);
   });
 
   test('an open registration creates a signed-in member with a normalised username, a trimmed name and the password as typed', async () => {

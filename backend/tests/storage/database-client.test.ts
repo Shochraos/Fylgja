@@ -9,7 +9,7 @@ import { closeDatabase, type Database, openDatabase } from '../../src/storage/da
 import { clearDatabaseClientEnvironment } from '../../src/storage/database-client-environment';
 import { type DatabaseSettings, type DatabaseSettingsProblem, readDatabaseSettings } from '../../src/storage/database-settings';
 import { openMigratedDatabase } from '../../src/storage/migrated-database';
-import { sqlOptions } from '../../src/storage/sql-options';
+import { poolConnections, sqlOptions } from '../../src/storage/sql-options';
 import { withClient } from '../fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 import { unusedDatabase } from '../fixtures/unused-database';
@@ -149,6 +149,14 @@ test('a missing or empty password is missing, and a password reaches the client 
   expect(clientFor({ DATABASE_PASSWORD: '  spaced  ' }).password).toBe('  spaced  ');
 });
 
+test('the placeholder password of .env.example is refused, and a password that only contains it is not', () => {
+  expect(readDatabaseSettings({ DATABASE_PASSWORD: 'CHANGE_ME' })).toBe('databasePasswordPlaceholder');
+  expect(clientFor({ DATABASE_PASSWORD: 'CHANGE_ME ' }).password).toBe('CHANGE_ME ');
+  expect(setupMessages.databasePasswordPlaceholder).toBe(
+    'Replace the placeholder CHANGE_ME in DATABASE_PASSWORD with the database password first.',
+  );
+});
+
 test.each(['0', '65536', 'abc', ' 5432', '5432 ', '-1', '1.5', '123456'])('port %p is invalid', (port) => {
   expect(readDatabaseSettings({ DATABASE_PASSWORD: password, DATABASE_PORT: port })).toBe('databasePortInvalid');
 });
@@ -173,7 +181,12 @@ test.each([
 });
 
 test('no database message contains the password', () => {
-  const problems: readonly DatabaseSettingsProblem[] = ['databasePasswordMissing', 'databasePortInvalid', 'databaseSettingInvalid'];
+  const problems: readonly DatabaseSettingsProblem[] = [
+    'databasePasswordMissing',
+    'databasePasswordPlaceholder',
+    'databasePortInvalid',
+    'databaseSettingInvalid',
+  ];
   for (const problem of problems) {
     expect(setupMessages[problem]).not.toContain(password);
     expect(setupMessages[problem]).not.toContain('p@ss');
@@ -288,7 +301,7 @@ test('after clearing, the client holds only our settings and Bun defaults', asyn
     database: 'ledger',
     username: 'owner',
     password: tcp.password,
-    max: 10,
+    max: poolConnections,
     prepare: true,
     query: '',
     sslMode: 0,

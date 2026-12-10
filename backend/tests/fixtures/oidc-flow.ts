@@ -74,8 +74,9 @@ export async function signInAs(
 export async function startLink(
   server: ApiServer,
   cookie: string,
+  current?: string,
 ): Promise<{ readonly url: URL; readonly oidcCookie: string; readonly response: Response }> {
-  const response = await server.post('/api/auth/oidc/link', {}, cookie);
+  const response = await server.post('/api/auth/oidc/link', current === undefined ? {} : { current }, cookie);
   expect(response.status).toBe(200);
   const { url } = (await response.clone().json()) as { url: string };
   return { url: new URL(url), oidcCookie: pair(cookieNamed(response, 'ft_oidc')), response };

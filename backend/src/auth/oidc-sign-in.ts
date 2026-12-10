@@ -1,6 +1,7 @@
-import type { IdentityStore, OidcFlowPurpose, OidcFlowStore, SettingsStore, UserRecord } from './auth-store';
+import type { IdentityStore, OidcFlowPurpose, OidcFlowStore, SettingsStore, SetupStore, UserRecord } from './auth-store';
 import { displayNameMaximum } from './display-name';
 import type { OidcClaims } from './oidc-client';
+import { isRegistrationOpen } from './registration';
 import { newSessionToken } from './session-token';
 import { usernameFromClaim } from './username-policy';
 
@@ -63,15 +64,15 @@ async function registerOidcUser(identities: IdentityStore, claims: OidcClaims, n
 }
 
 export async function signInWithOidc(
-  deps: { readonly identities: IdentityStore; readonly settings: SettingsStore; readonly now: Date },
+  deps: { readonly identities: IdentityStore; readonly settings: SettingsStore; readonly setup: SetupStore; readonly now: Date },
   claims: OidcClaims,
 ): Promise<OidcSignIn> {
   const known = await knownUser(deps.identities, claims);
   if (known !== undefined) return known;
-  if (!(await deps.settings.read()).registrationOpen) return 'registrationClosed';
+  if (!(await isRegistrationOpen(deps))) return 'registrationClosed';
   return registerOidcUser(deps.identities, claims, deps.now);
 }
 
-export function linkMayProceed(flowUserId: string | null, sessionUserId: string | undefined): flowUserId is string {
-  return flowUserId !== null && sessionUserId === flowUserId;
+export function linkMayProceed(flowUserId: string | null, sessionUser: UserRecord | undefined): flowUserId is string {
+  return flowUserId !== null && sessionUser?.id === flowUserId && !sessionUser.mustChangePassword;
 }

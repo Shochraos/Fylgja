@@ -112,7 +112,7 @@ export interface SessionRecord {
 }
 
 export interface SessionStore {
-  create(userId: string, tokenHash: Uint8Array, now: Date): Promise<SessionRecord>;
+  create(userId: string, tokenHash: Uint8Array, now: Date, verifiedPasswordHash?: string): Promise<SessionRecord | undefined>;
   findByHash(tokenHash: Uint8Array): Promise<SessionRecord | undefined>;
   touch(id: string, now: Date): Promise<void>;
   remove(id: string): Promise<void>;
