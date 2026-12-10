@@ -12,7 +12,7 @@ Install the backend dependencies in that shell:
 
 ```sh
 cd backend
-bun install --no-env-file --frozen-lockfile
+bun install --no-env-file --frozen-lockfile --ignore-scripts
 ```
 
 Run the same command again after every `git pull`. The backend patches one dependency, and pulling alone leaves the previous patched copy in `node_modules`.

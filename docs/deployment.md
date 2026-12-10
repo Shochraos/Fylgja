@@ -13,14 +13,14 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Open `.env` in a text editor and replace every placeholder, so that your values never become shell commands or land in your shell history. Every value is plain text that you type yourself; no line needs a generated key or a connection URL. The server and the live check refuse the placeholder passphrase, and the live check refuses the placeholder IBAN. Nothing checks the placeholder password, so replace `CHANGE_ME` in `DATABASE_PASSWORD` too: the PostgreSQL container takes whatever value it finds on its first start.
+Open `.env` in a text editor and replace every placeholder, so that your values never become shell commands or land in your shell history. Every value is plain text that you type yourself; no line needs a generated key or a connection URL. The server and the live check refuse the placeholder passphrase and the placeholder password `CHANGE_ME`, and the live check refuses the placeholder IBAN. Replace `CHANGE_ME` in `DATABASE_PASSWORD` before the first start: the PostgreSQL container takes whatever value it finds then, and afterwards you would have to change the password in the database as described below.
 
 | Setting | Required | Default | Purpose |
 | --- | --- | --- | --- |
 | `DATABASE_PASSWORD` | Required | none | Password of the database user. The PostgreSQL container sets it on its first start. |
 | `FINANCE_TRACKER_SESSION_KEY` | Required | none | A passphrase of 20 to 1024 characters that encrypts the stored username and PIN of each bank login, the FinTS session and the OIDC client secret. Read [the session passphrase](#the-session-passphrase) before you lose or change it. |
 | `FINANCE_TRACKER_PUBLIC_URL` | Optional | none | The `https://` address users open through your [reverse proxy](#reverse-proxy), without a path. OIDC needs it. |
-| `FINANCE_TRACKER_TRUSTED_PROXY` | Optional | none | The address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. Delete the line if you do not know the address yet. |
+| `FINANCE_TRACKER_TRUSTED_PROXY` | Optional | none | The address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. `.env.example` leaves the line out; add it once you know the address. |
 | `DATABASE_HOST` | Optional | `postgres` | Host name or address of the database server. An absolute path, such as `/run/postgresql`, names the directory of its Unix socket. |
 | `DATABASE_PORT` | Optional | `5432` | Port of the database server, 1 to 65535. |
 | `DATABASE_NAME` | Optional | `finance` | Name of the database. |
@@ -31,6 +31,8 @@ Leave out the four `DATABASE_HOST` to `DATABASE_USER` lines for the PostgreSQL c
 Compose reads `.env` line by line and treats a few characters in an unquoted value specially. A password or passphrase must therefore not contain `$`, must not contain a space followed by `#`, must not start or end with whitespace such as a space or a tab, and must not start with a quote (`'` or `"`). Everything else, including letters, digits, `@`, `:`, `/`, `#`, `%`, `?`, `&` and other punctuation, reaches the app unchanged. Do not put quotes around a value. Do not export `DATABASE_PASSWORD` in the shell you run `docker compose` from: Compose then gives the shell value to the PostgreSQL container, while the app reads the value in `.env`.
 
 The live check, a temporary command-line tool, also reads `FINANCE_TRACKER_ACCOUNTS` and `FINANCE_TRACKER_DEPOTS` from `.env`; [Temporary command-line steps](temporary-cli.md#settings-in-env) describes them.
+
+The server and the live check do not start while `NODE_TLS_REJECT_UNAUTHORIZED` is set to anything but `1`, because that variable switches off the certificate checks for the connections to the bank and the OIDC provider.
 
 The FinTS product ID, the scheduled sync, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them through the API.
 
@@ -97,9 +99,11 @@ Users reach the app over HTTPS through your own reverse proxy. The proxy must:
 
 Set `FINANCE_TRACKER_PUBLIC_URL` to the `https://` address users open, without a path. The server accepts a write only when its `Origin` header equals this address, and it builds the OIDC redirect address from it. An `http://` address is accepted only for `localhost` and `127.0.0.1`. The server never reads `X-Forwarded-Proto` or `X-Forwarded-Host`.
 
-Set `FINANCE_TRACKER_TRUSTED_PROXY` to the address from which the container sees the proxy's connections. It takes IP addresses or CIDRs, separated by commas. The server reads `X-Forwarded-For` only on connections from these addresses and uses the client address to limit failed sign-ins. Without the setting, it ignores the header and counts every client behind the proxy as one. List only addresses that clients cannot connect from directly, because a listed address can claim any client address.
+Set `FINANCE_TRACKER_TRUSTED_PROXY` to the address from which the container sees the proxy's connections. It takes IP addresses or CIDRs, separated by commas. The server reads `X-Forwarded-For` only on connections from these addresses and uses the client address to limit failed sign-ins; IPv6 clients count by their /64 network. Without the setting, it ignores the header and counts every client behind the proxy as one. List only addresses that clients cannot connect from directly, because a listed address can claim any client address.
 
-Under Docker, a proxy on the same machine reaches the container through the gateway of the project's network. Show that address with `docker network inspect finance-tracker_default --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`; Compose names the network after the project directory. The value `172.17.0.1` in `.env.example` is the gateway of Docker's default network and is only a placeholder. If the proxy runs in a container on the same network, use that container's address instead. Under rootless Podman, the address the app sees depends on the rootless network setup and can be the same for every client. Use the address the app actually sees for the proxy's connections. If you cannot confirm it, delete the line; sign-in limits then count all clients together.
+Under Docker, a proxy on the same machine reaches the container through the gateway of the project's network. Show that address with `docker network inspect finance-tracker_default --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`; Compose names the network after the project directory. If the proxy runs in a container on the same network, use that container's address instead. Under rootless Podman, the address the app sees depends on the rootless network setup and can be the same for every client. Use the address the app actually sees for the proxy's connections. If you cannot confirm it, leave the setting out; sign-in limits then count all clients together.
+
+The app limits failed sign-ins per username and client, and it handles at most eight setup, sign-in and registration requests at a time. It does not limit how many requests one client may send. If the app is reachable from the internet, limit the request rate per client at the proxy, at least for `POST /api/setup`, `POST /api/auth/login`, `POST /api/auth/register` and `GET /api/auth/oidc/start`.
 
 Both settings are read when the server starts. After changing them, run `docker compose up -d --force-recreate app`. An invalid value stops the server with a message that names the setting.
 
