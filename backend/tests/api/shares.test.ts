@@ -351,6 +351,8 @@ describe.skipIf(!databaseAvailable)('shares', () => {
         await expectAnswer(await send(fixture, 'PUT', target, alice.cookie, { role: 'owner' }), 404, 'userNotFound');
         expect((await accessRows(sql, 'account', items.account)).find((row) => row.user_id === dave)?.role).toBe('viewer');
         await expectAnswer(await send(fixture, 'PUT', target, alice.cookie, { role: 'viewer' }), 204);
+        await sql`update account_access set role = 'owner' where account_id = ${items.account} and user_id = ${dave}`;
+        await expectAnswer(await send(fixture, 'PUT', target, alice.cookie, { role: 'owner' }), 204);
       });
     });
 
