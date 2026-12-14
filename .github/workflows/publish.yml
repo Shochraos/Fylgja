@@ -1,0 +1,75 @@
+name: Publish image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend checks
+    uses: ./.github/workflows/backend.yml
+
+  frontend:
+    name: Frontend checks
+    uses: ./.github/workflows/frontend.yml
+
+  publish:
+    name: Publish to GHCR
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Choose the image tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/remote-tags"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' > "$RUNNER_TEMP/remote-tags"
+          fi
+          .github/scripts/image-tags.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME" < "$RUNNER_TEMP/remote-tags" > "$RUNNER_TEMP/image-tags"
+          echo "Image tags: $(paste -sd ' ' "$RUNNER_TEMP/image-tags")"
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --iidfile "$RUNNER_TEMP/image-id" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label org.opencontainers.image.licenses=Unlicense \
+            .
+      - name: Push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$head" != "$GITHUB_SHA" ]]; then
+              echo "::notice::main has moved on to $head; that commit's run publishes latest."
+              exit 0
+            fi
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image_id="$(cat "$RUNNER_TEMP/image-id")"
+          mapfile -t tags < "$RUNNER_TEMP/image-tags"
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for tag in "${tags[@]}"; do
+            docker tag "$image_id" "$image:$tag"
+            docker push "$image:$tag"
+          done

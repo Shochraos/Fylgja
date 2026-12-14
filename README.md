@@ -16,10 +16,9 @@ You need Docker with Compose 2.20 or later, or rootless Podman with `podman comp
    ```
 
 2. Open `.env` in a text editor. Replace `CHANGE_ME` in `DATABASE_PASSWORD` with a database password and in `FINANCE_TRACKER_SESSION_KEY` with a passphrase of 20 to 1024 characters. Set `FINANCE_TRACKER_PUBLIC_URL` for your reverse proxy, or delete the line if you use none. `.env.example` leaves `FINANCE_TRACKER_TRUSTED_PROXY` out; add it only for a proxy address that no other client can connect from, as [Reverse proxy](docs/deployment.md#reverse-proxy) describes. Delete `FINANCE_TRACKER_ACCOUNTS` and `FINANCE_TRACKER_DEPOTS` unless you use the temporary live check. Do not put quotes around a value or use `$` in it; [Deployment](docs/deployment.md#docker) lists every setting and the full rules for values.
-3. Build the image and start the app with its PostgreSQL container. Rebuild after every `git pull`:
+3. Start the app with its PostgreSQL container. Compose downloads the published app image; [Images](docs/deployment.md#images) explains its tags, updates and building it yourself:
 
    ```sh
-   docker compose build app
    docker compose up -d
    ```
 
@@ -56,7 +55,7 @@ The Bun backend reads account data through `lib-fints`. Its opt-in ING transport
 | Database | PostgreSQL 18, Drizzle ORM and generated SQL migrations | |
 | Frontend | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) | |
 | Tooling | Biome (format and lint), Oxlint with the `@shadcn/lint` rules, `bun test`, Playwright, Nix flake with direnv | |
-| Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions | |
+| Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions, images on the GitHub Container Registry | |
 | Machine learning | | Separate Python service, not decided |
 
 ## License

@@ -38,7 +38,7 @@ The FinTS product ID, the scheduled sync, registration and OIDC are not in `.env
 
 Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
 
-Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, the database migrations and the built web app. The image sets `FINANCE_TRACKER_FRONTEND_DIR` to the web app itself; leave it out of `.env`. Then start the PostgreSQL container and the API server:
+Compose downloads the app image `ghcr.io/shochraos/finance-tracker:latest` from the GitHub Container Registry; [Images](#images) lists the other tags and how to build the image yourself. The image contains the backend, its production dependencies with the patched `lib-fints`, the database migrations and the built web app. The image sets `FINANCE_TRACKER_FRONTEND_DIR` to the web app itself; leave it out of `.env`. Then start the PostgreSQL container and the API server:
 
 ```sh
 docker compose up -d
@@ -59,6 +59,37 @@ docker compose exec postgres psql -U finance -d finance
 At the `finance=#` prompt, type `\password finance`, enter the new value twice at the hidden prompts, then type `\q`. The password never appears on a command line or in your shell history. Follow the `.env` rules above when you choose it.
 
 The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation; it can write only to `/tmp` and to the `config` volume. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. It also waits up to 30 seconds for a listing or sync started through the API to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it. A run that is still going when the server stops counts as interrupted; see [Bank logins and Sync now](banking-and-sync.md#bank-logins-and-sync-now). Every start of the server or of a live check command applies pending migrations first.
+
+## Images
+
+GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.io/shochraos/finance-tracker` only after all backend and frontend checks have passed:
+
+| Tag | Image |
+| --- | --- |
+| `latest` | The newest commit on `main`. |
+| `release` | The highest released version. A fix for an older version line does not move it. |
+| `X.Y.Z` | The release tagged `vX.Y.Z`. A pre-release tag such as `v1.3.0-rc.1` gets only its own tag, here `1.3.0-rc.1`. |
+
+`docker-compose.yml` uses `latest`, so you run every change that reaches `main`. To run only releases, name another tag in `compose.override.yaml`, next to any settings you already keep there:
+
+```yaml
+services:
+  app:
+    image: ghcr.io/shochraos/finance-tracker:release
+```
+
+To update, download the image and recreate the container. The server applies pending migrations when it starts, so take a [backup](#backups) first:
+
+```sh
+docker compose pull app
+docker compose up -d
+```
+
+If the package is private, log in once on each machine with `docker login ghcr.io`, your GitHub username and a personal access token with the `read:packages` scope. When Compose cannot download the image, `docker compose up -d` builds it from your checkout instead, while `docker compose pull app` fails. Docker Compose does not read the login of `podman login`, so with Podman download a private image with `podman pull ghcr.io/shochraos/finance-tracker:latest`, or the tag you use, instead of `podman compose pull app`.
+
+To build the image yourself, run `docker compose build app` before `docker compose up -d`, and again after every `git pull`. The local build carries the tag named in `image:`, so the next `docker compose pull app` replaces it with the published image.
+
+To run the app from a Compose file of your own, copy the `app` service and the `config` volume from `docker-compose.yml`, leave out `build: .`, and keep the other settings of the service. The read-only file system and the dropped capabilities protect the app, and the init process and the stop grace period let the server stop cleanly, as described above. Either copy the `postgres` service and its volume as well, or leave out the service's `depends_on` and point `DATABASE_HOST` at your database as described in [Own PostgreSQL server](#own-postgresql-server); Compose refuses a file in which `app` depends on a service the file does not define.
 
 ## Own PostgreSQL server
 
