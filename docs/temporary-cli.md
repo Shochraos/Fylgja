@@ -108,7 +108,7 @@ Set `FILE` to the absolute path of your file. The earlier version saved the file
 
 ### Reading accounts
 
-Run the first-run safety step with a closed window within the last 90 days, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
+Run the first-run safety step with a closed window within the last 90 days, counting today, so `--from` is at most 89 days before today, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
 
 ```sh
 docker compose exec -it app live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD

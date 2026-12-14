@@ -1,8 +1,9 @@
 import { normalizeUsername } from '../auth/username-policy';
-import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
+import { accountDay, isIngDate } from '../banking/fints/checks';
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { isValidIngAccount } from '../banking/fints/ing-profile';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
+import { earliestLookbackDay } from '../banking/lookback-limit';
 import { isAccountKey } from '../banking/state-values';
 import type { TlsVerificationProblem } from '../crypto/tls-verification';
 import type { StoreSettingsProblem } from './store-settings';
@@ -154,7 +155,7 @@ export function parseCommand(args: readonly string[]): LiveCommand | undefined {
 export function checkWindow(from: string, to: string, now: Date): boolean {
   if (!isIngDate(from) || !isIngDate(to) || from > to) return false;
   const today = accountDay(now);
-  return to < today && from >= daysBefore(today, windowDays);
+  return to < today && from >= earliestLookbackDay(today, windowDays);
 }
 
 function isConfiguredKey(accountKey: string): boolean {

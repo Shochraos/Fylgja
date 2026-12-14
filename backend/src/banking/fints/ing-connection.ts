@@ -1,7 +1,8 @@
 import type { FinTSTransport } from 'lib-fints';
 import { Dialog, FinTSClient, FinTSConfig } from 'lib-fints';
 import type { ListedEntry } from '../listed-entry';
-import { accountDay, daysBefore, failureReason, isIngDate, isRecord, isUnknownArray, requireValid, ValidationError } from './checks';
+import { earliestLookbackDay } from '../lookback-limit';
+import { accountDay, failureReason, isIngDate, isRecord, isUnknownArray, requireValid, ValidationError } from './checks';
 import { isStatementParseFailure } from './failure-stage';
 import { type AccountLabels, ibansBeforeDiscovery, type ListedIbans } from './ing-account-labels';
 import { ingBankCode } from './ing-account-match';
@@ -70,7 +71,7 @@ function validateWindow({ accountKey, from, to }: ReadWindow, expectedKey: strin
   requireValid(accountKey === expectedKey, 'invalidWindow');
   requireValid(isIngDate(from) && isIngDate(to), 'invalidWindow');
   requireValid(from <= to && to < today, 'invalidWindow');
-  requireValid(from >= daysBefore(today, 90), 'lookbackExceeded');
+  requireValid(from >= earliestLookbackDay(today, 90), 'lookbackExceeded');
 }
 
 export function createIngConnection(

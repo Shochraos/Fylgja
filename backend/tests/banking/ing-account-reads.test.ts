@@ -513,7 +513,12 @@ test.each([
   ['an account key outside the profile', 'unconfigured-fixture', windowFor('unconfigured-fixture'), 'invalidWindow'],
   ['a window for another configured account', giro.accountKey, windowFor(fakeExtraAccounts.listed.accountKey), 'invalidWindow'],
   ['a window that ends today', giro.accountKey, { ...fakeWindow, to: '2026-02-01' }, 'invalidWindow'],
-  ['a window that starts more than 90 days back', giro.accountKey, { ...fakeWindow, from: '2025-10-01' }, 'lookbackExceeded'],
+  [
+    'a window that starts 90 days back, which counts today as one more',
+    giro.accountKey,
+    { ...fakeWindow, from: '2025-11-03' },
+    'lookbackExceeded',
+  ],
   ['an impossible day', giro.accountKey, { ...fakeWindow, from: '2026-01-32' }, 'invalidWindow'],
   ['a day with a line break', giro.accountKey, { ...fakeWindow, from: '2026-01-01\n' }, 'invalidWindow'],
   ['a window that starts after its end', giro.accountKey, { ...fakeWindow, from: '2026-02-01' }, 'invalidWindow'],
