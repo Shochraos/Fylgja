@@ -15,7 +15,7 @@ You need Docker with Compose 2.20 or later, or rootless Podman with `podman comp
    chmod 600 .env
    ```
 
-2. Open `.env` in a text editor. Replace `CHANGE_ME` in `DATABASE_PASSWORD` with a database password and in `FINANCE_TRACKER_SESSION_KEY` with a passphrase of 20 to 1024 characters. Set `FINANCE_TRACKER_PUBLIC_URL` for your reverse proxy, or delete the line if you use none. `.env.example` leaves `FINANCE_TRACKER_TRUSTED_PROXY` out; add it only once you have confirmed the proxy's address as the container sees it. Delete `FINANCE_TRACKER_ACCOUNTS` and `FINANCE_TRACKER_DEPOTS` unless you use the temporary live check. Do not put quotes around a value or use `$` in it; [Deployment](docs/deployment.md#docker) lists every setting and the full rules for values.
+2. Open `.env` in a text editor. Replace `CHANGE_ME` in `DATABASE_PASSWORD` with a database password and in `FINANCE_TRACKER_SESSION_KEY` with a passphrase of 20 to 1024 characters. Set `FINANCE_TRACKER_PUBLIC_URL` for your reverse proxy, or delete the line if you use none. `.env.example` leaves `FINANCE_TRACKER_TRUSTED_PROXY` out; add it only for a proxy address that no other client can connect from, as [Reverse proxy](docs/deployment.md#reverse-proxy) describes. Delete `FINANCE_TRACKER_ACCOUNTS` and `FINANCE_TRACKER_DEPOTS` unless you use the temporary live check. Do not put quotes around a value or use `$` in it; [Deployment](docs/deployment.md#docker) lists every setting and the full rules for values.
 3. Build the image and start the app with its PostgreSQL container. Rebuild after every `git pull`:
 
    ```sh
