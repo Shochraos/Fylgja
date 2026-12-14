@@ -104,7 +104,7 @@ Set `FINANCE_TRACKER_TRUSTED_PROXY` to the address from which the container sees
 Do not list the gateway of the project's network. Under Docker, every process on your machine that connects to `127.0.0.1:8080`, not only the proxy, reaches the container from that gateway, so listing it would let any of them choose the client address that the sign-in limits count. Under rootless Podman, connections from your machine can likewise all arrive from one address. Trust an address only if the proxy alone connects from it: run the proxy in a container, put that container and the app on a network of their own, give the proxy a fixed address there and list that address. For example, create the network once:
 
 ```sh
-docker network create --subnet 172.30.0.0/24 finance-proxy
+docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 finance-proxy
 ```
 
 Attach the proxy container to `finance-proxy` with the fixed address `172.30.0.2` in its own configuration, and add the app to the network in `compose.override.yaml`:
@@ -121,7 +121,7 @@ networks:
     external: true
 ```
 
-Keep `default` in the list, because the app reaches the PostgreSQL container on it. Run `docker compose up -d`, point the proxy at `http://app:8080`, and set `FINANCE_TRACKER_TRUSTED_PROXY=172.30.0.2`. Let no other container join `finance-proxy`. A proxy that runs directly on your machine, outside a container, cannot be told apart from other processes on it; leave the setting out then, and the sign-in limits count all clients together.
+Keep `default` in the list, because the app reaches the PostgreSQL container on it. `--ip-range` keeps the addresses that containers get automatically, such as the app's, in the upper half of the network, so `172.30.0.2` stays free for the proxy. Put `FINANCE_TRACKER_TRUSTED_PROXY=172.30.0.2` into `.env`, run `docker compose up -d`, and point the proxy at `http://app:8080`. Let no other container join `finance-proxy`. A proxy that runs directly on your machine, outside a container, cannot be told apart from other processes on it; leave the setting out then, and the sign-in limits count all clients together.
 
 The app limits failed sign-ins per username and client, and it handles at most eight setup, sign-in and registration requests at a time. It does not limit how many requests one client may send. If the app is reachable from the internet, limit the request rate per client at the proxy, at least for `POST /api/setup`, `POST /api/auth/login`, `POST /api/auth/register` and `GET /api/auth/oidc/start`.
 
