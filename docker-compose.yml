@@ -1,5 +1,6 @@
 services:
   app:
+    image: ghcr.io/shochraos/finance-tracker:latest
     build: .
     env_file: .env
     depends_on:
