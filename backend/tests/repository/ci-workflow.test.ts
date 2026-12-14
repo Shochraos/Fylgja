@@ -63,9 +63,13 @@ test('no workflow uses secrets or runs the live check other than through the off
   for (const name of files) expect([name, ...forbiddenWorkflowText(readFileSync(join(workflows, name), 'utf8'))]).toEqual([name]);
 });
 
-test('the workflow reads the repository only and no job widens its permissions or passes step environments', () => {
-  expect(workflow.permissions).toEqual({ contents: 'read' });
-  for (const job of Object.values(workflow.jobs)) expect(job.permissions).toBeUndefined();
+test('every workflow reads the repository only and no job widens its permissions or passes step environments', () => {
+  expect(files).toContain('frontend.yml');
+  for (const name of files) {
+    const each = Bun.YAML.parse(readFileSync(join(workflows, name), 'utf8')) as { permissions?: unknown; jobs: Record<string, Job> };
+    expect([name, each.permissions]).toEqual([name, { contents: 'read' }]);
+    for (const job of Object.values(each.jobs)) expect(job.permissions).toBeUndefined();
+  }
   for (const name of containerJobs) {
     expect(stepsOf(name).length).toBeGreaterThan(0);
     expect(stepsOf(name).every((step) => step.env === undefined)).toBe(true);
@@ -151,6 +155,17 @@ describe.each(containerJobs)('the %s job', (name) => {
       expect(text).not.toMatch(/--trace|--verbose/);
       expect(text).not.toMatch(/--arg(?:json)?\b/);
     }
+  });
+
+  test('checks the web page and the API answer as soon as the server is up, without printing the page', () => {
+    const names = stepsOf(name).map((step) => step.name);
+    const run = runOf(name, 'See the web page beside the API');
+    expect(names.indexOf('See the web page beside the API')).toBe(names.indexOf('Wait for the API server') + 1);
+    expect(run.split('\n').slice(0, 2)).toEqual(['set -euo pipefail', `trap '${name} compose logs app' ERR`]);
+    expect(run).toContain(`-o "$page" -w '%{http_code}' http://127.0.0.1:8080/)" = 200`);
+    expect(run).toContain("'nonce-");
+    expect(run).toContain('http://127.0.0.1:8080/api/health');
+    expect(run).not.toMatch(/\bcat\b|--verbose|--trace|\bset -[a-z]*x|\bcurl\b[^\n]* -[a-zA-Z]*v\b/);
   });
 
   test('imports the synthetic bookings file only through the offline live-check import from a read-only mount', () => {

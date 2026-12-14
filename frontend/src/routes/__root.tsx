@@ -1,0 +1,49 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createRootRouteWithContext, HeadContent, Outlet, Scripts, useRouter } from '@tanstack/react-router';
+import { ThemeProvider } from 'next-themes';
+import { type ReactNode, useEffect } from 'react';
+import { PageNotFound } from '@/components/states/PageNotFound';
+import { watchSessionReasons } from '@/lib/session';
+import type { RouterContext } from '@/router';
+import appCss from '@/styles/app.css?url';
+
+export const Route = createRootRouteWithContext<RouterContext>()({
+  head: () => ({
+    meta: [{ charSet: 'utf-8' }, { name: 'viewport', content: 'width=device-width, initial-scale=1' }, { title: 'Finance Tracker' }],
+    links: [{ rel: 'stylesheet', href: appCss }],
+  }),
+  shellComponent: RootDocument,
+  component: RootComponent,
+  notFoundComponent: PageNotFound,
+});
+
+function RootDocument({ children }: { children: ReactNode }) {
+  const nonce = useRouter().options.ssr?.nonce;
+  return (
+    // next-themes sets the `dark` class on <html> before hydration.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <HeadContent />
+      </head>
+      <body>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem {...(nonce === undefined ? {} : { nonce })}>
+          {children}
+        </ThemeProvider>
+        <Scripts />
+      </body>
+    </html>
+  );
+}
+
+function RootComponent() {
+  const { queryClient } = Route.useRouteContext();
+  const router = useRouter();
+  // Any query or mutation that answers `signInRequired` or
+  // `passwordChangeRequired` moves the user to the screen that resolves it.
+  useEffect(() => watchSessionReasons({ queryClient, router }), [queryClient, router]);
+  return (
+    <QueryClientProvider client={queryClient}>
+      <Outlet />
+    </QueryClientProvider>
+  );
+}

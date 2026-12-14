@@ -1,0 +1,242 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Design tokens and the Mono colour scheme, copied verbatim from docs/mockup/index.html. Other schemes: #48. */
+
+:root {
+  --radius: 0.5rem;
+
+  /* States: the same in every colour scheme */
+  --destructive: oklch(0.53 0.19 27);
+  --destructive-foreground: oklch(0.985 0.004 85);
+  --destructive-subtle: oklch(0.965 0.018 25);
+  --positive: oklch(0.5 0.115 155);
+  --positive-subtle: oklch(0.955 0.03 155);
+  --negative: oklch(0.53 0.18 27);
+  --warning: oklch(0.78 0.14 82);
+  --warning-foreground: oklch(0.36 0.075 70);
+  --warning-subtle: oklch(0.955 0.045 88);
+
+  /* Category palette: the same in every colour scheme */
+  --category-1: oklch(0.55 0.09 225);
+  --category-2: oklch(0.63 0.11 140);
+  --category-3: oklch(0.74 0.13 82);
+  --category-4: oklch(0.63 0.14 42);
+  --category-5: oklch(0.52 0.12 330);
+  --category-6: oklch(0.68 0.09 185);
+  --category-7: oklch(0.68 0.13 10);
+  --category-8: oklch(0.58 0.1 290);
+  --category-9: oklch(0.58 0.035 240);
+  --category-10: oklch(0.68 0.1 110);
+}
+
+.dark {
+  /* States: the same in every colour scheme */
+  --destructive: oklch(0.72 0.16 25);
+  --destructive-foreground: oklch(0.18 0.03 25);
+  --destructive-subtle: oklch(0.3 0.05 25);
+  --positive: oklch(0.78 0.13 158);
+  --positive-subtle: oklch(0.29 0.04 158);
+  --negative: oklch(0.74 0.15 25);
+  --warning: oklch(0.8 0.13 82);
+  --warning-foreground: oklch(0.9 0.09 88);
+  --warning-subtle: oklch(0.31 0.045 82);
+
+  /* Category palette: the same in every colour scheme */
+  --category-1: oklch(0.68 0.1 225);
+  --category-2: oklch(0.74 0.12 142);
+  --category-3: oklch(0.82 0.12 85);
+  --category-4: oklch(0.72 0.13 45);
+  --category-5: oklch(0.68 0.13 330);
+  --category-6: oklch(0.78 0.09 185);
+  --category-7: oklch(0.76 0.12 10);
+  --category-8: oklch(0.72 0.11 290);
+  --category-9: oklch(0.7 0.04 240);
+  --category-10: oklch(0.78 0.1 110);
+}
+
+/* Colour schemes: one light and one dark block each. The scheme is the data-scheme attribute on <html>. */
+
+/* Mono: Paper (light) and Ink (dark). Own palette, neutral greys without a hue. */
+:root,
+[data-scheme="mono"] {
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.955 0 0);
+  --secondary-foreground: oklch(0.145 0 0);
+  --muted: oklch(0.955 0 0);
+  --muted-foreground: oklch(0.45 0 0);
+  --accent: oklch(0.94 0 0);
+  --accent-foreground: oklch(0.145 0 0);
+  --border: oklch(0.915 0 0);
+  --input: oklch(0.82 0 0);
+  --ring: oklch(0.55 0 0);
+  --chart-1: oklch(0.25 0 0);
+  --chart-2: oklch(0.62 0 0);
+  --chart-3: oklch(0.45 0 0);
+  --chart-4: oklch(0.76 0 0);
+  --chart-5: oklch(0.53 0 0);
+  --sidebar: oklch(0.17 0 0);
+  --sidebar-foreground: oklch(0.93 0 0);
+  --sidebar-primary: oklch(0.985 0 0);
+  --sidebar-primary-foreground: oklch(0.17 0 0);
+  --sidebar-accent: oklch(0.32 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 12%);
+  --sidebar-ring: oklch(0.55 0 0);
+}
+.dark,
+[data-scheme="mono"]:is(.dark, .dark *) {
+  --background: oklch(0.155 0 0);
+  --foreground: oklch(0.97 0 0);
+  --card: oklch(0.2 0 0);
+  --card-foreground: oklch(0.97 0 0);
+  --popover: oklch(0.22 0 0);
+  --popover-foreground: oklch(0.97 0 0);
+  --primary: oklch(0.93 0 0);
+  --primary-foreground: oklch(0.18 0 0);
+  --secondary: oklch(0.26 0 0);
+  --secondary-foreground: oklch(0.97 0 0);
+  --muted: oklch(0.25 0 0);
+  --muted-foreground: oklch(0.72 0 0);
+  --accent: oklch(0.3 0 0);
+  --accent-foreground: oklch(0.97 0 0);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 17%);
+  --ring: oklch(0.6 0 0);
+  --chart-1: oklch(0.92 0 0);
+  --chart-2: oklch(0.6 0 0);
+  --chart-3: oklch(0.76 0 0);
+  --chart-4: oklch(0.45 0 0);
+  --chart-5: oklch(0.68 0 0);
+  --sidebar: oklch(0.09 0 0);
+  --sidebar-foreground: oklch(0.9 0 0);
+  --sidebar-primary: oklch(0.93 0 0);
+  --sidebar-primary-foreground: oklch(0.18 0 0);
+  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent-foreground: oklch(0.97 0 0);
+  --sidebar-border: oklch(1 0 0 / 12%);
+  --sidebar-ring: oklch(0.6 0 0);
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-positive: var(--positive);
+  --color-positive-subtle: var(--positive-subtle);
+  --color-negative: var(--negative);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-destructive-subtle: var(--destructive-subtle);
+  --color-category-1: var(--category-1);
+  --color-category-2: var(--category-2);
+  --color-category-3: var(--category-3);
+  --color-category-4: var(--category-4);
+  --color-category-5: var(--category-5);
+  --color-category-6: var(--category-6);
+  --color-category-7: var(--category-7);
+  --color-category-8: var(--category-8);
+  --color-category-9: var(--category-9);
+  --color-category-10: var(--category-10);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background font-sans text-sm text-foreground antialiased;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 24%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  input, textarea {
+    caret-color: var(--primary);
+  }
+  button:not(:disabled), [role="tab"], summary {
+    cursor: pointer;
+  }
+  svg[data-icon] {
+    @apply size-4 shrink-0 fill-none stroke-current;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+  }
+}

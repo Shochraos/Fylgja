@@ -2,6 +2,7 @@ import { loadAppConfig } from '../src/config/config-loader';
 import { configProblemMessage } from '../src/config/config-messages';
 import { ConfigStore } from '../src/config/config-store';
 import { type AppContext, createAppContext } from '../src/http/app-context';
+import { type FrontendHandler, loadFrontend } from '../src/http/frontend-pages';
 import { startServer } from '../src/http/server';
 import { type ServerProblem, serverMessages } from '../src/http/server-messages';
 import { readServerSettings, type ServerSettings } from '../src/http/server-settings';
@@ -75,12 +76,13 @@ export async function serve(
   config: ConfigStore,
   signal: StopSignal,
   port: number = serverPort,
+  frontend?: FrontendHandler,
 ): Promise<number> {
   if (signal.requested()) return 0;
   const context = createAppContext(db, settings, config, () => new Date());
   let server: ReturnType<typeof startServer>;
   try {
-    server = startServer(context, { port, hostname: '0.0.0.0' });
+    server = startServer(context, { port, hostname: '0.0.0.0', ...(frontend === undefined ? {} : { frontend }) });
   } catch {
     report('startFailed');
     return 1;
@@ -99,6 +101,11 @@ async function main(): Promise<number> {
   const settings = await readServerSettings(process.env);
   if (typeof settings === 'string') {
     report(settings);
+    return 2;
+  }
+  const frontend = settings.frontendDir === undefined ? undefined : await loadFrontend(settings.frontendDir);
+  if (frontend === 'frontendUnavailable') {
+    report(frontend);
     return 2;
   }
   const loaded = await loadAppConfig(settings.configPath, 'createDefault');
@@ -121,7 +128,7 @@ async function main(): Promise<number> {
     return 1;
   }
   try {
-    return await serve(db, settings, config, signal);
+    return await serve(db, settings, config, signal, serverPort, frontend);
   } finally {
     await closeDatabase(db);
   }

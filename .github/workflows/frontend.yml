@@ -1,0 +1,43 @@
+name: Frontend checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend build and browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: frontend
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: frontend/package.json
+          no-cache: true
+      - name: Install locked backend dependencies for the API types
+        working-directory: backend
+        run: bun install --no-env-file --frozen-lockfile --ignore-scripts
+      - name: Install locked frontend dependencies
+        run: bun install --no-env-file --frozen-lockfile --ignore-scripts
+      - name: Typecheck
+        run: bun run --no-env-file typecheck
+      - name: Lint
+        run: bun run --no-env-file lint
+      - name: Install Chromium for Playwright
+        run: bunx --no-env-file playwright install --with-deps chromium
+      - name: Build and run the browser tests
+        run: bun run --no-env-file test:e2e

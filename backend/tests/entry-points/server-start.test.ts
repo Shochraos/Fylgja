@@ -101,6 +101,24 @@ test('refuses an invalid public URL with a fixed message and exit 2', async () =
   }
 });
 
+test('refuses a frontend directory without a built page handler with a fixed message and exit 2, before writing the config', async () => {
+  const child = spawnServe({
+    ...databaseEnv(unusedDatabase),
+    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+    FINANCE_TRACKER_CONFIG_FILE: configPath,
+    FINANCE_TRACKER_FRONTEND_DIR: join(folder, 'SERVE_CANARY_FRONTEND'),
+  });
+  try {
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await new Response(child.stderr).text()).toBe(`${serverMessages.frontendUnavailable}\n`);
+    expect(serverMessages.frontendUnavailable).not.toContain('SERVE_CANARY');
+    expect(await Bun.file(configPath).exists()).toBe(false);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
 test('refuses a config with an unknown key with a fixed message and exit 2, with the removed variables set', async () => {
   const text = `${canonicalDefault}leakedsecretkey: leakedsecretvalue\n`;
   await writeFile(configPath, text);

@@ -4,7 +4,7 @@ This guide covers running Finance Tracker with Docker or Podman: the `.env` sett
 
 ## Docker
 
-The app runs in a container: the API server is its main process, and the live check runs inside the same container. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. With Podman, enable its API socket once with `systemctl --user enable --now podman.socket`; `podman compose` must use Docker Compose 2.20 or later as its provider. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
+The app runs in a container: the API server is its main process and also serves the web app, and the live check runs inside the same container. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. With Podman, enable its API socket once with `systemctl --user enable --now podman.socket`; `podman compose` must use Docker Compose 2.20 or later as its provider. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
 
 Create your private configuration file from the template. `.env` is ignored by Git and must stay on your machine:
 
@@ -38,13 +38,13 @@ The FinTS product ID, the scheduled sync, registration and OIDC are not in `.env
 
 Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
 
-Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, and the database migrations. Then start the PostgreSQL container and the API server:
+Build the image with `docker compose build app`. Rebuild it after every `git pull`. The image contains the backend, its production dependencies with the patched `lib-fints`, the database migrations and the built web app. The image sets `FINANCE_TRACKER_FRONTEND_DIR` to the web app itself; leave it out of `.env`. Then start the PostgreSQL container and the API server:
 
 ```sh
 docker compose up -d
 ```
 
-The server reads `.env`, then reads `config.yaml` or writes the default file on the first start, waits for the database, applies pending migrations, then prints `Listening on port 8080.` Read its messages with `docker compose logs app`. While the database is not reachable yet, it prints `Waiting up to 30 seconds for the database.` If a setting in `.env` is missing or invalid, the server prints one message that names the setting and stops; fix the value and run `docker compose up -d` again. A problem with `config.yaml` stops it the same way, as described in [App settings in config.yaml](configuration.md). Compose publishes the server only on `127.0.0.1:8080` of your machine; you can [choose another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy). Then create the first admin, as described in [First admin and sign-in](temporary-cli.md#first-admin-and-sign-in). Do this right after the first start: whoever completes the setup first becomes the admin.
+The server reads `.env`, then reads `config.yaml` or writes the default file on the first start, waits for the database, applies pending migrations, then prints `Listening on port 8080.` Read its messages with `docker compose logs app`. While the database is not reachable yet, it prints `Waiting up to 30 seconds for the database.` If a setting in `.env` is missing or invalid, the server prints one message that names the setting and stops; fix the value and run `docker compose up -d` again. A problem with `config.yaml` stops it the same way, as described in [App settings in config.yaml](configuration.md). Compose publishes the server only on `127.0.0.1:8080` of your machine; you can [choose another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy). Then open the app in a browser and create the first admin on the setup page, at your `FINANCE_TRACKER_PUBLIC_URL` or, if you set none, at `http://localhost:8080` on the machine itself. Do this right after the first start: whoever completes the setup first becomes the admin.
 
 The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port; the app reaches it under the name `postgres`. Under rootful Docker, processes and host-network containers on your machine can still connect to its address on the project network, so only its password protects it. If you created the volume while `DATABASE_PASSWORD` still held `CHANGE_ME`, which earlier versions allowed, change the password now as described below. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
 
@@ -94,7 +94,7 @@ services:
 Users reach the app over HTTPS through your own reverse proxy. The proxy must:
 
 - terminate TLS for the address users open, for example `https://finance.example.internal`;
-- forward every request under `/api/` over plain HTTP to `127.0.0.1:8080`, to the [host port](#another-host-port) you chose, or to `app:8080` on a network it shares with the app, as described below, with its path, its `Origin`, `Cookie` and `Content-Type` headers and the `Set-Cookie` header of the answer unchanged;
+- forward every request, the web app's pages and files as well as everything under `/api/`, over plain HTTP to `127.0.0.1:8080`, to the [host port](#another-host-port) you chose, or to `app:8080` on a network it shares with the app, as described below, with its path, its `Origin`, `Cookie` and `Content-Type` headers and the `Set-Cookie` header of the answer unchanged;
 - set `X-Forwarded-For` to the address of the client.
 
 Set `FINANCE_TRACKER_PUBLIC_URL` to the `https://` address users open, without a path. The server accepts a write only when its `Origin` header equals this address, and it builds the OIDC redirect address from it. An `http://` address is accepted only for `localhost` and `127.0.0.1`. The server never reads `X-Forwarded-Proto` or `X-Forwarded-Host`.

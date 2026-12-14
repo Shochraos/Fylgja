@@ -1,0 +1,20 @@
+language js
+
+// The frontend may read backend/ only through `import type` (AppType); every other
+// import or re-export from a path containing backend/ would put backend code in the bundle.
+or {
+  `import $clause from $source`,
+  `import $source`,
+  `export { $names } from $source`,
+  `export * from $source`,
+  `export * as $name from $source`,
+  `import($source)`
+} as $statement where {
+  $source <: r"^['\"`](?:.*/)?backend/.*['\"`]$",
+  not $statement <: `import type $types from $from`,
+  register_diagnostic(
+    span = $statement,
+    message = "The frontend imports nothing from backend/ at runtime; use `import type` for AppType.",
+    severity = "error"
+  )
+}

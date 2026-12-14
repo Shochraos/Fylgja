@@ -100,18 +100,33 @@ describe('docker-compose.yml', () => {
 describe('Dockerfile', () => {
   const instructions = dockerInstructions();
   const of = (keyword: string) => instructions.filter((item) => item.keyword === keyword).map((item) => item.args);
+  const finalStage = instructions.map((item) => item.keyword).lastIndexOf('FROM');
+  const buildStage = instructions.slice(0, finalStage);
+  const imageStage = instructions.slice(finalStage);
 
-  test('builds on the pinned Bun image', () => {
-    expect(of('FROM')).toEqual([pinnedBun]);
+  test('builds the frontend and the image on the pinned Bun image', () => {
+    expect(of('FROM')).toEqual([`${pinnedBun} AS frontend-build`, pinnedBun]);
   });
 
   test('installs locked production dependencies after copying the patch', () => {
-    const install = instructions.findIndex((item) => item.keyword === 'RUN' && item.args.includes('bun install'));
-    const patches = instructions.findIndex((item) => item.keyword === 'COPY' && item.args.startsWith('backend/patches '));
-    expect(instructions[install]?.args).toContain('--frozen-lockfile');
-    expect(instructions[install]?.args).toContain('--production');
+    const install = imageStage.findIndex((item) => item.keyword === 'RUN' && item.args.includes('bun install'));
+    const patches = imageStage.findIndex((item) => item.keyword === 'COPY' && item.args.startsWith('backend/patches '));
+    expect(imageStage.filter((item) => item.args.includes('bun install'))).toHaveLength(1);
+    expect(imageStage[install]?.args).toContain('--frozen-lockfile');
+    expect(imageStage[install]?.args).toContain('--production');
     expect(patches).toBeGreaterThan(-1);
     expect(patches).toBeLessThan(install);
+  });
+
+  test('builds the frontend from its lockfile in its own stage and ships only the built dist, named by FINANCE_TRACKER_FRONTEND_DIR', () => {
+    const runs = buildStage.filter((item) => item.keyword === 'RUN').map((item) => item.args);
+    expect(runs).toEqual(['bun install --no-env-file --frozen-lockfile --ignore-scripts', 'bun run --no-env-file build']);
+    expect(buildStage.filter((item) => item.keyword === 'COPY').every((item) => item.args.startsWith('frontend'))).toBe(true);
+    const fromBuild = imageStage.filter((item) => item.keyword === 'COPY' && item.args.startsWith('--from='));
+    expect(fromBuild.map((item) => item.args)).toEqual(['--from=frontend-build /build/frontend/dist ./frontend']);
+    expect(imageStage.some((item) => item.keyword === 'COPY' && /^frontend/.test(item.args))).toBe(false);
+    expect(of('WORKDIR').at(-1)).toBe('/app');
+    expect(of('ENV')).toEqual(['FINANCE_TRACKER_FRONTEND_DIR=/app/frontend']);
   });
 
   test('runs the API server as the bun user on port 8080', () => {
@@ -163,7 +178,11 @@ test('.dockerignore adds back only what the image needs and keeps secrets, agent
     '!backend/patches/',
     '!backend/scripts/',
     '!backend/src/',
+    '!frontend/',
   ]);
+  for (const entry of ['frontend/dist', 'frontend/tests', 'frontend/test-results', 'frontend/playwright-report', 'frontend/.tanstack']) {
+    expect(lines.indexOf(entry)).toBeGreaterThan(lines.indexOf('!frontend/'));
+  }
   for (const entry of ['.git', '.hermes', '.superpowers', '.env', 'node_modules', 'result', '**/.env', '**/.env.*', '**/node_modules']) {
     expect(lines).toContain(entry);
   }

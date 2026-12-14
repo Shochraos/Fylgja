@@ -63,7 +63,7 @@ The bank login of the [live check](temporary-cli.md#live-check) also appears in 
 
 ### Known limits
 
-- The API path has not run against ING yet, only against the simulated bank. The first live listing or sync may stop with `actionRequired` if ING treats the server like a new device. Approve as described above and start again.
+- Tracking from a listing, Sync now and the scheduled sync have each completed against a real ING account. On a new server, the first listing or sync can still stop with `actionRequired` if ING treats the server like a new device. Approve as described above and start again.
 - An account or depot first tracked through the API cannot be added to the live check's `.env`; keep it in one path. The API gives it its own internal name, and the live check refuses the same IBAN or depot number on that login under another name with `accountKeyMismatch`.
 - Only ING is supported, and the step that opens the bank connection for a listing or sync is still specific to ING. It becomes bank-neutral when a second bank is added.
 - At most one run per login runs at a time, whether you started it or the scheduled sync did.
