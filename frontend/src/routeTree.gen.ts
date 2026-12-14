@@ -15,6 +15,12 @@ import { Route as RegisterRouteImport } from './routes/register'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppCategoriesRouteImport } from './routes/_app/categories'
+import { Route as AppForecastRouteImport } from './routes/_app/forecast'
+import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppSettingsBanksRouteImport } from './routes/_app/settings/banks'
+import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
+import { Route as AppSettingsSiteRouteImport } from './routes/_app/settings/site'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -45,6 +51,36 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCategoriesRoute = AppCategoriesRouteImport.update({
+  id: '/categories',
+  path: '/categories',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppForecastRoute = AppForecastRouteImport.update({
+  id: '/forecast',
+  path: '/forecast',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsBanksRoute = AppSettingsBanksRouteImport.update({
+  id: '/banks',
+  path: '/banks',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsProfileRoute = AppSettingsProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsSiteRoute = AppSettingsSiteRouteImport.update({
+  id: '/site',
+  path: '/site',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -52,13 +88,25 @@ export interface FileRoutesByFullPath {
   '/register': typeof RegisterRoute
   '/setup': typeof SetupRoute
   '/sign-in': typeof SignInRoute
+  '/categories': typeof AppCategoriesRoute
+  '/forecast': typeof AppForecastRoute
+  '/settings': typeof AppSettingsRouteWithChildren
+  '/settings/banks': typeof AppSettingsBanksRoute
+  '/settings/profile': typeof AppSettingsProfileRoute
+  '/settings/site': typeof AppSettingsSiteRoute
 }
 export interface FileRoutesByTo {
   '/change-password': typeof ChangePasswordRoute
   '/register': typeof RegisterRoute
   '/setup': typeof SetupRoute
   '/sign-in': typeof SignInRoute
+  '/categories': typeof AppCategoriesRoute
+  '/forecast': typeof AppForecastRoute
+  '/settings': typeof AppSettingsRouteWithChildren
   '/': typeof AppIndexRoute
+  '/settings/banks': typeof AppSettingsBanksRoute
+  '/settings/profile': typeof AppSettingsProfileRoute
+  '/settings/site': typeof AppSettingsSiteRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -67,13 +115,41 @@ export interface FileRoutesById {
   '/register': typeof RegisterRoute
   '/setup': typeof SetupRoute
   '/sign-in': typeof SignInRoute
+  '/_app/categories': typeof AppCategoriesRoute
+  '/_app/forecast': typeof AppForecastRoute
+  '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/': typeof AppIndexRoute
+  '/_app/settings/banks': typeof AppSettingsBanksRoute
+  '/_app/settings/profile': typeof AppSettingsProfileRoute
+  '/_app/settings/site': typeof AppSettingsSiteRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/change-password' | '/register' | '/setup' | '/sign-in'
+  fullPaths:
+    | '/'
+    | '/change-password'
+    | '/register'
+    | '/setup'
+    | '/sign-in'
+    | '/categories'
+    | '/forecast'
+    | '/settings'
+    | '/settings/banks'
+    | '/settings/profile'
+    | '/settings/site'
   fileRoutesByTo: FileRoutesByTo
-  to: '/change-password' | '/register' | '/setup' | '/sign-in' | '/'
+  to:
+    | '/change-password'
+    | '/register'
+    | '/setup'
+    | '/sign-in'
+    | '/categories'
+    | '/forecast'
+    | '/settings'
+    | '/'
+    | '/settings/banks'
+    | '/settings/profile'
+    | '/settings/site'
   id:
     | '__root__'
     | '/_app'
@@ -81,7 +157,13 @@ export interface FileRouteTypes {
     | '/register'
     | '/setup'
     | '/sign-in'
+    | '/_app/categories'
+    | '/_app/forecast'
+    | '/_app/settings'
     | '/_app/'
+    | '/_app/settings/banks'
+    | '/_app/settings/profile'
+    | '/_app/settings/site'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -136,14 +218,78 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/categories': {
+      id: '/_app/categories'
+      path: '/categories'
+      fullPath: '/categories'
+      preLoaderRoute: typeof AppCategoriesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/forecast': {
+      id: '/_app/forecast'
+      path: '/forecast'
+      fullPath: '/forecast'
+      preLoaderRoute: typeof AppForecastRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings': {
+      id: '/_app/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/banks': {
+      id: '/_app/settings/banks'
+      path: '/banks'
+      fullPath: '/settings/banks'
+      preLoaderRoute: typeof AppSettingsBanksRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/profile': {
+      id: '/_app/settings/profile'
+      path: '/profile'
+      fullPath: '/settings/profile'
+      preLoaderRoute: typeof AppSettingsProfileRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/site': {
+      id: '/_app/settings/site'
+      path: '/site'
+      fullPath: '/settings/site'
+      preLoaderRoute: typeof AppSettingsSiteRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
   }
 }
 
+interface AppSettingsRouteChildren {
+  AppSettingsBanksRoute: typeof AppSettingsBanksRoute
+  AppSettingsProfileRoute: typeof AppSettingsProfileRoute
+  AppSettingsSiteRoute: typeof AppSettingsSiteRoute
+}
+
+const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsBanksRoute: AppSettingsBanksRoute,
+  AppSettingsProfileRoute: AppSettingsProfileRoute,
+  AppSettingsSiteRoute: AppSettingsSiteRoute,
+}
+
+const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
+  AppSettingsRouteChildren,
+)
+
 interface AppRouteChildren {
+  AppCategoriesRoute: typeof AppCategoriesRoute
+  AppForecastRoute: typeof AppForecastRoute
+  AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppCategoriesRoute: AppCategoriesRoute,
+  AppForecastRoute: AppForecastRoute,
+  AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
 }
 

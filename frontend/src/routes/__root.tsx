@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createRootRouteWithContext, HeadContent, Outlet, Scripts, useRouter } from '@tanstack/react-router';
 import { ThemeProvider } from 'next-themes';
 import { type ReactNode, useEffect } from 'react';
+import { PageNotFound } from '@/components/states/PageNotFound';
 import { watchSessionReasons } from '@/lib/session';
 import type { RouterContext } from '@/router';
 import appCss from '@/styles/app.css?url';
@@ -13,6 +14,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   }),
   shellComponent: RootDocument,
   component: RootComponent,
+  notFoundComponent: PageNotFound,
 });
 
 function RootDocument({ children }: { children: ReactNode }) {

@@ -2,17 +2,20 @@ import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router'
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { Redirect } from '@/components/auth/Redirect';
+import { AppShell } from '@/components/shell/AppShell';
+import { ShellSkeleton } from '@/components/shell/ShellSkeleton';
 import { Button } from '@/components/ui/button';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { signInSearch, useMe, useSetupState } from '@/lib/session';
 
-// The session gate of every app route. It renders its routes only for a
-// signed-in user without a pending forced password change; otherwise it sends
-// the browser to setup, sign-in or the password change. Client-only, so the
-// server never calls the API.
+// The session gate of every app route. It renders its routes inside the app
+// shell only for a signed-in user without a pending forced password change;
+// otherwise it sends the browser to setup, sign-in or the password change.
+// Client-only, so the server never calls the API: it renders the shell skeleton.
 export const Route = createFileRoute('/_app')({
   ssr: false,
+  pendingComponent: ShellSkeleton,
   component: AppGate,
 });
 
@@ -24,7 +27,7 @@ function AppGate() {
   // navigation's target, which would make the sign-in redirect point at itself.
   const location = useRouterState({ select: (state) => state.resolvedLocation ?? state.location });
 
-  if (me.data === undefined) return me.isError ? <LoadFailure error={me.error} retry={() => void me.refetch()} /> : null;
+  if (me.data === undefined) return me.isError ? <LoadFailure error={me.error} retry={() => void me.refetch()} /> : <ShellSkeleton />;
   if (me.data === null) {
     if (!signedOut || setup.data === undefined)
       return setup.isError ? <LoadFailure error={setup.error} retry={() => void setup.refetch()} /> : null;
@@ -34,7 +37,11 @@ function AppGate() {
     return <Redirect to="/sign-in" search={callbackError === undefined ? signInSearch(location.href) : { error: callbackError }} />;
   }
   if (me.data.user.mustChangePassword) return <Redirect to="/change-password" />;
-  return <Outlet />;
+  return (
+    <AppShell>
+      <Outlet />
+    </AppShell>
+  );
 }
 
 function LoadFailure({ error, retry }: { readonly error: unknown; readonly retry: () => void }) {

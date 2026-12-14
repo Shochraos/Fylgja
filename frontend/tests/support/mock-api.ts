@@ -70,6 +70,8 @@ export const defaultMockApi: MockApi = {
     const options = params.page === undefined ? undefined : viewOptions[params.page];
     return options === undefined ? notFound : ok(options);
   },
+  'PUT /api/preferences/views/:page': ({ params, body }) =>
+    params.page !== undefined && params.page in viewOptions ? ok({ options: body }) : notFound,
   'GET /api/profile/photo': () => notFound,
   'POST /api/setup': () => ({ status: 201, json: signedIn }),
   'POST /api/auth/login': () => ok(signedIn),

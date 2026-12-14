@@ -17,7 +17,16 @@
     "shadcn/no-inline-styles": "error",
     "shadcn/no-unknown-classes": "error",
     "shadcn/require-static-classes": "error",
-    "shadcn/no-restyle": ["error", { "allow": ["layout"] }]
+    "shadcn/no-restyle": [
+      "error",
+      {
+        "allow": ["layout"],
+        "contracts": [
+          // The account menu trigger is a round icon button around the avatar (mockup `UserMenuTrigger`).
+          { "pattern": "^Button$", "allow": ["layout", "rounded-full"] }
+        ]
+      }
+    ]
   },
   "overrides": [
     {
