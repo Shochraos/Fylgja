@@ -162,7 +162,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         expect(schemaTables.map((table): string => getTableName(table)).sort()).toEqual(tables);
         expect(await listTables()).toEqual(tables);
         const indexes = schemaTables.flatMap((table) => getTableConfig(table).indexes.map((index) => index.config.name ?? '')).sort();
-        expect(indexes.length).toBe(12);
+        expect(indexes.length).toBe(13);
         expect(
           (
             (await sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ${sql(indexes)} order by indexname`) as {
@@ -363,6 +363,20 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         await insertClosing('-9007199254740993');
         await expect(insertClosing('1')).rejects.toThrow(/closing_balances_sync_run_id_unique/);
         expect(await sql`select amount_minor::text as amount from closing_balances`).toEqual([{ amount: '-9007199254740993' }]);
+      });
+    });
+  });
+
+  test('the expiry cleanup of oidc_flows reads expired rows through an index, not the whole table', async () => {
+    await withTestDatabase(async (database) => {
+      await withClient(database, async (sql) => {
+        const plan = await sql.begin(async (tx) => {
+          await tx`set local enable_seqscan = off`;
+          return (await tx`explain (format json) delete from oidc_flows where expires_at <= now()`) as { 'QUERY PLAN': unknown }[];
+        });
+        const nodes = JSON.stringify(plan[0]?.['QUERY PLAN']);
+        expect(nodes).toContain('oidc_flows_expires_at_idx');
+        expect(nodes).not.toContain('Seq Scan');
       });
     });
   });

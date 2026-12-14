@@ -92,6 +92,13 @@
       "when": 1796681526131,
       "tag": "0012_smart_black_panther",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797241204284,
+      "tag": "0013_short_joseph",
+      "breakpoints": true
     }
   ]
 }
