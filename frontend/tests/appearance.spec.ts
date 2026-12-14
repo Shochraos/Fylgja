@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { messageFor } from '../src/lib/auth-messages';
 import { fixtureMe, fixturePreferences, type MeResponse } from './support/fixtures';
 import { type MockApi, mockApi } from './support/mock-api';
 
@@ -132,4 +133,62 @@ test('sign-out keeps the scheme on the sign-in page', async ({ page }) => {
   await expect(page).toHaveURL(/\/sign-in/);
   await page.reload();
   await expect(html(page)).toHaveAttribute('data-scheme', 'petrol');
+});
+
+async function openSiteSettings(page: Page) {
+  await page.goto('/settings/site');
+  await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
+}
+
+const themeChoice = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name });
+const schemeChoice = (page: Page, name: string) =>
+  page.getByRole('radiogroup', { name: 'Colour scheme' }).getByRole('radio', { name: new RegExp(`^${name}\\b`) });
+
+test('site settings show the saved theme and scheme', async ({ page }) => {
+  await mockApi(page, signedIn({ theme: 'dark', colourScheme: 'gruvbox' }));
+  await openSiteSettings(page);
+  await expect(themeChoice(page, 'Dark')).toBeChecked();
+  await expect(themeChoice(page, 'Light')).not.toBeChecked();
+  await expect(schemeChoice(page, 'Gruvbox')).toBeChecked();
+  await expect(page.getByRole('radiogroup', { name: 'Colour scheme' }).getByRole('radio')).toHaveCount(7);
+});
+
+test('choosing a scheme applies and saves it', async ({ page }) => {
+  const api = await mockApi(page);
+  await openSiteSettings(page);
+  await schemeChoice(page, 'Nord').click();
+  await expect(schemeChoice(page, 'Nord')).toBeChecked();
+  await expect(html(page)).toHaveAttribute('data-scheme', 'nord');
+  await expect.poll(() => schemeCookie(page)).toBe('nord');
+  await expect.poll(() => api.writes.map(({ path, body }) => [path, body])).toEqual([['/api/preferences', { colourScheme: 'nord' }]]);
+});
+
+test('choosing a theme applies and saves it', async ({ page }) => {
+  const api = await mockApi(page);
+  await openSiteSettings(page);
+  await expect(themeChoice(page, 'Same as device')).toBeChecked();
+  await themeChoice(page, 'Dark').click();
+  await expect(html(page)).toHaveClass(/\bdark\b/);
+  await expect.poll(() => api.writes.map(({ body }) => body)).toEqual([{ theme: 'dark' }]);
+});
+
+test('a failed save in site settings shows the message and goes back', async ({ page }) => {
+  await mockApi(page, { 'PATCH /api/preferences': () => ({ status: 500, json: { error: 'internal' } }) });
+  await openSiteSettings(page);
+  await schemeChoice(page, 'Petrol').click();
+  await expect(page.getByRole('alert')).toHaveText(messageFor('unknown'));
+  await expect(schemeChoice(page, 'Mono')).toBeChecked();
+  await expect(html(page)).toHaveAttribute('data-scheme', 'mono');
+});
+
+test('each scheme preview shows its own colours', async ({ page }) => {
+  await mockApi(page);
+  await openSiteSettings(page);
+  const previews = page.locator('[data-slot="scheme-preview"]');
+  await expect(previews).toHaveCount(7);
+  const backgrounds = await previews.evaluateAll((elements) =>
+    elements.map((element) => [element.getAttribute('data-scheme'), getComputedStyle(element).backgroundColor]),
+  );
+  expect(new Set(backgrounds.map(([scheme]) => scheme)).size).toBe(7);
+  expect(new Set(backgrounds.map(([, colour]) => colour)).size).toBe(7);
 });
