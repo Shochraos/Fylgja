@@ -89,7 +89,9 @@ test('main and version tags publish only after both check workflows pass, and pu
   expect(publish.on).toEqual({ push: { branches: ['main'], tags: ['v*'] } });
   expect(publish.jobs.backend).toEqual({ name: 'Backend checks', uses: './.github/workflows/backend.yml' });
   expect(publish.jobs.frontend).toEqual({ name: 'Frontend checks', uses: './.github/workflows/frontend.yml' });
-  expect((publish.jobs.publish as { needs?: unknown }).needs).toEqual(['backend', 'frontend']);
+  const job = publish.jobs.publish as { needs?: unknown; if?: unknown };
+  expect(job.needs).toEqual(['backend', 'frontend']);
+  expect(job.if).toBeUndefined();
   for (const name of ['backend.yml', 'frontend.yml']) {
     expect([name, read(name).on]).toEqual([name, { pull_request: { branches: ['main'] }, workflow_call: null }]);
   }

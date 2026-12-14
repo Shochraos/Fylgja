@@ -25,6 +25,7 @@ test.each([
   ['a pre-release above every stable version', 'tag', 'v1.3.0-rc.1', released, ['1.3.0-rc.1']],
   ['a version that is higher only by number, not by text', 'tag', 'v1.10.0', ['v1.9.0', 'v1.10.0'], ['1.10.0', 'release']],
   ['a version beside other tags that are not versions', 'tag', 'v2.0.0', ['v2.0.0', 'v3', 'notes'], ['2.0.0', 'release']],
+  ['a pre-release of exactly 128 characters', 'tag', `v1.2.3-${'a'.repeat(122)}`, [], [`1.2.3-${'a'.repeat(122)}`]],
 ])('tags %s', (_name, refType, refName, remoteTags, expected) => {
   expect(imageTags(refType, refName, remoteTags)).toEqual({ exitCode: 0, tags: expected });
 });
@@ -36,6 +37,7 @@ test.each([
   ['a version with a leading zero', 'tag', 'v01.2.3'],
   ['build metadata, which image tags cannot hold', 'tag', 'v1.2.3+build.5'],
   ['an unknown ref type', 'pull', 'v1.2.3'],
+  ['a pre-release longer than the 128 characters of an image tag', 'tag', `v1.2.3-${'a'.repeat(123)}`],
 ])('refuses %s and prints no tag', (_name, refType, refName) => {
   expect(imageTags(refType, refName, [refName])).toEqual({ exitCode: 1, tags: [] });
 });

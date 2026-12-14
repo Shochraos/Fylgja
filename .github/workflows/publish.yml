@@ -38,8 +38,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' \
-            | .github/scripts/image-tags.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/image-tags"
+          : > "$RUNNER_TEMP/remote-tags"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' > "$RUNNER_TEMP/remote-tags"
+          fi
+          .github/scripts/image-tags.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME" < "$RUNNER_TEMP/remote-tags" > "$RUNNER_TEMP/image-tags"
           echo "Image tags: $(paste -sd ' ' "$RUNNER_TEMP/image-tags")"
       - name: Build the image
         run: |
@@ -55,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF_TYPE" == branch ]]; then
-            head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
             if [[ "$head" != "$GITHUB_SHA" ]]; then
               echo "::notice::main has moved on to $head; that commit's run publishes latest."
               exit 0

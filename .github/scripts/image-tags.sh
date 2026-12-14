@@ -24,13 +24,15 @@ case "$ref_type" in
     echo latest
     ;;
   tag)
+    version="${ref_name#v}"
+    (( ${#version} <= 128 )) || refuse "The version in $ref_name is longer than the 128 characters an image tag can hold."
     if [[ "$ref_name" =~ $pre_release ]]; then
-      echo "${ref_name#v}"
+      echo "$version"
       exit 0
     fi
     [[ "$ref_name" =~ $stable ]] || refuse "The tag $ref_name is no version of the form vX.Y.Z or vX.Y.Z-pre."
     highest="$( (grep -E "$stable" || true) | sort -V | tail -n 1)"
-    echo "${ref_name#v}"
+    echo "$version"
     if [[ "$highest" == "$ref_name" ]]; then echo release; fi
     ;;
   *)
