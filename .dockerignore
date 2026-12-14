@@ -5,6 +5,12 @@
 !backend/src/
 !backend/scripts/
 !backend/drizzle/
+!frontend/
+frontend/dist
+frontend/tests
+frontend/test-results
+frontend/playwright-report
+frontend/.tanstack
 .git
 .hermes
 .superpowers
