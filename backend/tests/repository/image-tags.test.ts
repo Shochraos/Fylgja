@@ -9,7 +9,11 @@ function imageTags(refType: string, refName: string, remoteTags: string[] = []) 
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  return { exitCode: result.exitCode, tags: result.stdout.toString().split('\n').filter((line) => line !== '') };
+  const tags = result.stdout
+    .toString()
+    .split('\n')
+    .filter((line) => line !== '');
+  return { exitCode: result.exitCode, tags };
 }
 
 const released = ['v1.1.0', 'v1.1.5', 'v1.2.0', 'v1.3.0-rc.1'];
