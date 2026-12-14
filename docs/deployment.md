@@ -85,11 +85,11 @@ docker compose pull app
 docker compose up -d
 ```
 
-If the package is private, log in once on each machine with `docker login ghcr.io`, your GitHub username and a personal access token with the `read:packages` scope. When Compose cannot download the image, `docker compose up -d` builds it from your checkout instead, while `docker compose pull app` fails.
+If the package is private, log in once on each machine with `docker login ghcr.io`, your GitHub username and a personal access token with the `read:packages` scope. When Compose cannot download the image, `docker compose up -d` builds it from your checkout instead, while `docker compose pull app` fails. Docker Compose does not read the login of `podman login`, so with Podman download a private image with `podman pull ghcr.io/shochraos/finance-tracker:latest`, or the tag you use, instead of `podman compose pull app`.
 
 To build the image yourself, run `docker compose build app` before `docker compose up -d`, and again after every `git pull`. The local build carries the tag named in `image:`, so the next `docker compose pull app` replaces it with the published image.
 
-To run the app from a Compose file of your own, copy the `app` service and the `config` volume from `docker-compose.yml`, leave out `build: .`, and keep the other settings of the service. The read-only file system and the dropped capabilities protect the app, and the init process and the stop grace period let the server stop cleanly, as described above. Point `DATABASE_HOST` at your database as described in [Own PostgreSQL server](#own-postgresql-server), or copy the `postgres` service and its volume as well.
+To run the app from a Compose file of your own, copy the `app` service and the `config` volume from `docker-compose.yml`, leave out `build: .`, and keep the other settings of the service. The read-only file system and the dropped capabilities protect the app, and the init process and the stop grace period let the server stop cleanly, as described above. Either copy the `postgres` service and its volume as well, or leave out the service's `depends_on` and point `DATABASE_HOST` at your database as described in [Own PostgreSQL server](#own-postgresql-server); Compose refuses a file in which `app` depends on a service the file does not define.
 
 ## Own PostgreSQL server
 
