@@ -127,7 +127,7 @@ test('serves the tracked item routes beside the read routes', async () => {
 });
 
 describe.skipIf(!databaseAvailable)('tracked items', () => {
-  test('list, track, sync from 90 days back and read the bookings of the tracked account', async () => {
+  test('list, track, sync from 89 days back and read the bookings of the tracked account', async () => {
     await withBankHarness(async (harness) => {
       const { cookie } = await member(harness, 'alice');
       const { id: loginId } = await createdLogin(harness, cookie);

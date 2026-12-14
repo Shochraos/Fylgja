@@ -63,7 +63,7 @@ const ownerPrefix = '--owner=';
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   usage:
     'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | depot [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH [--owner=USERNAME]',
-  windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
+  windowInvalid: 'Choose closed days within the last 90 days, counting today, with --from on or before --to.',
   accountsInvalid:
     'FINANCE_TRACKER_ACCOUNTS must list 1 to 10 entries as name=IBAN, separated by commas, with unique names and valid ING IBANs.',
   accountsConflict: 'Set either FINANCE_TRACKER_ACCOUNTS or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN, not both.',

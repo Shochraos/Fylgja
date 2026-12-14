@@ -1,5 +1,5 @@
-import { daysBefore } from './fints/checks';
+import { addDays } from '../dates/calendar-month';
 
 export function earliestLookbackDay(today: string, lookbackDays: number): string {
-  return daysBefore(today, lookbackDays - 1);
+  return addDays(today, 1 - lookbackDays);
 }
