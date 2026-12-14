@@ -2,7 +2,7 @@
 
 ## Summary
 
-A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request, and the server also syncs each bank login that is ready once a day on its own; that path has run only against the simulated bank so far. Unattended sync is not yet verified against ING. The same server serves a web app with first-run setup, sign-in, registration, password change and the app's navigation; its dashboard, categories, forecast and settings pages are still empty.
+A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request, and the server also syncs each bank login that is ready once a day on its own. Sync now and the daily sync have both completed against a real ING account. The same server serves a web app with first-run setup, sign-in, registration, password change and the app's navigation; its dashboard, categories, forecast and settings pages are still empty.
 
 ## Installation
 
