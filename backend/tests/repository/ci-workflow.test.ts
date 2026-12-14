@@ -63,12 +63,16 @@ test('no workflow uses secrets or runs the live check other than through the off
   for (const name of files) expect([name, ...forbiddenWorkflowText(readFileSync(join(workflows, name), 'utf8'))]).toEqual([name]);
 });
 
-test('every workflow reads the repository only and no job widens its permissions or passes step environments', () => {
+test('every workflow reads the repository only, only the publish job may also write packages, and container steps pass no environment', () => {
   expect(files).toContain('frontend.yml');
+  expect(files).toContain('publish.yml');
   for (const name of files) {
     const each = Bun.YAML.parse(readFileSync(join(workflows, name), 'utf8')) as { permissions?: unknown; jobs: Record<string, Job> };
     expect([name, each.permissions]).toEqual([name, { contents: 'read' }]);
-    for (const job of Object.values(each.jobs)) expect(job.permissions).toBeUndefined();
+    for (const [jobName, job] of Object.entries(each.jobs)) {
+      const allowed = name === 'publish.yml' && jobName === 'publish' ? { contents: 'read', packages: 'write' } : undefined;
+      expect([name, jobName, job.permissions]).toEqual([name, jobName, allowed]);
+    }
   }
   for (const name of containerJobs) {
     expect(stepsOf(name).length).toBeGreaterThan(0);
@@ -76,6 +80,19 @@ test('every workflow reads the repository only and no job widens its permissions
   }
   expect(workflow.jobs.podman?.['runs-on']).toBe('ubuntu-24.04');
   expect(workflow.jobs.podman?.services).toBeUndefined();
+});
+
+test('main and version tags publish only after both check workflows pass, and pull requests run the checks directly', () => {
+  const read = (name: string) =>
+    Bun.YAML.parse(readFileSync(join(workflows, name), 'utf8')) as { on: unknown; jobs: Record<string, unknown> };
+  const publish = read('publish.yml');
+  expect(publish.on).toEqual({ push: { branches: ['main'], tags: ['v*'] } });
+  expect(publish.jobs.backend).toEqual({ name: 'Backend checks', uses: './.github/workflows/backend.yml' });
+  expect(publish.jobs.frontend).toEqual({ name: 'Frontend checks', uses: './.github/workflows/frontend.yml' });
+  expect((publish.jobs.publish as { needs?: unknown }).needs).toEqual(['backend', 'frontend']);
+  for (const name of ['backend.yml', 'frontend.yml']) {
+    expect([name, read(name).on]).toEqual([name, { pull_request: { branches: ['main'] }, workflow_call: null }]);
+  }
 });
 
 test('the backend job runs the tests and the synthetic verifier against the PostgreSQL service pinned by digest', () => {
