@@ -107,6 +107,7 @@
               ''
           );
           pinnedPlaywright = (builtins.fromJSON (builtins.readFile ./frontend/package.json)).devDependencies."@playwright/test";
+          playwrightFonts = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
           playwright =
             if pkgs.playwright-driver.version == pinnedPlaywright then
               {
@@ -115,6 +116,7 @@
                   withWebkit = false;
                 };
                 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+                FINANCE_TRACKER_PLAYWRIGHT_FONTCONFIG = playwrightFonts;
               }
             else
               {
