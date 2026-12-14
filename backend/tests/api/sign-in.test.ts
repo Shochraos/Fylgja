@@ -169,21 +169,23 @@ describe.skipIf(!databaseAvailable)('sign-in', () => {
   test('sign-ins beyond the hashing limit are turned away at once without hashing, whatever the username', async () => {
     const original = Bun.password.verify.bind(Bun.password);
     const gate = Promise.withResolvers<void>();
-    verify = spyOn(Bun.password, 'verify').mockImplementation(async (secret, hash, algorithm) => {
+    const spy = spyOn(Bun.password, 'verify').mockImplementation(async (secret, hash, algorithm) => {
       await gate.promise;
       return original(secret, hash, algorithm);
     });
+    verify = spy;
     const early: number[] = [];
     const pending = Array.from({ length: maxConcurrentHashing + 4 }, (_, index) => login(index % 2 === 0 ? 42 : `nobody-${index}`, wrong));
     for (const answer of pending) answer.then((response) => early.push(response.status));
-    try {
-      for (let attempt = 0; attempt < 300 && early.length < 4; attempt += 1) await Bun.sleep(10);
-      expect(early).toEqual([429, 429, 429, 429]);
-      expect(verify).toHaveBeenCalledTimes(maxConcurrentHashing);
-    } finally {
-      gate.resolve();
+    for (let attempt = 0; attempt < 300 && (early.length < 4 || spy.mock.calls.length < maxConcurrentHashing); attempt += 1) {
+      await Bun.sleep(10);
     }
+    const turnedAway = [...early];
+    const hashing = spy.mock.calls.length;
+    gate.resolve();
     const statuses = (await Promise.all(pending)).map((response) => response.status);
+    expect(turnedAway).toEqual([429, 429, 429, 429]);
+    expect(hashing).toBe(maxConcurrentHashing);
     expect(statuses.filter((status) => status === 401)).toHaveLength(maxConcurrentHashing);
     await expectFailure(await login('nobody', wrong), 401, 'credentialsRejected');
   });
