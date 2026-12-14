@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { createRouter } from '@tanstack/react-router';
 import { createIsomorphicFn, getGlobalStartContext } from '@tanstack/react-start';
 import { shouldRetry } from './lib/api-errors';
+import type { ColourScheme } from './lib/colour-schemes';
 import { routeTree } from './routeTree.gen';
 
 export interface RouterContext {
@@ -11,8 +12,9 @@ export interface RouterContext {
 declare module '@tanstack/react-start' {
   interface Register {
     // `src/server.ts` passes a fresh nonce with every page request in production;
-    // in dev it passes none and pages carry no CSP.
-    server: { requestContext: { nonce?: string } };
+    // in dev it passes none and pages carry no CSP. `scheme` is the colour
+    // scheme of the request's `ft_scheme` cookie, if it names a known one.
+    server: { requestContext: { nonce?: string; scheme?: ColourScheme } };
   }
 }
 
