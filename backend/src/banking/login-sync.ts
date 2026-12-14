@@ -34,6 +34,7 @@ export const accountScopedReasons: ReadonlySet<FailureReason> = new Set<FailureR
   'statementSequenceBroken',
   'statementUnbalanced',
   'statementEndNotCovered',
+  'statementUnreadable',
   'bookingInvalid',
   'bookingOutsideWindow',
   'balanceInvalid',

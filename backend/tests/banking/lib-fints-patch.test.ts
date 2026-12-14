@@ -40,9 +40,9 @@ test('classifies approval, stopped pages, parser errors and auth rejection with 
   expect(output.trim().split('\n')).toEqual([
     '{"kind":"actionRequired","reason":"approvalRequired"}',
     '{"kind":"incomplete","reason":"transportFailed"}',
-    '{"kind":"incomplete","reason":"unexpectedError"}',
+    '{"kind":"incomplete","reason":"statementUnreadable"}',
     '{"kind":"failed","authRejected":true,"reason":"loginRejected"}',
-    '{"kind":"incomplete","reason":"unexpectedError"}',
+    '{"kind":"incomplete","reason":"statementUnreadable"}',
     'FinTS exchange failed',
     'FinTS transport must be injected',
   ]);
@@ -107,8 +107,14 @@ test.each([
   ['a customer reference over 16 characters', [':61:2601070106D12,34NMSC0123456789ABCDEFG', ...strictEntry.slice(1)]],
   ['a bank reference over 16 characters', [':61:2601070106D12,34NMSCNONREF//0123456789ABCDEFG', ...strictEntry.slice(1)]],
   ['a supplementary line over 34 characters', [strictEntry[0] ?? '', `/OCMT/${'X'.repeat(29)}`, ...strictEntry.slice(1)]],
-  ['wrapped payer text with a one-digit amount', [':61:2601040104C9,NMSCflat ?253B fixture Rent January fla?26t 3B f', ...strictEntry.slice(1)]],
-  ['wrapped payer text with a six-digit amount', [':61:2601040104C999999,NMSC?25t ?26ABWA+Fixture Ultimate Debto?27r', ...strictEntry.slice(1)]],
+  [
+    'wrapped payer text with a one-digit amount',
+    [':61:2601040104C9,NMSCflat ?253B fixture Rent January fla?26t 3B f', ...strictEntry.slice(1)],
+  ],
+  [
+    'wrapped payer text with a six-digit amount',
+    [':61:2601040104C999999,NMSC?25t ?26ABWA+Fixture Ultimate Debto?27r', ...strictEntry.slice(1)],
+  ],
 ] as const)('strict MT940 refuses an entry line with %s', (_name, entries) => {
   expect(() => strictParse(strictReport(entries))).toThrow('Incomplete MT940 entry');
   expect(() => new Mt940Parser(`${strictReport(entries).join('\r\n')}\r\n`).parse()).not.toThrow();

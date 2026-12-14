@@ -6,6 +6,7 @@ const noExchange = 'No messages were exchanged with ING.';
 const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable FinTS reply)' } as const;
 const frameLabels = { mt940Frame: 'mt940', mt942Frame: 'mt942' } as const;
 const rejectedDepotReasons: ReadonlySet<string> = new Set(['depotInvalid', 'depotIncomplete']);
+const stagedReasons: ReadonlySet<string> = new Set(['unexpectedError', 'statementUnreadable']);
 
 function isFrameEvent(event: DiagnosticEvent): event is FrameSummary | Mt535FrameSummary {
   return event.kind === 'mt940Frame' || event.kind === 'mt942Frame' || event.kind === 'mt535Frame';
@@ -18,7 +19,7 @@ function resultReasons(result: LoginSyncResult | DepotSyncResult): readonly stri
 }
 
 function tracedEvents(events: readonly DiagnosticEvent[], reasons: readonly string[]): readonly DiagnosticEvent[] {
-  if (reasons.includes('unexpectedError')) return events;
+  if (reasons.some((reason) => stagedReasons.has(reason))) return events;
   const depotRejected = reasons.some((reason) => rejectedDepotReasons.has(reason));
   return events.filter((event) => event.kind !== 'stage' && (!isFrameEvent(event) || (depotRejected && event.kind === 'mt535Frame')));
 }

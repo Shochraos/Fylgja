@@ -8,6 +8,7 @@ import { createIngReader } from '../../src/banking/fints/ing-reader';
 import { everyObjectFrozen, type Format, frameEvents, json, readWith, stageEvents, trace, type Wrap } from '../fixtures/reader-trace';
 
 const unexpectedStatement = { kind: 'incomplete', reason: 'unexpectedError' } as const;
+const unreadableStatement = { kind: 'incomplete', reason: 'statementUnreadable' } as const;
 const unexpectedSetup = { kind: 'failed', authRejected: false, reason: 'unexpectedError' } as const;
 
 const frameEvent = (
@@ -105,7 +106,7 @@ test.each([
 ] as const)('names the statement stage after %s (%s) without its text', async (_name, format, scenario, wrap, source, frames) => {
   const plain = await readWith(scenario, format, undefined, wrap);
   const { result, events } = await trace(scenario, format, wrap);
-  expect(result).toEqual(unexpectedStatement);
+  expect(result).toEqual(unreadableStatement);
   expect(json(result)).toBe(json(plain.result));
   expect(events.slice(-1 - frames.length)).toEqual([{ kind: 'stage', phase: 'statement', source }, ...frames]);
   expect(stageEvents(events)).toHaveLength(1);
@@ -541,7 +542,8 @@ test.each([
       ? await spied(spyOn(FinTSClient.prototype, 'getAccountStatements').mockRejectedValue(error))
       : await withClock(2, error);
   const phase = origin === library ? 'statement' : 'balance';
-  expect(result).toEqual(origin === library ? unexpectedStatement : unexpectedSetup);
+  const libraryResult = source === 'library' ? unexpectedStatement : unreadableStatement;
+  expect(result).toEqual(origin === library ? libraryResult : unexpectedSetup);
   const frames: unknown[] = frame ? [frame] : [];
   expect(events.slice(-1 - frames.length) as unknown[]).toEqual([{ kind: 'stage', phase, source }, ...frames]);
   expect(stageEvents(events)).toHaveLength(1);

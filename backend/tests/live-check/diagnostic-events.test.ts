@@ -116,7 +116,7 @@ test('a diagnostics callback never changes the result or the messages sent, even
   }
 });
 
-test('every read traces frozen labels only, a stage exactly for unexpectedError and a failed account field exactly for accountNotSupported', async () => {
+test('every read traces frozen labels only, a stage exactly for unexpectedError and statementUnreadable and a failed account field exactly for accountNotSupported', async () => {
   const secrets = [
     ...wireSecrets,
     fakeIng.pin,
@@ -144,7 +144,7 @@ test('every read traces frozen labels only, a stage exactly for unexpectedError 
       if (failures.length > 0) expect(['replyUncorrelated', 'pendingIncomplete']).toContain('reason' in result ? result.reason : '');
       if (scenario === 'missing')
         expect({ result, failures }).toEqual({ result: { kind: 'incomplete', reason: 'statementSequenceBroken' }, failures: [] });
-      const isUnexpected = 'reason' in result && result.reason === 'unexpectedError';
+      const isUnexpected = 'reason' in result && (result.reason === 'unexpectedError' || result.reason === 'statementUnreadable');
       if (isUnexpected) unexpected++;
       expect(stageEvents(events)).toHaveLength(isUnexpected ? 1 : 0);
       const framed = stageEvents(events).flatMap((event) =>
