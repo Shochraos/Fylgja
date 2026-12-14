@@ -4,7 +4,9 @@ import {
   type BankLoginsResponse,
   fixtureLogin,
   fixtureMe,
+  fixtureUser,
   type SetupResponse,
+  type SignedInResponse,
   type ViewOptionsResponse,
 } from './fixtures';
 
@@ -17,6 +19,8 @@ export interface MockRequest {
   readonly method: string;
   readonly path: string;
   readonly params: Readonly<Record<string, string>>;
+  /** Request headers, names in lower case. */
+  readonly headers: Readonly<Record<string, string>>;
   readonly body: unknown;
 }
 
@@ -36,6 +40,7 @@ export interface MockedApi {
 
 const ok = (json: unknown): MockReply => ({ status: 200, json });
 const notFound: MockReply = { status: 404, json: { error: 'notFound' } };
+const signedIn: SignedInResponse = { user: fixtureUser };
 
 const dashboardOptions: ViewOptionsResponse = {
   options: {
@@ -55,7 +60,7 @@ const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, gro
 
 const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: dashboardOptions, categories: categoriesOptions };
 
-/** Setup done, registration off, no OIDC, signed in as the fixture user with one synced login. */
+/** Setup done, registration off, no OIDC, signed in as the fixture user with one synced login; every auth write succeeds. */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
   'GET /api/auth/options': () => ok({ registration: false, oidc: null } satisfies AuthOptionsResponse),
@@ -66,6 +71,11 @@ export const defaultMockApi: MockApi = {
     return options === undefined ? notFound : ok(options);
   },
   'GET /api/profile/photo': () => notFound,
+  'POST /api/setup': () => ({ status: 201, json: signedIn }),
+  'POST /api/auth/login': () => ok(signedIn),
+  'POST /api/auth/register': () => ({ status: 201, json: signedIn }),
+  'POST /api/auth/password': () => ({ status: 204 }),
+  'POST /api/auth/logout': () => ({ status: 204 }),
 };
 
 interface CompiledRoute {
@@ -116,7 +126,7 @@ export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Pro
     for (const candidate of routes) {
       const params = matchRoute(candidate, method, segments);
       if (params === undefined) continue;
-      const request: MockRequest = { method, path: pathname, params, body: requestBody(route) };
+      const request: MockRequest = { method, path: pathname, params, headers: route.request().headers(), body: requestBody(route) };
       if (method !== 'GET' && method !== 'HEAD') writes.push(request);
       const reply = await candidate.handler(request);
       await route.fulfill(reply.json === undefined ? { status: reply.status } : { status: reply.status, json: reply.json });

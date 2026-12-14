@@ -1,7 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createRootRouteWithContext, HeadContent, Outlet, Scripts, useRouter } from '@tanstack/react-router';
 import { ThemeProvider } from 'next-themes';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
+import { watchSessionReasons } from '@/lib/session';
 import type { RouterContext } from '@/router';
 import appCss from '@/styles/app.css?url';
 
@@ -34,6 +35,10 @@ function RootDocument({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const router = useRouter();
+  // Any query or mutation that answers `signInRequired` or
+  // `passwordChangeRequired` moves the user to the screen that resolves it.
+  useEffect(() => watchSessionReasons({ queryClient, router }), [queryClient, router]);
   return (
     <QueryClientProvider client={queryClient}>
       <Outlet />

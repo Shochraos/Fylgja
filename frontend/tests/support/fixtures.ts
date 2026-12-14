@@ -7,6 +7,7 @@ import type { Api } from '../../src/lib/api';
 export type SetupResponse = InferResponseType<Api['api']['setup']['$get'], 200>;
 export type AuthOptionsResponse = InferResponseType<Api['api']['auth']['options']['$get'], 200>;
 export type MeResponse = InferResponseType<Api['api']['auth']['me']['$get'], 200>;
+export type SignedInResponse = InferResponseType<Api['api']['auth']['login']['$post'], 200>;
 export type BankLoginsResponse = InferResponseType<Api['api']['bank-logins']['$get'], 200>;
 export type BankLogin = BankLoginsResponse['logins'][number];
 export type ViewOptionsResponse = InferResponseType<Api['api']['preferences']['views'][':page']['$get'], 200>;
