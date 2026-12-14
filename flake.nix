@@ -106,9 +106,23 @@
                 exit 1
               ''
           );
+          pinnedPlaywright = (builtins.fromJSON (builtins.readFile ./frontend/package.json)).devDependencies."@playwright/test";
+          playwright =
+            if pkgs.playwright-driver.version == pinnedPlaywright then
+              {
+                PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers.override {
+                  withFirefox = false;
+                  withWebkit = false;
+                };
+                PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+              }
+            else
+              {
+                FINANCE_TRACKER_PLAYWRIGHT_MISMATCH = "dev shell provides ${pkgs.playwright-driver.version}, frontend pins ${pinnedPlaywright}";
+              };
         in
         {
-          default = pkgs.mkShellNoCC {
+          default = pkgs.mkShellNoCC ({
             packages = [
               nixWrapper
               pkgs.nodejs
@@ -129,7 +143,7 @@
                 unset FINANCE_TRACKER_CHECKOUT_ID
               fi
             '';
-          };
+          } // playwright);
         });
     };
 }

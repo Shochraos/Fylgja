@@ -9,6 +9,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "lint": "biome ci . && oxlint",
+    "test:e2e": "bun run --no-env-file build && playwright test",
     "format": "biome format --write ."
   },
   "dependencies": {
