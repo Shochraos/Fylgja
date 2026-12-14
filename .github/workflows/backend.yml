@@ -126,7 +126,7 @@ jobs:
           trap 'rm -f "$headers" "$page"' EXIT
           test "$(curl -sS --max-time 10 -D "$headers" -o "$page" -w '%{http_code}' http://127.0.0.1:8080/)" = 200
           grep -iq '^content-type: text/html' "$headers"
-          grep -iq "^content-security-policy: .*'nonce-[A-Za-z0-9+/=]*'" "$headers"
+          grep -iqE "^content-security-policy: .*'nonce-[A-Za-z0-9+/=]+'" "$headers"
           grep -iq '<html' "$page"
           health="$(curl -fsS --max-time 10 -D "$headers" http://127.0.0.1:8080/api/health)"
           jq -e '.ok == true' <<<"$health"
@@ -284,7 +284,7 @@ jobs:
           trap 'rm -f "$headers" "$page"' EXIT
           test "$(curl -sS --max-time 10 -D "$headers" -o "$page" -w '%{http_code}' http://127.0.0.1:8080/)" = 200
           grep -iq '^content-type: text/html' "$headers"
-          grep -iq "^content-security-policy: .*'nonce-[A-Za-z0-9+/=]*'" "$headers"
+          grep -iqE "^content-security-policy: .*'nonce-[A-Za-z0-9+/=]+'" "$headers"
           grep -iq '<html' "$page"
           health="$(curl -fsS --max-time 10 -D "$headers" http://127.0.0.1:8080/api/health)"
           jq -e '.ok == true' <<<"$health"
