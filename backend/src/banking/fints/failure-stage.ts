@@ -48,6 +48,7 @@ const camtFailure = 'CAMT statement parsing failed';
 const mt942Failure = 'MT942 statement parsing failed';
 const camtPendingFailure = 'CAMT pending parsing failed';
 const tokenPrefix = 'Expected ';
+const statementParseFailures: ReadonlySet<string> = new Set([mt940Failure, mt942Failure, camtFailure, camtPendingFailure]);
 const mt940Causes = new Map<string, StageSource>([
   ['Invalid MT940 statement frame', 'mt940Frame'],
   ['Unexpected MT940 statement field', 'mt940Frame'],
@@ -73,6 +74,10 @@ function mt940Source(cause: unknown): StageSource {
   const known = mt940Causes.get(cause.message);
   if (known) return known;
   return cause.message.startsWith(tokenPrefix) ? 'mt940Token' : 'mt940Other';
+}
+
+export function isStatementParseFailure(error: unknown): boolean {
+  return error instanceof Error && statementParseFailures.has(error.message);
 }
 
 export function failureSource(error: unknown, origin: FailureOrigin): StageSource {

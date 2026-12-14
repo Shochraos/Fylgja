@@ -92,11 +92,11 @@ test.each([
   ['mt940', 'pending-wrong-account', 'statementAccountMismatch'],
   ['camt', 'pending-wrong-account', 'statementAccountMismatch'],
   ['mt940', 'pending-sum', 'pendingIncomplete'],
-  ['camt', 'pending-sum', 'unexpectedError'],
-  ['mt940', 'pending-frame', 'unexpectedError'],
-  ['camt', 'pending-frame', 'unexpectedError'],
-  ['mt940', 'pending-bad-date', 'unexpectedError'],
-  ['camt', 'pending-bad-date', 'unexpectedError'],
+  ['camt', 'pending-sum', 'statementUnreadable'],
+  ['mt940', 'pending-frame', 'statementUnreadable'],
+  ['camt', 'pending-frame', 'statementUnreadable'],
+  ['mt940', 'pending-bad-date', 'statementUnreadable'],
+  ['camt', 'pending-bad-date', 'statementUnreadable'],
 ] as const)('%s: a read with %s is incomplete with %s', async (format, scenario, reason) => {
   const bank = fakeIngBank(scenario, format);
   const result = await createIngReader(fakeIng, bank.exchange, fakeNow)(fakeWindow);
@@ -174,7 +174,7 @@ test('camt: a part of repeated unterminated XML prologs ends incomplete without 
   const result = await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow);
   const elapsed = performance.now() - started;
   expect(state.edits).toBe(1);
-  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'statementUnreadable' });
   expect(elapsed).toBeLessThan(2_000);
 });
 
@@ -455,7 +455,7 @@ test.each(formats)('%s: a malformed continuation returns a payload but no comple
     },
     fakeNow,
   )(fakeWindow);
-  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'unexpectedError' });
+  expectSafeDiagnostic(result).toEqual({ kind: 'incomplete', reason: 'statementUnreadable' });
   expect(payloadReturned).toBe(true);
   expect(bank.seen.at(-1)).toBe(format === 'mt940' ? 'HKKAZ:next' : 'HKCAZ:next');
 });

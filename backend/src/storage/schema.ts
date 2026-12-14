@@ -98,7 +98,10 @@ export const oidcFlows = pgTable(
     userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
     expiresAt: timestamptz('expires_at').notNull(),
   },
-  (table) => [check('oidc_flows_purpose_check', sql`${table.purpose} in ('signIn', 'link')`)],
+  (table) => [
+    check('oidc_flows_purpose_check', sql`${table.purpose} in ('signIn', 'link')`),
+    index('oidc_flows_expires_at_idx').on(table.expiresAt),
+  ],
 );
 
 export const bankLogins = pgTable(

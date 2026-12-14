@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test';
 import type { BankStore } from '../../src/banking/account-store';
 import { fakeExtraAccounts, fakeIng, fakeIngBank, fakeNow, fakeWindow } from '../../src/banking/fints/fake-ing-bank';
 import { createIngConnection } from '../../src/banking/fints/ing-connection';
+import type { DiagnosticEvent } from '../../src/banking/fints/ing-diagnostic-events';
 import { type FailureReason, failureReasons, type ReadResult, type ReadWindow } from '../../src/banking/fints/types';
 import { accountScopedReasons, continuesAfter, type LoginReader, type LoginSyncResult, syncLogin } from '../../src/banking/login-sync';
 import type { SyncResult } from '../../src/banking/sync';
+import { changed, editFirstBinary } from '../fixtures/ing-wire';
 import { MemoryAccountStore } from '../fixtures/memory-account-store';
 import { expectSafeDiagnostic } from '../fixtures/reason-privacy';
 
@@ -34,6 +36,7 @@ const expectedScoped: readonly FailureReason[] = [
   'balanceBeforeWindowEnd',
   'pendingInvalid',
   'pendingIncomplete',
+  'statementUnreadable',
   'readResultInvalid',
   'committedBookingMissing',
   'referenceReused',
@@ -406,4 +409,50 @@ test('syncs the several-accounts fake through one ING connection with one synchr
   const saved = connection.session();
   expect(saved).toBeDefined();
   expect(store.login).toMatchObject({ authHalted: false, session: saved });
+});
+
+// Payer text wrapped every 65 columns so that two lines start like balanced entries (layout A of the #72 audit's probe).
+const fixtureDescription = ':86:106?00Kartenzahlung?20EREF+NOTPROVIDED\r\n?21SVWZ+Fixture shop\r\n?32Fixture merchant';
+const wrappedPayerText = [
+  ':86:166?00GUTSCHRIFT?109310?20EREF+EEEEEEEEEEEEEEEEEEEEEE?21EEEEE',
+  'E?22SVWZ+Rent January flat 3B f?23ixture Rent January flat 3B?24 ',
+  ':61:2601040104C9,NMSCflat ?253B fixture Rent January fla?26t 3B f',
+  ':61:2601050105D9,NMSC?30FIXTDEFFXXX?31DE00000000000000000000?32FI',
+  'XTURE PAYER',
+].join('\r\n');
+
+test('a statement the parser refuses ends only that account, and the login reads its other accounts', async () => {
+  const ingAccounts = [{ accountKey: fakeIng.accountKey, iban: fakeIng.iban }, fakeExtraAccounts.listed, fakeExtraAccounts.discovered];
+  const store = new MemoryAccountStore(ingAccounts.map((account) => ({ ...account, bankCode: loginKey, currency: 'EUR' })));
+  const bank = fakeIngBank('several-accounts');
+  const events: DiagnosticEvent[] = [];
+  let edits = 0;
+  const connection = createIngConnection(
+    { productId: fakeIng.productId, userId: fakeIng.userId, pin: fakeIng.pin, accounts: ingAccounts },
+    async (url, request) => {
+      const reply = await bank.exchange(url, request);
+      const firstAccount = reply.includes(':25:50010517/0000000042');
+      if (!reply.includes("'HIKAZ:") || !firstAccount || !reply.includes(fixtureDescription)) return reply;
+      edits += 1;
+      return editFirstBinary(reply, (payload) => changed(payload, fixtureDescription, wrappedPayerText));
+    },
+    fakeNow,
+    (event) => events.push(event),
+  );
+  const ingKeys = ingAccounts.map((account) => account.accountKey);
+  const result = await syncLogin(
+    store,
+    loginKey,
+    ingKeys.map((accountKey) => ({ accountKey, from: fakeWindow.from, to: fakeWindow.to })),
+    connection,
+  );
+  expect(edits).toBeGreaterThan(0);
+  expect(synced(result)).toEqual([
+    [fakeIng.accountKey, 'incomplete', 'statementUnreadable'],
+    [fakeExtraAccounts.listed.accountKey, 'complete', null],
+    [fakeExtraAccounts.discovered.accountKey, 'complete', null],
+  ]);
+  expect(store.state(fakeIng.accountKey).committed).toBeNull();
+  for (const key of ingKeys.slice(1)) expect(store.state(key).committed?.through).toBe(fakeWindow.to);
+  expect(events).toContainEqual({ kind: 'stage', phase: 'statement', source: 'mt940Entry' });
 });

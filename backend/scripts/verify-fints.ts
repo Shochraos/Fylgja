@@ -213,7 +213,7 @@ async function verifyStops(store: PostgresAccountStore, sql: SQL, checks: Checks
   for (const [scenario, expected, reason] of [
     ['challenge', 'actionRequired', 'approvalRequired'],
     ['interrupted', 'incomplete', 'transportFailed'],
-    ['malformed', 'incomplete', 'unexpectedError'],
+    ['malformed', 'incomplete', 'statementUnreadable'],
   ] as const) {
     const result = await syncAccount(store, fakeWindow, fixtureReader(scenario));
     checks.set(scenario, [

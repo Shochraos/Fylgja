@@ -41,7 +41,7 @@ export function reportFailure(diagnostics: Diagnostics | undefined, trace: Failu
   const { error, reason, phase, exchangeFailure } = trace;
   const detail = exchangeFailure ? exchangeFailure.detail : failureDetail(error);
   if (detail) report(diagnostics, () => Object.freeze({ kind: 'failure', reason, detail }));
-  if (reason !== 'unexpectedError') return;
+  if (reason !== 'unexpectedError' && reason !== 'statementUnreadable') return;
   const stage = phase === 'setup' ? trace.setupPhase : phase;
   const traced: { source?: StageSource } = {};
   report(diagnostics, () => {

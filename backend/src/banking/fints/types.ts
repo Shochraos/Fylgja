@@ -21,6 +21,7 @@ export const failureReasons = Object.freeze([
   'statementSequenceBroken',
   'statementUnbalanced',
   'statementEndNotCovered',
+  'statementUnreadable',
   'bookingInvalid',
   'bookingOutsideWindow',
   'balanceInvalid',

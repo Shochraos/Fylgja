@@ -153,10 +153,10 @@ const cases: readonly (readonly [string, TraceCase])[] = [
     },
   ],
   [
-    'the MT940 frame position after an unexpected error',
+    'the MT940 frame position of an unreadable statement',
     {
       scenario: 'malformed',
-      first: [`${fakeIng.accountKey}: incomplete (unexpectedError)`, unfinishedRead],
+      first: [`${fakeIng.accountKey}: incomplete (statementUnreadable)`, unfinishedRead],
       tail: ['failed stage: statement mt940Frame', 'mt940 statement=1 line=5 of=12 expected=opening kind=:67: previous=:28C: endings=crlf'],
     },
   ],
@@ -164,7 +164,7 @@ const cases: readonly (readonly [string, TraceCase])[] = [
     'the MT942 frame position of a damaged pending list',
     {
       scenario: 'pending-frame',
-      first: [`${fakeIng.accountKey}: incomplete (unexpectedError)`, unfinishedRead],
+      first: [`${fakeIng.accountKey}: incomplete (statementUnreadable)`, unfinishedRead],
       tail: ['failed stage: statement mt942Frame', 'mt942 statement=1 line=12 of=11 expected=end kind=none previous=:90C: endings=crlf'],
       hidden: [fakePending.description, 'Pending fixture', 'MT942', '-500', '5,00'],
     },
@@ -183,7 +183,7 @@ const cases: readonly (readonly [string, TraceCase])[] = [
     {
       scenario: 'initial',
       wrap: editStatement((reply) => reply.replace(':28C:00001/1\r\n', `:28C:00001/1 ${fakeIng.pin} ${fakeIng.iban}\r\n`)),
-      first: [`${fakeIng.accountKey}: incomplete (unexpectedError)`, unfinishedRead],
+      first: [`${fakeIng.accountKey}: incomplete (statementUnreadable)`, unfinishedRead],
       tail: [
         'failed stage: statement mt940Frame',
         'mt940 statement=1 line=4 of=12 expected=sequence kind=:28C: previous=:25: endings=crlf',
@@ -195,7 +195,7 @@ const cases: readonly (readonly [string, TraceCase])[] = [
     {
       scenario: 'initial',
       wrap: editStatement((reply) => reply.replace('NMSCNONREF\r\n', `NMSCNONREF/${fakeIng.pin}\r\n`), false),
-      first: [`${fakeIng.accountKey}: incomplete (unexpectedError)`, unfinishedRead],
+      first: [`${fakeIng.accountKey}: incomplete (statementUnreadable)`, unfinishedRead],
       tail: ['failed stage: statement mt940Entry'],
     },
   ],

@@ -2,6 +2,7 @@ import type { FinTSTransport } from 'lib-fints';
 import { Dialog, FinTSClient, FinTSConfig } from 'lib-fints';
 import type { ListedEntry } from '../listed-entry';
 import { accountDay, daysBefore, failureReason, isIngDate, isRecord, isUnknownArray, requireValid, ValidationError } from './checks';
+import { isStatementParseFailure } from './failure-stage';
 import { type AccountLabels, ibansBeforeDiscovery, type ListedIbans } from './ing-account-labels';
 import { ingBankCode } from './ing-account-match';
 import { checkSdkSuccess, type LoggedInBank, readAccountOver } from './ing-account-read';
@@ -168,8 +169,9 @@ export function createIngConnection(
 
   const failedCall = (error: unknown, progress: CallProgress): ReadResult => {
     const phase = context.depot?.phase ?? context.read?.phase ?? 'setup';
-    const reason = context.failure?.reason ?? failureReason(error);
     const { thrownByLibrary } = context.calls;
+    const unreadable = phase === 'statement' && thrownByLibrary(error) && isStatementParseFailure(error);
+    const reason = context.failure?.reason ?? (unreadable ? 'statementUnreadable' : failureReason(error));
     reportFailure(diagnostics, { error, reason, phase, setupPhase, exchangeFailure: context.failure, thrownByLibrary });
     const result = readResult(reason, phase);
     if (result.kind !== 'incomplete' && result.kind !== 'complete' && (progress.inLogin || haltsConnection(result))) {

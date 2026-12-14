@@ -611,7 +611,7 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..d289e562e4b1cb81736741bbc42bc053
          }
          else {
 diff --git a/dist/mt940parser.js b/dist/mt940parser.js
-index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b10551c286 100644
+index 5d196e3c8f9def6d68b20eafc476aad577314617..89ca5ed9a3fffe333c8b8b08e0104972f7ca420e 100644
 --- a/dist/mt940parser.js
 +++ b/dist/mt940parser.js
 @@ -16,6 +16,7 @@ export var TokenType;
@@ -622,9 +622,12 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b1
      TokenType["TransactionType"] = "TransactionType";
      TokenType["TransactionCode"] = "TransactionCode";
      TokenType["WhiteSpace"] = "WhiteSpace";
-@@ -28,7 +29,7 @@ const tokens = {
+@@ -26,9 +27,9 @@ const tokens = {
+     PurposeTag: /^[A-Z]{4}\+/,
+     SingleAlpha: /^[A-Z]/,
      StatementNumber: /^\d+\/?\d*/,
-     CustomerReference: /^[^/\r\n]+/,
+-    CustomerReference: /^[^/\r\n]+/,
++    CustomerReference: /^(?:(?!\/\/)[^\r\n])+/,
      BankReference: /^\/\/([^\r\n]+)/,
 -    CreditDebit: /^C|D|RC|RD/,
 +    CreditDebit: /^(?:C|D|RC|RD)/,
@@ -685,7 +688,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b1
                          break;
                      case ':64:':
                          this.currentStatement.availableBalance = this.parseBalance();
-@@ -91,32 +103,42 @@ export class Mt940Parser {
+@@ -91,32 +103,45 @@ export class Mt940Parser {
                          this.currentStatement.forwardBalances.push(this.parseBalance());
                          break;
                      case ':61:': {
@@ -718,10 +721,13 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b1
                          const customerReference = this.tokenizer.parseNextToken(TokenType.CustomerReference, true);
                          const bankReference = this.tokenizer.parseNextToken(TokenType.BankReference, false);
 -                        const additionalInformation = this.tokenizer.parseNextToken(TokenType.NextNonTagLine, false);
-+                        if (this.expectedEntries !== undefined && !this.tokenizer.match(/^\r\n/)) {
++                        if (this.expectedEntries !== undefined && (!this.tokenizer.match(/^\r\n/) || customerReference.length > 16 || bankReference.length > 16)) {
 +                            throw new SyntaxError('Incomplete MT940 entry');
 +                        }
 +                        const additionalInformation = this.tokenizer.parseNextToken(this.nonTagLine, false);
++                        if (this.expectedEntries !== undefined && additionalInformation.length > 34) {
++                            throw new SyntaxError('Incomplete MT940 entry');
++                        }
                          this.currentTransaction = {
                              valueDate: valueDate,
                              entryDate: entryDate,
@@ -734,7 +740,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b1
                              transactionType: transactionType,
                              customerReference: customerReference,
                              bankReference: bankReference,
-@@ -129,12 +151,21 @@ export class Mt940Parser {
+@@ -129,12 +154,21 @@ export class Mt940Parser {
                          let infoToAccountOwner = this.tokenizer.parseNextToken(TokenType.TextToEndOfLine, true);
                          let nextLine;
                          do {
@@ -758,7 +764,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b1
                          break;
                      }
                      default:
-@@ -143,11 +174,42 @@ export class Mt940Parser {
+@@ -143,11 +177,42 @@ export class Mt940Parser {
                  }
              }
              else {
@@ -801,6 +807,61 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..5dfe0c9862a9aa22ebe2a00bc6f694b1
      parseInfoToAccountOwner(infoToAccountOwner) {
          if (!this.currentTransaction) {
              return;
+@@ -160,10 +225,10 @@ export class Mt940Parser {
+             if (subTag) {
+                 switch (subTag) {
+                     case '?00':
+-                        this.currentTransaction.bookingText = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, true);
++                        this.currentTransaction.bookingText = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+                         break;
+                     case '?10':
+-                        this.currentTransaction.primeNotesNr = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, true);
++                        this.currentTransaction.primeNotesNr = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+                         break;
+                     case '?20':
+                     case '?21':
+@@ -189,24 +254,24 @@ export class Mt940Parser {
+                             }
+                             this.currentTransaction.purpose += purposeTag;
+                         }
+-                        this.currentTransaction.purpose += subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, true);
++                        this.currentTransaction.purpose += subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+                         break;
+                     }
+                     case '?30':
+-                        this.currentTransaction.remoteBankId = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, true);
++                        this.currentTransaction.remoteBankId = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+                         break;
+                     case '?31':
+-                        this.currentTransaction.remoteAccountNumber = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, true);
++                        this.currentTransaction.remoteAccountNumber = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+                         break;
+                     case '?32':
+                     case '?33':
+                         if (!this.currentTransaction.remoteName) {
+                             this.currentTransaction.remoteName = '';
+                         }
+-                        this.currentTransaction.remoteName += subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, true);
++                        this.currentTransaction.remoteName += subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+                         break;
+                     case '?34':
+-                        this.currentTransaction.textKeyExtension = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, true);
++                        this.currentTransaction.textKeyExtension = subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+                         break;
+                     default:
+                         subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
+@@ -221,10 +286,7 @@ export class Mt940Parser {
+         do {
+             const purposeTag = purposeTokenizer.parseNextToken(TokenType.PurposeTag, false);
+             if (purposeTag) {
+-                let text = purposeTokenizer.parseNextToken(TokenType.TextToNextPurposeTag, false);
+-                if (!text) {
+-                    text = purposeTokenizer.parseNextToken(TokenType.TextToEndOfLine, false);
+-                }
++                const text = purposeTokenizer.parseNextToken(TokenType.TextToNextPurposeTag, false);
+                 switch (purposeTag) {
+                     case 'EREF+':
+                         transaction.e2eReference = text;
 @@ -257,15 +319,19 @@ export class Mt940Parser {
              purposeTokenizer.parseNextToken(TokenType.WhiteSpace, false);
          } while (!purposeTokenizer.isAtEnd());

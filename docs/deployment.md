@@ -20,7 +20,7 @@ Open `.env` in a text editor and replace every placeholder, so that your values 
 | `DATABASE_PASSWORD` | Required | none | Password of the database user. The PostgreSQL container sets it on its first start. |
 | `FINANCE_TRACKER_SESSION_KEY` | Required | none | A passphrase of 20 to 1024 characters that encrypts the stored username and PIN of each bank login, the FinTS session and the OIDC client secret. Read [the session passphrase](#the-session-passphrase) before you lose or change it. |
 | `FINANCE_TRACKER_PUBLIC_URL` | Optional | none | The `https://` address users open through your [reverse proxy](#reverse-proxy), without a path. OIDC needs it. |
-| `FINANCE_TRACKER_TRUSTED_PROXY` | Optional | none | The address of the reverse proxy as the container sees it. The [reverse proxy section](#reverse-proxy) explains how to find it. `.env.example` leaves the line out; add it once you know the address. |
+| `FINANCE_TRACKER_TRUSTED_PROXY` | Optional | none | The address of the reverse proxy as the container sees it, and only if no other client connects from it. The [reverse proxy section](#reverse-proxy) explains how to set this up. `.env.example` leaves the line out; add it once you know the address. |
 | `DATABASE_HOST` | Optional | `postgres` | Host name or address of the database server. An absolute path, such as `/run/postgresql`, names the directory of its Unix socket. |
 | `DATABASE_PORT` | Optional | `5432` | Port of the database server, 1 to 65535. |
 | `DATABASE_NAME` | Optional | `finance` | Name of the database. |
@@ -46,7 +46,7 @@ docker compose up -d
 
 The server reads `.env`, then reads `config.yaml` or writes the default file on the first start, waits for the database, applies pending migrations, then prints `Listening on port 8080.` Read its messages with `docker compose logs app`. While the database is not reachable yet, it prints `Waiting up to 30 seconds for the database.` If a setting in `.env` is missing or invalid, the server prints one message that names the setting and stops; fix the value and run `docker compose up -d` again. A problem with `config.yaml` stops it the same way, as described in [App settings in config.yaml](configuration.md). Compose publishes the server only on `127.0.0.1:8080` of your machine; you can [choose another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy). Then create the first admin, as described in [First admin and sign-in](temporary-cli.md#first-admin-and-sign-in). Do this right after the first start: whoever completes the setup first becomes the admin.
 
-The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port, so only the other containers of this project can reach it, under the name `postgres`. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
+The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port; the app reaches it under the name `postgres`. Under rootful Docker, processes and host-network containers on your machine can still connect to its address on the project network, so only its password protects it. If you created the volume while `DATABASE_PASSWORD` still held `CHANGE_ME`, which earlier versions allowed, change the password now as described below. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
 
 The live check waits up to 30 seconds for the database before it reports that the database is unavailable, and so does the server. This applies to the PostgreSQL container and to your [own PostgreSQL server](#own-postgresql-server).
 
@@ -94,14 +94,34 @@ services:
 Users reach the app over HTTPS through your own reverse proxy. The proxy must:
 
 - terminate TLS for the address users open, for example `https://finance.example.internal`;
-- forward every request under `/api/` over plain HTTP to `127.0.0.1:8080`, or to the [host port](#another-host-port) you chose, with its path, its `Origin`, `Cookie` and `Content-Type` headers and the `Set-Cookie` header of the answer unchanged;
+- forward every request under `/api/` over plain HTTP to `127.0.0.1:8080`, to the [host port](#another-host-port) you chose, or to `app:8080` on a network it shares with the app, as described below, with its path, its `Origin`, `Cookie` and `Content-Type` headers and the `Set-Cookie` header of the answer unchanged;
 - set `X-Forwarded-For` to the address of the client.
 
 Set `FINANCE_TRACKER_PUBLIC_URL` to the `https://` address users open, without a path. The server accepts a write only when its `Origin` header equals this address, and it builds the OIDC redirect address from it. An `http://` address is accepted only for `localhost` and `127.0.0.1`. The server never reads `X-Forwarded-Proto` or `X-Forwarded-Host`.
 
 Set `FINANCE_TRACKER_TRUSTED_PROXY` to the address from which the container sees the proxy's connections. It takes IP addresses or CIDRs, separated by commas. The server reads `X-Forwarded-For` only on connections from these addresses and uses the client address to limit failed sign-ins; IPv6 clients count by their /64 network. Without the setting, it ignores the header and counts every client behind the proxy as one. List only addresses that clients cannot connect from directly, because a listed address can claim any client address.
 
-Under Docker, a proxy on the same machine reaches the container through the gateway of the project's network. Show that address with `docker network inspect finance-tracker_default --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`; Compose names the network after the project directory. If the proxy runs in a container on the same network, use that container's address instead. Under rootless Podman, the address the app sees depends on the rootless network setup and can be the same for every client. Use the address the app actually sees for the proxy's connections. If you cannot confirm it, leave the setting out; sign-in limits then count all clients together.
+Do not list the gateway of the project's network. Under Docker, every process on your machine that connects to `127.0.0.1:8080`, not only the proxy, reaches the container from that gateway, so listing it would let any of them choose the client address that the sign-in limits count. Under rootless Podman, connections from your machine can likewise all arrive from one address. Trust an address only if the proxy alone connects from it: run the proxy in a container, put that container and the app on a network of their own, give the proxy a fixed address there and list that address. For example, create the network once:
+
+```sh
+docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 finance-proxy
+```
+
+Attach the proxy container to `finance-proxy` with the fixed address `172.30.0.2` in its own configuration, and add the app to the network in `compose.override.yaml`:
+
+```yaml
+services:
+  app:
+    networks:
+      default: {}
+      finance-proxy: {}
+
+networks:
+  finance-proxy:
+    external: true
+```
+
+Keep `default` in the list, because the app reaches the PostgreSQL container on it. `--ip-range` keeps the addresses that containers get automatically, such as the app's, in the upper half of the network, so `172.30.0.2` stays free for the proxy. Put `FINANCE_TRACKER_TRUSTED_PROXY=172.30.0.2` into `.env`, run `docker compose up -d`, and point the proxy at `http://app:8080`. Let no other container join `finance-proxy`. A proxy that runs directly on your machine, outside a container, cannot be told apart from other processes on it; leave the setting out then, and the sign-in limits count all clients together.
 
 The app limits failed sign-ins per username and client, and it handles at most eight setup, sign-in and registration requests at a time. It does not limit how many requests one client may send. If the app is reachable from the internet, limit the request rate per client at the proxy, at least for `POST /api/setup`, `POST /api/auth/login`, `POST /api/auth/register` and `GET /api/auth/oidc/start`.
 

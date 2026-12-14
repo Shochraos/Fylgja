@@ -73,7 +73,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       'PASS  Confirmed empty period',
       'PASS  challenge: actionRequired (approvalRequired), checkpoint unchanged',
       'PASS  interrupted: incomplete (transportFailed), checkpoint unchanged',
-      'PASS  malformed: incomplete (unexpectedError), checkpoint unchanged',
+      'PASS  malformed: incomplete (statementUnreadable), checkpoint unchanged',
       'PASS  rejected login: authHalted (initializationRefused), blocks the next read',
       'PASS  Several accounts read with one login',
       'PASS  Pending entries stored and replaced: 1 stored; pending-sum: incomplete (pendingIncomplete), bookings, checkpoint and pending entries unchanged; no-pending: 0 stored',
