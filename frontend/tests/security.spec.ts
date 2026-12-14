@@ -7,12 +7,22 @@ const expectedCsp = (nonce: string) =>
   `style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; ` +
   `base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 
+// The API's `secureHeaders` set apart from its CSP (backend/tests/api/server-basics.test.ts).
 const securityHeaders = {
-  'x-content-type-options': 'nosniff',
-  'x-frame-options': 'DENY',
-  'referrer-policy': 'no-referrer',
   'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
+  'origin-agent-cluster': '?1',
+  'referrer-policy': 'no-referrer',
+  'strict-transport-security': 'max-age=15552000; includeSubDomains',
+  'x-content-type-options': 'nosniff',
+  'x-dns-prefetch-control': 'off',
+  'x-download-options': 'noopen',
+  'x-frame-options': 'DENY',
+  'x-permitted-cross-domain-policies': 'none',
+  'x-xss-protection': '0',
 };
+
+const pages = ['/', '/sign-in', '/setup', '/register', '/change-password', '/settings/profile', '/no-such-page'];
 
 function nonceOf(csp: string | undefined): string {
   const nonce = /'nonce-([A-Za-z0-9+/=]+)'/.exec(csp ?? '')?.[1];
@@ -34,6 +44,15 @@ test('page responses carry a fresh nonce CSP', async ({ request }) => {
     nonces.push(nonce);
   }
   expect(nonces[0]).not.toBe(nonces[1]);
+});
+
+test('every page carries the security headers and its CSP', async ({ request }) => {
+  for (const path of pages) {
+    const headers = (await request.get(path)).headers();
+    expect(headers, path).toMatchObject(securityHeaders);
+    expect(headers['content-security-policy'], path).toBe(expectedCsp(nonceOf(headers['content-security-policy'])));
+    expect(headers['cache-control'], path).toBe('no-store');
+  }
 });
 
 test('inline scripts carry the nonce', async ({ request }) => {

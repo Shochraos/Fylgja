@@ -30,10 +30,21 @@ export function pageCsp(nonce: string): string {
   ].join('; ');
 }
 
-/** The set Hono's `secureHeaders` gives the API, apart from its CSP. */
+/**
+ * The set Hono's `secureHeaders` gives the API, apart from its CSP: Hono
+ * 4.13.23's defaults with `X-Frame-Options: DENY`, as
+ * backend/tests/api/server-basics.test.ts pins them.
+ */
 export const securityHeaders: Readonly<Record<string, string>> = Object.freeze({
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer',
   'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Origin-Agent-Cluster': '?1',
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=15552000; includeSubDomains',
+  'X-Content-Type-Options': 'nosniff',
+  'X-DNS-Prefetch-Control': 'off',
+  'X-Download-Options': 'noopen',
+  'X-Frame-Options': 'DENY',
+  'X-Permitted-Cross-Domain-Policies': 'none',
+  'X-XSS-Protection': '0',
 });
