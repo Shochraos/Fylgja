@@ -340,6 +340,7 @@ test.each([
   ['absent IBAN without SEPA discovery', '+DE57500105170000000042+', '++', 'accountNotFound'],
   ['unsupported order', '+HKKAZ:1+HKSAL:1', '+HKKAZ:1', 'ordersUnavailable'],
   ['advertised shorter lookback', 'HIKAZS:7:6+1+1+0+90', 'HIKAZS:7:6+1+1+0+3', 'lookbackExceeded'],
+  ['advertised lookback that counts today', 'HIKAZS:7:6+1+1+0+90', 'HIKAZS:7:6+1+1+0+31', 'lookbackExceeded'],
 ] as const)('validates %s from the bank before placing an order', async (_name, from, to, reason) => {
   const { bank, exchange } = editedBank('initial', (reply) => reply.replaceAll(from, to));
   expectSafeDiagnostic(await createIngReader(fakeIng, exchange, fakeNow)(fakeWindow)).toEqual({

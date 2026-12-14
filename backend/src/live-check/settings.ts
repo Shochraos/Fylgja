@@ -1,8 +1,9 @@
 import { normalizeUsername } from '../auth/username-policy';
-import { accountDay, daysBefore, isIngDate } from '../banking/fints/checks';
+import { accountDay, isIngDate } from '../banking/fints/checks';
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { isValidIngAccount } from '../banking/fints/ing-profile';
 import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits';
+import { earliestLookbackDay } from '../banking/lookback-limit';
 import { isAccountKey } from '../banking/state-values';
 import type { TlsVerificationProblem } from '../crypto/tls-verification';
 import type { StoreSettingsProblem } from './store-settings';
@@ -62,7 +63,7 @@ const ownerPrefix = '--owner=';
 export const setupMessages: Readonly<Record<SetupProblem, string>> = {
   usage:
     'Usage: read --from=YYYY-MM-DD --to=YYYY-MM-DD [--diagnose] | accounts | depot [--diagnose] | reset-auth [--discard-session] | recover | import --file=PATH [--owner=USERNAME]',
-  windowInvalid: 'Choose closed days within the last 90 days, with --from on or before --to.',
+  windowInvalid: 'Choose closed days within the last 90 days, counting today, with --from on or before --to.',
   accountsInvalid:
     'FINANCE_TRACKER_ACCOUNTS must list 1 to 10 entries as name=IBAN, separated by commas, with unique names and valid ING IBANs.',
   accountsConflict: 'Set either FINANCE_TRACKER_ACCOUNTS or FINANCE_TRACKER_ACCOUNT_KEY with FINANCE_TRACKER_IBAN, not both.',
@@ -154,7 +155,7 @@ export function parseCommand(args: readonly string[]): LiveCommand | undefined {
 export function checkWindow(from: string, to: string, now: Date): boolean {
   if (!isIngDate(from) || !isIngDate(to) || from > to) return false;
   const today = accountDay(now);
-  return to < today && from >= daysBefore(today, windowDays);
+  return to < today && from >= earliestLookbackDay(today, windowDays);
 }
 
 function isConfiguredKey(accountKey: string): boolean {

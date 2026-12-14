@@ -1,5 +1,6 @@
 import type { BankAccount, FinTSConfig } from 'lib-fints';
-import { daysBefore, isRecord, isUnknownArray, requireValid } from './checks';
+import { earliestLookbackDay } from '../lookback-limit';
+import { isRecord, isUnknownArray, requireValid } from './checks';
 import { ingBankCode, ingCountry } from './ing-account-match';
 import type { StatementOrder } from './ing-statements';
 import { ingCamtFormat } from './ing-statements';
@@ -68,6 +69,6 @@ export function availableReadOrders(config: FinTSConfig, account: BankAccount, s
 
 export function getReadOrders(config: FinTSConfig, account: BankAccount, today: string, from: string, sdk: SdkCall) {
   const { statementOrder, maxDays, tanRequired } = availableReadOrders(config, account, sdk);
-  requireValid(from >= daysBefore(today, Math.min(maxDays, 90)), 'lookbackExceeded');
+  requireValid(from >= earliestLookbackDay(today, Math.min(maxDays, 90)), 'lookbackExceeded');
   return { statementOrder, tanRequired };
 }
