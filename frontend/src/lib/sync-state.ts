@@ -18,10 +18,10 @@ export interface LoginSyncState {
 /**
  * The sync state of one login. The first matching row wins: a running run, a
  * halted login, a pending approval or overdue web sign-in, missing or unreadable
- * credentials, an interrupted run, then the last run's result. `now` is not
- * needed for the state itself; the label measures from it.
+ * credentials, an interrupted run, then the last run's result. The API has
+ * already judged the web sign-in, so the state needs no clock.
  */
-export function syncStateOf(login: BankLogin, _now: Date): LoginSyncState {
+export function syncStateOf(login: BankLogin): LoginSyncState {
   if (login.run !== null) return { state: 'syncing', since: login.run.startedAt };
   if (login.authHalted) return { state: 'failed', since: null };
   if (login.approvalNeededSince !== null) return { state: 'approvalNeeded', since: login.approvalNeededSince };

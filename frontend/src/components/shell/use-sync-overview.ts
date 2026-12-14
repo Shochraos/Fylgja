@@ -31,7 +31,7 @@ export function useSyncOverview(): SyncOverview {
     };
   }
   const now = new Date();
-  const states = logins.data.map((login) => ({ login, state: syncStateOf(login, now) }));
+  const states = logins.data.map((login) => ({ login, state: syncStateOf(login) }));
   return {
     kind: 'ready',
     summary: syncSummaryOf(states.map(({ state }) => state)),

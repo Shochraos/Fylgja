@@ -114,9 +114,9 @@ export function reasonOf(error: unknown): FailureReason {
 const maximumRetries = 2;
 
 /**
- * Query retry rule: retry only failures that may pass on a second try (network
- * errors and server errors), never a refusal such as `signInRequired`, so the
- * session handling reacts at once.
+ * The retry rule of every query (the query client's default): retry only
+ * failures that may pass on a second try (network errors and server errors),
+ * never a refusal such as `signInRequired`, so the session handling reacts at once.
  */
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   const reason = reasonOf(error);

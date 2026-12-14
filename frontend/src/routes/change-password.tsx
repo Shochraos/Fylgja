@@ -26,8 +26,6 @@ function ChangePasswordPage() {
   const change = useChangePassword();
   const navigate = useNavigate();
 
-  // After a change the user is read again; until then keep the form in its busy state.
-  if (change.isSuccess) return null;
   if (me.data === undefined) return me.isError ? <LoadFailure error={me.error} retry={() => void me.refetch()} /> : null;
   if (me.data === null) return <Redirect to="/sign-in" search={{ redirect: '/change-password' }} />;
 
@@ -57,8 +55,9 @@ function ChangePasswordPage() {
           <PasswordField name="next" label="New password" autoComplete="new-password" error={fieldMessage(failure, 'next')} />
         </FieldGroup>
         <div className="flex flex-col gap-2">
-          <SubmitButton label="Change password" busyLabel="Changing password" pending={change.isPending} />
-          {forced ? null : (
+          {/* After a change the form stays busy until the page leaves. */}
+          <SubmitButton label="Change password" busyLabel="Changing password" pending={change.isPending || change.isSuccess} />
+          {forced || change.isSuccess ? null : (
             <Button asChild variant="ghost" className="w-full">
               <Link to="/">Cancel</Link>
             </Button>

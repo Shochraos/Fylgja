@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { LandmarkIcon, LogOutIcon, SettingsIcon, UserIcon } from 'lucide-react';
+import { FailureAlert } from '@/components/auth/FailureAlert';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -8,10 +9,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { reasonOf } from '@/lib/api-errors';
+import { messageFor } from '@/lib/auth-messages';
 import { useMe, useSignOut } from '@/lib/session';
 import { UserAvatar } from './UserAvatar';
 
-/** The header's account menu: who is signed in, the three settings tabs and sign-out. */
+/**
+ * The header's account menu: who is signed in, the three settings tabs and
+ * sign-out. Signing out keeps the menu open, so a failed sign-out shows its
+ * message there; closing the menu clears it.
+ */
 export function UserMenu() {
   const me = useMe().data;
   const signOut = useSignOut();
@@ -19,7 +26,11 @@ export function UserMenu() {
   const { displayName, username } = me.user;
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (!open) signOut.reset();
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size="icon" className="rounded-full" aria-label={`Account menu for ${displayName}`}>
           <UserAvatar displayName={displayName} hasPhoto={me.hasPhoto} />
@@ -53,10 +64,21 @@ export function UserMenu() {
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={signOut.isPending} onSelect={() => signOut.mutate()}>
+        <DropdownMenuItem
+          disabled={signOut.isPending}
+          onSelect={(event) => {
+            event.preventDefault();
+            signOut.mutate();
+          }}
+        >
           <LogOutIcon aria-hidden="true" strokeWidth={1.75} />
           {signOut.isPending ? 'Signing out' : 'Sign out'}
         </DropdownMenuItem>
+        {signOut.isError ? (
+          <div className="pt-2 pb-1">
+            <FailureAlert message={messageFor(reasonOf(signOut.error))} />
+          </div>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

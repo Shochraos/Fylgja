@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { messageFor } from '../src/lib/auth-messages';
 import { fixtureLogin, fixtureLoginLabel, fixtureMe, fixtureUser } from './support/fixtures';
 import { type MockApi, mockApi } from './support/mock-api';
 
@@ -273,6 +274,22 @@ test('signInRequired mid-session keeps the sign-in options', async ({ page }) =>
   await mockApi(page, { ...openSignInOptions, 'GET /api/bank-logins': () => signedOut });
   await page.goto('/');
   await expectSignInOptions(page);
+});
+
+test('a failed sign-out shows the fixed message and stays signed in', async ({ page }) => {
+  const api = await mockApi(page, { 'POST /api/auth/logout': () => ({ status: 500, json: { error: 'internalError' } }) });
+  await page.setViewportSize(desktop);
+  await open(page, '/', 'Dashboard');
+
+  await accountMenu(page).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+
+  await expect(page.getByRole('menu').getByRole('alert')).toHaveText(messageFor('internalError'));
+  expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['POST /api/auth/logout']);
+  await expect(page).toHaveURL((url) => url.pathname === '/');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dashboard');
+  await expect(accountMenu(page)).toBeVisible();
 });
 
 test('passwordChangeRequired on a later call sends to /change-password', async ({ page }) => {

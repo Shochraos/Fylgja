@@ -2,7 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tansta
 import { type RegisteredRouter, useRouter } from '@tanstack/react-router';
 import type { InferResponseType } from 'hono/client';
 import { api } from './api';
-import { apiError, type FailureReason, reasonOf, shouldRetry } from './api-errors';
+import { apiError, type FailureReason, reasonOf } from './api-errors';
 
 // The session as the browser sees it: the signed-in user, the public sign-in
 // options and setup state, the sign-in, sign-out, registration, setup and
@@ -32,14 +32,13 @@ async function fetchMe(): Promise<Me | null> {
 
 /** The signed-in user; `null` when signed out. */
 export function useMe() {
-  return useQuery({ queryKey: meQueryKey, queryFn: fetchMe, retry: shouldRetry });
+  return useQuery({ queryKey: meQueryKey, queryFn: fetchMe });
 }
 
 /** Whether registration is open and which OIDC provider (if any) to offer. */
 export function useAuthOptions() {
   return useQuery({
     queryKey: authOptionsQueryKey,
-    retry: shouldRetry,
     queryFn: async () => {
       const response = await api.api.auth.options.$get();
       if (response.status !== 200) throw await apiError(response);
@@ -53,7 +52,6 @@ export function useSetupState({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: setupQueryKey,
     enabled,
-    retry: shouldRetry,
     queryFn: async () => {
       const response = await api.api.setup.$get();
       if (response.status !== 200) throw await apiError(response);
@@ -122,7 +120,11 @@ function newUserBody(input: NewUserInput) {
   return { username: input.username, displayName: input.displayName, password: input.password };
 }
 
-/** Changes the password; the user is read again, so a forced change no longer applies. */
+/**
+ * Changes the password. The change lifts a forced change, so the cached user
+ * shows that at once (the form stays on screen until the page leaves, and the
+ * app gate lets the user in); then the user is read again.
+ */
 export function useChangePassword() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -130,7 +132,10 @@ export function useChangePassword() {
       const response = await api.api.auth.password.$post({ json: { current: input.current, next: input.next } });
       if (response.status !== 204) throw await apiError(response);
     },
-    onSuccess: () => queryClient.removeQueries({ queryKey: meQueryKey }),
+    onSuccess: () => {
+      queryClient.setQueryData<Me | null>(meQueryKey, (me) => me && { ...me, user: { ...me.user, mustChangePassword: false } });
+      void queryClient.invalidateQueries({ queryKey: meQueryKey });
+    },
   });
 }
 
