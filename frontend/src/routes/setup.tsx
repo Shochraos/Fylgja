@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { AuthLayout } from '@/components/auth/AuthLayout';
+import { LoadFailure } from '@/components/auth/LoadFailure';
 import { NewUserForm } from '@/components/auth/NewUserForm';
 import { Redirect } from '@/components/auth/Redirect';
 import { reasonOf } from '@/lib/api-errors';
@@ -17,7 +18,7 @@ function SetupPage() {
   const setup = useSetup();
   const navigate = useNavigate();
 
-  if (state.data === undefined) return null;
+  if (state.data === undefined) return state.isError ? <LoadFailure error={state.error} retry={() => void state.refetch()} /> : null;
   if (!state.data.needed && !setup.isSuccess) return <Redirect to="/sign-in" />;
 
   return (

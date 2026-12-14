@@ -182,6 +182,28 @@ test('OIDC button only when configured and shows the label', async ({ page }) =>
   await expect(oidc).toHaveAttribute('href', '/api/auth/oidc/start');
 });
 
+for (const screen of [
+  { path: '/setup', read: 'GET /api/setup', recovered: { needed: true }, title: 'Create the first admin account' },
+  { path: '/register', read: 'GET /api/auth/options', recovered: { registration: true, oidc: null }, title: 'Create an account' },
+  { path: '/change-password', read: 'GET /api/auth/me', recovered: fixtureMe, title: 'Change password' },
+]) {
+  test(`${screen.path} shows a load failure with a retry`, async ({ page }) => {
+    const server = { failing: true };
+    await mockApi(page, {
+      [screen.read]: () => (server.failing ? { status: 500, json: { error: 'internalError' } } : { status: 200, json: screen.recovered }),
+    });
+    await page.goto(screen.path);
+
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Finance Tracker could not load');
+    await expect(page.getByRole('alert')).toHaveText(messageFor('internalError'));
+
+    server.failing = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(screen.title);
+    await expectAt(page, screen.path);
+  });
+}
+
 test('OIDC error from callback is shown', async ({ page }) => {
   const session = { signedIn: false };
   await mockApi(page, { 'GET /api/auth/me': () => (session.signedIn ? { status: 200, json: fixtureMe } : signedOut) });

@@ -1,5 +1,6 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { AuthLayout } from '@/components/auth/AuthLayout';
+import { LoadFailure } from '@/components/auth/LoadFailure';
 import { NewUserForm } from '@/components/auth/NewUserForm';
 import { Redirect } from '@/components/auth/Redirect';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,8 @@ function RegisterPage() {
   const register = useRegister();
   const navigate = useNavigate();
 
-  if (options.data === undefined) return null;
+  if (options.data === undefined)
+    return options.isError ? <LoadFailure error={options.error} retry={() => void options.refetch()} /> : null;
   if (!options.data.registration && !register.isSuccess) return <Redirect to="/sign-in" />;
 
   return (

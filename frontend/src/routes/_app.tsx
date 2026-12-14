@@ -1,12 +1,8 @@
 import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router';
-import { AuthLayout } from '@/components/auth/AuthLayout';
-import { FailureAlert } from '@/components/auth/FailureAlert';
+import { LoadFailure } from '@/components/auth/LoadFailure';
 import { Redirect } from '@/components/auth/Redirect';
 import { AppShell } from '@/components/shell/AppShell';
 import { ShellSkeleton } from '@/components/shell/ShellSkeleton';
-import { Button } from '@/components/ui/button';
-import { reasonOf } from '@/lib/api-errors';
-import { messageFor } from '@/lib/auth-messages';
 import { signInSearch, useMe, useSetupState } from '@/lib/session';
 
 // The session gate of every app route. It renders its routes inside the app
@@ -41,18 +37,5 @@ function AppGate() {
     <AppShell>
       <Outlet />
     </AppShell>
-  );
-}
-
-function LoadFailure({ error, retry }: { readonly error: unknown; readonly retry: () => void }) {
-  return (
-    <AuthLayout title="Finance Tracker could not load">
-      <div className="flex flex-col gap-6">
-        <FailureAlert message={messageFor(reasonOf(error))} />
-        <Button type="button" className="w-full" onClick={retry}>
-          Try again
-        </Button>
-      </div>
-    </AuthLayout>
   );
 }

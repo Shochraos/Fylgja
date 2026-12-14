@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { fieldMessage, formFailure, formMessage, submittedText } from '@/components/auth/form-failure';
+import { LoadFailure } from '@/components/auth/LoadFailure';
 import { PasswordField } from '@/components/auth/PasswordField';
 import { Redirect } from '@/components/auth/Redirect';
 import { SubmitButton } from '@/components/auth/SubmitButton';
@@ -27,7 +28,7 @@ function ChangePasswordPage() {
 
   // After a change the user is read again; until then keep the form in its busy state.
   if (change.isSuccess) return null;
-  if (me.data === undefined) return null;
+  if (me.data === undefined) return me.isError ? <LoadFailure error={me.error} retry={() => void me.refetch()} /> : null;
   if (me.data === null) return <Redirect to="/sign-in" search={{ redirect: '/change-password' }} />;
 
   const forced = me.data.user.mustChangePassword;
