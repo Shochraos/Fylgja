@@ -170,7 +170,7 @@ export function createIngConnection(
   const failedCall = (error: unknown, progress: CallProgress): ReadResult => {
     const phase = context.depot?.phase ?? context.read?.phase ?? 'setup';
     const { thrownByLibrary } = context.calls;
-    const unreadable = thrownByLibrary(error) && isStatementParseFailure(error);
+    const unreadable = phase === 'statement' && thrownByLibrary(error) && isStatementParseFailure(error);
     const reason = context.failure?.reason ?? (unreadable ? 'statementUnreadable' : failureReason(error));
     reportFailure(diagnostics, { error, reason, phase, setupPhase, exchangeFailure: context.failure, thrownByLibrary });
     const result = readResult(reason, phase);

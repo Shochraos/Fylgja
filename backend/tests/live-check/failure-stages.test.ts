@@ -227,6 +227,14 @@ test.each([
     undefined,
   ],
   [
+    'a statement parse failure outside the statement',
+    () => spied(spyOn(FinTSClient.prototype, 'getAccountBalance').mockRejectedValue(new Error('MT940 statement parsing failed'))),
+    unexpectedSetup,
+    'balance',
+    'mt940Other',
+    undefined,
+  ],
+  [
     'a reader failure at the first clock call',
     () => withClock(1, new Error(privateCanary)),
     unexpectedSetup,
