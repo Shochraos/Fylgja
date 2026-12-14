@@ -8,6 +8,7 @@ export interface ApiBindings {
 export interface ApiVariables {
   requestId: string;
   clientIp: string;
+  frontendPage?: true;
 }
 
 export interface SignedInVariables extends ApiVariables {

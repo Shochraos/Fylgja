@@ -10,6 +10,7 @@ export interface ServerSettings {
   readonly publicUrl: URL | undefined;
   readonly trustedProxies: readonly ParsedCidr[];
   readonly configPath: string;
+  readonly frontendDir?: string;
 }
 
 export type ServerSettingsProblem = StoreSettingsProblem | TlsVerificationProblem | 'publicUrlInvalid' | 'trustedProxyInvalid';
@@ -47,5 +48,6 @@ export async function readServerSettings(env: Env): Promise<ServerSettings | Ser
   const proxyText = env.FINANCE_TRACKER_TRUSTED_PROXY;
   const trustedProxies = proxyText ? parseTrustedProxies(proxyText) : [];
   if (trustedProxies === undefined) return 'trustedProxyInvalid';
-  return { ...store, publicUrl, trustedProxies, configPath: configPathFrom(env) };
+  const frontendDir = env.FINANCE_TRACKER_FRONTEND_DIR;
+  return { ...store, publicUrl, trustedProxies, configPath: configPathFrom(env), ...(frontendDir ? { frontendDir } : {}) };
 }
