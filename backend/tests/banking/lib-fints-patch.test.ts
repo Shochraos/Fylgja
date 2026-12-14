@@ -82,6 +82,45 @@ test.each([
   expect(statement?.transactions[0]?.purpose).toBe(purpose);
 });
 
+test.each([
+  ['a purpose keyword without text', ['?21ABCD+']],
+  ['an empty subfield', ['?21', '?22']],
+] as const)('strict MT940 reads remittance text with %s', (_name, subfields) => {
+  const [statement] = strictParse(strictReport([...strictEntry, ...subfields, '?23more text']));
+  expect(statement?.transactions).toHaveLength(1);
+  expect(statement?.transactions[0]?.e2eReference).toBe('NOTPROVIDED');
+});
+
+test.each([
+  ['without a bank reference', 'INV/2026/01', 'INV/2026/01', ''],
+  ['with a bank reference', 'INV/2026/01//0123456789ABCDEF', 'INV/2026/01', '0123456789ABCDEF'],
+  ['of the full length', '0123456789ABCDEF//BANKREF', '0123456789ABCDEF', 'BANKREF'],
+] as const)('strict MT940 reads a customer reference with single slashes %s', (_name, references, customerReference, bankReference) => {
+  const [statement] = strictParse(strictReport([`:61:2601070106D12,34NMSC${references}`, ...strictEntry.slice(1)]));
+  expect(statement?.transactions[0]).toMatchObject({ customerReference, bankReference });
+});
+
+// Remittance text that the bank wraps to the start of a line can look like an entry line. SWIFT limits the
+// references of a real entry to 16 characters each and its supplementary line to 34, so the strict parser
+// refuses longer ones instead of reading payer text as an entry (layouts from the #72 audit's probe).
+test.each([
+  ['a customer reference over 16 characters', [':61:2601070106D12,34NMSC0123456789ABCDEFG', ...strictEntry.slice(1)]],
+  ['a bank reference over 16 characters', [':61:2601070106D12,34NMSCNONREF//0123456789ABCDEFG', ...strictEntry.slice(1)]],
+  ['a supplementary line over 34 characters', [strictEntry[0] ?? '', `/OCMT/${'X'.repeat(29)}`, ...strictEntry.slice(1)]],
+  ['wrapped payer text with a one-digit amount', [':61:2601040104C9,NMSCflat ?253B fixture Rent January fla?26t 3B f', ...strictEntry.slice(1)]],
+  ['wrapped payer text with a six-digit amount', [':61:2601040104C999999,NMSC?25t ?26ABWA+Fixture Ultimate Debto?27r', ...strictEntry.slice(1)]],
+] as const)('strict MT940 refuses an entry line with %s', (_name, entries) => {
+  expect(() => strictParse(strictReport(entries))).toThrow('Incomplete MT940 entry');
+  expect(() => new Mt940Parser(`${strictReport(entries).join('\r\n')}\r\n`).parse()).not.toThrow();
+});
+
+test('strict MT940 accepts entry fields at their SWIFT maximum lengths', () => {
+  const entry = [':61:2601070106D12,34NMSC0123456789ABCDEF//FEDCBA9876543210', `/OCMT/${'X'.repeat(28)}`];
+  const [statement] = strictParse(strictReport([...entry, ...strictEntry.slice(1)]));
+  expect(statement?.transactions[0]).toMatchObject({ customerReference: '0123456789ABCDEF', bankReference: 'FEDCBA9876543210' });
+  expect(statement?.transactions[0]?.additionalInformation).toHaveLength(34);
+});
+
 test('strict MT940 accepts several statements in one portion', () => {
   const credit = [':61:2601300129C0,01NMSCNONREF', ':86:166?20SVWZ+Fixture refund'];
   const statements = strictParse([
@@ -143,7 +182,7 @@ const strictRejections = [
   ['a missing opening balance', strictReport().filter((line) => !line.startsWith(':60F:'))],
   ['a missing closing balance', strictReport().filter((line) => !line.startsWith(':62F:'))],
   ['a missing statement number', strictReport().filter((line) => !line.startsWith(':28C:'))],
-  ['an entry the tokenizer cannot fully read', strictReport([':61:2601070106D12,34NMSCNONREF/X', ...strictEntry.slice(1)])],
+  ['an entry the tokenizer cannot fully read', strictReport([':61:2601070106D12,34NMSCNONREF//', ...strictEntry.slice(1)])],
 ] as const;
 
 test.each(strictRejections)('strict MT940 rejects %s', (_name, lines) => {

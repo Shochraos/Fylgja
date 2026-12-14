@@ -198,7 +198,7 @@ describe('strict MT942 parser', () => {
   });
 
   test('rejects a :61: the parser cannot count', () => {
-    const lines = swap(standard, ':61:2602020201D5,00NMSCNONREF', ':61:2602020201D5,00NMSCNONREF/X');
+    const lines = swap(standard, ':61:2602020201D5,00NMSCNONREF', ':61:2602020201D5,00NMSCNONREF//');
     const failure = failureOf(() => pending(lines));
     expect(failure).toBeInstanceOf(SyntaxError);
     expect(failure.message).toBe('Incomplete MT940 entry');
