@@ -83,12 +83,14 @@ test.each([
 });
 
 test.each([
-  ['a purpose keyword without text', ['?21ABCD+']],
-  ['an empty subfield', ['?21', '?22']],
-] as const)('strict MT940 reads remittance text with %s', (_name, subfields) => {
-  const [statement] = strictParse(strictReport([...strictEntry, ...subfields, '?23more text']));
+  ['a purpose keyword without text', ['?20EREF+NOTPROVIDED', '?21ABCD+', '?22SVWZ+Rent'], 'NOTPROVIDED'],
+  ['an end-to-end keyword without text', ['?20EREF+', '?21SVWZ+Rent'], ''],
+  ['an empty subfield', ['?20EREF+NOTPROVIDED', '?21', '?22SVWZ+Rent'], 'NOTPROVIDED'],
+] as const)('strict MT940 reads remittance text with %s', (_name, subfields, e2eReference) => {
+  const entry = [strictEntry[0] ?? '', ':86:166?00Gutschrift', ...subfields];
+  const [statement] = strictParse(strictReport(entry));
   expect(statement?.transactions).toHaveLength(1);
-  expect(statement?.transactions[0]?.e2eReference).toBe('NOTPROVIDED');
+  expect(statement?.transactions[0]).toMatchObject({ e2eReference, purpose: 'Rent' });
 });
 
 test.each([

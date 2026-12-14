@@ -611,7 +611,7 @@ index a184982fcf5d13a256e65e7ddf0ef5b988a42965..d289e562e4b1cb81736741bbc42bc053
          }
          else {
 diff --git a/dist/mt940parser.js b/dist/mt940parser.js
-index 5d196e3c8f9def6d68b20eafc476aad577314617..cb716e408ec86d739dc23942a38088434adfd8a5 100644
+index 5d196e3c8f9def6d68b20eafc476aad577314617..89ca5ed9a3fffe333c8b8b08e0104972f7ca420e 100644
 --- a/dist/mt940parser.js
 +++ b/dist/mt940parser.js
 @@ -16,6 +16,7 @@ export var TokenType;
@@ -850,7 +850,19 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..cb716e408ec86d739dc23942a3808843
                          break;
                      default:
                          subFieldTokenizer.parseNextToken(TokenType.TextToNextSubTag, false);
-@@ -257,15 +322,19 @@ export class Mt940Parser {
+@@ -221,10 +286,7 @@ export class Mt940Parser {
+         do {
+             const purposeTag = purposeTokenizer.parseNextToken(TokenType.PurposeTag, false);
+             if (purposeTag) {
+-                let text = purposeTokenizer.parseNextToken(TokenType.TextToNextPurposeTag, false);
+-                if (!text) {
+-                    text = purposeTokenizer.parseNextToken(TokenType.TextToEndOfLine, false);
+-                }
++                const text = purposeTokenizer.parseNextToken(TokenType.TextToNextPurposeTag, false);
+                 switch (purposeTag) {
+                     case 'EREF+':
+                         transaction.e2eReference = text;
+@@ -257,15 +319,19 @@ export class Mt940Parser {
              purposeTokenizer.parseNextToken(TokenType.WhiteSpace, false);
          } while (!purposeTokenizer.isAtEnd());
      }
@@ -875,7 +887,7 @@ index 5d196e3c8f9def6d68b20eafc476aad577314617..cb716e408ec86d739dc23942a3808843
          };
      }
      parseDate(isMandatory = true) {
-@@ -273,13 +342,158 @@ export class Mt940Parser {
+@@ -273,13 +339,158 @@ export class Mt940Parser {
          const year = parseInt(date.substring(0, 2), 10) + 2000;
          const month = parseInt(date.substring(2, 4), 10);
          const day = parseInt(date.substring(4, 6), 10);
