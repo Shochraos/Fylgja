@@ -29,7 +29,7 @@ The server listens only on `127.0.0.1:8080` and serves the web app and the API o
 
 ## Usage
 
-Open the app in a browser at your `FINANCE_TRACKER_PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in, registration and changing your password so far. Everything else works through the JSON API under `/api/`:
+Open the app in a browser at your `FINANCE_TRACKER_PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in, registration, changing your password, and the theme and colour scheme under Site settings so far. Everything else works through the JSON API under `/api/`:
 
 - Users, sign-in, registration and OIDC, with per-user data: [API](docs/api.md#users-and-sign-in).
 - ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now and let the daily scheduled sync run: [Banking and sync](docs/banking-and-sync.md).
