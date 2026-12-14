@@ -2,7 +2,7 @@
 
 ## Summary
 
-A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request, and the server also syncs each bank login that is ready once a day on its own; that path has run only against the simulated bank so far. Unattended sync is not yet verified against ING, and there is no dashboard yet.
+A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request, and the server also syncs each bank login that is ready once a day on its own; that path has run only against the simulated bank so far. Unattended sync is not yet verified against ING. The same server serves a web app with first-run setup, sign-in, registration, password change and the app's navigation; its dashboard, categories, forecast and settings pages are still empty.
 
 ## Installation
 
@@ -23,27 +23,27 @@ You need Docker with Compose 2.20 or later, or rootless Podman with `podman comp
    docker compose up -d
    ```
 
-4. Create the first admin right away, because whoever completes the setup first becomes the admin. Until the frontend exists, this takes `curl`, as shown in [First admin and sign-in](docs/temporary-cli.md#first-admin-and-sign-in).
+4. Open the app in a browser right away and create the first admin on the setup page, because whoever completes the setup first becomes the admin. Use your `FINANCE_TRACKER_PUBLIC_URL`, or `http://localhost:8080` on the server itself if you set none.
 5. Set the FinTS product ID, which bank access needs, as described in [App settings in config.yaml](docs/configuration.md).
 
-The server listens only on `127.0.0.1:8080`. Other machines reach it through your [reverse proxy](docs/deployment.md#reverse-proxy). For your own PostgreSQL server, another host port, backups and the session passphrase, see [Deployment](docs/deployment.md). To work on the code, see [Development](docs/development.md).
+The server listens only on `127.0.0.1:8080` and serves the web app and the API on that port. Other machines reach it through your [reverse proxy](docs/deployment.md#reverse-proxy). For your own PostgreSQL server, another host port, backups and the session passphrase, see [Deployment](docs/deployment.md). To work on the code, see [Development](docs/development.md).
 
 ## Usage
 
-There is no frontend yet. Everything works through the JSON API under `/api/`:
+Open the app in a browser at your `FINANCE_TRACKER_PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in, registration and changing your password so far. Everything else works through the JSON API under `/api/`:
 
 - Users, sign-in, registration and OIDC, with per-user data: [API](docs/api.md#users-and-sign-in).
 - ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now and let the daily scheduled sync run: [Banking and sync](docs/banking-and-sync.md).
 - Net worth overview and history, cash balance, categories and spending, manual accounts, preferences and a CSV export of bookings: [API](docs/api.md#with-a-session).
 - Sharing an account, a depot or a manual account with another user: [Sharing](docs/api.md#sharing).
 
-`backend/openapi/openapi.json` describes every route; [API](docs/api.md) adds the conventions, the failure reasons and the typed TypeScript client. [Temporary command-line steps](docs/temporary-cli.md) holds the `curl` walkthroughs and the command-line live check until the frontend replaces them.
+`backend/openapi/openapi.json` describes every route; [API](docs/api.md) adds the conventions, the failure reasons and the typed TypeScript client. [Temporary command-line steps](docs/temporary-cli.md) holds the `curl` walkthroughs and the command-line live check until the web app replaces them.
 
 To check the bank reader without contacting ING, run the offline verifier described in [Development](docs/development.md#offline-verifier).
 
 ## Architecture
 
-The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and PostgreSQL in another, unless you use your own server. The settings that an admin changes live in `config.yaml` on a volume of the app container. A mobile-first TanStack Start frontend will join the API in that container. A separate Python ML component is an option, not a plan yet.
+The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and PostgreSQL in another, unless you use your own server. The settings that an admin changes live in `config.yaml` on a volume of the app container. The API server also serves the web app, a mobile-first TanStack Start frontend built from `frontend/`, on the same port. A separate Python ML component is an option, not a plan yet.
 
 ### Tech stack
 
@@ -54,8 +54,8 @@ The Bun backend reads account data through `lib-fints`. Its opt-in ING transport
 | Sign-in | Local accounts with argon2id (`Bun.password`), OIDC through `oauth4webapi`, sessions in PostgreSQL | |
 | Banking | `lib-fints` with a local patch, FinTS/HBCI read access to ING | Further banks through the same connector |
 | Database | PostgreSQL 18, Drizzle ORM and generated SQL migrations | |
-| Frontend | | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) |
-| Tooling | Biome (format and lint), `bun test`, Nix flake with direnv | |
+| Frontend | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) | |
+| Tooling | Biome (format and lint), Oxlint with the `@shadcn/lint` rules, `bun test`, Playwright, Nix flake with direnv | |
 | Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions | |
 | Machine learning | | Separate Python service, not decided |
 

@@ -1,6 +1,6 @@
 # Temporary command-line steps
 
-Until the frontend exists, some steps need `curl` or the command-line live check. Everything on this page is temporary: issue #43 removes these steps once the frontend owns configuration and sync.
+The web app does not cover these steps yet, so they need `curl` or the command-line live check. Everything on this page is temporary: issue #43 removes these steps once the frontend owns configuration and sync.
 
 ## First admin and sign-in
 
