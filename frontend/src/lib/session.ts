@@ -11,6 +11,11 @@ import { apiError, type FailureReason, reasonOf, shouldRetry } from './api-error
 export type Me = InferResponseType<typeof api.api.auth.me.$get, 200>;
 
 export const meQueryKey = ['me'] as const;
+const authOptionsQueryKey = ['auth-options'] as const;
+const setupQueryKey = ['setup'] as const;
+
+// Reads that hold nothing of the user: the sign-in page needs them right after the session ends.
+const publicQueryKeys: ReadonlySet<unknown> = new Set([authOptionsQueryKey[0], setupQueryKey[0]]);
 
 // Every write carries a JSON content type, because the API's write guard
 // refuses anything else; hc adds it itself only when a call has a `json` body.
@@ -33,7 +38,7 @@ export function useMe() {
 /** Whether registration is open and which OIDC provider (if any) to offer. */
 export function useAuthOptions() {
   return useQuery({
-    queryKey: ['auth-options'],
+    queryKey: authOptionsQueryKey,
     retry: shouldRetry,
     queryFn: async () => {
       const response = await api.api.auth.options.$get();
@@ -46,7 +51,7 @@ export function useAuthOptions() {
 /** Whether the first admin still has to be created. */
 export function useSetupState({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: ['setup'],
+    queryKey: setupQueryKey,
     enabled,
     retry: shouldRetry,
     queryFn: async () => {
@@ -129,7 +134,17 @@ export function useChangePassword() {
   });
 }
 
-/** Signs out, then shows the sign-in page and drops everything cached. */
+/**
+ * Drops everything cached under the ended session. Runs after the sign-in page
+ * is shown, so no signed-in screen reads again; the public reads that page has
+ * just started stay, because a removed query never delivers its answer.
+ */
+function dropSessionData(queryClient: QueryClient): void {
+  queryClient.removeQueries({ predicate: ({ queryKey }) => !publicQueryKeys.has(queryKey[0]) });
+  queryClient.getMutationCache().clear();
+}
+
+/** Signs out, then shows the sign-in page and drops the signed-in data. */
 export function useSignOut() {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -142,7 +157,7 @@ export function useSignOut() {
     },
     onSuccess: async () => {
       await router.navigate({ to: '/sign-in' });
-      queryClient.clear();
+      dropSessionData(queryClient);
     },
   });
 }
@@ -159,7 +174,7 @@ export interface SessionContext {
 
 /**
  * What any API call answering a session reason does: `signInRequired` (the
- * session ended) drops the cache and opens the sign-in page, which brings the
+ * session ended) opens the sign-in page and drops the signed-in data, which brings the
  * user back afterwards; `passwordChangeRequired` opens the password change.
  * Neither navigates when the user is already on that page, so there is no loop.
  */
@@ -167,7 +182,7 @@ export function handleSessionReason(reason: FailureReason, { queryClient, router
   // The page the user is on; `location` would already be a pending navigation's target.
   const { pathname, href } = router.state.resolvedLocation ?? router.state.location;
   if (reason === 'signInRequired' && pathname !== '/sign-in') {
-    void router.navigate({ to: '/sign-in', search: signInSearch(href) }).then(() => queryClient.clear());
+    void router.navigate({ to: '/sign-in', search: signInSearch(href) }).then(() => dropSessionData(queryClient));
   } else if (reason === 'passwordChangeRequired' && pathname !== '/change-password') {
     void router.navigate({ to: '/change-password' });
   }

@@ -235,6 +235,46 @@ test('user menu links to the three settings tabs and signs out', async ({ page }
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
 });
 
+// Registration and OIDC on, answered a moment late, so the read is still in
+// flight while the session data is dropped.
+const openSignInOptions: MockApi = {
+  'GET /api/auth/options': async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { status: 200, json: { registration: true, oidc: { label: 'Example ID' } } };
+  },
+};
+
+async function expectSignInOptions(page: Page) {
+  await expect(page).toHaveURL((url) => url.pathname === '/sign-in');
+  await expect(page.getByRole('link', { name: 'Sign in with Example ID' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Create account' })).toBeVisible();
+}
+
+test('sign-out keeps the sign-in options', async ({ page }) => {
+  const session = { signedIn: true };
+  await mockApi(page, {
+    ...openSignInOptions,
+    'GET /api/auth/me': () => (session.signedIn ? { status: 200, json: fixtureMe } : signedOut),
+    'POST /api/auth/logout': () => {
+      session.signedIn = false;
+      return { status: 204 };
+    },
+  });
+  await page.setViewportSize(desktop);
+  await open(page, '/', 'Dashboard');
+
+  await accountMenu(page).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+
+  await expectSignInOptions(page);
+});
+
+test('signInRequired mid-session keeps the sign-in options', async ({ page }) => {
+  await mockApi(page, { ...openSignInOptions, 'GET /api/bank-logins': () => signedOut });
+  await page.goto('/');
+  await expectSignInOptions(page);
+});
+
 test('passwordChangeRequired on a later call sends to /change-password', async ({ page }) => {
   await mockApi(page, { 'GET /api/bank-logins': () => ({ status: 403, json: { error: 'passwordChangeRequired' } }) });
   await page.goto('/');
