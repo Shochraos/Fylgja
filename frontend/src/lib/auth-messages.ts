@@ -13,7 +13,7 @@ const messages: Partial<Record<ApiReason, string>> = {
   invalidRequest: 'The app sent something the server could not read. Reload the page and try again.',
   originRejected: 'The server does not accept requests from this address. Open the app at its usual address.',
   setupClosed: 'The first admin account already exists. Sign in instead.',
-  registrationClosed: 'New accounts cannot be created here. Ask an admin to create one for you.',
+  registrationClosed: 'Registration is closed. Ask an admin to open it.',
   usernameInvalid: 'Use 3 to 64 characters: lowercase letters, digits, dots, dashes or underscores.',
   passwordInvalid: 'Use a password of 12 to 256 characters.',
   displayNameInvalid: 'Enter a name of up to 100 characters.',

@@ -48,7 +48,10 @@ export function ResetPasswordDialog({ user, open, onOpenChange }: ResetPasswordD
             <AlertDialogHeader>
               <AlertDialogTitle>Reset {user.displayName}'s password?</AlertDialogTitle>
               <AlertDialogDescription>
-                Their password stops working and they are signed out everywhere. They choose a new one at their next sign-in.
+                {user.hasPassword
+                  ? 'Their password stops working and they are signed out everywhere.'
+                  : 'This sets a temporary password and signs them out everywhere.'}{' '}
+                They choose a new one at their next sign-in.
               </AlertDialogDescription>
             </AlertDialogHeader>
             {reset.isError ? <FailureAlert message={messageFor(reasonOf(reset.error))} /> : null}

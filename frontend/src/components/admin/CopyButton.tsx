@@ -29,7 +29,13 @@ export function CopyButton({ text, label }: CopyButtonProps) {
       type="button"
       variant="outline"
       aria-label={`Copy ${label}`}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+      onClick={() =>
+        // A refused write (no permission, the page lost focus) leaves the button as it was.
+        void navigator.clipboard.writeText(text).then(
+          () => setCopied(true),
+          () => undefined,
+        )
+      }
     >
       <Icon aria-hidden="true" strokeWidth={1.75} />
       <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>

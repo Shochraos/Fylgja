@@ -29,10 +29,12 @@ export function SingleSignOnSettings({ settings }: { readonly settings: AdminSet
   const heading = useRef<HTMLHeadingElement>(null);
   // Turn off removes the button that opened its dialog; focus goes to the heading.
   const focusHeading = useCallback(() => heading.current?.focus(), []);
-  // A new form after every save, so the secret and the edits start over from the saved settings.
+  // A new form after every save and whenever single sign-on is turned on or off, so the secret
+  // and the edits start over from the saved settings.
   const [generation, setGeneration] = useState(0);
   const { oidc, publicUrl } = settings;
-  const turnOff = oidc === null ? null : <TurnOffSignOnDialog onTurnedOff={() => setGeneration((current) => current + 1)} />;
+  const formKey = `${generation}-${oidc === null ? 'off' : 'on'}`;
+  const turnOff = oidc === null ? null : <TurnOffSignOnDialog />;
   return (
     <FocusReturnContext value={focusHeading}>
       <AdminCard title="Single sign-on" headingRef={heading}>
@@ -47,7 +49,7 @@ export function SingleSignOnSettings({ settings }: { readonly settings: AdminSet
           </>
         ) : (
           <SignOnForm
-            key={generation}
+            key={formKey}
             stored={oidc}
             publicUrl={publicUrl}
             turnOff={turnOff}

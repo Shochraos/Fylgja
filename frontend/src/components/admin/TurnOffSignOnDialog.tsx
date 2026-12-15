@@ -16,8 +16,12 @@ import { useSaveAdminSettings } from '@/lib/admin-settings';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 
-/** "Turn off" single sign-on, after a confirmation that says who can no longer sign in. */
-export function TurnOffSignOnDialog({ onTurnedOff }: { readonly onTurnedOff: () => void }) {
+/**
+ * "Turn off" single sign-on, after a confirmation that says who can no longer
+ * sign in. Once the settings show it off, the card drops this button and its
+ * dialog, so success needs no handling here.
+ */
+export function TurnOffSignOnDialog() {
   const [open, setOpen] = useState(false);
   const save = useSaveAdminSettings();
   const openChange = (next: boolean) => {
@@ -45,17 +49,7 @@ export function TurnOffSignOnDialog({ onTurnedOff }: { readonly onTurnedOff: () 
             type="button"
             variant="destructive"
             aria-disabled={save.isPending}
-            onClick={() =>
-              save.mutate(
-                { oidc: null },
-                {
-                  onSuccess: () => {
-                    setOpen(false);
-                    onTurnedOff();
-                  },
-                },
-              )
-            }
+            onClick={() => save.mutate({ oidc: null }, { onSuccess: () => setOpen(false) })}
           >
             {save.isPending ? <Spinner aria-hidden="true" /> : null}
             {save.isPending ? 'Turning off' : 'Turn off'}

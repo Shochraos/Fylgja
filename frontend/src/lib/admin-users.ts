@@ -77,8 +77,12 @@ export function useUserAction() {
   });
 }
 
-/** Resets a user's password; answers the temporary password, shown once. */
+/**
+ * Resets a user's password; answers the temporary password, shown once. The
+ * list is read again, because a user who had no password now has one.
+ */
 export function useResetPassword() {
+  const queryClient = useQueryClient();
   return useMutation({
     gcTime: 0,
     mutationFn: async (userId: string) => {
@@ -86,5 +90,6 @@ export function useResetPassword() {
       if (response.status !== 200) throw await apiError(response);
       return (await response.json()).temporaryPassword;
     },
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: adminUsersQueryKey }),
   });
 }

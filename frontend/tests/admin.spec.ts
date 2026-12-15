@@ -56,6 +56,21 @@ test.describe('access', () => {
     });
   }
 
+  test('a member whose first read of the user fails still gets the not-found page and no admin request', async ({ page }) => {
+    const reads = recordReads(page);
+    let failed = false;
+    const api = await mockApi(page, {
+      'GET /api/auth/me': () => {
+        if (failed) return { status: 200, json: fixtureMemberMe };
+        failed = true;
+        return { status: 400, json: { error: 'invalidRequest' } };
+      },
+    });
+    await page.goto('/admin/users');
+    await expectNotFound(page);
+    expect(adminRequests(api, reads)).toEqual([]);
+  });
+
   test('an admin opens Administration from the account menu on the instance settings', async ({ page }) => {
     await mockApi(page);
     await page.goto('/settings/profile');
@@ -339,6 +354,12 @@ function usersMock(answer: (path: string) => MockReply | undefined = () => undef
     }),
     'POST /api/admin/users/:id/disable': write(({ params }) => change(params.id, { disabled: true })),
     'POST /api/admin/users/:id/enable': write(({ params }) => change(params.id, { disabled: false })),
+    'POST /api/admin/users/:id/password-reset': ({ path, params }) => {
+      const refused = answer(path);
+      if (refused !== undefined) return refused;
+      change(params.id, { hasPassword: true });
+      return { status: 200, json: { temporaryPassword: 'tmp-Pa55word-fixture' } };
+    },
     'DELETE /api/admin/users/:id': write(({ params }) => {
       users = users.filter(({ id }) => id !== params.id);
     }),
@@ -515,6 +536,17 @@ test.describe('users', () => {
     await chooseAction(page, beta, 'Reset password');
     await expect(dialog.getByRole('textbox', { name: 'Temporary password' })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Reset password' })).toBeVisible();
+  });
+
+  test('a password reset for a user who signs in only through single sign-on gives them a password', async ({ page }) => {
+    await mockApi(page, usersMock());
+    await openUsers(page);
+    await chooseAction(page, gamma, 'Reset password');
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('This sets a temporary password and signs them out everywhere.');
+    await dialog.getByRole('button', { name: 'Reset password' }).click();
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(userRow(page, gamma)).toContainText('Password and single sign-on');
   });
 
   test('a failed load offers to try again', async ({ page }) => {
