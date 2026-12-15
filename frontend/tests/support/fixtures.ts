@@ -258,6 +258,10 @@ const eur = (amountMinor: string) => ({ amountMinor, currency: 'EUR' });
 const owned = { role: 'owner', sharedBy: null } as const;
 const sharer = { username: 'testperson.beta', displayName: 'Testperson Beta' };
 
+/** The IDs of the fixture depot and the manual savings box, which history points and the overview may leave out. */
+export const fixtureDepotId = 'b3c4d5e6-7f8a-4b9c-8d1e-2f3a4b5c6d7e';
+export const fixtureSavingsBoxId = '5c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f';
+
 /** The fixture login's overview group: the everyday account, a savings account and a depot. */
 export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): OverviewBankGroup {
   const { accounts: _accounts, depots: _depots, ...login } = fixtureLogin(state);
@@ -297,7 +301,7 @@ export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): Overview
       {
         ...owned,
         kind: 'depot',
-        id: 'b3c4d5e6-7f8a-4b9c-8d1e-2f3a4b5c6d7e',
+        id: fixtureDepotId,
         displayName: 'Alpha Depot',
         depotNumber: '5550001234',
         counted: true,
@@ -358,7 +362,7 @@ export const fixtureManualGroup: OverviewResponse['manual'][number] = {
     {
       ...owned,
       kind: 'manual',
-      id: '5c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f',
+      id: fixtureSavingsBoxId,
       accountKind: 'savings',
       displayName: 'Alpha Savings Box',
       currency: 'EUR',
@@ -477,15 +481,18 @@ export function fixtureFlatCashBalance(month: string, amountMinor: string): Cash
   };
 }
 
-/** Twelve month ends and today: two before the first sync, one that leaves out the manual savings box. */
+/**
+ * Twelve month ends and today: two before the first sync, then a first month
+ * without the manual savings box and a later one without the depot.
+ */
 export const fixtureNetWorthHistory: NetWorthHistoryResponse = {
   points: [
     { day: '2025-12-31', totals: [], missing: [] },
     { day: '2026-01-31', totals: [], missing: [] },
-    { day: '2026-02-28', totals: [eur('5120400')], missing: [] },
+    { day: '2026-02-28', totals: [eur('4620400')], missing: [fixtureSavingsBoxId] },
     { day: '2026-03-31', totals: [eur('5241800')], missing: [] },
     { day: '2026-04-30', totals: [eur('5198300')], missing: [] },
-    { day: '2026-05-31', totals: [eur('4702150')], missing: ['Alpha Savings Box'] },
+    { day: '2026-05-31', totals: [eur('3702150')], missing: [fixtureDepotId] },
     { day: '2026-06-30', totals: [eur('5402600')], missing: [] },
     { day: '2026-07-31', totals: [eur('5588100')], missing: [] },
     { day: '2026-08-31', totals: [eur('5731450')], missing: [] },

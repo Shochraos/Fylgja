@@ -5,6 +5,7 @@ import { FailureAlert } from '@/components/auth/FailureAlert';
 import { DashboardGrid, DashboardGridSkeleton } from '@/components/dashboard/DashboardGrid';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
+import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { PagePanelSection } from '@/components/shell/PagePanel';
@@ -84,7 +85,10 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
       ) : isFirstRun(overview.data) ? (
         <FirstRun onAddBank={() => setAdding(true)} />
       ) : (
-        <DashboardGrid trend={<MonthTrendCard options={options} overview={overview.data} />} />
+        <DashboardGrid
+          trend={<MonthTrendCard options={options} overview={overview.data} />}
+          netWorth={<NetWorthCard options={options} overview={overview.data} />}
+        />
       )}
       <AddBankDialog
         open={adding}

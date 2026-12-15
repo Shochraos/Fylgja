@@ -4,12 +4,15 @@ import {
   type CashBalanceResponse,
   fixtureCashBalance,
   fixtureCodeGroup,
+  fixtureDepotId,
   fixtureEmptyCashBalance,
   fixtureEmptyOverview,
   fixtureFlatCashBalance,
   fixtureLogin,
   fixtureMe,
+  fixtureNetWorthHistory,
   fixtureOverview,
+  fixtureSavingsBoxId,
   type OverviewResponse,
   type ViewOptionsResponse,
 } from './support/fixtures';
@@ -85,32 +88,34 @@ test('a finished run refreshes the dashboard', async ({ page }) => {
   await expect.poll(() => overview.reads(), { timeout: 10_000 }).toBe(2);
 });
 
-test.describe('month trend', () => {
-  // Tuesday 15 December 2026, 11:00 in Berlin.
-  const now = new Date('2026-12-15T10:00:00Z');
-  const today = '2026-12-15';
-  const locale = 'en-DE';
-  const euros = (minor: string) => formatAmount(minor, 'EUR', locale);
-  const day = (iso: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso));
+// Tuesday 15 December 2026, 11:00 in Berlin.
+const now = new Date('2026-12-15T10:00:00Z');
+const today = '2026-12-15';
+const locale = 'en-DE';
+const euros = (minor: string) => formatAmount(minor, 'EUR', locale);
+const day = (iso: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso));
 
+const dashboardOptions = (changes: Partial<ViewOptionsResponse['options']> = {}): ViewOptionsResponse => ({
+  options: {
+    panelOpen: true,
+    trendAccounts: null,
+    compareLastMonth: true,
+    shadeWeekends: true,
+    countInvestments: true,
+    subtractCreditCards: true,
+    history: '12m',
+    sections: { recentTransactions: true },
+    ...changes,
+  },
+});
+
+const hiddenAmountsMe = () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } });
+
+test.describe('month trend', () => {
   const trendCard = (page: Page) => main(page).getByRole('region', { name: /^Cash balance in / });
   const chart = (card: Locator) => card.getByRole('img', { name: /^Cash balance in / });
   const previousMonth = (card: Locator) => card.getByRole('button', { name: /^Previous month/ });
   const nextMonth = (card: Locator) => card.getByRole('button', { name: /^Next month/ });
-
-  const dashboardOptions = (changes: Partial<ViewOptionsResponse['options']> = {}): ViewOptionsResponse => ({
-    options: {
-      panelOpen: true,
-      trendAccounts: null,
-      compareLastMonth: true,
-      shadeWeekends: true,
-      countInvestments: true,
-      subtractCreditCards: true,
-      history: '12m',
-      sections: { recentTransactions: true },
-      ...changes,
-    },
-  });
 
   /** Answers `cash(month)` for the requested month and records which months the page asked for. */
   function cashBalance(cash: (month: string) => CashBalanceResponse = (month) => fixtureCashBalance(month, today)) {
@@ -303,7 +308,7 @@ test.describe('month trend', () => {
   test('hide amounts masks the trend', async ({ page }) => {
     await mockApi(page, {
       'GET /api/cash-balance': cashBalance().handler,
-      'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }),
+      'GET /api/auth/me': hiddenAmountsMe,
     });
     await page.goto('/');
 
@@ -314,6 +319,182 @@ test.describe('month trend', () => {
     expect(name).toBe(`Cash balance in December 2026 on ${day(today)}, down since 1 Dec.`);
     // No axis value, and a tooltip without amounts.
     await chart(card).hover();
+    expect((await card.locator('svg text').allTextContents()).filter((text) => /\d/.test(text))).toEqual([]);
+    await expect(card).not.toContainText('€');
+  });
+});
+
+test.describe('net worth', () => {
+  const netWorthCard = (page: Page) => main(page).getByRole('region', { name: 'Net worth' });
+  const history = (card: Locator) => card.getByRole('img', { name: /^Net worth history/ });
+  const [eurTotal] = fixtureOverview.netWorth.totals;
+
+  /** The fixture overview with `changes` applied to its net worth. */
+  const withNetWorth = (changes: Partial<OverviewResponse['netWorth']>): OverviewResponse => ({
+    ...fixtureOverview,
+    netWorth: { ...fixtureOverview.netWorth, ...changes },
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test('the card shows the total, its change and the breakdown', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    await expect(card.getByRole('heading', { name: 'Net worth', level: 2 })).toBeVisible();
+    await expect(card.getByText(euros('6495535'), { exact: true })).toBeVisible();
+    await expect(card.getByText(`+${euros('19715')}`, { exact: true })).toBeVisible();
+    await expect(card.getByText(`since ${day('2026-11-30')}`, { exact: true })).toBeVisible();
+
+    // Assets with their share; no credit card or other bucket in the fixture.
+    await expect(card.locator('dt')).toHaveText(['Cash', 'Savings', 'Investments']);
+    const percent = new Intl.NumberFormat(locale, { style: 'percent' });
+    for (const [share, amount] of [
+      [7, '470450'],
+      [27, '1750000'],
+      [66, '4275085'],
+    ] as const) {
+      await expect(card.getByText(percent.format(share / 100), { exact: true })).toBeVisible();
+      await expect(card.getByText(euros(amount), { exact: true })).toBeVisible();
+    }
+  });
+
+  test('two currencies show two totals', async ({ page }) => {
+    const dollars = (minor: string) => formatAmount(minor, 'USD', locale);
+    if (eurTotal === undefined) throw new Error('The fixture overview has a EUR total.');
+    await mockApi(page, {
+      'GET /api/overview': () =>
+        ok(
+          withNetWorth({
+            totals: [
+              eurTotal,
+              {
+                currency: 'USD',
+                total: { amountMinor: '250000', currency: 'USD' },
+                changeSinceMonthEnd: null,
+                split: {
+                  cash: { amountMinor: '250000', currency: 'USD' },
+                  savings: null,
+                  investments: null,
+                  liabilities: null,
+                  other: null,
+                },
+              },
+            ],
+          }),
+        ),
+    });
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    const totals = card.getByRole('list', { name: 'Totals' }).getByRole('listitem');
+    await expect(totals).toHaveCount(2);
+    await expect(totals.first()).toContainText(euros('6495535'));
+    await expect(totals.last()).toContainText(dollars('250000'));
+    // The dollar total has no change since the month end.
+    await expect(totals.last()).not.toContainText('since');
+  });
+
+  test('history drops months before the first sync and mutes partial months', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    // Thirteen points, two before the first sync: eleven bars, two of them partial.
+    await expect(card.locator('[data-bar]')).toHaveCount(11);
+    await expect(card.locator('[data-partial]')).toHaveCount(2);
+    // The change runs from the first month with every item counted, 31 March, not from February.
+    await expect(history(card)).toHaveAccessibleName(
+      `Net worth history: up ${euros('1253735')} from ${day('2026-03-31')} to ${day('2026-12-14')}.`,
+    );
+
+    await card.locator('[data-partial]').first().hover();
+    await expect(card.getByText('Not every item counted')).toBeVisible();
+  });
+
+  test('missing items are named', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/overview': () => ok(withNetWorth({ missing: [fixtureSavingsBoxId, fixtureDepotId] })),
+    });
+    await page.goto('/');
+
+    await expect(netWorthCard(page).getByText('Not counted: Alpha Savings Box and Alpha Depot, no balance yet.')).toBeVisible();
+  });
+
+  test('paid-in and gain show only when every depot reports them', async ({ page }) => {
+    let overview = fixtureOverview;
+    await mockApi(page, { 'GET /api/overview': () => ok(overview) });
+    await page.goto('/');
+
+    // The bank depot and the manual broker together.
+    const card = netWorthCard(page);
+    await expect(card.getByText(`${euros('3500000')} paid in`)).toBeVisible();
+    await expect(card.getByText(`+${euros('775085')} gain`)).toBeVisible();
+
+    const [group, ...rest] = fixtureOverview.banks;
+    if (group === undefined) throw new Error('The fixture overview has a bank group.');
+    overview = {
+      ...fixtureOverview,
+      banks: [
+        { ...group, items: group.items.map((item) => (item.kind === 'depot' ? { ...item, paidIn: null, gain: null } : item)) },
+        ...rest,
+      ],
+    };
+    await page.reload();
+    await expect(card.getByText(euros('4275085'), { exact: true })).toBeVisible();
+    await expect(card.getByText(/paid in/)).toHaveCount(0);
+    await expect(card.getByText(/ gain$/)).toHaveCount(0);
+  });
+
+  test('the allocation bar states its shares', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    await expect(netWorthCard(page).getByRole('img', { name: /Assets: \d+ percent cash/ })).toHaveAccessibleName(
+      'Assets: 7 percent cash, 27 percent savings, 66 percent investments',
+    );
+  });
+
+  test('count investments off sends investments=false', async ({ page }) => {
+    const reads: { path: string; query: Readonly<Record<string, string>> }[] = [];
+    const recorded =
+      (reply: MockReply) =>
+      ({ path, query }: MockRequest): MockReply => {
+        reads.push({ path, query });
+        return reply;
+      };
+    await mockApi(page, {
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ countInvestments: false, history: 'all' })),
+      'GET /api/overview': recorded(ok(fixtureOverview)),
+      'GET /api/net-worth/history': recorded(ok(fixtureNetWorthHistory)),
+    });
+    await page.goto('/');
+    await expect(netWorthCard(page).locator('[data-bar]').first()).toBeAttached();
+
+    const overviewRead = reads.find(({ path }) => path === '/api/overview');
+    const historyRead = reads.find(({ path }) => path === '/api/net-worth/history');
+    expect(overviewRead?.query).toEqual({ investments: 'false', liabilities: 'true' });
+    expect(historyRead?.query).toEqual({ months: '36', investments: 'false', liabilities: 'true' });
+  });
+
+  test('hide amounts masks the net worth card', async ({ page }) => {
+    await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe });
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    await expect(card.locator('[data-bar]').first()).toBeAttached();
+    // Total, change, three buckets, paid-in and gain.
+    await expect(card.getByText(/••••/)).toHaveCount(7);
+    await expect(history(card)).toHaveAccessibleName(`Net worth history: up from ${day('2026-03-31')} to ${day('2026-12-14')}.`);
+    // Shares are not amounts, so they stay.
+    await expect(card.getByRole('img', { name: /^Assets: / })).toHaveAccessibleName(
+      'Assets: 7 percent cash, 27 percent savings, 66 percent investments',
+    );
+    await card.locator('[data-partial]').first().hover();
+    await expect(card.getByText('Not every item counted')).toBeVisible();
     expect((await card.locator('svg text').allTextContents()).filter((text) => /\d/.test(text))).toEqual([]);
     await expect(card).not.toContainText('€');
   });
