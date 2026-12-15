@@ -12,7 +12,6 @@ import {
   fixtureLogin,
   fixtureLoginGroup,
   fixtureLoginLabel,
-  fixtureManualAccounts,
   fixtureManualBank,
   fixtureManualGroup,
   fixtureMe,
@@ -348,8 +347,11 @@ test.describe('month trend', () => {
     await expect(card.getByText('••••', { exact: true })).toHaveCount(3);
     const name = (await chart(card).getAttribute('aria-label')) ?? '';
     expect(name).toBe(`Cash balance in December 2026 on ${day(today)}, down since 1 Dec.`);
-    // No axis value, and a tooltip without amounts.
+    // No axis value, and a tooltip that shows but names no amount.
     await chart(card).hover();
+    const tooltip = card.locator('.recharts-tooltip-wrapper');
+    await expect(tooltip.getByText('Balance', { exact: true })).toBeVisible();
+    await expect(tooltip.getByText('••••', { exact: true }).first()).toBeVisible();
     expect((await card.locator('svg text').allTextContents()).filter((text) => /\d/.test(text))).toEqual([]);
     await expect(card).not.toContainText('€');
   });
@@ -643,10 +645,7 @@ test.describe('banks and accounts', () => {
 
   test('manual groups offer Update balances', async ({ page }) => {
     const overview = countedOverview(fixtureOverview);
-    await mockApi(page, {
-      'GET /api/manual-accounts': () => ok({ banks: [fixtureManualBank], accounts: [...fixtureManualAccounts] }),
-      'GET /api/overview': overview.handler,
-    });
+    await mockApi(page, { 'GET /api/overview': overview.handler });
     await page.goto('/');
 
     const manual = group(banksCard(page), fixtureManualBank.name);
@@ -844,6 +843,25 @@ test.describe('recent transactions', () => {
     await expect(card.getByRole('listitem')).toHaveCount(5);
     await expect(card.getByText(/still need a category/)).toHaveCount(0);
     await expect(card.getByRole('link', { name: 'Categorize' })).toHaveCount(0);
+  });
+
+  test('a failed read shows the error, and Try again reads again', async ({ page }) => {
+    let failing = true;
+    await mockApi(page, {
+      'GET /api/transactions': () => (failing ? { status: 500, json: { error: 'internalError' } } : ok(fixtureTransactions)),
+    });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    const failure = card.getByText('Recent transactions could not be loaded', { exact: true });
+    // The read retries a server error twice before the card gives up.
+    await expect(failure).toBeVisible({ timeout: 10_000 });
+    await expect(card.getByRole('listitem')).toHaveCount(0);
+
+    failing = false;
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(failure).toHaveCount(0);
   });
 
   test('no entries before any complete sync says Not synced yet.', async ({ page }) => {

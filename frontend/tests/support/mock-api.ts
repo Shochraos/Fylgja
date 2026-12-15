@@ -10,6 +10,7 @@ import {
   fixtureCashBalance,
   fixtureCategories,
   fixtureLogin,
+  fixtureManualListing,
   fixtureMe,
   fixtureNetWorthHistory,
   fixtureOverview,
@@ -81,8 +82,8 @@ const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, gro
 const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: dashboardOptions, categories: categoriesOptions };
 
 /**
- * Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and no manual banks
- * in settings; the dashboard reads answer the fixture overview and a cash balance for whichever month is asked.
+ * Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and the manual bank of
+ * the fixture overview; the dashboard reads answer the fixture overview and a cash balance for whichever month is asked.
  * Every auth and admin write succeeds.
  */
 export const defaultMockApi: MockApi = {
@@ -90,7 +91,7 @@ export const defaultMockApi: MockApi = {
   'GET /api/auth/options': () => ok({ registration: false, oidc: null } satisfies AuthOptionsResponse),
   'GET /api/auth/me': () => ok(fixtureMe),
   'GET /api/bank-logins': () => ok({ logins: [fixtureLogin('synced')] } satisfies BankLoginsResponse),
-  'GET /api/manual-accounts': () => ok({ banks: [], accounts: [] } satisfies ManualListingResponse),
+  'GET /api/manual-accounts': () => ok(fixtureManualListing satisfies ManualListingResponse),
   'GET /api/preferences/views/:page': ({ params }) => {
     const options = params.page === undefined ? undefined : viewOptions[params.page];
     return options === undefined ? notFound : ok(options);

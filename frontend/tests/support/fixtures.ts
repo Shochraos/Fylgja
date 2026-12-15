@@ -248,6 +248,12 @@ export const fixtureManualAccounts: readonly ManualAccount[] = [
   },
 ];
 
+/** The manual-account listing behind the fixture overview's manual group: the fixture manual bank and its two accounts. */
+export const fixtureManualListing: ManualListingResponse = {
+  banks: [fixtureManualBank],
+  accounts: fixtureManualAccounts.filter(({ bankId }) => bankId === fixtureManualBank.id),
+};
+
 // The dashboard's reads. Figures are synthetic; the cash balance follows the
 // month it is asked for, so specs that open `/` on any real day get a chart.
 
