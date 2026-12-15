@@ -10,8 +10,9 @@ import { Switch } from '@/components/ui/switch';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
-import { type Overview, useCashBalance, useOverview } from '@/lib/dashboard-reads';
+import { useCashBalance, useOverview } from '@/lib/dashboard-reads';
 import { useShownAmount } from '@/lib/shown-amount';
+import { type BankAccount, isFixedChoice, toggledTrendAccounts, trendChoice } from '@/lib/trend-account-choice';
 import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } from '@/lib/view-options';
 
 // The dashboard's page settings: which accounts the trend sums and what its
@@ -19,7 +20,6 @@ import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } fr
 // which sections show, and a reset. Every change saves the whole options
 // object at once (`view-options.ts`).
 
-type BankAccount = Extract<Overview['shared'][number]['items'][number], { kind: 'account' }>;
 type History = DashboardViewOptions['history'];
 type Change = ViewOptionsControl<DashboardViewOptions>['change'];
 
@@ -33,9 +33,6 @@ const historyLabels: Readonly<Record<History, string>> = {
 const histories = Object.keys(historyLabels) as readonly History[];
 
 const isHistory = (value: string): value is History => Object.hasOwn(historyLabels, value);
-
-/** The most accounts `trendAccounts` takes. */
-const maxTrendAccounts = 20;
 
 export function DashboardPanel() {
   const view = useViewOptions('dashboard');
@@ -128,41 +125,6 @@ function HistorySelect({ history, change }: { readonly history: History; readonl
   );
 }
 
-/** Every bank account the user can see, once each, in the overview's order; manual accounts cannot be in the trend. */
-function visibleBankAccounts(overview: Overview): BankAccount[] {
-  const accounts = new Map<string, BankAccount>();
-  for (const group of [...overview.banks, ...overview.shared])
-    for (const item of group.items) if (item.kind === 'account' && !accounts.has(item.id)) accounts.set(item.id, item);
-  return [...accounts.values()];
-}
-
-interface TrendChoice {
-  /** The accounts offered: those in the trend's currency, or every one while the trend has none. */
-  readonly listed: readonly BankAccount[];
-  readonly checked: ReadonlySet<string>;
-}
-
-/**
- * Which accounts the trend list offers and which are checked. `trendAccounts`
- * `null` means the owned checking accounts, as the API reads it. The currency is
- * the cash balance's answer for these accounts; while that answer is not there
- * (a change has just saved), the chosen accounts' currency stands in, so the
- * list does not jump while the trend reads again.
- */
-function trendChoice(
-  accounts: readonly BankAccount[],
-  trendAccounts: readonly string[] | null,
-  answered: string | null | undefined,
-): TrendChoice {
-  const chosen = new Set(
-    trendAccounts ?? accounts.filter((account) => account.role === 'owner' && account.accountKind === 'checking').map(({ id }) => id),
-  );
-  const currency = answered !== undefined ? answered : (accounts.find(({ id }) => chosen.has(id))?.currency ?? null);
-  if (currency === null) return { listed: accounts, checked: new Set() };
-  const listed = accounts.filter((account) => account.currency === currency);
-  return { listed, checked: new Set(listed.filter(({ id }) => chosen.has(id)).map(({ id }) => id)) };
-}
-
 /** The overview for the page's counted buckets; the last answer stays while a switch reads it again. */
 function useKeptOverview(options: DashboardViewOptions) {
   const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
@@ -192,21 +154,23 @@ function TrendAccounts({ options, change }: TrendAccountsProps) {
       <TrendAccountsSkeleton />
     );
   }
-  const { listed, checked } = trendChoice(visibleBankAccounts(data), options.trendAccounts, cash.data?.currency);
-  const toggle = (id: string, on: boolean) =>
-    change({ trendAccounts: listed.filter((account) => (account.id === id ? on : checked.has(account.id))).map((account) => account.id) });
+  const choice = trendChoice(data, options.trendAccounts, cash.data?.currency);
+  const toggle = (id: string, on: boolean) => change({ trendAccounts: toggledTrendAccounts(choice, id, on) });
 
   return (
     <FieldSet>
       <FieldLegend variant="label" className="mb-3">
         Accounts in the trend
       </FieldLegend>
-      {listed.map((account) => {
-        const isChecked = checked.has(account.id);
-        // At least one account stays in the trend, and at most the API's limit.
-        const inactive = isChecked ? checked.size === 1 : checked.size >= maxTrendAccounts;
-        return <TrendAccount key={account.id} account={account} checked={isChecked} inactive={inactive} onToggle={toggle} />;
-      })}
+      {choice.listed.map((account) => (
+        <TrendAccount
+          key={account.id}
+          account={account}
+          checked={choice.checked.has(account.id)}
+          inactive={isFixedChoice(choice, account.id)}
+          onToggle={toggle}
+        />
+      ))}
     </FieldSet>
   );
 }
