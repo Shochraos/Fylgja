@@ -28,6 +28,8 @@ const messages: Partial<Record<ApiReason, string>> = {
   oidcRejected: 'The sign-in service did not confirm your sign-in. Try again.',
   identityInUse: 'This sign-in account is already linked to another user.',
   lastSignInMethod: 'Keep at least one way to sign in. Set a password first.',
+  photoInvalid: 'Choose a PNG or JPG of at most 2 MB.',
+  photoTooLarge: 'Choose a PNG or JPG of at most 2 MB.',
 };
 
 /** The fixed user text for `reason`; any unknown value gets the generic text. */

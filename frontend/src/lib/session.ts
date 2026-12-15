@@ -123,11 +123,14 @@ function newUserBody(input: NewUserInput) {
 /**
  * Changes the password. The change lifts a forced change, so the cached user
  * shows that at once (the form stays on screen until the page leaves, and the
- * app gate lets the user in); then the user is read again.
+ * app gate lets the user in); then the user is read again. The mutation keeps
+ * the passwords as its variables, so it leaves the mutation cache as soon as no
+ * form shows it (`gcTime: 0`).
  */
 export function useChangePassword() {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: async (input: PasswordChangeInput) => {
       const response = await api.api.auth.password.$post({ json: { current: input.current, next: input.next } });
       if (response.status !== 204) throw await apiError(response);

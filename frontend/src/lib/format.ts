@@ -61,6 +61,18 @@ export function formatDay(day: string, locale: string, today: string): string {
   }).format(utcDate(day));
 }
 
+const fullDay = { day: 'numeric', month: 'short', year: 'numeric' } as const satisfies Intl.DateTimeFormatOptions;
+
+/** `"2026-11-18"` → `"18 Nov 2026"`, always with the year. */
+export function formatFullDay(day: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { ...fullDay, timeZone: 'UTC' }).format(utcDate(day));
+}
+
+/** The day of `instant` on this device's calendar, with the year: `"2 Sep 2026"`. */
+export function formatInstantDay(instant: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, fullDay).format(new Date(instant));
+}
+
 const relativeSteps: readonly { readonly unit: Intl.RelativeTimeFormatUnit; readonly seconds: number }[] = [
   { unit: 'day', seconds: 86_400 },
   { unit: 'hour', seconds: 3_600 },

@@ -4,21 +4,22 @@ import { Avatar as AvatarPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory change: initials on `bg-secondary` in `text-xs font-semibold`, as the mockup draws them.
+// Inventory changes: initials on `bg-secondary` in `text-xs font-semibold`, as the mockup draws them;
+// an `xl` size (56 px, initials in `text-base`) for the profile form's avatar.
 
 function Avatar({
   className,
   size = 'default',
   ...props
 }: React.ComponentProps<typeof AvatarPrimitive.Root> & {
-  size?: 'default' | 'sm' | 'lg';
+  size?: 'default' | 'sm' | 'lg' | 'xl';
 }) {
   return (
     <AvatarPrimitive.Root
       data-slot="avatar"
       data-size={size}
       className={cn(
-        'group/avatar relative flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:border-border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten',
+        'group/avatar relative flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:border-border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 data-[size=xl]:size-14 dark:after:mix-blend-lighten',
         className,
       )}
       {...props}
@@ -41,7 +42,7 @@ function AvatarFallback({ className, ...props }: React.ComponentProps<typeof Ava
     <AvatarPrimitive.Fallback
       data-slot="avatar-fallback"
       className={cn(
-        'flex size-full items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground',
+        'flex size-full items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground group-data-[size=xl]/avatar:text-base',
         className,
       )}
       {...props}
