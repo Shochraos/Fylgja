@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InferResponseType } from 'hono/client';
 import { api } from './api';
 import { apiError } from './api-errors';
-import { authOptionsQueryKey } from './session';
 
 // The instance settings an admin reads and changes: the FinTS product ID,
 // registration and the OIDC provider. A change names only the parts it saves;
@@ -40,8 +39,9 @@ export function useAdminSettings() {
 }
 
 /**
- * Saves one part of the settings, then reads them again, and the sign-in
- * options too: the sign-in page shows registration and the OIDC button from them.
+ * Saves one part of the settings, then reads them again. The save stays
+ * pending until that read has answered, so a form or switch that shows the
+ * saved value never falls back to the old one in between.
  */
 export function useSaveAdminSettings() {
   const queryClient = useQueryClient();
@@ -51,10 +51,6 @@ export function useSaveAdminSettings() {
       const response = await api.api.admin.settings.$put({ json: change });
       if (response.status !== 204) throw await apiError(response);
     },
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: adminSettingsQueryKey }),
-        queryClient.invalidateQueries({ queryKey: authOptionsQueryKey }),
-      ]),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: adminSettingsQueryKey }),
   });
 }

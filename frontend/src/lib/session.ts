@@ -11,7 +11,7 @@ import { apiError, type FailureReason, reasonOf } from './api-errors';
 export type Me = InferResponseType<typeof api.api.auth.me.$get, 200>;
 
 export const meQueryKey = ['me'] as const;
-export const authOptionsQueryKey = ['auth-options'] as const;
+const authOptionsQueryKey = ['auth-options'] as const;
 const setupQueryKey = ['setup'] as const;
 
 // Reads that hold nothing of the user: the sign-in page needs them right after the session ends.

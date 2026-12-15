@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
-import { fixtureMemberMe, fixtureUser } from './support/fixtures';
-import { type MockApi, type MockedApi, mockApi } from './support/mock-api';
+import { messageFor } from '../src/lib/auth-messages';
+import { type AdminSettingsResponse, fixtureAdminSettings, fixtureMemberMe, fixtureUser } from './support/fixtures';
+import { type MockApi, type MockedApi, type MockReply, mockApi } from './support/mock-api';
 
 // The admin pages: who reaches them, the instance settings and the user
 // administration, against the mocked API.
@@ -73,5 +74,233 @@ test.describe('access', () => {
     });
     await page.goto('/admin/users');
     await expectNotFound(page);
+  });
+});
+
+// Settings the mock keeps: a save changes what the next read answers, as the server does.
+function settingsMock(
+  initial: Partial<AdminSettingsResponse> = {},
+  answer: () => MockReply | Promise<MockReply> = () => ({ status: 204 }),
+) {
+  let settings: AdminSettingsResponse = { ...fixtureAdminSettings, ...initial };
+  const overrides: Partial<MockApi> = {
+    'GET /api/admin/settings': () => ({ status: 200, json: settings }),
+    'PUT /api/admin/settings': async ({ body }) => {
+      const reply = await answer();
+      if (reply.status !== 204) return reply;
+      const change = body as {
+        registrationOpen?: boolean;
+        productId?: string;
+        oidc?: { issuer: string; clientId: string; label: string; clientSecret?: string } | null;
+      };
+      const oidc =
+        change.oidc === undefined
+          ? settings.oidc
+          : change.oidc === null
+            ? null
+            : { issuer: new URL(change.oidc.issuer).href, clientId: change.oidc.clientId, label: change.oidc.label, clientSecretSet: true };
+      settings = {
+        ...settings,
+        ...(change.registrationOpen === undefined ? {} : { registrationOpen: change.registrationOpen }),
+        ...(change.productId === undefined ? {} : { productId: change.productId }),
+        oidc,
+      };
+      return reply;
+    },
+  };
+  return overrides;
+}
+
+const settingsWrites = (api: MockedApi) => api.writes.filter(({ path }) => path === '/api/admin/settings').map(({ body }) => body);
+
+const card = (page: Page, name: string) => page.getByRole('region', { name });
+
+async function openInstanceSettings(page: Page) {
+  await page.goto('/admin/instance');
+  await expect(page.getByRole('heading', { name: 'Bank access' })).toBeVisible();
+}
+
+const storedOidc = { issuer: 'https://id.example.test/', clientId: 'finance-tracker', label: 'Example ID', clientSecretSet: true };
+
+test.describe('instance settings', () => {
+  test('saves the FinTS product ID', async ({ page }) => {
+    const api = await mockApi(page, settingsMock());
+    await openInstanceSettings(page);
+    const bank = card(page, 'Bank access');
+    await bank.getByLabel('FinTS product ID').fill(' FT-Test_123 ');
+    await bank.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => settingsWrites(api)).toEqual([{ productId: 'FT-Test_123' }]);
+    await expect(bank.getByLabel('FinTS product ID')).toHaveValue('FT-Test_123');
+    await expect(bank.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('refuses a product ID the bank would not accept without sending it', async ({ page }) => {
+    const api = await mockApi(page, settingsMock());
+    await openInstanceSettings(page);
+    const bank = card(page, 'Bank access');
+    await bank.getByLabel('FinTS product ID').fill('not valid!');
+    await bank.getByRole('button', { name: 'Save' }).click();
+    await expect(bank.getByText('Use 1 to 25 letters, digits, _ or -.')).toBeVisible();
+    expect(settingsWrites(api)).toEqual([]);
+  });
+
+  test('switching registration on saves it', async ({ page }) => {
+    const api = await mockApi(page, settingsMock());
+    await openInstanceSettings(page);
+    const control = page.getByRole('switch', { name: 'Open registration' });
+    await control.click();
+    await expect(control).toBeChecked();
+    await expect.poll(() => settingsWrites(api)).toEqual([{ registrationOpen: true }]);
+    await page.waitForTimeout(200);
+    await expect(control).toBeChecked();
+  });
+
+  test('a failed registration save turns the switch back and says why', async ({ page }) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await mockApi(
+      page,
+      settingsMock({}, async () => {
+        await held;
+        return { status: 500, json: { error: 'settingsWriteFailed' } };
+      }),
+    );
+    await openInstanceSettings(page);
+    const control = page.getByRole('switch', { name: 'Open registration' });
+    await control.click();
+    await expect(control).toBeChecked();
+    release();
+    await expect(control).not.toBeChecked();
+    await expect(card(page, 'Registration').getByRole('alert')).toHaveText(messageFor('settingsWriteFailed'));
+  });
+
+  test('shows the redirect URI to register with the provider', async ({ page }) => {
+    await mockApi(page, settingsMock());
+    await openInstanceSettings(page);
+    await expect(card(page, 'Single sign-on').getByText('https://finance.example.test/api/auth/oidc/callback')).toBeVisible();
+  });
+
+  test('the first single sign-on save needs the client secret and sends all four fields', async ({ page }) => {
+    const api = await mockApi(page, settingsMock());
+    await openInstanceSettings(page);
+    const sso = card(page, 'Single sign-on');
+    await sso.getByLabel('Issuer URL').fill('https://id.example.test');
+    await sso.getByLabel('Client ID').fill('finance-tracker');
+    await sso.getByLabel('Provider name').fill('Example ID');
+    await sso.getByRole('button', { name: 'Save' }).click();
+    await expect(sso.getByText('Enter the client secret.')).toBeVisible();
+    expect(settingsWrites(api)).toEqual([]);
+    await sso.getByLabel('Client secret').fill('fixture-client-secret');
+    await sso.getByRole('button', { name: 'Save' }).click();
+    await expect
+      .poll(() => settingsWrites(api))
+      .toEqual([
+        {
+          oidc: {
+            issuer: 'https://id.example.test',
+            clientId: 'finance-tracker',
+            clientSecret: 'fixture-client-secret',
+            label: 'Example ID',
+          },
+        },
+      ]);
+    await expect(sso.getByLabel('Client secret')).toHaveValue('');
+    await expect(sso.getByRole('button', { name: 'Turn off' })).toBeVisible();
+  });
+
+  test('a later save keeps the saved secret when the issuer and client ID stay', async ({ page }) => {
+    const api = await mockApi(page, settingsMock({ oidc: storedOidc }));
+    await openInstanceSettings(page);
+    const sso = card(page, 'Single sign-on');
+    await expect(sso.getByLabel('Issuer URL')).toHaveValue(storedOidc.issuer);
+    await expect(sso.getByLabel('Client secret')).toHaveValue('');
+    await expect(sso.getByText('Leave empty to keep the saved secret.')).toBeVisible();
+    await sso.getByLabel('Provider name').fill('Example Login');
+    await sso.getByRole('button', { name: 'Save' }).click();
+    await expect
+      .poll(() => settingsWrites(api))
+      .toEqual([{ oidc: { issuer: storedOidc.issuer, clientId: storedOidc.clientId, label: 'Example Login' } }]);
+  });
+
+  for (const { name, initial, edit } of [
+    { name: 'a changed client ID', initial: storedOidc, edit: { label: 'Client ID', value: 'other-client' } },
+    { name: 'a changed issuer', initial: storedOidc, edit: { label: 'Issuer URL', value: 'https://login.example.test' } },
+    { name: 'a secret the server can no longer open', initial: { ...storedOidc, clientSecretSet: false }, edit: undefined },
+  ]) {
+    test(`${name} needs the client secret again`, async ({ page }) => {
+      const api = await mockApi(page, settingsMock({ oidc: initial }));
+      await openInstanceSettings(page);
+      const sso = card(page, 'Single sign-on');
+      if (edit !== undefined) await sso.getByLabel(edit.label).fill(edit.value);
+      else await sso.getByLabel('Provider name').fill('Example Login');
+      await expect(sso.getByText('Leave empty to keep the saved secret.')).toHaveCount(0);
+      await sso.getByRole('button', { name: 'Save' }).click();
+      await expect(sso.getByText('Enter the client secret.')).toBeVisible();
+      expect(settingsWrites(api)).toEqual([]);
+    });
+  }
+
+  test('refuses an issuer that is not an https address', async ({ page }) => {
+    const api = await mockApi(page, settingsMock({ oidc: storedOidc }));
+    await openInstanceSettings(page);
+    const sso = card(page, 'Single sign-on');
+    await sso.getByLabel('Issuer URL').fill('http://id.example.test');
+    await sso.getByLabel('Client secret').fill('fixture-client-secret');
+    await sso.getByRole('button', { name: 'Save' }).click();
+    await expect(sso.getByText('Enter the issuer as an https:// address without a query or #fragment.')).toBeVisible();
+    expect(settingsWrites(api)).toEqual([]);
+  });
+
+  test('says when the provider cannot be read at the issuer', async ({ page }) => {
+    await mockApi(
+      page,
+      settingsMock({ oidc: storedOidc }, () => ({ status: 400, json: { error: 'oidcDiscoveryFailed' } })),
+    );
+    await openInstanceSettings(page);
+    const sso = card(page, 'Single sign-on');
+    await sso.getByLabel('Provider name').fill('Example Login');
+    await sso.getByRole('button', { name: 'Save' }).click();
+    await expect(sso.getByRole('alert')).toHaveText(
+      "Finance Tracker could not read the provider's settings at this issuer URL. Check the URL.",
+    );
+    await expect(sso.getByLabel('Provider name')).toHaveValue('Example Login');
+  });
+
+  test('turning single sign-on off asks first', async ({ page }) => {
+    const api = await mockApi(page, settingsMock({ oidc: storedOidc }));
+    await openInstanceSettings(page);
+    await card(page, 'Single sign-on').getByRole('button', { name: 'Turn off' }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Turn off single sign-on?' });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(settingsWrites(api)).toEqual([]);
+    await card(page, 'Single sign-on').getByRole('button', { name: 'Turn off' }).click();
+    await dialog.getByRole('button', { name: 'Turn off' }).click();
+    await expect.poll(() => settingsWrites(api)).toEqual([{ oidc: null }]);
+    await expect(dialog).toHaveCount(0);
+    await expect(card(page, 'Single sign-on').getByLabel('Issuer URL')).toHaveValue('');
+    await expect(page.getByRole('heading', { name: 'Single sign-on' })).toBeFocused();
+  });
+
+  test('without a public URL single sign-on shows what is missing instead of the fields', async ({ page }) => {
+    await mockApi(page, settingsMock({ publicUrl: null }));
+    await openInstanceSettings(page);
+    const sso = card(page, 'Single sign-on');
+    await expect(sso.getByText(messageFor('publicUrlMissing'))).toBeVisible();
+    await expect(sso.getByLabel('Issuer URL')).toHaveCount(0);
+  });
+
+  test('a failed load offers to try again', async ({ page }) => {
+    let fail = true;
+    await mockApi(page, {
+      'GET /api/admin/settings': () =>
+        fail ? { status: 400, json: { error: 'invalidRequest' } } : { status: 200, json: fixtureAdminSettings },
+    });
+    await page.goto('/admin/instance');
+    await expect(page.getByText('Instance settings could not be loaded')).toBeVisible();
+    fail = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { name: 'Bank access' })).toBeVisible();
   });
 });
