@@ -196,6 +196,11 @@ export function handleSessionReason(reason: FailureReason, { queryClient, router
   }
 }
 
+/** Whether `reason` is one `handleSessionReason` acts on: the work on the page cannot go on. */
+export function isSessionReason(reason: FailureReason): boolean {
+  return reason === 'signInRequired' || reason === 'passwordChangeRequired';
+}
+
 /** Runs `handleSessionReason` for every failed query and mutation; returns the unsubscribe. */
 export function watchSessionReasons(context: SessionContext): () => void {
   const onError = (error: unknown) => handleSessionReason(reasonOf(error), context);

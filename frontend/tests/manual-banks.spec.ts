@@ -279,6 +279,33 @@ test.describe('accounts without a bank that fail', () => {
       `Saved: ${cashTin.displayName}. Not saved: ${piggyBank.displayName}. ${messageFor('dayInvalid')}`,
     );
   });
+
+  test('a session that ends mid-save stops the remaining saves and opens the sign-in page', async ({ page }) => {
+    let signedIn = true;
+    const signedOut: MockReply = { status: 401, json: { error: 'signInRequired' } };
+    let manualRead: MockHandler | undefined;
+    const { api, manual } = await openBanks(page, {
+      accounts: [...fixtureManualAccounts, piggyBank],
+      overrides: {
+        'GET /api/auth/me': () => (signedIn ? { status: 200, json: fixtureMe } : signedOut),
+        'GET /api/bank-logins': () => (signedIn ? { status: 200, json: { logins: [fixtureLogin('synced')] } } : signedOut),
+        'GET /api/manual-accounts': async (request) => (signedIn ? ((await manualRead?.(request)) ?? { status: 500 }) : signedOut),
+        // The session ends with the first entry; every later call fails until the user signs in again.
+        'PUT /api/manual-accounts/:id/entries/:day': () => {
+          signedIn = false;
+          return signedOut;
+        },
+      },
+    });
+    manualRead = manual.handlers['GET /api/manual-accounts'];
+    await row(page, 'Accounts without a bank').getByRole('button', { name: 'Update balances' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Update balances' });
+    await dialog.getByLabel(cashTin.displayName, { exact: true }).fill('80');
+    await dialog.getByLabel(piggyBank.displayName, { exact: true }).fill('12,000');
+    await dialog.getByRole('button', { name: 'Save balances' }).click();
+    await expect(page).toHaveURL((url) => `${url.pathname}${url.search}` === '/sign-in?redirect=%2Fsettings%2Fbanks');
+    expect(writesOf(api.writes)).toEqual([['PUT', `/api/manual-accounts/${cashTin.id}/entries/${today}`, { amountMinor: '8000' }]]);
+  });
 });
 
 test.describe('amounts typed in the user locale', () => {

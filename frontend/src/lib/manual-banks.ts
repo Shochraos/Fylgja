@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tansta
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError, type FailureReason, reasonOf } from './api-errors';
+import { isSessionReason } from './session';
 
 // The signed-in user's manual banks and manual accounts, and every write on
 // them. Manual writes answer 204 without a body, so each write reads the list
@@ -81,7 +82,10 @@ export function useAddManualBank() {
         try {
           await createAccount(id, account);
         } catch (error) {
-          failed.push({ index, reason: reasonOf(error) });
+          const reason = reasonOf(error);
+          // The session ended: no later account can be added, and the session handler takes over.
+          if (isSessionReason(reason)) throw error;
+          failed.push({ index, reason });
         }
       }
       return { bankId: id, failed };
@@ -200,7 +204,10 @@ export function useSaveBalances() {
         try {
           await saveEntry(day, entry);
         } catch (error) {
-          failed.push({ accountId: entry.accountId, reason: reasonOf(error) });
+          const reason = reasonOf(error);
+          // The session ended: no later balance can be saved, and the session handler takes over.
+          if (isSessionReason(reason)) throw error;
+          failed.push({ accountId: entry.accountId, reason });
         }
       }
       return failed;
