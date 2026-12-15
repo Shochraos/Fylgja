@@ -89,6 +89,7 @@ export function PasswordChangeDialog({ username }: { readonly username: string }
               name="repeat"
               label="Repeat new password"
               autoComplete="new-password"
+              hint={false}
               error={mismatch ? mismatchMessage : undefined}
             />
           </FieldGroup>

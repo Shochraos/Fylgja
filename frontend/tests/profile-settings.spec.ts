@@ -49,17 +49,23 @@ const nameInput = (page: Page) => page.getByRole('textbox', { name: 'Name' });
 const regionSelect = (page: Page) => page.getByRole('combobox', { name: /^Language and region/ });
 const weekSelect = (page: Page) => page.getByRole('combobox', { name: /^Week starts on/ });
 const saveButton = (page: Page) => page.getByRole('button', { name: 'Save profile' });
+/** Every photo read of the page, as its query string, in order. */
+function recordPhotoReads(page: Page): string[] {
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/profile/photo' && request.method() === 'GET') reads.push(url.search);
+  });
+  return reads;
+}
+
 const writesOf = (writes: readonly { method: string; path: string; body: unknown }[]) =>
   writes.map(({ method, path, body }) => [method, path, body]);
 
 test.describe('photo', () => {
   test('uploading a PNG sends it as base64 and the header shows the new photo', async ({ page }) => {
     const api = await mockApi(page, signedInAs({ hasPhoto: true }));
-    const photoReads: string[] = [];
-    page.on('request', (request) => {
-      const url = new URL(request.url());
-      if (url.pathname === '/api/profile/photo' && request.method() === 'GET') photoReads.push(url.search);
-    });
+    const photoReads = recordPhotoReads(page);
     await openProfile(page);
     await expect.poll(() => photoReads.length).toBeGreaterThan(0);
     const readsBefore = new Set(photoReads);
@@ -98,6 +104,80 @@ test.describe('photo', () => {
     await expect.poll(() => writesOf(api.writes)).toEqual([['DELETE', '/api/profile/photo', undefined]]);
     await expect(page.getByRole('button', { name: 'Remove photo' })).toBeHidden();
     await expect(page.getByRole('button', { name: `Account menu for ${fixtureUser.displayName}` })).toHaveText('TA');
+  });
+
+  for (const { reason, status } of [
+    { reason: 'photoInvalid', status: 400 },
+    { reason: 'photoTooLarge', status: 413 },
+  ] as const) {
+    test(`a ${reason} refusal from the server says why and keeps the old photo`, async ({ page }) => {
+      const api = await mockApi(page, {
+        ...signedInAs({ hasPhoto: true }),
+        'PUT /api/profile/photo': () => ({ status, json: { error: reason } }),
+      });
+      const photoReads = recordPhotoReads(page);
+      await openProfile(page);
+      const headerPhoto = page.getByRole('button', { name: `Account menu for ${fixtureUser.displayName}` }).locator('img');
+      await expect(headerPhoto).toBeVisible();
+      const readsBefore = new Set(photoReads);
+
+      await photoInput(page).setInputFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: pngBytes });
+      await expect(page.getByText(messageFor(reason))).toBeVisible();
+      expect(writesOf(api.writes)).toEqual([['PUT', '/api/profile/photo', { contentType: 'image/png', data: pngBase64 }]]);
+      await page.waitForTimeout(200);
+      // The old photo stays: same address, no new read, and the Remove button is still there.
+      await expect(headerPhoto).toBeVisible();
+      expect(photoReads.filter((search) => !readsBefore.has(search))).toEqual([]);
+      await expect(page.getByRole('button', { name: 'Remove photo' })).toBeVisible();
+    });
+  }
+
+  test('another user signed in later in the same tab gets their own photo address', async ({ page }) => {
+    const userA = fixtureUser;
+    const userB: MeResponse['user'] = {
+      ...fixtureUser,
+      id: '7c4e2b91-0d3f-4a58-b6e7-2f1a9c8d5e03',
+      username: 'testperson.beta',
+      displayName: 'Testperson Beta',
+    };
+    let current: MeResponse['user'] | null = userA;
+    await mockApi(page, {
+      'GET /api/auth/me': () =>
+        current === null
+          ? { status: 401, json: { error: 'signInRequired' } }
+          : { status: 200, json: { ...fixtureMe, hasPhoto: true, user: current } },
+      'GET /api/profile/photo': () => photoReply,
+      'POST /api/auth/logout': () => {
+        current = null;
+        return { status: 204 };
+      },
+      'POST /api/auth/login': () => {
+        current = userB;
+        return { status: 200, json: { user: userB } };
+      },
+    });
+    const photoReads = recordPhotoReads(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openProfile(page);
+    await expect(page.getByRole('button', { name: `Account menu for ${userA.displayName}` }).locator('img')).toBeVisible();
+    const readsOfA = [...photoReads];
+    expect(readsOfA.length).toBeGreaterThan(0);
+
+    await page.getByRole('button', { name: `Account menu for ${userA.displayName}` }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL((url) => url.pathname === '/sign-in');
+    await page.getByLabel('Username', { exact: true }).fill(userB.username);
+    await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: `Account menu for ${userB.displayName}` }).locator('img')).toBeVisible();
+
+    const readsOfB = photoReads.slice(readsOfA.length);
+    expect(readsOfB.length).toBeGreaterThan(0);
+    for (const search of readsOfA) expect(new URLSearchParams(search).get('u')).toBe(userA.id);
+    for (const search of readsOfB) {
+      expect(new URLSearchParams(search).get('u')).toBe(userB.id);
+      expect(readsOfA).not.toContain(search);
+    }
   });
 });
 
@@ -214,6 +294,8 @@ test.describe('password', () => {
     const next = dialog.getByLabel('New password', { exact: true });
     const repeat = dialog.getByLabel('Repeat new password', { exact: true });
     const submit = dialog.getByRole('button', { name: 'Change password' });
+    // The length hint shows once, under the new password, not again under the repeat.
+    await expect(dialog.getByText('12 to 256 characters')).toHaveCount(1);
 
     await current.fill('old password value');
     await next.fill('new password value');

@@ -1,5 +1,5 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { usePhotoVersion } from '@/lib/profile';
+import { usePhotoUrl } from '@/lib/profile';
 
 interface UserAvatarProps {
   readonly displayName: string;
@@ -20,14 +20,15 @@ function initialsOf(displayName: string): string {
 
 /**
  * The user's profile photo when they uploaded one, their initials otherwise.
- * The photo's address carries this page load's photo version, so after a
- * change every avatar loads the new photo instead of a cached copy.
+ * The photo's address names the signed-in user and this page load's photo
+ * version, so after a change, or for another user signed in later in this
+ * tab, every avatar loads the right photo instead of a cached copy.
  */
 export function UserAvatar({ displayName, hasPhoto, large = false }: UserAvatarProps) {
-  const version = usePhotoVersion();
+  const photoUrl = usePhotoUrl();
   return (
     <Avatar size={large ? 'xl' : 'default'}>
-      {hasPhoto ? <AvatarImage src={`/api/profile/photo?v=${version}`} alt="" /> : null}
+      {hasPhoto && photoUrl !== undefined ? <AvatarImage src={photoUrl} alt="" /> : null}
       <AvatarFallback>{initialsOf(displayName)}</AvatarFallback>
     </Avatar>
   );

@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { api } from './api';
 import { apiError } from './api-errors';
 import type { PhotoUpload } from './photo-file';
-import { type Me, meQueryKey } from './session';
+import { type Me, meQueryKey, useMe } from './session';
 
 // The profile writes of the signed-in user (photo upload and removal, display
 // name) and what the page shows after them: the cached user and the photo
@@ -28,13 +28,24 @@ function advancePhotoVersion(): void {
   for (const listener of photoVersionListeners) listener();
 }
 
-/** The photo version of this page load; `/api/profile/photo?v=<version>` is the photo's current address. */
+/** The photo version of this page load; a new one after every photo change. */
 export function usePhotoVersion(): number {
   return useSyncExternalStore(
     subscribePhotoVersion,
     () => photoVersion,
     () => 0,
   );
+}
+
+/**
+ * The signed-in user's photo address. It names the user and this page load's
+ * photo version, so neither another user signed in later in this tab nor an
+ * earlier photo of this user can come from the browser's image cache.
+ */
+export function usePhotoUrl(): string | undefined {
+  const userId = useMe().data?.user.id;
+  const version = usePhotoVersion();
+  return userId === undefined ? undefined : `/api/profile/photo?u=${encodeURIComponent(userId)}&v=${version}`;
 }
 
 /** After a photo change: a new version, the cached user's `hasPhoto`, then a fresh read of the user. */
