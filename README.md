@@ -42,7 +42,7 @@ To check the bank reader without contacting ING, run the offline verifier descri
 
 ## Architecture
 
-The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and PostgreSQL in another, unless you use your own server. The settings that an admin changes live in `config.yaml` on a volume of the app container. The API server also serves the web app, a mobile-first TanStack Start frontend built from `frontend/`, on the same port. A separate Python ML component is an option, not a plan yet.
+The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server, with the live check beside it, in one container and PostgreSQL in another, unless you use your own server. The settings that an admin changes live in `config.yaml` on a volume of the app container. The API server also serves the web app, a mobile-first TanStack Start frontend built from `frontend/`, on the same port. A separate Python ML component is an option, not a plan yet. [Architecture](docs/architecture.md) describes the modules in detail for contributors.
 
 ### Tech stack
 
