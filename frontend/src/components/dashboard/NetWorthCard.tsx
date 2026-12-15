@@ -10,7 +10,7 @@ import { type HistoryMonths, type Overview, useNetWorthHistory } from '@/lib/das
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import { allocationShares, depotPaidIn, historyBars, itemNames, type NetWorthTotal, previousMonthEnd } from '@/lib/net-worth-figures';
-import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
+import { useShownAmount, useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
 import { AllocationBar, assetBuckets } from './AllocationBar';
@@ -82,17 +82,10 @@ function directionOf(minor: string): Direction {
 
 const directionColour: Record<Direction, string | null> = { up: 'text-positive', down: 'text-negative', unchanged: null };
 
-/** `amount` with a plus sign when it rises; a masked amount keeps no sign. */
-function useSignedAmount(): (minor: string, currency: string) => string {
-  const shown = useShownAmount();
-  const hidden = useAmountsHidden();
-  return (minor, currency) => (directionOf(minor) === 'up' && !hidden ? `+${shown(minor, currency)}` : shown(minor, currency));
-}
-
 /** One currency's total and its change since the last month end. */
 function Headline({ total, since }: { readonly total: NetWorthTotal; readonly since: string }) {
   const shown = useShownAmount();
-  const signed = useSignedAmount();
+  const signed = useShownChange();
   const change = total.changeSinceMonthEnd;
   const direction = change === null ? null : directionOf(change.amountMinor);
   return (
@@ -226,7 +219,7 @@ interface PaidInProps {
 /** What the counted holdings were bought for, and what they gained. */
 function PaidIn({ paidIn, gain, currency }: PaidInProps) {
   const shown = useShownAmount();
-  const signed = useSignedAmount();
+  const signed = useShownChange();
   return (
     <dd className="mt-1 w-full pl-5 text-xs text-muted-foreground tabular-nums">
       <span>{shown(paidIn, currency)} paid in</span> ·{' '}

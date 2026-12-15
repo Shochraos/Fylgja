@@ -20,3 +20,17 @@ export function useShownAmount(): (minor: string, currency: string) => string {
   const locale = useLocale();
   return useCallback((minor, currency) => (hidden ? hiddenAmount : formatAmount(minor, currency, locale)), [hidden, locale]);
 }
+
+/**
+ * Formats a change in `minor` units of `currency`: a plus sign when it rises,
+ * a true minus when it falls, or `••••` while amounts are hidden. A masked
+ * change keeps no sign, so it says nothing about the direction either.
+ */
+export function useShownChange(): (minor: string, currency: string) => string {
+  const hidden = useAmountsHidden();
+  const shown = useShownAmount();
+  return useCallback(
+    (minor, currency) => (!hidden && BigInt(minor) > 0n ? `+${shown(minor, currency)}` : shown(minor, currency)),
+    [hidden, shown],
+  );
+}

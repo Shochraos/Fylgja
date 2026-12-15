@@ -8,7 +8,7 @@ import type { Overview } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import { maskedNumber } from '@/lib/masked-number';
-import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
+import { useShownAmount, useShownChange } from '@/lib/shown-amount';
 
 // One account, depot or manual account in the dashboard's banks card: its
 // type, name, kind and masked number, its balance with the day it is from when
@@ -79,12 +79,9 @@ export function AccountItem({ item }: { readonly item: OverviewItem }) {
   const titleId = useId();
   const locale = useLocale();
   const shown = useShownAmount();
-  const hidden = useAmountsHidden();
+  const signed = useShownChange();
   const today = todayInBerlin();
   const { icon: Icon, kind, balance, day, figure } = factsOf(item);
-  // A masked amount keeps no sign, so it says nothing about the direction either.
-  const signed = ({ amountMinor, currency }: Amount) =>
-    !hidden && BigInt(amountMinor) > 0n ? `+${shown(amountMinor, currency)}` : shown(amountMinor, currency);
 
   return (
     <li aria-labelledby={titleId}>
@@ -107,7 +104,7 @@ export function AccountItem({ item }: { readonly item: OverviewItem }) {
             {balance === null ? null : <span className="font-medium tabular-nums">{shown(balance.amountMinor, balance.currency)}</span>}
             {figure === null ? null : (
               <span className="text-xs text-muted-foreground tabular-nums">
-                {signed(figure.amount)} {figure.label}
+                {signed(figure.amount.amountMinor, figure.amount.currency)} {figure.label}
               </span>
             )}
           </div>

@@ -13,7 +13,7 @@ import { todayInBerlin } from '@/lib/berlin-day';
 import { type Categories, type Overview, type RecentTransactions, useCategories, useRecentTransactions } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
-import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
+import { useAmountsHidden, useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 
 // The dashboard's recent transactions: the newest entries of the accounts the
@@ -136,13 +136,12 @@ interface EntryRowProps {
 function EntryRow({ entry, names }: EntryRowProps) {
   const titleId = useId();
   const locale = useLocale();
-  const shown = useShownAmount();
+  const signed = useShownChange();
   const hidden = useAmountsHidden();
   const today = todayInBerlin();
   const day = dayOf(entry);
   const rises = BigInt(entry.amountMinor) > 0n;
-  // A masked amount keeps no sign, so it says nothing about the direction either.
-  const amount = rises && !hidden ? `+${shown(entry.amountMinor, entry.currency)}` : shown(entry.amountMinor, entry.currency);
+  const amount = signed(entry.amountMinor, entry.currency);
   // Pending entries cannot carry a category, so their line names none.
   const category = entry.kind === 'booked' ? (entry.categoryId === null ? null : (names.get(entry.categoryId) ?? null)) : undefined;
 

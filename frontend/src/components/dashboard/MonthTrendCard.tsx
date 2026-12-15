@@ -14,7 +14,7 @@ import { type CashBalance, type Overview, useCashBalance } from '@/lib/dashboard
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import { type MonthTrend, monthTrend, oldestTrendMonth, shiftMonth, trendLogins } from '@/lib/month-trend';
-import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
+import { useAmountsHidden, useShownAmount, useShownChange } from '@/lib/shown-amount';
 import type { BankLogin } from '@/lib/sync-state';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
@@ -217,11 +217,9 @@ interface FigureProps {
 
 /** One change figure; a figure without both sides is not shown. */
 function Figure({ label, amountMinor, currency }: FigureProps) {
-  const shown = useShownAmount();
-  const hidden = useAmountsHidden();
+  const signed = useShownChange();
   if (amountMinor === null) return null;
   const direction = directionOf(amountMinor);
-  const text = shown(amountMinor, currency);
   return (
     <div>
       <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -233,7 +231,7 @@ function Figure({ label, amountMinor, currency }: FigureProps) {
       >
         {direction === 'up' ? <ArrowUpRightIcon aria-hidden="true" strokeWidth={2} /> : null}
         {direction === 'down' ? <ArrowDownRightIcon aria-hidden="true" strokeWidth={2} /> : null}
-        {direction === 'up' && !hidden ? `+${text}` : text}
+        {signed(amountMinor, currency)}
       </dd>
     </div>
   );
