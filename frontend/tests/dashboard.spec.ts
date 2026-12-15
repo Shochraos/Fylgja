@@ -98,6 +98,27 @@ test('a finished run refreshes the dashboard', async ({ page }) => {
   await expect.poll(() => overview.reads(), { timeout: 10_000 }).toBe(2);
 });
 
+test('two option changes before the page renders again keep both', async ({ page }) => {
+  const mocked = await mockApi(page);
+  await page.goto('/');
+
+  const settings = page.getByRole('complementary', { name: 'Page settings' });
+  const compare = settings.getByRole('switch', { name: 'Compare with last month', exact: true });
+  const weekends = settings.getByRole('switch', { name: 'Shade weekends', exact: true });
+  await expect(weekends).toBeChecked();
+  // Both clicks run in one task, so the page cannot render between them.
+  const second = await weekends.elementHandle();
+  await compare.evaluate((first, other) => {
+    (first as HTMLElement).click();
+    (other as HTMLElement | null)?.click();
+  }, second);
+
+  await expect.poll(() => mocked.writes.length).toBe(2);
+  expect(mocked.writes.at(-1)?.body).toMatchObject({ compareLastMonth: false, shadeWeekends: false });
+  await expect(compare).not.toBeChecked();
+  await expect(weekends).not.toBeChecked();
+});
+
 // Tuesday 15 December 2026, 11:00 in Berlin.
 const now = new Date('2026-12-15T10:00:00Z');
 const today = '2026-12-15';

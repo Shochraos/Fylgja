@@ -21,7 +21,7 @@ export type ViewOptions<P extends ViewPage> = P extends 'dashboard' ? DashboardV
 export interface ViewOptionsControl<O> {
   /** The options shown now; `undefined` until the first read answers. */
   readonly options: O | undefined;
-  /** Shows `next` merged into the shown options at once and saves the whole object. */
+  /** Shows `next` merged into the cached options at once and saves the whole object. */
   readonly change: (next: Partial<O>) => void;
   /** Puts the page back to its defaults: deletes the stored options, then reads them again. */
   readonly reset: () => void;
@@ -145,12 +145,14 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
   return {
     options: shown,
     change: (next) => {
-      if (page === null || shown === undefined) return;
+      // The cache, not this render's options: a second change before the next render builds on the first.
+      const current = page === null ? undefined : queryClient.getQueryData<AnyViewOptions>(queryKey);
+      if (page === null || current === undefined) return;
       // The first change of a run remembers what the server confirmed before it.
-      if (pendingSaves(queryClient, page) === 0) confirmedOf(queryClient).set(page, shown);
+      if (pendingSaves(queryClient, page) === 0) confirmedOf(queryClient).set(page, current);
       void queryClient.cancelQueries({ queryKey });
       // `next` holds keys of the page's own options only, so the merge keeps the page's shape.
-      const options = { ...shown, ...next } as AnyViewOptions;
+      const options = { ...current, ...next } as AnyViewOptions;
       queryClient.setQueryData(queryKey, options);
       save.mutate({ kind: 'put', options });
     },
