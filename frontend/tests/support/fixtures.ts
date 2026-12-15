@@ -1,5 +1,6 @@
 import type { InferResponseType } from 'hono/client';
 import type { Api } from '../../src/lib/api';
+import { todayInBerlin } from '../../src/lib/berlin-day';
 
 // Mocked API answers, typed from the backend's routes through `AppType`, so a
 // backend change to a response shape breaks the typecheck of these fixtures.
@@ -19,6 +20,12 @@ export type ManualAccount = ManualListingResponse['accounts'][number];
 export type AdminSettingsResponse = InferResponseType<Api['api']['admin']['settings']['$get'], 200>;
 export type AdminUsersResponse = InferResponseType<Api['api']['admin']['users']['$get'], 200>;
 export type AdminUser = AdminUsersResponse['users'][number];
+export type OverviewResponse = InferResponseType<Api['api']['overview']['$get'], 200>;
+export type OverviewBankGroup = OverviewResponse['banks'][number];
+export type CashBalanceResponse = InferResponseType<Api['api']['cash-balance']['$get'], 200>;
+export type NetWorthHistoryResponse = InferResponseType<Api['api']['net-worth']['history']['$get'], 200>;
+export type TransactionsResponse = InferResponseType<Api['api']['transactions']['$get'], 200>;
+export type CategoriesResponse = InferResponseType<Api['api']['categories']['$get'], 200>;
 
 export const fixtureUser: MeResponse['user'] = {
   id: '0b6c1a52-3f0e-4d7a-9c2b-5e8f1d4a7c01',
@@ -240,3 +247,308 @@ export const fixtureManualAccounts: readonly ManualAccount[] = [
     latest: null,
   },
 ];
+
+// The dashboard's reads. Figures are synthetic; the cash balance follows the
+// month it is asked for, so specs that open `/` on any real day get a chart.
+
+const everydayAccountId = '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a';
+const lastObserved = '2026-12-14T05:00:30.000Z';
+const lastSynced = '2026-12-14T05:00:40.000Z';
+const eur = (amountMinor: string) => ({ amountMinor, currency: 'EUR' });
+const owned = { role: 'owner', sharedBy: null } as const;
+const sharer = { username: 'testperson.beta', displayName: 'Testperson Beta' };
+
+/** The fixture login's overview group: the everyday account, a savings account and a depot. */
+export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): OverviewBankGroup {
+  const { accounts: _accounts, depots: _depots, ...login } = fixtureLogin(state);
+  return {
+    ...login,
+    lastCompleteSync: lastSynced,
+    subtotals: [eur('3221660')],
+    items: [
+      {
+        ...owned,
+        kind: 'account',
+        id: everydayAccountId,
+        accountKind: 'checking',
+        displayName: 'Alpha Everyday Account',
+        iban: 'DE89370400440532013000',
+        currency: 'EUR',
+        counted: true,
+        balance: { ...eur('128450'), observedAt: lastObserved },
+        monthChange: eur('-41210'),
+        through: '2026-12-13',
+        lastCompleteSync: lastSynced,
+      },
+      {
+        ...owned,
+        kind: 'account',
+        id: 'a2b3c4d5-6e7f-4a8b-9c0d-1e2f3a4b5c6d',
+        accountKind: 'savings',
+        displayName: 'Alpha Savings Account',
+        iban: 'DE02120300000000202051',
+        currency: 'EUR',
+        counted: true,
+        balance: { ...eur('1250000'), observedAt: lastObserved },
+        monthChange: eur('25000'),
+        through: '2026-12-13',
+        lastCompleteSync: lastSynced,
+      },
+      {
+        ...owned,
+        kind: 'depot',
+        id: 'b3c4d5e6-7f8a-4b9c-8d1e-2f3a4b5c6d7e',
+        displayName: 'Alpha Depot',
+        depotNumber: '5550001234',
+        counted: true,
+        value: { ...eur('1843210'), statementDate: '2026-12-12' },
+        paidIn: eur('1500000'),
+        gain: eur('343210'),
+        monthChange: eur('12050'),
+        lastCompleteSync: lastSynced,
+      },
+    ],
+  };
+}
+
+/** A joint account the fixture user co-owns and another user syncs: no login of the user's own. */
+export const fixtureCodeGroup: OverviewBankGroup = {
+  id: null,
+  login: null,
+  bankCode: '50010517',
+  lastCompleteSync: '2026-12-13T05:10:00.000Z',
+  subtotals: [eur('342000')],
+  items: [
+    {
+      role: 'owner',
+      sharedBy: sharer,
+      kind: 'account',
+      id: 'c4d5e6f7-8a9b-4c0d-9e2f-3a4b5c6d7e8f',
+      accountKind: 'checking',
+      displayName: 'Alpha Joint Account',
+      iban: 'DE75512108001245126199',
+      currency: 'EUR',
+      counted: true,
+      balance: { ...eur('342000'), observedAt: '2026-12-13T05:09:30.000Z' },
+      monthChange: eur('-8000'),
+      through: '2026-12-12',
+      lastCompleteSync: '2026-12-13T05:10:00.000Z',
+    },
+  ],
+};
+
+export const fixtureManualGroup: OverviewResponse['manual'][number] = {
+  bank: fixtureManualBank,
+  lastEntryDay: '2026-11-03',
+  subtotals: [eur('2931875')],
+  items: [
+    {
+      ...owned,
+      kind: 'manual',
+      id: '4b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e',
+      accountKind: 'securities',
+      displayName: 'Alpha Broker',
+      currency: 'EUR',
+      counted: true,
+      balance: { ...eur('2431875'), day: '2026-11-03' },
+      paidIn: eur('2000000'),
+      gain: eur('431875'),
+      monthChange: eur('31875'),
+    },
+    {
+      ...owned,
+      kind: 'manual',
+      id: '5c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f',
+      accountKind: 'savings',
+      displayName: 'Alpha Savings Box',
+      currency: 'EUR',
+      counted: true,
+      balance: { ...eur('500000'), day: '2026-10-28' },
+      paidIn: null,
+      gain: null,
+      monthChange: eur('0'),
+    },
+  ],
+};
+
+export const fixtureSharedGroup: OverviewResponse['shared'][number] = {
+  sharedBy: sharer,
+  items: [
+    {
+      role: 'viewer',
+      sharedBy: sharer,
+      kind: 'account',
+      id: 'd5e6f7a8-9b0c-4d1e-8f3a-4b5c6d7e8f90',
+      accountKind: 'savings',
+      displayName: 'Beta Holiday Account',
+      iban: 'DE12500105170648489890',
+      currency: 'EUR',
+      counted: false,
+      balance: { ...eur('91000'), observedAt: '2026-12-13T05:09:30.000Z' },
+      monthChange: eur('4000'),
+      through: '2026-12-12',
+      lastCompleteSync: '2026-12-13T05:10:00.000Z',
+    },
+  ],
+};
+
+/** One held login, one co-owned account another user syncs, one manual bank and one share, all in EUR. */
+export const fixtureOverview: OverviewResponse = {
+  banks: [fixtureLoginGroup(), fixtureCodeGroup],
+  manual: [fixtureManualGroup],
+  shared: [fixtureSharedGroup],
+  netWorth: {
+    totals: [
+      {
+        currency: 'EUR',
+        total: eur('6495535'),
+        changeSinceMonthEnd: eur('19715'),
+        split: {
+          cash: eur('470450'),
+          savings: eur('1750000'),
+          investments: eur('4275085'),
+          liabilities: null,
+          other: null,
+        },
+      },
+    ],
+    missing: [],
+    changeMissing: [],
+  },
+};
+
+/** No bank group, no manual account and nothing shared: the dashboard's first run. */
+export const fixtureEmptyOverview: OverviewResponse = {
+  banks: [],
+  manual: [],
+  shared: [],
+  netWorth: { totals: [], missing: [], changeMissing: [] },
+};
+
+function daysOf(month: string): string[] {
+  const [year = 0, monthNumber = 0] = month.split('-').map(Number);
+  const length = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  return Array.from({ length }, (_, index) => `${month}-${String(index + 1).padStart(2, '0')}`);
+}
+
+function monthBefore(month: string): string {
+  const [year = 0, monthNumber = 0] = month.split('-').map(Number);
+  const first = new Date(Date.UTC(year, monthNumber - 2, 1));
+  return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** A synthetic end-of-day balance: spending through the month, salary from the 27th. */
+function balanceOn(day: string): string {
+  const date = Number(day.slice(8));
+  const spending = date * 3_150 + ((date * 7) % 5) * 1_240;
+  return String(182_000 - spending + (date >= 27 ? 320_000 : 0));
+}
+
+function balanceDays(month: string, today: string): CashBalanceResponse['days'] {
+  return daysOf(month).map((day) => ({ day, amountMinor: day <= today ? balanceOn(day) : null }));
+}
+
+/** The everyday account's cash balance for `month` (`YYYY-MM`): every day through `today` known, later days `null`. */
+export function fixtureCashBalance(month: string, today: string = todayInBerlin()): CashBalanceResponse {
+  return {
+    month,
+    currency: 'EUR',
+    days: balanceDays(month, today),
+    previousDays: balanceDays(monthBefore(month), today),
+    current: { amountMinor: balanceOn(today), observedAt: `${today}T05:00:30.000Z` },
+  };
+}
+
+/** Twelve month ends and today: two before the first sync, one that leaves out the manual savings box. */
+export const fixtureNetWorthHistory: NetWorthHistoryResponse = {
+  points: [
+    { day: '2025-12-31', totals: [], missing: [] },
+    { day: '2026-01-31', totals: [], missing: [] },
+    { day: '2026-02-28', totals: [eur('5120400')], missing: [] },
+    { day: '2026-03-31', totals: [eur('5241800')], missing: [] },
+    { day: '2026-04-30', totals: [eur('5198300')], missing: [] },
+    { day: '2026-05-31', totals: [eur('4702150')], missing: ['Alpha Savings Box'] },
+    { day: '2026-06-30', totals: [eur('5402600')], missing: [] },
+    { day: '2026-07-31', totals: [eur('5588100')], missing: [] },
+    { day: '2026-08-31', totals: [eur('5731450')], missing: [] },
+    { day: '2026-09-30', totals: [eur('5893200')], missing: [] },
+    { day: '2026-10-31', totals: [eur('6120900')], missing: [] },
+    { day: '2026-11-30', totals: [eur('6475820')], missing: [] },
+    { day: '2026-12-14', totals: [eur('6495535')], missing: [] },
+  ],
+};
+
+const transferCategoryId = 'e6f7a8b9-0c1d-4e2f-9a4b-5c6d7e8f9a01';
+const groceriesCategoryId = 'f7a8b9c0-1d2e-4f3a-8b5c-6d7e8f9a0b12';
+const housingCategoryId = '08b9c0d1-2e3f-4a4b-9c6d-7e8f9a0b1c23';
+
+/** Transfer first, then the user's own categories by name. */
+export const fixtureCategories: CategoriesResponse = {
+  categories: [
+    { id: transferCategoryId, name: 'Transfer', colour: 1, builtIn: 'transfer' },
+    { id: groceriesCategoryId, name: 'Groceries', colour: 2, builtIn: null },
+    { id: housingCategoryId, name: 'Housing', colour: 3, builtIn: null },
+  ],
+};
+
+const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' };
+
+/** Two pending entries, then three booked ones, newest first; seven bookings this month still lack a category. */
+export const fixtureTransactions: TransactionsResponse = {
+  uncategorized: 7,
+  transactions: [
+    {
+      kind: 'pending',
+      account: everyday,
+      position: 1,
+      bookingDate: '2026-12-14',
+      valueDate: '2026-12-14',
+      amountMinor: '-2499',
+      currency: 'EUR',
+      description: 'Testshop Online',
+    },
+    {
+      kind: 'pending',
+      account: everyday,
+      position: 2,
+      bookingDate: null,
+      valueDate: '2026-12-13',
+      amountMinor: '-1250',
+      currency: 'EUR',
+      description: null,
+    },
+    {
+      kind: 'booked',
+      account: everyday,
+      id: '19c0d1e2-3f4a-4b5c-8d7e-8f9a0b1c2d34',
+      bookingDate: '2026-12-12',
+      valueDate: '2026-12-12',
+      amountMinor: '-6418',
+      currency: 'EUR',
+      description: 'Testmarkt Filiale 12',
+      categoryId: groceriesCategoryId,
+    },
+    {
+      kind: 'booked',
+      account: everyday,
+      id: '2ad1e2f3-4a5b-4c6d-9e8f-9a0b1c2d3e45',
+      bookingDate: '2026-12-11',
+      valueDate: '2026-12-11',
+      amountMinor: '50000',
+      currency: 'EUR',
+      description: 'Transfer from Alpha Savings Account',
+      categoryId: transferCategoryId,
+    },
+    {
+      kind: 'booked',
+      account: everyday,
+      id: '3be2f3a4-5b6c-4d7e-8f9a-0b1c2d3e4f56',
+      bookingDate: '2026-12-10',
+      valueDate: '2026-12-10',
+      amountMinor: '-89000',
+      currency: 'EUR',
+      description: 'Rent December',
+      categoryId: null,
+    },
+  ],
+};
