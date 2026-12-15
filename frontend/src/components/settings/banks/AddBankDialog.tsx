@@ -29,7 +29,7 @@ interface AddBankDialogProps {
 export function AddBankDialog({ open, onOpenChange, onAdded }: AddBankDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-svh overflow-y-auto sm:max-w-md">
+      <DialogContent className="sm:max-w-md">
         <AddBankForm
           onAdded={(login) => {
             onOpenChange(false);

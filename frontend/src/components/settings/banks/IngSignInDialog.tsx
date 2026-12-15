@@ -31,7 +31,7 @@ interface IngSignInDialogProps {
 export function IngSignInDialog({ login, open, onOpenChange, onChangeLogin, recovered = false }: IngSignInDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-svh overflow-y-auto sm:max-w-md">
+      <DialogContent className="sm:max-w-md">
         <SignInSteps login={login} recovered={recovered} onClose={() => onOpenChange(false)} onChangeLogin={onChangeLogin} />
       </DialogContent>
     </Dialog>

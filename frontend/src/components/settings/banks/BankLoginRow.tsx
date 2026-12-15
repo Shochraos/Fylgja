@@ -14,7 +14,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { automaticSyncLineOf, type PrimaryAction, primaryActionOf } from '@/lib/bank-login-action';
+import { automaticSyncLineOf, type PrimaryAction, primaryActionOf, webSignInLineOf } from '@/lib/bank-login-action';
 import { useRecoverBankLogin, useSyncNow } from '@/lib/bank-login-actions';
 import { formatInstant } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
@@ -80,6 +80,7 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
 
   const action = primaryActionOf(login);
   const state = syncStateOf(login);
+  const webSignInLine = webSignInLineOf(login, locale);
   const busy = sync.isPending || recover.isPending || listingPending;
   const pending: Readonly<Record<RowAction, boolean>> = {
     signIn: false,
@@ -153,6 +154,7 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
             ))}
           </ItemDescription>
           <ItemDescription>{automaticSyncLineOf(login)}</ItemDescription>
+          {webSignInLine === null ? null : <ItemDescription>{webSignInLine}</ItemDescription>}
         </ItemContent>
         {/* On a phone the actions take their own line under the text, so the text keeps the row's width. */}
         <ItemActions className="@max-md/main:ml-12.5 @max-md/main:basis-full">

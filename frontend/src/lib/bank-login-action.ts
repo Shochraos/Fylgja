@@ -1,7 +1,9 @@
+import { formatInstantDay } from './format';
 import type { BankLogin } from './sync-state';
 
 // What a bank login asks of its holder next: the one action its row offers,
-// how the sign-in dialog reads for it, and the line about its automatic sync.
+// how the sign-in dialog reads for it, and the lines about its automatic sync
+// and its online-banking sign-in.
 
 export type PrimaryAction = 'none' | 'signIn' | 'addLogin' | 'recover' | 'syncNow' | 'chooseAccounts';
 
@@ -43,4 +45,18 @@ export function automaticSyncLineOf(login: BankLogin): string {
   if (!login.sync.enabled) return 'Automatic sync off';
   if (login.authHalted || login.approvalNeededSince !== null || login.interrupted) return 'Automatic sync paused until you sign in';
   return `Automatic sync at ${login.sync.time}`;
+}
+
+/** "Sign in to ING by 16 Dec 2026" while the 90-day sign-in is due soon, "ING sign-in overdue since …" once it is late. */
+export function webSignInLineOf(login: BankLogin, locale: string): string | null {
+  const dueAt = login.webSignIn?.dueAt ?? null;
+  if (dueAt === null) return null;
+  switch (login.webSignIn?.status) {
+    case 'dueSoon':
+      return `Sign in to ING by ${formatInstantDay(dueAt, locale)}`;
+    case 'overdue':
+      return `ING sign-in overdue since ${formatInstantDay(dueAt, locale)}`;
+    default:
+      return null;
+  }
 }

@@ -1,10 +1,11 @@
 import { LandmarkIcon, PlusIcon } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
 import { EmptyState } from '@/components/states/EmptyState';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardDescription, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { FocusReturnContext } from '@/hooks/focus-return';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { useStartListing } from '@/lib/bank-login-actions';
@@ -27,6 +28,9 @@ const noChoice = () => {};
  */
 export function BankConnections({ openChooseAccounts = noChoice }: BankConnectionsProps) {
   const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // A dialog whose opener left (a removed row, a busy button) hands focus to the card's heading.
+  const focusHeading = useCallback(() => heading.current?.focus(), []);
   const logins = useBankLogins();
   const listing = useStartListing();
   const [adding, setAdding] = useState(false);
@@ -44,34 +48,36 @@ export function BankConnections({ openChooseAccounts = noChoice }: BankConnectio
   );
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
-        <CardHeader>
-          <h2 id={headingId} className="text-base leading-snug font-semibold">
-            Bank connections
-          </h2>
-          <CardDescription>Read-only. Finance Tracker cannot make payments.</CardDescription>
-          <CardAction>{addBank}</CardAction>
-        </CardHeader>
-        <BankLoginList
-          logins={logins.data}
-          failed={logins.isError}
-          error={logins.error}
-          retry={() => void logins.refetch()}
-          addBank={addBank}
-          renderRow={(login) => (
-            <BankLoginRow
-              key={login.id}
-              login={login}
-              onChooseAccounts={chooseAccounts}
-              listingPending={listing.isPending && listing.variables === login.id}
-              listingFailure={listingFailureOf(login.id)}
-            />
-          )}
-        />
-      </Card>
-      <AddBankDialog open={adding} onOpenChange={setAdding} onAdded={(login) => chooseAccounts(login.id)} />
-    </section>
+    <FocusReturnContext value={focusHeading}>
+      <section aria-labelledby={headingId}>
+        <Card>
+          <CardHeader>
+            <h2 id={headingId} ref={heading} tabIndex={-1} className="text-base leading-snug font-semibold outline-none">
+              Bank connections
+            </h2>
+            <CardDescription>Read-only. Finance Tracker cannot make payments.</CardDescription>
+            <CardAction>{addBank}</CardAction>
+          </CardHeader>
+          <BankLoginList
+            logins={logins.data}
+            failed={logins.isError}
+            error={logins.error}
+            retry={() => void logins.refetch()}
+            addBank={addBank}
+            renderRow={(login) => (
+              <BankLoginRow
+                key={login.id}
+                login={login}
+                onChooseAccounts={chooseAccounts}
+                listingPending={listing.isPending && listing.variables === login.id}
+                listingFailure={listingFailureOf(login.id)}
+              />
+            )}
+          />
+        </Card>
+        <AddBankDialog open={adding} onOpenChange={setAdding} onAdded={(login) => chooseAccounts(login.id)} />
+      </section>
+    </FocusReturnContext>
   );
 }
 

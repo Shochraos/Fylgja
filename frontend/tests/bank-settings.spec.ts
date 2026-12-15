@@ -111,24 +111,53 @@ test.describe('login rows', () => {
   });
 });
 
+test.describe('web sign-in', () => {
+  const dueAt = '2026-12-16T10:00:00.000Z';
+  const day = (instant: string) =>
+    new Intl.DateTimeFormat('en-DE', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(instant));
+
+  test('a sign-in due soon names the day by which to sign in', async ({ page }) => {
+    await mockBank(page, [loginIn('signInDue')]);
+    await openBanks(page);
+    await expect(loginRow(page).getByText(`Sign in to ING by ${day(dueAt)}`, { exact: true })).toBeVisible();
+  });
+
+  test('an overdue sign-in names the day it was due', async ({ page }) => {
+    const overdueAt = '2026-11-30T10:00:00.000Z';
+    await mockBank(page, [
+      loginIn('synced', { webSignIn: { confirmedAt: '2026-09-01T10:00:00.000Z', dueAt: overdueAt, status: 'overdue' } }),
+    ]);
+    await openBanks(page);
+    await expect(loginRow(page).getByText(`ING sign-in overdue since ${day(overdueAt)}`, { exact: true })).toBeVisible();
+  });
+
+  test('a sign-in that is not due shows no sign-in line', async ({ page }) => {
+    await mockBank(page, [loginIn('synced')]);
+    await openBanks(page);
+    await expect(loginRow(page).getByText(/^Sign in to ING by |^ING sign-in overdue/)).toHaveCount(0);
+  });
+});
+
 test.describe('runs and polling', () => {
   test('Sync now starts a run, the list polls every 2 s while it runs, then shows the result and stops', async ({ page }) => {
-    let startedAt = 0;
-    const readsAfterStart: number[] = [];
+    // Page time moves only when the test moves it, so the 2 s are counted on the page's own clock.
+    const start = new Date('2026-12-14T08:30:00.000Z');
+    await page.clock.install({ time: start });
+    let started = false;
+    let readsAfterStart = 0;
     let bank: BankApi | undefined;
     const sync = (request: MockRequest) => {
-      startedAt = Date.now();
+      started = true;
       return bank?.handlers['POST /api/bank-logins/:id/sync']?.(request) ?? { status: 500 };
     };
     const read = (request: MockRequest) => {
-      if (startedAt > 0) {
-        readsAfterStart.push(Date.now());
+      if (started) {
+        readsAfterStart += 1;
         // The run ends before the third read after the start.
-        if (readsAfterStart.length === 3) {
-          const finishedAt = new Date().toISOString();
+        if (readsAfterStart === 3) {
           bank?.update(loginId, {
             run: null,
-            lastRun: { kind: 'sync', startedAt: finishedAt, finishedAt, result: 'complete', reason: null },
+            lastRun: { kind: 'sync', startedAt: start.toISOString(), finishedAt: start.toISOString(), result: 'complete', reason: null },
           });
         }
       }
@@ -137,23 +166,44 @@ test.describe('runs and polling', () => {
     const mocked = await mockBank(page, [loginIn('neverSynced')], { 'POST /api/bank-logins/:id/sync': sync, 'GET /api/bank-logins': read });
     bank = mocked.bank;
     await openBanks(page);
+    await page.clock.pauseAt(new Date(start.getTime() + 60_000));
 
     const row = loginRow(page);
     await row.getByRole('button', { name: 'Sync now' }).click();
-    await expect(row.getByText('Syncing', { exact: true })).toBeVisible();
-    await expect(row.getByRole('button', { name: 'Sync now' })).toHaveCount(0);
+    await expect.poll(() => mocked.api.writes.length).toBe(1);
+    // TanStack Query hands answers to React in 0 ms timers: run the due ones until the row shows the run.
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(0);
+        return await row.getByText('Syncing', { exact: true }).count();
+      })
+      .toBe(1);
     expect(writesOf(mocked.api.writes)).toEqual([['POST', `/api/bank-logins/${loginId}/sync`, undefined]]);
 
-    await expect(row.getByText(/^Synced /)).toBeVisible({ timeout: 10_000 });
-    // From the start to each read, then between reads: one poll every 2 s.
-    const times = [startedAt, ...readsAfterStart];
-    for (const gap of times.slice(1).map((time, index) => time - (times[index] ?? 0))) {
-      expect(gap).toBeGreaterThan(1_500);
-      expect(gap).toBeLessThan(3_000);
+    // Each answer restarts the 2 s: one read after 2000 ms, none before.
+    for (let reads = 1; reads <= 3; reads += 1) {
+      await page.clock.runFor(1_999);
+      await page.waitForTimeout(150);
+      expect(readsAfterStart, `read ${reads} came early`).toBe(reads - 1);
+      const answered = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/bank-logins');
+      await page.clock.runFor(1);
+      await answered;
+      expect(readsAfterStart).toBe(reads);
+      // Let the page take the answer before its clock moves on.
+      await page.waitForTimeout(150);
     }
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(0);
+        return await row.getByText(/^Synced /).count();
+      })
+      .toBe(1);
+
     // With no run left, the list is not read again.
-    await page.waitForTimeout(3_000);
-    expect(readsAfterStart).toHaveLength(3);
+    await page.clock.runFor(2_000);
+    await page.clock.runFor(2_000);
+    await page.waitForTimeout(300);
+    expect(readsAfterStart).toBe(3);
   });
 
   test('Sync now while a listing runs shows runInProgress and the poll keeps running', async ({ page }) => {
@@ -422,5 +472,46 @@ test.describe('remove and focus', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(moreActions(loginRow(page))).toBeFocused();
+  });
+
+  test('after Remove bank the Bank connections heading takes the focus', async ({ page }) => {
+    await mockBank(page, [loginIn('synced'), loginIn('synced', { id: '5d2e8f14-7a3b-4c6d-8e9f-0a1b2c3d4e60', label: 'Bank kept' })]);
+    await openBanks(page);
+
+    await openMenuItem(page, 'Remove bank');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove bank' }).click();
+    await expect(loginRow(page)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Bank connections', level: 2 })).toBeFocused();
+  });
+
+  test('closing the sign-in dialog that Recover opened gives the focus back to the row, now on Sign in to ING', async ({ page }) => {
+    await mockBank(page, [loginIn('interrupted')]);
+    await openBanks(page);
+
+    // The Recover button stays in place and becomes the row's next action.
+    await loginRow(page).getByRole('button', { name: 'Recover' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Sign in to ING' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(loginRow(page).getByRole('button', { name: 'Sign in to ING' })).toBeFocused();
+  });
+
+  test('on a short phone screen a dialog scrolls, and its buttons stay reachable inside the screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 640 });
+    await mockBank(page, [loginIn('synced')]);
+    await openBanks(page);
+
+    await page.getByRole('button', { name: 'Add bank' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add a bank' });
+    // Measured once the opening zoom has ended.
+    await dialog.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
+    const box = await dialog.boundingBox();
+    expect(box?.y ?? -1, 'dialog top inside the screen with a margin').toBeGreaterThanOrEqual(8);
+    expect((box?.y ?? 0) + (box?.height ?? 0), 'dialog bottom inside the screen with a margin').toBeLessThanOrEqual(632);
+    const connect = dialog.getByRole('button', { name: 'Connect bank' });
+    await connect.scrollIntoViewIfNeeded();
+    const button = await connect.boundingBox();
+    expect((button?.y ?? 0) + (button?.height ?? 0)).toBeLessThanOrEqual(640);
   });
 });
