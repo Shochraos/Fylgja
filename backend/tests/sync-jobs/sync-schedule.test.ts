@@ -96,17 +96,47 @@ describe('scheduled sync per login', () => {
     expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
   });
 
-  test('a login that is switched off or moved to another time while queued is not started', async () => {
+  test('a queued login switched off is not started, one moved to a later time runs once then, one moved to a passed time runs at its turn', async () => {
     const bank = fakeRunner();
-    let offered = [login('login-a'), login('login-b'), login('login-c')];
+    let offered = [login('login-a'), login('login-b'), login('login-c'), login('login-d')];
     const { sync, logs, tickAt } = scheduler({ runner: bank.runner, logins: { candidates: async () => offered } });
     await tickAt(atSix);
     await until(() => bank.starts.length === 1);
-    offered = [login('login-a'), login('login-c', { syncTime: { hour: 7, minute: 0 } })];
+    await tickAt('2026-03-10T05:30:00.000Z');
+    offered = [
+      login('login-a'),
+      login('login-c', { syncTime: { hour: 7, minute: 0 } }),
+      login('login-d', { syncTime: { hour: 6, minute: 10 } }),
+    ];
     bank.release('login-a');
-    expect(await sync.drained()).toEqual({ started: 1, skipped: 0 });
-    expect(bank.starts).toEqual(['login-a:sync']);
-    expect(logs).toEqual(['Scheduled sync: 1 started, 0 skipped.']);
+    await until(() => bank.starts.length === 2);
+    bank.release('login-d');
+    expect(await sync.drained()).toEqual({ started: 2, skipped: 0 });
+    expect(bank.starts).toEqual(['login-a:sync', 'login-d:sync']);
+    expect(logs).toEqual(['Scheduled sync: 2 started, 0 skipped.']);
+    await tickAt('2026-03-10T06:00:00.000Z');
+    await until(() => bank.starts.length === 3);
+    bank.release('login-c');
+    await sync.drained();
+    for (const minute of ['01', '02']) await tickAt(`2026-03-10T06:${minute}:00.000Z`);
+    expect(bank.starts).toEqual(['login-a:sync', 'login-d:sync', 'login-c:sync']);
+  });
+
+  test('a queued login whose time changes to a minute that passes while it waits starts once after the running job', async () => {
+    const bank = fakeRunner();
+    let offered = [login('login-b'), login('login-a')];
+    const { sync, tickAt } = scheduler({ runner: bank.runner, logins: { candidates: async () => offered } });
+    await tickAt(atSix);
+    await until(() => bank.starts.length === 1);
+    offered = [login('login-b'), login('login-a', { syncTime: { hour: 6, minute: 5 } })];
+    for (const minute of ['01', '02', '03', '04', '05']) await tickAt(`2026-03-10T05:${minute}:00.000Z`);
+    expect(bank.starts).toEqual(['login-b:sync']);
+    bank.release('login-b');
+    await until(() => bank.starts.length === 2);
+    bank.release('login-a');
+    expect(await sync.drained()).toEqual({ started: 2, skipped: 0 });
+    for (const minute of ['06', '07']) await tickAt(`2026-03-10T05:${minute}:00.000Z`);
+    expect(bank.starts).toEqual(['login-b:sync', 'login-a:sync']);
   });
 
   test('a late tick catches up the minutes it missed but the first tick does not reach back before start', async () => {

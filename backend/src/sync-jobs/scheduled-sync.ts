@@ -21,9 +21,9 @@ export interface ScheduledSyncDeps {
   readonly log: (line: string) => void;
 }
 
-interface Queued {
-  readonly id: string;
+interface Due {
   readonly syncTime: SyncTime;
+  readonly at: number;
 }
 
 const minuteMs = 60_000;
@@ -37,7 +37,7 @@ function sameTime(a: SyncTime, b: SyncTime): boolean {
 export class ScheduledSync {
   readonly #deps: ScheduledSyncDeps;
   readonly #stopSignal: Promise<void>;
-  readonly #queue: Queued[] = [];
+  readonly #queue = new Map<string, Due>();
   #signalStop: () => void = () => {};
   #started = false;
   #stopped = false;
@@ -75,9 +75,7 @@ export class ScheduledSync {
 
   tick(): Promise<void> {
     const now = this.#deps.clock().getTime();
-    const tick = this.#ticks.then(() => this.#tick(now));
-    this.#ticks = tick.catch(() => undefined);
-    return tick;
+    return this.#serial(() => this.#tick(now));
   }
 
   drained(): Promise<WorkerSummary> {
@@ -107,8 +105,8 @@ export class ScheduledSync {
     }
     const from = new Date(Math.max(this.#lastGood, now - catchUpMs));
     for (const { id, syncTime } of candidates) {
-      const due = nextRunAt(from, syncTime).getTime() <= now;
-      if (due && !this.#queue.some((queued) => queued.id === id)) this.#queue.push({ id, syncTime });
+      const at = nextRunAt(from, syncTime).getTime();
+      if (at <= now) this.#queue.set(id, { syncTime, at });
     }
     this.#lastGood = Math.max(this.#lastGood, now);
     this.#startWorker();
@@ -116,7 +114,7 @@ export class ScheduledSync {
 
   #startWorker(): void {
     if (this.#working) return;
-    if (this.#queue.length === 0) {
+    if (this.#queue.size === 0) {
       this.#drain = Promise.resolve(idle);
       return;
     }
@@ -131,17 +129,15 @@ export class ScheduledSync {
     let handled = 0;
     let unreadable = false;
     try {
-      while (this.#queue.length > 0 && !this.#stopped) {
-        const eligible = await this.#read();
-        if (this.#stopped) break;
-        if (eligible === undefined) {
+      while (this.#queue.size > 0 && !this.#stopped) {
+        const next = await this.#serial(() => this.#next());
+        if (this.#stopped || next === 'empty') break;
+        if (next === 'unreadable') {
           unreadable = true;
           break;
         }
-        const queued = this.#queue.shift();
-        if (queued === undefined) break;
         handled += 1;
-        const login = eligible.find((candidate) => candidate.id === queued.id && sameTime(candidate.syncTime, queued.syncTime));
+        const login = next.login;
         if (login === undefined) continue;
         if (this.#overdue(login) || this.#deps.runner.start(login.id, 'sync') === 'runInProgress') {
           skipped += 1;
@@ -158,6 +154,30 @@ export class ScheduledSync {
       if (unreadable) this.#reportFailure();
     }
     return { started, skipped };
+  }
+
+  #serial<T>(step: () => Promise<T>): Promise<T> {
+    const result = this.#ticks.then(step);
+    this.#ticks = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  async #next(): Promise<{ readonly login: ScheduledLogin | undefined } | 'unreadable' | 'empty'> {
+    const eligible = await this.#read();
+    if (eligible === undefined) return 'unreadable';
+    const first = this.#queue.entries().next();
+    if (first.done === true) return 'empty';
+    const [id, due] = first.value;
+    this.#queue.delete(id);
+    const login = eligible.find((candidate) => candidate.id === id);
+    return { login: login !== undefined && this.#stillDue(login.syncTime, due) ? login : undefined };
+  }
+
+  #stillDue(current: SyncTime, due: Due): boolean {
+    return sameTime(current, due.syncTime) || nextRunAt(new Date(due.at), current).getTime() <= this.#lastGood;
   }
 
   async #read(): Promise<readonly ScheduledLogin[] | undefined> {
