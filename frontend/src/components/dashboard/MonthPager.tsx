@@ -1,7 +1,7 @@
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
-import { Popover } from 'radix-ui';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useLocale } from '@/lib/locale';
 import { shiftMonth } from '@/lib/month-trend';
 
@@ -73,7 +73,7 @@ function MonthPicker({ month, newest, oldest, onChange }: MonthPagerProps) {
   const oldestYear = Number(oldest.slice(0, 4));
 
   return (
-    <Popover.Root
+    <Popover
       open={open}
       onOpenChange={(next) => {
         // Each opening starts on the year of the month shown.
@@ -81,67 +81,60 @@ function MonthPicker({ month, newest, oldest, onChange }: MonthPagerProps) {
         setOpen(next);
       }}
     >
-      <Popover.Trigger asChild>
+      <PopoverTrigger asChild>
         <Button type="button" variant="outline" className="min-w-40">
           {monthLabel(month, locale)}
         </Button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          align="start"
-          sideOffset={4}
-          aria-label="Choose a month"
-          className="z-50 w-64 rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
-        >
-          <div className="mb-2 flex items-center justify-between">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Previous year"
-              aria-disabled={year <= oldestYear || undefined}
-              onClick={() => setYear(year - 1)}
-            >
-              <ChevronLeftIcon aria-hidden="true" strokeWidth={1.75} />
-            </Button>
-            <span className="font-medium tabular-nums">{year}</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Next year"
-              aria-disabled={year >= newestYear || undefined}
-              onClick={() => setYear(year + 1)}
-            >
-              <ChevronRightIcon aria-hidden="true" strokeWidth={1.75} />
-            </Button>
-          </div>
-          <div className="grid grid-cols-4 gap-1">
-            {monthNames.map((number) => {
-              const candidate = `${year}-${number}`;
-              const offered = candidate >= oldest && candidate <= newest;
-              const shown = candidate === month;
-              return (
-                <Button
-                  key={candidate}
-                  type="button"
-                  variant={shown ? 'default' : 'ghost'}
-                  size="sm"
-                  aria-label={monthLabel(candidate, locale)}
-                  aria-current={shown || undefined}
-                  aria-disabled={!offered || undefined}
-                  onClick={() => {
-                    onChange(candidate);
-                    setOpen(false);
-                  }}
-                >
-                  {shortMonthLabel(candidate, locale)}
-                </Button>
-              );
-            })}
-          </div>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label="Choose a month" className="w-64">
+        <div className="flex items-center justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Previous year"
+            aria-disabled={year <= oldestYear || undefined}
+            onClick={() => setYear(year - 1)}
+          >
+            <ChevronLeftIcon aria-hidden="true" strokeWidth={1.75} />
+          </Button>
+          <span className="font-medium tabular-nums">{year}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Next year"
+            aria-disabled={year >= newestYear || undefined}
+            onClick={() => setYear(year + 1)}
+          >
+            <ChevronRightIcon aria-hidden="true" strokeWidth={1.75} />
+          </Button>
+        </div>
+        <div className="grid grid-cols-4 gap-1">
+          {monthNames.map((number) => {
+            const candidate = `${year}-${number}`;
+            const offered = candidate >= oldest && candidate <= newest;
+            const shown = candidate === month;
+            return (
+              <Button
+                key={candidate}
+                type="button"
+                variant={shown ? 'default' : 'ghost'}
+                size="sm"
+                aria-label={monthLabel(candidate, locale)}
+                aria-current={shown || undefined}
+                aria-disabled={!offered || undefined}
+                onClick={() => {
+                  onChange(candidate);
+                  setOpen(false);
+                }}
+              >
+                {shortMonthLabel(candidate, locale)}
+              </Button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
