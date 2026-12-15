@@ -274,6 +274,38 @@ test.describe('password', () => {
     await expect(page.getByText('Last changed on 2 Sept 2026')).toBeVisible();
   });
 
+  test('on a phone the date stays on one line and Change password moves under the text', async ({ page }) => {
+    await mockApi(page, signedInAs({}, { passwordChangedAt: '2026-09-02T09:15:00.000Z' }));
+    for (const { width, height, below } of [
+      { width: 390, height: 844, below: true },
+      { width: 1440, height: 900, below: false },
+    ]) {
+      await page.setViewportSize({ width, height });
+      await openProfile(page);
+      const description = page.getByText('Last changed on 2 Sept 2026');
+      // The lines the date's text runs over: one, however narrow the row.
+      const dateLines = await description.evaluate((element) => {
+        const text = element.textContent ?? '';
+        const range = document.createRange();
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let offset = 0;
+        const start = text.indexOf('2 Sept');
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          const length = node.textContent?.length ?? 0;
+          if (start >= offset && start < offset + length) range.setStart(node, start - offset);
+          if (offset + length === text.length) range.setEnd(node, length);
+          offset += length;
+        }
+        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+      });
+      expect(dateLines, `date lines at ${width}`).toBe(1);
+      const text = await description.boundingBox();
+      const button = await page.getByRole('button', { name: 'Change password' }).boundingBox();
+      const under = (button?.y ?? 0) >= (text?.y ?? 0) + (text?.height ?? 0);
+      expect(under, `button under the text at ${width}`).toBe(below);
+    }
+  });
+
   test('a password that never changed says so', async ({ page }) => {
     await mockApi(page, signedInAs({}, { passwordChangedAt: null }));
     await openProfile(page);

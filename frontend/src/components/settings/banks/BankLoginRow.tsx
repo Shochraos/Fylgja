@@ -36,7 +36,7 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** "ING", "2 accounts", "1 depot", "last sync 14 Dec 2026, 06:00": the parts of the row's summary line. */
+/** "2 accounts", "1 depot", "last sync 14 Dec 2026, 06:00": the parts of the row's summary line; the badge already names the bank. */
 function summaryPartsOf(login: BankLogin, locale: string): readonly string[] {
   const items =
     login.accounts.length === 0 && login.depots.length === 0
@@ -47,7 +47,7 @@ function summaryPartsOf(login: BankLogin, locale: string): readonly string[] {
         ];
   const finishedAt = login.lastRun?.finishedAt ?? null;
   const lastSync = finishedAt === null ? [] : [`last sync ${formatInstant(finishedAt, locale)}`];
-  return ['ING', ...items, ...lastSync];
+  return [...items, ...lastSync];
 }
 
 type RowAction = Exclude<PrimaryAction, 'none'>;
@@ -122,14 +122,14 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
     onOpenChange: (open: boolean) => openDialog(open ? kind : null),
   });
 
-  // The list item carries the ul's divider; `Item` draws its own transparent border.
+  // The list item carries the ul's divider, so `Item` stays a plain row inside it.
   return (
     <li aria-labelledby={titleId}>
       <Item>
         <ItemMedia>
           <span
             aria-hidden="true"
-            className="flex size-10 items-center justify-center rounded-md bg-secondary text-xs font-semibold text-secondary-foreground"
+            className="flex size-8 items-center justify-center rounded-md bg-secondary text-xs font-semibold text-secondary-foreground"
           >
             ING
           </span>
@@ -152,7 +152,7 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
           {webSignInLine === null ? null : <ItemDescription>{webSignInLine}</ItemDescription>}
         </ItemContent>
         {/* On a phone the actions take their own line under the text, so the text keeps the row's width. */}
-        <ItemActions className="@max-md/main:ml-12.5 @max-md/main:basis-full">
+        <ItemActions className="@max-md/main:ml-11 @max-md/main:basis-full">
           {action === 'none' ? null : (
             <Button
               type="button"
@@ -161,7 +161,11 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
               disabled={busy}
               onClick={runAction[action]}
             >
-              {pending[action] ? <Spinner aria-hidden="true" /> : null}
+              {pending[action] ? (
+                <Spinner aria-hidden="true" />
+              ) : action === 'syncNow' ? (
+                <RefreshCwIcon aria-hidden="true" strokeWidth={1.75} />
+              ) : null}
               {pending[action] ? primaryLabels[action].busy : primaryLabels[action].idle}
             </Button>
           )}

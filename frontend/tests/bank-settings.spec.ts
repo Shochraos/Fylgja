@@ -111,6 +111,22 @@ test.describe('login rows', () => {
   });
 });
 
+test.describe('row layout', () => {
+  test('the summary names no bank beside the ING badge, and badge and actions share one centre line', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockBank(page, [loginIn('signInDue')]);
+    await openBanks(page);
+
+    const row = loginRow(page);
+    await expect(row.getByText(/^1 account$/)).toBeVisible();
+    await expect(row.getByText('ING', { exact: true })).toHaveCount(1);
+    const badge = await row.getByText('ING', { exact: true }).boundingBox();
+    const action = await row.getByRole('button', { name: 'Sign in to ING' }).boundingBox();
+    const centre = (box: typeof badge) => (box?.y ?? 0) + (box?.height ?? 0) / 2;
+    expect(Math.abs(centre(badge) - centre(action))).toBeLessThanOrEqual(2);
+  });
+});
+
 test.describe('web sign-in', () => {
   const dueAt = '2026-12-16T10:00:00.000Z';
   const day = (instant: string) =>

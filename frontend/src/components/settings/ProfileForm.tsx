@@ -170,13 +170,19 @@ function ProfileCard({ me }: { readonly me: Me }) {
                 </Field>
               </div>
               <Separator />
-              <Field orientation="horizontal">
+              {/* On a narrow row the button moves under the text, and the date never breaks. */}
+              <Field orientation="horizontal" className="@max-xl/main:flex-col @max-xl/main:items-start">
                 <FieldContent>
                   <FieldTitle>Password</FieldTitle>
                   <FieldDescription>
-                    {passwordChangedAt === null
-                      ? 'Never changed'
-                      : `Last changed on ${formatInstantDay(passwordChangedAt, me.preferences.locale)}`}
+                    {passwordChangedAt === null ? (
+                      'Never changed'
+                    ) : (
+                      <>
+                        Last changed on{' '}
+                        <span className="whitespace-nowrap">{formatInstantDay(passwordChangedAt, me.preferences.locale)}</span>
+                      </>
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <PasswordChangeDialog username={me.user.username} />
@@ -185,7 +191,7 @@ function ProfileCard({ me }: { readonly me: Me }) {
             </FieldGroup>
           </CardContent>
           <Separator />
-          <CardFooter className="justify-end">
+          <CardFooter className="mt-1 justify-end">
             <Button type="button" variant="outline" disabled={!dirty || save.isPending} onClick={discard}>
               Discard
             </Button>

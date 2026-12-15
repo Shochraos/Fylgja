@@ -60,7 +60,7 @@ export function ManualBankRow({ group }: { readonly group: ManualGroup }) {
         <ItemMedia>
           <span
             aria-hidden="true"
-            className="flex size-10 items-center justify-center rounded-md bg-secondary text-xs font-semibold text-secondary-foreground"
+            className="flex size-8 items-center justify-center rounded-md bg-secondary text-xs font-semibold text-secondary-foreground"
           >
             {bank === null ? <WalletIcon className="size-4" strokeWidth={1.75} /> : initialsOf(bank.name)}
           </span>
@@ -80,7 +80,7 @@ export function ManualBankRow({ group }: { readonly group: ManualGroup }) {
             ))}
           </ItemDescription>
         </ItemContent>
-        <ItemActions className="@max-md/main:ml-12.5 @max-md/main:basis-full">
+        <ItemActions className="@max-md/main:ml-11 @max-md/main:basis-full">
           {accounts.length > 0 ? (
             <Button type="button" size="sm" variant="outline" onClick={() => setDialog('update')}>
               Update balances
@@ -135,7 +135,7 @@ export function ManualBankRow({ group }: { readonly group: ManualGroup }) {
           </DropdownMenu>
         </ItemActions>
         {expanded && accounts.length > 0 ? (
-          <ul id={accountsId} className="flex basis-full flex-col divide-y rounded-lg bg-muted/50 px-3 @md/main:ml-12.5">
+          <ul id={accountsId} className="flex basis-full flex-col divide-y rounded-lg bg-muted/50 px-3 @md/main:ml-11">
             {accounts.map((account) => (
               <ManualAccountItem key={account.id} account={account} locale={locale} today={today} />
             ))}
