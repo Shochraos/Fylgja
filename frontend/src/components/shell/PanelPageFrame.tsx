@@ -4,6 +4,7 @@ import { usePanelOpen } from '@/lib/page-panel';
 import type { RoutePanel } from '@/lib/route-meta';
 import { PageFrame } from './PageFrame';
 import { PagePanel, PagePanelTrigger } from './PagePanel';
+import { PagePanelOpener } from './page-panel-opener';
 
 interface PanelPageFrameProps {
   readonly title: string;
@@ -25,6 +26,11 @@ export function PanelPageFrame({ title, panel, children }: PanelPageFrameProps) 
   }, [docked]);
 
   const { Content } = panel;
+  // Page content opens the panel the way the sliders button does, but never hides it.
+  const openPanel = () => {
+    if (!docked) setSheetOpen(true);
+    else if (!shown.open) shown.setOpen(true);
+  };
   return (
     <PageFrame
       title={title}
@@ -41,7 +47,7 @@ export function PanelPageFrame({ title, panel, children }: PanelPageFrameProps) 
         </PagePanel>
       }
     >
-      {children}
+      <PagePanelOpener value={openPanel}>{children}</PagePanelOpener>
     </PageFrame>
   );
 }

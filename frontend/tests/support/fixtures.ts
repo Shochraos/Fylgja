@@ -459,6 +459,24 @@ export function fixtureCashBalance(month: string, today: string = todayInBerlin(
   };
 }
 
+/** `month` without a balance on any day, as before the first sync; `currency: null` means no account in the trend. */
+export function fixtureEmptyCashBalance(month: string, currency: string | null = 'EUR'): CashBalanceResponse {
+  const empty = (days: string[]) => days.map((day) => ({ day, amountMinor: null }));
+  return { month, currency, days: empty(daysOf(month)), previousDays: empty(daysOf(monthBefore(month))), current: null };
+}
+
+/** `month` and the month before with `amountMinor` on every day: nothing moved the balance. */
+export function fixtureFlatCashBalance(month: string, amountMinor: string): CashBalanceResponse {
+  const flat = (days: string[]) => days.map((day) => ({ day, amountMinor }));
+  return {
+    month,
+    currency: 'EUR',
+    days: flat(daysOf(month)),
+    previousDays: flat(daysOf(monthBefore(month))),
+    current: { amountMinor, observedAt: lastObserved },
+  };
+}
+
 /** Twelve month ends and today: two before the first sync, one that leaves out the manual savings box. */
 export const fixtureNetWorthHistory: NetWorthHistoryResponse = {
   points: [
