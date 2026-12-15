@@ -6,8 +6,9 @@ import type { HistoryBar } from '@/lib/net-worth-figures';
 import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
 
 // The net worth at each month end and today, one bar per point. A point that
-// leaves out items without a balance draws muted, so a partial sum never reads
-// as a real drop. Coordinates are whole minor units (`Number(amountMinor)`);
+// leaves out items without a balance draws as a dashed outline on the muted
+// fill, so a partial sum never reads as a real drop, and a faded bar never
+// takes the colour of an allocation swatch (the grey schemes put both on one grey). Coordinates are whole minor units (`Number(amountMinor)`);
 // every amount shown is formatted from the minor-unit string, or masked.
 
 interface HistoryDatum extends HistoryBar {
@@ -16,12 +17,26 @@ interface HistoryDatum extends HistoryBar {
 
 const config = { netWorth: { label: 'Net worth', color: 'var(--chart-1)' } } satisfies ChartConfig;
 
-/** A bar, marked for tests and muted when its point is partial. */
+/** A bar, marked for tests and drawn as an outline when its point is partial. */
 function HistoryBarShape({ x, y, width, height, payload }: BarShapeProps) {
   const { partial } = payload as HistoryDatum;
   return (
     <g data-bar="" data-partial={partial ? '' : undefined}>
-      <Rectangle x={x} y={y} width={width} height={height} radius={3} fill="var(--color-netWorth)" fillOpacity={partial ? 0.35 : 1} />
+      {partial ? (
+        <Rectangle
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          radius={3}
+          fill="var(--muted)"
+          stroke="var(--color-netWorth)"
+          strokeWidth={1}
+          strokeDasharray="3 2"
+        />
+      ) : (
+        <Rectangle x={x} y={y} width={width} height={height} radius={3} fill="var(--color-netWorth)" />
+      )}
     </g>
   );
 }
