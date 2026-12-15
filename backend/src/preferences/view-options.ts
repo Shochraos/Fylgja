@@ -12,12 +12,11 @@ const trendAccounts = z
 
 const history = z.enum(['6m', '12m', '24m', 'all']);
 
-const sections = z.strictObject({ recentTransactions: z.boolean(), comingUp: z.boolean() });
+const sections = z.strictObject({ recentTransactions: z.boolean() });
 
 const dashboardSchema = z.strictObject({
   panelOpen: z.boolean(),
   trendAccounts,
-  showProjection: z.boolean(),
   compareLastMonth: z.boolean(),
   shadeWeekends: z.boolean(),
   countInvestments: z.boolean(),
@@ -50,13 +49,12 @@ const defaults: { [P in ViewPage]: () => ViewOptions<P> } = {
   dashboard: () => ({
     panelOpen: true,
     trendAccounts: null,
-    showProjection: true,
     compareLastMonth: true,
     shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
-    sections: { recentTransactions: true, comingUp: true },
+    sections: { recentTransactions: true },
   }),
   categories: () => ({ panelOpen: true, groupSmallShares: true, includePending: false }),
 };
@@ -93,7 +91,6 @@ function readDashboard(stored: StoredFields, readable: ReadonlySet<string>): Das
   return {
     panelOpen: fieldOf(z.boolean(), stored, 'panelOpen', fallback.panelOpen),
     trendAccounts: readableOnly(fieldOf(trendAccounts, stored, 'trendAccounts', fallback.trendAccounts), readable),
-    showProjection: fieldOf(z.boolean(), stored, 'showProjection', fallback.showProjection),
     compareLastMonth: fieldOf(z.boolean(), stored, 'compareLastMonth', fallback.compareLastMonth),
     shadeWeekends: fieldOf(z.boolean(), stored, 'shadeWeekends', fallback.shadeWeekends),
     countInvestments: fieldOf(z.boolean(), stored, 'countInvestments', fallback.countInvestments),
@@ -101,7 +98,6 @@ function readDashboard(stored: StoredFields, readable: ReadonlySet<string>): Das
     history: fieldOf(history, stored, 'history', fallback.history),
     sections: {
       recentTransactions: fieldOf(z.boolean(), storedSections, 'recentTransactions', fallback.sections.recentTransactions),
-      comingUp: fieldOf(z.boolean(), storedSections, 'comingUp', fallback.sections.comingUp),
     },
   };
 }

@@ -14,7 +14,7 @@ const now = new Date('2026-12-07T10:00:00.000Z');
 const later = new Date('2026-12-07T11:00:00.000Z');
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x00, 0xff]);
 const jpeg = { contentType: 'image/jpeg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x00, 0xff]) } as const;
-const dashboard = { panelOpen: false, trendAccounts: null, history: '24m', sections: { recentTransactions: false, comingUp: true } };
+const dashboard = { panelOpen: false, trendAccounts: null, history: '24m', sections: { recentTransactions: false } };
 
 describe.skipIf(!databaseAvailable)('user setting writes under a repeatable read default', () => {
   const shared = sharedServer();
