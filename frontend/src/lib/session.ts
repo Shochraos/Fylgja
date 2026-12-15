@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type RegisteredRouter, useRouter } from '@tanstack/react-router';
 import type { InferResponseType } from 'hono/client';
 import { api } from './api';
@@ -30,9 +30,12 @@ async function fetchMe(): Promise<Me | null> {
   return response.json();
 }
 
+/** The read of the signed-in user, for `useMe` and for route checks that run before render. */
+export const meQuery = queryOptions({ queryKey: meQueryKey, queryFn: fetchMe });
+
 /** The signed-in user; `null` when signed out. */
 export function useMe() {
-  return useQuery({ queryKey: meQueryKey, queryFn: fetchMe });
+  return useQuery(meQuery);
 }
 
 /** Whether registration is open and which OIDC provider (if any) to offer. */
@@ -185,6 +188,8 @@ export interface SessionContext {
  * session ended) opens the sign-in page and drops the signed-in data, which brings the
  * user back afterwards; `passwordChangeRequired` opens the password change.
  * Neither navigates when the user is already on that page, so there is no loop.
+ * `adminRequired` (the admin rights ended) reads the user again and then checks
+ * the current routes again, so an admin page turns into the not-found page.
  */
 export function handleSessionReason(reason: FailureReason, { queryClient, router }: SessionContext): void {
   // The page the user is on; `location` would already be a pending navigation's target.
@@ -193,6 +198,8 @@ export function handleSessionReason(reason: FailureReason, { queryClient, router
     void router.navigate({ to: '/sign-in', search: signInSearch(href) }).then(() => dropSessionData(queryClient));
   } else if (reason === 'passwordChangeRequired' && pathname !== '/change-password') {
     void router.navigate({ to: '/change-password' });
+  } else if (reason === 'adminRequired') {
+    void queryClient.refetchQueries({ queryKey: meQueryKey }).then(() => router.invalidate());
   }
 }
 

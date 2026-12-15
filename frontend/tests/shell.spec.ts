@@ -18,6 +18,8 @@ const routes = [
   { path: '/settings/profile', title: 'Settings' },
   { path: '/settings/site', title: 'Settings' },
   { path: '/settings/banks', title: 'Settings' },
+  { path: '/admin/instance', title: 'Administration' },
+  { path: '/admin/users', title: 'Administration' },
 ] as const;
 
 const signedOut = { status: 401, json: { error: 'signInRequired' } } as const;

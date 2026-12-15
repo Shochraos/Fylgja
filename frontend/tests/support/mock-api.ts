@@ -1,11 +1,15 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import {
+  type AdminSettingsResponse,
+  type AdminUsersResponse,
   type AuthOptionsResponse,
   type BankLoginsResponse,
+  fixtureAdminSettings,
   fixtureLogin,
   fixtureMe,
   fixturePreferences,
   fixtureUser,
+  fixtureUsers,
   type ManualListingResponse,
   type SetupResponse,
   type SignedInResponse,
@@ -65,7 +69,7 @@ const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, gro
 
 const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: dashboardOptions, categories: categoriesOptions };
 
-/** Setup done, registration off, no OIDC, signed in as the fixture user with one synced login and no manual banks; every auth write succeeds. */
+/** Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and no manual banks; every auth and admin write succeeds. */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
   'GET /api/auth/options': () => ok({ registration: false, oidc: null } satisfies AuthOptionsResponse),
@@ -91,6 +95,14 @@ export const defaultMockApi: MockApi = {
   'POST /api/auth/register': () => ({ status: 201, json: signedIn }),
   'POST /api/auth/password': () => ({ status: 204 }),
   'POST /api/auth/logout': () => ({ status: 204 }),
+  'GET /api/admin/settings': () => ok(fixtureAdminSettings satisfies AdminSettingsResponse),
+  'PUT /api/admin/settings': () => ({ status: 204 }),
+  'GET /api/admin/users': () => ok({ users: [...fixtureUsers] } satisfies AdminUsersResponse),
+  'POST /api/admin/users/:id/admin': () => ({ status: 204 }),
+  'POST /api/admin/users/:id/disable': () => ({ status: 204 }),
+  'POST /api/admin/users/:id/enable': () => ({ status: 204 }),
+  'POST /api/admin/users/:id/password-reset': () => ok({ temporaryPassword: 'tmp-Pa55word-fixture' }),
+  'DELETE /api/admin/users/:id': () => ({ status: 204 }),
 };
 
 interface CompiledRoute {
