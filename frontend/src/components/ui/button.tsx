@@ -34,9 +34,9 @@ const buttonVariants = cva(
 );
 
 /**
- * Cancels the click before any click handler runs, an `asChild` child's own
- * included, and with it the form submission that a submit button or Enter in
- * a field would start.
+ * Cancels the click in the capture phase, so no `onClick` runs, an `asChild`
+ * child's included, and neither does the form submission that a submit button
+ * or Enter in a field would start.
  */
 function ignoreClick(event: React.MouseEvent<HTMLButtonElement>) {
   event.preventDefault();
