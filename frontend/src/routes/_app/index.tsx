@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { AccountsCard } from '@/components/dashboard/AccountsCard';
 import { DashboardGrid, DashboardGridSkeleton } from '@/components/dashboard/DashboardGrid';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
@@ -10,11 +11,10 @@ import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
+import { useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { useStartListing } from '@/lib/bank-login-actions';
-import { useBankLogins } from '@/lib/bank-logins';
 import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
@@ -61,19 +61,17 @@ function DashboardBody() {
 function DashboardContent({ options }: { readonly options: DashboardViewOptions }) {
   const queryClient = useQueryClient();
   const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
-  const logins = useBankLogins();
-  const listing = useStartListing();
-  const [adding, setAdding] = useState(false);
-  const [choosingFor, setChoosingFor] = useState<string | null>(null);
-
-  // Task 6: replace this wiring with `useChooseAccounts` (hooks/use-choose-accounts.ts), as on the Banks and sync tab.
   // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
-  const chooseAccounts = (loginId: string) => listing.mutate(loginId, { onSuccess: () => setChoosingFor(loginId) });
-  const choosing = logins.data?.find(({ id }) => id === choosingFor);
+  const choice = useChooseAccounts();
+  const [adding, setAdding] = useState(false);
+  // The login Add bank created: while the page is still in its first run, a failed listing start of it shows here;
+  // afterwards its group in the banks card shows it.
+  const [added, setAdded] = useState<string | null>(null);
+  const addedFailure = added === null ? undefined : choice.failureOf(added);
+  const addBank = () => setAdding(true);
 
   return (
     <>
-      {listing.isError ? <FailureAlert message={messageFor(reasonOf(listing.error))} /> : null}
       {overview.isPending ? (
         <DashboardGridSkeleton />
       ) : overview.isError ? (
@@ -83,11 +81,15 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
           onRetry={() => void overview.refetch()}
         />
       ) : isFirstRun(overview.data) ? (
-        <FirstRun onAddBank={() => setAdding(true)} />
+        <>
+          {addedFailure === undefined ? null : <FailureAlert message={addedFailure} />}
+          <FirstRun onAddBank={addBank} />
+        </>
       ) : (
         <DashboardGrid
           trend={<MonthTrendCard options={options} overview={overview.data} />}
           netWorth={<NetWorthCard options={options} overview={overview.data} />}
+          banks={<AccountsCard overview={overview.data} onAddBank={addBank} choice={choice} />}
         />
       )}
       <AddBankDialog
@@ -96,16 +98,11 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
         onAdded={(login) => {
           // The new login is a bank group: the page leaves its first run.
           void queryClient.invalidateQueries({ queryKey: overviewQueryKey });
-          chooseAccounts(login.id);
+          setAdded(login.id);
+          choice.chooseAccounts(login.id);
         }}
       />
-      <ChooseAccountsDialog
-        login={choosing}
-        open={choosing !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setChoosingFor(null);
-        }}
-      />
+      <ChooseAccountsDialog {...choice.dialog} />
     </>
   );
 }

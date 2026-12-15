@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { formatAmount } from '../src/lib/format';
+import { formatAmount, formatRelative } from '../src/lib/format';
+import { bankApi, newLoginId } from './support/bank-api';
 import {
   type CashBalanceResponse,
   fixtureCashBalance,
@@ -9,10 +10,15 @@ import {
   fixtureEmptyOverview,
   fixtureFlatCashBalance,
   fixtureLogin,
+  fixtureLoginGroup,
+  fixtureLoginLabel,
+  fixtureManualAccounts,
+  fixtureManualBank,
   fixtureMe,
   fixtureNetWorthHistory,
   fixtureOverview,
   fixtureSavingsBoxId,
+  type OverviewBankGroup,
   type OverviewResponse,
   type ViewOptionsResponse,
 } from './support/fixtures';
@@ -497,5 +503,221 @@ test.describe('net worth', () => {
     await expect(card.getByText('Not every item counted')).toBeVisible();
     expect((await card.locator('svg text').allTextContents()).filter((text) => /\d/.test(text))).toEqual([]);
     await expect(card).not.toContainText('€');
+  });
+});
+
+test.describe('banks and accounts', () => {
+  const banksCard = (page: Page) => main(page).getByRole('region', { name: 'Banks and accounts' });
+  const group = (card: Locator, name: string) => card.getByRole('region', { name, exact: true });
+  const item = (scope: Locator, name: string) => scope.getByRole('listitem', { name, exact: true });
+  const relative = (instant: string) => formatRelative(instant, now, locale);
+  const [loginGroup, codeGroup] = fixtureOverview.banks;
+  if (loginGroup === undefined || codeGroup === undefined) throw new Error('The fixture overview has two bank groups.');
+
+  /** The fixture overview with `banks` in place of its bank groups. */
+  const withBanks = (banks: OverviewBankGroup[]): OverviewResponse => ({ ...fixtureOverview, banks });
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test("a held login's group shows its state, subtotal and items", async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = banksCard(page);
+    await expect(card.getByRole('heading', { name: 'Banks and accounts', level: 2 })).toBeVisible();
+    const held = group(card, fixtureLoginLabel);
+    await expect(held.getByText(`Synced ${relative('2026-12-14T05:00:40.000Z')}`)).toBeVisible();
+    await expect(held.getByText(euros('3221660'), { exact: true })).toBeVisible();
+    await expect(held.getByRole('listitem')).toHaveCount(3);
+
+    const everyday = item(held, 'Alpha Everyday Account');
+    await expect(everyday).toContainText('Checking · ••3000');
+    await expect(everyday).toContainText(euros('128450'));
+    await expect(everyday).toContainText(`${euros('-41210')} this month`);
+    const depot = item(held, 'Alpha Depot');
+    await expect(depot).toContainText('Depot · ••1234');
+    await expect(depot).toContainText(euros('1843210'));
+    await expect(depot).toContainText(`+${euros('343210')} gain`);
+    await expect(held.getByRole('button')).toHaveText(['Sync now']);
+  });
+
+  test('approval needed shows the warning notice and opens the ING sign-in dialog', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [fixtureLogin('approvalNeeded')] }),
+      'GET /api/overview': () => ok(withBanks([fixtureLoginGroup('approvalNeeded'), codeGroup])),
+    });
+    await page.goto('/');
+
+    const held = group(banksCard(page), fixtureLoginLabel);
+    await expect(held.getByText('Approval needed', { exact: true })).toBeVisible();
+    const notice = held.getByRole('status').filter({ hasText: `${fixtureLoginLabel} is waiting for your approval` });
+    await expect(notice).toBeVisible();
+    // The primary action sits in the notice, not beside the subtotal.
+    await expect(held.getByRole('button')).toHaveText(['Sign in to ING']);
+    await notice.getByRole('button', { name: 'Sign in to ING' }).click();
+    await expect(page.getByRole('dialog', { name: 'Sign in to ING' })).toBeVisible();
+  });
+
+  test("Sync now on a group posts once and the header's sync state changes with the card's", async ({ page }) => {
+    const bank = bankApi([fixtureLogin('synced')]);
+    let posts = 0;
+    const startSync = bank.handlers['POST /api/bank-logins/:id/sync'];
+    if (startSync === undefined) throw new Error('The bank mock starts syncs.');
+    await mockApi(page, {
+      ...bank.handlers,
+      'POST /api/bank-logins/:id/sync': (request) => {
+        posts += 1;
+        return startSync(request);
+      },
+    });
+    await page.goto('/');
+
+    const held = group(banksCard(page), fixtureLoginLabel);
+    const header = page.getByRole('button', { name: /^Sync: / });
+    await expect(header).toHaveAccessibleName('Sync: Bank synced');
+    await expect(held.getByText(/^Synced /)).toBeVisible();
+
+    await held.getByRole('button', { name: 'Sync now' }).click();
+    // The run's answer reaches the list both read: the header and the badge change together.
+    await expect(header).toHaveAccessibleName('Sync: Syncing');
+    await expect(held.getByText('Syncing', { exact: true })).toBeVisible();
+    // A running login offers no action, so nothing more can be sent.
+    await expect(held.getByRole('button')).toHaveCount(0);
+    expect(posts).toBe(1);
+    expect(bank.logins()[0]?.run).not.toBeNull();
+  });
+
+  test('a group without a held login has a label, a read-only badge and no action', async ({ page }) => {
+    const otherBank: OverviewBankGroup = { ...codeGroup, id: null, login: null, bankCode: '12030000', lastCompleteSync: null };
+    const unheld: OverviewBankGroup = {
+      id: '8a9b0c1d-2e3f-4a5b-9c6d-7e8f9a0b1c2d',
+      login: null,
+      lastCompleteSync: null,
+      subtotals: [],
+      items: [],
+    };
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [] }),
+      'GET /api/overview': () => ok(withBanks([codeGroup, otherBank, unheld])),
+    });
+    await page.goto('/');
+
+    const card = banksCard(page);
+    const ing = group(card, 'ING');
+    await expect(ing.getByText(`Synced ${relative('2026-12-13T05:10:00.000Z')}`)).toBeVisible();
+    // The subtotal and its one account's balance.
+    await expect(ing.getByText(euros('342000'), { exact: true })).toHaveCount(2);
+    await expect(item(ing, 'Alpha Joint Account')).toBeVisible();
+    await expect(group(card, 'Bank 12030000').getByText('Never synced')).toBeVisible();
+    await expect(group(card, 'Bank login').getByText('Never synced')).toBeVisible();
+    // Only the login's holder can sync it: no group offers an action.
+    for (const name of ['ING', 'Bank 12030000', 'Bank login']) await expect(group(card, name).getByRole('button')).toHaveCount(0);
+  });
+
+  test('manual groups offer Update balances', async ({ page }) => {
+    const overview = countedOverview(fixtureOverview);
+    await mockApi(page, {
+      'GET /api/manual-accounts': () => ok({ banks: [fixtureManualBank], accounts: [...fixtureManualAccounts] }),
+      'GET /api/overview': overview.handler,
+    });
+    await page.goto('/');
+
+    const manual = group(banksCard(page), fixtureManualBank.name);
+    await expect(manual.getByText('Manual', { exact: true })).toBeVisible();
+    await expect(manual.getByText(euros('2931875'), { exact: true })).toBeVisible();
+    await expect(item(manual, 'Alpha Broker')).toContainText(`+${euros('431875')} gain`);
+    await expect(item(manual, 'Alpha Savings Box')).toContainText(`${euros('0')} this month`);
+
+    await manual.getByRole('button', { name: 'Update balances' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Update balances' });
+    await expect(dialog).toBeVisible();
+    const reads = overview.reads();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    // Closing the dialog reads the figures again, so saved balances show.
+    await expect.poll(() => overview.reads()).toBe(reads + 1);
+  });
+
+  test('shared items sit under Shared with you', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const shared = group(banksCard(page), 'Shared with you');
+    await expect(shared.getByText('Testperson Beta', { exact: true })).toBeVisible();
+    await expect(item(shared, 'Beta Holiday Account')).toContainText('Savings · ••9890');
+    await expect(shared.getByRole('button')).toHaveCount(0);
+  });
+
+  test('an old balance says as of its day', async ({ page }) => {
+    // 23:30 UTC on the 14th is already the 15th in Berlin: today, so no day is named.
+    const lateObserved = '2026-12-14T23:30:00.000Z';
+    await mockApi(page, {
+      'GET /api/overview': () =>
+        ok(
+          withBanks([
+            {
+              ...loginGroup,
+              items: loginGroup.items.map((entry) =>
+                entry.kind === 'account' && entry.accountKind === 'checking' && entry.balance !== null
+                  ? { ...entry, balance: { ...entry.balance, observedAt: lateObserved } }
+                  : entry,
+              ),
+            },
+            codeGroup,
+          ]),
+        ),
+    });
+    await page.goto('/');
+
+    const held = group(banksCard(page), fixtureLoginLabel);
+    await expect(item(held, 'Alpha Savings Account')).toContainText(`as of ${day('2026-12-14')}`);
+    await expect(item(held, 'Alpha Depot')).toContainText(`as of ${day('2026-12-12')}`);
+    await expect(item(held, 'Alpha Everyday Account')).toContainText(euros('128450'));
+    await expect(item(held, 'Alpha Everyday Account')).not.toContainText('as of');
+  });
+
+  test('an uncounted item says Not counted', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = banksCard(page);
+    await expect(item(card, 'Beta Holiday Account').getByText('Not counted', { exact: true })).toBeVisible();
+    await expect(item(card, 'Alpha Everyday Account')).toBeVisible();
+    await expect(item(card, 'Alpha Everyday Account').getByText('Not counted')).toHaveCount(0);
+  });
+
+  test('Add bank opens the Add bank dialog then Choose accounts', async ({ page }) => {
+    const bank = bankApi([fixtureLogin('synced')]);
+    const mocked = await mockApi(page, bank.handlers);
+    await page.goto('/');
+
+    await banksCard(page).getByRole('button', { name: 'Add bank' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add a bank' });
+    await dialog.getByLabel('Login name', { exact: true }).fill('alpha-household-7');
+    await dialog.getByLabel('PIN', { exact: true }).fill('Qx7-lantern-Zebra');
+    await dialog.getByRole('button', { name: 'Connect bank' }).click();
+
+    await expect(page.getByRole('dialog', { name: 'Choose accounts' })).toBeVisible();
+    expect(mocked.writes.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      'POST /api/bank-logins',
+      `POST /api/bank-logins/${newLoginId}/listing`,
+    ]);
+  });
+
+  test('hide amounts masks balances and subtotals', async ({ page }) => {
+    await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe });
+    await page.goto('/');
+
+    const card = banksCard(page);
+    await expect(item(card, 'Alpha Everyday Account')).toBeVisible();
+    // Subtotals of the login (1), the joint account (1) and the manual bank (1); a balance and a figure
+    // for each of its 3 + 1 + 2 + 1 items.
+    await expect(card.getByText(/••••/)).toHaveCount(17);
+    await expect(card).not.toContainText('€');
+    await expect(card).not.toContainText('+');
+    // Masked numbers stay: they are not amounts.
+    await expect(item(card, 'Alpha Everyday Account')).toContainText('Checking · ••3000');
   });
 });
