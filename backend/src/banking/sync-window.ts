@@ -1,5 +1,5 @@
 import { daysBefore } from './fints/checks';
-import { earliestLookbackDay } from './lookback-limit';
+import { earliestRequestDay } from './lookback-limit';
 
 export const syncLookbackDays = 90;
 
@@ -9,6 +9,6 @@ export interface SyncWindow {
 }
 
 export function syncWindow(through: string | null, today: string): SyncWindow {
-  const limit = earliestLookbackDay(today, syncLookbackDays);
+  const limit = earliestRequestDay(today, syncLookbackDays);
   return { from: through === null || through < limit ? limit : through, to: daysBefore(today, 1) };
 }

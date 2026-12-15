@@ -6431,7 +6431,7 @@
             "description": "runInProgress, trackLimitReached, alreadyTracked, syncRunning"
           }
         },
-        "summary": "Track an account of the last listing; a detached account you own re-attaches from its checkpoint, a new one syncs from 89 days before today"
+        "summary": "Track an account of the last listing; a detached account you own re-attaches from its checkpoint, a new one syncs from 88 days before today"
       }
     },
     "/api/bank-logins/{id}/credentials": {
