@@ -52,6 +52,8 @@ function settleSaved(queryClient: QueryClient, preferences: Preferences): void {
   // A later change settles the page.
   if (pendingChanges(queryClient) > 1) return;
   confirmedPreferences.delete(queryClient);
+  // A read of the user that started before the save would answer the old preferences.
+  void queryClient.cancelQueries({ queryKey: meQueryKey });
   setPreferences(queryClient, () => preferences);
 }
 

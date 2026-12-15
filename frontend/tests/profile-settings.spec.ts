@@ -200,6 +200,59 @@ test.describe('profile form', () => {
     await expect(saveButton(page)).toBeDisabled();
   });
 
+  // Each save cancels the older read: the name save and, on its own, the preferences save.
+  for (const { renamed, writes } of [
+    { renamed: true, writes: ['PUT /api/profile/photo', 'PATCH /api/profile', 'PATCH /api/preferences'] },
+    { renamed: false, writes: ['PUT /api/profile/photo', 'PATCH /api/preferences'] },
+  ]) {
+    test(`a user read under way when Save profile succeeds does not bring the old values back (${renamed ? 'name and language' : 'language only'})`, async ({
+      page,
+    }) => {
+      const signedIn = signedInAs();
+      const readMe = signedIn['GET /api/auth/me'];
+      const savePhoto = signedIn['PUT /api/profile/photo'];
+      if (readMe === undefined || savePhoto === undefined) throw new Error('signedInAs lacks a handler');
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let holdReads = false;
+      let heldReads = 0;
+      const api = await mockApi(page, {
+        ...signedIn,
+        // Reads after the photo upload answer what the server held when they arrived, once released.
+        'GET /api/auth/me': async (request) => {
+          const reply = await readMe(request);
+          if (!holdReads) return reply;
+          heldReads += 1;
+          await held;
+          return reply;
+        },
+        'PUT /api/profile/photo': (request) => {
+          holdReads = true;
+          return savePhoto(request);
+        },
+      });
+      await openProfile(page);
+      await photoInput(page).setInputFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: pngBytes });
+      await expect.poll(() => heldReads).toBe(1);
+
+      const name = renamed ? 'Testperson Beta' : fixtureUser.displayName;
+      if (renamed) await nameInput(page).fill(name);
+      await regionSelect(page).click();
+      await page.getByRole('option', { name: 'English (United Kingdom)' }).click();
+      await saveButton(page).click();
+      await expect.poll(() => api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(writes);
+      await expect(saveButton(page)).toBeDisabled();
+
+      release();
+      await page.waitForTimeout(300);
+      await expect(page.getByRole('button', { name: `Account menu for ${name}` })).toBeVisible();
+      await expect(nameInput(page)).toHaveValue(name);
+      await expect(regionSelect(page)).toContainText('English (United Kingdom)');
+    });
+  }
+
   test('the example line follows the chosen language and region', async ({ page }) => {
     await mockApi(page, signedInAs());
     await openProfile(page);

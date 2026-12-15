@@ -89,6 +89,8 @@ export function useDisplayNameSave() {
       return (await response.json()).user;
     },
     onSuccess: (user) => {
+      // A read of the user that started before the save would answer the old name.
+      void queryClient.cancelQueries({ queryKey: meQueryKey });
       queryClient.setQueryData<Me | null>(meQueryKey, (me) => me && { ...me, user: { ...me.user, ...user } });
     },
   });
