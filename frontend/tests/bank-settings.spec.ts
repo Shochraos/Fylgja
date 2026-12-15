@@ -544,6 +544,11 @@ test.describe('remove and focus', () => {
 
   test('closing the sign-in dialog that Recover opened gives the focus back to the row, now on Sign in to ING', async ({ page }) => {
     await mockBank(page, [loginIn('interrupted')]);
+    // A slow answer lets the page paint while Recover runs, as on a busy machine.
+    await page.route('**/api/bank-logins/*/recover', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.fallback();
+    });
     await openBanks(page);
 
     // The Recover button stays in place and becomes the row's next action.
