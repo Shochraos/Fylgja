@@ -66,7 +66,7 @@ function CredentialsForm({ loginId, title, onSaved }: CredentialsFormProps) {
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={save.isPending}>
+        <Button type="submit" aria-disabled={save.isPending}>
           {save.isPending ? <Spinner aria-hidden="true" /> : null}
           {save.isPending ? 'Saving' : 'Save login'}
         </Button>

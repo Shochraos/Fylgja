@@ -41,7 +41,7 @@ function ChooseAccounts({ login }: { readonly login: BankLogin }) {
       return (
         <div className="flex flex-col items-start gap-3">
           <FailureAlert message={outcome.message} />
-          <Button type="button" variant="outline" disabled={restart.isPending} onClick={() => restart.mutate(login.id)}>
+          <Button type="button" variant="outline" aria-disabled={restart.isPending} onClick={() => restart.mutate(login.id)}>
             {restart.isPending ? <Spinner aria-hidden="true" /> : null}
             {restart.isPending ? 'Starting' : 'Try again'}
           </Button>

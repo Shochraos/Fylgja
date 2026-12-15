@@ -72,7 +72,7 @@ function RenameForm({ bank, onSaved }: { readonly bank: ManualBank; readonly onS
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={rename.isPending}>
+        <Button type="submit" aria-disabled={rename.isPending}>
           {rename.isPending ? <Spinner aria-hidden="true" /> : null}
           {rename.isPending ? 'Saving' : 'Save'}
         </Button>

@@ -110,7 +110,7 @@ function AddBankForm({ onAdded }: { readonly onAdded: (login: BankLogin) => void
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={create.isPending}>
+        <Button type="submit" aria-disabled={create.isPending}>
           {create.isPending ? <Spinner aria-hidden="true" /> : null}
           {create.isPending ? 'Connecting' : 'Connect bank'}
         </Button>

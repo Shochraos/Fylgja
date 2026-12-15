@@ -85,7 +85,7 @@ function ManualAccountForm({ target, onSaved }: { readonly target: ManualAccount
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" aria-disabled={pending}>
           {pending ? <Spinner aria-hidden="true" /> : null}
           {pending ? 'Saving' : target.mode === 'add' ? 'Add account' : 'Save'}
         </Button>

@@ -490,6 +490,38 @@ test.describe('sign in and change login', () => {
     await expect(dialog.getByLabel('Login name', { exact: true })).toHaveValue('');
     await expect(pin).toHaveValue('');
   });
+
+  test('while Save login runs, the busy button keeps the focus and Enter sends nothing more', async ({ page }) => {
+    const { api } = await mockBank(page, [loginIn('synced')]);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // Counted as sent, before the answer: a second save would be sent while the first is held.
+    let sent = 0;
+    await page.route('**/api/bank-logins/*/credentials', async (route) => {
+      sent += 1;
+      await held;
+      await route.fallback();
+    });
+    await openBanks(page);
+
+    await openMenuItem(page, 'Change login');
+    const dialog = page.getByRole('dialog', { name: 'Change login' });
+    await dialog.getByLabel('Login name', { exact: true }).fill(bankUsername);
+    const pin = dialog.getByLabel('PIN', { exact: true });
+    await pin.fill(bankPin);
+    await pin.press('Enter');
+    const saving = dialog.getByRole('button', { name: 'Saving' });
+    await expect(saving).toBeDisabled();
+    await pin.press('Enter');
+    await saving.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    await expect(saving).toBeFocused();
+    expect(sent).toBe(1);
+    release();
+    await expect(dialog).toBeHidden();
+    expect(writesOf(api.writes)).toEqual([['PUT', `/api/bank-logins/${loginId}/credentials`, { username: bankUsername, pin: bankPin }]]);
+  });
 });
 
 test.describe('remove and focus', () => {

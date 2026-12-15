@@ -65,7 +65,7 @@ function DeleteConfirmation({ target }: { readonly target: ManualDeletion }) {
       <AlertDialogFooter>
         <AlertDialogCancel>Cancel</AlertDialogCancel>
         {/* A plain button: the dialog stays open while the deletion runs and when it fails. Success removes the row and this dialog with it. */}
-        <Button type="button" variant="destructive" disabled={pending} onClick={confirm}>
+        <Button type="button" variant="destructive" aria-disabled={pending} onClick={confirm}>
           {pending ? <Spinner aria-hidden="true" /> : null}
           {pending ? 'Deleting' : target.kind === 'bank' ? 'Delete bank' : 'Delete account'}
         </Button>

@@ -33,17 +33,27 @@ const buttonVariants = cva(
   },
 );
 
+/** Cancels the click, and with it the form submission that a submit button or Enter in a field would start. */
+function ignoreClick(event: React.MouseEvent<HTMLButtonElement>) {
+  event.preventDefault();
+}
+
+// A busy button takes `aria-disabled` instead of `disabled`: a disabled button
+// loses the focus, so keyboard users lose their place and a dialog it opens
+// cannot return the focus to it. While `aria-disabled` is true, clicks do nothing.
 function Button({
   className,
   variant = 'default',
   size = 'default',
   asChild = false,
+  onClick,
   ...props
 }: React.ComponentProps<'button'> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
   }) {
   const Comp = asChild ? Slot.Root : 'button';
+  const inactive = props['aria-disabled'] === true || props['aria-disabled'] === 'true';
 
   return (
     <Comp
@@ -51,6 +61,7 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
+      onClick={inactive ? ignoreClick : onClick}
       {...props}
     />
   );

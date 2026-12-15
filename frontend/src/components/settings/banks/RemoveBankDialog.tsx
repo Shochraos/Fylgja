@@ -47,7 +47,7 @@ function RemoveBankConfirmation({ login }: { readonly login: BankLogin }) {
       <AlertDialogFooter>
         <AlertDialogCancel>Cancel</AlertDialogCancel>
         {/* A plain button: the dialog stays open while the deletion runs and when it fails. Success removes the row and this dialog with it. */}
-        <Button type="button" variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(login.id)}>
+        <Button type="button" variant="destructive" aria-disabled={remove.isPending} onClick={() => remove.mutate(login.id)}>
           {remove.isPending ? <Spinner aria-hidden="true" /> : null}
           {remove.isPending ? 'Removing' : 'Remove bank'}
         </Button>

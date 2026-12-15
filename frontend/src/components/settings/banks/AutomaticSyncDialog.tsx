@@ -57,7 +57,7 @@ function AutomaticSyncForm({ login, onSaved }: { readonly login: BankLogin; read
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={change.isPending}>
+        <Button type="submit" aria-disabled={change.isPending}>
           {change.isPending ? <Spinner aria-hidden="true" /> : null}
           {change.isPending ? 'Saving' : 'Save'}
         </Button>
