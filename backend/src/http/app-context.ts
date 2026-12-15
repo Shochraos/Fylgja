@@ -28,6 +28,7 @@ import { PostgresSessionStore } from '../storage/postgres-sessions';
 import { PostgresSetupStore } from '../storage/postgres-setup';
 import { PostgresShares } from '../storage/postgres-shares';
 import { PostgresSpendingReads } from '../storage/postgres-spending-reads';
+import { PostgresTransactionReads } from '../storage/postgres-transaction-reads';
 import { PostgresUserAdminStore } from '../storage/postgres-user-admin';
 import { PostgresUserLookup } from '../storage/postgres-user-lookup';
 import { PostgresUserPhotos } from '../storage/postgres-user-photos';
@@ -62,6 +63,7 @@ export interface AppContext {
   readonly manualEntries: PostgresManualEntries;
   readonly categories: PostgresCategories;
   readonly spendingReads: PostgresSpendingReads;
+  readonly transactionReads: PostgresTransactionReads;
   readonly shares: PostgresShares;
   readonly userLookup: PostgresUserLookup;
   readonly preferences: PostgresUserPreferences;
@@ -125,6 +127,7 @@ export function createAppContext(
     manualEntries: new PostgresManualEntries(db),
     categories: new PostgresCategories(db),
     spendingReads: new PostgresSpendingReads(db),
+    transactionReads: new PostgresTransactionReads(db),
     shares: new PostgresShares(db),
     userLookup: new PostgresUserLookup(db),
     preferences: new PostgresUserPreferences(db),
