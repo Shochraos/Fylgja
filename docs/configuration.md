@@ -22,7 +22,7 @@ Every key must be present:
 
 ## Changing settings
 
-An admin shows the settings with `GET /api/admin/settings` and changes them with `PUT /api/admin/settings`; the [API guide](api.md#admin-only) lists the fields. The server checks every part of a change first and then writes the file once: it writes a new file next to the old one and renames it over `config.yaml`, so a failed or interrupted write leaves the old file complete. A change with one invalid part changes nothing. A change applies without a restart: the next listing or sync uses the new product ID. If the file cannot be written, the answer is `settingsWriteFailed` and nothing changes. Until the web app has a settings page for them, [Temporary command-line steps](temporary-cli.md#settings-with-curl) shows how to set the product ID with `curl`.
+An admin changes them in the app under Administration → Instance settings, opened from the account menu. Through the API, an admin shows them with `GET /api/admin/settings` and changes them with `PUT /api/admin/settings`; the [API guide](api.md#admin-only) lists the fields. The server checks every part of a change first and then writes the file once: it writes a new file next to the old one and renames it over `config.yaml`, so a failed or interrupted write leaves the old file complete. A change with one invalid part changes nothing. A change applies without a restart: the next listing or sync uses the new product ID. If the file cannot be written, the answer is `settingsWriteFailed` and nothing changes.
 
 ## Editing by hand
 

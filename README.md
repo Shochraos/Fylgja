@@ -23,7 +23,7 @@ You need Docker with Compose 2.20 or later, or rootless Podman with `podman comp
    ```
 
 4. Open the app in a browser right away and create the first admin on the setup page, because whoever completes the setup first becomes the admin. Use your `FINANCE_TRACKER_PUBLIC_URL`, or `http://localhost:8080` on the server itself if you set none.
-5. Set the FinTS product ID, which bank access needs, as described in [App settings in config.yaml](docs/configuration.md).
+5. Set the FinTS product ID, which bank access needs: open Administration from the account menu in the app. [App settings in config.yaml](docs/configuration.md) describes the setting.
 
 The server listens only on `127.0.0.1:8080` and serves the web app and the API on that port. Other machines reach it through your [reverse proxy](docs/deployment.md#reverse-proxy). For your own PostgreSQL server, another host port, backups and the session passphrase, see [Deployment](docs/deployment.md). To work on the code, see [Development](docs/development.md).
 

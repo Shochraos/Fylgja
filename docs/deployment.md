@@ -34,7 +34,7 @@ The live check, a temporary command-line tool, also reads `FINANCE_TRACKER_ACCOU
 
 The server and the live check do not start while `NODE_TLS_REJECT_UNAUTHORIZED` is set to anything other than `1` or an empty value, because that variable switches off the certificate checks for the connections to the bank and the OIDC provider.
 
-The FinTS product ID, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them through the API.
+The FinTS product ID, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them under Administration in the app or through the API.
 
 Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
 
@@ -186,6 +186,6 @@ The passphrase encrypts the FinTS session that ING assigned to this installation
 
 The passphrase also encrypts the username and PIN of every bank login added through the API. After a passphrase change they cannot be decrypted: the login shows `credentials: "unreadable"`, Sync now ends with `credentialsUnreadable`, and you save them again with `PUT /api/bank-logins/:id/credentials`.
 
-The passphrase also encrypts the OIDC client secret in `config.yaml`. After a passphrase change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
+The passphrase also encrypts the OIDC client secret in `config.yaml`. After a passphrase change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin enters the client secret again under Administration → Instance settings, or saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
 
 Each bank login also stores the FinTS session that ING assigned to it, encrypted with the passphrase. After a passphrase change, saving the username and PIN again with `PUT /api/bank-logins/:id/credentials` also discards the unreadable session. For the live check's bank login without stored credentials, or for `sessionFormatUnknown` on it, follow [Lost or changed session passphrase](temporary-cli.md#lost-or-changed-session-passphrase).
