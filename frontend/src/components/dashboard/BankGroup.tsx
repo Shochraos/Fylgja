@@ -1,16 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ClockIcon, LandmarkIcon, RefreshCwIcon, TriangleAlertIcon, UsersIcon, WalletIcon } from 'lucide-react';
+import { ClockIcon, LandmarkIcon, TriangleAlertIcon, UsersIcon, WalletIcon } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { CredentialsDialog } from '@/components/settings/banks/CredentialsDialog';
 import { IngSignInDialog } from '@/components/settings/banks/IngSignInDialog';
+import { LoginActionButton } from '@/components/settings/banks/LoginActionButton';
 import { UpdateBalancesDialog } from '@/components/settings/banks/UpdateBalancesDialog';
 import { SyncStateBadge } from '@/components/shell/SyncStateBadge';
 import { Alert, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
-import { type BankLoginAction, type LoginListing, primaryLabels, useBankLoginAction } from '@/hooks/use-bank-login-action';
+import { type LoginListing, useBankLoginAction } from '@/hooks/use-bank-login-action';
 import { bankGroupLabel } from '@/lib/bank-group-label';
 import { initialsOf, unbankedTitle } from '@/lib/bank-initials';
 import { webSignInLineOf } from '@/lib/bank-login-action';
@@ -85,24 +85,6 @@ function GroupFrame({ label, mark, badge, byline, subtotals, action, notice, ite
   );
 }
 
-/** The login's primary action as a button, with its spinner while its request runs. */
-function PrimaryButton({ wiring, emphasis }: { readonly wiring: BankLoginAction; readonly emphasis: boolean }) {
-  const { action, busy, pending, run } = wiring;
-  if (action === 'none') return null;
-  const quiet = !emphasis && (action === 'syncNow' || action === 'chooseAccounts');
-  return (
-    // aria-disabled, not disabled, while busy: a disabled button loses the focus.
-    <Button type="button" size="sm" variant={quiet ? 'outline' : 'default'} aria-disabled={busy} onClick={run[action]}>
-      {pending[action] ? (
-        <Spinner aria-hidden="true" />
-      ) : action === 'syncNow' ? (
-        <RefreshCwIcon aria-hidden="true" strokeWidth={1.75} />
-      ) : null}
-      {pending[action] ? primaryLabels[action].busy : primaryLabels[action].idle}
-    </Button>
-  );
-}
-
 /** The approval alert's title: an approval the bank waits for, or the overdue online-banking sign-in. */
 function approvalTitleOf(login: BankLogin, locale: string): string {
   const approval = `${login.label} is waiting for your approval`;
@@ -125,7 +107,7 @@ export function HeldLoginGroup({ group, login, listing }: HeldLoginGroupProps) {
   const wiring = useBankLoginAction(login, listing);
   const state = syncStateOf(login);
   const approval = state.state === 'approvalNeeded';
-  const button = <PrimaryButton wiring={wiring} emphasis={approval} />;
+  const button = <LoginActionButton wiring={wiring} emphasis={approval} />;
   const notice =
     approval || wiring.failure !== undefined ? (
       <div className="flex flex-col gap-2">

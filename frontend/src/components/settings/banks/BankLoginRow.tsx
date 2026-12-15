@@ -5,8 +5,7 @@ import { SyncStateBadge } from '@/components/shell/SyncStateBadge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
-import { Spinner } from '@/components/ui/spinner';
-import { primaryLabels, type RowDialog, useBankLoginAction } from '@/hooks/use-bank-login-action';
+import { type RowDialog, useBankLoginAction } from '@/hooks/use-bank-login-action';
 import { automaticSyncLineOf, webSignInLineOf } from '@/lib/bank-login-action';
 import { formatInstant } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
@@ -14,6 +13,7 @@ import { type BankLogin, syncLabelOf, syncStateOf } from '@/lib/sync-state';
 import { AutomaticSyncDialog } from './AutomaticSyncDialog';
 import { CredentialsDialog } from './CredentialsDialog';
 import { IngSignInDialog } from './IngSignInDialog';
+import { LoginActionButton } from './LoginActionButton';
 import { RemoveBankDialog } from './RemoveBankDialog';
 import { RenameDialog } from './RenameDialog';
 import { RowMenuAction } from './RowMenuAction';
@@ -55,12 +55,13 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
   // A dialog chosen in the menu opens once the menu has closed and given focus back to its
   // trigger, so the dialog returns focus there when it closes.
   const menuChoice = useRef<RowDialog | null>(null);
-  const { action, busy, pending, failure, run, syncNow, chooseAccounts, recovered, openDialog, dialogProps } = useBankLoginAction(login, {
+  const wiring = useBankLoginAction(login, {
     pending: listingPending,
     failure: listingFailure,
     clearFailure: onClearListingFailure,
     chooseAccounts: onChooseAccounts,
   });
+  const { failure, syncNow, chooseAccounts, recovered, openDialog, dialogProps } = wiring;
   const state = syncStateOf(login);
   const webSignInLine = webSignInLineOf(login, locale);
 
@@ -95,23 +96,7 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
         </ItemContent>
         {/* On a phone the actions take their own line under the text, so the text keeps the row's width. */}
         <ItemActions className="@max-md/main:ml-11 @max-md/main:basis-full">
-          {/* aria-disabled, not disabled, while busy: a disabled button loses the focus, and Recover's dialog returns it here. */}
-          {action === 'none' ? null : (
-            <Button
-              type="button"
-              size="sm"
-              variant={action === 'syncNow' || action === 'chooseAccounts' ? 'outline' : 'default'}
-              aria-disabled={busy}
-              onClick={run[action]}
-            >
-              {pending[action] ? (
-                <Spinner aria-hidden="true" />
-              ) : action === 'syncNow' ? (
-                <RefreshCwIcon aria-hidden="true" strokeWidth={1.75} />
-              ) : null}
-              {pending[action] ? primaryLabels[action].busy : primaryLabels[action].idle}
-            </Button>
-          )}
+          <LoginActionButton wiring={wiring} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" variant="ghost" size="icon-sm" aria-label={`More actions for ${login.label}`}>
