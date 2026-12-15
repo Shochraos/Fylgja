@@ -16,6 +16,9 @@ export type ListingEntry = BankListingResponse['entries'][number];
 export type ManualListingResponse = InferResponseType<Api['api']['manual-accounts']['$get'], 200>;
 export type ManualBank = ManualListingResponse['banks'][number];
 export type ManualAccount = ManualListingResponse['accounts'][number];
+export type AdminSettingsResponse = InferResponseType<Api['api']['admin']['settings']['$get'], 200>;
+export type AdminUsersResponse = InferResponseType<Api['api']['admin']['users']['$get'], 200>;
+export type AdminUser = AdminUsersResponse['users'][number];
 
 export const fixtureUser: MeResponse['user'] = {
   id: '0b6c1a52-3f0e-4d7a-9c2b-5e8f1d4a7c01',
@@ -38,6 +41,50 @@ export const fixturePreferences: MeResponse['preferences'] = {
 };
 
 export const fixtureMe: MeResponse = { user: fixtureUser, hasPhoto: false, preferences: fixturePreferences };
+
+/** The fixture user without admin rights. */
+export const fixtureMemberMe: MeResponse = { ...fixtureMe, user: { ...fixtureUser, isAdmin: false } };
+
+export const fixtureAdminSettings: AdminSettingsResponse = {
+  registrationOpen: false,
+  oidc: null,
+  productId: null,
+  publicUrl: 'https://finance.example.test',
+};
+
+/** The signed-in admin first, then a member who signs in through OIDC and a disabled member. */
+export const fixtureUsers: readonly AdminUser[] = [
+  {
+    id: fixtureUser.id,
+    username: fixtureUser.username,
+    displayName: fixtureUser.displayName,
+    isAdmin: true,
+    disabled: false,
+    hasPassword: true,
+    hasIdentity: false,
+    createdAt: '2026-11-01T10:00:00.000Z',
+  },
+  {
+    id: '6f2d8a10-7b3c-4e5d-9a1f-2c3b4d5e6f70',
+    username: 'testperson.beta',
+    displayName: 'Testperson Beta',
+    isAdmin: false,
+    disabled: false,
+    hasPassword: true,
+    hasIdentity: true,
+    createdAt: '2026-11-20T08:30:00.000Z',
+  },
+  {
+    id: '9c8b7a65-4d3e-4f2a-8b1c-0d9e8f7a6b5c',
+    username: 'testperson.gamma',
+    displayName: 'Testperson Gamma',
+    isAdmin: false,
+    disabled: true,
+    hasPassword: false,
+    hasIdentity: true,
+    createdAt: '2026-12-03T17:45:00.000Z',
+  },
+];
 
 export const fixtureLoginLabel = 'Alpha Household Banking';
 

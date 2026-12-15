@@ -15,9 +15,12 @@ import { Route as RegisterRouteImport } from './routes/register'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppCategoriesRouteImport } from './routes/_app/categories'
 import { Route as AppForecastRouteImport } from './routes/_app/forecast'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppAdminInstanceRouteImport } from './routes/_app/admin/instance'
+import { Route as AppAdminUsersRouteImport } from './routes/_app/admin/users'
 import { Route as AppSettingsBanksRouteImport } from './routes/_app/settings/banks'
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
 import { Route as AppSettingsSiteRouteImport } from './routes/_app/settings/site'
@@ -51,6 +54,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAdminRoute = AppAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppCategoriesRoute = AppCategoriesRouteImport.update({
   id: '/categories',
   path: '/categories',
@@ -65,6 +73,16 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => AppRoute,
+} as any)
+const AppAdminInstanceRoute = AppAdminInstanceRouteImport.update({
+  id: '/instance',
+  path: '/instance',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminUsersRoute = AppAdminUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AppAdminRoute,
 } as any)
 const AppSettingsBanksRoute = AppSettingsBanksRouteImport.update({
   id: '/banks',
@@ -88,9 +106,12 @@ export interface FileRoutesByFullPath {
   '/register': typeof RegisterRoute
   '/setup': typeof SetupRoute
   '/sign-in': typeof SignInRoute
+  '/admin': typeof AppAdminRouteWithChildren
   '/categories': typeof AppCategoriesRoute
   '/forecast': typeof AppForecastRoute
   '/settings': typeof AppSettingsRouteWithChildren
+  '/admin/instance': typeof AppAdminInstanceRoute
+  '/admin/users': typeof AppAdminUsersRoute
   '/settings/banks': typeof AppSettingsBanksRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/site': typeof AppSettingsSiteRoute
@@ -100,10 +121,13 @@ export interface FileRoutesByTo {
   '/register': typeof RegisterRoute
   '/setup': typeof SetupRoute
   '/sign-in': typeof SignInRoute
+  '/admin': typeof AppAdminRouteWithChildren
   '/categories': typeof AppCategoriesRoute
   '/forecast': typeof AppForecastRoute
   '/settings': typeof AppSettingsRouteWithChildren
   '/': typeof AppIndexRoute
+  '/admin/instance': typeof AppAdminInstanceRoute
+  '/admin/users': typeof AppAdminUsersRoute
   '/settings/banks': typeof AppSettingsBanksRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/site': typeof AppSettingsSiteRoute
@@ -115,10 +139,13 @@ export interface FileRoutesById {
   '/register': typeof RegisterRoute
   '/setup': typeof SetupRoute
   '/sign-in': typeof SignInRoute
+  '/_app/admin': typeof AppAdminRouteWithChildren
   '/_app/categories': typeof AppCategoriesRoute
   '/_app/forecast': typeof AppForecastRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/': typeof AppIndexRoute
+  '/_app/admin/instance': typeof AppAdminInstanceRoute
+  '/_app/admin/users': typeof AppAdminUsersRoute
   '/_app/settings/banks': typeof AppSettingsBanksRoute
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/settings/site': typeof AppSettingsSiteRoute
@@ -131,9 +158,12 @@ export interface FileRouteTypes {
     | '/register'
     | '/setup'
     | '/sign-in'
+    | '/admin'
     | '/categories'
     | '/forecast'
     | '/settings'
+    | '/admin/instance'
+    | '/admin/users'
     | '/settings/banks'
     | '/settings/profile'
     | '/settings/site'
@@ -143,10 +173,13 @@ export interface FileRouteTypes {
     | '/register'
     | '/setup'
     | '/sign-in'
+    | '/admin'
     | '/categories'
     | '/forecast'
     | '/settings'
     | '/'
+    | '/admin/instance'
+    | '/admin/users'
     | '/settings/banks'
     | '/settings/profile'
     | '/settings/site'
@@ -157,10 +190,13 @@ export interface FileRouteTypes {
     | '/register'
     | '/setup'
     | '/sign-in'
+    | '/_app/admin'
     | '/_app/categories'
     | '/_app/forecast'
     | '/_app/settings'
     | '/_app/'
+    | '/_app/admin/instance'
+    | '/_app/admin/users'
     | '/_app/settings/banks'
     | '/_app/settings/profile'
     | '/_app/settings/site'
@@ -218,6 +254,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/admin': {
+      id: '/_app/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AppAdminRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/categories': {
       id: '/_app/categories'
       path: '/categories'
@@ -238,6 +281,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/_app/admin/instance': {
+      id: '/_app/admin/instance'
+      path: '/instance'
+      fullPath: '/admin/instance'
+      preLoaderRoute: typeof AppAdminInstanceRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/users': {
+      id: '/_app/admin/users'
+      path: '/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AppAdminUsersRouteImport
+      parentRoute: typeof AppAdminRoute
     }
     '/_app/settings/banks': {
       id: '/_app/settings/banks'
@@ -263,6 +320,20 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AppAdminRouteChildren {
+  AppAdminInstanceRoute: typeof AppAdminInstanceRoute
+  AppAdminUsersRoute: typeof AppAdminUsersRoute
+}
+
+const AppAdminRouteChildren: AppAdminRouteChildren = {
+  AppAdminInstanceRoute: AppAdminInstanceRoute,
+  AppAdminUsersRoute: AppAdminUsersRoute,
+}
+
+const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(
+  AppAdminRouteChildren,
+)
+
 interface AppSettingsRouteChildren {
   AppSettingsBanksRoute: typeof AppSettingsBanksRoute
   AppSettingsProfileRoute: typeof AppSettingsProfileRoute
@@ -280,6 +351,7 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppAdminRoute: typeof AppAdminRouteWithChildren
   AppCategoriesRoute: typeof AppCategoriesRoute
   AppForecastRoute: typeof AppForecastRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
@@ -287,6 +359,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAdminRoute: AppAdminRouteWithChildren,
   AppCategoriesRoute: AppCategoriesRoute,
   AppForecastRoute: AppForecastRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,

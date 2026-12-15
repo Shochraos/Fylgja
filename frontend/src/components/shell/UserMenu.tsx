@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { LandmarkIcon, LogOutIcon, SettingsIcon, UserIcon } from 'lucide-react';
+import { LandmarkIcon, LogOutIcon, SettingsIcon, ShieldIcon, UserIcon } from 'lucide-react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,8 +15,8 @@ import { useMe, useSignOut } from '@/lib/session';
 import { UserAvatar } from './UserAvatar';
 
 /**
- * The header's account menu: who is signed in, the three settings tabs and
- * sign-out. Signing out keeps the menu open, so a failed sign-out shows its
+ * The header's account menu: who is signed in, the three settings tabs,
+ * Administration for admins, and sign-out. Signing out keeps the menu open, so a failed sign-out shows its
  * message there; closing the menu clears it.
  */
 export function UserMenu() {
@@ -63,6 +63,14 @@ export function UserMenu() {
             Banks and sync
           </Link>
         </DropdownMenuItem>
+        {me.user.isAdmin ? (
+          <DropdownMenuItem asChild>
+            <Link to="/admin/instance">
+              <ShieldIcon aria-hidden="true" strokeWidth={1.75} />
+              Administration
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           disabled={signOut.isPending}

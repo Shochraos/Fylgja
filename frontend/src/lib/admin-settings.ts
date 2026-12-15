@@ -1,0 +1,60 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { InferResponseType } from 'hono/client';
+import { api } from './api';
+import { apiError } from './api-errors';
+import { authOptionsQueryKey } from './session';
+
+// The instance settings an admin reads and changes: the FinTS product ID,
+// registration and the OIDC provider. A change names only the parts it saves;
+// the server keeps the rest. A client secret lives only in the variables of the
+// save, which leave the mutation cache as soon as no form shows them (`gcTime: 0`).
+
+export type AdminSettings = InferResponseType<typeof api.api.admin.settings.$get, 200>;
+
+export const adminSettingsQueryKey = ['admin-settings'] as const;
+
+export interface OidcInput {
+  readonly issuer: string;
+  readonly clientId: string;
+  /** Left out to keep the saved secret. */
+  readonly clientSecret?: string;
+  readonly label: string;
+}
+
+export interface SettingsChange {
+  readonly registrationOpen?: boolean;
+  readonly productId?: string;
+  /** `null` turns OIDC off. */
+  readonly oidc?: OidcInput | null;
+}
+
+export function useAdminSettings() {
+  return useQuery({
+    queryKey: adminSettingsQueryKey,
+    queryFn: async () => {
+      const response = await api.api.admin.settings.$get();
+      if (response.status !== 200) throw await apiError(response);
+      return response.json();
+    },
+  });
+}
+
+/**
+ * Saves one part of the settings, then reads them again, and the sign-in
+ * options too: the sign-in page shows registration and the OIDC button from them.
+ */
+export function useSaveAdminSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async (change: SettingsChange) => {
+      const response = await api.api.admin.settings.$put({ json: change });
+      if (response.status !== 204) throw await apiError(response);
+    },
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: adminSettingsQueryKey }),
+        queryClient.invalidateQueries({ queryKey: authOptionsQueryKey }),
+      ]),
+  });
+}

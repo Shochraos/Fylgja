@@ -8,6 +8,7 @@ export const genericFailureMessage = 'Something went wrong. Try again.';
 
 const messages: Partial<Record<ApiReason, string>> = {
   signInRequired: 'Your session has ended. Sign in again.',
+  adminRequired: 'Only admins can do this.',
   passwordChangeRequired: 'Change your password to continue.',
   invalidRequest: 'The app sent something the server could not read. Reload the page and try again.',
   originRejected: 'The server does not accept requests from this address. Open the app at its usual address.',
@@ -37,6 +38,10 @@ const messages: Partial<Record<ApiReason, string>> = {
   loginLimitReached: 'You can add up to 20 banks. Remove one you no longer use first.',
   runInProgress: 'This bank is syncing right now. Try again when it has finished.',
   syncRunning: 'The live check is using this bank login. Try again when it has finished.',
+  lastAdmin: 'Keep at least one enabled admin. Make another user an admin first.',
+  selfAction: 'You cannot do this to your own account.',
+  publicUrlMissing: 'Single sign-on needs FINANCE_TRACKER_PUBLIC_URL in .env. Set it and restart the app.',
+  settingsWriteFailed: 'The settings file could not be saved, so nothing changed. Check that the app can write config.yaml.',
   recoveryFailed: 'The interrupted sync could not be closed. Try again in a moment.',
   notInListing: 'ING no longer lists this. Close this window and choose accounts again.',
   entryUnsupported: "Finance Tracker can't read this account yet.",
