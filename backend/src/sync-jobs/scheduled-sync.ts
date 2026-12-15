@@ -166,6 +166,8 @@ export class ScheduledSync {
   }
 
   async #next(): Promise<{ readonly login: ScheduledLogin | undefined } | 'unreadable' | 'empty'> {
+    // A step queued behind a tick may run after stop(); it reads nothing then.
+    if (this.#stopped) return 'empty';
     const eligible = await this.#read();
     if (eligible === undefined) return 'unreadable';
     const first = this.#queue.entries().next();
