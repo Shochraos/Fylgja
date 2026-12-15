@@ -176,7 +176,7 @@ docker compose exec -T postgres pg_restore -U finance -d finance --clean --if-ex
 docker compose run --rm -T --entrypoint sh app -c 'cat > /config/config.yaml' < config-backup.yaml
 ```
 
-For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that server; the two `config.yaml` commands stay the same. A restored database and a restored `config.yaml` need the same `FINANCE_TRACKER_SESSION_KEY` as the installation they came from. The next bank read must start on or before the restored checkpoint, so restore from a backup whose checkpoints are at most 89 days before today.
+For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that server; the two `config.yaml` commands stay the same. A restored database and a restored `config.yaml` need the same `FINANCE_TRACKER_SESSION_KEY` as the installation they came from. The next bank read must start on or before the restored checkpoint, so restore from a backup whose checkpoints are at most 88 days before today.
 
 ## The session passphrase
 

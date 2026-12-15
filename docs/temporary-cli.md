@@ -108,7 +108,7 @@ Set `FILE` to the absolute path of your file. The earlier version saved the file
 
 ### Reading accounts
 
-Run the first-run safety step with a closed window within the last 90 days, counting today, so `--from` is at most 89 days before today, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
+Run the first-run safety step with a closed window whose `--from` is at most 88 days before today, replacing both dates with real ones (`--from` on or before `--to`, both before today). Wait for the `ING username:` prompt and type a dummy username such as `test`. At the `ING PIN:` prompt type a few dummy characters and press Ctrl-C. Do not enter your real PIN until both of these happened: the command printed `Cancelled. Nothing was sent to ING.`, and nothing you typed appeared on screen.
 
 ```sh
 docker compose exec -it app live-check read --from=YYYY-MM-DD --to=YYYY-MM-DD
@@ -140,7 +140,7 @@ It names the line number where the check stopped, the total line count, the rule
 
 `busy` means another live check is using the same login. The authentication halt and the saved FinTS session belong to the login, not to a single account, so they apply to every account read with it. If a `read`, `accounts` or `depot` run stopped without finishing, for example because the container was killed, the next command returns `recoveryRequired` with `interruptedRun` for the whole login, even if only one account was being read. Run `recover`. `Recovered.` means every unfinished run of the login's accounts was closed, the previous checkpoints still apply and authentication is halted for the login. Then run `reset-auth`, which lifts the halt for the login, before the next read. Do not delete rows from the database to force a retry.
 
-`failed (stateUnreadable)` means the saved bookings or checkpoint could not be read. Nothing was changed. If it repeats, restore the database from your latest backup, as described in [Backups](deployment.md#backups). The next read must start on or before the restored checkpoint, so use a backup whose checkpoints are at most 89 days before today.
+`failed (stateUnreadable)` means the saved bookings or checkpoint could not be read. Nothing was changed. If it repeats, restore the database from your latest backup, as described in [Backups](deployment.md#backups). The next read must start on or before the restored checkpoint, so use a backup whose checkpoints are at most 88 days before today.
 
 ### Lost or changed session passphrase
 

@@ -291,7 +291,7 @@ export function createBankLoginRoutes(context: AppContext) {
       '/:id/accounts',
       describeRoute({
         summary:
-          'Track an account of the last listing; a detached account you own re-attaches from its checkpoint, a new one syncs from 89 days before today',
+          'Track an account of the last listing; a detached account you own re-attaches from its checkpoint, a new one syncs from 88 days before today',
         requestBody: requiredJsonBody,
         responses: {
           201: describedJson('The tracked account', trackedResponse),

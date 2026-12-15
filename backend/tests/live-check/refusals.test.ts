@@ -113,7 +113,7 @@ describe('command line', () => {
     [['read', '--diagnose', '--from=2026-01-01', '--to=2026-01-31'], undefined],
     [['read', '--owner=a.b_c-1', '--from=2026-01-01', '--diagnose', '--to=2026-01-31'], undefined],
     [['read', '--from=2026-01-31', '--to=2026-01-31'], undefined],
-    [['read', '--from=2025-11-04', '--to=2026-01-31'], undefined],
+    [['read', '--from=2025-11-05', '--to=2026-01-31'], undefined],
     [['read', '--from=2026-01-01', '--to=2026-02-01'], new Date('2026-02-01T23:30:00Z')],
     [['accounts'], undefined],
     [['accounts', '--owner=admin'], undefined],
@@ -136,7 +136,7 @@ describe('command line', () => {
     ['2026-01-01', '2026-02-01'],
     ['2026-01-01', '2026-02-02'],
     ['2026-01-31', '2026-01-01'],
-    ['2025-11-03', '2026-01-31'],
+    ['2025-11-04', '2026-01-31'],
     ['2026-02-30', '2026-02-30'],
     ['2026-01-01', '2026-1-31'],
   ] as const)('refuses the read window %s to %s before the settings', async (from, to) => {
