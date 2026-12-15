@@ -12,7 +12,7 @@ import {
   type MeResponse,
 } from './support/fixtures';
 import { createdManualId, manualApi } from './support/manual-api';
-import { type MockApi, type MockHandler, type MockRequest, mockApi } from './support/mock-api';
+import { type MockApi, type MockHandler, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // Manual banks on the Banks and sync tab: rows after the bank logins, adding a
 // bank with its accounts, updating balances typed in the user's locale, and
@@ -26,6 +26,14 @@ const [broker, savingsBox, cashTin, sharedPot] = fixtureManualAccounts as readon
   ManualAccount,
   ManualAccount,
 ];
+
+/** A second account under no bank. */
+const piggyBank: ManualAccount = {
+  ...cashTin,
+  id: '9a7b8c9d-0e1f-4a2b-8c3d-5e6f7a8b9c0d',
+  displayName: 'Alpha Piggy Bank',
+  currency: 'JPY',
+};
 
 const writesOf = (writes: readonly MockRequest[]) => writes.map(({ method, path, body }) => [method, path, body]);
 
@@ -226,24 +234,51 @@ test('Update balances leaves out an empty account and refuses a future day in th
 });
 
 test('accounts without a bank save one by one through their own entry', async ({ page }) => {
-  const second: ManualAccount = {
-    ...cashTin,
-    id: '9a7b8c9d-0e1f-4a2b-8c3d-5e6f7a8b9c0d',
-    displayName: 'Alpha Piggy Bank',
-    currency: 'JPY',
-  };
-  const { api } = await openBanks(page, { accounts: [...fixtureManualAccounts, second] });
+  const { api } = await openBanks(page, { accounts: [...fixtureManualAccounts, piggyBank] });
 
   await row(page, 'Accounts without a bank').getByRole('button', { name: 'Update balances' }).click();
   const dialog = page.getByRole('dialog', { name: 'Update balances' });
   await dialog.getByLabel(cashTin.displayName, { exact: true }).fill('80');
-  await dialog.getByLabel(second.displayName, { exact: true }).fill('12,000');
+  await dialog.getByLabel(piggyBank.displayName, { exact: true }).fill('12,000');
   await dialog.getByRole('button', { name: 'Save balances' }).click();
   await expect(dialog).toBeHidden();
   expect(writesOf(api.writes)).toEqual([
     ['PUT', `/api/manual-accounts/${cashTin.id}/entries/${today}`, { amountMinor: '8000' }],
-    ['PUT', `/api/manual-accounts/${second.id}/entries/${today}`, { amountMinor: '12000' }],
+    ['PUT', `/api/manual-accounts/${piggyBank.id}/entries/${today}`, { amountMinor: '12000' }],
   ]);
+});
+
+test.describe('accounts without a bank that fail', () => {
+  const refused: MockReply = { status: 400, json: { error: 'dayInvalid' } };
+
+  test('the only account failing says it was not saved and claims no other balance was', async ({ page }) => {
+    await openBanks(page, { overrides: { 'PUT /api/manual-accounts/:id/entries/:day': () => refused } });
+    await row(page, 'Accounts without a bank').getByRole('button', { name: 'Update balances' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Update balances' });
+    await dialog.getByLabel(cashTin.displayName, { exact: true }).fill('80');
+    await dialog.getByRole('button', { name: 'Save balances' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText(`Not saved: ${cashTin.displayName}. ${messageFor('dayInvalid')}`);
+  });
+
+  test('one of two failing names the account that was saved and the one that was not', async ({ page }) => {
+    let entryPut: MockHandler | undefined;
+    const { manual } = await openBanks(page, {
+      accounts: [...fixtureManualAccounts, piggyBank],
+      overrides: {
+        'PUT /api/manual-accounts/:id/entries/:day': async (request) =>
+          request.params.id === piggyBank.id ? refused : ((await entryPut?.(request)) ?? { status: 500 }),
+      },
+    });
+    entryPut = manual.handlers['PUT /api/manual-accounts/:id/entries/:day'];
+    await row(page, 'Accounts without a bank').getByRole('button', { name: 'Update balances' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Update balances' });
+    await dialog.getByLabel(cashTin.displayName, { exact: true }).fill('80');
+    await dialog.getByLabel(piggyBank.displayName, { exact: true }).fill('12,000');
+    await dialog.getByRole('button', { name: 'Save balances' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText(
+      `Saved: ${cashTin.displayName}. Not saved: ${piggyBank.displayName}. ${messageFor('dayInvalid')}`,
+    );
+  });
 });
 
 test.describe('amounts typed in the user locale', () => {

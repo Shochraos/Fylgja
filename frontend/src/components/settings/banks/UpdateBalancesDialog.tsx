@@ -11,7 +11,7 @@ import { type BalanceFormErrors, readBalanceForm, type TypedBalance } from '@/li
 import { earliestEntryDay, todayInBerlin } from '@/lib/berlin-day';
 import { formatAmount, formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
-import { type BalanceFailure, type ManualAccount, useSaveBalances } from '@/lib/manual-banks';
+import { type BalanceEntry, type BalanceFailure, type ManualAccount, useSaveBalances } from '@/lib/manual-banks';
 import type { ManualGroup } from '@/lib/manual-groups';
 
 interface UpdateBalancesDialogProps {
@@ -37,10 +37,16 @@ export function UpdateBalancesDialog({ group, open, onOpenChange }: UpdateBalanc
 
 const noErrors: BalanceFormErrors = { amounts: {}, paidIns: {} };
 
-function notSavedMessage(failed: readonly BalanceFailure[], accounts: readonly ManualAccount[]): string {
-  const names = failed.map(({ accountId }) => accounts.find(({ id }) => id === accountId)?.displayName ?? accountId);
-  const list = new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
-  return `Not saved: ${list}. The other balances were saved. ${messageFor(failed[0]?.reason ?? 'unknown')}`;
+/** Names the accounts whose balance was saved, if any, and those whose balance was not. */
+function notSavedMessage(failed: readonly BalanceFailure[], sent: readonly BalanceEntry[], accounts: readonly ManualAccount[]): string {
+  const listOf = (accountIds: readonly string[]) =>
+    new Intl.ListFormat('en', { type: 'conjunction' }).format(
+      accountIds.map((accountId) => accounts.find(({ id }) => id === accountId)?.displayName ?? accountId),
+    );
+  const failedIds = new Set(failed.map(({ accountId }) => accountId));
+  const savedIds = sent.map(({ accountId }) => accountId).filter((accountId) => !failedIds.has(accountId));
+  const saved = savedIds.length === 0 ? '' : `Saved: ${listOf(savedIds)}. `;
+  return `${saved}Not saved: ${listOf([...failedIds])}. ${messageFor(failed[0]?.reason ?? 'unknown')}`;
 }
 
 function UpdateBalancesForm({ group, onSaved }: { readonly group: ManualGroup; readonly onSaved: () => void }) {
@@ -69,7 +75,7 @@ function UpdateBalancesForm({ group, onSaved }: { readonly group: ManualGroup; r
     setErrors(noErrors);
     save.mutate(
       { bankId: group.bank?.id ?? null, day, entries: form.entries },
-      { onSuccess: (failed) => (failed.length === 0 ? onSaved() : setNotSaved(notSavedMessage(failed, group.accounts))) },
+      { onSuccess: (failed) => (failed.length === 0 ? onSaved() : setNotSaved(notSavedMessage(failed, form.entries, group.accounts))) },
     );
   };
 
