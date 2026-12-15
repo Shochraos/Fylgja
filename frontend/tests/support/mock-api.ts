@@ -4,6 +4,7 @@ import {
   type BankLoginsResponse,
   fixtureLogin,
   fixtureMe,
+  fixturePreferences,
   fixtureUser,
   type SetupResponse,
   type SignedInResponse,
@@ -72,6 +73,7 @@ export const defaultMockApi: MockApi = {
   },
   'PUT /api/preferences/views/:page': ({ params, body }) =>
     params.page !== undefined && params.page in viewOptions ? ok({ options: body }) : notFound,
+  'PATCH /api/preferences': ({ body }) => ok({ preferences: { ...fixturePreferences, ...(body as object) } }),
   'GET /api/profile/photo': () => notFound,
   'POST /api/setup': () => ({ status: 201, json: signedIn }),
   'POST /api/auth/login': () => ok(signedIn),

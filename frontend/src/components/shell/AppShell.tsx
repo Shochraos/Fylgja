@@ -3,13 +3,14 @@ import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useRouteMeta } from '@/lib/route-meta';
+import { AppearanceSync } from './AppearanceSync';
 import { AppSidebar } from './AppSidebar';
 import { PageFrame } from './PageFrame';
 import { PanelPageFrame } from './PanelPageFrame';
 
 /**
  * The signed-in app's layout: sidebar, header, the route's content and its
- * right panel. The sidebar starts as a rail between 768 and 1023 px and
+ * right panel, with the account's theme and colour scheme applied. The sidebar starts as a rail between 768 and 1023 px and
  * expanded from 1024 px; the header trigger changes it until the next crossing.
  */
 export function AppShell({ children }: { readonly children: ReactNode }) {
@@ -20,6 +21,7 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
 
   return (
     <TooltipProvider>
+      <AppearanceSync />
       <SidebarProvider open={expanded} onOpenChange={setExpanded}>
         <a
           href="#main"

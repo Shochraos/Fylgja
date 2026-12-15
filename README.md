@@ -2,7 +2,7 @@
 
 ## Summary
 
-A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request, and the server also syncs each bank login that is ready once a day on its own. Sync now and the daily sync have both completed against a real ING account. The same server serves a web app with first-run setup, sign-in, registration, password change and the app's navigation; its dashboard, categories, forecast and settings pages are still empty.
+A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An owner-run live check reads one closed period from your own accounts. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request, and the server also syncs each bank login that is ready once a day on its own. Sync now and the daily sync have both completed against a real ING account. The same server serves a web app with first-run setup, sign-in, registration, password change and the app's navigation; its dashboard, categories and forecast pages are still empty, and Settings so far offers only the theme and colour scheme.
 
 ## Installation
 
@@ -29,7 +29,7 @@ The server listens only on `127.0.0.1:8080` and serves the web app and the API o
 
 ## Usage
 
-Open the app in a browser at your `FINANCE_TRACKER_PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in, registration and changing your password so far. Everything else works through the JSON API under `/api/`:
+Open the app in a browser at your `FINANCE_TRACKER_PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in, registration, changing your password, and the theme and colour scheme under Site settings so far. Everything else works through the JSON API under `/api/`:
 
 - Users, sign-in, registration and OIDC, with per-user data: [API](docs/api.md#users-and-sign-in).
 - ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now and let the daily scheduled sync run: [Banking and sync](docs/banking-and-sync.md).

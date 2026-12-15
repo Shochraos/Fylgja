@@ -156,6 +156,7 @@ test('keyboard reaches every header and sidebar control in order at 1440', async
     page.getByRole('link', { name: 'Settings', exact: true }),
     navigationToggle(page),
     syncButton(page),
+    page.getByRole('button', { name: 'Switch to dark theme' }),
     panelToggle(page),
     accountMenu(page),
   ];

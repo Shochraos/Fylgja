@@ -6,6 +6,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar';
 import { PageTitle } from './PageTitle';
 import { SyncDot } from './SyncDot';
 import { SyncStatusMenu } from './SyncStatusMenu';
+import { ThemeToggle } from './ThemeToggle';
 import { UserMenu } from './UserMenu';
 import { useSyncOverview } from './use-sync-overview';
 
@@ -15,7 +16,7 @@ interface AppHeaderProps {
   readonly panelTrigger?: ReactNode;
 }
 
-/** The sticky 56 px header: navigation toggle, page title, sync menu (from `md`), panel toggle, account menu. */
+/** The sticky 56 px header: navigation toggle, page title, sync menu (from `md`), theme toggle, panel toggle, account menu. */
 export function AppHeader({ title, panelTrigger }: AppHeaderProps) {
   return (
     <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1 border-b bg-background px-2 md:gap-2 md:px-4">
@@ -25,6 +26,7 @@ export function AppHeader({ title, panelTrigger }: AppHeaderProps) {
       <SyncStatusMenu>
         <SyncStatusButton />
       </SyncStatusMenu>
+      <ThemeToggle />
       {panelTrigger}
       <UserMenu />
     </header>

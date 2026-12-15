@@ -3,6 +3,7 @@ import { createRootRouteWithContext, HeadContent, Outlet, Scripts, useRouter } f
 import { ThemeProvider } from 'next-themes';
 import { type ReactNode, useEffect } from 'react';
 import { PageNotFound } from '@/components/states/PageNotFound';
+import { pageScheme } from '@/lib/page-scheme';
 import { watchSessionReasons } from '@/lib/session';
 import type { RouterContext } from '@/router';
 import appCss from '@/styles/app.css?url';
@@ -20,8 +21,9 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 function RootDocument({ children }: { children: ReactNode }) {
   const nonce = useRouter().options.ssr?.nonce;
   return (
-    // next-themes sets the `dark` class on <html> before hydration.
-    <html lang="en" suppressHydrationWarning>
+    // next-themes sets the `dark` class on <html> before hydration; the colour
+    // scheme comes from the page server, and the app changes both later.
+    <html lang="en" data-scheme={pageScheme()} suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
