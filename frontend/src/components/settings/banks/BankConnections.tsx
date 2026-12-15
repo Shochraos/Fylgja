@@ -35,6 +35,11 @@ export function BankConnections() {
   const chooseAccounts = (loginId: string) => listing.mutate(loginId, { onSuccess: () => setChoosingFor(loginId) });
   const listingFailureOf = (loginId: string) =>
     listing.isError && listing.variables === loginId ? messageFor(reasonOf(listing.error)) : undefined;
+  // A later run of the login makes the failed listing start old news. Only a failure is
+  // cleared: a reset drops a listing start still under way and the dialog it opens.
+  const clearListingFailureOf = (loginId: string) => {
+    if (listing.isError && listing.variables === loginId) listing.reset();
+  };
   const choosing = logins.data?.find(({ id }) => id === choosingFor);
   const adder = (kind: 'bank' | 'manualBank') => ({
     open: adding === kind,
@@ -79,6 +84,7 @@ export function BankConnections() {
                 onChooseAccounts={chooseAccounts}
                 listingPending={listing.isPending && listing.variables === login.id}
                 listingFailure={listingFailureOf(login.id)}
+                onClearListingFailure={() => clearListingFailureOf(login.id)}
               />
             )}
           />

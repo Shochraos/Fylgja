@@ -30,6 +30,8 @@ interface BankLoginRowProps {
   readonly listingPending: boolean;
   /** The message of a listing start that failed for this login. */
   readonly listingFailure: string | undefined;
+  /** Drops that failure: a later run of the login starts. */
+  readonly onClearListingFailure: () => void;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -62,7 +64,7 @@ const primaryLabels: Readonly<Record<RowAction, { readonly idle: string; readonl
 };
 
 /** One bank login on the Banks and sync tab: its state, its next action, its menu and its dialogs. */
-export function BankLoginRow({ login, onChooseAccounts, listingPending, listingFailure }: BankLoginRowProps) {
+export function BankLoginRow({ login, onChooseAccounts, listingPending, listingFailure, onClearListingFailure }: BankLoginRowProps) {
   const locale = useLocale();
   const titleId = useId();
   const [dialog, setDialog] = useState<RowDialog | null>(null);
@@ -89,6 +91,7 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
 
   const syncNow = () => {
     recover.reset();
+    onClearListingFailure();
     sync.mutate(login.id);
   };
   const chooseAccounts = () => {
@@ -101,6 +104,7 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
     addLogin: () => setDialog('credentials'),
     recover: () => {
       sync.reset();
+      onClearListingFailure();
       recover.mutate(login.id, {
         onSuccess: (result) => {
           if (result !== 'recovered') return;

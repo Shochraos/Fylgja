@@ -181,3 +181,23 @@ test('a listing that did not complete shows why, and Try again lists again', asy
     ['POST', `/api/bank-logins/${loginId}/listing`, undefined],
   ]);
 });
+
+test('a failed listing start leaves the row once Sync now starts a run', async ({ page }) => {
+  const { api } = await mockBank(page, fixtureLogin('synced'), fixtureListing, {
+    'POST /api/bank-logins/:id/listing': () => ({ status: 500, json: { error: 'internalError' } }),
+  });
+  await openBanks(page);
+  const row = loginRow(page);
+
+  await row.getByRole('button', { name: `More actions for ${fixtureLoginLabel}` }).click();
+  await page.getByRole('menuitem', { name: 'Choose accounts' }).click();
+  await expect(row.getByRole('alert')).toHaveText(messageFor('internalError'));
+
+  await row.getByRole('button', { name: 'Sync now' }).click();
+  await expect(row.getByText('Syncing', { exact: true })).toBeVisible();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual([
+    `POST /api/bank-logins/${loginId}/listing`,
+    `POST /api/bank-logins/${loginId}/sync`,
+  ]);
+});
