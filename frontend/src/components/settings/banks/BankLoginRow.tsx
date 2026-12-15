@@ -157,12 +157,13 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
         </ItemContent>
         {/* On a phone the actions take their own line under the text, so the text keeps the row's width. */}
         <ItemActions className="@max-md/main:ml-11 @max-md/main:basis-full">
+          {/* aria-disabled, not disabled, while busy: a disabled button loses the focus, and Recover's dialog returns it here. */}
           {action === 'none' ? null : (
             <Button
               type="button"
               size="sm"
               variant={action === 'syncNow' || action === 'chooseAccounts' ? 'outline' : 'default'}
-              disabled={busy}
+              aria-disabled={busy}
               onClick={runAction[action]}
             >
               {pending[action] ? (

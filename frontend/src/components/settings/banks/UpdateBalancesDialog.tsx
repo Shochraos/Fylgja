@@ -126,7 +126,7 @@ function UpdateBalancesForm({ group, onSaved }: { readonly group: ManualGroup; r
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={save.isPending}>
+        <Button type="submit" aria-disabled={save.isPending}>
           {save.isPending ? <Spinner aria-hidden="true" /> : null}
           {save.isPending ? 'Saving' : 'Save balances'}
         </Button>

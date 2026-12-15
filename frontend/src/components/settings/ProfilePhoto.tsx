@@ -59,7 +59,7 @@ export function ProfilePhoto({ displayName, hasPhoto }: ProfilePhotoProps) {
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy}
+            aria-disabled={busy}
             aria-describedby={messageId}
             onClick={() => fileInput.current?.click()}
           >
@@ -67,7 +67,7 @@ export function ProfilePhoto({ displayName, hasPhoto }: ProfilePhotoProps) {
             {upload.isPending ? 'Uploading' : 'Upload a photo'}
           </Button>
           {hasPhoto ? (
-            <Button type="button" variant="ghost" size="sm" disabled={busy} aria-label="Remove photo" onClick={remove}>
+            <Button type="button" variant="ghost" size="sm" aria-disabled={busy} aria-label="Remove photo" onClick={remove}>
               {removal.isPending ? <Spinner aria-hidden="true" /> : null}
               {removal.isPending ? 'Removing' : 'Remove'}
             </Button>

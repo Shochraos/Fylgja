@@ -192,10 +192,10 @@ function ProfileCard({ me }: { readonly me: Me }) {
           </CardContent>
           <Separator />
           <CardFooter className="mt-1 justify-end">
-            <Button type="button" variant="outline" disabled={!dirty || save.isPending} onClick={discard}>
+            <Button type="button" variant="outline" aria-disabled={!dirty || save.isPending} onClick={discard}>
               Discard
             </Button>
-            <Button type="submit" disabled={!dirty || save.isPending}>
+            <Button type="submit" aria-disabled={!dirty || save.isPending}>
               {save.isPending ? <Spinner aria-hidden="true" /> : null}
               {save.isPending ? 'Saving' : 'Save profile'}
             </Button>

@@ -111,12 +111,12 @@ function SignInSteps({ login, recovered, onClose, onChangeLogin }: SignInStepsPr
           </Button>
         </DialogClose>
         {ready ? (
-          <Button type="button" disabled={sync.isPending} onClick={() => sync.mutate(login.id, { onSuccess: onClose })}>
+          <Button type="button" aria-disabled={sync.isPending} onClick={() => sync.mutate(login.id, { onSuccess: onClose })}>
             {sync.isPending ? <Spinner aria-hidden="true" /> : null}
             {sync.isPending ? 'Starting sync' : 'Sync now'}
           </Button>
         ) : (
-          <Button type="button" disabled={confirm.isPending} onClick={() => confirm.mutate(login.id)}>
+          <Button type="button" aria-disabled={confirm.isPending} onClick={() => confirm.mutate(login.id)}>
             {confirm.isPending ? <Spinner aria-hidden="true" /> : null}
             {confirm.isPending ? 'Confirming' : 'Done'}
           </Button>

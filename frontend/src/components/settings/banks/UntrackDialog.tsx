@@ -60,7 +60,7 @@ function UntrackConfirmation({ loginId, item, onDone }: UntrackConfirmationProps
         <Button
           type="button"
           variant="destructive"
-          disabled={untrack.isPending}
+          aria-disabled={untrack.isPending}
           onClick={() => untrack.mutate({ loginId, itemKind: item.kind, itemId: item.id }, { onSuccess: onDone })}
         >
           {untrack.isPending ? <Spinner aria-hidden="true" /> : null}

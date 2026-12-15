@@ -11,7 +11,7 @@ interface SubmitButtonProps {
 /** The full-width submit button of an auth form, with the mockup's busy state. */
 export function SubmitButton({ label, busyLabel, pending }: SubmitButtonProps) {
   return (
-    <Button type="submit" className="w-full" disabled={pending}>
+    <Button type="submit" className="w-full" aria-disabled={pending}>
       {pending ? <Spinner aria-hidden="true" /> : null}
       {pending ? busyLabel : label}
     </Button>

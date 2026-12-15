@@ -174,7 +174,7 @@ function AddManualBankForm({ onAdded }: { readonly onAdded: () => void }) {
             {notAdded === null ? 'Cancel' : 'Close'}
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={add.isPending}>
+        <Button type="submit" aria-disabled={add.isPending}>
           {add.isPending ? <Spinner aria-hidden="true" /> : null}
           {add.isPending ? 'Adding' : notAdded === null ? 'Add manual bank' : 'Add accounts'}
         </Button>
