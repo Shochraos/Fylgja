@@ -41,11 +41,11 @@ A bank login holds your ING username and PIN, as described in [Bank logins and S
 ```bash
 printf 'ING username: ' && read -rs ING_USER && echo
 printf 'ING PIN: ' && read -rs ING_PIN && echo
-ING_USER="$ING_USER" ING_PIN="$ING_PIN" jq -n '{bank: "ing", label: "ING", username: env.ING_USER, pin: env.ING_PIN}' | curl -fsS -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" --data-binary @- "$URL/api/bank-logins"
+ING_USER="$ING_USER" ING_PIN="$ING_PIN" jq -n '{bank: "ing", label: "ING", username: env.ING_USER, pin: env.ING_PIN, sync: {enabled: false, time: "06:00"}}' | curl -fsS -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" --data-binary @- "$URL/api/bank-logins"
 unset ING_USER ING_PIN
 ```
 
-The answer is the new login. Keep its `id`, for example as `LOGIN=<id>`. Then list the login, read the result and track an account:
+The answer is the new login. `sync` sets its automatic sync; set `enabled` to `true` to have the scheduled sync read it. Keep its `id`, for example as `LOGIN=<id>`. Then list the login, read the result and track an account:
 
 ```bash
 JSON=(-H 'Content-Type: application/json' -H "Origin: $URL")

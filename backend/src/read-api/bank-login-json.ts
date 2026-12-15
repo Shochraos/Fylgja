@@ -3,6 +3,7 @@ import { runResults } from '../banking/run-summary';
 import { webSignIn } from '../banking/web-sign-in';
 import type { LastRun, LoginState, TrackedAccount, TrackedDepot } from '../storage/postgres-bank-logins';
 import type { RunningRun } from '../sync-jobs/login-runner';
+import { formatClockTime } from '../sync-jobs/sync-time';
 import { webSignInRuleFor } from '../sync-jobs/web-sign-in-rules';
 import { timestamp } from './read-json';
 
@@ -56,5 +57,6 @@ export function bankLoginJson(state: LoginState, running: RunningRun | undefined
     lastRun: lastRunJson(state.lastRun),
     accounts: state.accounts.map(trackedAccountJson),
     depots: state.depots.map(trackedDepotJson),
+    sync: { enabled: state.sync.enabled, time: formatClockTime(state.sync.time) },
   };
 }

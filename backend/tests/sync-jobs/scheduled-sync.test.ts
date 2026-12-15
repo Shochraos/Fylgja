@@ -242,8 +242,8 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
         await withClient(database, async (sql) => {
           const userId = await seedBareUser(sql, 'alice');
           const loginId = crypto.randomUUID();
-          await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at)
-            values (${loginId}, ${loginId}, ${ingBankCode}, ${userId}, now())`;
+          await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at, sync_enabled)
+            values (${loginId}, ${loginId}, ${ingBankCode}, ${userId}, now(), true)`;
           const credentials = new PostgresBankCredentials(db, key);
           const secret = { username: fakeIng.userId, pin: fakeIng.pin };
           expect(await credentials.save(loginId, secret, fakeNow())).toBe('saved');
@@ -296,8 +296,8 @@ describe.skipIf(!databaseAvailable)('scheduled sync with the store', () => {
         await withClient(database, async (sql) => {
           const userId = await seedBareUser(sql, 'alice');
           const loginId = crypto.randomUUID();
-          await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at)
-            values (${loginId}, ${loginId}, ${ingBankCode}, ${userId}, now())`;
+          await sql`insert into bank_logins (id, login_key, bank_code, user_id, updated_at, sync_enabled)
+            values (${loginId}, ${loginId}, ${ingBankCode}, ${userId}, now(), true)`;
           const credentials = new PostgresBankCredentials(db, key);
           expect(await credentials.save(loginId, { username: fakeIng.userId, pin: fakeIng.pin }, fakeNow())).toBe('saved');
           await sql`insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
@@ -370,9 +370,9 @@ async function seedLogin(sql: SQL, input: SeededLogin): Promise<string> {
   } = input;
   const [row]: { id: string }[] = await sql`
     insert into bank_logins (login_key, bank_code, auth_halted, credentials_ciphertext, run_started_at, approval_needed_at,
-      web_sign_in_confirmed_at, updated_at, created_at, user_id)
+      web_sign_in_confirmed_at, updated_at, created_at, user_id, sync_enabled)
     values (${loginKey}, ${bankCode}, ${halted}, ${stored ? credentialBytes : null}, ${runStartedAt}, ${approvalNeededAt},
-      ${confirmedAt}, now(), ${createdAt}, ${userId}) returning id`;
+      ${confirmedAt}, now(), ${createdAt}, ${userId}, true) returning id`;
   if (!row) throw new Error('no login');
   if (account) {
     await sql`
@@ -439,8 +439,8 @@ describe.skipIf(!databaseAvailable)('scheduled sync candidates', () => {
           await seedLogin(sql, { loginKey: 'nothing-tracked', createdAt: '2026-01-09T00:00:00Z', userId: alice });
           const logins = new PostgresScheduledLogins(db);
           expect(await logins.candidates()).toEqual([
-            { id: eligible, bankCode: ing, webSignInConfirmedAt: confirmed },
-            { id: depotOnly, bankCode: ing, webSignInConfirmedAt: null },
+            { id: eligible, bankCode: ing, webSignInConfirmedAt: confirmed, syncTime: { hour: 6, minute: 0 } },
+            { id: depotOnly, bankCode: ing, webSignInConfirmedAt: null, syncTime: { hour: 6, minute: 0 } },
           ]);
           const bank = fakeRunner();
           const { sync, logs } = scheduler({ runner: { ...bank.runner, finished: () => undefined }, logins });
@@ -469,7 +469,7 @@ describe.skipIf(!databaseAvailable)('scheduled sync candidates', () => {
             confirmedAt: confirmed,
             account: true,
           });
-          const listed = [{ id: loginId, bankCode: ing, webSignInConfirmedAt: confirmed }];
+          const listed = [{ id: loginId, bankCode: ing, webSignInConfirmedAt: confirmed, syncTime: { hour: 6, minute: 0 } }];
           expect(await logins.candidates()).toEqual(listed);
           await sql`update users set disabled_at = now() where id = ${bob}`;
           expect(await logins.candidates()).toEqual([]);

@@ -1,12 +1,15 @@
 import { and, asc, count, eq, TransactionRollbackError } from 'drizzle-orm';
+import type { AutomaticSync, AutomaticSyncChange } from '../banking/automatic-sync';
 import type { BankCredentials } from '../banking/bank-credentials';
 import { requireValid } from '../banking/fints/checks';
 import { maxLoginsPerUser } from '../banking/login-limits';
+import { formatClockTime } from '../sync-jobs/sync-time';
 import type { Database, Transaction } from './database';
 import type { PostgresBankCredentials } from './postgres-bank-credentials';
 import { hasPostgresError } from './postgres-errors';
 import { deleteLoginsWithData } from './postgres-login-deletion';
 import { type LoginState, loginStateColumns, PostgresLoginState } from './postgres-login-state';
+import { requireReadCommitted } from './read-committed';
 import { bankLogins } from './schema';
 import { tryLoginLock } from './sync-locks';
 import { isStoredUuid, isUuid } from './uuid-text';
@@ -17,6 +20,12 @@ export interface NewBankLogin {
   readonly bankCode: string;
   readonly label: string;
   readonly credentials: BankCredentials;
+  readonly sync: AutomaticSync;
+}
+
+export interface BankLoginChange {
+  readonly label?: string;
+  readonly sync?: AutomaticSyncChange;
 }
 
 export type CreateBankLoginResult =
@@ -34,6 +43,16 @@ function selectLogins(db: Database, userId: string, loginId?: string) {
     .from(bankLogins)
     .where(loginId === undefined ? held : and(held, eq(bankLogins.id, loginId)))
     .orderBy(asc(bankLogins.createdAt), asc(bankLogins.id));
+}
+
+function changedColumns(change: BankLoginChange, at: Date) {
+  const { label, sync } = change;
+  return {
+    updatedAt: at,
+    ...(label === undefined ? {} : { label }),
+    ...(sync?.enabled === undefined ? {} : { syncEnabled: sync.enabled }),
+    ...(sync?.time === undefined ? {} : { syncTime: formatClockTime(sync.time) }),
+  };
 }
 
 async function heldLoginCount(tx: Transaction, userId: string): Promise<number> {
@@ -59,7 +78,16 @@ export class PostgresBankLogins {
     try {
       return await this.#db.transaction(
         async (tx) => {
-          await tx.insert(bankLogins).values({ id, loginKey: id, bankCode: input.bankCode, label: input.label, userId, updatedAt: at });
+          await tx.insert(bankLogins).values({
+            id,
+            loginKey: id,
+            bankCode: input.bankCode,
+            label: input.label,
+            syncEnabled: input.sync.enabled,
+            syncTime: formatClockTime(input.sync.time),
+            userId,
+            updatedAt: at,
+          });
           const saved = await this.#credentials.saveInTransaction(tx, id, input.credentials, at);
           if (saved === 'loginDuplicate') tx.rollback();
           requireValid(saved === 'saved', 'stateWriteFailed');
@@ -105,14 +133,20 @@ export class PostgresBankLogins {
     return row === undefined ? undefined : this.#states.of(row);
   }
 
-  async rename(userId: string, loginId: string, label: string): Promise<'done' | 'notFound'> {
+  async change(userId: string, loginId: string, change: BankLoginChange, at: Date): Promise<'done' | 'notFound'> {
     if (!isUuid(userId) || !isStoredUuid(loginId)) return 'notFound';
-    const renamed = await this.#db
-      .update(bankLogins)
-      .set({ label, updatedAt: new Date() })
-      .where(and(eq(bankLogins.id, loginId), eq(bankLogins.userId, userId)))
-      .returning({ id: bankLogins.id });
-    return renamed.length === 1 ? 'done' : 'notFound';
+    return this.#db.transaction(
+      async (tx) => {
+        await requireReadCommitted(tx);
+        const changed = await tx
+          .update(bankLogins)
+          .set(changedColumns(change, at))
+          .where(and(eq(bankLogins.id, loginId), eq(bankLogins.userId, userId)))
+          .returning({ id: bankLogins.id });
+        return changed.length === 1 ? 'done' : 'notFound';
+      },
+      { isolationLevel: 'read committed' },
+    );
   }
 
   async remove(userId: string, loginId: string): Promise<'done' | 'notFound' | 'syncRunning'> {

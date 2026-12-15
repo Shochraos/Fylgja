@@ -465,6 +465,7 @@ describe.skipIf(!databaseAvailable)('bank login runs', () => {
             lastReason: 'transportFailed',
           },
         ],
+        sync: { enabled: false, time: '06:00' },
       });
       await sql`update depots set display_name = null where id = ${held.depotId}`;
       await sql`delete from depot_holdings`;

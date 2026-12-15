@@ -13,13 +13,16 @@ export const newLoginBody = z.strictObject({
   label: z.unknown().optional(),
   username: z.unknown().optional(),
   pin: z.unknown().optional(),
+  sync: z.unknown().optional(),
 });
 
-export const renameBody = z.strictObject({ label: z.unknown().optional() });
+export const changeBody = z.strictObject({ label: z.unknown().optional(), sync: z.unknown().optional() });
 
 export const credentialsBody = z.strictObject({ username: z.unknown().optional(), pin: z.unknown().optional() });
 
 const timestamp = z.iso.datetime();
+
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 const runKind = z.enum(runKinds);
 
@@ -63,6 +66,7 @@ export const loginResponse = z.object({
     .nullable(),
   accounts: z.array(trackedAccount),
   depots: z.array(trackedDepot),
+  sync: z.object({ enabled: z.boolean(), time: clockTime }),
 });
 
 export const loginsResponse = z.object({ logins: z.array(loginResponse) });

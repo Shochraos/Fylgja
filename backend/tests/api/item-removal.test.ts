@@ -369,6 +369,7 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
         await harness.call('POST', accounts, alice.cookie, { iban: fakeExtraAccounts.listed.iban, displayName: 'Joint', kind: 'savings' }),
       );
       await harness.server.sql`insert into account_access (account_id, user_id, role) values (${joint}, ${bob.id}, 'owner')`;
+      await harness.server.sql`update bank_logins set sync_enabled = true where id = ${loginId}`;
       const sync = scheduledSync(harness);
       const { runner } = harness.server.app;
       const gate = Promise.withResolvers<void>();

@@ -149,7 +149,7 @@ async function createdLogin(client: Client): Promise<Step<string>> {
   const password = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
   const setup = await answer(await client.send('POST', '/api/setup', { username: 'verifier', password }), 201, 'setup');
   if ('failed' in setup) return setup;
-  const login = { bank: 'ing', label: 'Synthetic ING', username: fakeIng.userId, pin: fakeIng.pin };
+  const login = { bank: 'ing', label: 'Synthetic ING', username: fakeIng.userId, pin: fakeIng.pin, sync: { enabled: true, time: '06:00' } };
   const created = await answer<LoginJson>(await client.send('POST', '/api/bank-logins', login), 201, 'create');
   if ('failed' in created) return created;
   return created.value.credentials === 'stored' ? { value: created.value.id } : { failed: `create: ${created.value.credentials}` };

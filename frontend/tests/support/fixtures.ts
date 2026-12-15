@@ -80,6 +80,7 @@ export function fixtureLogin(state: FixtureLoginState): BankLogin {
       },
     ],
     depots: [],
+    sync: { enabled: false, time: '06:00' },
     ...loginStates[state],
   };
 }

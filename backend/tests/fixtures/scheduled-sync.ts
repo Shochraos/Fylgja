@@ -87,7 +87,13 @@ export function fakeRunner(busy: readonly string[] = []) {
 }
 
 export function login(id: string, overrides: Partial<ScheduledLogin> = {}): ScheduledLogin {
-  return { id, bankCode: ingBankCode, webSignInConfirmedAt: new Date('2026-03-01T00:00:00.000Z'), ...overrides };
+  return {
+    id,
+    bankCode: ingBankCode,
+    webSignInConfirmedAt: new Date('2026-03-01T00:00:00.000Z'),
+    syncTime: { hour: 6, minute: 0 },
+    ...overrides,
+  };
 }
 
 export function fixedLogins(list: readonly ScheduledLogin[]) {
