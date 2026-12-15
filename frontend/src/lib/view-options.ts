@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { ApiError, apiError } from './api-errors';
@@ -25,6 +25,8 @@ export interface ViewOptionsControl<O> {
   readonly change: (next: Partial<O>) => void;
   /** Puts the page back to its defaults: deletes the stored options, then reads them again. */
   readonly reset: () => void;
+  /** A reset is waiting or under way. */
+  readonly resetting: boolean;
   /** The first read failed; `retry` reads again. */
   readonly isError: boolean;
   readonly retry: () => void;
@@ -134,6 +136,10 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
     },
     onError: () => settleFailed(queryClient, storedPage),
   });
+  const resets = useIsMutating({
+    mutationKey: mutationKeyOf(storedPage),
+    predicate: (mutation) => (mutation.state.variables as SaveRequest | undefined)?.kind === 'reset',
+  });
 
   const shown = page === null ? undefined : query.data;
   return {
@@ -151,6 +157,7 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
     reset: () => {
       if (page !== null) save.mutate({ kind: 'reset' });
     },
+    resetting: page !== null && resets > 0,
     isError: page !== null && query.isError,
     retry: () => void query.refetch(),
   };

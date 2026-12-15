@@ -1,0 +1,306 @@
+import { expect, type Page, test } from '@playwright/test';
+import { formatAmount } from '../src/lib/format';
+import type { DashboardViewOptions } from '../src/lib/view-options';
+import {
+  type CashBalanceResponse,
+  fixtureCashBalance,
+  fixtureCodeGroup,
+  fixtureEmptyCashBalance,
+  fixtureLoginGroup,
+  fixtureMe,
+  fixtureOverview,
+  fixtureSharedGroup,
+  type OverviewResponse,
+} from './support/fixtures';
+import { type MockReply, type MockRequest, mockApi } from './support/mock-api';
+
+// The dashboard's page settings panel against the mocked API: every control
+// saves the whole options object, saves reach the server in click order, a
+// failed save rolls back, the trend's account list and Reset this page.
+
+const ok = (json: unknown): MockReply => ({ status: 200, json });
+
+const defaults: DashboardViewOptions = {
+  panelOpen: true,
+  trendAccounts: null,
+  compareLastMonth: true,
+  shadeWeekends: true,
+  countInvestments: true,
+  subtractCreditCards: true,
+  history: '12m',
+  sections: { recentTransactions: true },
+};
+
+type OverviewItem = OverviewResponse['shared'][number]['items'][number];
+type BankAccount = Extract<OverviewItem, { kind: 'account' }>;
+
+const loginGroup = fixtureLoginGroup();
+const accountsOf = (items: readonly OverviewItem[]) => items.filter((item): item is BankAccount => item.kind === 'account');
+const [everyday, savings] = accountsOf(loginGroup.items) as [BankAccount, BankAccount];
+const [joint] = accountsOf(fixtureCodeGroup.items) as [BankAccount];
+
+/** A checking account in US dollars beside the fixture login's euro accounts. */
+const dollars: BankAccount = {
+  ...everyday,
+  id: 'e7f8a9b0-1c2d-4e3f-8a4b-5c6d7e8f9a0b',
+  displayName: 'Alpha Dollar Account',
+  iban: 'DE44500105175407324931',
+  currency: 'USD',
+  balance: { amountMinor: '250000', currency: 'USD', observedAt: '2026-12-14T05:00:30.000Z' },
+  monthChange: { amountMinor: '0', currency: 'USD' },
+};
+
+const twoCurrencyOverview: OverviewResponse = {
+  ...fixtureOverview,
+  banks: [{ ...loginGroup, items: [...loginGroup.items, dollars] }, fixtureCodeGroup],
+};
+
+/** The cash balance in the currency of the chosen accounts; no `accounts` answers `currency` for the default. */
+function cashBalanceIn(defaultCurrency: string | null) {
+  return ({ query }: MockRequest): MockReply => {
+    const month = query.month ?? '2026-12';
+    const chosen = query.accounts?.split(',');
+    const currency = chosen === undefined ? defaultCurrency : chosen.includes(dollars.id) ? 'USD' : 'EUR';
+    const answer: CashBalanceResponse =
+      currency === null ? fixtureEmptyCashBalance(month, null) : { ...fixtureCashBalance(month), currency };
+    return ok(answer);
+  };
+}
+
+/** Answers the dashboard options the last write left, as the server does. */
+function storedOptions(initial: DashboardViewOptions) {
+  const store = { options: initial };
+  return {
+    store,
+    handlers: {
+      'GET /api/preferences/views/:page': () => ok({ options: store.options }),
+      'PUT /api/preferences/views/:page': ({ body }: MockRequest) => {
+        store.options = body as DashboardViewOptions;
+        return ok({ options: store.options });
+      },
+    },
+  };
+}
+
+const panel = (page: Page) => page.getByRole('complementary', { name: 'Page settings' });
+const trendList = (page: Page) => panel(page).getByRole('group', { name: 'Accounts in the trend' });
+const account = (page: Page, name: string) => trendList(page).getByRole('checkbox', { name, exact: true });
+const toggle = (page: Page, name: string) => panel(page).getByRole('switch', { name, exact: true });
+const history = (page: Page) => panel(page).getByRole('combobox', { name: /^History/ });
+const resetButton = (page: Page) => panel(page).getByRole('button', { name: 'Reset this page' });
+const bodies = (writes: readonly MockRequest[]) => writes.map(({ body }) => body);
+
+async function openDashboard(page: Page) {
+  await page.goto('/');
+  await expect(account(page, everyday.displayName)).toBeVisible();
+}
+
+test('each control saves the whole options object', async ({ page }) => {
+  const stored = storedOptions(defaults);
+  const api = await mockApi(page, stored.handlers);
+  await openDashboard(page);
+
+  const expected: DashboardViewOptions[] = [];
+  let current = defaults;
+  async function step(change: Partial<DashboardViewOptions>, act: () => Promise<void>) {
+    current = { ...current, ...change };
+    expected.push(current);
+    await act();
+    await expect.poll(() => api.writes.length).toBe(expected.length);
+  }
+
+  await step({ trendAccounts: [everyday.id, savings.id, joint.id] }, () => account(page, savings.displayName).click());
+  await step({ compareLastMonth: false }, () => toggle(page, 'Compare with last month').click());
+  await step({ shadeWeekends: false }, () => toggle(page, 'Shade weekends').click());
+  await step({ countInvestments: false }, () => toggle(page, 'Count investments').click());
+  await step({ subtractCreditCards: false }, () => toggle(page, 'Subtract credit cards').click());
+  await step({ history: '24m' }, async () => {
+    await history(page).click();
+    await page.getByRole('option', { name: 'Last 24 months' }).click();
+  });
+  await step({ sections: { recentTransactions: false } }, () => toggle(page, 'Recent transactions').click());
+
+  expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(expected.map(() => 'PUT /api/preferences/views/dashboard'));
+  expect(bodies(api.writes)).toEqual(expected);
+  await expect(history(page)).toHaveText('Last 24 months');
+  await expect(toggle(page, 'Recent transactions')).not.toBeChecked();
+  await expect(page.getByRole('main').getByRole('region', { name: 'Recent transactions' })).toHaveCount(0);
+});
+
+test('two quick changes reach the server in click order', async ({ page }) => {
+  let calls = 0;
+  let answered = 0;
+  // How many saves had answered when each save reached the server.
+  const answeredOnArrival: number[] = [];
+  const api = await mockApi(page, {
+    'PUT /api/preferences/views/:page': async ({ body }) => {
+      calls += 1;
+      answeredOnArrival.push(answered);
+      // The first save answers late; the second must wait for it.
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 500));
+      answered += 1;
+      return ok({ options: body });
+    },
+  });
+  await openDashboard(page);
+
+  await toggle(page, 'Compare with last month').click();
+  await toggle(page, 'Shade weekends').click();
+  await expect.poll(() => answered, { timeout: 5000 }).toBe(2);
+
+  expect(bodies(api.writes)).toEqual([
+    { ...defaults, compareLastMonth: false },
+    { ...defaults, compareLastMonth: false, shadeWeekends: false },
+  ]);
+  expect(answeredOnArrival).toEqual([0, 1]);
+  // Let the page handle the last answer, then read its state once.
+  await page.waitForTimeout(300);
+  expect(await toggle(page, 'Compare with last month').getAttribute('aria-checked')).toBe('false');
+  expect(await toggle(page, 'Shade weekends').getAttribute('aria-checked')).toBe('false');
+});
+
+test('a failed save rolls back to the last confirmed options', async ({ page }) => {
+  let calls = 0;
+  let reads = 0;
+  await mockApi(page, {
+    // The server is gone after the first read: a reread of the options never answers.
+    'GET /api/preferences/views/:page': async () => {
+      reads += 1;
+      if (reads > 1) await new Promise(() => {});
+      return ok({ options: defaults });
+    },
+    'PUT /api/preferences/views/:page': async () => {
+      calls += 1;
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 300));
+      return { status: 500, json: { error: 'internalError' } };
+    },
+  });
+  await openDashboard(page);
+
+  await toggle(page, 'Compare with last month').click();
+  await toggle(page, 'Shade weekends').click();
+  await expect(toggle(page, 'Shade weekends')).not.toBeChecked();
+  await expect.poll(() => calls, { timeout: 5000 }).toBe(2);
+
+  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  await expect(toggle(page, 'Shade weekends')).toBeChecked();
+});
+
+test("the trend list shows the trend's currency only, and every account while it has none", async ({ page }) => {
+  const euroAccounts = [everyday, savings, joint, ...accountsOf(fixtureSharedGroup.items)].map(({ displayName }) => displayName);
+
+  // The trend is in euros: the dollar account is not offered.
+  await mockApi(page, {
+    'GET /api/overview': () => ok(twoCurrencyOverview),
+    'GET /api/cash-balance': cashBalanceIn('EUR'),
+  });
+  await openDashboard(page);
+  await expect(trendList(page).getByRole('checkbox')).toHaveCount(euroAccounts.length);
+  for (const name of euroAccounts) await expect(account(page, name)).toBeVisible();
+  await expect(account(page, dollars.displayName)).toHaveCount(0);
+  // The default is the owned checking accounts; each row shows its balance.
+  await expect(account(page, everyday.displayName)).toBeChecked();
+  await expect(account(page, joint.displayName)).toBeChecked();
+  await expect(account(page, savings.displayName)).not.toBeChecked();
+  await expect(trendList(page)).toContainText(formatAmount(everyday.balance?.amountMinor ?? '', 'EUR', 'en-DE'));
+
+  // No account in the trend yet: every bank account is offered, and the first one checked sets the currency.
+  await page.unrouteAll();
+  const stored = storedOptions(defaults);
+  const api = await mockApi(page, {
+    ...stored.handlers,
+    'GET /api/overview': () => ok(twoCurrencyOverview),
+    'GET /api/cash-balance': cashBalanceIn(null),
+  });
+  await openDashboard(page);
+  await expect(trendList(page).getByRole('checkbox')).toHaveCount(euroAccounts.length + 1);
+  await expect(trendList(page).getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(trendList(page)).toContainText(formatAmount('250000', 'USD', 'en-DE'));
+
+  await account(page, dollars.displayName).click();
+  await expect.poll(() => bodies(api.writes)).toEqual([{ ...defaults, trendAccounts: [dollars.id] }]);
+  await expect(trendList(page).getByRole('checkbox')).toHaveCount(1);
+  await expect(account(page, dollars.displayName)).toBeChecked();
+});
+
+test('the last checked account cannot be unchecked', async ({ page }) => {
+  const stored = storedOptions({ ...defaults, trendAccounts: [everyday.id] });
+  const api = await mockApi(page, stored.handlers);
+  await openDashboard(page);
+
+  await expect(account(page, everyday.displayName)).toBeChecked();
+  await expect(account(page, everyday.displayName)).toBeDisabled();
+  await expect(account(page, joint.displayName)).toBeEnabled();
+
+  await account(page, joint.displayName).click();
+  await expect(account(page, everyday.displayName)).toBeEnabled();
+  await account(page, everyday.displayName).click();
+  await expect(account(page, everyday.displayName)).not.toBeChecked();
+  await expect(account(page, joint.displayName)).toBeDisabled();
+
+  await expect
+    .poll(() => bodies(api.writes))
+    .toEqual([
+      { ...defaults, trendAccounts: [everyday.id, joint.id] },
+      { ...defaults, trendAccounts: [joint.id] },
+    ]);
+});
+
+test('Reset this page sends DELETE and shows the defaults', async ({ page }) => {
+  const stored = storedOptions({ ...defaults, trendAccounts: [savings.id], compareLastMonth: false, history: '24m' });
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const api = await mockApi(page, {
+    ...stored.handlers,
+    'DELETE /api/preferences/views/:page': async () => {
+      await held;
+      stored.store.options = defaults;
+      return { status: 204 };
+    },
+  });
+  await openDashboard(page);
+  await expect(history(page)).toHaveText('Last 24 months');
+  await expect(account(page, savings.displayName)).toBeChecked();
+
+  await resetButton(page).click();
+  await expect(resetButton(page)).toHaveAttribute('aria-disabled', 'true');
+  release();
+
+  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  await expect(history(page)).toHaveText('Last 12 months');
+  await expect(account(page, everyday.displayName)).toBeChecked();
+  await expect(account(page, joint.displayName)).toBeChecked();
+  await expect(account(page, savings.displayName)).not.toBeChecked();
+  await expect(resetButton(page)).not.toHaveAttribute('aria-disabled', 'true');
+  expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/preferences/views/dashboard']);
+});
+
+test("the panel toggle saves panelOpen with the panel's changes", async ({ page }) => {
+  const stored = storedOptions(defaults);
+  const api = await mockApi(page, stored.handlers);
+  await openDashboard(page);
+
+  await toggle(page, 'Shade weekends').click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  await page.getByRole('button', { name: 'Toggle page settings' }).click();
+  await expect(panel(page)).toHaveCount(0);
+
+  await expect
+    .poll(() => bodies(api.writes))
+    .toEqual([
+      { ...defaults, shadeWeekends: false },
+      { ...defaults, shadeWeekends: false, panelOpen: false },
+    ]);
+});
+
+test('hide amounts masks the balances in the trend list', async ({ page }) => {
+  await mockApi(page, {
+    'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }),
+  });
+  await openDashboard(page);
+
+  await expect(trendList(page).getByText('••••', { exact: true })).toHaveCount(4);
+  await expect(trendList(page)).not.toContainText('€');
+});

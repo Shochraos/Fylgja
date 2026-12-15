@@ -4,13 +4,13 @@ import { useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { AccountsCard } from '@/components/dashboard/AccountsCard';
 import { DashboardGrid, DashboardGridSkeleton } from '@/components/dashboard/DashboardGrid';
+import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
 import { ownsBankAccount, RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
-import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
@@ -109,22 +109,6 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
         }}
       />
       <ChooseAccountsDialog {...choice.dialog} />
-    </>
-  );
-}
-
-function DashboardPanel() {
-  return (
-    <>
-      <PagePanelSection title="Trend">
-        <p className="text-sm text-muted-foreground">Accounts in the trend and what the chart compares will be set here.</p>
-      </PagePanelSection>
-      <PagePanelSection title="Net worth">
-        <p className="text-sm text-muted-foreground">What counts towards net worth and how far back its history goes.</p>
-      </PagePanelSection>
-      <PagePanelSection title="Sections">
-        <p className="text-sm text-muted-foreground">Which dashboard sections to show.</p>
-      </PagePanelSection>
     </>
   );
 }
