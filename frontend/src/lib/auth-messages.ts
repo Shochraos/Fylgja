@@ -38,6 +38,17 @@ const messages: Partial<Record<ApiReason, string>> = {
   runInProgress: 'This bank is syncing right now. Try again when it has finished.',
   syncRunning: 'The live check is using this bank login. Try again when it has finished.',
   recoveryFailed: 'The interrupted sync could not be closed. Try again in a moment.',
+  notInListing: 'ING no longer lists this. Close this window and choose accounts again.',
+  entryUnsupported: "Finance Tracker can't read this account yet.",
+  trackLimitReached: 'A bank login can track up to 10 accounts and 10 depots. Stop tracking one first.',
+  alreadyTracked: 'You already track this through another bank login.',
+  kindRequired: 'Choose what kind of account this is.',
+  kindInvalid: 'Choose one of the listed kinds.',
+  nameInvalid: 'Enter a name of up to 100 characters.',
+  currencyInvalid: 'Enter a currency code of three capital letters, such as EUR.',
+  amountInvalid: 'An amount was not accepted. Check the amounts and try again.',
+  dayInvalid: 'Choose a day between 1 Jan 1900 and today.',
+  manualLimitReached: 'You can have up to 20 manual banks and 50 manual accounts, each with up to 2000 balances.',
 };
 
 /** The fixed user text for `reason`; any unknown value gets the generic text. */

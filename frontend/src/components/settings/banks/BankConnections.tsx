@@ -1,47 +1,48 @@
-import { LandmarkIcon, PlusIcon } from 'lucide-react';
-import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
-import { EmptyState } from '@/components/states/EmptyState';
-import { ErrorAlert } from '@/components/states/ErrorAlert';
+import { PlusIcon } from 'lucide-react';
+import { useCallback, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardDescription, CardHeader } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
 import { FocusReturnContext } from '@/hooks/focus-return';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { useStartListing } from '@/lib/bank-login-actions';
 import { useBankLogins } from '@/lib/bank-logins';
-import type { BankLogin } from '@/lib/sync-state';
+import { useManualAccounts } from '@/lib/manual-banks';
 import { AddBankDialog } from './AddBankDialog';
+import { AddManualBankDialog } from './AddManualBankDialog';
+import { BankConnectionList } from './BankConnectionList';
 import { BankLoginRow } from './BankLoginRow';
-
-interface BankConnectionsProps {
-  /** Opens the choice of tracked accounts once a listing of the login has started. */
-  readonly openChooseAccounts?: (loginId: string) => void;
-}
-
-const noChoice = () => {};
+import { ChooseAccountsDialog } from './ChooseAccountsDialog';
 
 /**
  * Settings → Banks and sync → Bank connections: every bank login with its sync
- * state and actions, and "Add bank". The list polls every 2 s while a run is
- * going (`useBankLogins`), so rows follow their runs.
+ * state and actions, then every manual bank, with "Add bank" and "Add manual
+ * bank". The logins poll every 2 s while a run is going (`useBankLogins`), so
+ * rows and Choose accounts follow their runs.
  */
-export function BankConnections({ openChooseAccounts = noChoice }: BankConnectionsProps) {
+export function BankConnections() {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // A dialog whose opener left (a removed row, a busy button) hands focus to the card's heading.
   const focusHeading = useCallback(() => heading.current?.focus(), []);
   const logins = useBankLogins();
+  const manual = useManualAccounts();
   const listing = useStartListing();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<'bank' | 'manualBank' | null>(null);
+  const [choosingFor, setChoosingFor] = useState<string | null>(null);
 
-  // Choose accounts always reads a fresh listing first (ruling 9).
-  const chooseAccounts = (loginId: string) => listing.mutate(loginId, { onSuccess: () => openChooseAccounts(loginId) });
+  // Choose accounts always starts a fresh listing first (ruling 9) and opens once it runs.
+  const chooseAccounts = (loginId: string) => listing.mutate(loginId, { onSuccess: () => setChoosingFor(loginId) });
   const listingFailureOf = (loginId: string) =>
     listing.isError && listing.variables === loginId ? messageFor(reasonOf(listing.error)) : undefined;
+  const choosing = logins.data?.find(({ id }) => id === choosingFor);
+  const adder = (kind: 'bank' | 'manualBank') => ({
+    open: adding === kind,
+    onOpenChange: (open: boolean) => setAdding(open ? kind : null),
+  });
 
   const addBank = (
-    <Button type="button" size="sm" onClick={() => setAdding(true)}>
+    <Button type="button" size="sm" onClick={() => setAdding('bank')}>
       <PlusIcon aria-hidden="true" strokeWidth={1.75} />
       Add bank
     </Button>
@@ -56,15 +57,22 @@ export function BankConnections({ openChooseAccounts = noChoice }: BankConnectio
               Bank connections
             </h2>
             <CardDescription>Read-only. Finance Tracker cannot make payments.</CardDescription>
-            <CardAction>{addBank}</CardAction>
+            {/* On a phone the two buttons take their own line under the description. */}
+            <CardAction className="@max-md/main:col-span-full @max-md/main:col-start-1 @max-md/main:row-span-1 @max-md/main:row-start-3 @max-md/main:mt-3 @max-md/main:justify-self-start">
+              <div className="flex flex-wrap gap-2 @md/main:justify-end">
+                <Button type="button" size="sm" variant="outline" onClick={() => setAdding('manualBank')}>
+                  <PlusIcon aria-hidden="true" strokeWidth={1.75} />
+                  Add manual bank
+                </Button>
+                {addBank}
+              </div>
+            </CardAction>
           </CardHeader>
-          <BankLoginList
-            logins={logins.data}
-            failed={logins.isError}
-            error={logins.error}
-            retry={() => void logins.refetch()}
+          <BankConnectionList
+            logins={logins}
+            manual={manual}
             addBank={addBank}
-            renderRow={(login) => (
+            renderLogin={(login) => (
               <BankLoginRow
                 key={login.id}
                 login={login}
@@ -75,47 +83,16 @@ export function BankConnections({ openChooseAccounts = noChoice }: BankConnectio
             )}
           />
         </Card>
-        <AddBankDialog open={adding} onOpenChange={setAdding} onAdded={(login) => chooseAccounts(login.id)} />
+        <AddBankDialog {...adder('bank')} onAdded={(login) => chooseAccounts(login.id)} />
+        <AddManualBankDialog {...adder('manualBank')} />
+        <ChooseAccountsDialog
+          login={choosing}
+          open={choosing !== undefined}
+          onOpenChange={(open) => {
+            if (!open) setChoosingFor(null);
+          }}
+        />
       </section>
     </FocusReturnContext>
   );
-}
-
-interface BankLoginListProps {
-  readonly logins: readonly BankLogin[] | undefined;
-  readonly failed: boolean;
-  readonly error: unknown;
-  readonly retry: () => void;
-  readonly addBank: ReactNode;
-  readonly renderRow: (login: BankLogin) => ReactNode;
-}
-
-/** The card's body: the rows, or while they load, failed or are none, what stands in for them. */
-function BankLoginList({ logins, failed, error, retry, addBank, renderRow }: BankLoginListProps) {
-  if (logins === undefined) {
-    if (failed) {
-      return (
-        <div className="px-5">
-          <ErrorAlert title="Bank connections could not be loaded" message={messageFor(reasonOf(error))} onRetry={retry} />
-        </div>
-      );
-    }
-    return (
-      <div role="status" aria-label="Bank connections, loading" className="flex flex-col gap-3 px-5">
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-12 w-full" />
-      </div>
-    );
-  }
-  if (logins.length === 0) {
-    return (
-      <EmptyState
-        icon={LandmarkIcon}
-        title="No bank connected yet"
-        description="Add your bank to see your balances and transactions here. Finance Tracker only reads them."
-        action={addBank}
-      />
-    );
-  }
-  return <ul className="flex flex-col divide-y px-2">{logins.map(renderRow)}</ul>;
 }

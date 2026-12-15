@@ -1,15 +1,9 @@
-import { ClockIcon, EllipsisIcon, KeyRoundIcon, type LucideIcon, PencilIcon, RefreshCwIcon, Trash2Icon, WalletIcon } from 'lucide-react';
+import { ClockIcon, EllipsisIcon, KeyRoundIcon, PencilIcon, RefreshCwIcon, Trash2Icon, WalletIcon } from 'lucide-react';
 import { Fragment, useId, useRef, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { SyncStateBadge } from '@/components/shell/SyncStateBadge';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
@@ -24,6 +18,7 @@ import { CredentialsDialog } from './CredentialsDialog';
 import { IngSignInDialog } from './IngSignInDialog';
 import { RemoveBankDialog } from './RemoveBankDialog';
 import { RenameDialog } from './RenameDialog';
+import { RowMenuAction } from './RowMenuAction';
 
 type RowDialog = 'signIn' | 'credentials' | 'automaticSync' | 'rename' | 'remove';
 
@@ -185,13 +180,13 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
                 if (next !== null) openDialog(next);
               }}
             >
-              <MenuAction icon={RefreshCwIcon} label="Sync now" onSelect={syncNow} />
-              <MenuAction icon={WalletIcon} label="Choose accounts" onSelect={chooseAccounts} />
-              <MenuAction icon={ClockIcon} label="Automatic sync…" onSelect={() => (menuChoice.current = 'automaticSync')} />
-              <MenuAction icon={KeyRoundIcon} label="Change login" onSelect={() => (menuChoice.current = 'credentials')} />
-              <MenuAction icon={PencilIcon} label="Rename" onSelect={() => (menuChoice.current = 'rename')} />
+              <RowMenuAction icon={RefreshCwIcon} label="Sync now" onSelect={syncNow} />
+              <RowMenuAction icon={WalletIcon} label="Choose accounts" onSelect={chooseAccounts} />
+              <RowMenuAction icon={ClockIcon} label="Automatic sync…" onSelect={() => (menuChoice.current = 'automaticSync')} />
+              <RowMenuAction icon={KeyRoundIcon} label="Change login" onSelect={() => (menuChoice.current = 'credentials')} />
+              <RowMenuAction icon={PencilIcon} label="Rename" onSelect={() => (menuChoice.current = 'rename')} />
               <DropdownMenuSeparator />
-              <MenuAction icon={Trash2Icon} label="Remove bank" destructive onSelect={() => (menuChoice.current = 'remove')} />
+              <RowMenuAction icon={Trash2Icon} label="Remove bank" destructive onSelect={() => (menuChoice.current = 'remove')} />
             </DropdownMenuContent>
           </DropdownMenu>
         </ItemActions>
@@ -207,21 +202,5 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
       <RenameDialog {...dialogProps('rename')} />
       <RemoveBankDialog {...dialogProps('remove')} />
     </li>
-  );
-}
-
-interface MenuActionProps {
-  readonly icon: LucideIcon;
-  readonly label: string;
-  readonly onSelect: () => void;
-  readonly destructive?: boolean;
-}
-
-function MenuAction({ icon: Icon, label, onSelect, destructive = false }: MenuActionProps) {
-  return (
-    <DropdownMenuItem variant={destructive ? 'destructive' : 'default'} onSelect={onSelect}>
-      <Icon aria-hidden="true" strokeWidth={1.75} />
-      {label}
-    </DropdownMenuItem>
   );
 }

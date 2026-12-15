@@ -2,14 +2,11 @@
 // currency, a true minus sign, and dates without the year when it is this year.
 // Amounts arrive as minor-unit strings and never pass through a float.
 
+import { fractionDigitsOf } from './currency-digits';
+
 const minusSign = '\u2212';
 
 const minorUnits = /^(-?)(\d+)$/;
-
-/** Fraction digits of a currency in a locale, e.g. 2 for EUR, 0 for JPY. */
-function fractionDigitsOf(currency: string, locale: string): number {
-  return new Intl.NumberFormat(locale, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
-}
 
 /** `"-123456"`, `"EUR"`, `"en"` → `"−€1,234.56"`. */
 export function formatAmount(minor: string, currency: string, locale: string): string {

@@ -6,6 +6,7 @@ import {
   fixtureMe,
   fixturePreferences,
   fixtureUser,
+  type ManualListingResponse,
   type SetupResponse,
   type SignedInResponse,
   type ViewOptionsResponse,
@@ -64,12 +65,13 @@ const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, gro
 
 const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: dashboardOptions, categories: categoriesOptions };
 
-/** Setup done, registration off, no OIDC, signed in as the fixture user with one synced login; every auth write succeeds. */
+/** Setup done, registration off, no OIDC, signed in as the fixture user with one synced login and no manual banks; every auth write succeeds. */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
   'GET /api/auth/options': () => ok({ registration: false, oidc: null } satisfies AuthOptionsResponse),
   'GET /api/auth/me': () => ok(fixtureMe),
   'GET /api/bank-logins': () => ok({ logins: [fixtureLogin('synced')] } satisfies BankLoginsResponse),
+  'GET /api/manual-accounts': () => ok({ banks: [], accounts: [] } satisfies ManualListingResponse),
   'GET /api/preferences/views/:page': ({ params }) => {
     const options = params.page === undefined ? undefined : viewOptions[params.page];
     return options === undefined ? notFound : ok(options);

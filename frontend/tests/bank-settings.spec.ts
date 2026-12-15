@@ -338,6 +338,11 @@ test.describe('add a bank', () => {
         ],
         ['POST', `/api/bank-logins/${newLoginId}/listing`, undefined],
       ]);
+    // The listing opens Choose accounts; closing it leaves the new login's row.
+    const choose = page.getByRole('dialog', { name: 'Choose accounts' });
+    await expect(choose).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(choose).toBeHidden();
     await expect(loginRow(page, 'Alpha ING')).toBeVisible();
 
     // Reopened after a success: empty again.
