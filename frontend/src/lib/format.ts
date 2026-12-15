@@ -73,6 +73,11 @@ export function formatInstantDay(instant: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, fullDay).format(new Date(instant));
 }
 
+/** `instant` on this device's calendar and clock: `"14 Dec 2026, 06:00"`. */
+export function formatInstant(instant: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(instant));
+}
+
 const relativeSteps: readonly { readonly unit: Intl.RelativeTimeFormatUnit; readonly seconds: number }[] = [
   { unit: 'day', seconds: 86_400 },
   { unit: 'hour', seconds: 3_600 },

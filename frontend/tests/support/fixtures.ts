@@ -36,7 +36,17 @@ export const fixtureMe: MeResponse = { user: fixtureUser, hasPhoto: false, prefe
 
 export const fixtureLoginLabel = 'Alpha Household Banking';
 
-export type FixtureLoginState = 'synced' | 'syncing' | 'approvalNeeded' | 'failed' | 'neverSynced';
+export type FixtureLoginState =
+  | 'synced'
+  | 'syncing'
+  | 'approvalNeeded'
+  | 'failed'
+  | 'neverSynced'
+  | 'halted'
+  | 'signInDue'
+  | 'credentialsMissing'
+  | 'interrupted'
+  | 'noItems';
 
 const lastComplete: BankLogin['lastRun'] = {
   kind: 'sync',
@@ -46,16 +56,17 @@ const lastComplete: BankLogin['lastRun'] = {
   reason: null,
 };
 
-const loginStates: Record<FixtureLoginState, Pick<BankLogin, 'approvalNeededSince' | 'run' | 'lastRun'>> = {
-  synced: { approvalNeededSince: null, run: null, lastRun: lastComplete },
-  syncing: { approvalNeededSince: null, run: { kind: 'sync', startedAt: '2026-12-14T08:30:00.000Z' }, lastRun: lastComplete },
-  approvalNeeded: {
-    approvalNeededSince: '2026-12-14T05:00:20.000Z',
-    run: null,
-    lastRun: { ...lastComplete, result: 'actionRequired' },
-  },
-  failed: { approvalNeededSince: null, run: null, lastRun: { ...lastComplete, result: 'failed', reason: 'replyMalformed' } },
-  neverSynced: { approvalNeededSince: null, run: null, lastRun: null },
+const loginStates: Record<FixtureLoginState, Partial<BankLogin>> = {
+  synced: {},
+  syncing: { run: { kind: 'sync', startedAt: '2026-12-14T08:30:00.000Z' } },
+  approvalNeeded: { approvalNeededSince: '2026-12-14T05:00:20.000Z', lastRun: { ...lastComplete, result: 'actionRequired' } },
+  failed: { lastRun: { ...lastComplete, result: 'failed', reason: 'replyMalformed' } },
+  neverSynced: { lastRun: null },
+  halted: { authHalted: true, lastRun: { ...lastComplete, result: 'authHalted', reason: null } },
+  signInDue: { webSignIn: { confirmedAt: '2026-09-17T10:00:00.000Z', dueAt: '2026-12-16T10:00:00.000Z', status: 'dueSoon' } },
+  credentialsMissing: { credentials: 'missing', lastRun: null },
+  interrupted: { interrupted: true },
+  noItems: { accounts: [], lastRun: null },
 };
 
 /** One ING bank login of the fixture user, in the given sync state. */
@@ -68,6 +79,9 @@ export function fixtureLogin(state: FixtureLoginState): BankLogin {
     authHalted: false,
     webSignIn: { confirmedAt: '2026-11-20T10:00:00.000Z', dueAt: '2027-02-18T10:00:00.000Z', status: 'ok' },
     interrupted: false,
+    approvalNeededSince: null,
+    run: null,
+    lastRun: lastComplete,
     accounts: [
       {
         id: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a',
