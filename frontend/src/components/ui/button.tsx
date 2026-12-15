@@ -33,9 +33,14 @@ const buttonVariants = cva(
   },
 );
 
-/** Cancels the click, and with it the form submission that a submit button or Enter in a field would start. */
+/**
+ * Cancels the click before any click handler runs, an `asChild` child's own
+ * included, and with it the form submission that a submit button or Enter in
+ * a field would start.
+ */
 function ignoreClick(event: React.MouseEvent<HTMLButtonElement>) {
   event.preventDefault();
+  event.stopPropagation();
 }
 
 // A busy button takes `aria-disabled` instead of `disabled`: a disabled button
@@ -47,13 +52,15 @@ function Button({
   size = 'default',
   asChild = false,
   onClick,
+  onClickCapture,
+  'aria-disabled': ariaDisabled,
   ...props
 }: React.ComponentProps<'button'> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
   }) {
   const Comp = asChild ? Slot.Root : 'button';
-  const inactive = props['aria-disabled'] === true || props['aria-disabled'] === 'true';
+  const inactive = ariaDisabled === true || ariaDisabled === 'true';
 
   return (
     <Comp
@@ -61,7 +68,9 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
-      onClick={inactive ? ignoreClick : onClick}
+      aria-disabled={inactive || undefined}
+      onClickCapture={inactive ? ignoreClick : onClickCapture}
+      onClick={inactive ? undefined : onClick}
       {...props}
     />
   );

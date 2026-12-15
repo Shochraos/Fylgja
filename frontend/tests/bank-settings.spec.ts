@@ -517,9 +517,9 @@ test.describe('sign in and change login', () => {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     await expect(saving).toBeFocused();
-    expect(sent).toBe(1);
     release();
     await expect(dialog).toBeHidden();
+    expect(sent).toBe(1);
     expect(writesOf(api.writes)).toEqual([['PUT', `/api/bank-logins/${loginId}/credentials`, { username: bankUsername, pin: bankPin }]]);
   });
 });
