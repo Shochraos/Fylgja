@@ -106,7 +106,7 @@ test('the later of two quick changes wins', async ({ page }) => {
     ...signedIn({ theme: 'light' }),
     'PATCH /api/preferences': async ({ body }) => {
       calls += 1;
-      // The first save answers late, after the second one.
+      // The first save answers late; the second must not overtake it.
       if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 500));
       answered += 1;
       return { status: 200, json: { preferences: { ...fixturePreferences, theme: 'light', ...(body as object) } } };
@@ -151,6 +151,16 @@ test('site settings show the saved theme and scheme', async ({ page }) => {
   await expect(themeChoice(page, 'Light')).not.toBeChecked();
   await expect(schemeChoice(page, 'Gruvbox')).toBeChecked();
   await expect(page.getByRole('radiogroup', { name: 'Colour scheme' }).getByRole('radio')).toHaveCount(7);
+  // An unchecked radio's ring is drawn in `muted-foreground`, which the contrast check holds at 3:1 on a card.
+  const [ring, mutedForeground] = await themeChoice(page, 'Light').evaluate((radio) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--muted-foreground)';
+    radio.append(probe);
+    const colours = [getComputedStyle(radio).borderTopColor, getComputedStyle(probe).color];
+    probe.remove();
+    return colours;
+  });
+  expect(ring).toBe(mutedForeground);
 });
 
 test('choosing a scheme applies and saves it', async ({ page }) => {
@@ -191,4 +201,56 @@ test('each scheme preview shows its own colours', async ({ page }) => {
   );
   expect(new Set(backgrounds.map(([scheme]) => scheme)).size).toBe(7);
   expect(new Set(backgrounds.map(([, colour]) => colour)).size).toBe(7);
+});
+
+test('a pending later change keeps the page on it while an earlier save answers', async ({ page }) => {
+  let calls = 0;
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await mockApi(page, {
+    ...signedIn({ theme: 'light' }),
+    'PATCH /api/preferences': async ({ body }) => {
+      calls += 1;
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 300));
+      else await held;
+      return { status: 200, json: { preferences: { ...fixturePreferences, theme: 'light', ...(body as object) } } };
+    },
+  });
+  await openDashboard(page);
+  await themeToggle(page).click();
+  await themeToggle(page).click();
+  // The first save has answered `dark` and the second is under way: the page stays on the second choice.
+  await expect.poll(() => calls, { timeout: 5000 }).toBe(2);
+  await page.waitForTimeout(200);
+  expect((await html(page).getAttribute('class')) ?? '').not.toMatch(/\bdark\b/);
+  release();
+  await expect(themeToggle(page)).toHaveAccessibleName('Switch to dark theme');
+});
+
+test('two failed quick changes go back to the saved choice', async ({ page }) => {
+  let calls = 0;
+  let reads = 0;
+  await mockApi(page, {
+    // The server is gone after the first read: a reread of the account never answers.
+    'GET /api/auth/me': async () => {
+      reads += 1;
+      if (reads > 1) await new Promise(() => {});
+      return { status: 200, json: fixtureMe };
+    },
+    'PATCH /api/preferences': async () => {
+      calls += 1;
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 300));
+      return { status: 500, json: { error: 'internal' } };
+    },
+  });
+  await openSiteSettings(page);
+  await schemeChoice(page, 'Nord').click();
+  await schemeChoice(page, 'Petrol').click();
+  await expect.poll(() => calls, { timeout: 5000 }).toBe(2);
+  await expect(page.getByRole('alert')).toHaveText(messageFor('unknown'));
+  await expect(schemeChoice(page, 'Mono')).toBeChecked();
+  await expect(html(page)).toHaveAttribute('data-scheme', 'mono');
+  await expect.poll(() => schemeCookie(page)).toBe('mono');
 });

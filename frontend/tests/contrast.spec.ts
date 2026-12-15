@@ -104,9 +104,10 @@ async function paint(page: Page, stacks: readonly Stack[]): Promise<Rgb[]> {
     const colourOf = (token: string): string => {
       const known = resolved.get(token);
       if (known !== undefined) return known;
+      // An undefined token would leave `color` inherited and measure the wrong colour.
+      if (getComputedStyle(probe).getPropertyValue(`--${token}`).trim() === '') throw new Error(`--${token} is not defined.`);
       probe.style.color = `var(--${token})`;
       const colour = getComputedStyle(probe).color;
-      if (colour === '' || colour === 'rgba(0, 0, 0, 0)') throw new Error(`--${token} does not resolve.`);
       resolved.set(token, colour);
       return colour;
     };
@@ -173,13 +174,14 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 });
 
-test('every scheme defines its own tokens', async ({ page }) => {
-  for (const variant of variants) {
-    await showScheme(page, 'mono', variant);
-    const mono = await tokenColours(page, ownTokens);
-    for (const scheme of schemes.filter((name) => name !== 'mono')) {
+test('every scheme defines its own light and dark tokens', async ({ page }) => {
+  const seen = new Map<string, string>();
+  for (const scheme of schemes) {
+    for (const variant of variants) {
       await showScheme(page, scheme, variant);
-      expect(await tokenColours(page, ownTokens), `${scheme} ${variant}`).not.toEqual(mono);
+      const key = JSON.stringify(await tokenColours(page, ownTokens));
+      expect(seen.get(key), `${scheme} ${variant} repeats another variant's tokens`).toBeUndefined();
+      seen.set(key, `${scheme} ${variant}`);
     }
   }
 });

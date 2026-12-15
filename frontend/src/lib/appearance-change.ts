@@ -5,26 +5,25 @@ import { type Me, meQueryKey } from './session';
 
 // Changing the account's theme or colour scheme. The cached user takes the new
 // value at once, so the page changes on the click; the saves run one after the
-// other, so the server and the page both end on the latest choice.
+// other, so the server and the page both end on the latest choice. When the
+// last save fails, the page goes back to the preferences the server last
+// confirmed.
 
 export type Appearance = Pick<Me['preferences'], 'theme' | 'colourScheme'>;
 export type AppearanceChange = Partial<Appearance>;
 
 const preferencesMutationKey = ['preferences'] as const;
 
-interface ChangeInput {
-  readonly change: AppearanceChange;
-  /** The preferences shown before this change, restored when it fails. */
-  readonly previous: Me['preferences'] | undefined;
-}
+/** Per query client: the preferences the server last confirmed, kept while changes are pending. */
+const confirmedPreferences = new WeakMap<QueryClient, Me['preferences']>();
 
 function setPreferences(queryClient: QueryClient, update: (preferences: Me['preferences']) => Me['preferences']): void {
   queryClient.setQueryData<Me | null>(meQueryKey, (me) => me && { ...me, preferences: update(me.preferences) });
 }
 
-/** Whether another preference change is waiting or under way; the latest one settles the page. */
-function laterChangePending(queryClient: QueryClient): boolean {
-  return queryClient.isMutating({ mutationKey: preferencesMutationKey }) > 1;
+/** Preference changes waiting or under way, the calling one included while its callbacks run. */
+function pendingChanges(queryClient: QueryClient): number {
+  return queryClient.isMutating({ mutationKey: preferencesMutationKey });
 }
 
 /** Saves theme and scheme changes; `change` shows the new value at once. */
@@ -33,26 +32,34 @@ export function useAppearanceChange() {
   const mutation = useMutation({
     mutationKey: preferencesMutationKey,
     scope: { id: preferencesMutationKey[0] },
-    mutationFn: async ({ change }: ChangeInput) => {
+    mutationFn: async (change: AppearanceChange) => {
       const response = await api.api.preferences.$patch({ json: change });
       if (response.status !== 200) throw await apiError(response);
       return (await response.json()).preferences;
     },
     onSuccess: (preferences) => {
-      if (!laterChangePending(queryClient)) setPreferences(queryClient, () => preferences);
+      confirmedPreferences.set(queryClient, preferences);
+      // A later change settles the page.
+      if (pendingChanges(queryClient) > 1) return;
+      confirmedPreferences.delete(queryClient);
+      setPreferences(queryClient, () => preferences);
     },
-    onError: (_error, { previous }) => {
-      if (laterChangePending(queryClient)) return;
-      if (previous !== undefined) setPreferences(queryClient, () => previous);
+    onError: () => {
+      if (pendingChanges(queryClient) > 1) return;
+      const confirmed = confirmedPreferences.get(queryClient);
+      confirmedPreferences.delete(queryClient);
+      if (confirmed !== undefined) setPreferences(queryClient, () => confirmed);
       void queryClient.invalidateQueries({ queryKey: meQueryKey });
     },
   });
 
   const change = (next: AppearanceChange): void => {
-    const previous = queryClient.getQueryData<Me | null>(meQueryKey)?.preferences;
+    const shown = queryClient.getQueryData<Me | null>(meQueryKey)?.preferences;
+    // The first change of a run remembers what the server confirmed before it.
+    if (pendingChanges(queryClient) === 0 && shown !== undefined) confirmedPreferences.set(queryClient, shown);
     void queryClient.cancelQueries({ queryKey: meQueryKey });
     setPreferences(queryClient, (preferences) => ({ ...preferences, ...next }));
-    mutation.mutate({ change: next, previous });
+    mutation.mutate(next);
   };
 
   return { change, error: mutation.error, isError: mutation.isError };
