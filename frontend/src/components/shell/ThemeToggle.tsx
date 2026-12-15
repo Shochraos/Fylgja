@@ -1,7 +1,7 @@
 import { MoonIcon, SunIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { Button } from '@/components/ui/button';
-import { useAppearanceChange } from '@/lib/appearance-change';
+import { usePreferenceChange } from '@/lib/preference-change';
 
 /**
  * The header's light/dark switch. It saves the opposite of what the page shows,
@@ -9,7 +9,7 @@ import { useAppearanceChange } from '@/lib/appearance-change';
  */
 export function ThemeToggle() {
   const { resolvedTheme } = useTheme();
-  const { change } = useAppearanceChange();
+  const { change } = usePreferenceChange();
   const next = resolvedTheme === 'dark' ? 'light' : 'dark';
   const Icon = next === 'dark' ? MoonIcon : SunIcon;
 

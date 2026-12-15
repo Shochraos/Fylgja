@@ -3,11 +3,14 @@ import { LoadFailure } from '@/components/auth/LoadFailure';
 import { Redirect } from '@/components/auth/Redirect';
 import { AppShell } from '@/components/shell/AppShell';
 import { ShellSkeleton } from '@/components/shell/ShellSkeleton';
+import { useStartPageRedirect } from '@/hooks/use-start-page-redirect';
 import { signInSearch, useMe, useSetupState } from '@/lib/session';
+import type { EntryLocation, StartPage } from '@/lib/start-page';
 
 // The session gate of every app route. It renders its routes inside the app
 // shell only for a signed-in user without a pending forced password change;
 // otherwise it sends the browser to setup, sign-in or the password change.
+// When the signed-in app first shows `/`, it opens the account's start page.
 // Client-only, so the server never calls the API: it renders the shell skeleton.
 export const Route = createFileRoute('/_app')({
   ssr: false,
@@ -33,6 +36,20 @@ function AppGate() {
     return <Redirect to="/sign-in" search={callbackError === undefined ? signInSearch(location.href) : { error: callbackError }} />;
   }
   if (me.data.user.mustChangePassword) return <Redirect to="/change-password" />;
+  const entry: EntryLocation = { pathname: location.pathname, error: location.pathname === '/' ? location.search.error : undefined };
+  return <SignedInApp location={entry} startPage={me.data.preferences.startPage} />;
+}
+
+/** The app shell, once the start page (if any) has replaced the first `/`. */
+function SignedInApp({ location, startPage }: { readonly location: EntryLocation; readonly startPage: StartPage }) {
+  const startPath = useStartPageRedirect(location, startPage);
+  if (startPath !== undefined)
+    return (
+      <>
+        <ShellSkeleton />
+        <Redirect to={startPath} />
+      </>
+    );
   return (
     <AppShell>
       <Outlet />
