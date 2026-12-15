@@ -1,6 +1,15 @@
 import { expect, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
-import { type AdminSettingsResponse, fixtureAdminSettings, fixtureMemberMe, fixtureUser } from './support/fixtures';
+import {
+  type AdminSettingsResponse,
+  type AdminUser,
+  fixtureAdminSettings,
+  fixtureMe,
+  fixtureMemberMe,
+  fixturePreferences,
+  fixtureUser,
+  fixtureUsers,
+} from './support/fixtures';
 import { type MockApi, type MockedApi, type MockReply, mockApi } from './support/mock-api';
 
 // The admin pages: who reaches them, the instance settings and the user
@@ -302,5 +311,222 @@ test.describe('instance settings', () => {
     fail = false;
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(page.getByRole('heading', { name: 'Bank access' })).toBeVisible();
+  });
+});
+
+// Users the mock keeps: each action changes what the next list read answers.
+function usersMock(answer: (path: string) => MockReply | undefined = () => undefined) {
+  let users: AdminUser[] = fixtureUsers.map((user) => ({ ...user }));
+  let me = fixtureMe;
+  const change = (id: string | undefined, update: Partial<AdminUser>) => {
+    users = users.map((user) => (user.id === id ? { ...user, ...update } : user));
+  };
+  const write =
+    (apply: (request: { params: Record<string, string>; body: unknown }) => void): MockApi[string] =>
+    (request) => {
+      const refused = answer(request.path);
+      if (refused !== undefined) return refused;
+      apply(request);
+      return { status: 204 };
+    };
+  const overrides: Partial<MockApi> = {
+    'GET /api/auth/me': () => ({ status: 200, json: me }),
+    'GET /api/admin/users': () => ({ status: 200, json: { users } }),
+    'POST /api/admin/users/:id/admin': write(({ params, body }) => {
+      const admin = (body as { admin: boolean }).admin;
+      change(params.id, { isAdmin: admin });
+      if (params.id === fixtureUser.id) me = { ...me, user: { ...me.user, isAdmin: admin } };
+    }),
+    'POST /api/admin/users/:id/disable': write(({ params }) => change(params.id, { disabled: true })),
+    'POST /api/admin/users/:id/enable': write(({ params }) => change(params.id, { disabled: false })),
+    'DELETE /api/admin/users/:id': write(({ params }) => {
+      users = users.filter(({ id }) => id !== params.id);
+    }),
+  };
+  return overrides;
+}
+
+const [self, beta, gamma] = fixtureUsers as [AdminUser, AdminUser, AdminUser];
+
+const userRow = (page: Page, user: AdminUser) => page.getByRole('listitem', { name: user.displayName });
+
+async function openUsers(page: Page) {
+  await page.goto('/admin/users');
+  await expect(userRow(page, self)).toBeVisible();
+}
+
+async function chooseAction(page: Page, user: AdminUser, item: string) {
+  await userRow(page, user)
+    .getByRole('button', { name: `Actions for ${user.displayName}` })
+    .click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
+const joined = (user: AdminUser) =>
+  `Joined ${new Intl.DateTimeFormat(fixturePreferences.locale, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(user.createdAt))}`;
+
+test.describe('users', () => {
+  test('lists every user with their state, sign-in methods and join day', async ({ page }) => {
+    await mockApi(page, usersMock());
+    await openUsers(page);
+    await expect(card(page, 'Users').getByRole('listitem')).toHaveCount(3);
+    await expect(userRow(page, self)).toContainText('Admin');
+    await expect(userRow(page, self)).toContainText('You');
+    await expect(userRow(page, self)).toContainText(`${self.username} · Password · ${joined(self)}`);
+    await expect(userRow(page, beta)).toContainText(`${beta.username} · Password and single sign-on · ${joined(beta)}`);
+    await expect(userRow(page, gamma)).toContainText('Disabled');
+    await expect(userRow(page, gamma)).toContainText(`${gamma.username} · Single sign-on · ${joined(gamma)}`);
+  });
+
+  const actions = [
+    {
+      user: beta,
+      item: 'Make admin',
+      confirm: 'Make admin',
+      method: 'POST',
+      path: `/api/admin/users/${beta.id}/admin`,
+      body: { admin: true },
+      after: 'Admin',
+    },
+    {
+      user: beta,
+      item: 'Disable',
+      confirm: 'Disable',
+      method: 'POST',
+      path: `/api/admin/users/${beta.id}/disable`,
+      body: undefined,
+      after: 'Disabled',
+    },
+    {
+      user: gamma,
+      item: 'Enable',
+      confirm: 'Enable',
+      method: 'POST',
+      path: `/api/admin/users/${gamma.id}/enable`,
+      body: undefined,
+      after: undefined,
+    },
+  ] as const;
+
+  for (const { user, item, confirm, method, path, body, after } of actions) {
+    test(`${item} asks first, then changes ${user.displayName}`, async ({ page }) => {
+      const api = await mockApi(page, usersMock());
+      await openUsers(page);
+      await chooseAction(page, user, item);
+      const dialog = page.getByRole('alertdialog');
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      expect(api.writes).toEqual([]);
+      await expect(userRow(page, user).getByRole('button', { name: `Actions for ${user.displayName}` })).toBeFocused();
+      await chooseAction(page, user, item);
+      await dialog.getByRole('button', { name: confirm }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(api.writes.map((write) => [write.method, write.path, write.body])).toEqual([[method, path, body]]);
+      if (after === undefined) await expect(userRow(page, user)).not.toContainText('Disabled');
+      else await expect(userRow(page, user).getByText(after, { exact: true })).toBeVisible();
+    });
+  }
+
+  test('removing admin rights from another admin asks first and keeps the page', async ({ page }) => {
+    const api = await mockApi(page, {
+      ...usersMock(),
+      'GET /api/admin/users': () => ({ status: 200, json: { users: [self, { ...beta, isAdmin: true }, gamma] } }),
+    });
+    await openUsers(page);
+    await chooseAction(page, beta, 'Remove admin rights');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove admin rights' }).click();
+    await expect
+      .poll(() => api.writes.map(({ path, body }) => [path, body]))
+      .toEqual([[`/api/admin/users/${beta.id}/admin`, { admin: false }]]);
+    await expect(page).toHaveURL(/\/admin\/users$/);
+  });
+
+  test('deleting a user asks first and takes the row away', async ({ page }) => {
+    const api = await mockApi(page, usersMock());
+    await openUsers(page);
+    await chooseAction(page, beta, 'Delete user');
+    const dialog = page.getByRole('alertdialog', { name: `Delete ${beta.displayName}?` });
+    await expect(dialog).toContainText('This cannot be undone.');
+    await dialog.getByRole('button', { name: 'Delete user' }).click();
+    await expect(userRow(page, beta)).toHaveCount(0);
+    expect(api.writes.map(({ method, path }) => [method, path])).toEqual([['DELETE', `/api/admin/users/${beta.id}`]]);
+    await expect(page.getByRole('heading', { name: 'Users' })).toBeFocused();
+  });
+
+  test('a delete refused while a bank syncs says so and keeps the user', async ({ page }) => {
+    await mockApi(
+      page,
+      usersMock((path) => (path.endsWith(beta.id) ? { status: 409, json: { error: 'syncRunning' } } : undefined)),
+    );
+    await openUsers(page);
+    await chooseAction(page, beta, 'Delete user');
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: 'Delete user' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText("One of this user's banks is syncing right now. Try again when it has finished.");
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(userRow(page, beta)).toBeVisible();
+  });
+
+  test('a refused action shows why', async ({ page }) => {
+    await mockApi(
+      page,
+      usersMock(() => ({ status: 409, json: { error: 'lastAdmin' } })),
+    );
+    await openUsers(page);
+    await chooseAction(page, beta, 'Disable');
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: 'Disable' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText(messageFor('lastAdmin'));
+  });
+
+  test('your own row offers only removing your admin rights, which leaves Administration', async ({ page }) => {
+    const api = await mockApi(page, usersMock());
+    await openUsers(page);
+    await userRow(page, self)
+      .getByRole('button', { name: `Actions for ${self.displayName}` })
+      .click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Remove admin rights']);
+    await page.getByRole('menuitem', { name: 'Remove admin rights' }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Remove your admin rights?' });
+    await dialog.getByRole('button', { name: 'Remove admin rights' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dashboard');
+    expect(api.writes.map(({ path, body }) => [path, body])).toEqual([[`/api/admin/users/${self.id}/admin`, { admin: false }]]);
+    await accountMenu(page).click();
+    await expect(page.getByRole('menuitem', { name: 'Site settings' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Administration' })).toHaveCount(0);
+  });
+
+  test('a password reset shows the temporary password once', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const temporaryPassword = 'tmp-Pa55word-fixture';
+    const api = await mockApi(page, usersMock());
+    await openUsers(page);
+    await chooseAction(page, beta, 'Reset password');
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('signed out everywhere');
+    await dialog.getByRole('button', { name: 'Reset password' }).click();
+    await expect(dialog.getByText(temporaryPassword)).toBeVisible();
+    expect(api.writes.map(({ path }) => path)).toEqual([`/api/admin/users/${beta.id}/password-reset`]);
+    await dialog.getByRole('button', { name: 'Copy temporary password' }).click();
+    await expect(dialog.getByRole('button', { name: 'Copy temporary password' })).toHaveText('Copied');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(temporaryPassword);
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await page.content()).not.toContain(temporaryPassword);
+    await chooseAction(page, beta, 'Reset password');
+    await expect(dialog.getByText(temporaryPassword)).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Reset password' })).toBeVisible();
+  });
+
+  test('a failed load offers to try again', async ({ page }) => {
+    let fail = true;
+    await mockApi(page, {
+      'GET /api/admin/users': () =>
+        fail ? { status: 400, json: { error: 'invalidRequest' } } : { status: 200, json: { users: [...fixtureUsers] } },
+    });
+    await page.goto('/admin/users');
+    await expect(page.getByText('Users could not be loaded')).toBeVisible();
+    fail = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(userRow(page, self)).toBeVisible();
   });
 });

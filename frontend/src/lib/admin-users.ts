@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from '@tanstack/react-router';
 import type { InferResponseType } from 'hono/client';
 import { api } from './api';
 import { apiError } from './api-errors';
+import { type Me, meQueryKey } from './session';
 
 // The user administration: the list of every user and the admin actions on one
 // of them. A temporary password lives only in the answer of the reset, which
@@ -49,15 +51,29 @@ function sendAction({ action, userId }: UserActionInput) {
   }
 }
 
-/** Grants or revokes admin rights, disables, enables or deletes a user; then reads the list again. */
+/**
+ * Grants or revokes admin rights, disables, enables or deletes a user; then
+ * reads the list again. An admin who removed their own rights can no longer
+ * read it: they go to the dashboard, and the user is read again so the
+ * Administration entry leaves the menu.
+ */
 export function useUserAction() {
   const queryClient = useQueryClient();
+  const router = useRouter();
   return useMutation({
     mutationFn: async (input: UserActionInput) => {
       const response = await sendAction(input);
       if (response.status !== 204) throw await apiError(response);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: adminUsersQueryKey }),
+    onSuccess: async (_, { action, userId }) => {
+      const self = queryClient.getQueryData<Me | null>(meQueryKey)?.user.id;
+      if (action === 'revokeAdmin' && userId === self) {
+        await router.navigate({ to: '/' });
+        await queryClient.refetchQueries({ queryKey: meQueryKey });
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: adminUsersQueryKey });
+    },
   });
 }
 
