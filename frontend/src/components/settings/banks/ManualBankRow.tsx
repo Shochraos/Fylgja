@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
+import { initialsOf, unbankedTitle } from '@/lib/bank-initials';
 import { todayInBerlin } from '@/lib/berlin-day';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
@@ -16,18 +17,6 @@ import { RowMenuAction } from './RowMenuAction';
 import { UpdateBalancesDialog } from './UpdateBalancesDialog';
 
 type BankDialog = 'update' | 'addAccount' | 'rename' | 'delete';
-
-const unbankedTitle = 'Accounts without a bank';
-
-/** `TD` for "Testbank Depot": the first letters of the first two words. */
-function initialsOf(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter((word) => word !== '')
-    .slice(0, 2)
-    .map((word) => [...word][0]?.toUpperCase() ?? '')
-    .join('');
-}
 
 /** "2 accounts", "balances entered by hand on 3 Nov": the parts of the row's summary line. */
 function summaryPartsOf({ accounts }: ManualGroup, locale: string, today: string): readonly string[] {

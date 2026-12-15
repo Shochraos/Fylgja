@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { type BankLoginAction, type LoginListing, primaryLabels, useBankLoginAction } from '@/hooks/use-bank-login-action';
 import { bankGroupLabel } from '@/lib/bank-group-label';
+import { initialsOf, unbankedTitle } from '@/lib/bank-initials';
 import { webSignInLineOf } from '@/lib/bank-login-action';
 import { type Overview, overviewQueryKey } from '@/lib/dashboard-reads';
 import { formatRelative } from '@/lib/format';
@@ -183,18 +184,6 @@ export function LoginlessGroup({ group }: { readonly group: BankGroupData }) {
       items={group.items}
     />
   );
-}
-
-const unbankedTitle = 'Accounts without a bank';
-
-/** `TD` for "Testbank Depot": the first letters of the first two words. */
-function initialsOf(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter((word) => word !== '')
-    .slice(0, 2)
-    .map((word) => [...word][0]?.toUpperCase() ?? '')
-    .join('');
 }
 
 interface ManualBankGroupProps {
