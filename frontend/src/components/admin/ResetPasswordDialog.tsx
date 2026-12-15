@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { type AdminUser, useResetPassword } from '@/lib/admin-users';
 import { reasonOf } from '@/lib/api-errors';
@@ -65,8 +66,14 @@ export function ResetPasswordDialog({ user, open, onOpenChange }: ResetPasswordD
               <AlertDialogTitle>Temporary password for {user.displayName}</AlertDialogTitle>
               <AlertDialogDescription>Give it to them. It is shown only now.</AlertDialogDescription>
             </AlertDialogHeader>
-            <div className="flex items-center gap-2 rounded-md border bg-muted px-3 py-2">
-              <code className="min-w-0 flex-1 font-mono text-sm break-all select-all">{temporaryPassword}</code>
+            <div className="flex gap-2">
+              <Input
+                aria-label="Temporary password"
+                readOnly
+                value={temporaryPassword}
+                spellCheck={false}
+                onFocus={(event) => event.currentTarget.select()}
+              />
               <CopyButton text={temporaryPassword} label="temporary password" />
             </div>
             <AlertDialogFooter>

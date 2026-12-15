@@ -28,7 +28,6 @@ export function CopyButton({ text, label }: CopyButtonProps) {
     <Button
       type="button"
       variant="outline"
-      size="sm"
       aria-label={`Copy ${label}`}
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
     >

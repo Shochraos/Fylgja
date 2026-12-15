@@ -37,7 +37,7 @@ export function UserRow({ user, self }: UserRowProps) {
   const choose = (next: RowDialog) => () => {
     menuChoice.current = next;
   };
-  const parts = [user.username, signInMethodsOf(user), `Joined ${formatInstantDay(user.createdAt, locale)}`];
+  const parts = [signInMethodsOf(user), `Joined ${formatInstantDay(user.createdAt, locale)}`];
   const action: UserAction | null = dialog === null || dialog === 'resetPassword' ? null : dialog;
 
   return (
@@ -53,6 +53,7 @@ export function UserRow({ user, self }: UserRowProps) {
             {user.isAdmin ? <Badge variant="secondary">Admin</Badge> : null}
             {user.disabled ? <Badge variant="warning">Disabled</Badge> : null}
           </div>
+          <ItemDescription>{user.username}</ItemDescription>
           <ItemDescription>
             {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
             {parts.map((part, index) => (

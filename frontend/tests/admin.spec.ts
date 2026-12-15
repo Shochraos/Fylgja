@@ -372,10 +372,10 @@ test.describe('users', () => {
     await expect(card(page, 'Users').getByRole('listitem')).toHaveCount(3);
     await expect(userRow(page, self)).toContainText('Admin');
     await expect(userRow(page, self)).toContainText('You');
-    await expect(userRow(page, self)).toContainText(`${self.username} · Password · ${joined(self)}`);
-    await expect(userRow(page, beta)).toContainText(`${beta.username} · Password and single sign-on · ${joined(beta)}`);
+    await expect(userRow(page, self)).toContainText(`${self.username}Password · ${joined(self)}`);
+    await expect(userRow(page, beta)).toContainText(`${beta.username}Password and single sign-on · ${joined(beta)}`);
     await expect(userRow(page, gamma)).toContainText('Disabled');
-    await expect(userRow(page, gamma)).toContainText(`${gamma.username} · Single sign-on · ${joined(gamma)}`);
+    await expect(userRow(page, gamma)).toContainText(`${gamma.username}Single sign-on · ${joined(gamma)}`);
   });
 
   const actions = [
@@ -504,7 +504,7 @@ test.describe('users', () => {
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('signed out everywhere');
     await dialog.getByRole('button', { name: 'Reset password' }).click();
-    await expect(dialog.getByText(temporaryPassword)).toBeVisible();
+    await expect(dialog.getByRole('textbox', { name: 'Temporary password' })).toHaveValue(temporaryPassword);
     expect(api.writes.map(({ path }) => path)).toEqual([`/api/admin/users/${beta.id}/password-reset`]);
     await dialog.getByRole('button', { name: 'Copy temporary password' }).click();
     await expect(dialog.getByRole('button', { name: 'Copy temporary password' })).toHaveText('Copied');
@@ -513,7 +513,7 @@ test.describe('users', () => {
     await expect(dialog).toHaveCount(0);
     expect(await page.content()).not.toContain(temporaryPassword);
     await chooseAction(page, beta, 'Reset password');
-    await expect(dialog.getByText(temporaryPassword)).toHaveCount(0);
+    await expect(dialog.getByRole('textbox', { name: 'Temporary password' })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Reset password' })).toBeVisible();
   });
 
