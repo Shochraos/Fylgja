@@ -3,6 +3,7 @@ import { accountKinds } from '../banking/account-kind';
 import { runKinds } from '../banking/run-kind';
 import { runResults } from '../banking/run-summary';
 import { webSignInStatuses } from '../banking/web-sign-in';
+import { clockTimePattern } from '../sync-jobs/sync-time';
 
 export const lowercaseGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -22,7 +23,7 @@ export const credentialsBody = z.strictObject({ username: z.unknown().optional()
 
 const timestamp = z.iso.datetime();
 
-const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const clockTime = z.string().regex(clockTimePattern);
 
 const runKind = z.enum(runKinds);
 
