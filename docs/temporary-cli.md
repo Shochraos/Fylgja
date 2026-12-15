@@ -25,10 +25,10 @@ rm "$JAR"
 
 ## Settings with curl
 
-Signed in as an admin in the same bash session, with `URL` and `JAR` set, set the FinTS product ID and the scheduled sync. Replace `<product ID>` with your product ID:
+Signed in as an admin in the same bash session, with `URL` and `JAR` set, set the FinTS product ID. Replace `<product ID>` with your product ID:
 
 ```bash
-curl -fsS -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" -X PUT -d '{"productId": "<product ID>", "sync": {"enabled": true, "time": "06:00"}}' "$URL/api/admin/settings"
+curl -fsS -b "$JAR" -H 'Content-Type: application/json' -H "Origin: $URL" -X PUT -d '{"productId": "<product ID>"}' "$URL/api/admin/settings"
 curl -fsS -b "$JAR" "$URL/api/admin/settings"
 ```
 

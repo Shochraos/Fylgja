@@ -89,12 +89,9 @@ test('document problems are refused with fixed messages, an invalid value by its
   const text = serializeConfigDocument(defaultAppConfig);
   const problems: [string, string][] = [
     ['version: 2\n', 'config.yaml has a version this app does not support.'],
-    ['sync: [\n', 'config.yaml is not valid YAML with settings at the top level.'],
+    ['fints: [\n', 'config.yaml is not valid YAML with settings at the top level.'],
     [`${text}extra: 1\n`, 'config.yaml contains a setting the app does not know. Remove it.'],
-    [
-      text.replace("time: '06:00'", "time: '25:00'").replace('time: 06:00', 'time: 25:00'),
-      'config.yaml: sync.time is missing or has an invalid value.',
-    ],
+    [text.replace('productId: null', "productId: 'bad!'"), 'config.yaml: fints.productId is missing or has an invalid value.'],
     [
       text.replace('oidc: null', 'oidc:\n  issuer: https://id.example.test/\n  clientId: app\n  label: Company\n  clientSecret: short'),
       'config.yaml: oidc.clientSecret is missing or has an invalid value.',

@@ -15,7 +15,7 @@ import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
 import { sqlOptions } from '../../src/storage/sql-options';
-import { type PassSummary, ScheduledSync, type SyncTimer } from '../../src/sync-jobs/scheduled-sync';
+import { ScheduledSync, type SyncTimer, type WorkerSummary } from '../../src/sync-jobs/scheduled-sync';
 
 const pollAttempts = 500;
 const pollIntervalMs = 20;
@@ -25,6 +25,8 @@ const expectedEntries = 5;
 const expectedBookings = 2;
 const idleTimer: SyncTimer = { set: () => () => undefined };
 const overdueMs = 91 * 86_400_000;
+const minuteMs = 60_000;
+const berlinClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 interface LoginJson {
   readonly id: string;
@@ -32,6 +34,7 @@ interface LoginJson {
   readonly run: unknown;
   readonly lastRun: { readonly kind: string; readonly result: string | null } | null;
   readonly authHalted: boolean;
+  readonly sync: { readonly enabled: boolean; readonly time: string };
   readonly webSignIn: { readonly confirmedAt: string | null; readonly status: string } | null;
   readonly accounts: readonly { readonly id: string; readonly through: string | null; readonly lastResult: string | null }[];
 }
@@ -48,7 +51,7 @@ type Step<T> = { readonly value: T } | Failure;
 
 interface Client {
   readonly bodies: string[];
-  readonly send: (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<Response>;
+  readonly send: (method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown) => Promise<Response>;
 }
 
 interface Synced {
@@ -62,7 +65,7 @@ interface Synced {
 interface SyncCounts {
   readonly entries: number;
   readonly bookings: number;
-  readonly scheduled: PassSummary;
+  readonly scheduled: WorkerSummary;
   readonly webSignIn: string;
 }
 
@@ -81,7 +84,7 @@ function switchableBank() {
 function apiClient(base: string): Client {
   const bodies: string[] = [];
   let cookie = '';
-  const send = async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> => {
+  const send = async (method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<Response> => {
     const headers: Record<string, string> = cookie === '' ? {} : { cookie };
     if (method !== 'GET') {
       headers.origin = base;
@@ -149,9 +152,11 @@ async function createdLogin(client: Client): Promise<Step<string>> {
   const password = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
   const setup = await answer(await client.send('POST', '/api/setup', { username: 'verifier', password }), 201, 'setup');
   if ('failed' in setup) return setup;
-  const login = { bank: 'ing', label: 'Synthetic ING', username: fakeIng.userId, pin: fakeIng.pin, sync: { enabled: true, time: '06:00' } };
+  const login = { bank: 'ing', label: 'Synthetic ING', username: fakeIng.userId, pin: fakeIng.pin };
   const created = await answer<LoginJson>(await client.send('POST', '/api/bank-logins', login), 201, 'create');
   if ('failed' in created) return created;
+  const { enabled } = created.value.sync;
+  if (enabled) return { failed: 'create: automatic sync on by default' };
   return created.value.credentials === 'stored' ? { value: created.value.id } : { failed: `create: ${created.value.credentials}` };
 }
 
@@ -192,7 +197,7 @@ async function scheduledPass(
   database: DatabaseSettings,
   bank: Bank,
   synced: Synced,
-): Promise<Step<PassSummary>> {
+): Promise<Step<WorkerSummary>> {
   const window = syncWindow(synced.through, accountDay(fakeNow()));
   const second = fakeIngBank('empty', 'mt940', { accountKey: await accountKeyOf(database, synced.accountId), ...window });
   let requests = 0;
@@ -200,15 +205,27 @@ async function scheduledPass(
     requests += 1;
     return second.exchange(target, wire);
   });
+  let now = fakeNow().getTime();
   const scheduler = new ScheduledSync({
     runner: context.runner,
     logins: new PostgresScheduledLogins(context.db),
-    sync: context.config.current().sync,
-    clock: fakeNow,
+    clock: () => new Date(now),
     timer: idleTimer,
     log: () => undefined,
   });
-  const pass = await scheduler.runPass();
+  scheduler.start();
+  const due = (Math.floor(now / minuteMs) + 1) * minuteMs;
+  const sync = { enabled: true, time: berlinClock.format(due) };
+  const patched = await answer<LoginJson>(
+    await client.send('PATCH', `/api/bank-logins/${synced.loginId}`, { sync }),
+    200,
+    'automatic sync',
+  );
+  if ('failed' in patched) return patched;
+  if (!Bun.deepEquals(patched.value.sync, sync)) return { failed: 'automatic sync: not saved' };
+  now = due;
+  await scheduler.tick();
+  const pass = await scheduler.drained();
   await scheduler.stop();
   const login = await settledLogin(client, synced.loginId, 'scheduled');
   if ('failed' in login) return login;

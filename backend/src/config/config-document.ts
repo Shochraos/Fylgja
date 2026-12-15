@@ -1,14 +1,10 @@
 import type { OidcSettings } from '../auth/auth-store';
 import { parseOidcClientId, parseOidcIssuer, parseOidcLabel } from '../auth/oidc-fields';
 import { isValidProductId } from '../banking/fints/ing-profile';
-import { formatClockTime, parseClockTime } from '../sync-jobs/sync-time';
-import type { AppConfig, SyncSettings } from './app-config';
+import type { AppConfig } from './app-config';
 
 export type ConfigPath =
   | 'version'
-  | 'sync'
-  | 'sync.enabled'
-  | 'sync.time'
   | 'fints'
   | 'fints.productId'
   | 'registration'
@@ -32,7 +28,6 @@ const minimumSealedBytes = 1 + 12 + 16;
 const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 const sectionKeys: Readonly<Record<string, readonly string[]>> = {
-  sync: ['enabled', 'time'],
   fints: ['productId'],
   registration: ['open'],
   oidc: ['issuer', 'clientId', 'label', 'clientSecret'],
@@ -64,7 +59,7 @@ function required<T>(value: T | undefined, path: ConfigPath): T {
   return value;
 }
 
-function section(document: Mapping, path: 'sync' | 'fints' | 'registration'): Mapping {
+function section(document: Mapping, path: 'fints' | 'registration'): Mapping {
   const value = document[path];
   if (!isMapping(value)) throw new InvalidValue(path);
   return value;
@@ -73,13 +68,6 @@ function section(document: Mapping, path: 'sync' | 'fints' | 'registration'): Ma
 function booleanAt(mapping: Mapping, key: string, path: ConfigPath): boolean {
   const value = mapping[key];
   return required(typeof value === 'boolean' ? value : undefined, path);
-}
-
-function syncSettings(document: Mapping): SyncSettings {
-  const sync = section(document, 'sync');
-  const enabled = booleanAt(sync, 'enabled', 'sync.enabled');
-  const time = required(typeof sync.time === 'string' ? parseClockTime(sync.time) : undefined, 'sync.time');
-  return { enabled, time };
 }
 
 function productId(document: Mapping): string | null {
@@ -107,10 +95,9 @@ function oidcSettings(document: Mapping): OidcSettings | null {
 }
 
 function appConfig(document: Mapping): AppConfig {
-  const sync = syncSettings(document);
   const fintsProductId = productId(document);
   const registrationOpen = booleanAt(section(document, 'registration'), 'open', 'registration.open');
-  return { sync, productId: fintsProductId, registrationOpen, oidc: oidcSettings(document) };
+  return { productId: fintsProductId, registrationOpen, oidc: oidcSettings(document) };
 }
 
 function parsedYaml(text: string): unknown {
@@ -139,7 +126,6 @@ export function serializeConfigDocument(config: AppConfig): string {
   const { oidc } = config;
   const document = {
     version: supportedVersion,
-    sync: { enabled: config.sync.enabled, time: formatClockTime(config.sync.time) },
     fints: { productId: config.productId },
     registration: { open: config.registrationOpen },
     oidc:

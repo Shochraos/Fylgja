@@ -3,8 +3,7 @@ import { describeRoute } from 'hono-openapi';
 import type { OidcSettings } from '../auth/auth-store';
 import { type OidcUpdate, openClientSecret, parseOidcUpdate, prepareOidc } from '../auth/oidc-settings';
 import { isValidProductId } from '../banking/fints/ing-profile';
-import { changedConfig, type SettingsChange, type SyncChange } from '../config/settings-change';
-import { formatClockTime, parseClockTime, type SyncTime } from '../sync-jobs/sync-time';
+import { changedConfig, type SettingsChange } from '../config/settings-change';
 import { adminFailures, adminGuard } from './admin-guard';
 import { adminSettingsResponse, settingsBody } from './admin-schemas';
 import type { ApiEnv } from './api-env';
@@ -19,33 +18,12 @@ import { writeFailures, writeGuards } from './write-guards';
 interface SettingsUpdate {
   readonly registrationOpen?: boolean;
   readonly oidc?: OidcUpdate | null;
-  readonly sync?: SyncChange;
   readonly productId?: string | null;
 }
 
 type Body = Readonly<Record<string, unknown>>;
 
-const updatableKeys = new Set(['registrationOpen', 'oidc', 'sync', 'productId']);
-const syncKeys = new Set(['enabled', 'time']);
-
-function isBody(value: unknown): value is Body {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function clockTime(value: unknown): SyncTime | 'invalidRequest' {
-  return (typeof value === 'string' ? parseClockTime(value) : undefined) ?? 'invalidRequest';
-}
-
-function parseSyncChange(value: unknown): SyncChange | 'invalidRequest' {
-  if (!isBody(value)) return 'invalidRequest';
-  const keys = Object.keys(value);
-  if (keys.length === 0 || keys.some((key) => !syncKeys.has(key))) return 'invalidRequest';
-  const { enabled } = value;
-  if (enabled !== undefined && typeof enabled !== 'boolean') return 'invalidRequest';
-  const time = value.time === undefined ? undefined : clockTime(value.time);
-  if (time === 'invalidRequest') return time;
-  return { ...(enabled === undefined ? {} : { enabled }), ...(time === undefined ? {} : { time }) };
-}
+const updatableKeys = new Set(['registrationOpen', 'oidc', 'productId']);
 
 function parseProductId(value: unknown): string | null | 'invalidRequest' {
   if (value === null) return null;
@@ -57,13 +35,11 @@ export function parseSettingsUpdate(body: Body): SettingsUpdate | 'invalidReques
   const { registrationOpen } = body;
   if (registrationOpen !== undefined && typeof registrationOpen !== 'boolean') return 'invalidRequest';
   const oidc = body.oidc === undefined ? undefined : parseOidcUpdate(body.oidc);
-  const sync = body.sync === undefined ? undefined : parseSyncChange(body.sync);
   const productId = body.productId === undefined ? undefined : parseProductId(body.productId);
-  if (oidc === 'invalidRequest' || sync === 'invalidRequest' || productId === 'invalidRequest') return 'invalidRequest';
+  if (oidc === 'invalidRequest' || productId === 'invalidRequest') return 'invalidRequest';
   return {
     ...(registrationOpen === undefined ? {} : { registrationOpen }),
     ...(oidc === undefined ? {} : { oidc }),
-    ...(sync === undefined ? {} : { sync }),
     ...(productId === undefined ? {} : { productId }),
   };
 }
@@ -106,7 +82,6 @@ export function createAdminSettingsRoutes(context: AppContext) {
           {
             registrationOpen: config.registrationOpen,
             oidc: await oidcJson(context, config.oidc),
-            sync: { enabled: config.sync.enabled, time: formatClockTime(config.sync.time) },
             productId: config.productId,
             publicUrl: context.settings.publicUrl?.origin ?? null,
           },
@@ -117,7 +92,7 @@ export function createAdminSettingsRoutes(context: AppContext) {
     .put(
       '/',
       describeRoute({
-        summary: 'Change registration, the OIDC provider, the scheduled sync and the FinTS product ID',
+        summary: 'Change registration, the OIDC provider and the FinTS product ID',
         requestBody: requiredJsonBody,
         responses: {
           204: { description: 'Settings saved' },

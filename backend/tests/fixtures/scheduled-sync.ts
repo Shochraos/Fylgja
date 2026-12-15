@@ -1,16 +1,15 @@
 import { expect } from 'bun:test';
 import { ingBankCode } from '../../src/banking/fints/ing-account-match';
 import type { RunKind } from '../../src/banking/run-kind';
-import type { SyncSettings } from '../../src/config/app-config';
 import type { ScheduledLogin } from '../../src/storage/postgres-scheduled-logins';
 import type { StartResult } from '../../src/sync-jobs/login-runner';
 import { ScheduledSync } from '../../src/sync-jobs/scheduled-sync';
 
-export const sixAm = { hour: 6, minute: 0 };
-export const dailyAtSix = { enabled: true, time: sixAm };
 export const minuteMs = 60_000;
 export const dayMs = 86_400_000;
 export const otherBank = '12345678';
+export const beforeSix = '2026-03-10T04:59:00.000Z';
+export const atSix = '2026-03-10T05:00:00.000Z';
 
 export interface Gate {
   readonly promise: Promise<void>;
@@ -60,8 +59,8 @@ export function fakeClock(start: string) {
   let now = new Date(start).getTime();
   return {
     clock: () => new Date(now),
-    set: (at: string) => {
-      now = new Date(at).getTime();
+    set: (at: string | number) => {
+      now = typeof at === 'number' ? at : new Date(at).getTime();
     },
   };
 }
@@ -117,19 +116,22 @@ export async function until(condition: () => boolean): Promise<void> {
 export function scheduler(options: {
   readonly runner: ReturnType<typeof fakeRunner>['runner'];
   readonly logins: { candidates: () => Promise<readonly ScheduledLogin[]> };
-  readonly clock?: () => Date;
+  readonly start?: string;
   readonly timer?: ReturnType<typeof fakeTimer>['timer'];
-  readonly sync?: SyncSettings;
 }) {
   const logs: string[] = [];
-  const timer = options.timer ?? fakeTimer().timer;
+  const time = fakeClock(options.start ?? beforeSix);
   const sync = new ScheduledSync({
     runner: options.runner,
     logins: options.logins,
-    sync: options.sync ?? dailyAtSix,
-    clock: options.clock ?? (() => new Date('2026-03-10T10:00:00.000Z')),
-    timer,
+    clock: time.clock,
+    timer: options.timer ?? fakeTimer().timer,
     log: (line) => logs.push(line),
   });
-  return { sync, logs };
+  sync.start();
+  const tickAt = async (at: string | number): Promise<void> => {
+    time.set(at);
+    await sync.tick();
+  };
+  return { sync, logs, clock: time, tickAt };
 }

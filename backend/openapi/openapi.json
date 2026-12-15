@@ -2301,28 +2301,11 @@
                     },
                     "registrationOpen": {
                       "type": "boolean"
-                    },
-                    "sync": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
-                        "time": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "enabled",
-                        "time"
-                      ],
-                      "type": "object"
                     }
                   },
                   "required": [
                     "registrationOpen",
                     "oidc",
-                    "sync",
                     "productId",
                     "publicUrl"
                   ],
@@ -2426,19 +2409,6 @@
                   },
                   "registrationOpen": {
                     "type": "boolean"
-                  },
-                  "sync": {
-                    "additionalProperties": false,
-                    "minProperties": 1,
-                    "properties": {
-                      "enabled": {
-                        "type": "boolean"
-                      },
-                      "time": {
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -2565,7 +2535,7 @@
             "description": "oidcDiscoveryFailed"
           }
         },
-        "summary": "Change registration, the OIDC provider, the scheduled sync and the FinTS product ID"
+        "summary": "Change registration, the OIDC provider and the FinTS product ID"
       }
     },
     "/api/admin/users": {

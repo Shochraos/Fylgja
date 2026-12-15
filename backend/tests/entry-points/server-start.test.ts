@@ -19,8 +19,7 @@ import { unusedDatabase } from '../fixtures/unused-database';
 
 const script = fileURLToPath(new URL('../../scripts/serve.ts', import.meta.url));
 const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const canonicalDefault =
-  'version: 1\nsync:\n  enabled: true\n  time: 06:00\nfints:\n  productId: null\nregistration:\n  open: false\noidc: null\n';
+const canonicalDefault = 'version: 1\nfints:\n  productId: null\nregistration:\n  open: false\noidc: null\n';
 const oldVariables = { FINANCE_TRACKER_PORT: '1', FINANCE_TRACKER_SYNC_TIME: 'garbage', FINANCE_TRACKER_PRODUCT_ID: 'bad!' };
 
 let folder: string;
@@ -221,7 +220,7 @@ test('listens on port 8080', () => {
   expect(serverPort).toBe(8080);
 });
 
-test('the scheduler follows sync changes in the config until it is stopped', async () => {
+test('the scheduler arms its first tick at start and stop cancels it', async () => {
   await withOfflineContext(async (context) => {
     const armed: { cancelled: boolean }[] = [];
     const timer = {
@@ -233,65 +232,10 @@ test('the scheduler follows sync changes in the config until it is stopped', asy
         };
       },
     };
-    const pending = () => armed.filter((entry) => !entry.cancelled).length;
     const stop = startScheduler(context, timer);
-    expect(pending()).toBe(1);
-    const disabled = await context.config.update((current) => ({ ...current, sync: { ...current.sync, enabled: false } }));
-    expect(disabled).toBe('saved');
-    expect(pending()).toBe(0);
-    await context.config.update((current) => ({ ...current, sync: { ...current.sync, enabled: true } }));
-    expect(pending()).toBe(1);
-    expect(armed).toHaveLength(2);
+    expect(armed).toEqual([{ cancelled: false }]);
     await stop();
-    expect(pending()).toBe(0);
-    await context.config.update((current) => ({ ...current, sync: { enabled: true, time: { hour: 7, minute: 0 } } }));
-    expect(armed).toHaveLength(2);
-    expect(pending()).toBe(0);
-  });
-});
-
-test('the scheduler keeps its armed timer when a save leaves the sync settings unchanged', async () => {
-  await withOfflineContext(async (context) => {
-    const armed: { dueAt: number; cancelled: boolean }[] = [];
-    const timer = {
-      set: (_callback: () => void, ms: number) => {
-        const entry = { dueAt: Date.now() + ms, cancelled: false };
-        armed.push(entry);
-        return () => {
-          entry.cancelled = true;
-        };
-      },
-    };
-    const stop = startScheduler(context, timer);
-    try {
-      expect(armed).toHaveLength(1);
-      const first = armed[0];
-      await context.config.update((current) => ({ ...current, productId: 'SCHEDULERKEEP1' }));
-      await context.config.update((current) => ({ ...current, registrationOpen: true }));
-      await context.config.update((current) => ({ ...current, sync: { ...current.sync } }));
-      expect(armed).toEqual([{ dueAt: first?.dueAt ?? 0, cancelled: false }]);
-      await context.config.update((current) => ({ ...current, sync: { ...current.sync, time: { hour: 7, minute: 30 } } }));
-      expect(armed).toHaveLength(2);
-      expect(first?.cancelled).toBe(true);
-      expect(armed[1]?.cancelled).toBe(false);
-    } finally {
-      await stop();
-    }
-  });
-});
-
-test('a scheduler built from a disabled config arms nothing', async () => {
-  await withOfflineContext(async (context) => {
-    await context.config.update((current) => ({ ...current, sync: { ...current.sync, enabled: false } }));
-    let armed = 0;
-    const stop = startScheduler(context, {
-      set: () => {
-        armed += 1;
-        return () => undefined;
-      },
-    });
-    expect(armed).toBe(0);
-    await stop();
+    expect(armed).toEqual([{ cancelled: true }]);
   });
 });
 

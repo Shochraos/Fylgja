@@ -34,7 +34,7 @@ The live check, a temporary command-line tool, also reads `FINANCE_TRACKER_ACCOU
 
 The server and the live check do not start while `NODE_TLS_REJECT_UNAUTHORIZED` is set to anything other than `1` or an empty value, because that variable switches off the certificate checks for the connections to the bank and the OIDC provider.
 
-The FinTS product ID, the scheduled sync, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them through the API.
+The FinTS product ID, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them through the API.
 
 Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
 
