@@ -518,7 +518,10 @@ export const fixtureCategories: CategoriesResponse = {
 
 const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' };
 
-/** Two pending entries, then three booked ones, newest first; seven bookings this month still lack a category. */
+/**
+ * Two pending entries, then three booked ones, newest first; the second pending entry has only a value date and
+ * shares its day with the first booked one, ahead of it. Seven bookings this month still lack a category.
+ */
 export const fixtureTransactions: TransactionsResponse = {
   uncategorized: 7,
   transactions: [
@@ -537,7 +540,7 @@ export const fixtureTransactions: TransactionsResponse = {
       account: everyday,
       position: 2,
       bookingDate: null,
-      valueDate: '2026-12-13',
+      valueDate: '2026-12-12',
       amountMinor: '-1250',
       currency: 'EUR',
       description: null,

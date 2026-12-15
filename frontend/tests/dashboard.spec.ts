@@ -14,12 +14,16 @@ import {
   fixtureLoginLabel,
   fixtureManualAccounts,
   fixtureManualBank,
+  fixtureManualGroup,
   fixtureMe,
   fixtureNetWorthHistory,
   fixtureOverview,
   fixtureSavingsBoxId,
+  fixtureSharedGroup,
+  fixtureTransactions,
   type OverviewBankGroup,
   type OverviewResponse,
+  type TransactionsResponse,
   type ViewOptionsResponse,
 } from './support/fixtures';
 import { type MockReply, type MockRequest, mockApi } from './support/mock-api';
@@ -719,5 +723,171 @@ test.describe('banks and accounts', () => {
     await expect(card).not.toContainText('+');
     // Masked numbers stay: they are not amounts.
     await expect(item(card, 'Alpha Everyday Account')).toContainText('Checking · ••3000');
+  });
+});
+
+test.describe('recent transactions', () => {
+  const recentCard = (page: Page) => main(page).getByRole('region', { name: 'Recent transactions' });
+  const netWorthHeading = (page: Page) => main(page).getByRole('heading', { name: 'Net worth', level: 2 });
+  const noTransactions: TransactionsResponse = { transactions: [], uncategorized: 0 };
+
+  /** Serves `answer` and counts how often the page reads it. */
+  function countedTransactions(answer: TransactionsResponse = fixtureTransactions) {
+    let reads = 0;
+    return {
+      reads: () => reads,
+      handler: (): MockReply => {
+        reads += 1;
+        return ok(answer);
+      },
+    };
+  }
+
+  /** `group` with no complete sync on the group or any of its items. */
+  const neverSynced = (group: OverviewBankGroup): OverviewBankGroup => ({
+    ...group,
+    lastCompleteSync: null,
+    items: group.items.map((entry) => ({ ...entry, lastCompleteSync: null })),
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test('five rows with pending first on their day', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const rows = recentCard(page).getByRole('listitem');
+    await expect(rows).toHaveCount(5);
+    // The answer's order: the pending entry dated by its value date stands before the booking of the same day.
+    await expect(rows.locator('[data-slot="item-title"]')).toHaveText([
+      'Testshop Online',
+      'No description',
+      'Testmarkt Filiale 12',
+      'Transfer from Alpha Savings Account',
+      'Rent December',
+    ]);
+    await expect(rows.locator('[data-slot="item-description"]')).toHaveText([
+      /^14 Dec · /,
+      /^12 Dec · /,
+      /^12 Dec · /,
+      /^11 Dec · /,
+      /^10 Dec · /,
+    ]);
+    for (const [index, pending] of [true, true, false, false, false].entries()) {
+      await expect(rows.nth(index).getByText('Pending', { exact: true })).toHaveCount(pending ? 1 : 0);
+    }
+  });
+
+  test('a row reads day, account and category', async ({ page }) => {
+    const [first, second, groceries, transfer, rent] = fixtureTransactions.transactions;
+    if (first === undefined || second === undefined || groceries === undefined || transfer === undefined || rent === undefined)
+      throw new Error('The fixture lists five entries.');
+    // A booking of another owned account in another currency keeps its own account and currency.
+    const joint = { id: 'c4d5e6f7-8a9b-4c0d-9e2f-3a4b5c6d7e8f', displayName: 'Alpha Joint Account' };
+    const travel = { ...groceries, account: joint, currency: 'CHF' };
+    await mockApi(page, {
+      'GET /api/transactions': () => ok({ ...fixtureTransactions, transactions: [first, second, travel, transfer, rent] }),
+    });
+    await page.goto('/');
+
+    const rows = recentCard(page).getByRole('listitem');
+    const meta = (index: number) => rows.nth(index).locator('[data-slot="item-description"]');
+    // Pending entries cannot carry a category, so their line names none.
+    await expect(meta(0)).toHaveText('14 Dec · Alpha Everyday Account');
+    await expect(rows.nth(1).locator('[data-slot="item-title"]')).toHaveText('No description');
+    await expect(rows.nth(1)).toContainText(euros('-1250'));
+    await expect(meta(2)).toHaveText('12 Dec · Alpha Joint Account · Groceries');
+    await expect(rows.nth(2)).toContainText(formatAmount('-6418', 'CHF', locale));
+    // Transfer is named as the categories answer names it; a rising amount carries its plus sign.
+    await expect(meta(3)).toHaveText('11 Dec · Alpha Everyday Account · Transfer');
+    await expect(rows.nth(3)).toContainText(`+${euros('50000')}`);
+    await expect(meta(4)).toHaveText('10 Dec · Alpha Everyday Account · No category');
+    await expect(rows.nth(4)).toContainText(euros('-89000'));
+  });
+
+  test('the category count links to Categories', async ({ page }) => {
+    let uncategorized = 7;
+    await mockApi(page, { 'GET /api/transactions': () => ok({ ...fixtureTransactions, uncategorized }) });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByText('7 still need a category', { exact: true })).toBeVisible();
+    await card.getByRole('link', { name: 'Categorize' }).click();
+    await expect(page).toHaveURL(/\/categories$/);
+
+    // Nothing left to categorise: neither the count nor the link.
+    uncategorized = 0;
+    await page.goto('/');
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(card.getByText(/still need a category/)).toHaveCount(0);
+    await expect(card.getByRole('link', { name: 'Categorize' })).toHaveCount(0);
+  });
+
+  test('no entries before any complete sync says Not synced yet.', async ({ page }) => {
+    const [loginGroup, codeGroup] = fixtureOverview.banks;
+    if (loginGroup === undefined || codeGroup === undefined) throw new Error('The fixture overview has two bank groups.');
+    await mockApi(page, {
+      'GET /api/overview': () => ok({ ...fixtureOverview, banks: [neverSynced(loginGroup), neverSynced(codeGroup)] }),
+      'GET /api/transactions': () => ok(noTransactions),
+    });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByText('Not synced yet.', { exact: true })).toBeVisible();
+    await expect(card.getByText('No transactions yet.')).toHaveCount(0);
+  });
+
+  test('no entries after a sync says No transactions yet.', async ({ page }) => {
+    await mockApi(page, { 'GET /api/transactions': () => ok(noTransactions) });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByText('No transactions yet.', { exact: true })).toBeVisible();
+    await expect(card.getByText('Not synced yet.')).toHaveCount(0);
+  });
+
+  test('only view-only shares hide the card', async ({ page }) => {
+    // A manual account has no bookings either: only an owned bank account shows the card.
+    const transactions = countedTransactions();
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [] }),
+      'GET /api/overview': () => ok({ ...fixtureEmptyOverview, manual: [fixtureManualGroup], shared: [fixtureSharedGroup] }),
+      'GET /api/transactions': transactions.handler,
+    });
+    await page.goto('/');
+
+    await expect(netWorthHeading(page)).toBeVisible();
+    await expect(loadingCards(page)).toHaveCount(0);
+    await expect(recentCard(page)).toHaveCount(0);
+    expect(transactions.reads()).toBe(0);
+  });
+
+  test('the recent transactions switch hides the card', async ({ page }) => {
+    const transactions = countedTransactions();
+    await mockApi(page, {
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ sections: { recentTransactions: false } })),
+      'GET /api/transactions': transactions.handler,
+    });
+    await page.goto('/');
+
+    await expect(netWorthHeading(page)).toBeVisible();
+    await expect(loadingCards(page)).toHaveCount(0);
+    await expect(recentCard(page)).toHaveCount(0);
+    expect(transactions.reads()).toBe(0);
+  });
+
+  test('hide amounts masks the rows', async ({ page }) => {
+    await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(card.getByText('••••', { exact: true })).toHaveCount(5);
+    await expect(card).not.toContainText('€');
+    await expect(card).not.toContainText('+');
+    // The count is not an amount: it stays.
+    await expect(card.getByText('7 still need a category', { exact: true })).toBeVisible();
   });
 });

@@ -7,6 +7,7 @@ import { DashboardGrid, DashboardGridSkeleton } from '@/components/dashboard/Das
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
+import { ownsBankAccount, RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { PagePanelSection } from '@/components/shell/PagePanel';
@@ -90,6 +91,11 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
           trend={<MonthTrendCard options={options} overview={overview.data} />}
           netWorth={<NetWorthCard options={options} overview={overview.data} />}
           banks={<AccountsCard overview={overview.data} onAddBank={addBank} choice={choice} />}
+          recent={
+            options.sections.recentTransactions && ownsBankAccount(overview.data) ? (
+              <RecentTransactionsCard overview={overview.data} />
+            ) : null
+          }
         />
       )}
       <AddBankDialog
