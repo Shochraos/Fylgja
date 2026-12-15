@@ -22,7 +22,17 @@ const securityHeaders = {
   'x-xss-protection': '0',
 };
 
-const pages = ['/', '/sign-in', '/setup', '/register', '/change-password', '/settings/profile', '/no-such-page'];
+const pages = [
+  '/',
+  '/sign-in',
+  '/setup',
+  '/register',
+  '/change-password',
+  '/settings/profile',
+  '/settings/site',
+  '/settings/banks',
+  '/no-such-page',
+];
 
 function nonceOf(csp: string | undefined): string {
   const nonce = /'nonce-([A-Za-z0-9+/=]+)'/.exec(csp ?? '')?.[1];
@@ -75,9 +85,11 @@ test('no CSP violation', async ({ page }) => {
 });
 
 test('server HTML holds no user data', async ({ request }) => {
-  const html = await (await request.get('/')).text();
-  expect(html).not.toContain(fixtureUser.displayName);
-  expect(html).not.toContain(fixtureLoginLabel);
+  for (const path of pages) {
+    const html = await (await request.get(path)).text();
+    expect(html, path).not.toContain(fixtureUser.displayName);
+    expect(html, path).not.toContain(fixtureLoginLabel);
+  }
 });
 
 test('files outside the build answer 404', async ({ request }) => {

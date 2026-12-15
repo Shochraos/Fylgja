@@ -149,6 +149,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
           interrupted: false,
           run: null,
           lastRun: null,
+          sync: { enabled: false, time: '06:00' },
           lastCompleteSync: heldAt,
           subtotals: [eur('600000')],
           items: [

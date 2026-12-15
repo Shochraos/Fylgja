@@ -2,14 +2,11 @@
 // currency, a true minus sign, and dates without the year when it is this year.
 // Amounts arrive as minor-unit strings and never pass through a float.
 
+import { fractionDigitsOf } from './currency-digits';
+
 const minusSign = '\u2212';
 
 const minorUnits = /^(-?)(\d+)$/;
-
-/** Fraction digits of a currency in a locale, e.g. 2 for EUR, 0 for JPY. */
-function fractionDigitsOf(currency: string, locale: string): number {
-  return new Intl.NumberFormat(locale, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
-}
 
 /** `"-123456"`, `"EUR"`, `"en"` → `"−€1,234.56"`. */
 export function formatAmount(minor: string, currency: string, locale: string): string {
@@ -59,6 +56,23 @@ export function formatDay(day: string, locale: string, today: string): string {
     ...(sameYear ? {} : { year: 'numeric' }),
     timeZone: 'UTC',
   }).format(utcDate(day));
+}
+
+const fullDay = { day: 'numeric', month: 'short', year: 'numeric' } as const satisfies Intl.DateTimeFormatOptions;
+
+/** `"2026-11-18"` → `"18 Nov 2026"`, always with the year. */
+export function formatFullDay(day: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { ...fullDay, timeZone: 'UTC' }).format(utcDate(day));
+}
+
+/** The day of `instant` on this device's calendar, with the year: `"2 Sep 2026"`. */
+export function formatInstantDay(instant: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, fullDay).format(new Date(instant));
+}
+
+/** `instant` on this device's calendar and clock: `"14 Dec 2026, 06:00"`. */
+export function formatInstant(instant: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(instant));
 }
 
 const relativeSteps: readonly { readonly unit: Intl.RelativeTimeFormatUnit; readonly seconds: number }[] = [

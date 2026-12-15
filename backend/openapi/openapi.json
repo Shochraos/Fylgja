@@ -2301,28 +2301,11 @@
                     },
                     "registrationOpen": {
                       "type": "boolean"
-                    },
-                    "sync": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
-                        "time": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "enabled",
-                        "time"
-                      ],
-                      "type": "object"
                     }
                   },
                   "required": [
                     "registrationOpen",
                     "oidc",
-                    "sync",
                     "productId",
                     "publicUrl"
                   ],
@@ -2426,19 +2409,6 @@
                   },
                   "registrationOpen": {
                     "type": "boolean"
-                  },
-                  "sync": {
-                    "additionalProperties": false,
-                    "minProperties": 1,
-                    "properties": {
-                      "enabled": {
-                        "type": "boolean"
-                      },
-                      "time": {
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -2565,7 +2535,7 @@
             "description": "oidcDiscoveryFailed"
           }
         },
-        "summary": "Change registration, the OIDC provider, the scheduled sync and the FinTS product ID"
+        "summary": "Change registration, the OIDC provider and the FinTS product ID"
       }
     },
     "/api/admin/users": {
@@ -4641,6 +4611,23 @@
                               }
                             ]
                           },
+                          "sync": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "time": {
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "enabled",
+                              "time"
+                            ],
+                            "type": "object"
+                          },
                           "webSignIn": {
                             "anyOf": [
                               {
@@ -4705,7 +4692,8 @@
                           "run",
                           "lastRun",
                           "accounts",
-                          "depots"
+                          "depots",
+                          "sync"
                         ],
                         "type": "object"
                       },
@@ -4779,6 +4767,7 @@
                   "bank": {},
                   "label": {},
                   "pin": {},
+                  "sync": {},
                   "username": {}
                 },
                 "type": "object"
@@ -5047,6 +5036,23 @@
                         }
                       ]
                     },
+                    "sync": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "time": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "time"
+                      ],
+                      "type": "object"
+                    },
                     "webSignIn": {
                       "anyOf": [
                         {
@@ -5111,7 +5117,8 @@
                     "run",
                     "lastRun",
                     "accounts",
-                    "depots"
+                    "depots",
+                    "sync"
                   ],
                   "type": "object"
                 }
@@ -5623,6 +5630,23 @@
                         }
                       ]
                     },
+                    "sync": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "time": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "time"
+                      ],
+                      "type": "object"
+                    },
                     "webSignIn": {
                       "anyOf": [
                         {
@@ -5687,7 +5711,8 @@
                     "run",
                     "lastRun",
                     "accounts",
-                    "depots"
+                    "depots",
+                    "sync"
                   ],
                   "type": "object"
                 }
@@ -5783,7 +5808,8 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "label": {}
+                  "label": {},
+                  "sync": {}
                 },
                 "type": "object"
               }
@@ -6051,6 +6077,23 @@
                         }
                       ]
                     },
+                    "sync": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "time": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "time"
+                      ],
+                      "type": "object"
+                    },
                     "webSignIn": {
                       "anyOf": [
                         {
@@ -6115,13 +6158,14 @@
                     "run",
                     "lastRun",
                     "accounts",
-                    "depots"
+                    "depots",
+                    "sync"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "The renamed bank login"
+            "description": "The changed bank login"
           },
           "400": {
             "content": {
@@ -6214,7 +6258,7 @@
             "description": "notFound"
           }
         },
-        "summary": "Rename a bank login"
+        "summary": "Rename a bank login or change its automatic sync"
       }
     },
     "/api/bank-logins/{id}/accounts": {
@@ -7169,6 +7213,23 @@
                         }
                       ]
                     },
+                    "sync": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "time": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "time"
+                      ],
+                      "type": "object"
+                    },
                     "webSignIn": {
                       "anyOf": [
                         {
@@ -7233,7 +7294,8 @@
                     "run",
                     "lastRun",
                     "accounts",
-                    "depots"
+                    "depots",
+                    "sync"
                   ],
                   "type": "object"
                 }
@@ -7808,6 +7870,23 @@
                         }
                       ]
                     },
+                    "sync": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "time": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "time"
+                      ],
+                      "type": "object"
+                    },
                     "webSignIn": {
                       "anyOf": [
                         {
@@ -7872,7 +7951,8 @@
                     "run",
                     "lastRun",
                     "accounts",
-                    "depots"
+                    "depots",
+                    "sync"
                   ],
                   "type": "object"
                 }
@@ -8270,6 +8350,23 @@
                         }
                       ]
                     },
+                    "sync": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "time": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "time"
+                      ],
+                      "type": "object"
+                    },
                     "webSignIn": {
                       "anyOf": [
                         {
@@ -8334,7 +8431,8 @@
                     "run",
                     "lastRun",
                     "accounts",
-                    "depots"
+                    "depots",
+                    "sync"
                   ],
                   "type": "object"
                 }
@@ -14225,6 +14323,23 @@
                                 },
                                 "type": "array"
                               },
+                              "sync": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "time": {
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "enabled",
+                                  "time"
+                                ],
+                                "type": "object"
+                              },
                               "webSignIn": {
                                 "anyOf": [
                                   {
@@ -14288,6 +14403,7 @@
                               "interrupted",
                               "run",
                               "lastRun",
+                              "sync",
                               "lastCompleteSync",
                               "subtotals",
                               "items"

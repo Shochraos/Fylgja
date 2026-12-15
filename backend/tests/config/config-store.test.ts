@@ -62,8 +62,10 @@ test('a refused change, a failed write and a config that does not survive a roun
   expect(await store.update(() => 'invalidRequest' as const)).toBe('invalidRequest');
   const changes: ((current: AppConfig) => AppConfig)[] = [
     (current) => ({ ...current, productId: 'bad!' }),
-    (current) => ({ ...current, sync: { enabled: true, time: { hour: 25, minute: 0 } } }),
-    (current) => ({ ...current, sync: { enabled: true, time: { hour: 6.5, minute: 0 } } }),
+    (current) => ({
+      ...current,
+      oidc: { issuer: 'ftp://id.example.test/', clientId: 'app', label: 'Company', clientSecretCiphertext: new Uint8Array(40).fill(1) },
+    }),
   ];
   for (const change of changes) expect(await store.update(change)).toBe('settingsWriteFailed');
   expect(writes).toEqual([]);

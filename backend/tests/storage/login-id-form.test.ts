@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { defaultAutomaticSync } from '../../src/banking/automatic-sync';
 import { fakeIng } from '../../src/banking/fints/fake-ing-bank';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import { PostgresBankCredentials } from '../../src/storage/postgres-bank-credentials';
@@ -23,7 +24,11 @@ describe.skipIf(!databaseAvailable)('login id form', () => {
           const logins = new PostgresBankLogins(db, credentials);
           const webSignIns = new PostgresWebSignIn(db);
           const alice = await seedBareUser(sql, 'alice');
-          const created = await logins.create(alice, { bankCode: ing, label: 'Giro', credentials: login }, savedAt);
+          const created = await logins.create(
+            alice,
+            { bankCode: ing, label: 'Giro', credentials: login, sync: defaultAutomaticSync },
+            savedAt,
+          );
           if (created.kind !== 'created') throw new Error(created.kind);
           const loginId = created.id;
           await sql`update bank_logins set auth_halted = true where id = ${loginId}`;
@@ -34,7 +39,7 @@ describe.skipIf(!databaseAvailable)('login id form', () => {
             expect(await credentials.state(variant)).toBe('missing');
             expect(await logins.heldBankCode(alice, variant)).toBeUndefined();
             expect(await logins.state(alice, variant)).toBeUndefined();
-            expect(await logins.rename(alice, variant, 'Renamed')).toBe('notFound');
+            expect(await logins.change(alice, variant, { label: 'Renamed' }, savedAt)).toBe('notFound');
             expect(await logins.remove(alice, variant)).toBe('notFound');
             expect(await webSignIns.confirm(variant, savedAt)).toBe('notFound');
           }

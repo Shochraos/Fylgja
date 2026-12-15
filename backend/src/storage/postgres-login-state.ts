@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, type GetColumnData, inArray, isNull } from 'drizzle-orm';
+import { type AutomaticSync, storedSyncTime } from '../banking/automatic-sync';
 import type { RunKind } from '../banking/run-kind';
 import type { Database } from './database';
 import { accountDisplayName, depotDisplayName } from './item-display-name';
@@ -44,6 +45,7 @@ export interface LoginState {
   readonly lastRun: LastRun | null;
   readonly accounts: readonly TrackedAccount[];
   readonly depots: readonly TrackedDepot[];
+  readonly sync: AutomaticSync;
 }
 
 export const loginStateColumns = {
@@ -59,6 +61,8 @@ export const loginStateColumns = {
   lastRunFinishedAt: bankLogins.lastRunFinishedAt,
   lastRunResult: bankLogins.lastRunResult,
   lastRunReason: bankLogins.lastRunReason,
+  syncEnabled: bankLogins.syncEnabled,
+  syncTime: bankLogins.syncTime,
 };
 
 export type LoginStateRow = {
@@ -103,6 +107,7 @@ export class PostgresLoginState {
       lastRun: lastRunOf(row),
       accounts: tracked,
       depots: trackedDepots,
+      sync: { enabled: row.syncEnabled, time: storedSyncTime(row.syncTime) },
     };
   }
 

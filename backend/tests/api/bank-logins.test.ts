@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { z } from 'zod';
+import { defaultAutomaticSync } from '../../src/banking/automatic-sync';
 import { fakeIng, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { ingWebSignInRule } from '../../src/banking/fints/ing-web-sign-in';
 import { maxLoginsPerUser } from '../../src/banking/login-limits';
@@ -8,6 +9,7 @@ import { sealText } from '../../src/crypto/sealed-text';
 import { createBankLoginRoutes } from '../../src/http/bank-login-routes';
 import { loginIdParam, loginResponse, lowercaseGuid } from '../../src/http/bank-login-schemas';
 import { credentialsAssociatedData, PostgresBankCredentials } from '../../src/storage/postgres-bank-credentials';
+import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
 import { routeKeys, servedRoutes, withOfflineContext } from '../fixtures/api-routes';
 import {
   type BankHarness,
@@ -23,6 +25,7 @@ import {
   newCredentials,
   newLogin,
   now,
+  numbered,
   otherCredentials,
   session,
   storedUsername,
@@ -158,6 +161,7 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
         lastRun: null,
         accounts: [],
         depots: [],
+        sync: { enabled: false, time: '06:00' },
       });
       expect<unknown>(loginResponse.parse(login)).toEqual(login);
       expect(
@@ -242,6 +246,7 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
           lastRun: null,
           accounts: [],
           depots: [],
+          sync: { enabled: false, time: '06:00' },
         },
       ]);
       expect(await harness.server.app.bankCredentials.open(id)).toEqual({ kind: 'missing' });
@@ -374,9 +379,14 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
       }
       const gone = await member(harness, 'gone');
       await harness.server.sql`delete from users where id = ${gone.id}`;
-      const credentials = { username: fakeIng.userId, pin: fakeIng.pin };
+      const input = {
+        bankCode: ing,
+        label: 'Gone',
+        credentials: { username: fakeIng.userId, pin: fakeIng.pin },
+        sync: defaultAutomaticSync,
+      };
       for (const userId of [gone.id, '', 'not-a-uuid', `${missingId}x`])
-        expect(await app.bankLogins.create(userId, { bankCode: ing, label: 'Gone', credentials }, fakeNow())).toEqual({ kind: 'notFound' });
+        expect(await app.bankLogins.create(userId, input, fakeNow())).toEqual({ kind: 'notFound' });
       expect(await loginCount(harness)).toBe(0);
     });
   });
@@ -413,13 +423,145 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
         'a\u009fb',
         3,
         null,
-        undefined,
         ['a'],
         { label: 'a' },
       ];
       for (const label of refused) await expectFailure(await harness.call('PATCH', path, cookie, { label }), 400, 'labelInvalid');
       await expectFailure(await harness.call('PATCH', path, cookie, { label: 'x', pin: fakeIng.pin }), 400, 'invalidRequest');
       expect((await loginOf(harness, login.id, cookie)).label).toBe('a'.repeat(100));
+    });
+  });
+
+  test('a new login without sync answers automatic sync off at 06:00', async () => {
+    await withBankHarness(async (harness) => {
+      const { cookie } = await member(harness, 'alice');
+      const login = await createdLogin(harness, cookie);
+      expect(login.sync).toEqual({ enabled: false, time: '06:00' });
+      expect(await loginsOf(harness, cookie)).toEqual([login]);
+      expect(await harness.server.sql`select sync_enabled, sync_time from bank_logins where id = ${login.id}`).toEqual([
+        { sync_enabled: false, sync_time: '06:00' },
+      ]);
+    });
+  });
+
+  test('a new login stores the sync it was created with', async () => {
+    await withBankHarness(async (harness) => {
+      const { cookie } = await member(harness, 'alice');
+      const login = await createdLogin(harness, cookie, { ...newLogin, sync: { enabled: true, time: '21:15' } });
+      expect(login.sync).toEqual({ enabled: true, time: '21:15' });
+      expect(await loginOf(harness, login.id, cookie)).toEqual(login);
+      expect(await loginsOf(harness, cookie)).toEqual([login]);
+    });
+  });
+
+  test('PATCH changes only the sync parts it names', async () => {
+    await withBankHarness(async (harness) => {
+      const { cookie } = await member(harness, 'alice');
+      const login = await createdLogin(harness, cookie);
+      const path = `/api/bank-logins/${login.id}`;
+      const patched = async (body: unknown): Promise<LoginBody> => {
+        const response = await harness.call('PATCH', path, cookie, body);
+        expect(response.status).toBe(200);
+        return (await response.json()) as LoginBody;
+      };
+      expect(await patched({ sync: { time: '07:30' } })).toEqual({ ...login, sync: { enabled: false, time: '07:30' } });
+      expect(await patched({ sync: { enabled: true } })).toEqual({ ...login, sync: { enabled: true, time: '07:30' } });
+      expect(await patched({ label: 'X' })).toEqual({ ...login, label: 'X', sync: { enabled: true, time: '07:30' } });
+      const both = await patched({ label: ' Both ', sync: { enabled: false, time: '23:59' } });
+      expect(both).toEqual({ ...login, label: 'Both', sync: { enabled: false, time: '23:59' } });
+      expect(await patched({ sync: { enabled: true, time: '00:00' } })).toEqual({ ...both, sync: { enabled: true, time: '00:00' } });
+      expect(await harness.server.sql`select label, sync_enabled, sync_time from bank_logins where id = ${login.id}`).toEqual([
+        { label: 'Both', sync_enabled: true, sync_time: '00:00' },
+      ]);
+    });
+  });
+
+  test('a bad sync part answers invalidRequest and changes nothing', async () => {
+    await withBankHarness(async (harness) => {
+      const { cookie } = await member(harness, 'alice');
+      const login = await createdLogin(harness, cookie, { ...newLogin, sync: { enabled: true, time: '21:15' } });
+      const rows = async () => harness.server.sql`select * from bank_logins order by id`;
+      const before = await rows();
+      const path = `/api/bank-logins/${login.id}`;
+      const badChanges: readonly unknown[] = [
+        { sync: {} },
+        { sync: { time: '24:00' } },
+        { sync: { time: '6:00' } },
+        { sync: { time: '06:60' } },
+        { sync: { time: 600 } },
+        { sync: { enabled: 'yes' } },
+        { sync: { enabled: true, extra: 1 } },
+        { sync: null },
+        { sync: [] },
+        { sync: 'on' },
+        { label: 'Fine', sync: { time: '25:00' } },
+        {},
+      ];
+      for (const body of badChanges) await expectFailure(await harness.call('PATCH', path, cookie, body), 400, 'invalidRequest');
+      const badSyncs: readonly unknown[] = [
+        { enabled: true },
+        { time: '06:00' },
+        {},
+        { enabled: true, time: '24:00' },
+        { enabled: 1, time: '06:00' },
+        { enabled: true, time: '06:00', extra: 1 },
+        null,
+      ];
+      for (const sync of badSyncs) {
+        const body = { ...newLogin, ...otherCredentials, sync };
+        await expectFailure(await harness.call('POST', '/api/bank-logins', cookie, body), 400, 'invalidRequest');
+      }
+      expect(await rows()).toEqual(before);
+      expect(await loginOf(harness, login.id, cookie)).toEqual(login);
+    });
+  });
+
+  test("PATCH of another user's login answers notFound", async () => {
+    await withBankHarness(async (harness) => {
+      const alice = await member(harness, 'alice');
+      const bob = await member(harness, 'bob');
+      const login = await createdLogin(harness, alice.cookie);
+      const rows = async () => harness.server.sql`select * from bank_logins order by id`;
+      const before = await rows();
+      for (const body of [{ sync: { enabled: true } }, { label: 'Mine', sync: { time: '07:00' } }, { sync: { time: 'bad' } }])
+        await expectFailure(await harness.call('PATCH', `/api/bank-logins/${login.id}`, bob.cookie, body), 404, 'notFound');
+      const change = { sync: { enabled: true } };
+      expect(await harness.server.app.bankLogins.change(bob.id, login.id, change, fakeNow())).toBe('notFound');
+      expect(await harness.server.app.bankLogins.change(alice.id, login.id.toUpperCase(), change, fakeNow())).toBe('notFound');
+      expect(await rows()).toEqual(before);
+      expect(await loginOf(harness, login.id, alice.cookie)).toEqual(login);
+    });
+  });
+
+  test('the scheduled candidates list only logins with automatic sync on, with their time', async () => {
+    await withBankHarness(async (harness) => {
+      const { sql } = harness.server;
+      const alice = await member(harness, 'alice');
+      const on = await createdLogin(harness, alice.cookie, { ...newLogin, sync: { enabled: true, time: '21:15' } });
+      const off = await createdLogin(harness, alice.cookie, { ...newLogin, ...otherCredentials, sync: { enabled: false, time: '05:00' } });
+      const unset = await createdLogin(harness, alice.cookie, { ...newLogin, ...newCredentials });
+      for (const [index, id] of [on.id, off.id, unset.id].entries()) {
+        await sql`update bank_logins set created_at = ${`2026-01-0${index + 1}T00:00:00Z`} where id = ${id}`;
+        await sql`
+          insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
+          values (${`scheduled-${index}`}, ${ing}, ${numbered(index)}, 'EUR', ${id}, now())`;
+      }
+      const logins = new PostgresScheduledLogins(harness.server.app.db);
+      const candidate = (id: string, hour: number, minute: number) => ({
+        id,
+        bankCode: ing,
+        webSignInConfirmedAt: fakeNow(),
+        syncTime: { hour, minute },
+      });
+      expect(await logins.candidates()).toEqual([candidate(on.id, 21, 15)]);
+      const patch = async (id: string, sync: unknown) =>
+        expect((await harness.call('PATCH', `/api/bank-logins/${id}`, alice.cookie, { sync })).status).toBe(200);
+      await patch(unset.id, { enabled: true });
+      await patch(on.id, { time: '00:00' });
+      expect(await logins.candidates()).toEqual([candidate(on.id, 0, 0), candidate(unset.id, 6, 0)]);
+      await patch(on.id, { enabled: false });
+      await patch(off.id, { enabled: true });
+      expect(await logins.candidates()).toEqual([candidate(off.id, 5, 0), candidate(unset.id, 6, 0)]);
     });
   });
 

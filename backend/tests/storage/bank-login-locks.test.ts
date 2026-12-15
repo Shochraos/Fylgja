@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
+import { defaultAutomaticSync } from '../../src/banking/automatic-sync';
 import { ValidationError } from '../../src/banking/fints/checks';
 import { fakeIng } from '../../src/banking/fints/fake-ing-bank';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
@@ -97,8 +98,8 @@ describe.skipIf(!databaseAvailable)('bank login locks', () => {
           (holder) => holder`select id from users where id = ${alice} for update`,
           async () => {
             creates = [
-              logins.create(alice, { bankCode: ing, label: 'First', credentials: login }, savedAt),
-              logins.create(alice, { bankCode: ing, label: 'Second', credentials: login }, savedAt),
+              logins.create(alice, { bankCode: ing, label: 'First', credentials: login, sync: defaultAutomaticSync }, savedAt),
+              logins.create(alice, { bankCode: ing, label: 'Second', credentials: login, sync: defaultAutomaticSync }, savedAt),
             ];
             await waitingForLocks(sql, 2);
           },

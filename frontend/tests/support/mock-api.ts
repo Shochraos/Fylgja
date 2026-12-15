@@ -6,6 +6,7 @@ import {
   fixtureMe,
   fixturePreferences,
   fixtureUser,
+  type ManualListingResponse,
   type SetupResponse,
   type SignedInResponse,
   type ViewOptionsResponse,
@@ -28,6 +29,9 @@ export interface MockRequest {
 export interface MockReply {
   readonly status: number;
   readonly json?: unknown;
+  /** A non-JSON answer (a photo), sent with `contentType`. */
+  readonly body?: Buffer;
+  readonly contentType?: string;
 }
 
 export type MockHandler = (request: MockRequest) => MockReply | Promise<MockReply>;
@@ -61,12 +65,13 @@ const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, gro
 
 const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: dashboardOptions, categories: categoriesOptions };
 
-/** Setup done, registration off, no OIDC, signed in as the fixture user with one synced login; every auth write succeeds. */
+/** Setup done, registration off, no OIDC, signed in as the fixture user with one synced login and no manual banks; every auth write succeeds. */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
   'GET /api/auth/options': () => ok({ registration: false, oidc: null } satisfies AuthOptionsResponse),
   'GET /api/auth/me': () => ok(fixtureMe),
   'GET /api/bank-logins': () => ok({ logins: [fixtureLogin('synced')] } satisfies BankLoginsResponse),
+  'GET /api/manual-accounts': () => ok({ banks: [], accounts: [] } satisfies ManualListingResponse),
   'GET /api/preferences/views/:page': ({ params }) => {
     const options = params.page === undefined ? undefined : viewOptions[params.page];
     return options === undefined ? notFound : ok(options);
@@ -75,6 +80,12 @@ export const defaultMockApi: MockApi = {
     params.page !== undefined && params.page in viewOptions ? ok({ options: body }) : notFound,
   'PATCH /api/preferences': ({ body }) => ok({ preferences: { ...fixturePreferences, ...(body as object) } }),
   'GET /api/profile/photo': () => notFound,
+  'PATCH /api/profile': ({ body }) =>
+    ok({
+      user: { ...fixtureUser, displayName: String((body as { displayName?: unknown }).displayName).trim() },
+    } satisfies SignedInResponse),
+  'PUT /api/profile/photo': () => ({ status: 204 }),
+  'DELETE /api/profile/photo': () => ({ status: 204 }),
   'POST /api/setup': () => ({ status: 201, json: signedIn }),
   'POST /api/auth/login': () => ok(signedIn),
   'POST /api/auth/register': () => ({ status: 201, json: signedIn }),
@@ -106,6 +117,12 @@ function matchRoute(route: CompiledRoute, method: string, segments: readonly str
   return params;
 }
 
+function fulfilment(reply: MockReply): Parameters<Route['fulfill']>[0] {
+  if (reply.body !== undefined)
+    return { status: reply.status, body: reply.body, contentType: reply.contentType ?? 'application/octet-stream' };
+  return reply.json === undefined ? { status: reply.status } : { status: reply.status, json: reply.json };
+}
+
 function requestBody(route: Route): unknown {
   const text = route.request().postData();
   if (text === null) return undefined;
@@ -133,7 +150,7 @@ export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Pro
       const request: MockRequest = { method, path: pathname, params, headers: route.request().headers(), body: requestBody(route) };
       if (method !== 'GET' && method !== 'HEAD') writes.push(request);
       const reply = await candidate.handler(request);
-      await route.fulfill(reply.json === undefined ? { status: reply.status } : { status: reply.status, json: reply.json });
+      await route.fulfill(fulfilment(reply));
       return;
     }
     expect.soft(`${method} ${pathname}`, 'API request without a mock handler').toBe('a mocked request');

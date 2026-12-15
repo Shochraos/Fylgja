@@ -11,6 +11,11 @@ export type SignedInResponse = InferResponseType<Api['api']['auth']['login']['$p
 export type BankLoginsResponse = InferResponseType<Api['api']['bank-logins']['$get'], 200>;
 export type BankLogin = BankLoginsResponse['logins'][number];
 export type ViewOptionsResponse = InferResponseType<Api['api']['preferences']['views'][':page']['$get'], 200>;
+export type BankListingResponse = InferResponseType<Api['api']['bank-logins'][':id']['listing']['$get'], 200>;
+export type ListingEntry = BankListingResponse['entries'][number];
+export type ManualListingResponse = InferResponseType<Api['api']['manual-accounts']['$get'], 200>;
+export type ManualBank = ManualListingResponse['banks'][number];
+export type ManualAccount = ManualListingResponse['accounts'][number];
 
 export const fixtureUser: MeResponse['user'] = {
   id: '0b6c1a52-3f0e-4d7a-9c2b-5e8f1d4a7c01',
@@ -36,7 +41,17 @@ export const fixtureMe: MeResponse = { user: fixtureUser, hasPhoto: false, prefe
 
 export const fixtureLoginLabel = 'Alpha Household Banking';
 
-export type FixtureLoginState = 'synced' | 'syncing' | 'approvalNeeded' | 'failed' | 'neverSynced';
+export type FixtureLoginState =
+  | 'synced'
+  | 'syncing'
+  | 'approvalNeeded'
+  | 'failed'
+  | 'neverSynced'
+  | 'halted'
+  | 'signInDue'
+  | 'credentialsMissing'
+  | 'interrupted'
+  | 'noItems';
 
 const lastComplete: BankLogin['lastRun'] = {
   kind: 'sync',
@@ -46,16 +61,17 @@ const lastComplete: BankLogin['lastRun'] = {
   reason: null,
 };
 
-const loginStates: Record<FixtureLoginState, Pick<BankLogin, 'approvalNeededSince' | 'run' | 'lastRun'>> = {
-  synced: { approvalNeededSince: null, run: null, lastRun: lastComplete },
-  syncing: { approvalNeededSince: null, run: { kind: 'sync', startedAt: '2026-12-14T08:30:00.000Z' }, lastRun: lastComplete },
-  approvalNeeded: {
-    approvalNeededSince: '2026-12-14T05:00:20.000Z',
-    run: null,
-    lastRun: { ...lastComplete, result: 'actionRequired' },
-  },
-  failed: { approvalNeededSince: null, run: null, lastRun: { ...lastComplete, result: 'failed', reason: 'replyMalformed' } },
-  neverSynced: { approvalNeededSince: null, run: null, lastRun: null },
+const loginStates: Record<FixtureLoginState, Partial<BankLogin>> = {
+  synced: {},
+  syncing: { run: { kind: 'sync', startedAt: '2026-12-14T08:30:00.000Z' } },
+  approvalNeeded: { approvalNeededSince: '2026-12-14T05:00:20.000Z', lastRun: { ...lastComplete, result: 'actionRequired' } },
+  failed: { lastRun: { ...lastComplete, result: 'failed', reason: 'replyMalformed' } },
+  neverSynced: { lastRun: null },
+  halted: { authHalted: true, lastRun: { ...lastComplete, result: 'authHalted', reason: null } },
+  signInDue: { webSignIn: { confirmedAt: '2026-09-17T10:00:00.000Z', dueAt: '2026-12-16T10:00:00.000Z', status: 'dueSoon' } },
+  credentialsMissing: { credentials: 'missing', lastRun: null },
+  interrupted: { interrupted: true },
+  noItems: { accounts: [], lastRun: null },
 };
 
 /** One ING bank login of the fixture user, in the given sync state. */
@@ -68,6 +84,9 @@ export function fixtureLogin(state: FixtureLoginState): BankLogin {
     authHalted: false,
     webSignIn: { confirmedAt: '2026-11-20T10:00:00.000Z', dueAt: '2027-02-18T10:00:00.000Z', status: 'ok' },
     interrupted: false,
+    approvalNeededSince: null,
+    run: null,
+    lastRun: lastComplete,
     accounts: [
       {
         id: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a',
@@ -80,6 +99,97 @@ export function fixtureLogin(state: FixtureLoginState): BankLogin {
       },
     ],
     depots: [],
+    sync: { enabled: false, time: '06:00' },
     ...loginStates[state],
   };
 }
+
+/**
+ * What the bank listed for the fixture login: the tracked everyday account, a
+ * savings account, a second current account without a kind, a depot and a
+ * credit card the app cannot read. `tracked` is worked out by the bank mock.
+ */
+export const fixtureListing: readonly Omit<ListingEntry, 'tracked'>[] = [
+  {
+    position: 1,
+    entryKind: 'account',
+    iban: 'DE89370400440532013000',
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: null,
+    supported: true,
+  },
+  {
+    position: 2,
+    entryKind: 'account',
+    iban: 'DE02120300000000202051',
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: 'savings',
+    supported: true,
+  },
+  {
+    position: 3,
+    entryKind: 'account',
+    iban: 'DE75512108001245126199',
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: null,
+    supported: true,
+  },
+  { position: 4, entryKind: 'depot', iban: null, depotNumber: '5550001234', currency: 'EUR', bankKind: 'depot', supported: true },
+  {
+    position: 5,
+    entryKind: 'account',
+    iban: 'DE12500105170648489890',
+    depotNumber: null,
+    currency: 'EUR',
+    bankKind: 'creditCard',
+    supported: false,
+  },
+];
+
+export const fixtureManualBank: ManualBank = { id: '3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', name: 'Testbank Depot' };
+
+const manualOwner = { role: 'owner', sharedBy: null } as const;
+
+/** Two accounts under the fixture manual bank, one without a bank, and one another user shares (not shown in settings). */
+export const fixtureManualAccounts: readonly ManualAccount[] = [
+  {
+    ...manualOwner,
+    id: '4b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e',
+    bankId: fixtureManualBank.id,
+    displayName: 'Alpha Broker',
+    kind: 'securities',
+    currency: 'EUR',
+    latest: { day: '2026-11-03', amountMinor: '2431875', paidInMinor: '2000000' },
+  },
+  {
+    ...manualOwner,
+    id: '5c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f',
+    bankId: fixtureManualBank.id,
+    displayName: 'Alpha Savings Box',
+    kind: 'savings',
+    currency: 'EUR',
+    latest: { day: '2026-10-28', amountMinor: '500000', paidInMinor: null },
+  },
+  {
+    ...manualOwner,
+    id: '6d4e5f6a-7b8c-4d9e-9f0a-2b3c4d5e6f7a',
+    bankId: null,
+    displayName: 'Alpha Cash Tin',
+    kind: 'cash',
+    currency: 'EUR',
+    latest: null,
+  },
+  {
+    id: '7e5f6a7b-8c9d-4e0f-8a1b-3c4d5e6f7a8b',
+    role: 'viewer',
+    sharedBy: { username: 'testperson.beta', displayName: 'Testperson Beta' },
+    bankId: null,
+    displayName: 'Beta Shared Pot',
+    kind: 'savings',
+    currency: 'EUR',
+    latest: null,
+  },
+];

@@ -18,7 +18,7 @@ import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const password = 'a long enough passphrase';
-const defaults = { registrationOpen: false, oidc: null, sync: { enabled: true, time: '06:00' }, productId: null, publicUrl: null };
+const defaults = { registrationOpen: false, oidc: null, productId: null, publicUrl: null };
 const publicUrl = new URL('https://finance.example.test');
 
 async function signedInAdmin(server: ApiServer): Promise<string> {
@@ -124,22 +124,11 @@ describe.skipIf(!databaseAvailable)('admin settings', () => {
         { oidc: 'on' },
         { oidc: { issuer: 'https://id.example.test' } },
         { registrationOpen: true, oidc: { issuer: 'https://id.example.test', clientId: 'a', label: 'L', extra: 1 } },
-        { sync: {} },
-        { sync: null },
-        { sync: [] },
-        { sync: { time: '7:30' } },
-        { sync: { time: '24:00' } },
-        { sync: { time: 730 } },
-        { sync: { time: null } },
-        { sync: { enabled: 'yes' } },
-        { sync: { enabled: null } },
-        { sync: { enabled: true, extra: 1 } },
         { productId: 'bad!' },
         { productId: '' },
         { productId: 'x'.repeat(26) },
         { productId: 7 },
-        { productId: 'GOOD1', sync: { time: 'late' } },
-        { registrationOpen: true, productId: 'GOODPRODUCT1', sync: { time: '25:00' } },
+        { registrationOpen: true, productId: 'bad!' },
         [],
       ];
       const before = await readFile(server().configPath);
@@ -155,29 +144,17 @@ describe.skipIf(!databaseAvailable)('admin settings', () => {
 
     test('changes each file setting alone and keeps the others, in memory and in the file', async () => {
       const steps: [unknown, Record<string, unknown>][] = [
-        [{ sync: { enabled: false } }, { sync: { enabled: false, time: '06:00' } }],
-        [{ sync: { time: '07:30' } }, { sync: { enabled: false, time: '07:30' } }],
-        [{ productId: 'ABC_123-x' }, { sync: { enabled: false, time: '07:30' }, productId: 'ABC_123-x' }],
-        [{ registrationOpen: true }, { sync: { enabled: false, time: '07:30' }, productId: 'ABC_123-x', registrationOpen: true }],
-        [
-          { productId: null, sync: { enabled: true } },
-          { sync: { enabled: true, time: '07:30' }, registrationOpen: true },
-        ],
-        [{}, { sync: { enabled: true, time: '07:30' }, registrationOpen: true }],
+        [{ productId: 'ABC_123-x' }, { productId: 'ABC_123-x' }],
+        [{ registrationOpen: true }, { productId: 'ABC_123-x', registrationOpen: true }],
+        [{ productId: null }, { registrationOpen: true }],
+        [{}, { registrationOpen: true }],
       ];
       for (const [body, expected] of steps) {
         expect((await put(body)).status).toBe(204);
         expect(await read()).toEqual({ ...defaults, ...expected });
         expect(parseConfigDocument(await readFile(server().configPath, 'utf8'))).toEqual(server().app.config.current());
       }
-      expect(server().app.config.current()).toEqual({
-        sync: { enabled: true, time: { hour: 7, minute: 30 } },
-        productId: null,
-        registrationOpen: true,
-        oidc: null,
-      });
-      expect((await put({ sync: { enabled: true, time: '00:00' } })).status).toBe(204);
-      expect(server().app.config.current().sync).toEqual({ enabled: true, time: { hour: 0, minute: 0 } });
+      expect(server().app.config.current()).toEqual({ productId: null, registrationOpen: true, oidc: null });
     });
 
     test('a failed write answers settingsWriteFailed and changes nothing', async () => {
@@ -192,20 +169,20 @@ describe.skipIf(!databaseAvailable)('admin settings', () => {
     });
 
     test('two changes sent at once both land', async () => {
-      const [sync, registration] = await Promise.all([put({ sync: { time: '05:15' } }), put({ registrationOpen: true })]);
-      expect([sync.status, registration.status]).toEqual([204, 204]);
-      expect(await read()).toEqual({ ...defaults, registrationOpen: true, sync: { enabled: true, time: '05:15' } });
+      const [product, registration] = await Promise.all([put({ productId: 'ATONCE1' }), put({ registrationOpen: true })]);
+      expect([product.status, registration.status]).toEqual([204, 204]);
+      expect(await read()).toEqual({ ...defaults, registrationOpen: true, productId: 'ATONCE1' });
       expect(parseConfigDocument(await readFile(server().configPath, 'utf8'))).toEqual(server().app.config.current());
     });
 
-    test('config subscribers see a sync change', async () => {
-      const seen: AppConfig['sync'][] = [];
+    test('config subscribers see a product ID change', async () => {
+      const seen: AppConfig['productId'][] = [];
       const unsubscribe = server().app.config.subscribe((config) => {
-        seen.push(config.sync);
+        seen.push(config.productId);
       });
       try {
-        expect((await put({ sync: { enabled: false, time: '21:45' } })).status).toBe(204);
-        expect(seen).toEqual([{ enabled: false, time: { hour: 21, minute: 45 } }]);
+        expect((await put({ productId: 'SUBSCRIBE1' })).status).toBe(204);
+        expect(seen).toEqual(['SUBSCRIBE1']);
       } finally {
         unsubscribe();
       }

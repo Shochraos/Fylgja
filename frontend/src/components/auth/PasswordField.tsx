@@ -10,14 +10,16 @@ interface PasswordFieldProps {
   /** `new-password` also states the backend's length rule as hint text, which an error replaces. */
   readonly autoComplete: 'current-password' | 'new-password';
   readonly error?: string | undefined;
+  /** For a new password, whether to show the length hint; a repeat field leaves it off. */
+  readonly hint?: boolean;
 }
 
 /** A password input with a show-password toggle, and below it its error or, for a new password, the length hint. */
-export function PasswordField({ name, label, autoComplete, error }: PasswordFieldProps) {
+export function PasswordField({ name, label, autoComplete, error, hint = true }: PasswordFieldProps) {
   const id = useId();
   const [visible, setVisible] = useState(false);
   const errorId = error === undefined ? undefined : `${id}-error`;
-  const hintId = autoComplete === 'new-password' && errorId === undefined ? `${id}-hint` : undefined;
+  const hintId = autoComplete === 'new-password' && hint && errorId === undefined ? `${id}-hint` : undefined;
   const Icon = visible ? EyeOffIcon : EyeIcon;
   return (
     <Field>

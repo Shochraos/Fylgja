@@ -5,7 +5,7 @@ import { syncWindow } from '../../src/banking/sync-window';
 import { PostgresCategories } from '../../src/storage/postgres-categories';
 import { PostgresScheduledLogins } from '../../src/storage/postgres-scheduled-logins';
 import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
-import { ScheduledSync } from '../../src/sync-jobs/scheduled-sync';
+import { ScheduledSync, type WorkerSummary } from '../../src/sync-jobs/scheduled-sync';
 import {
   type BankHarness,
   expectFailure,
@@ -21,6 +21,7 @@ import {
 import { eachTable, type HeldData, rowCounts, seedHeldData, withHeldLock } from '../fixtures/held-data';
 import { waitingForLocks } from '../fixtures/held-transaction-race';
 import { seedBookings } from '../fixtures/read-api-data';
+import { dayMs, fakeClock } from '../fixtures/scheduled-sync';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const journalStart = new Date('2026-12-06T10:00:00.000Z');
@@ -98,16 +99,24 @@ async function loginKeys(harness: BankHarness, accountId: string): Promise<{ log
   return { login: `finance-tracker-login:${keys?.login_key ?? ''}`, account: `finance-tracker:${keys?.account_key ?? ''}` };
 }
 
-function scheduledSync(harness: BankHarness): ScheduledSync {
+function scheduledSync(harness: BankHarness): () => Promise<WorkerSummary> {
   const { app } = harness.server;
-  return new ScheduledSync({
+  const time = fakeClock('2026-02-02T04:59:00.000Z');
+  const sync = new ScheduledSync({
     runner: app.runner,
     logins: new PostgresScheduledLogins(app.db),
-    sync: { enabled: true, time: { hour: 6, minute: 0 } },
-    clock: fakeNow,
+    clock: time.clock,
     timer: { set: () => () => {} },
     log: () => {},
   });
+  sync.start();
+  let day = 0;
+  return async () => {
+    day += 1;
+    time.set(new Date('2026-02-01T05:00:00.000Z').getTime() + day * dayMs);
+    await sync.tick();
+    return sync.drained();
+  };
 }
 
 async function historyOf(harness: BankHarness, accountId: string): Promise<Record<string, unknown>> {
@@ -369,14 +378,15 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
         await harness.call('POST', accounts, alice.cookie, { iban: fakeExtraAccounts.listed.iban, displayName: 'Joint', kind: 'savings' }),
       );
       await harness.server.sql`insert into account_access (account_id, user_id, role) values (${joint}, ${bob.id}, 'owner')`;
-      const sync = scheduledSync(harness);
+      await harness.server.sql`update bank_logins set sync_enabled = true where id = ${loginId}`;
+      const pass = scheduledSync(harness);
       const { runner } = harness.server.app;
       const gate = Promise.withResolvers<void>();
       harness.use(async () => {
         await gate.promise;
         throw new Error('offline');
       });
-      const running = sync.runPass();
+      const running = pass();
       try {
         for (let attempt = 0; attempt < 200 && runner.running(loginId) === undefined; attempt += 1) await Bun.sleep(5);
         expect(runner.running(loginId)?.kind).toBe('sync');
@@ -394,7 +404,7 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
         await holder`select id from accounts where id = ${joint} for update`;
         const detaching = remove(harness, alice.cookie, joint);
         await waitingForLocks(harness.server.sql, 1);
-        expect(await sync.runPass()).toEqual({ started: 0, skipped: 1 });
+        expect(await pass()).toEqual({ started: 0, skipped: 1 });
         expect(runner.running(loginId)).toBeUndefined();
         await holder`commit`;
         await removed(await detaching);
@@ -405,7 +415,7 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
       const [keys]: { account_key: string }[] = await harness.server.sql`select account_key from accounts where id = ${giro}`;
       const window = syncWindow(null, accountDay(fakeNow()));
       harness.use(fakeIngBank('initial', 'mt940', { accountKey: keys?.account_key ?? '', ...window }).exchange);
-      expect(await sync.runPass()).toEqual({ started: 1, skipped: 0 });
+      expect(await pass()).toEqual({ started: 1, skipped: 0 });
       expect(await settled(harness, loginId, alice.cookie)).toMatchObject({
         lastRun: { kind: 'sync', result: 'complete' },
         accounts: [{ id: giro, lastResult: 'complete' }],

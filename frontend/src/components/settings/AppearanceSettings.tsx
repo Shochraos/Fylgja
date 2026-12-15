@@ -5,13 +5,13 @@ import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { reasonOf } from '@/lib/api-errors';
-import { type Appearance, useAppearanceChange } from '@/lib/appearance-change';
 import { messageFor } from '@/lib/auth-messages';
 import { colourSchemes, isColourScheme, schemeLabels } from '@/lib/colour-schemes';
+import { type InstantPreferences, usePreferenceChange } from '@/lib/preference-change';
 import { useMe } from '@/lib/session';
 import { SchemePreview } from './SchemePreview';
 
-type Theme = Appearance['theme'];
+type Theme = InstantPreferences['theme'];
 
 const themeOptions: Readonly<Record<Theme, { readonly label: string; readonly icon: LucideIcon }>> = {
   light: { label: 'Light', icon: SunIcon },
@@ -26,7 +26,7 @@ const isTheme = (value: string): value is Theme => Object.hasOwn(themeOptions, v
 /** Site settings → Appearance: the account's theme and colour scheme, saved on each choice. */
 export function AppearanceSettings() {
   const preferences = useMe().data?.preferences;
-  const { change, error, isError } = useAppearanceChange();
+  const { change, error, isError } = usePreferenceChange();
   const headingId = useId();
   const themeLegendId = useId();
   const schemeLegendId = useId();

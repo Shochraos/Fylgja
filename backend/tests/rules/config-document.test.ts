@@ -8,23 +8,11 @@ import {
 } from '../../src/config/config-document';
 import { configProblemMessage } from '../../src/config/config-messages';
 
-const canonicalDefault = [
-  'version: 1',
-  'sync:',
-  '  enabled: true',
-  '  time: 06:00',
-  'fints:',
-  '  productId: null',
-  'registration:',
-  '  open: false',
-  'oidc: null',
-  '',
-].join('\n');
+const canonicalDefault = ['version: 1', 'fints:', '  productId: null', 'registration:', '  open: false', 'oidc: null', ''].join('\n');
 
 const sealedSecret = Uint8Array.from({ length: 40 }, (_, index) => (index === 0 ? 1 : index * 7));
 
 const fullConfig: AppConfig = {
-  sync: { enabled: false, time: { hour: 23, minute: 5 } },
   productId: 'ABC_123-x',
   registrationOpen: true,
   oidc: {
@@ -45,7 +33,6 @@ const validOidc = {
 function documentWith(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
     version: 1,
-    sync: { enabled: true, time: '06:00' },
     fints: { productId: null },
     registration: { open: false },
     oidc: validOidc,
@@ -71,16 +58,16 @@ describe('canonical form', () => {
     const text = serializeConfigDocument(fullConfig);
     const again = parseConfigDocument(text);
     expect(again).toEqual(fullConfig);
-    expect(text.indexOf('version')).toBeLessThan(text.indexOf('sync'));
+    expect(text.indexOf('version')).toBeLessThan(text.indexOf('fints'));
     expect(text.indexOf('issuer')).toBeLessThan(text.indexOf('clientId'));
     expect(text.indexOf('label')).toBeLessThan(text.indexOf('clientSecret'));
     expect('kind' in again).toBe(false);
     expect(serializeConfigDocument(again as AppConfig)).toBe(text);
   });
 
-  test('accepts hand-edited YAML: the quoted time of the spec example, comments, anchors and aliases', () => {
-    const quoted = canonicalDefault.replace('time: 06:00', 'time: "06:00"').concat('# note\n');
-    expect(parseConfigDocument(quoted)).toEqual(defaultAppConfig);
+  test('accepts hand-edited YAML: comments, anchors and aliases', () => {
+    const commented = canonicalDefault.concat('# note\n');
+    expect(parseConfigDocument(commented)).toEqual(defaultAppConfig);
     const anchored = canonicalDefault.replace('fints:\n  productId: null', 'fints: &f\n  productId: null');
     expect(parseConfigDocument(anchored)).toEqual(defaultAppConfig);
   });
@@ -88,7 +75,7 @@ describe('canonical form', () => {
 
 describe('syntax', () => {
   test('refuses text that is not YAML or whose top level is not one mapping', () => {
-    expect(parseConfigDocument('sync: [')).toEqual({ kind: 'configSyntaxInvalid' });
+    expect(parseConfigDocument('fints: [')).toEqual({ kind: 'configSyntaxInvalid' });
     for (const text of ['- 1\n- 2', 'scalar', 'null', '', '42', '---\nversion: 1\n---\nversion: 1']) {
       expect(parseConfigDocument(text)).toEqual({ kind: 'configSyntaxInvalid' });
     }
@@ -99,7 +86,6 @@ describe('unknown keys', () => {
   test('refuses an unknown key at the top level and in every section', () => {
     const documents = [
       documentWith({ leakedsecretkey: 1 }),
-      documentWith({ sync: { enabled: true, time: '06:00', leakedsecretkey: 1 } }),
       documentWith({ fints: { productId: null, leakedsecretkey: 1 } }),
       documentWith({ registration: { open: false, leakedsecretkey: 1 } }),
       documentWith({ oidc: { ...validOidc, leakedsecretkey: 1 } }),
@@ -128,11 +114,6 @@ describe('invalid values', () => {
   const longLabel = 'x'.repeat(101);
   const shortSecret = Buffer.from(new Uint8Array(28).fill(1)).toString('base64');
   const cases: [Record<string, unknown>, ConfigPath][] = [
-    [{ sync: { enabled: true, time: '6:00' } }, 'sync.time'],
-    [{ sync: { enabled: true, time: '24:00' } }, 'sync.time'],
-    [{ sync: { enabled: true, time: 600 } }, 'sync.time'],
-    [{ sync: { enabled: 'yes', time: '06:00' } }, 'sync.enabled'],
-    [{ sync: 'daily' }, 'sync'],
     [{ fints: { productId: 'bad!' } }, 'fints.productId'],
     [{ fints: null }, 'fints'],
     [{ registration: { open: 1 } }, 'registration.open'],
@@ -156,17 +137,8 @@ describe('invalid values', () => {
 
 describe('missing keys', () => {
   const full = documentWith({});
-  const topLevel: ConfigPath[] = ['sync', 'fints', 'registration', 'oidc'];
-  const nested: ConfigPath[] = [
-    'sync.enabled',
-    'sync.time',
-    'fints.productId',
-    'registration.open',
-    'oidc.issuer',
-    'oidc.clientId',
-    'oidc.label',
-    'oidc.clientSecret',
-  ];
+  const topLevel: ConfigPath[] = ['fints', 'registration', 'oidc'];
+  const nested: ConfigPath[] = ['fints.productId', 'registration.open', 'oidc.issuer', 'oidc.clientId', 'oidc.label', 'oidc.clientSecret'];
 
   test('names every missing section and nested key by its path', () => {
     for (const key of topLevel) {

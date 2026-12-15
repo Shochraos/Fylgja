@@ -34,6 +34,7 @@ export interface LoginBody {
   readonly lastRun: Record<string, unknown> | null;
   readonly accounts: readonly Record<string, unknown>[];
   readonly depots: readonly Record<string, unknown>[];
+  readonly sync: { readonly enabled: boolean; readonly time: string };
 }
 
 export interface Member {

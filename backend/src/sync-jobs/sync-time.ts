@@ -3,7 +3,7 @@ export interface SyncTime {
   readonly minute: number;
 }
 
-const syncTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const clockTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 const dayMs = 86_400_000;
 
 const berlinWall = new Intl.DateTimeFormat('en-US', {
@@ -18,7 +18,7 @@ const berlinWall = new Intl.DateTimeFormat('en-US', {
 });
 
 export function parseClockTime(text: string): SyncTime | undefined {
-  if (!syncTimePattern.test(text)) return undefined;
+  if (!clockTimePattern.test(text)) return undefined;
   return { hour: Number(text.slice(0, 2)), minute: Number(text.slice(3, 5)) };
 }
 

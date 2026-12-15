@@ -1,11 +1,13 @@
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { describeRoute } from 'hono-openapi';
+import { defaultAutomaticSync, parseAutomaticSync, parseAutomaticSyncChange } from '../banking/automatic-sync';
 import { parseBankCredentials } from '../banking/bank-credentials';
 import { parseDisplayLabel } from '../banking/display-label';
 import { ingBankCode } from '../banking/fints/ing-account-match';
 import { BankLoginReads } from '../read-api/bank-login-reads';
 import { timestamp } from '../read-api/read-json';
+import type { BankLoginChange } from '../storage/postgres-bank-logins';
 import { PostgresTrackedItems } from '../storage/postgres-tracked-items';
 import { PostgresWebSignIn } from '../storage/postgres-web-sign-in';
 import { recoverLoginRun } from '../sync-jobs/login-recovery';
@@ -13,13 +15,13 @@ import type { ApiEnv, SignedInEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import {
+  changeBody,
   credentialsBody,
   loginIdParam,
   loginResponse,
   loginsResponse,
   newLoginBody,
   recoverResponse,
-  renameBody,
 } from './bank-login-schemas';
 import { notFoundParam } from './item-param';
 import { jsonBody, jsonObject } from './json-body';
@@ -46,6 +48,15 @@ const trackFailures = [
   'alreadyTracked',
   'syncRunning',
 ] as const;
+
+function loginChangeOf(body: { readonly label?: unknown; readonly sync?: unknown }): BankLoginChange | 'labelInvalid' | 'invalidRequest' {
+  if (body.label === undefined && body.sync === undefined) return 'invalidRequest';
+  const label = body.label === undefined ? undefined : parseDisplayLabel(body.label);
+  if (body.label !== undefined && label === undefined) return 'labelInvalid';
+  const sync = body.sync === undefined ? undefined : parseAutomaticSyncChange(body.sync);
+  if (body.sync !== undefined && sync === undefined) return 'invalidRequest';
+  return { ...(label === undefined ? {} : { label }), ...(sync === undefined ? {} : { sync }) };
+}
 
 export function createBankLoginRoutes(context: AppContext) {
   const writes = writeGuards(context.settings.publicUrl);
@@ -97,7 +108,10 @@ export function createBankLoginRoutes(context: AppContext) {
         if (label === undefined) return fail(c, 'labelInvalid');
         const credentials = parseBankCredentials({ username: body.username, pin: body.pin });
         if (credentials === undefined) return fail(c, 'credentialsInvalid');
-        const created = await context.bankLogins.create(c.var.user.id, { bankCode: ingBankCode, label, credentials }, context.clock());
+        const sync = body.sync === undefined ? defaultAutomaticSync : parseAutomaticSync(body.sync);
+        if (sync === undefined) return fail(c, 'invalidRequest');
+        const input = { bankCode: ingBankCode, label, credentials, sync };
+        const created = await context.bankLogins.create(c.var.user.id, input, context.clock());
         if (created.kind === 'notFound') return fail(c, 'signInRequired');
         if (created.kind === 'loginDuplicate' || created.kind === 'loginLimitReached') return fail(c, created.kind);
         const login = await reads.login(c.var.user.id, created.id);
@@ -121,24 +135,24 @@ export function createBankLoginRoutes(context: AppContext) {
     .patch(
       '/:id',
       describeRoute({
-        summary: 'Rename a bank login',
+        summary: 'Rename a bank login or change its automatic sync',
         requestBody: requiredJsonBody,
         responses: {
-          200: describedJson('The renamed bank login', loginResponse),
+          200: describedJson('The changed bank login', loginResponse),
           ...failureResponses(...changeFailures, 'labelInvalid'),
         },
       }),
       writes,
       signedIn,
       jsonObject,
-      jsonBody(renameBody),
+      jsonBody(changeBody),
       loginId,
       held,
       async (c) => {
-        const label = parseDisplayLabel(c.req.valid('json').label);
-        if (label === undefined) return fail(c, 'labelInvalid');
+        const change = loginChangeOf(c.req.valid('json'));
+        if (typeof change === 'string') return fail(c, change);
         const { id } = c.req.valid('param');
-        if ((await context.bankLogins.rename(c.var.user.id, id, label)) === 'notFound') return fail(c, 'notFound');
+        if ((await context.bankLogins.change(c.var.user.id, id, change, context.clock())) === 'notFound') return fail(c, 'notFound');
         const login = await reads.login(c.var.user.id, id);
         return login === undefined ? fail(c, 'notFound') : c.json(login, 200);
       },

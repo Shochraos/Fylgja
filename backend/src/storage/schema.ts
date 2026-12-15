@@ -125,9 +125,12 @@ export const bankLogins = pgTable(
     lastRunReason: text('last_run_reason'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     webSignInConfirmedAt: timestamptz('web_sign_in_confirmed_at'),
+    syncEnabled: boolean('sync_enabled').notNull().default(false),
+    syncTime: text('sync_time').notNull().default('06:00'),
   },
   (table) => [
     check('bank_logins_last_run_kind_check', sql`${table.lastRunKind} in (${quotedList(runKinds)})`),
+    check('bank_logins_sync_time_check', sql`${table.syncTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
     index('bank_logins_user_id_idx').on(table.userId),
   ],
 );
