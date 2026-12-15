@@ -400,6 +400,43 @@ test.describe('add a bank', () => {
   });
 });
 
+test.describe('automatic sync switched off', () => {
+  test('a cleared time does not stop a save once automatic sync is off, in Automatic sync and in Add bank', async ({ page }) => {
+    const { api } = await mockBank(page, [loginIn('synced', { sync: syncOn })]);
+    await openBanks(page);
+
+    await openMenuItem(page, 'Automatic sync…');
+    const syncDialog = page.getByRole('dialog', { name: 'Automatic sync' });
+    await syncDialog.getByLabel('Sync time').fill('');
+    await syncDialog.getByRole('switch', { name: 'Sync automatically every day' }).click();
+    await syncDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(syncDialog).toBeHidden();
+    await expect(loginRow(page).getByText('Automatic sync off', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Add bank' }).click();
+    const addDialog = page.getByRole('dialog', { name: 'Add a bank' });
+    await addDialog.getByLabel('Login name', { exact: true }).fill(bankUsername);
+    await addDialog.getByLabel('PIN', { exact: true }).fill(bankPin);
+    const automatic = addDialog.getByRole('switch', { name: 'Sync automatically every day' });
+    await automatic.click();
+    await addDialog.getByLabel('Sync time').fill('');
+    await automatic.click();
+    await addDialog.getByRole('button', { name: 'Connect bank' }).click();
+    await expect(addDialog).toBeHidden();
+
+    await expect
+      .poll(() => writesOf(api.writes).slice(0, 2))
+      .toEqual([
+        ['PATCH', `/api/bank-logins/${loginId}`, { sync: { enabled: false, time: '06:00' } }],
+        [
+          'POST',
+          '/api/bank-logins',
+          { bank: 'ing', label: 'ING', username: bankUsername, pin: bankPin, sync: { enabled: false, time: '06:00' } },
+        ],
+      ]);
+  });
+});
+
 test.describe('sign in and change login', () => {
   test('a halted login: the sign-in dialog warns about a wrong PIN, posts Done and then offers Sync now', async ({ page }) => {
     const { api } = await mockBank(page, [loginIn('halted', { sync: syncOn })]);

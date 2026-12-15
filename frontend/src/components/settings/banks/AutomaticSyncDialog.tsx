@@ -6,8 +6,8 @@ import { FieldGroup } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
+import { submittedSync } from '@/lib/automatic-sync-input';
 import { useChangeBankLogin } from '@/lib/bank-login-actions';
-import { isClockTime } from '@/lib/clock-time';
 import type { BankLogin } from '@/lib/sync-state';
 import { AutomaticSyncFields } from './AutomaticSyncFields';
 
@@ -35,10 +35,10 @@ function AutomaticSyncForm({ login, onSaved }: { readonly login: BankLogin; read
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const timeOk = isClockTime(sync.time);
-    setTimeRefused(!timeOk);
-    if (!timeOk) return;
-    change.mutate({ loginId: login.id, sync: { enabled: sync.enabled, time: sync.time } }, { onSuccess: onSaved });
+    const sent = submittedSync(sync, login.sync.time);
+    setTimeRefused(sent === undefined);
+    if (sent === undefined) return;
+    change.mutate({ loginId: login.id, sync: sent }, { onSuccess: onSaved });
   };
 
   return (

@@ -8,9 +8,9 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
+import { submittedSync } from '@/lib/automatic-sync-input';
 import { isBankLabel } from '@/lib/bank-label';
 import { type AutomaticSync, useCreateBankLogin } from '@/lib/bank-login-actions';
-import { isClockTime } from '@/lib/clock-time';
 import type { BankLogin } from '@/lib/sync-state';
 import { AutomaticSyncFields } from './AutomaticSyncFields';
 import { BankCredentialFields } from './BankCredentialFields';
@@ -61,12 +61,12 @@ function AddBankForm({ onAdded }: { readonly onAdded: (login: BankLogin) => void
     const form = new FormData(event.currentTarget);
     const label = submittedText(form, 'label').trim();
     const labelOk = isBankLabel(label);
-    const timeOk = isClockTime(sync.time);
+    const sent = submittedSync(sync, defaultSync.time);
     setLabelRefused(!labelOk);
-    setTimeRefused(!timeOk);
-    if (!labelOk || !timeOk) return;
+    setTimeRefused(sent === undefined);
+    if (!labelOk || sent === undefined) return;
     create.mutate(
-      { label, username: submittedText(form, 'username'), pin: submittedText(form, 'pin'), sync },
+      { label, username: submittedText(form, 'username'), pin: submittedText(form, 'pin'), sync: sent },
       { onSuccess: (login) => onAdded(login) },
     );
   };
