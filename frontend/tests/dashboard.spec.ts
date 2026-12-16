@@ -616,7 +616,21 @@ test.describe('banks and accounts', () => {
     await expect(depot).toContainText('Depot · ••1234');
     await expect(depot).toContainText(euros('1843210'));
     await expect(depot).toContainText(`+${euros('343210')} gain`);
+    // Changes take the tone of the other cards' changes.
+    await expect(everyday.getByText(`${euros('-41210')} this month`)).toHaveClass(/\btext-negative\b/);
+    await expect(depot.getByText(`+${euros('343210')} gain`)).toHaveClass(/\btext-positive\b/);
     await expect(held.getByRole('button')).toHaveText(['Sync now']);
+  });
+
+  test('a long account name wraps on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    await page.goto('/');
+
+    const title = item(banksCard(page), 'Alpha Everyday Account').locator('[data-slot="item-title"]');
+    await expect(title).toHaveText('Alpha Everyday Account');
+    // Nothing of the name is cut off.
+    expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   });
 
   test('approval needed shows the warning notice and opens the ING sign-in dialog', async ({ page }) => {

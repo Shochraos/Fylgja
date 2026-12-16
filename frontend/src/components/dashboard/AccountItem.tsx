@@ -9,6 +9,8 @@ import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import { maskedNumber } from '@/lib/masked-number';
 import { useShownAmount, useShownChange } from '@/lib/shown-amount';
+import { cn } from '@/lib/utils';
+import { changeTone } from './change-tone';
 
 // One account, depot or manual account in the dashboard's banks card: its
 // type, name, kind and masked number, its balance with the day it is from when
@@ -93,7 +95,10 @@ export function AccountItem({ item }: { readonly item: OverviewItem }) {
         </ItemMedia>
         <ItemContent>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <ItemTitle id={titleId}>{item.displayName}</ItemTitle>
+            <ItemTitle id={titleId}>
+              {/* The name wraps rather than truncating: on a phone the balance column leaves it little room. */}
+              <span className="whitespace-normal">{item.displayName}</span>
+            </ItemTitle>
             {item.counted ? null : <Badge variant="outline">Not counted</Badge>}
           </div>
           <ItemDescription>{kind}</ItemDescription>
@@ -103,7 +108,7 @@ export function AccountItem({ item }: { readonly item: OverviewItem }) {
           <div className="flex flex-col items-end gap-0.5">
             {balance === null ? null : <span className="font-medium tabular-nums">{shown(balance.amountMinor, balance.currency)}</span>}
             {figure === null ? null : (
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className={cn('text-xs tabular-nums', changeTone(figure.amount.amountMinor) ?? 'text-muted-foreground')}>
                 {signed(figure.amount.amountMinor, figure.amount.currency)} {figure.label}
               </span>
             )}

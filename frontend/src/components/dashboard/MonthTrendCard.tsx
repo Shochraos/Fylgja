@@ -19,6 +19,7 @@ import type { BankLogin } from '@/lib/sync-state';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
 import { BalanceTrendChart } from './BalanceTrendChart';
+import { changeTone } from './change-tone';
 import { HeadlineAmount } from './HeadlineAmount';
 import { MonthPager, monthLabel } from './MonthPager';
 
@@ -224,12 +225,7 @@ function Figure({ label, amountMinor, currency }: FigureProps) {
   return (
     <div>
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd
-        className={cn(
-          'mt-1 flex items-center gap-1 font-medium tabular-nums',
-          direction === 'up' ? 'text-positive' : direction === 'down' ? 'text-negative' : null,
-        )}
-      >
+      <dd className={cn('mt-1 flex items-center gap-1 font-medium tabular-nums', changeTone(amountMinor))}>
         {direction === 'up' ? <ArrowUpRightIcon aria-hidden="true" strokeWidth={2} /> : null}
         {direction === 'down' ? <ArrowDownRightIcon aria-hidden="true" strokeWidth={2} /> : null}
         {signed(amountMinor, currency)}

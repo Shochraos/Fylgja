@@ -14,6 +14,7 @@ import { useShownAmount, useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
 import { AllocationBar, assetBuckets } from './AllocationBar';
+import { changeTone } from './change-tone';
 import { HeadlineAmount } from './HeadlineAmount';
 import { NetWorthHistoryChart } from './NetWorthHistoryChart';
 
@@ -81,8 +82,6 @@ function directionOf(minor: string): Direction {
   return change > 0n ? 'up' : change < 0n ? 'down' : 'unchanged';
 }
 
-const directionColour: Record<Direction, string | null> = { up: 'text-positive', down: 'text-negative', unchanged: null };
-
 /** One currency's total and its change since the last month end. */
 function Headline({ total, since }: { readonly total: NetWorthTotal; readonly since: string }) {
   const signed = useShownChange();
@@ -93,7 +92,7 @@ function Headline({ total, since }: { readonly total: NetWorthTotal; readonly si
       <HeadlineAmount amountMinor={total.total.amountMinor} currency={total.currency} />
       {change === null || direction === null ? null : (
         <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-sm">
-          <span className={cn('flex items-center gap-1 font-medium tabular-nums', directionColour[direction])}>
+          <span className={cn('flex items-center gap-1 font-medium tabular-nums', changeTone(change.amountMinor))}>
             {direction === 'up' ? <ArrowUpRightIcon aria-hidden="true" strokeWidth={2} /> : null}
             {direction === 'down' ? <ArrowDownRightIcon aria-hidden="true" strokeWidth={2} /> : null}
             {signed(change.amountMinor, change.currency)}
@@ -222,8 +221,7 @@ function PaidIn({ paidIn, gain, currency }: PaidInProps) {
   const signed = useShownChange();
   return (
     <dd className="mt-1 w-full pl-5 text-xs text-muted-foreground tabular-nums">
-      <span>{shown(paidIn, currency)} paid in</span> ·{' '}
-      <span className={cn(directionColour[directionOf(gain)])}>{signed(gain, currency)} gain</span>
+      <span>{shown(paidIn, currency)} paid in</span> · <span className={cn(changeTone(gain))}>{signed(gain, currency)} gain</span>
     </dd>
   );
 }
