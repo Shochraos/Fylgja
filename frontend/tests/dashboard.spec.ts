@@ -123,6 +123,9 @@ const now = new Date('2026-12-15T10:00:00Z');
 const today = '2026-12-15';
 const locale = 'en-DE';
 const euros = (minor: string) => formatAmount(minor, 'EUR', locale);
+/** A change as the cards show it: a plus sign when it rises. */
+const signedEuros = (minor: string) => (BigInt(minor) > 0n ? `+${euros(minor)}` : euros(minor));
+const minus = (left: string, right: string) => String(BigInt(left) - BigInt(right));
 const day = (iso: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso));
 
 const dashboardOptions = (changes: Partial<ViewOptionsResponse['options']> = {}): ViewOptionsResponse => ({
@@ -160,6 +163,11 @@ test.describe('month trend', () => {
     };
   }
 
+  /** The fixture's balance on `day`, seen on the test's today. */
+  const balanceOn = (day: string) => fixtureCashBalance(day.slice(0, 7), today).days.find((entry) => entry.day === day)?.amountMinor ?? '';
+  /** Today's balance: what the overview's default trend accounts hold. */
+  const todayBalance = fixtureCashBalance('2026-12', today).current?.amountMinor ?? '';
+
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime(now);
   });
@@ -170,11 +178,11 @@ test.describe('month trend', () => {
 
     const card = trendCard(page);
     await expect(card.getByRole('heading', { name: 'Cash balance in December 2026' })).toBeAttached();
-    await expect(card.getByText(euros('134750'), { exact: true })).toBeVisible();
+    await expect(card.getByText(euros(todayBalance), { exact: true })).toBeVisible();
     await expect(card.locator('dt')).toHaveText(['Since 1 Dec', `Versus ${day('2026-11-15')}`]);
     // Today's balance against the end of November, then against 15 November.
-    await expect(card.locator('dd').first()).toHaveText(euros('-272750'));
-    await expect(card.locator('dd').last()).toHaveText(euros('0'));
+    await expect(card.locator('dd').first()).toHaveText(signedEuros(minus(todayBalance, balanceOn('2026-11-30'))));
+    await expect(card.locator('dd').last()).toHaveText(signedEuros(minus(todayBalance, balanceOn('2026-11-15'))));
   });
 
   test('a past month shows its month-end balance and one figure', async ({ page }) => {
@@ -188,10 +196,10 @@ test.describe('month trend', () => {
 
     await expect(card.getByRole('heading', { name: 'Cash balance in November 2026' })).toBeAttached();
     // The balance on 30 November, and the change from the end of October.
-    await expect(card.getByText(euros('407500'), { exact: true })).toBeVisible();
+    await expect(card.getByText(euros(balanceOn('2026-11-30')), { exact: true })).toBeVisible();
     expect(cash.months).toContain('2026-11');
     await expect(card.locator('dt')).toHaveText(['Over November']);
-    await expect(card.locator('dd')).toHaveText([`+${euros('5630')}`]);
+    await expect(card.locator('dd')).toHaveText([signedEuros(minus(balanceOn('2026-11-30'), balanceOn('2026-10-31')))]);
     await expect(nextMonth(card)).not.toHaveAttribute('aria-disabled', 'true');
   });
 
@@ -275,7 +283,9 @@ test.describe('month trend', () => {
     const card = trendCard(page);
     await expect(card.getByText(`Synced through ${day('2026-12-10')}.`)).toBeVisible();
     await expect(card.getByText(`as of ${day('2026-12-10')}`)).toBeVisible();
-    await expect(card.getByText(euros('150500'), { exact: true })).toBeVisible();
+    await expect(
+      card.getByText(euros(fixtureCashBalance('2026-12', '2026-12-10').current?.amountMinor ?? ''), { exact: true }),
+    ).toBeVisible();
     await expect(chart(card)).toBeVisible();
   });
 
@@ -310,7 +320,7 @@ test.describe('month trend', () => {
     const finding = chart(trendCard(page));
     await expect(finding).toHaveAccessibleName(/Cash balance in .+ on .+, (up|down) .+ since 1 /);
     await expect(finding).toHaveAccessibleName(
-      `Cash balance in December 2026: ${euros('134750')} on ${day(today)}, down ${euros('272750')} since 1 Dec.`,
+      `Cash balance in December 2026: ${euros(todayBalance)} on ${day(today)}, down ${euros(minus(balanceOn('2026-11-30'), todayBalance))} since 1 Dec.`,
     );
   });
 

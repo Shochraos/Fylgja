@@ -447,25 +447,45 @@ function monthBefore(month: string): string {
   return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-/** A synthetic end-of-day balance: spending through the month, salary from the 27th. */
-function balanceOn(day: string): string {
-  const date = Number(day.slice(8));
-  const spending = date * 3_150 + ((date * 7) % 5) * 1_240;
-  return String(182_000 - spending + (date >= 27 ? 320_000 : 0));
+/** What the overview's default trend accounts, the owned checking accounts, hold together: the trend's balance today. */
+const trendAccountsTotal = [...fixtureOverview.banks, ...fixtureOverview.shared]
+  .flatMap((group) => group.items)
+  .filter((item) => item.kind === 'account' && item.role === 'owner' && item.accountKind === 'checking')
+  .reduce((sum, item) => sum + BigInt(item.kind === 'account' ? (item.balance?.amountMinor ?? '0') : '0'), 0n);
+
+const dayLength = 86_400_000;
+const dayNumberOf = (day: string) => Date.parse(`${day}T00:00:00Z`) / dayLength;
+
+/** The trend accounts' net change on day number `n`: spending every day, the salary on the 27th. */
+function movementOn(n: number): bigint {
+  const salary = new Date(n * dayLength).getUTCDate() === 27 ? 210_000 : 0;
+  return BigInt(salary - 3_150 - ((n * 7) % 5) * 1_240);
+}
+
+/** The end-of-day balance on `day`: the total held on `today`, less every change after `day`. */
+function balanceOn(day: string, today: string): string {
+  let balance = trendAccountsTotal;
+  for (let n = dayNumberOf(day) + 1; n <= dayNumberOf(today); n += 1) balance -= movementOn(n);
+  return balance.toString();
 }
 
 function balanceDays(month: string, today: string): CashBalanceResponse['days'] {
-  return daysOf(month).map((day) => ({ day, amountMinor: day <= today ? balanceOn(day) : null }));
+  return daysOf(month).map((day) => ({ day, amountMinor: day <= today ? balanceOn(day, today) : null }));
 }
 
-/** The everyday account's cash balance for `month` (`YYYY-MM`): every day through `today` known, later days `null`. */
+/**
+ * The default trend accounts' cash balance for `month` (`YYYY-MM`): every day
+ * through `today` known, later days `null`. Today's balance is the sum of their
+ * balances in the overview, and each day follows on from the day before across
+ * month ends, so the month before differs from this one.
+ */
 export function fixtureCashBalance(month: string, today: string = todayInBerlin()): CashBalanceResponse {
   return {
     month,
     currency: 'EUR',
     days: balanceDays(month, today),
     previousDays: balanceDays(monthBefore(month), today),
-    current: { amountMinor: balanceOn(today), observedAt: `${today}T05:00:30.000Z` },
+    current: { amountMinor: trendAccountsTotal.toString(), observedAt: `${today}T05:00:30.000Z` },
   };
 }
 
