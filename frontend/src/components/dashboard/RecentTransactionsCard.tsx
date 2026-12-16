@@ -13,7 +13,7 @@ import { todayInBerlin } from '@/lib/berlin-day';
 import { type Categories, type Overview, type RecentTransactions, useCategories, useRecentTransactions } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
-import { useAmountsHidden, useShownChange } from '@/lib/shown-amount';
+import { useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 
 // The dashboard's recent transactions: the newest entries of the accounts the
@@ -151,7 +151,6 @@ function EntryRow({ entry, names }: EntryRowProps) {
   const titleId = useId();
   const locale = useLocale();
   const signed = useShownChange();
-  const hidden = useAmountsHidden();
   const today = todayInBerlin();
   const day = dayOf(entry);
   const rises = BigInt(entry.amountMinor) > 0n;
@@ -186,7 +185,8 @@ function EntryRow({ entry, names }: EntryRowProps) {
           </ItemDescription>
         </ItemContent>
         <ItemActions>
-          <span className={cn('font-medium tabular-nums', rises && !hidden && 'text-positive')}>{amount}</span>
+          {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}
+          <span className={cn('font-medium tabular-nums', rises && 'text-positive')}>{amount}</span>
         </ItemActions>
       </Item>
     </li>

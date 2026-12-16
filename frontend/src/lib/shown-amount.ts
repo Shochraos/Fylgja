@@ -24,7 +24,7 @@ export function useShownAmount(): (minor: string, currency: string) => string {
 /**
  * Formats a change in `minor` units of `currency`: a plus sign when it rises,
  * a true minus when it falls, or `••••` while amounts are hidden. A masked
- * change keeps no sign, so it says nothing about the direction either.
+ * change keeps no sign; the cards still show its direction through their tone.
  */
 export function useShownChange(): (minor: string, currency: string) => string {
   const hidden = useAmountsHidden();
