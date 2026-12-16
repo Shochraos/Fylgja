@@ -9,6 +9,7 @@ import {
   fixtureEmptyCashBalance,
   fixtureEmptyOverview,
   fixtureFlatCashBalance,
+  fixtureListing,
   fixtureLogin,
   fixtureLoginGroup,
   fixtureLoginLabel,
@@ -791,6 +792,28 @@ test.describe('banks and accounts', () => {
       'POST /api/bank-logins',
       `POST /api/bank-logins/${newLoginId}/listing`,
     ]);
+  });
+
+  test('tracking in Choose accounts reads the dashboard again before the dialog closes', async ({ page }) => {
+    const login = fixtureLogin('noItems');
+    const bank = bankApi([login], { [login.id]: fixtureListing });
+    const overview = countedOverview(fixtureOverview);
+    await mockApi(page, { ...bank.handlers, 'GET /api/overview': overview.handler });
+    await page.goto('/');
+
+    await group(banksCard(page), fixtureLoginLabel).getByRole('button', { name: 'Choose accounts' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Choose accounts' });
+    await expect(dialog).toBeVisible();
+    bank.finishRun(login.id);
+    const savings = dialog.getByRole('listitem', { name: 'DE02 1203 0000 0000 2020 51', exact: true });
+    await expect(savings).toBeVisible({ timeout: 10_000 });
+    // The finished listing read the figures once more; count from there.
+    await expect.poll(() => overview.reads()).toBe(2);
+
+    await savings.getByRole('checkbox').click();
+    await expect(dialog.getByRole('listitem', { name: 'Savings account ···2051', exact: true }).getByRole('checkbox')).toBeChecked();
+    await expect.poll(() => overview.reads()).toBe(3);
+    await expect(dialog).toBeVisible();
   });
 
   test('hide amounts masks balances and subtotals', async ({ page }) => {
