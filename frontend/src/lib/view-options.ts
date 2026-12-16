@@ -10,7 +10,9 @@ import { ApiError, apiError } from './api-errors';
 // server in click order. When the last pending save fails, the page goes back
 // to the options the server last confirmed (the pattern of `preference-change.ts`).
 // A change while a reset runs is ignored: it would build on the options the
-// reset removes.
+// reset removes. A finished reset drops the cached options, so until a read
+// answers there is nothing to change or save, and the page shows the failed
+// read with a retry.
 
 export type ViewPage = 'dashboard' | 'categories';
 
@@ -151,7 +153,8 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
       // A reset answers no body: the defaults come from the next read, unless a later change settles the page.
       if (pendingSaves(queryClient, storedPage) > 1) return;
       confirmedOf(queryClient).delete(storedPage);
-      return queryClient.invalidateQueries({ queryKey });
+      // Forget the old options: a failed reread must leave nothing a change could save back.
+      return queryClient.resetQueries({ queryKey });
     },
     onError: () => settleFailed(queryClient, storedPage),
   });

@@ -7,7 +7,7 @@ import { useStoredViewOptions, type ViewPage } from './view-options';
 // like any other option (`view-options.ts`); the forecast page keeps it for
 // this session only. While a reset of the page runs, the toggle shows its
 // choice at once and saves it once the reset has answered, into the options
-// the reset left.
+// the reset left; when those could not be read, the choice is dropped unsaved.
 
 export type PanelPage = ViewPage | 'forecast';
 

@@ -347,6 +347,37 @@ test('a change while Reset this page runs is ignored, and the panel toggle saves
   await expect(panel(page)).toHaveCount(0);
 });
 
+test('a reset whose reread fails forgets the old options until a read answers', async ({ page }) => {
+  const server = { options: { ...defaults, compareLastMonth: false, history: '24m' } as DashboardViewOptions, failing: false };
+  const api = await mockApi(page, {
+    'GET /api/preferences/views/:page': () =>
+      server.failing ? { status: 500, json: { error: 'internalError' } } : ok({ options: server.options }),
+    'PUT /api/preferences/views/:page': ({ body }) => ok({ options: body }),
+    'DELETE /api/preferences/views/:page': () => {
+      server.options = defaults;
+      server.failing = true;
+      return { status: 204 };
+    },
+  });
+  await openDashboard(page);
+  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
+
+  await resetButton(page).click();
+  // The reread fails (after its retries): the panel offers no old options to change.
+  const failure = panel(page).getByRole('alert').filter({ hasText: 'Page settings could not be loaded' });
+  await expect(failure).toBeVisible({ timeout: 10_000 });
+  await expect(toggle(page, 'Compare with last month')).toHaveCount(0);
+  // The panel toggle saves nothing while the options are not loaded.
+  await page.getByRole('button', { name: 'Toggle page settings' }).click();
+  await expect(failure).toBeVisible();
+
+  server.failing = false;
+  await failure.getByRole('button', { name: 'Try again' }).click();
+  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  await expect(history(page)).toHaveText('Last 12 months');
+  expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/preferences/views/dashboard']);
+});
+
 test("the panel toggle saves panelOpen with the panel's changes", async ({ page }) => {
   const stored = storedOptions(defaults);
   const api = await mockApi(page, stored.handlers);
