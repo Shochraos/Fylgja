@@ -485,6 +485,9 @@ test.describe('net worth', () => {
     // Thirteen points, two before the first sync: eleven bars, two of them partial.
     await expect(card.locator('[data-bar]')).toHaveCount(11);
     await expect(card.locator('[data-partial]')).toHaveCount(2);
+    // Today's bar alone stands out from the past months.
+    await expect(card.locator('[data-current]')).toHaveCount(1);
+    await expect(card.locator('[data-bar]').last()).toHaveAttribute('data-current', '');
     // The change runs from the first month with every item counted, 31 March, not from February.
     await expect(history(card)).toHaveAccessibleName(
       `Net worth history: up ${euros('1253735')} from ${day('2026-03-31')} to ${day('2026-12-14')}.`,

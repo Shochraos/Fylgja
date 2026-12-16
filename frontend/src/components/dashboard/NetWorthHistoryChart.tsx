@@ -5,23 +5,26 @@ import { useLocale } from '@/lib/locale';
 import type { HistoryBar } from '@/lib/net-worth-figures';
 import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
 
-// The net worth at each month end and today, one bar per point. A point that
-// leaves out items without a balance draws as a dashed outline on the muted
-// fill, so a partial sum never reads as a real drop, and a faded bar never
-// takes the colour of an allocation swatch (the grey schemes put both on one grey). Coordinates are whole minor units (`Number(amountMinor)`);
-// every amount shown is formatted from the minor-unit string, or masked.
+// The net worth at each month end and today, one bar per point: past months
+// quiet, today's bar in the chart colour (mockup). A point that leaves out
+// items without a balance draws as a dashed outline, so a partial sum never
+// reads as a real drop. Coordinates are whole minor units
+// (`Number(amountMinor)`); every amount shown is formatted from the minor-unit
+// string, or masked.
 
 interface HistoryDatum extends HistoryBar {
   readonly value: number;
+  /** The last bar: today's net worth. */
+  readonly current: boolean;
 }
 
 const config = { netWorth: { label: 'Net worth', color: 'var(--chart-1)' } } satisfies ChartConfig;
 
-/** A bar, marked for tests and drawn as an outline when its point is partial. */
+/** A bar, marked for tests: an outline when its point is partial, else quiet for a past month and full for today. */
 function HistoryBarShape({ x, y, width, height, payload }: BarShapeProps) {
-  const { partial } = payload as HistoryDatum;
+  const { partial, current } = payload as HistoryDatum;
   return (
-    <g data-bar="" data-partial={partial ? '' : undefined}>
+    <g data-bar="" data-partial={partial ? '' : undefined} data-current={current ? '' : undefined}>
       {partial ? (
         <Rectangle
           x={x}
@@ -29,13 +32,21 @@ function HistoryBarShape({ x, y, width, height, payload }: BarShapeProps) {
           width={width}
           height={height}
           radius={3}
-          fill="var(--muted)"
-          stroke="var(--color-netWorth)"
-          strokeWidth={1}
+          fill="none"
+          stroke="var(--muted-foreground)"
+          strokeWidth={1.5}
           strokeDasharray="3 2"
         />
       ) : (
-        <Rectangle x={x} y={y} width={width} height={height} radius={3} fill="var(--color-netWorth)" />
+        <Rectangle
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          radius={3}
+          fill={current ? 'var(--color-netWorth)' : 'var(--muted-foreground)'}
+          fillOpacity={current ? 1 : 0.35}
+        />
       )}
     </g>
   );
@@ -90,7 +101,7 @@ export function NetWorthHistoryChart({ bars, currency, today }: NetWorthHistoryC
   const locale = useLocale();
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
-  const data: HistoryDatum[] = bars.map((bar) => ({ ...bar, value: Number(bar.amountMinor) }));
+  const data: HistoryDatum[] = bars.map((bar, index) => ({ ...bar, value: Number(bar.amountMinor), current: index === bars.length - 1 }));
   const day = (iso: string) => formatDay(iso, locale, today);
   const label = historyFinding({ bars, day, amount: (minor) => (hidden ? null : shown(minor, currency)) });
 
@@ -103,6 +114,7 @@ export function NetWorthHistoryChart({ bars, currency, today }: NetWorthHistoryC
             tickLine={false}
             axisLine={false}
             tickMargin={6}
+            tick={{ fill: 'var(--muted-foreground)' }}
             tickFormatter={(value: string) => monthInitial(value, locale)}
           />
           <YAxis hide domain={[(lowest: number) => Math.min(0, lowest), (highest: number) => Math.max(0, highest)]} />
