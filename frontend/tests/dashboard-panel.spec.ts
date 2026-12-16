@@ -223,6 +223,33 @@ test("the trend list shows the trend's currency only, and every account while it
   await expect(account(page, dollars.displayName)).toBeChecked();
 });
 
+test('default checking accounts in two currencies list every account, and one click recovers the trend', async ({ page }) => {
+  const trendCard = page.getByRole('main').getByRole('region', { name: /^Cash balance in / });
+  const failure = trendCard.getByText('Cash balance could not be loaded', { exact: true });
+  const inCurrency = cashBalanceIn('EUR');
+  const stored = storedOptions(defaults);
+  // The default trend sums the owned checking accounts, here in EUR and USD: the API refuses it.
+  const api = await mockApi(page, {
+    ...stored.handlers,
+    'GET /api/overview': () => ok(twoCurrencyOverview),
+    'GET /api/cash-balance': (request) =>
+      request.query.accounts === undefined ? { status: 400, json: { error: 'invalidRequest' } } : inCurrency(request),
+  });
+  await page.goto('/');
+  await expect(failure).toBeVisible();
+
+  // The trend has no currency: both currencies are offered, none checked.
+  await expect(account(page, everyday.displayName)).toBeVisible();
+  await expect(account(page, dollars.displayName)).toBeVisible();
+  await expect(trendList(page).getByRole('checkbox', { checked: true })).toHaveCount(0);
+
+  await account(page, dollars.displayName).click();
+  await expect.poll(() => bodies(api.writes)).toEqual([{ ...defaults, trendAccounts: [dollars.id] }]);
+  await expect(account(page, dollars.displayName)).toBeChecked();
+  await expect(failure).toHaveCount(0);
+  await expect(trendCard.getByRole('img', { name: /^Cash balance in / })).toBeVisible();
+});
+
 test('the last checked account cannot be unchecked', async ({ page }) => {
   const stored = storedOptions({ ...defaults, trendAccounts: [everyday.id] });
   const api = await mockApi(page, stored.handlers);

@@ -23,19 +23,27 @@ function visibleBankAccounts(overview: Overview): BankAccount[] {
   return [...accounts.values()];
 }
 
+/** The one currency of the `chosen` accounts; `null` for none or for several. */
+function soleCurrency(accounts: readonly BankAccount[], chosen: ReadonlySet<string>): string | null {
+  const currencies = new Set(accounts.filter(({ id }) => chosen.has(id)).map(({ currency }) => currency));
+  return currencies.size === 1 ? ([...currencies][0] ?? null) : null;
+}
+
 /**
  * The trend list of `overview`. `trendAccounts` `null` means the owned checking
  * accounts, as the API reads it. The currency is the cash balance's answer for
  * these accounts (`answered`); while that answer is not there (a change has
- * just saved), the chosen accounts' currency stands in, so the list does not
- * jump while the trend reads again.
+ * just saved, or the read failed), the chosen accounts' currency stands in, so
+ * the list does not jump while the trend reads again. Chosen accounts in
+ * several currencies (default checking accounts the API refuses to sum) give
+ * the trend no currency: every account is offered, so one click repairs it.
  */
 export function trendChoice(overview: Overview, trendAccounts: readonly string[] | null, answered: string | null | undefined): TrendChoice {
   const accounts = visibleBankAccounts(overview);
   const chosen = new Set(
     trendAccounts ?? accounts.filter((account) => account.role === 'owner' && account.accountKind === 'checking').map(({ id }) => id),
   );
-  const currency = answered !== undefined ? answered : (accounts.find(({ id }) => chosen.has(id))?.currency ?? null);
+  const currency = answered !== undefined ? answered : soleCurrency(accounts, chosen);
   if (currency === null) return { listed: accounts, checked: new Set() };
   const listed = accounts.filter((account) => account.currency === currency);
   return { listed, checked: new Set(listed.filter(({ id }) => chosen.has(id)).map(({ id }) => id)) };
