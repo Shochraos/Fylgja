@@ -264,7 +264,7 @@ test.describe('month trend', () => {
     expect(syncs).toBe(1);
   });
 
-  test('Sync now for two logins starts both and shows a start that failed', async ({ page }) => {
+  test('Sync now for two logins starts both, shows the first failure and reads a running login again', async ({ page }) => {
     const first = fixtureLogin('synced');
     const second: BankLogin = { ...first, id: '6e3f9a25-8b4c-4d7e-9f0a-1b2c3d4e5f60', label: 'Beta Household Banking' };
     const firstGroup = fixtureLoginGroup();
@@ -276,23 +276,31 @@ test.describe('month trend', () => {
       items: [{ ...everyday, id: '1f2a3b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c', displayName: 'Beta Everyday Account' }],
     };
     const posts: string[] = [];
+    let loginReads = 0;
     await mockApi(page, {
-      'GET /api/bank-logins': () => ok({ logins: [first, second] }),
+      'GET /api/bank-logins': () => {
+        loginReads += 1;
+        return ok({ logins: [first, second] });
+      },
       'GET /api/overview': () => ok({ ...fixtureOverview, banks: [firstGroup, secondGroup] }),
       'GET /api/cash-balance': cashBalance((month) => fixtureEmptyCashBalance(month)).handler,
       'POST /api/bank-logins/:id/sync': ({ params }) => {
         posts.push(params.id ?? '');
         return params.id === first.id
           ? { status: 500, json: { error: 'internalError' } }
-          : { status: 202, json: { ...second, run: { kind: 'sync', startedAt: now.toISOString() } } };
+          : { status: 409, json: { error: 'runInProgress' } };
       },
     });
     await page.goto('/');
 
     const card = trendCard(page);
-    await card.getByRole('button', { name: 'Sync now' }).click();
-    // The first login's start failed while the second one's started: the failure shows.
+    const syncNow = card.getByRole('button', { name: 'Sync now' });
+    await expect(syncNow).toBeVisible();
+    const readsBefore = loginReads;
+    await syncNow.click();
+    // Both starts failed: the first failure shows, and the run the list does not know yet makes it read again.
     await expect(card.getByText(messageFor('internalError'), { exact: true })).toBeVisible();
+    await expect.poll(() => loginReads).toBeGreaterThan(readsBefore);
     expect(new Set(posts)).toEqual(new Set([first.id, second.id]));
     expect(posts).toHaveLength(2);
   });

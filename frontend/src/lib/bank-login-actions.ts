@@ -127,12 +127,12 @@ async function startRun(kind: RunKind, loginId: string) {
 }
 
 /**
- * After a start failed: a run the list does not show yet (another tab, the
+ * After starts failed: a run the list does not show yet (another tab, the
  * scheduled sync) reads the list, so the row shows it and the poll runs until
  * it ends.
  */
-function afterFailedStart(queryClient: QueryClient, error: unknown): void {
-  if (reasonOf(error) === 'runInProgress') readAgain(queryClient);
+function afterFailedStarts(queryClient: QueryClient, errors: readonly unknown[]): void {
+  if (errors.some((error) => reasonOf(error) === 'runInProgress')) readAgain(queryClient);
 }
 
 function useStartRun(kind: RunKind) {
@@ -140,7 +140,7 @@ function useStartRun(kind: RunKind) {
   return useMutation({
     mutationFn: (loginId: string) => startRun(kind, loginId),
     onSuccess: (login) => showLogin(queryClient, login),
-    onError: (error) => afterFailedStart(queryClient, error),
+    onError: (error) => afterFailedStarts(queryClient, [error]),
   });
 }
 
@@ -151,8 +151,9 @@ export function useSyncNow() {
 
 /**
  * Sync now for several logins at once: one write that stays busy until every
- * start has answered. Each started login shows as the server answered it; the
- * first failure is the write's failure.
+ * start has answered. Each started login shows as the server answered it; any
+ * start refused for a running run reads the list again; the first failure is
+ * the write's failure.
  */
 export function useSyncLogins() {
   const queryClient = useQueryClient();
@@ -160,10 +161,10 @@ export function useSyncLogins() {
     mutationFn: async (loginIds: readonly string[]) => {
       const starts = await Promise.allSettled(loginIds.map((loginId) => startRun('sync', loginId)));
       await Promise.all(starts.flatMap((start) => (start.status === 'fulfilled' ? [showLogin(queryClient, start.value)] : [])));
-      const failed = starts.find((start): start is PromiseRejectedResult => start.status === 'rejected');
-      if (failed !== undefined) throw failed.reason;
+      const failures = starts.flatMap((start) => (start.status === 'rejected' ? [start.reason as unknown] : []));
+      afterFailedStarts(queryClient, failures);
+      if (failures.length > 0) throw failures[0];
     },
-    onError: (error) => afterFailedStart(queryClient, error),
   });
 }
 

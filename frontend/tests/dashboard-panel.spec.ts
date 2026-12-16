@@ -378,6 +378,46 @@ test('a reset whose reread fails forgets the old options until a read answers', 
   expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/preferences/views/dashboard']);
 });
 
+test('a panel choice held during a dashboard reset stays on the dashboard', async ({ page }) => {
+  const server = { dashboard: { ...defaults, compareLastMonth: false } as DashboardViewOptions, deleted: false };
+  const categoriesOptions = { panelOpen: true, groupSmallShares: true, includePending: false };
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const api = await mockApi(page, {
+    'GET /api/preferences/views/:page': ({ params }) =>
+      ok({ options: params.page === 'categories' ? categoriesOptions : server.dashboard }),
+    'DELETE /api/preferences/views/:page': async () => {
+      await held;
+      server.dashboard = defaults;
+      server.deleted = true;
+      return { status: 204 };
+    },
+  });
+  const views = page.getByRole('navigation', { name: 'Views' });
+  // Categories first, so its options are cached when the user comes back to it.
+  await page.goto('/categories');
+  await expect(panel(page)).toBeVisible();
+  await views.getByRole('link', { name: 'Dashboard' }).click();
+  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
+
+  await resetButton(page).click();
+  await expect(resetButton(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.getByRole('button', { name: 'Toggle page settings' }).click();
+  await expect(panel(page)).toHaveCount(0);
+  // Categories before the reset answers: the dashboard's held choice is not its own.
+  await views.getByRole('link', { name: 'Categories' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Categories');
+  await expect(panel(page)).toBeVisible();
+  release();
+  await expect.poll(() => server.deleted).toBe(true);
+
+  await views.getByRole('link', { name: 'Dashboard' }).click();
+  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/preferences/views/dashboard']);
+});
+
 test("the panel toggle saves panelOpen with the panel's changes", async ({ page }) => {
   const stored = storedOptions(defaults);
   const api = await mockApi(page, stored.handlers);

@@ -7,7 +7,8 @@ import { useStoredViewOptions, type ViewPage } from './view-options';
 // like any other option (`view-options.ts`); the forecast page keeps it for
 // this session only. While a reset of the page runs, the toggle shows its
 // choice at once and saves it once the reset has answered, into the options
-// the reset left; when those could not be read, the choice is dropped unsaved.
+// the reset left; when those could not be read, or the user moved to another
+// page first, the choice is dropped unsaved.
 
 export type PanelPage = ViewPage | 'forecast';
 
@@ -33,7 +34,7 @@ export function usePanelOpen(page: PanelPage): PanelOpen {
   const queryClient = useQueryClient();
   // Both reads run on every page, so the hook order holds while the shell moves between pages.
   const stored = useStoredViewOptions(storedPageOf(page));
-  const held = useHeldDuringReset(stored);
+  const held = useHeldDuringReset(storedPageOf(page), stored);
   // The forecast entry lives only in this cache, which sign-out clears.
   const session = useQuery({
     queryKey: sessionPanelKey,
@@ -55,14 +56,24 @@ export function usePanelOpen(page: PanelPage): PanelOpen {
   };
 }
 
-/** A toggle made while a reset runs, saved once the reset has answered. */
-function useHeldDuringReset(stored: ReturnType<typeof useStoredViewOptions>) {
-  const [open, hold] = useState<boolean | null>(null);
+interface HeldChoice {
+  readonly page: ViewPage | null;
+  readonly open: boolean;
+}
+
+/**
+ * A toggle made while a reset of `page` runs, saved once the reset has
+ * answered. The frame stays mounted across pages, so the choice keeps its page
+ * and never reaches another one.
+ */
+function useHeldDuringReset(page: ViewPage | null, stored: ReturnType<typeof useStoredViewOptions>) {
+  const [held, setHeld] = useState<HeldChoice | null>(null);
   const { resetting, options, change } = stored;
+  const own = held !== null && held.page === page ? held.open : null;
   useEffect(() => {
-    if (resetting || open === null) return;
-    hold(null);
-    if (options !== undefined && options.panelOpen !== open) change({ panelOpen: open });
-  }, [resetting, open, options, change]);
-  return { open, hold };
+    if (held === null || (own !== null && resetting)) return;
+    setHeld(null);
+    if (own !== null && options !== undefined && options.panelOpen !== own) change({ panelOpen: own });
+  }, [held, own, resetting, options, change]);
+  return { open: own, hold: (open: boolean) => setHeld({ page, open }) };
 }
