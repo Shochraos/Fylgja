@@ -851,12 +851,13 @@ test.describe('recent transactions', () => {
       'Transfer from Alpha Savings Account',
       'Rent December',
     ]);
+    // A no-break space keeps each dot with the part before it.
     await expect(rows.locator('[data-slot="item-description"]')).toHaveText([
-      /^14 Dec · /,
-      /^12 Dec · /,
-      /^12 Dec · /,
-      /^11 Dec · /,
-      /^10 Dec · /,
+      /^14 Dec\u00a0· /,
+      /^12 Dec\u00a0· /,
+      /^12 Dec\u00a0· /,
+      /^11 Dec\u00a0· /,
+      /^10 Dec\u00a0· /,
     ]);
     for (const [index, pending] of [true, true, false, false, false].entries()) {
       await expect(rows.nth(index).getByText('Pending', { exact: true })).toHaveCount(pending ? 1 : 0);

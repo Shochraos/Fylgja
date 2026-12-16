@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
-import { useId } from 'react';
+import { Fragment, type ReactNode, useId } from 'react';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -128,6 +128,20 @@ function dayOf(entry: Entry): string | null {
   return entry.bookingDate ?? entry.valueDate;
 }
 
+/**
+ * The parts of a row's second line: its day, its account and, for a booking,
+ * its category or the warning that it has none.
+ */
+function metaParts(day: string | null, account: string, category: string | null | undefined): { key: string; node: ReactNode }[] {
+  return [
+    ...(day === null ? [] : [{ key: 'day', node: day }]),
+    { key: 'account', node: account },
+    ...(category === undefined
+      ? []
+      : [{ key: 'category', node: category === null ? <span className="text-warning-foreground">No category</span> : category }]),
+  ];
+}
+
 interface EntryRowProps {
   readonly entry: Entry;
   readonly names: ReadonlyMap<string, string>;
@@ -160,12 +174,14 @@ function EntryRow({ entry, names }: EntryRowProps) {
             ) : null}
           </div>
           <ItemDescription>
-            {[day === null ? null : formatDay(day, locale, today), entry.account.displayName].filter((part) => part !== null).join(' · ')}
-            {category === undefined ? null : (
-              <>
-                {' · '}
-                {category === null ? <span className="text-warning-foreground">No category</span> : category}
-              </>
+            {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
+            {metaParts(day === null ? null : formatDay(day, locale, today), entry.account.displayName, category).map(
+              ({ key, node }, index) => (
+                <Fragment key={key}>
+                  {index === 0 ? null : '\u00a0· '}
+                  <span className="whitespace-nowrap">{node}</span>
+                </Fragment>
+              ),
             )}
           </ItemDescription>
         </ItemContent>
