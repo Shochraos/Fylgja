@@ -9,6 +9,8 @@ import { ApiError, apiError } from './api-errors';
 // object; saves of one page share a mutation key and scope, so they reach the
 // server in click order. When the last pending save fails, the page goes back
 // to the options the server last confirmed (the pattern of `preference-change.ts`).
+// A change while a reset runs is ignored: it would build on the options the
+// reset removes.
 
 export type ViewPage = 'dashboard' | 'categories';
 
@@ -21,7 +23,7 @@ export type ViewOptions<P extends ViewPage> = P extends 'dashboard' ? DashboardV
 export interface ViewOptionsControl<O> {
   /** The options shown now; `undefined` until the first read answers. */
   readonly options: O | undefined;
-  /** Shows `next` merged into the cached options at once and saves the whole object. */
+  /** Shows `next` merged into the cached options at once and saves the whole object; ignored while a reset runs. */
   readonly change: (next: Partial<O>) => void;
   /** Puts the page back to its defaults: deletes the stored options, then reads them again. */
   readonly reset: () => void;
@@ -53,6 +55,11 @@ function confirmedOf(queryClient: QueryClient): Map<ViewPage, AnyViewOptions> {
 /** Saves of `page` waiting or under way, the calling one included while its callbacks run. */
 function pendingSaves(queryClient: QueryClient, page: ViewPage): number {
   return queryClient.isMutating({ mutationKey: mutationKeyOf(page) });
+}
+
+/** Resets of `page` waiting or under way. */
+function pendingResets(queryClient: QueryClient, page: ViewPage): number {
+  return queryClient.isMutating({ mutationKey: mutationKeyOf(page), predicate: isReset });
 }
 
 /** Any failure, a network one included, is an `ApiError`. */
@@ -113,6 +120,16 @@ function settleFailed(queryClient: QueryClient, page: ViewPage): void {
 
 type SaveRequest = { readonly kind: 'put'; readonly options: AnyViewOptions } | { readonly kind: 'reset' };
 
+/** Whether a save of the page is a reset. */
+function isReset({ state }: { readonly state: { readonly variables: unknown } }): boolean {
+  return (state.variables as SaveRequest | undefined)?.kind === 'reset';
+}
+
+/** The first save of a run remembers what the server confirmed before it. */
+function rememberConfirmed(queryClient: QueryClient, page: ViewPage, current: AnyViewOptions): void {
+  if (pendingSaves(queryClient, page) === 0) confirmedOf(queryClient).set(page, current);
+}
+
 /**
  * The stored view options of `page`; `null` reads nothing (a page without
  * stored options), which lets a caller whose page changes keep one hook order.
@@ -136,10 +153,7 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
     },
     onError: () => settleFailed(queryClient, storedPage),
   });
-  const resets = useIsMutating({
-    mutationKey: mutationKeyOf(storedPage),
-    predicate: (mutation) => (mutation.state.variables as SaveRequest | undefined)?.kind === 'reset',
-  });
+  const resets = useIsMutating({ mutationKey: mutationKeyOf(storedPage), predicate: isReset });
 
   const shown = page === null ? undefined : query.data;
   return {
@@ -147,9 +161,8 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
     change: (next) => {
       // The cache, not this render's options: a second change before the next render builds on the first.
       const current = page === null ? undefined : queryClient.getQueryData<AnyViewOptions>(queryKey);
-      if (page === null || current === undefined) return;
-      // The first change of a run remembers what the server confirmed before it.
-      if (pendingSaves(queryClient, page) === 0) confirmedOf(queryClient).set(page, current);
+      if (page === null || current === undefined || pendingResets(queryClient, page) > 0) return;
+      rememberConfirmed(queryClient, page, current);
       void queryClient.cancelQueries({ queryKey });
       // `next` holds keys of the page's own options only, so the merge keeps the page's shape.
       const options = { ...current, ...next } as AnyViewOptions;
@@ -157,7 +170,10 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
       save.mutate({ kind: 'put', options });
     },
     reset: () => {
-      if (page !== null) save.mutate({ kind: 'reset' });
+      const current = page === null ? undefined : queryClient.getQueryData<AnyViewOptions>(queryKey);
+      if (page === null || current === undefined) return;
+      rememberConfirmed(queryClient, page, current);
+      save.mutate({ kind: 'reset' });
     },
     resetting: page !== null && resets > 0,
     isError: page !== null && query.isError,

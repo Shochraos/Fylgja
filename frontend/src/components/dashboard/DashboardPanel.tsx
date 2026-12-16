@@ -18,7 +18,8 @@ import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } fr
 // The dashboard's page settings: which accounts the trend sums and what its
 // chart shows, what the net worth counts and how far back its history goes,
 // which sections show, and a reset. Every change saves the whole options
-// object at once (`view-options.ts`).
+// object at once (`view-options.ts`); while a reset runs, every control is
+// inactive.
 
 type History = DashboardViewOptions['history'];
 type Change = ViewOptionsControl<DashboardViewOptions>['change'];
@@ -45,34 +46,47 @@ export function DashboardPanel() {
       <PanelSkeleton />
     );
   }
-  const { options, change } = view;
+  const { options, change, resetting: inactive } = view;
   return (
     <>
       <PagePanelSection title="Trend">
-        <TrendAccounts options={options} change={change} />
+        <TrendAccounts options={options} change={change} inactive={inactive} />
         <OptionSwitch
           label="Compare with last month"
           checked={options.compareLastMonth}
+          inactive={inactive}
           onChange={(on) => change({ compareLastMonth: on })}
         />
-        <OptionSwitch label="Shade weekends" checked={options.shadeWeekends} onChange={(on) => change({ shadeWeekends: on })} />
+        <OptionSwitch
+          label="Shade weekends"
+          checked={options.shadeWeekends}
+          inactive={inactive}
+          onChange={(on) => change({ shadeWeekends: on })}
+        />
       </PagePanelSection>
       <PagePanelSection title="Net worth">
-        <OptionSwitch label="Count investments" checked={options.countInvestments} onChange={(on) => change({ countInvestments: on })} />
+        <OptionSwitch
+          label="Count investments"
+          checked={options.countInvestments}
+          inactive={inactive}
+          onChange={(on) => change({ countInvestments: on })}
+        />
         <OptionSwitch
           label="Subtract credit cards"
           checked={options.subtractCreditCards}
+          inactive={inactive}
           onChange={(on) => change({ subtractCreditCards: on })}
         />
-        <HistorySelect history={options.history} change={change} />
+        <HistorySelect history={options.history} change={change} inactive={inactive} />
       </PagePanelSection>
       <PagePanelSection title="Sections">
         <OptionSwitch
           label="Recent transactions"
           checked={options.sections.recentTransactions}
+          inactive={inactive}
           onChange={(on) => change({ sections: { ...options.sections, recentTransactions: on } })}
         />
-        <Button type="button" variant="outline" size="sm" className="self-start" aria-disabled={view.resetting} onClick={view.reset}>
+        <Button type="button" variant="outline" size="sm" className="self-start" aria-disabled={inactive} onClick={view.reset}>
           Reset this page
         </Button>
       </PagePanelSection>
@@ -83,29 +97,39 @@ export function DashboardPanel() {
 interface OptionSwitchProps {
   readonly label: string;
   readonly checked: boolean;
+  /** A reset runs: the switch cannot change. */
+  readonly inactive: boolean;
   readonly onChange: (checked: boolean) => void;
 }
 
-function OptionSwitch({ label, checked, onChange }: OptionSwitchProps) {
+function OptionSwitch({ label, checked, inactive, onChange }: OptionSwitchProps) {
   const id = useId();
   return (
-    <Field orientation="horizontal">
+    <Field orientation="horizontal" data-disabled={inactive || undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      <Switch id={id} checked={checked} disabled={inactive} onCheckedChange={onChange} />
     </Field>
   );
 }
 
-function HistorySelect({ history, change }: { readonly history: History; readonly change: Change }) {
+interface HistorySelectProps {
+  readonly history: History;
+  readonly change: Change;
+  /** A reset runs: the range cannot change. */
+  readonly inactive: boolean;
+}
+
+function HistorySelect({ history, change, inactive }: HistorySelectProps) {
   const id = useId();
   const labelId = `${id}-label`;
   return (
-    <Field>
+    <Field data-disabled={inactive || undefined}>
       <FieldLabel id={labelId} htmlFor={id}>
         History
       </FieldLabel>
       <Select
         value={history}
+        disabled={inactive}
         onValueChange={(value) => {
           if (isHistory(value)) change({ history: value });
         }}
@@ -136,9 +160,11 @@ function useKeptOverview(options: DashboardViewOptions) {
 interface TrendAccountsProps {
   readonly options: DashboardViewOptions;
   readonly change: Change;
+  /** A reset runs: no box can change. */
+  readonly inactive: boolean;
 }
 
-function TrendAccounts({ options, change }: TrendAccountsProps) {
+function TrendAccounts({ options, change, inactive }: TrendAccountsProps) {
   const { overview, data } = useKeptOverview(options);
   // The trend card reads the same month and accounts, so both share one answer.
   const cash = useCashBalance(todayInBerlin().slice(0, 7), options.trendAccounts);
@@ -167,7 +193,7 @@ function TrendAccounts({ options, change }: TrendAccountsProps) {
           key={account.id}
           account={account}
           checked={choice.checked.has(account.id)}
-          inactive={isFixedChoice(choice, account.id)}
+          inactive={inactive || isFixedChoice(choice, account.id)}
           onToggle={toggle}
         />
       ))}

@@ -304,6 +304,48 @@ test('Reset this page sends DELETE and shows the defaults', async ({ page }) => 
   expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/preferences/views/dashboard']);
 });
 
+test('a change while Reset this page runs is ignored, and the panel toggle saves after it', async ({ page }) => {
+  const stored = storedOptions({ ...defaults, trendAccounts: [savings.id], compareLastMonth: false, shadeWeekends: false, history: '24m' });
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const api = await mockApi(page, {
+    ...stored.handlers,
+    'DELETE /api/preferences/views/:page': async () => {
+      await held;
+      stored.store.options = defaults;
+      return { status: 204 };
+    },
+  });
+  await openDashboard(page);
+  await expect(toggle(page, 'Shade weekends')).not.toBeChecked();
+
+  // Reset, then a switch in the same task: the page cannot render the reset between the two clicks.
+  const weekends = await toggle(page, 'Shade weekends').elementHandle();
+  await resetButton(page).evaluate((reset, other) => {
+    (reset as HTMLElement).click();
+    (other as HTMLElement | null)?.click();
+  }, weekends);
+  // While the reset runs, every panel control is inactive; the header's panel toggle is not.
+  await expect(resetButton(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(toggle(page, 'Compare with last month')).toBeDisabled();
+  await expect(account(page, everyday.displayName)).toBeDisabled();
+  await expect(history(page)).toBeDisabled();
+  await page.getByRole('button', { name: 'Toggle page settings' }).click();
+  await expect(panel(page)).toHaveCount(0);
+  release();
+
+  // The toggle is saved into the options the reset left, and no save carries the old options.
+  const afterReset = { ...defaults, panelOpen: false };
+  await expect.poll(() => stored.store.options).toEqual(afterReset);
+  expect(api.writes.map(({ method, body }) => [method, body])).toEqual([
+    ['DELETE', undefined],
+    ['PUT', afterReset],
+  ]);
+  await expect(panel(page)).toHaveCount(0);
+});
+
 test("the panel toggle saves panelOpen with the panel's changes", async ({ page }) => {
   const stored = storedOptions(defaults);
   const api = await mockApi(page, stored.handlers);
