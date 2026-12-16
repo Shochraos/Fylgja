@@ -19,6 +19,7 @@ import type { BankLogin } from '@/lib/sync-state';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
 import { BalanceTrendChart } from './BalanceTrendChart';
+import { HeadlineAmount } from './HeadlineAmount';
 import { MonthPager, monthLabel } from './MonthPager';
 
 // The dashboard's month trend: the cash balance of one month, its figures,
@@ -141,7 +142,7 @@ function TrendBody({ cash, trend, today, options, overview }: TrendBodyProps) {
     <>
       <div className="flex flex-col gap-4 @5xl/main:flex-row @5xl/main:items-end @5xl/main:justify-between">
         <div className="shrink-0">
-          <p className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{shown(amountMinor, currency)}</p>
+          <HeadlineAmount amountMinor={amountMinor} currency={currency} />
           <p className="mt-2 text-sm text-muted-foreground">
             {asOf !== null ? `as of ${day(asOf)}` : isCurrent ? `Today, ${day(today)}` : `Month end, ${day(monthEnd)}`}
           </p>

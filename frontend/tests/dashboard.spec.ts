@@ -178,7 +178,10 @@ test.describe('month trend', () => {
 
     const card = trendCard(page);
     await expect(card.getByRole('heading', { name: 'Cash balance in December 2026' })).toBeAttached();
-    await expect(card.getByText(euros(todayBalance), { exact: true })).toBeVisible();
+    const headline = card.getByText(euros(todayBalance), { exact: true });
+    await expect(headline).toBeVisible();
+    // The decimals stand apart from the whole units.
+    await expect(headline.locator('span')).toHaveText(euros(todayBalance).slice(-3));
     await expect(card.locator('dt')).toHaveText(['Since 1 Dec', `Versus ${day('2026-11-15')}`]);
     // Today's balance against the end of November, then against 15 November.
     await expect(card.locator('dd').first()).toHaveText(signedEuros(minus(todayBalance, balanceOn('2026-11-30'))));

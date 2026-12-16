@@ -14,6 +14,7 @@ import { useShownAmount, useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
 import { AllocationBar, assetBuckets } from './AllocationBar';
+import { HeadlineAmount } from './HeadlineAmount';
 import { NetWorthHistoryChart } from './NetWorthHistoryChart';
 
 // The dashboard's net worth: the total per currency with its change since the
@@ -84,13 +85,12 @@ const directionColour: Record<Direction, string | null> = { up: 'text-positive',
 
 /** One currency's total and its change since the last month end. */
 function Headline({ total, since }: { readonly total: NetWorthTotal; readonly since: string }) {
-  const shown = useShownAmount();
   const signed = useShownChange();
   const change = total.changeSinceMonthEnd;
   const direction = change === null ? null : directionOf(change.amountMinor);
   return (
     <>
-      <p className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{shown(total.total.amountMinor, total.currency)}</p>
+      <HeadlineAmount amountMinor={total.total.amountMinor} currency={total.currency} />
       {change === null || direction === null ? null : (
         <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-sm">
           <span className={cn('flex items-center gap-1 font-medium tabular-nums', directionColour[direction])}>
