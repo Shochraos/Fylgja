@@ -37,7 +37,7 @@ export function DayRuler({ days, today }: DayRulerProps) {
             {...(isToday ? { 'aria-current': 'date' as const } : {})}
             className={cn(
               'flex h-7 min-w-0 items-center justify-center border-l border-border first:border-l-0',
-              isToday ? 'bg-primary/15 font-semibold text-foreground' : isWeekend(day) ? 'bg-muted/60' : null,
+              isToday ? 'bg-primary/15 font-semibold text-foreground' : isWeekend(day) ? 'bg-muted' : null,
             )}
           >
             <span className={alwaysLabelled.has(number) ? undefined : '@max-2xl/main:hidden'}>{number}</span>

@@ -324,6 +324,36 @@ test.describe('month trend', () => {
     );
   });
 
+  test('the today line, dot and tag sit on the ruler day', async ({ page }) => {
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance().handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    const line = card.locator('[data-marker="today"]:not(circle)');
+    const cell = card.locator('li[aria-current="date"]');
+    /** Whether the today line's x lies within the today cell of the ruler. */
+    const lineInCell = async () => {
+      const [lineBox, cellBox] = await Promise.all([line.boundingBox(), cell.boundingBox()]);
+      if (lineBox === null || cellBox === null) return false;
+      const x = lineBox.x + lineBox.width / 2;
+      return x >= cellBox.x && x <= cellBox.x + cellBox.width;
+    };
+    for (const [width, height] of [
+      [390, 844],
+      [820, 1180],
+      [1440, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(lineInCell, { message: `${width} px` }).toBe(true);
+      await expect(card.locator('circle[data-marker="today"]')).toBeAttached();
+    }
+
+    // The tag names today's balance from 42rem of the page's width.
+    await expect(card.getByText(`Today ${euros(todayBalance)}`, { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(card.getByText(`Today ${euros(todayBalance)}`, { exact: true })).toBeHidden();
+  });
+
   test('compare and weekend switches change the chart', async ({ page }) => {
     let options = dashboardOptions();
     await mockApi(page, {
@@ -350,6 +380,8 @@ test.describe('month trend', () => {
       'GET /api/cash-balance': cashBalance().handler,
       'GET /api/auth/me': hiddenAmountsMe,
     });
+    // Wide enough for the today tag.
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
 
     const card = trendCard(page);
@@ -357,6 +389,7 @@ test.describe('month trend', () => {
     await expect(card.getByText('••••', { exact: true })).toHaveCount(3);
     const name = (await chart(card).getAttribute('aria-label')) ?? '';
     expect(name).toBe(`Cash balance in December 2026 on ${day(today)}, down since 1 Dec.`);
+    await expect(card.getByText('Today', { exact: true })).toBeVisible();
     // No axis value, and a tooltip that shows but names no amount.
     await chart(card).hover();
     const tooltip = card.locator('.recharts-tooltip-wrapper');

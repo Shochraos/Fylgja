@@ -1,4 +1,4 @@
-import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, CartesianGrid, DefaultZIndexes, ReferenceArea, ReferenceDot, ReferenceLine, XAxis, YAxis } from 'recharts';
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import { fractionDigitsOf } from '@/lib/currency-digits';
 import type { CashBalance } from '@/lib/dashboard-reads';
@@ -17,6 +17,47 @@ import { DayRuler } from './DayRuler';
 
 /** The y axis's width, which is also the day ruler's left inset (`ml-14`). */
 const trendAxisWidth = 56;
+
+/** The today tag's box: wide enough for "Today" and a long amount. */
+const tagWidth = 168;
+const tagHeight = 22;
+
+interface TodayMarkerProps {
+  readonly cx: number | undefined;
+  readonly cy: number | undefined;
+  /** "Today €1,284.50", or "Today" while amounts are hidden. */
+  readonly tag: string;
+}
+
+/**
+ * Today's dot on the balance line and, from 42rem of the page's width, its tag
+ * below and to the left of the dot (to the right early in the month, above it
+ * near the bottom of the plot).
+ */
+function TodayMarker({ cx, cy, tag }: TodayMarkerProps) {
+  if (cx === undefined || cy === undefined) return null;
+  const leftward = cx > tagWidth + 12;
+  const below = cy < 120;
+  return (
+    <g>
+      <circle data-marker="today" cx={cx} cy={cy} r={5} fill="var(--color-balance)" stroke="var(--card)" strokeWidth={2} />
+      <foreignObject
+        data-marker="today-tag"
+        x={leftward ? cx - tagWidth - 6 : cx + 6}
+        y={below ? cy + 8 : cy - tagHeight - 8}
+        width={tagWidth}
+        height={tagHeight}
+        className="@max-2xl/main:hidden"
+      >
+        <div className={cn('flex', leftward ? 'justify-end' : 'justify-start')}>
+          <span className="rounded-sm bg-foreground px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-background tabular-nums">
+            {tag}
+          </span>
+        </div>
+      </foreignObject>
+    </g>
+  );
+}
 
 interface TrendPoint {
   readonly x: number;
@@ -90,11 +131,15 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
   const { currency } = cash;
   const days = cash.days.map(({ day }) => day);
   const balances = cash.days.map(({ amountMinor }) => amountMinor);
-  const previous = cash.days.map((_, index) => (compare ? (cash.previousDays[index]?.amountMinor ?? null) : null));
+  // A longer month holds the month before's last balance on its extra days, so the dotted line spans the month.
+  const previousAt = (index: number) => cash.previousDays[Math.min(index, cash.previousDays.length - 1)]?.amountMinor ?? null;
+  const previous = cash.days.map((_, index) => (compare ? previousAt(index) : null));
   const points = trendPoints(days, balances, previous);
   const values = points.flatMap(({ balance, previous: before }) => [balance, before]).filter((value) => value !== null);
   const lowest = Math.min(0, ...values);
   const todayIndex = today === null ? -1 : days.indexOf(today);
+  const todayMinor = balances[todayIndex] ?? null;
+  const todayTag = hidden || todayMinor === null ? 'Today' : `Today ${shown(todayMinor, currency)}`;
   const config = {
     balance: { label: 'Balance', color: 'var(--chart-1)' },
     previous: { label: previousLabel, color: 'var(--muted-foreground)' },
@@ -104,7 +149,7 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
     <div role="img" aria-label={label} className="flex flex-col">
       <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-48 w-full @2xl/main:h-60">
         <AreaChart data={points} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
-          <CartesianGrid vertical={false} />
+          <CartesianGrid vertical={false} stroke="var(--border)" />
           {shadeWeekends
             ? days.map((day, index) =>
                 isWeekend(day) ? (
@@ -114,9 +159,10 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
                     x1={index}
                     x2={index + 1}
                     fill="var(--muted)"
-                    fillOpacity={0.6}
                     strokeOpacity={0}
                     ifOverflow="hidden"
+                    // Under the grid lines, which stay visible across the bands.
+                    zIndex={DefaultZIndexes.grid - 1}
                   />
                 ) : null,
               )
@@ -127,7 +173,7 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
             domain={[lowest, 'auto']}
             axisLine={false}
             tickLine={false}
-            tick={!hidden}
+            tick={hidden ? false : { fill: 'var(--muted-foreground)' }}
             tickFormatter={(value: number) => axisAmount(value, currency, locale)}
           />
           {compare ? (
@@ -136,8 +182,7 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
               dataKey="previous"
               type="stepAfter"
               stroke="var(--color-previous)"
-              strokeOpacity={0.7}
-              strokeWidth={1}
+              strokeWidth={1.5}
               strokeDasharray="2 3"
               strokeLinecap="round"
               fill="none"
@@ -152,12 +197,20 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
             stroke="var(--color-balance)"
             strokeWidth={2}
             fill="var(--color-balance)"
-            fillOpacity={0.12}
+            fillOpacity={0.15}
             isAnimationActive={false}
             activeDot={false}
           />
           {todayIndex === -1 ? null : (
             <ReferenceLine data-marker="today" x={todayIndex + 0.5} stroke="var(--foreground)" strokeOpacity={0.35} strokeDasharray="2 3" />
+          )}
+          {todayIndex === -1 || todayMinor === null ? null : (
+            <ReferenceDot
+              x={todayIndex + 0.5}
+              y={Number(todayMinor)}
+              r={5}
+              shape={({ cx, cy }) => <TodayMarker cx={cx} cy={cy} tag={todayTag} />}
+            />
           )}
           <ChartTooltip
             cursor={false}

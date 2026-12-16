@@ -84,7 +84,7 @@ function TrendLegend({ previous }: { readonly previous: string | null }) {
       </li>
       {previous === null ? null : (
         <li className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="w-4 border-t-2 border-dotted border-muted-foreground/60" />
+          <span aria-hidden="true" className="w-4 border-t-2 border-dotted border-muted-foreground" />
           {previous}
         </li>
       )}
