@@ -709,7 +709,15 @@ test.describe('banks and accounts', () => {
 
   test('manual groups offer Update balances', async ({ page }) => {
     const overview = countedOverview(fixtureOverview);
-    await mockApi(page, { 'GET /api/overview': overview.handler });
+    let historyReads = 0;
+    await mockApi(page, {
+      'GET /api/overview': overview.handler,
+      'GET /api/net-worth/history': () => {
+        historyReads += 1;
+        return ok(fixtureNetWorthHistory);
+      },
+      'PUT /api/manual-banks/:id/balances': () => ({ status: 204 }),
+    });
     await page.goto('/');
 
     const manual = group(banksCard(page), fixtureManualBank.name);
@@ -721,10 +729,18 @@ test.describe('banks and accounts', () => {
     await manual.getByRole('button', { name: 'Update balances' }).click();
     const dialog = page.getByRole('dialog', { name: 'Update balances' });
     await expect(dialog).toBeVisible();
+    await expect.poll(() => historyReads).toBe(1);
     const reads = overview.reads();
+    // Cancel saves nothing, so it reads nothing.
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    // Closing the dialog reads the figures again, so saved balances show.
+
+    // A saved balance reads the figures again: the totals and the net-worth history, which count manual accounts.
+    await manual.getByRole('button', { name: 'Update balances' }).click();
+    await dialog.getByLabel('Alpha Savings Box', { exact: true }).fill('5,000');
+    await dialog.getByRole('button', { name: 'Save balances' }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => historyReads).toBe(2);
     await expect.poll(() => overview.reads()).toBe(reads + 1);
   });
 

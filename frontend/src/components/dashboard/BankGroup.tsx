@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { ClockIcon, LandmarkIcon, TriangleAlertIcon, UsersIcon, WalletIcon } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
@@ -14,7 +13,7 @@ import { type LoginListing, useBankLoginAction } from '@/hooks/use-bank-login-ac
 import { bankGroupLabel } from '@/lib/bank-group-label';
 import { initialsOf, unbankedTitle } from '@/lib/bank-initials';
 import { webSignInLineOf } from '@/lib/bank-login-action';
-import { type Overview, overviewQueryKey } from '@/lib/dashboard-reads';
+import type { Overview } from '@/lib/dashboard-reads';
 import { formatRelative } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import type { ManualGroup as ManualListingGroup } from '@/lib/manual-groups';
@@ -176,7 +175,6 @@ interface ManualBankGroupProps {
 
 /** A manual bank, or the manual accounts under no bank: the Manual badge and Update balances. */
 export function ManualBankGroup({ group, listed }: ManualBankGroupProps) {
-  const queryClient = useQueryClient();
   const [updating, setUpdating] = useState(false);
   const { bank } = group;
   const canUpdate = listed !== undefined && listed.accounts.length > 0;
@@ -197,15 +195,8 @@ export function ManualBankGroup({ group, listed }: ManualBankGroupProps) {
         items={group.items}
       />
       {canUpdate ? (
-        <UpdateBalancesDialog
-          group={listed}
-          open={updating}
-          onOpenChange={(open) => {
-            setUpdating(open);
-            // The saved balances change the figures: read them again.
-            if (!open) void queryClient.invalidateQueries({ queryKey: overviewQueryKey });
-          }}
-        />
+        // A save reads the figures again itself (`useSaveBalances`), so closing the dialog reads nothing.
+        <UpdateBalancesDialog group={listed} open={updating} onOpenChange={setUpdating} />
       ) : null}
     </>
   );
