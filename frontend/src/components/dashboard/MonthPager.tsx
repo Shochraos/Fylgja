@@ -1,6 +1,7 @@
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ButtonGroup } from '@/components/ui/button-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useLocale } from '@/lib/locale';
 import { shiftMonth } from '@/lib/month-trend';
@@ -38,7 +39,7 @@ export function MonthPager({ month, newest, oldest, onChange }: MonthPagerProps)
   const atNewest = month >= newest;
 
   return (
-    <div className="flex items-center gap-1">
+    <ButtonGroup>
       <Button
         type="button"
         variant="outline"
@@ -60,7 +61,7 @@ export function MonthPager({ month, newest, oldest, onChange }: MonthPagerProps)
       >
         <ChevronRightIcon aria-hidden="true" strokeWidth={1.75} />
       </Button>
-    </div>
+    </ButtonGroup>
   );
 }
 
