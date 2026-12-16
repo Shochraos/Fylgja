@@ -13,6 +13,7 @@ import { todayInBerlin } from '@/lib/berlin-day';
 import { type Categories, type Overview, type RecentTransactions, useCategories, useRecentTransactions } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
+import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
 import { useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 
@@ -21,19 +22,6 @@ import { cn } from '@/lib/utils';
 // answers, and this month's count of bookings without a category.
 
 type Entry = RecentTransactions['transactions'][number];
-type BankAccount = Extract<Overview['banks'][number]['items'][number], { kind: 'account' }>;
-
-/** The bank accounts the user owns or co-owns: only those have bookings the card may list. */
-function ownedBankAccounts(overview: Overview): BankAccount[] {
-  return [...overview.banks.flatMap((group) => group.items), ...overview.shared.flatMap((group) => group.items)].filter(
-    (item): item is BankAccount => item.kind === 'account' && item.role === 'owner',
-  );
-}
-
-/** Whether the card shows at all: without an owned bank account the route has nothing it may list. */
-export function ownsBankAccount(overview: Overview): boolean {
-  return ownedBankAccounts(overview).length > 0;
-}
 
 interface RecentTransactionsCardProps {
   /** The overview the page already read; it tells whether any owned account was ever read completely. */

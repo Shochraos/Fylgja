@@ -8,7 +8,7 @@ import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
-import { ownsBankAccount, RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
+import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -18,6 +18,7 @@ import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
+import { ownsBankAccount } from '@/lib/owned-bank-accounts';
 import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 
 // The dashboard. A failed OIDC link lands here signed in as `/?error=<reason>`:
