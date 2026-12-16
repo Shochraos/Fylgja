@@ -32,7 +32,8 @@ function HistoryBarShape({ x, y, width, height, payload }: BarShapeProps) {
           width={width}
           height={height}
           radius={3}
-          fill="none"
+          // Transparent, not none: the bar's inside still takes the pointer for its tooltip.
+          fill="transparent"
           stroke="var(--muted-foreground)"
           strokeWidth={1.5}
           strokeDasharray="3 2"
