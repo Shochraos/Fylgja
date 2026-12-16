@@ -7,7 +7,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { useSyncNow } from '@/lib/bank-login-actions';
+import { useSyncLogins } from '@/lib/bank-login-actions';
 import { useBankLogins } from '@/lib/bank-logins';
 import { todayInBerlin } from '@/lib/berlin-day';
 import { type CashBalance, type Overview, useCashBalance } from '@/lib/dashboard-reads';
@@ -269,19 +269,12 @@ function NotSynced({ name, loginsOf }: NotSyncedProps) {
 /** Sync now for every login behind the trend whose next action is Sync now; nothing without one. */
 function TrendSyncNow({ loginsOf }: { readonly loginsOf: (logins: readonly BankLogin[]) => readonly string[] }) {
   const logins = useBankLogins();
-  const sync = useSyncNow();
+  const sync = useSyncLogins();
   const loginIds = loginsOf(logins.data ?? []);
   if (loginIds.length === 0) return null;
   return (
     <>
-      <Button
-        type="button"
-        size="sm"
-        aria-disabled={sync.isPending || undefined}
-        onClick={() => {
-          for (const loginId of loginIds) sync.mutate(loginId);
-        }}
-      >
+      <Button type="button" size="sm" aria-disabled={sync.isPending || undefined} onClick={() => sync.mutate(loginIds)}>
         <RefreshCwIcon aria-hidden="true" strokeWidth={1.75} />
         Sync now
       </Button>

@@ -1,7 +1,9 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { messageFor } from '../src/lib/auth-messages';
 import { formatAmount, formatRelative } from '../src/lib/format';
 import { bankApi, newLoginId } from './support/bank-api';
 import {
+  type BankLogin,
   type CashBalanceResponse,
   fixtureCashBalance,
   fixtureCodeGroup,
@@ -260,6 +262,39 @@ test.describe('month trend', () => {
     await expect(card.getByText('No balance for November 2026 yet.')).toBeVisible();
     await expect(card.getByRole('button', { name: 'Sync now' })).toHaveCount(0);
     expect(syncs).toBe(1);
+  });
+
+  test('Sync now for two logins starts both and shows a start that failed', async ({ page }) => {
+    const first = fixtureLogin('synced');
+    const second: BankLogin = { ...first, id: '6e3f9a25-8b4c-4d7e-9f0a-1b2c3d4e5f60', label: 'Beta Household Banking' };
+    const firstGroup = fixtureLoginGroup();
+    const [everyday] = firstGroup.items;
+    if (everyday?.kind !== 'account') throw new Error('The fixture login group starts with an account.');
+    const secondGroup: OverviewBankGroup = {
+      ...firstGroup,
+      id: second.id,
+      items: [{ ...everyday, id: '1f2a3b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c', displayName: 'Beta Everyday Account' }],
+    };
+    const posts: string[] = [];
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [first, second] }),
+      'GET /api/overview': () => ok({ ...fixtureOverview, banks: [firstGroup, secondGroup] }),
+      'GET /api/cash-balance': cashBalance((month) => fixtureEmptyCashBalance(month)).handler,
+      'POST /api/bank-logins/:id/sync': ({ params }) => {
+        posts.push(params.id ?? '');
+        return params.id === first.id
+          ? { status: 500, json: { error: 'internalError' } }
+          : { status: 202, json: { ...second, run: { kind: 'sync', startedAt: now.toISOString() } } };
+      },
+    });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await card.getByRole('button', { name: 'Sync now' }).click();
+    // The first login's start failed while the second one's started: the failure shows.
+    await expect(card.getByText(messageFor('internalError'), { exact: true })).toBeVisible();
+    expect(new Set(posts)).toEqual(new Set([first.id, second.id]));
+    expect(posts).toHaveLength(2);
   });
 
   test('an unchanged month says so', async ({ page }) => {
