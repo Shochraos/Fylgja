@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { messageFor } from '../src/lib/auth-messages';
 import { formatAmount } from '../src/lib/format';
 import type { DashboardViewOptions } from '../src/lib/view-options';
 import {
@@ -362,6 +363,18 @@ test("the panel toggle saves panelOpen with the panel's changes", async ({ page 
       { ...defaults, shadeWeekends: false },
       { ...defaults, shadeWeekends: false, panelOpen: false },
     ]);
+});
+
+test('a failed read of the options shows its reason on the page and in the panel', async ({ page }) => {
+  await mockApi(page, { 'GET /api/preferences/views/:page': () => ({ status: 404, json: { error: 'notFound' } }) });
+  await page.goto('/');
+
+  const message = messageFor('notFound');
+  expect(message).not.toBe(messageFor('unknown'));
+  const pageAlert = page.getByRole('main').getByRole('alert').filter({ hasText: 'Dashboard could not be loaded' });
+  await expect(pageAlert).toContainText(message);
+  const panelAlert = panel(page).getByRole('alert').filter({ hasText: 'Page settings could not be loaded' });
+  await expect(panelAlert).toContainText(message);
 });
 
 test('hide amounts masks the balances in the trend list', async ({ page }) => {

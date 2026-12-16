@@ -31,6 +31,8 @@ export interface ViewOptionsControl<O> {
   readonly resetting: boolean;
   /** The first read failed; `retry` reads again. */
   readonly isError: boolean;
+  /** Why the read failed; `null` while it has not. */
+  readonly error: Error | null;
   readonly retry: () => void;
 }
 
@@ -177,6 +179,7 @@ export function useStoredViewOptions(page: ViewPage | null): ViewOptionsControl<
     },
     resetting: page !== null && resets > 0,
     isError: page !== null && query.isError,
+    error: page === null ? null : query.error,
     retry: () => void query.refetch(),
   };
 }

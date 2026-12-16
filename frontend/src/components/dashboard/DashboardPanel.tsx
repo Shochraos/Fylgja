@@ -40,7 +40,7 @@ export function DashboardPanel() {
   if (view.options === undefined) {
     return view.isError ? (
       <div className="p-4">
-        <ErrorAlert title="Page settings could not be loaded" message={messageFor('unknown')} onRetry={view.retry} />
+        <ErrorAlert title="Page settings could not be loaded" message={messageFor(reasonOf(view.error))} onRetry={view.retry} />
       </div>
     ) : (
       <PanelSkeleton />

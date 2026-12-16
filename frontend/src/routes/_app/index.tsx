@@ -54,7 +54,9 @@ function Dashboard() {
 function DashboardBody() {
   const view = useViewOptions('dashboard');
   if (view.options !== undefined) return <DashboardContent options={view.options} />;
-  if (view.isError) return <ErrorAlert title="Dashboard could not be loaded" message={messageFor('unknown')} onRetry={view.retry} />;
+  if (view.isError) {
+    return <ErrorAlert title="Dashboard could not be loaded" message={messageFor(reasonOf(view.error))} onRetry={view.retry} />;
+  }
   return <DashboardGridSkeleton />;
 }
 
