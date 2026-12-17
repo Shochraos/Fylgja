@@ -134,6 +134,8 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
       balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
       monthChange: eur('500'),
       through: '2026-01-31',
+      coveredFrom: '2026-01-01',
+      synced: true,
       lastCompleteSync: heldAt,
     });
     expect((await overview(server, alice.cookie, '?investments=true&liabilities=false')) as unknown).toEqual({
@@ -362,7 +364,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
       [null, '10010010', true, [detached]],
       [null, '50010517', true, [joint, jointLate, holderless]],
     ]);
-    const accountItem = (id: string, displayName: string, accountKind: string, amount: string) => ({
+    const accountItem = (id: string, displayName: string, accountKind: string, amount: string, synced: boolean) => ({
       kind: 'account',
       id,
       accountKind,
@@ -375,6 +377,8 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
       balance: { amountMinor: amount, currency: 'EUR', observedAt: heldAt },
       monthChange: eur('0'),
       through: null,
+      coveredFrom: null,
+      synced,
       lastCompleteSync: heldAt,
     });
     expect(json.banks.slice(3, 5)).toEqual([
@@ -383,7 +387,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
         login: null,
         lastCompleteSync: heldAt,
         subtotals: [eur('-100')],
-        items: [accountItem(card, 'c-card', 'creditCard', '-100')],
+        items: [accountItem(card, 'c-card', 'creditCard', '-100', true)],
       },
       {
         id: null,
@@ -391,7 +395,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
         bankCode: '10010010',
         lastCompleteSync: heldAt,
         subtotals: [eur('100')],
-        items: [accountItem(detached, 'c-detached', 'savings', '100')],
+        items: [accountItem(detached, 'c-detached', 'savings', '100', false)],
       },
     ]);
     expect(json.banks.map((bank) => [bank.lastCompleteSync, bank.subtotals])).toEqual([
@@ -602,6 +606,57 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
       split: { cash: null, savings: eur('2001'), investments: eur('501000'), liabilities: null, other: eur('100000') },
       items: items(true, false),
     });
+  });
+
+  test('shows the covered range and the sync link of each account', async () => {
+    const server = shared();
+    const { sql } = server;
+    const alice = await member(server, 'h-alice');
+    const bob = await member(server, 'h-bob');
+    const dave = await member(server, 'h-dave');
+    const aliceLogin = await seedLogin(sql, alice.userId, 'h-alice-held');
+    const bobLogin = await seedLogin(sql, bob.userId, 'h-bob-held');
+    const readThrough = async (accountId: string, windows: readonly (readonly [string, string])[]) => {
+      for (const [from, to] of windows) await seedBankRead(sql, accountId, { from, to, closingMinor: 1n, finishedAt: heldAt });
+      const through = windows.at(-1)?.[1];
+      await sql`
+        insert into sync_state (account_id, window_from, window_to, through, updated_at)
+        values (${accountId}, ${windows.at(-1)?.[0]}, ${through}, ${through}, now())`;
+    };
+    const covered = await seedBankAccount(sql, alice.userId, { loginId: aliceLogin, key: 'h-covered', kind: 'checking' });
+    await readThrough(covered, [
+      ['2026-09-01', '2026-10-15'],
+      ['2026-10-10', '2026-11-30'],
+    ]);
+    const gap = await seedBankAccount(sql, alice.userId, { loginId: aliceLogin, key: 'h-gap', kind: 'checking' });
+    await readThrough(gap, [
+      ['2026-09-01', '2026-10-03'],
+      ['2026-10-05', '2026-11-30'],
+    ]);
+    const unread = await seedBankAccount(sql, alice.userId, { loginId: aliceLogin, key: 'h-unread', kind: 'checking' });
+    const joint = await seedBankAccount(sql, bob.userId, { loginId: bobLogin, key: 'h-joint', kind: 'checking' });
+    await readThrough(joint, [['2026-09-10', '2026-11-30']]);
+    await insertAccess(sql, 'account', joint, alice.userId, 'owner', bob.userId);
+    const detached = await seedBankAccount(sql, bob.userId, { loginId: bobLogin, key: 'h-detached', kind: 'checking' });
+    await readThrough(detached, [['2026-09-20', '2026-11-20']]);
+    await insertAccess(sql, 'account', detached, alice.userId, 'owner', bob.userId);
+    await sql`update accounts set login_id = null where id = ${detached}`;
+    await insertAccess(sql, 'account', covered, dave.userId, 'viewer', alice.userId);
+    const coverage = (json: OverviewJson) =>
+      [...json.banks, ...json.shared]
+        .flatMap((group) => group.items)
+        .map((item) => {
+          const { id, through, coveredFrom, synced } = item as unknown as Record<string, unknown>;
+          return [id, through, coveredFrom, synced];
+        });
+    expect(coverage(await overview(server, alice.cookie))).toEqual([
+      [covered, '2026-11-30', '2026-09-01', true],
+      [gap, '2026-11-30', '2026-10-05', true],
+      [unread, null, null, true],
+      [joint, '2026-11-30', '2026-09-10', true],
+      [detached, '2026-11-20', '2026-09-20', false],
+    ]);
+    expect(coverage(await overview(server, dave.cookie))).toEqual([[covered, '2026-11-30', '2026-09-01', true]]);
   });
 
   test('a bank group shows the oldest last complete sync of its items, and none once one of its items was never synced', async () => {

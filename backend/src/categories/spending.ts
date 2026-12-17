@@ -7,6 +7,8 @@ export interface SpendingRow {
   pending: boolean;
   netMinor: bigint;
   outgoingMinor: bigint;
+  netCount: number;
+  outgoingCount: number;
 }
 
 export interface SpendingTotal {
@@ -14,6 +16,7 @@ export interface SpendingTotal {
   categoryId: string | null;
   pending: boolean;
   spentMinor: bigint;
+  count: number;
 }
 
 export function spendingTotals(rows: readonly SpendingRow[]): readonly SpendingTotal[] {
@@ -21,10 +24,14 @@ export function spendingTotals(rows: readonly SpendingRow[]): readonly SpendingT
   for (const row of rows) {
     if (row.builtIn === 'transfer') continue;
     const key = JSON.stringify([row.currency, row.categoryId, row.pending]);
-    const spent = row.categoryId === null ? -row.outgoingMinor : -row.netMinor;
+    const outgoingOnly = row.categoryId === null;
+    const spent = outgoingOnly ? -row.outgoingMinor : -row.netMinor;
+    const count = outgoingOnly ? row.outgoingCount : row.netCount;
     const total = totals.get(key);
-    if (total) total.spentMinor += spent;
-    else totals.set(key, { currency: row.currency, categoryId: row.categoryId, pending: row.pending, spentMinor: spent });
+    if (total) {
+      total.spentMinor += spent;
+      total.count += count;
+    } else totals.set(key, { currency: row.currency, categoryId: row.categoryId, pending: row.pending, spentMinor: spent, count });
   }
   return [...totals.values()].filter((total) => total.spentMinor !== 0n).sort(compareTotals);
 }

@@ -1,8 +1,8 @@
 import type { SpendingTotal } from '../categories/spending';
 import type { MonthSpending } from './spending-reads';
 
-function totalJson({ currency, categoryId, pending, spentMinor }: SpendingTotal) {
-  return { currency, categoryId, pending, spentMinor: spentMinor.toString() };
+function totalJson({ currency, categoryId, pending, spentMinor, count }: SpendingTotal) {
+  return { currency, categoryId, pending, spentMinor: spentMinor.toString(), count };
 }
 
 export function spendingJson(totals: readonly SpendingTotal[]) {

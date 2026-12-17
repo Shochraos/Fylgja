@@ -36,6 +36,8 @@ export interface AccountFigures {
   readonly displayName: string;
   readonly accountKind: AccountKind | null;
   readonly through: string | null;
+  readonly coveredFrom: string | null;
+  readonly synced: boolean;
   readonly current: { readonly amountMinor: bigint; readonly observedAt: Date } | null;
   readonly lastCompleteSync: Date | null;
   readonly history: AccountHistory | null;
@@ -130,6 +132,11 @@ function historyOf(summary: BankReadSummary | undefined, dailySums: readonly Dai
   };
 }
 
+function coveredFromOf(summary: BankReadSummary | undefined, through: string | null): string | null {
+  if (summary === undefined || through === null) return null;
+  return coverageStart(summary.anchor.window, summary.windows);
+}
+
 function groupBy<T, K>(rows: readonly T[], key: (row: T) => K): Map<K, T[]> {
   const groups = new Map<K, T[]>();
   for (const row of rows) {
@@ -166,6 +173,7 @@ export class PostgresNetWorthReads {
         currency: accounts.currency,
         displayName: accountDisplayName(),
         accountKind: accounts.kind,
+        synced: sql<boolean>`${accounts.loginId} is not null`,
         through: syncState.through,
         ...sharerColumns,
       })
@@ -184,6 +192,7 @@ export class PostgresNetWorthReads {
     return rows.map(withSharedBy).map((row) => ({
       ...row,
       through: row.through ?? null,
+      coveredFrom: coveredFromOf(summaries.get(row.id), row.through ?? null),
       current: current.get(row.id) ?? null,
       lastCompleteSync: summaries.get(row.id)?.lastCompleteSync ?? null,
       history: historyOf(summaries.get(row.id), sums.get(row.id), since),

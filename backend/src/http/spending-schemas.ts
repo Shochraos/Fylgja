@@ -46,7 +46,13 @@ export const monthlySpendingQuery = z
 
 const spentMinor = z.string().regex(/^-?(0|[1-9][0-9]*)$/);
 
-const total = z.object({ currency: z.string(), categoryId: z.string().nullable(), pending: z.boolean(), spentMinor });
+const total = z.object({
+  currency: z.string(),
+  categoryId: z.string().nullable(),
+  pending: z.boolean(),
+  spentMinor,
+  count: z.number().int().nonnegative(),
+});
 
 export const spendingResponse = z.object({ totals: z.array(total) });
 

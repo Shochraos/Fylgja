@@ -28,6 +28,7 @@ interface Total {
   readonly categoryId: string | null;
   readonly pending: boolean;
   readonly spentMinor: string;
+  readonly count: number;
 }
 
 interface Seeded {
@@ -123,8 +124,8 @@ async function seedSpending(server: ApiServer): Promise<Seeded> {
   return { alice, bob, main, second, viewed, food, salary, big, rent };
 }
 
-function eur(categoryId: string | null, spentMinor: string, pending = false): Total {
-  return { currency: 'EUR', categoryId, pending, spentMinor };
+function eur(categoryId: string | null, spentMinor: string, count: number, pending = false): Total {
+  return { currency: 'EUR', categoryId, pending, spentMinor, count };
 }
 
 function byCategory(totals: readonly Total[]): Total[] {
@@ -155,40 +156,40 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     const path = '/api/spending?from=2026-11-01&to=2026-12-31';
     const text = await expectOk(server, path, alice);
     expect(text).toContain('"spentMinor":"9007199254740993"');
-    const booked = [...byCategory([eur(food, '5800'), eur(salary, '-2000'), eur(big, '9007199254740993')]), eur(null, '500')];
-    const usd = { currency: 'USD', categoryId: null, pending: false, spentMinor: '700' };
+    const booked = [...byCategory([eur(food, '5800', 3), eur(salary, '-2000', 1), eur(big, '9007199254740993', 2)]), eur(null, '500', 2)];
+    const usd = { currency: 'USD', categoryId: null, pending: false, spentMinor: '700', count: 1 };
     expect(JSON.parse(text)).toEqual({ totals: [...booked, usd] });
     expect(await body(server, `${path}&pending=false`, alice)).toEqual({ totals: [...booked, usd] });
-    expect(await body(server, `${path}&pending=true`, alice)).toEqual({ totals: [...booked, eur(null, '450', true), usd] });
+    expect(await body(server, `${path}&pending=true`, alice)).toEqual({ totals: [...booked, eur(null, '450', 2, true), usd] });
   });
 
   test('monthly answers every month of the range, an empty one with no totals, and adds outgoing pending entries by booking day, else value day', async () => {
     const server = shared();
     const { alice, food, salary, big, rent } = await seeded();
     const november = [
-      ...byCategory([eur(food, '3800'), eur(salary, '-2000'), eur(big, '9007199254740993'), eur(rent, '800')]),
-      eur(null, '100'),
+      ...byCategory([eur(food, '3800', 2), eur(salary, '-2000', 1), eur(big, '9007199254740993', 2), eur(rent, '800', 1)]),
+      eur(null, '100', 1),
     ];
-    const december = byCategory([eur(food, '2000'), eur(rent, '-800')]);
-    const usd = { currency: 'USD', categoryId: null, pending: false, spentMinor: '700' };
+    const december = byCategory([eur(food, '2000', 1), eur(rent, '-800', 1)]);
+    const usd = { currency: 'USD', categoryId: null, pending: false, spentMinor: '700', count: 1 };
     expect(await body(server, '/api/spending/monthly?from=2026-11&to=2027-02', alice)).toEqual({
       months: [
         { month: '2026-11', totals: [...november, usd] },
-        { month: '2026-12', totals: [...december, eur(null, '400')] },
-        { month: '2027-01', totals: [eur(null, '888')] },
+        { month: '2026-12', totals: [...december, eur(null, '400', 1)] },
+        { month: '2027-01', totals: [eur(null, '888', 1)] },
         { month: '2027-02', totals: [] },
       ],
     });
     expect(await body(server, '/api/spending/monthly?from=2026-11&to=2027-02&pending=true', alice)).toEqual({
       months: [
-        { month: '2026-11', totals: [...november, eur(null, '300', true), usd] },
-        { month: '2026-12', totals: [...december, eur(null, '400'), eur(null, '150', true)] },
-        { month: '2027-01', totals: [eur(null, '888'), eur(null, '77', true)] },
+        { month: '2026-11', totals: [...november, eur(null, '300', 1, true), usd] },
+        { month: '2026-12', totals: [...december, eur(null, '400', 1), eur(null, '150', 1, true)] },
+        { month: '2027-01', totals: [eur(null, '888', 1), eur(null, '77', 1, true)] },
         { month: '2027-02', totals: [] },
       ],
     });
     expect(await body(server, '/api/spending/monthly?from=2028-02&to=2028-02', alice)).toEqual({
-      months: [{ month: '2028-02', totals: [eur(null, '5')] }],
+      months: [{ month: '2028-02', totals: [eur(null, '5', 1)] }],
     });
     expect(await body(server, '/api/spending?from=2025-03-01&to=2025-03-31&pending=true', alice)).toEqual({ totals: [] });
   });
@@ -198,12 +199,43 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     const { alice, main, second, food, big, rent } = await seeded();
     expect(await body(server, `/api/spending/monthly?from=2026-11&to=2026-12&accounts=${second}&pending=true`, alice)).toEqual({
       months: [
-        { month: '2026-11', totals: [eur(big, '9007199254740993'), eur(null, '100'), eur(null, '300', true)] },
-        { month: '2026-12', totals: [eur(food, '2000')] },
+        { month: '2026-11', totals: [eur(big, '9007199254740993', 2), eur(null, '100', 1), eur(null, '300', 1, true)] },
+        { month: '2026-12', totals: [eur(food, '2000', 1)] },
       ],
     });
     expect(await body(server, `/api/spending?from=2026-12-01&to=2026-12-31&accounts=${second},${second},${main}`, alice)).toEqual({
-      totals: [...byCategory([eur(food, '2000'), eur(rent, '-800')]), eur(null, '400')],
+      totals: [...byCategory([eur(food, '2000', 1), eur(rent, '-800', 1)]), eur(null, '400', 1)],
+    });
+  });
+
+  test('counts the bookings behind each total', async () => {
+    const server = shared();
+    const { app, sql } = server;
+    const carol = await seedReader(app, sql, 'count-carol');
+    const account = await seedAccount(sql, carol, 'count-carol-main');
+    const booked = await seedBookings(sql, account, [
+      { bookingDate: '2026-11-02', amountMinor: -10n },
+      { bookingDate: '2026-12-03', amountMinor: 3n },
+      { bookingDate: '2026-11-04', amountMinor: -5n },
+      { bookingDate: '2026-12-05', amountMinor: 20n },
+    ]);
+    const groceries = await created(server, carol.userId, 'Groceries');
+    await assigned(server, carol.userId, [booked[0], booked[1]], groceries);
+    await seedPending(sql, account, [
+      { position: 1, bookingDate: '2026-11-20', valueDate: null, amountMinor: -4n },
+      { position: 2, bookingDate: null, valueDate: '2026-12-21', amountMinor: -6n },
+      { position: 3, bookingDate: '2026-12-22', valueDate: null, amountMinor: 9n },
+    ]);
+    const path = '/api/spending?from=2026-11-01&to=2026-12-31';
+    expect(await body(server, path, carol)).toEqual({ totals: [eur(groceries, '7', 2), eur(null, '5', 1)] });
+    expect(await body(server, `${path}&pending=true`, carol)).toEqual({
+      totals: [eur(groceries, '7', 2), eur(null, '5', 1), eur(null, '10', 2, true)],
+    });
+    expect(await body(server, '/api/spending/monthly?from=2026-11&to=2026-12&pending=true', carol)).toEqual({
+      months: [
+        { month: '2026-11', totals: [eur(groceries, '10', 1), eur(null, '5', 1), eur(null, '4', 1, true)] },
+        { month: '2026-12', totals: [eur(groceries, '-3', 1), eur(null, '6', 1, true)] },
+      ],
     });
   });
 
