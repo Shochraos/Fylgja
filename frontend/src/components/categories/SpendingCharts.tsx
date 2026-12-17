@@ -1,25 +1,20 @@
-import { Link } from '@tanstack/react-router';
 import {
   CalendarClockIcon,
   ChartColumnStackedIcon,
   ChartNoAxesColumnIcon,
   ChartPieIcon,
-  LandmarkIcon,
   LayoutPanelLeftIcon,
   ReceiptTextIcon,
 } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { HeadlineAmount } from '@/components/dashboard/HeadlineAmount';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardHeader } from '@/components/ui/card';
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { todayInBerlin } from '@/lib/berlin-day';
 import { type Category, type SpendingTotal, useCategories, useMonthlySpending, useSpending } from '@/lib/category-reads';
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
@@ -30,6 +25,7 @@ import { overTimeMonths, type PeriodChoice, type PeriodRange, periodRange } from
 import { chooseCurrency, type SpendingShape, shapeSpending, spendingCurrencies } from '@/lib/spending-shape';
 import type { CategoriesViewOptions } from '@/lib/view-options';
 import { CategoryDonutChart } from './CategoryDonutChart';
+import { EmptyBlock, NoOwnAccounts } from './CategoryEmpty';
 import { CategoryRankingChart, comparisonOf } from './CategoryRankingChart';
 import { CategoryTimelineChart, timelineOf } from './CategoryTimelineChart';
 import { CategoryTreemap } from './CategoryTreemap';
@@ -38,9 +34,10 @@ import { PeriodSelect } from './PeriodSelect';
 
 // The Categories page's spending card: what the owned accounts spent in the
 // chosen period, in one currency, as Share, Ranking, Over time and Map. The
-// period, the view and the currency reset per visit (ruling 5); grouping and
-// pending come from the page's stored view options. Charts cover every owned
-// account, whatever the transactions table shows (ruling 4).
+// period belongs to the page, which the transactions table reads too; it, the
+// view and the currency reset per visit (ruling 5); grouping and pending come
+// from the page's stored view options. Charts cover every owned account,
+// whatever the transactions table shows (ruling 4).
 
 type View = 'share' | 'ranking' | 'time' | 'map';
 
@@ -57,14 +54,17 @@ interface SpendingChartsProps {
   /** The overview the page already read: the owned accounts and their sync coverage. */
   readonly overview: Overview;
   readonly options: CategoriesViewOptions;
+  /** The page's period, which the transactions table shares. */
+  readonly choice: PeriodChoice;
+  readonly onChoiceChange: (choice: PeriodChoice) => void;
+  /** Today in Berlin, as the page reads it. */
+  readonly today: string;
 }
 
-export function SpendingCharts({ overview, options }: SpendingChartsProps) {
+export function SpendingCharts({ overview, options, choice, onChoiceChange, today }: SpendingChartsProps) {
   const headingId = useId();
-  const today = todayInBerlin();
   const accounts = ownedBankAccounts(overview);
   const owns = accounts.length > 0;
-  const [choice, setChoice] = useState<PeriodChoice>({ kind: 'month', month: today.slice(0, 7) });
   const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
   const range = periodRange(choice, today);
   const spending = useSpending(range, { pending: options.includePending, enabled: owns });
@@ -99,7 +99,7 @@ export function SpendingCharts({ overview, options }: SpendingChartsProps) {
                     </SelectContent>
                   </Select>
                 ) : null}
-                <PeriodSelect choice={choice} today={today} onChange={setChoice} />
+                <PeriodSelect choice={choice} today={today} onChange={onChoiceChange} />
               </div>
             </CardAction>
           ) : null}
@@ -142,41 +142,6 @@ function Loading() {
       <Skeleton className="h-9 w-full @2xl/main:w-80" />
       <Skeleton className="h-52 w-full" />
     </div>
-  );
-}
-
-/** Items, but no bank account of the user's own: nothing to sum (ruling 19). */
-function NoOwnAccounts() {
-  return (
-    <EmptyBlock icon={<LandmarkIcon aria-hidden="true" strokeWidth={1.75} />} title="No bank accounts of your own">
-      <EmptyContent>
-        <Button asChild variant="outline" size="sm">
-          <Link to="/settings/banks">Banks and sync</Link>
-        </Button>
-      </EmptyContent>
-    </EmptyBlock>
-  );
-}
-
-interface EmptyBlockProps {
-  readonly icon: ReactNode;
-  readonly title: string;
-  readonly description?: string;
-  readonly children?: ReactNode;
-}
-
-function EmptyBlock({ icon, title, description, children }: EmptyBlockProps) {
-  return (
-    <Empty>
-      <EmptyMedia>{icon}</EmptyMedia>
-      <EmptyHeader>
-        <EmptyTitle role="heading" aria-level={3}>
-          {title}
-        </EmptyTitle>
-        {description === undefined ? null : <EmptyDescription>{description}</EmptyDescription>}
-      </EmptyHeader>
-      {children}
-    </Empty>
   );
 }
 

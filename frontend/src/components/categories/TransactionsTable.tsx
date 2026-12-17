@@ -1,0 +1,213 @@
+import { ChevronDownIcon, ChevronUpIcon, RepeatIcon } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { categorySwatch } from '@/lib/category-colours';
+import type { Category, TransactionEntry, TransactionSort } from '@/lib/category-reads';
+import { formatDay } from '@/lib/format';
+import { useLocale } from '@/lib/locale';
+import { useShownChange } from '@/lib/shown-amount';
+import { cn } from '@/lib/utils';
+
+// The transactions table: checkbox, date (the one sortable column), description
+// with a meta line, category and amount. Below 42rem of content width the date
+// and category columns hide and their content moves into the description cell,
+// so the table keeps its table semantics at every width. Pending entries carry
+// an outline "Pending" badge and offer neither a checkbox nor a category
+// (ruling 13). Until the category picker arrives, the category cell shows the
+// assigned category as a dot and its name.
+
+/** A row's key: a booking's ID, or a pending entry's account and position. */
+export function entryKey(entry: TransactionEntry): string {
+  return entry.kind === 'booked' ? entry.id : `pending-${entry.account.id}-${entry.position}`;
+}
+
+/** The day an entry belongs to: a pending entry without a booking date takes its value date. */
+function dayOf(entry: TransactionEntry): string | null {
+  return entry.bookingDate ?? entry.valueDate;
+}
+
+interface TransactionsTableProps {
+  readonly entries: readonly TransactionEntry[];
+  readonly categories: readonly Category[];
+  /** What the screen reader caption names: the account, the period and the order. */
+  readonly caption: string;
+  readonly sort: TransactionSort;
+  readonly onSort: (sort: TransactionSort) => void;
+  /** Whether the meta line names each entry's account ("All accounts"). */
+  readonly showAccount: boolean;
+  /** The booking IDs ticked on this page. */
+  readonly selected: ReadonlySet<string>;
+  readonly onSelect: (selected: ReadonlySet<string>) => void;
+  readonly compact: boolean;
+  readonly today: string;
+  /** An answer for older parameters is still showing while the new one loads. */
+  readonly stale: boolean;
+}
+
+export function TransactionsTable({
+  entries,
+  categories,
+  caption,
+  sort,
+  onSort,
+  showAccount,
+  selected,
+  onSelect,
+  compact,
+  today,
+  stale,
+}: TransactionsTableProps) {
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  const booked = entries.flatMap((entry) => (entry.kind === 'booked' ? [entry.id] : []));
+  const ticked = booked.filter((id) => selected.has(id)).length;
+  const all = booked.length > 0 && ticked === booked.length;
+  const SortIcon = sort === 'newest' ? ChevronDownIcon : ChevronUpIcon;
+
+  return (
+    <Table data-density={compact ? 'compact' : undefined} aria-busy={stale || undefined}>
+      <TableCaption className="sr-only">{caption}</TableCaption>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-px">
+            {booked.length === 0 ? null : (
+              <Checkbox
+                aria-label="Select all transactions on this page"
+                checked={all ? true : ticked > 0 ? 'indeterminate' : false}
+                onCheckedChange={() => onSelect(all ? new Set() : new Set(booked))}
+              />
+            )}
+          </TableHead>
+          <TableHead aria-sort={sort === 'newest' ? 'descending' : 'ascending'} className="hidden @2xl/main:table-cell">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 rounded-sm font-medium hover:text-foreground"
+              onClick={() => onSort(sort === 'newest' ? 'oldest' : 'newest')}
+            >
+              Date
+              <SortIcon aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+            </button>
+          </TableHead>
+          <TableHead>Description</TableHead>
+          <TableHead className="hidden @2xl/main:table-cell">Category</TableHead>
+          <TableHead>
+            <span className="block text-right">Amount</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {entries.map((entry) => (
+          <EntryRow
+            key={entryKey(entry)}
+            entry={entry}
+            category={entry.kind === 'booked' && entry.categoryId !== null ? byId.get(entry.categoryId) : undefined}
+            showAccount={showAccount}
+            selected={entry.kind === 'booked' && selected.has(entry.id)}
+            onSelect={(on) => {
+              if (entry.kind !== 'booked') return;
+              const next = new Set(selected);
+              if (on) next.add(entry.id);
+              else next.delete(entry.id);
+              onSelect(next);
+            }}
+            today={today}
+          />
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+interface EntryRowProps {
+  readonly entry: TransactionEntry;
+  readonly category: Category | undefined;
+  readonly showAccount: boolean;
+  readonly selected: boolean;
+  readonly onSelect: (selected: boolean) => void;
+  readonly today: string;
+}
+
+function EntryRow({ entry, category, showAccount, selected, onSelect, today }: EntryRowProps) {
+  const locale = useLocale();
+  const signed = useShownChange();
+  const day = dayOf(entry);
+  const date = day === null ? null : formatDay(day, locale, today);
+  const description = entry.description ?? 'No description';
+  const pending = entry.kind === 'pending';
+  const rises = BigInt(entry.amountMinor) > 0n;
+
+  return (
+    <TableRow data-state={selected ? 'selected' : undefined}>
+      <TableCell className="w-px">
+        {pending ? null : (
+          <Checkbox
+            aria-label={date === null ? `Select ${description}` : `Select ${description}, ${date}`}
+            checked={selected}
+            onCheckedChange={(checked) => onSelect(checked === true)}
+          />
+        )}
+      </TableCell>
+      <TableCell className="hidden w-px @2xl/main:table-cell">
+        <span className="whitespace-nowrap text-muted-foreground tabular-nums">{date}</span>
+      </TableCell>
+      <TableCell className="w-full max-w-0">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium">{description}</span>
+          {pending ? (
+            <Badge variant="outline" className="shrink-0">
+              Pending
+            </Badge>
+          ) : null}
+        </div>
+        <MetaLine date={date} account={showAccount ? entry.account.displayName : null} />
+        {category === undefined ? null : (
+          <div className="mt-1.5 @2xl/main:hidden">
+            <CategoryLabel category={category} />
+          </div>
+        )}
+      </TableCell>
+      <TableCell className="hidden w-px @2xl/main:table-cell">
+        {category === undefined ? null : <CategoryLabel category={category} />}
+      </TableCell>
+      <TableCell className="w-px align-top @2xl/main:align-middle">
+        {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}
+        <span className={cn('block text-right font-medium whitespace-nowrap tabular-nums', rises && 'text-positive')}>
+          {signed(entry.amountMinor, entry.currency)}
+        </span>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** The second line: the date below 42rem, and the account while every account is listed. */
+function MetaLine({ date, account }: { readonly date: string | null; readonly account: string | null }) {
+  if (date === null && account === null) return null;
+  return (
+    <div className="truncate text-xs text-muted-foreground">
+      {date === null ? null : (
+        <span className="tabular-nums @2xl/main:hidden">
+          {date}
+          {account === null ? null : ' · '}
+        </span>
+      )}
+      {account}
+    </div>
+  );
+}
+
+/** A category as a colour dot and its name; Transfer with its own icon, as the mockup draws it. */
+function CategoryLabel({ category }: { readonly category: Category }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      {/* One slot for the dot and the icon, so every name starts at the same edge. */}
+      <span aria-hidden="true" className="inline-flex size-3.5 shrink-0 items-center justify-center">
+        {category.builtIn === 'transfer' ? (
+          <RepeatIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
+        ) : (
+          <span className={cn('size-2 rounded-full', categorySwatch(category.colour))} />
+        )}
+      </span>
+      {category.name}
+    </span>
+  );
+}

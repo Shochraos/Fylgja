@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError } from './api-errors';
@@ -85,11 +85,12 @@ export function transactionsPageQuery(params: TransactionsPageParams): Record<st
   };
 }
 
-/** One page of the transactions table with the count per filter. */
+/** One page of the transactions table with the count per filter; the previous answer stays while the next loads. */
 export function useTransactionsPage(params: TransactionsPageParams) {
   const query = transactionsPageQuery(params);
   return useQuery({
     queryKey: [...transactionsQueryKey, 'page', query],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const response = await api.api.transactions.$get({ query });
       if (response.status !== 200) throw await apiError(response);

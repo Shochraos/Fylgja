@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { SpendingCharts } from '@/components/categories/SpendingCharts';
+import { TransactionsCard } from '@/components/categories/TransactionsCard';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
@@ -13,14 +14,17 @@ import { useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
+import { todayInBerlin } from '@/lib/berlin-day';
 import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
+import { type PeriodChoice, periodRange } from '@/lib/spending-periods';
 import { useViewOptions } from '@/lib/view-options';
 
 // Spending by category and the transactions to sort (#45). Like the dashboard,
 // a user who sees no item at all gets the first run instead of the cards
 // (ruling 19); the cards themselves handle a user without a bank account of
-// their own.
+// their own. Both cards read one period, chosen on the charts and reset per
+// visit (ruling 5).
 export const Route = createFileRoute('/_app/categories')({
   ssr: false,
   head: () => ({ meta: [{ title: 'Categories · Finance Tracker' }] }),
@@ -41,6 +45,8 @@ function Categories() {
   const [added, setAdded] = useState<string | null>(null);
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const failure = overview.isError ? overview.error : view.isError ? view.error : null;
+  const today = todayInBerlin();
+  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'month', month: today.slice(0, 7) });
 
   return (
     <div className="grid gap-6 @xl/main:gap-8">
@@ -62,8 +68,8 @@ function Categories() {
         </>
       ) : (
         <>
-          <SpendingCharts overview={overview.data} options={view.options} />
-          {/* The transactions card goes here, below the charts (#45, Task 5). */}
+          <SpendingCharts overview={overview.data} options={view.options} choice={period} onChoiceChange={setPeriod} today={today} />
+          <TransactionsCard overview={overview.data} range={periodRange(period, today)} today={today} />
         </>
       )}
       <AddBankDialog
