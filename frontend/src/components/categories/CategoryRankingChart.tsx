@@ -2,7 +2,7 @@ import { ArrowDownRightIcon, ArrowUpRightIcon } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { Category, SpendingTotal } from '@/lib/category-reads';
 import { useShownAmount, useShownChange } from '@/lib/shown-amount';
-import { type Slice, type SpendingShape, shapeSpending } from '@/lib/spending-shape';
+import { largestSlice, type Slice, type SpendingShape, shapeSpending } from '@/lib/spending-shape';
 import { cn } from '@/lib/utils';
 import { sliceSwatch } from './slice-style';
 
@@ -48,7 +48,7 @@ function barWidth(minor: bigint, largest: bigint): string {
 export function CategoryRankingChart({ shape, comparison, period }: CategoryRankingChartProps) {
   const shown = useShownAmount();
   const { slices, income, currency } = shape;
-  const largest = slices.reduce<Slice | undefined>((top, slice) => (top === undefined || slice.minor > top.minor ? slice : top), undefined);
+  const largest = largestSlice(slices);
   // Pending is drawn last whatever its size; the ranking orders every slice by amount.
   const ranked = [...slices].sort((a, b) => (a.minor > b.minor ? -1 : a.minor < b.minor ? 1 : 0));
   const total = shown(shape.totalMinor.toString(), currency);

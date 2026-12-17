@@ -79,9 +79,17 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
           categories: categories.data.categories,
         });
   const period = `from ${rangeText(range.from, range.labelTo, locale, today)}`;
-  // The mockup names the total once, in the description: “€2,822.92 spent from 1 to 18 November”.
+  // The mockup names the total once, in the description: “€2,822.92 spent from 1–18 November”. A period with
+  // only income keeps its charts (Ranking lists the income), so the description says nothing was spent; only
+  // for a covered period, as the empty state does.
   const spent =
-    owns && shape !== null && shape.slices.length > 0 ? `${shown(shape.totalMinor.toString(), shape.currency)} spent ${period}` : null;
+    !owns || shape === null
+      ? null
+      : shape.slices.length > 0
+        ? `${shown(shape.totalMinor.toString(), shape.currency)} spent ${period}`
+        : shape.income.length > 0 && coverage(accounts, range, today).state !== 'partial'
+          ? `Nothing spent ${period}`
+          : null;
 
   return (
     <section aria-labelledby={headingId}>
@@ -96,7 +104,7 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
               <div className="flex items-center gap-2">
                 {currencies.length > 1 && currency !== null ? (
                   <Select value={currency} onValueChange={setChosenCurrency}>
-                    <SelectTrigger aria-label="Currency" size="sm">
+                    <SelectTrigger aria-label={`Currency: ${currency}`} size="sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent position="popper" align="end">
@@ -166,12 +174,19 @@ interface SpendingProps {
   readonly today: string;
 }
 
-/** The period's figures in one currency, or why there are none. */
+/**
+ * The period's figures in one currency, or why there are none. A period with income but no spending keeps
+ * the views: Ranking lists the income, the others say nothing was spent.
+ */
 function Spending({ shape, period, categories, options, range, accounts, today }: SpendingProps) {
   const [view, setView] = useState<View>('share');
   const covered = coverage(accounts, range, today);
 
-  if (shape === null || shape.slices.length === 0) return <NoSpending coverage={covered} range={range} today={today} />;
+  if (shape === null || (shape.slices.length === 0 && shape.income.length === 0))
+    return <NoSpending coverage={covered} range={range} today={today} />;
+  const spends = shape.slices.length > 0;
+  // The coverage note above the views already names the synced days.
+  const nothing = <NoSpending coverage={covered} range={range} today={today} noted />;
 
   return (
     <div className="flex flex-col gap-5">
@@ -185,18 +200,18 @@ function Spending({ shape, period, categories, options, range, accounts, today }
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="share">
-          <CategoryDonutChart shape={shape} period={period} />
-        </TabsContent>
+        <TabsContent value="share">{spends ? <CategoryDonutChart shape={shape} period={period} /> : nothing}</TabsContent>
         <TabsContent value="ranking">
           <RankingView shape={shape} categories={categories} range={range} accounts={accounts} today={today} period={period} />
         </TabsContent>
         <TabsContent value="time">
-          <TimelineView shape={shape} categories={categories} options={options} range={range} accounts={accounts} today={today} />
+          {spends ? (
+            <TimelineView shape={shape} categories={categories} options={options} range={range} accounts={accounts} today={today} />
+          ) : (
+            nothing
+          )}
         </TabsContent>
-        <TabsContent value="map">
-          <CategoryTreemap shape={shape} period={period} />
-        </TabsContent>
+        <TabsContent value="map">{spends ? <CategoryTreemap shape={shape} period={period} /> : nothing}</TabsContent>
       </Tabs>
     </div>
   );
@@ -206,10 +221,12 @@ interface NoSpendingProps {
   readonly coverage: Coverage;
   readonly range: PeriodRange;
   readonly today: string;
+  /** A coverage note above already names the synced days, so a not synced state leaves them out. */
+  readonly noted?: boolean;
 }
 
 /** Nothing spent: confirmed only for a covered period; otherwise what is not synced yet. */
-function NoSpending({ coverage: covered, range, today }: NoSpendingProps) {
+function NoSpending({ coverage: covered, range, today, noted = false }: NoSpendingProps) {
   const locale = useLocale();
   if (covered.state !== 'partial') {
     return (
@@ -219,7 +236,7 @@ function NoSpending({ coverage: covered, range, today }: NoSpendingProps) {
       />
     );
   }
-  return <NotSyncedYet coverage={covered} range={range} today={today} subject="totals" />;
+  return <NotSyncedYet coverage={covered} range={range} today={today} subject="totals" described={!noted} />;
 }
 
 interface RankingViewProps {

@@ -119,6 +119,8 @@ test.describe('spending charts', () => {
       new Date('2026-11-01T00:00:00Z'),
     );
     await expect(card.getByRole('combobox', { name: 'Period' })).toHaveText(shortMonth);
+    // Its name carries the period it shows.
+    await expect(card.getByRole('combobox', { name: 'Period' })).toHaveAccessibleName(`Period: ${shortMonth}`);
 
     const items = legend(card);
     const uncategorized = items.filter({ hasText: 'Uncategorized' });
@@ -252,6 +254,88 @@ test.describe('spending charts', () => {
     await expect(spentLine(card, euros(spentOf(totalsOf('2026-11-05', today))), '2026-11-05', today)).toBeVisible();
   });
 
+  test('a custom range refuses a start after the end and an empty day at the field', async ({ page }) => {
+    await openPage(page);
+    const card = chartsCard(page);
+    await card.getByRole('combobox', { name: 'Period' }).click();
+    await page.getByRole('option', { name: 'Custom range' }).click();
+
+    const range = page.getByRole('dialog', { name: 'Custom range' });
+    const from = range.getByLabel('From');
+    const to = range.getByLabel('To');
+    await from.fill('2026-11-20');
+    await to.fill('2026-11-10');
+    await range.getByRole('button', { name: 'Apply' }).click();
+    const order = range.getByText('Choose a start day before the end day.', { exact: true });
+    await expect(order).toBeVisible();
+    await expect(to).toHaveAttribute('aria-invalid', 'true');
+    await expect(to).toHaveAccessibleDescription('Choose a start day before the end day.');
+    await expect(range.getByText('Choose at most 366 days.', { exact: true })).toHaveCount(0);
+
+    await from.fill('');
+    await range.getByRole('button', { name: 'Apply' }).click();
+    await expect(range.getByText('Choose both days.', { exact: true })).toBeVisible();
+    await expect(from).toHaveAttribute('aria-invalid', 'true');
+    await expect(order).toHaveCount(0);
+    // Nothing was applied: the period stays November.
+    await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
+  });
+
+  test('the text alternatives name the largest slice even when it is Pending', async ({ page }) => {
+    const pendingMinor = novemberSpent * 2n;
+    await openPage(page, {
+      'GET /api/preferences/views/:page': viewOptionsWith(categoriesOptions({ includePending: true })),
+      'GET /api/spending': spendingWith((totals, request) =>
+        request.query.from === '2026-11-01' && request.query.pending === 'true'
+          ? [
+              ...totals.filter((total) => !total.pending),
+              { currency: 'EUR', categoryId: null, pending: true, spentMinor: pendingMinor.toString(), count: 1 },
+            ]
+          : totals,
+      ),
+    });
+    const card = chartsCard(page);
+    const total = novemberSpent + pendingMinor;
+    const largest = new RegExp(`: Pending is the largest at ${literal(percent(shareOf(pendingMinor, total)))}\\.`);
+    await expect(legend(card).filter({ hasText: 'Pending' })).toContainText(euros(pendingMinor));
+    await expect(tabPanel(card, 'Share').getByRole('img').first()).toHaveAttribute('aria-label', largest);
+
+    await card.getByRole('tab', { name: 'Ranking' }).click();
+    await expect(tabPanel(card, 'Ranking').getByRole('list').first()).toHaveAttribute(
+      'aria-label',
+      new RegExp(`largest first: Pending at ${literal(euros(pendingMinor))}\\.`),
+    );
+
+    await card.getByRole('tab', { name: 'Map' }).click();
+    await expect(tabPanel(card, 'Map').getByRole('img').first()).toHaveAttribute('aria-label', largest);
+  });
+
+  test('a period with only income keeps Ranking and says nothing was spent', async ({ page }) => {
+    const groceries = categoryId('Groceries');
+    await openPage(page, {
+      'GET /api/spending': () =>
+        ok({
+          totals: [{ currency: 'EUR', categoryId: groceries, pending: false, spentMinor: '-5000', count: 1 }],
+        } satisfies SpendingResponse),
+    });
+    const card = chartsCard(page);
+    const nothing = `Nothing spent from ${rangeOf('2026-11-01', today)}`;
+    await expect(card.getByText(nothing, { exact: true }).first()).toBeVisible();
+    await expect(card.getByRole('tab', { name: 'Share' })).toBeVisible();
+    await expect(tabPanel(card, 'Share').getByRole('heading', { name: nothing })).toBeVisible();
+
+    await card.getByRole('tab', { name: 'Ranking' }).click();
+    const income = tabPanel(card, 'Ranking').getByRole('listitem');
+    await expect(income).toHaveCount(1);
+    await expect(income).toContainText('Groceries');
+    await expect(income.getByText(signedEuros(5000n), { exact: true })).toHaveClass(/text-positive/);
+
+    await card.getByRole('tab', { name: 'Over time' }).click();
+    await expect(tabPanel(card, 'Over time').getByRole('heading', { name: nothing })).toBeVisible();
+    await card.getByRole('tab', { name: 'Map' }).click();
+    await expect(tabPanel(card, 'Map').getByRole('heading', { name: nothing })).toBeVisible();
+  });
+
   test('small shares stay apart when grouping is off', async ({ page }) => {
     await openPage(page, { 'GET /api/preferences/views/:page': viewOptionsWith(categoriesOptions({ groupSmallShares: false })) });
     const items = legend(chartsCard(page));
@@ -274,11 +358,13 @@ test.describe('spending charts', () => {
     const currency = card.getByRole('combobox', { name: 'Currency' });
     // The currency with the larger spending comes first.
     await expect(currency).toHaveText('EUR');
+    await expect(currency).toHaveAccessibleName('Currency: EUR');
     await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
 
     await currency.click();
     await page.getByRole('option', { name: 'USD' }).click();
     await expect(spentLine(card, formatAmount('5000', 'USD', locale), '2026-11-01', today)).toBeVisible();
+    await expect(currency).toHaveAccessibleName('Currency: USD');
     await expect(legend(card)).toHaveCount(1);
   });
 

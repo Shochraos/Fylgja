@@ -5,7 +5,7 @@ import { useLocale } from '@/lib/locale';
 import { useShownAmount } from '@/lib/shown-amount';
 import type { MonthCoverage } from '@/lib/spending-coverage';
 import { monthText, shortMonthText } from '@/lib/spending-labels';
-import { type Slice, shapeSpending } from '@/lib/spending-shape';
+import { largestSlice, type Slice, shapeSpending } from '@/lib/spending-shape';
 import { cn } from '@/lib/utils';
 import { seriesKey, sliceConfig, slicePaint, sliceSwatch } from './slice-style';
 
@@ -99,8 +99,7 @@ export function CategoryTimelineChart({ timeline, currency, synced }: CategoryTi
   const drawn = columns.filter(({ month }) => syncedOf(month) !== 'none');
   const sums = series.map((entry) => drawn.reduce((sum, column) => sum + (column.minor.get(entry.key) ?? 0n), 0n));
   const total = sums.reduce((sum, minor) => sum + minor, 0n);
-  const top = sums.reduce((best, minor, index) => (best === -1 || minor > (sums[best] ?? 0n) ? index : best), -1);
-  const largest = series[top];
+  const largest = largestSlice(series.map((entry, index) => ({ label: entry.label, minor: sums[index] ?? 0n })));
   const first = columns[0];
   const last = columns.at(-1);
   const span =
@@ -108,7 +107,7 @@ export function CategoryTimelineChart({ timeline, currency, synced }: CategoryTi
   const label =
     largest === undefined
       ? `Spending by month${span}: nothing spent.`
-      : `Spending by month${span}: ${largest.label} is the largest at ${shown((sums[top] ?? 0n).toString(), currency)}. Total ${shown(total.toString(), currency)}.`;
+      : `Spending by month${span}: ${largest.label} is the largest at ${shown(largest.minor.toString(), currency)}. Total ${shown(total.toString(), currency)}.`;
   const partlyNote =
     partly.length === 0
       ? ''

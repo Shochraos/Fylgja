@@ -153,6 +153,14 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
   };
 }
 
+/**
+ * The item with the largest `minor`, the first of equals; `undefined` for none. Other and Pending count
+ * like any slice, so every chart's text alternative names the same largest slice.
+ */
+export function largestSlice<T extends { readonly minor: bigint }>(items: readonly T[]): T | undefined {
+  return items.reduce<T | undefined>((top, item) => (top === undefined || item.minor > top.minor ? item : top), undefined);
+}
+
 /** The currencies of `totals`, alphabetical. */
 export function spendingCurrencies(totals: readonly SpendingTotal[]): string[] {
   return [...new Set(totals.map(({ currency }) => currency))].sort();

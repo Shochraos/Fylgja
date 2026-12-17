@@ -3,7 +3,7 @@ import { ChartContainer } from '@/components/ui/chart';
 import { useLocale } from '@/lib/locale';
 import { useShownAmount } from '@/lib/shown-amount';
 import { shareText } from '@/lib/spending-labels';
-import type { Slice, SpendingShape } from '@/lib/spending-shape';
+import { largestSlice, type Slice, type SpendingShape } from '@/lib/spending-shape';
 import { seriesKey, sliceConfig } from './slice-style';
 
 // Map: the period's slices as tiles whose area follows the amount. A tile is
@@ -52,7 +52,7 @@ export function CategoryTreemap({ shape, period }: CategoryTreemapProps) {
     minor: slice.minor.toString(),
     share: slice.share,
   }));
-  const [largest] = slices;
+  const largest = largestSlice(slices);
   const total = shown(shape.totalMinor.toString(), currency);
   const label =
     largest === undefined

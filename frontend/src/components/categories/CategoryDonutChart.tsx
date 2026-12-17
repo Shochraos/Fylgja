@@ -3,7 +3,7 @@ import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import { useLocale } from '@/lib/locale';
 import { useShownAmount } from '@/lib/shown-amount';
 import { shareText } from '@/lib/spending-labels';
-import type { SpendingShape } from '@/lib/spending-shape';
+import { largestSlice, type SpendingShape } from '@/lib/spending-shape';
 import { cn } from '@/lib/utils';
 import { sliceConfig, slicePaint, sliceSwatch } from './slice-style';
 
@@ -37,7 +37,7 @@ export function CategoryDonutChart({ shape, period }: CategoryDonutChartProps) {
     minor: slice.minor.toString(),
     share: slice.share,
   }));
-  const [largest] = slices;
+  const largest = largestSlice(slices);
   const label =
     largest === undefined
       ? `Share of spending ${period}: nothing spent.`

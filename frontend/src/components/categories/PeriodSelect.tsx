@@ -10,8 +10,8 @@ import { type DayRange, isReadableRange, type PeriodChoice, periodRange, recentM
 
 // The spending charts' period: the current month and the eleven before it,
 // "Last 3 months", "This year" and "Custom range", which opens two native date
-// inputs beside the select (ruling 6). A custom range past 366 days is refused
-// in the field; a start after the end is refused by the inputs' own bounds.
+// inputs beside the select (ruling 6). An empty day, a start after the end and
+// a range past 366 days are refused at the fields.
 
 interface PeriodSelectProps {
   readonly choice: PeriodChoice;
@@ -29,6 +29,7 @@ export function PeriodSelect({ choice, today, onChange }: PeriodSelectProps) {
   const anchor = useRef<HTMLDivElement>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const shown = periodRange(choice, today);
+  const shownText = periodText(choice, locale, today);
 
   const choose = (value: string) => {
     if (value === 'custom') {
@@ -45,8 +46,8 @@ export function PeriodSelect({ choice, today, onChange }: PeriodSelectProps) {
       <PopoverAnchor asChild>
         <div ref={anchor}>
           <Select value={selectValueOf(choice)} onValueChange={choose}>
-            <SelectTrigger aria-label="Period" size="sm" className="max-w-56">
-              <SelectValue>{periodText(choice, locale, today)}</SelectValue>
+            <SelectTrigger aria-label={`Period: ${shownText}`} size="sm" className="max-w-56">
+              <SelectValue>{shownText}</SelectValue>
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               {recentMonths(today).map((month) => (
@@ -87,41 +88,58 @@ interface CustomRangeFormProps {
   readonly onApply: (range: DayRange) => void;
 }
 
+/** Why a custom range cannot be applied. */
+type RangeProblem = 'empty' | 'order' | 'length';
+
+const problemText: Readonly<Record<RangeProblem, string>> = {
+  empty: 'Choose both days.',
+  order: 'Choose a start day before the end day.',
+  length: 'Choose at most 366 days.',
+};
+
+function problemOf({ from, to }: DayRange): RangeProblem | null {
+  if (from === '' || to === '') return 'empty';
+  if (from > to) return 'order';
+  return isReadableRange({ from, to }) ? null : 'length';
+}
+
 function CustomRangeForm({ initial, onApply }: CustomRangeFormProps) {
   const fromId = useId();
   const toId = useId();
   const errorId = useId();
   const [from, setFrom] = useState(initial.from);
   const [to, setTo] = useState(initial.to);
-  const [tooLong, setTooLong] = useState(false);
+  const [problem, setProblem] = useState<RangeProblem | null>(null);
+  // An empty day marks its own field; the order and the length mark the end day.
+  const fromInvalid = problem === 'empty' && from === '';
+  const toInvalid = (problem === 'empty' && to === '') || problem === 'order' || problem === 'length';
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    // The browser has checked both days and their order (`required`, `min`).
-    if (!isReadableRange({ from, to })) {
-      setTooLong(true);
-      return;
-    }
-    onApply({ from, to });
+    const found = problemOf({ from, to });
+    setProblem(found);
+    if (found === null) onApply({ from, to });
   };
 
   return (
-    <form onSubmit={submit}>
+    <form noValidate onSubmit={submit}>
       <FieldGroup>
-        <Field>
+        <Field data-invalid={fromInvalid || undefined}>
           <FieldLabel htmlFor={fromId}>From</FieldLabel>
           <Input
             id={fromId}
             type="date"
             required
             value={from}
+            aria-invalid={fromInvalid || undefined}
+            aria-describedby={fromInvalid ? errorId : undefined}
             onChange={(event) => {
               setFrom(event.target.value);
-              setTooLong(false);
+              setProblem(null);
             }}
           />
         </Field>
-        <Field data-invalid={tooLong || undefined}>
+        <Field data-invalid={toInvalid || undefined}>
           <FieldLabel htmlFor={toId}>To</FieldLabel>
           <Input
             id={toId}
@@ -129,15 +147,15 @@ function CustomRangeForm({ initial, onApply }: CustomRangeFormProps) {
             required
             min={from}
             value={to}
-            aria-invalid={tooLong || undefined}
-            aria-describedby={tooLong ? errorId : undefined}
+            aria-invalid={toInvalid || undefined}
+            aria-describedby={toInvalid ? errorId : undefined}
             onChange={(event) => {
               setTo(event.target.value);
-              setTooLong(false);
+              setProblem(null);
             }}
           />
-          {tooLong ? <FieldError id={errorId}>Choose at most 366 days.</FieldError> : null}
         </Field>
+        {problem === null ? null : <FieldError id={errorId}>{problemText[problem]}</FieldError>}
         <Button type="submit" size="sm" className="self-end">
           Apply
         </Button>

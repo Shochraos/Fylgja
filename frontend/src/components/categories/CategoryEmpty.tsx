@@ -39,14 +39,16 @@ interface NotSyncedYetProps {
   readonly range: DayRange;
   readonly today: string;
   readonly subject: CoverageSubject;
+  /** Whether to say which days are synced; `false` where a coverage note above says it. */
+  readonly described?: boolean;
 }
 
 /** Nothing found in a period that is not fully synced: not confirmed empty, only not synced yet. */
-export function NotSyncedYet({ coverage, range, today, subject }: NotSyncedYetProps) {
+export function NotSyncedYet({ coverage, range, today, subject, described = true }: NotSyncedYetProps) {
   const locale = useLocale();
   const needed = range.to < today ? range.to : today;
   const description =
-    coverage.to === null
+    !described || coverage.to === null
       ? undefined
       : coverage.to < needed
         ? `Bookings after ${dayText(coverage.to, locale, today)} are not synced yet`
