@@ -8,6 +8,11 @@ export interface ToastAction {
   /** The button text; also the screen reader's alternative text. */
   readonly label: string;
   readonly onAction: () => void;
+  /**
+   * Hands the focus back to the page once the action has closed the toast. Radix leaves it on the
+   * empty toast list otherwise; it runs only while the focus is there (or nowhere).
+   */
+  readonly returnFocus?: () => void;
 }
 
 export interface ToastContent {

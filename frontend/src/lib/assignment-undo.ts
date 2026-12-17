@@ -12,9 +12,10 @@ import { showToast } from './toast';
 // whose Undo puts every saved row back into its previous category, with one
 // request per previous value, Uncategorized included (spec, Transactions
 // card). A later assignment replaces the toast and its Undo (ruling 14), and
-// the toast of an earlier one that answers late is dropped. Creating from the
-// search text adds the category in the lowest free colour slot (ruling 15),
-// then assigns it.
+// the toast of an earlier one that answers late is dropped. Undo hands the
+// focus to the caller with the restored rows, since the closing toast takes it
+// along. Creating from the search text adds the category in the lowest free
+// colour slot (ruling 15), then assigns it.
 
 /** A booked row as it was before the assignment. */
 export interface AssignedRow {
@@ -54,8 +55,11 @@ export function failedText(outcome: Pick<AssignmentOutcome, 'saved' | 'error'>, 
 
 const bookingsIn = (groups: readonly Assignment[]) => groups.reduce((sum, group) => sum + group.bookings.length, 0);
 
-/** Assigns, creates and undoes with toasts; `busy` while any of them runs. */
-export function useCategoryAssignment(categories: readonly Category[]) {
+/**
+ * Assigns, creates and undoes with toasts; `busy` while any of them runs. `returnFocus` gets the rows an
+ * Undo restores, in the order they were assigned, once its toast has closed.
+ */
+export function useCategoryAssignment(categories: readonly Category[], returnFocus: (bookings: readonly string[]) => void) {
   const assignment = useAssignCategory();
   const creation = useCreateCategory();
   const latest = useRef(0);
@@ -90,7 +94,10 @@ export function useCategoryAssignment(categories: readonly Category[]) {
     const outcome = await save([{ bookings: rows.map(({ id }) => id), categoryId: target?.id ?? null }]);
     if (outcome === null || ticket !== latest.current) return outcome;
     const back = undoAssignments(rows, target?.id ?? null, new Set(outcome.savedBookings));
-    const action = back.length === 0 ? {} : { action: { label: 'Undo', onAction: () => void undo(back) } };
+    const restored = new Set(back.flatMap(({ bookings }) => bookings));
+    const restoredRows = rows.flatMap(({ id }) => (restored.has(id) ? [id] : []));
+    const action =
+      back.length === 0 ? {} : { action: { label: 'Undo', onAction: () => void undo(back), returnFocus: () => returnFocus(restoredRows) } };
     if (outcome.failed === 0) showToast({ title: movedText(rows.length, target), tone: 'success', ...action });
     else showToast({ title: failedText(outcome, rows.length), tone: 'failure', ...action });
     return outcome;

@@ -124,8 +124,17 @@ function Transactions({ groups, range, today }: TransactionsProps) {
     limit: size,
   });
   const categories = useCategories();
-  const assignment = useCategoryAssignment(categories.data?.categories ?? []);
   const heading = useRef<HTMLHeadingElement>(null);
+  // After Undo: the first restored row's picker (the one shown at this width), or the heading when that row is not listed.
+  const focusRestored = ([first]: readonly string[]) => {
+    const pickers =
+      first === undefined
+        ? []
+        : heading.current?.closest('section')?.querySelectorAll<HTMLElement>(`[data-booking="${CSS.escape(first)}"]`);
+    const picker = [...(pickers ?? [])].find((element) => element.checkVisibility());
+    (picker ?? heading.current)?.focus();
+  };
+  const assignment = useCategoryAssignment(categories.data?.categories ?? [], focusRestored);
   const answer = transactions.data;
   const total = answer?.counts[filter];
   const fresh = answer !== undefined && !transactions.isPlaceholderData;
@@ -137,6 +146,12 @@ function Transactions({ groups, range, today }: TransactionsProps) {
   }, [fresh, page, lastPage, setPage]);
 
   const covered = coverage(account === null ? accounts : [account], range, today);
+  const listed = answer !== undefined && categories.data !== undefined;
+  // An empty list waiting for its page (a page past the end) shows the skeleton.
+  const awaiting = total !== undefined && total > 0;
+  // The not synced empty state names the synced days itself; the warning line sits only above rows or a filter's own empty text.
+  const notSyncedEmpty = filter === 'all' && search.trim() === '' && covered.state === 'partial';
+  const warns = listed && (answer.transactions.length > 0 || (!awaiting && !notSyncedEmpty));
 
   // The ticked booked rows of this page, as they were before any assignment.
   const ticked: AssignedRow[] = (answer?.transactions ?? []).flatMap((entry) =>
@@ -161,7 +176,7 @@ function Transactions({ groups, range, today }: TransactionsProps) {
     <CardFrame headingRef={heading} action={<AccountSwitcher groups={groups} value={account?.id ?? null} onChange={setChosen} />}>
       <div className="flex flex-col gap-3 px-5">
         <TransactionFilters search={search} onSearch={setSearch} filter={filter} onFilter={setFilter} counts={answer?.counts} />
-        <CoverageNote coverage={covered} today={today} subject="rows" />
+        {warns ? <CoverageNote coverage={covered} today={today} subject="rows" /> : null}
         {ticked.length === 0 || categories.data === undefined ? null : (
           <BulkActionBar
             count={ticked.length}
@@ -173,9 +188,9 @@ function Transactions({ groups, range, today }: TransactionsProps) {
           />
         )}
       </div>
-      {answer !== undefined && categories.data !== undefined ? (
+      {listed ? (
         answer.transactions.length === 0 ? (
-          total !== undefined && total > 0 ? (
+          awaiting ? (
             <Loading />
           ) : (
             <CardContent>

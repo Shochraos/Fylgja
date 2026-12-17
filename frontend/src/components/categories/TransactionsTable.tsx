@@ -150,6 +150,7 @@ function EntryRow({ entry, category, categories, onPick, onCreate, showAccount, 
   const picker =
     entry.kind === 'pending' ? null : (
       <CategoryPicker
+        booking={entry.id}
         row={date === null ? description : `${description}, ${date}`}
         category={category}
         categories={categories}

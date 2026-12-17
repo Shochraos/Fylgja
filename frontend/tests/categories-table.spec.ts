@@ -381,10 +381,50 @@ test.describe('transactions table', () => {
     await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
     await expect(transactions.getByText(`Bookings after ${dayMonth('2026-11-17')} are not synced yet`, { exact: true })).toBeVisible();
     await expect(transactions.getByText(/^No bookings from/)).toHaveCount(0);
+    // The empty state says what is not synced; no warning line repeats it above.
+    const warning = transactions.getByText(
+      `Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+      { exact: true },
+    );
+    await expect(warning).toHaveCount(0);
 
-    // A filter's own text still says what it found.
+    // A filter's own text still says what it found, under the warning line.
     await transactions.getByRole('radiogroup', { name: 'Show' }).getByRole('radio', { name: 'No category 0' }).click();
     await expect(transactions.getByRole('heading', { name: 'Every booking has a category' })).toBeVisible();
+    await expect(warning).toHaveCount(1);
+  });
+
+  test('an empty table in a period before the first sync names the synced days once', async ({ page }) => {
+    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    await openPage(page, {
+      'GET /api/overview': () => ok(overviewCovering('2026-09-16', '2026-11-17')),
+      'GET /api/transactions': () => ok(empty),
+    });
+    await page.getByRole('main').getByRole('combobox', { name: 'Period' }).click();
+    await page.getByRole('option', { name: 'August 2026' }).click();
+    const transactions = card(page);
+    await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
+    await expect(
+      transactions.getByText(
+        `Synced from ${dayMonth('2026-09-16')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+  });
+
+  test('an empty table before any sync says not synced yet once', async ({ page }) => {
+    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    const neverRead: OverviewResponse = {
+      ...fixtureOverview,
+      banks: fixtureOverview.banks.map((group) => ({
+        ...group,
+        items: group.items.map((item) => (item.kind === 'account' ? { ...item, coveredFrom: null, through: null } : item)),
+      })),
+    };
+    await openPage(page, { 'GET /api/overview': () => ok(neverRead), 'GET /api/transactions': () => ok(empty) });
+    const transactions = card(page);
+    await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
+    await expect(transactions.getByText(/not synced yet/i)).toHaveCount(1);
   });
 
   test('a failed read shows the error and tries again', async ({ page }) => {

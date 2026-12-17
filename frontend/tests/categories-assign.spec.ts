@@ -116,6 +116,41 @@ test.describe('assigning categories', () => {
     expect(violations).toEqual([]);
   });
 
+  test('Undo by keyboard returns the focus to the restored row', async ({ page }) => {
+    const { writes } = await openPage(page);
+    await picker(page, 'Pizzeria Beispiel').click();
+    await combobox(page).getByRole('option', { name: 'Groceries' }).click();
+    const undo = toast(page).getByRole('button', { name: 'Undo' });
+    await expect(undo).toBeVisible();
+    // The closed combobox has handed the focus back to the picker.
+    await expect(picker(page, 'Pizzeria Beispiel')).toBeFocused();
+
+    await undo.focus();
+    await expect(undo).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => puts(writes).length).toBe(2);
+    await expect(toast(page)).toHaveCount(0);
+    await expect(picker(page, 'Pizzeria Beispiel')).toBeFocused();
+    await expectCategory(page, 'Pizzeria Beispiel', 'Eating out');
+  });
+
+  test('Undo returns the focus to the heading when the restored row is not listed', async ({ page }) => {
+    const { writes } = await openPage(page);
+    await card(page)
+      .getByRole('radiogroup', { name: 'Show' })
+      .getByRole('radio', { name: /^No category/ })
+      .click();
+    await picker(page, 'Rent November').click();
+    await combobox(page).getByRole('option', { name: 'Groceries' }).click();
+    // Rent November has a category now: it leaves the No category list.
+    await expect(rowOf(page, 'Rent November')).toHaveCount(0);
+
+    await toast(page).getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => puts(writes).length).toBe(2);
+    await expect(card(page).getByRole('heading', { name: 'Transactions' })).toBeFocused();
+    await expect(rowOf(page, 'Rent November')).toHaveCount(1);
+  });
+
   test('Remove category returns the booking to Uncategorized', async ({ page }) => {
     const { writes } = await openPage(page);
     await picker(page, 'Testbahn Ticket').click();

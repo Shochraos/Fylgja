@@ -26,7 +26,8 @@ export function BulkActionBar({ count, categories, busy, onPick, onCreate, onCle
       className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-accent px-3 py-2 text-accent-foreground"
     >
       <span className="text-sm font-medium tabular-nums">{count} selected</span>
-      <Popover open={open && !busy} onOpenChange={setOpen}>
+      {/* While the write runs nothing opens the list, so it cannot pop up once the write ends. */}
+      <Popover open={open && !busy} onOpenChange={(next) => setOpen(busy ? false : next)}>
         <PopoverTrigger asChild>
           <Button size="sm" aria-disabled={busy}>
             <TagsIcon aria-hidden="true" strokeWidth={1.75} />
