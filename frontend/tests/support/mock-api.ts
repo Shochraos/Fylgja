@@ -6,23 +6,30 @@ import {
   type AuthOptionsResponse,
   type BankLoginsResponse,
   type CategoriesResponse,
+  entryDay,
   fixtureAdminSettings,
+  fixtureBookingAccounts,
   fixtureCashBalance,
   fixtureCategories,
+  fixtureEntries,
   fixtureLogin,
   fixtureManualListing,
   fixtureMe,
   fixtureNetWorthHistory,
   fixtureOverview,
   fixturePreferences,
+  fixtureSpendingTotals,
   fixtureTransactions,
   fixtureUser,
   fixtureUsers,
   type ManualListingResponse,
+  type MonthlySpendingResponse,
   type NetWorthHistoryResponse,
   type OverviewResponse,
   type SetupResponse,
   type SignedInResponse,
+  type SpendingResponse,
+  type TransactionEntry,
   type TransactionsResponse,
   type ViewOptionsResponse,
 } from './fixtures';
@@ -84,7 +91,8 @@ const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: 
 /**
  * Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and the manual bank of
  * the fixture overview; the dashboard reads answer the fixture overview and a cash balance for whichever month is asked.
- * Every auth and admin write succeeds.
+ * Every auth and admin write succeeds. The categories, transactions and spending routes come from a fresh
+ * `categoryApi()` per `mockApi` call.
  */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
@@ -102,8 +110,6 @@ export const defaultMockApi: MockApi = {
   'GET /api/overview': () => ok(fixtureOverview satisfies OverviewResponse),
   'GET /api/cash-balance': ({ query }) => ok(fixtureCashBalance(query.month ?? todayInBerlin().slice(0, 7))),
   'GET /api/net-worth/history': () => ok(fixtureNetWorthHistory satisfies NetWorthHistoryResponse),
-  'GET /api/transactions': () => ok(fixtureTransactions satisfies TransactionsResponse),
-  'GET /api/categories': () => ok(fixtureCategories satisfies CategoriesResponse),
   'GET /api/profile/photo': () => notFound,
   'PATCH /api/profile': ({ body }) =>
     ok({
@@ -125,6 +131,270 @@ export const defaultMockApi: MockApi = {
   'POST /api/admin/users/:id/password-reset': () => ok({ temporaryPassword: 'tmp-Pa55word-fixture' }),
   'DELETE /api/admin/users/:id': () => ({ status: 204 }),
 };
+
+type Category = CategoriesResponse['categories'][number];
+
+const invalidRequest: MockReply = { status: 400, json: { error: 'invalidRequest' } };
+const refusal = (error: string): MockReply => ({ status: 400, json: { error } });
+
+const dayPattern = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the name rule refuses control characters.
+const controlCharacter = /[\u0000-\u001f\u007f-\u009f]/;
+const dayLength = 86_400_000;
+
+const isDay = (value: string | undefined): value is string =>
+  value !== undefined && dayPattern.test(value) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+
+/** `from` and `to` as the API's 366-day period rule takes them, or `undefined` when they break it. */
+function periodOf(from: string | undefined, to: string | undefined): { readonly from: string; readonly to: string } | undefined {
+  if (!isDay(from) || !isDay(to) || from > to) return undefined;
+  return (Date.parse(to) - Date.parse(from)) / dayLength + 1 <= 366 ? { from, to } : undefined;
+}
+
+function lastDayOfMonth(month: string): string {
+  const [year = 0, monthNumber = 0] = month.split('-').map(Number);
+  return `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, '0')}`;
+}
+
+function monthAfter(month: string): string {
+  const [year = 0, monthNumber = 0] = month.split('-').map(Number);
+  const first = new Date(Date.UTC(year, monthNumber, 1));
+  return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** The chosen account IDs (lower case); `undefined` for every owned account; `'invalid'` or `'notFound'` refusals. */
+function chosenAccounts(value: string | undefined): readonly string[] | undefined | 'invalid' | 'notFound' {
+  if (value === undefined) return undefined;
+  const ids = value.toLowerCase().split(',');
+  if (ids.length > 20 || ids.some((id) => !guidPattern.test(id))) return 'invalid';
+  return ids.every((id) => fixtureBookingAccounts.some((account) => account.id === id)) ? ids : 'notFound';
+}
+
+function accountReply(chosen: readonly string[] | undefined | 'invalid' | 'notFound'): MockReply | undefined {
+  if (chosen === 'invalid') return invalidRequest;
+  if (chosen === 'notFound') return notFound;
+  return undefined;
+}
+
+/** `newest`: by day, pending first on a day, pending by account and position, booked by descending ID. */
+function newestFirst(a: TransactionEntry, b: TransactionEntry): number {
+  const dayA = entryDay(a);
+  const dayB = entryDay(b);
+  if (dayA !== dayB) return dayA > dayB ? -1 : 1;
+  if (a.kind !== b.kind) return a.kind === 'pending' ? -1 : 1;
+  if (a.kind === 'pending' && b.kind === 'pending')
+    return a.account.id === b.account.id ? a.position - b.position : a.account.id < b.account.id ? -1 : 1;
+  if (a.kind === 'booked' && b.kind === 'booked') return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+  return 0;
+}
+
+const reservedNames = new Set(['transfer', 'uncategorized']);
+
+export interface CategoryApiOptions {
+  /** The day the entries are listed as of; default today in Berlin. Pass the pinned browser day of a test. */
+  readonly today?: string;
+  /** The categories at the start; default `fixtureCategories`. */
+  readonly categories?: readonly Category[];
+}
+
+export interface CategoryApi {
+  /** The categories, assignments, transactions and spending routes, for `mockApi`. */
+  readonly handlers: MockApi;
+  /** The categories as the next read returns them. */
+  categories(): Category[];
+  /** Every booking moved by `PUT /api/categories/assignments`, by booking ID. */
+  assignments(): ReadonlyMap<string, string | null>;
+  /** The entries of a range as the next read lists them, with every assignment and deletion applied. */
+  entries(range: { readonly from: string; readonly to: string }): TransactionEntry[];
+}
+
+/**
+ * A stateful stand-in for the category routes and the reads they change: writes change the categories and the
+ * bookings' categories that later reads of categories, transactions and spending answer. The transactions route
+ * honours every parameter over `fixtureEntries` of the requested period; without a period (the dashboard's call) it
+ * answers `fixtureTransactions` with the assignments applied. The spending routes sum the same entries.
+ */
+export function categoryApi({
+  today = todayInBerlin(),
+  categories: initial = fixtureCategories.categories,
+}: CategoryApiOptions = {}): CategoryApi {
+  let categories = initial.map((category) => ({ ...category }));
+  const assignments = new Map<string, string | null>();
+  let created = 0;
+
+  const sorted = () =>
+    [...categories].sort((a, b) =>
+      a.builtIn !== b.builtIn ? (a.builtIn === null ? 1 : -1) : a.name.toLowerCase().localeCompare(b.name.toLowerCase(), 'en'),
+    );
+  const transferId = () => categories.find(({ builtIn }) => builtIn === 'transfer')?.id ?? '';
+  const withState = (entry: TransactionEntry): TransactionEntry => {
+    if (entry.kind !== 'booked') return entry;
+    const assigned = assignments.has(entry.id) ? (assignments.get(entry.id) ?? null) : entry.categoryId;
+    const categoryId = assigned !== null && categories.some(({ id }) => id === assigned) ? assigned : null;
+    return { ...entry, categoryId };
+  };
+  const entries = (range: { readonly from: string; readonly to: string }) => fixtureEntries(range, today).map(withState);
+
+  /** The name rule of `parseCategoryName`, and no other category of the user by that name. */
+  const nameReason = (value: unknown, self?: string): string | undefined => {
+    if (typeof value !== 'string') return 'categoryNameInvalid';
+    const name = value.trim();
+    const length = [...name].length;
+    if (length < 1 || length > 100 || controlCharacter.test(name)) return 'categoryNameInvalid';
+    if (reservedNames.has(name.toLowerCase())) return 'categoryNameTaken';
+    const taken = categories.some(({ id, name: other }) => id !== self && other.toLowerCase() === name.toLowerCase());
+    return taken ? 'categoryNameTaken' : undefined;
+  };
+  const colourValid = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10;
+  const objectBody = (body: unknown): Record<string, unknown> =>
+    typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+
+  const handlers: MockApi = {
+    'GET /api/categories': () => ok({ categories: sorted() } satisfies CategoriesResponse),
+    'POST /api/categories': ({ body }) => {
+      const { name, colour } = objectBody(body);
+      const reason = nameReason(name) ?? (colourValid(colour) ? undefined : 'colourInvalid');
+      if (reason !== undefined) return refusal(reason);
+      if (categories.filter(({ builtIn }) => builtIn === null).length >= 100) return refusal('categoryLimitReached');
+      created += 1;
+      const id = `0c000000-0000-4000-8000-${String(created).padStart(12, '0')}`;
+      categories.push({ id, name: String(name).trim(), colour: Number(colour), builtIn: null });
+      return { status: 201, json: { id } };
+    },
+    'PATCH /api/categories/:id': ({ params, body }) => {
+      const change = objectBody(body);
+      if (change.name === undefined && change.colour === undefined) return invalidRequest;
+      const reason =
+        (change.name === undefined ? undefined : nameReason(change.name, params.id)) ??
+        (change.colour === undefined || colourValid(change.colour) ? undefined : 'colourInvalid');
+      if (reason !== undefined) return refusal(reason);
+      const category = categories.find(({ id }) => id === params.id);
+      if (category === undefined) return notFound;
+      if (category.builtIn !== null) return refusal('categoryBuiltIn');
+      categories = categories.map((item) =>
+        item.id === category.id
+          ? {
+              ...item,
+              ...(change.name === undefined ? {} : { name: String(change.name).trim() }),
+              ...(change.colour === undefined ? {} : { colour: Number(change.colour) }),
+            }
+          : item,
+      );
+      return { status: 204 };
+    },
+    'DELETE /api/categories/:id': ({ params }) => {
+      const category = categories.find(({ id }) => id === params.id);
+      if (category === undefined) return notFound;
+      if (category.builtIn !== null) return refusal('categoryBuiltIn');
+      categories = categories.filter(({ id }) => id !== category.id);
+      return { status: 204 };
+    },
+    'PUT /api/categories/assignments': ({ body }) => {
+      const { bookings, categoryId } = objectBody(body);
+      if (!Array.isArray(bookings) || bookings.length < 1 || bookings.length > 500 || !bookings.every((id) => typeof id === 'string'))
+        return invalidRequest;
+      if (categoryId !== null && typeof categoryId !== 'string') return invalidRequest;
+      if (categoryId !== null && !categories.some(({ id }) => id === categoryId)) return notFound;
+      for (const id of bookings as string[]) assignments.set(id, categoryId);
+      return { status: 204 };
+    },
+    'GET /api/transactions': ({ query }) => {
+      const limit = query.limit ?? '10';
+      const page = query.page ?? '1';
+      const filter = query.filter ?? 'all';
+      const sort = query.sort ?? 'newest';
+      const search = query.search?.trim();
+      if (!/^[1-9]\d{0,3}$/.test(limit) || Number(limit) > 50 || !/^[1-9]\d{0,4}$/.test(page) || Number(page) > 10_000)
+        return invalidRequest;
+      if (!['all', 'uncategorized', 'pending'].includes(filter) || !['newest', 'oldest'].includes(sort)) return invalidRequest;
+      if (search !== undefined && (search.length < 1 || search.length > 100)) return invalidRequest;
+      const chosen = chosenAccounts(query.accounts);
+      const refused = accountReply(chosen);
+      if (refused !== undefined) return refused;
+      if (query.from === undefined && query.to === undefined) {
+        // The dashboard's call: its fixed recent list, as the dashboard specs pin it.
+        return ok({
+          ...fixtureTransactions,
+          transactions: fixtureTransactions.transactions.map(withState),
+        } satisfies TransactionsResponse);
+      }
+      const period = periodOf(query.from, query.to);
+      if (period === undefined) return invalidRequest;
+      const needle = search?.toLowerCase();
+      const matching = entries(period).filter(
+        (entry) =>
+          (chosen === undefined || chosen.includes(entry.account.id)) &&
+          (needle === undefined || (entry.description?.toLowerCase().includes(needle) ?? false)),
+      );
+      const counts = {
+        all: matching.length,
+        uncategorized: matching.filter((entry) => entry.kind === 'booked' && entry.categoryId === null).length,
+        pending: matching.filter((entry) => entry.kind === 'pending').length,
+      };
+      const listed = matching
+        .filter((entry) =>
+          filter === 'pending'
+            ? entry.kind === 'pending'
+            : filter === 'uncategorized'
+              ? entry.kind === 'booked' && entry.categoryId === null
+              : true,
+        )
+        .sort(newestFirst);
+      if (sort === 'oldest') listed.reverse();
+      const size = Number(limit);
+      const start = (Number(page) - 1) * size;
+      const month = today.slice(0, 7);
+      const uncategorized = entries({ from: `${month}-01`, to: lastDayOfMonth(month) }).filter(
+        (entry) => entry.kind === 'booked' && entry.categoryId === null,
+      ).length;
+      return ok({ transactions: listed.slice(start, start + size), uncategorized, counts } satisfies TransactionsResponse);
+    },
+    'GET /api/spending': ({ query }) => {
+      const period = periodOf(query.from, query.to);
+      const pending = query.pending ?? 'false';
+      if (period === undefined || (pending !== 'true' && pending !== 'false')) return invalidRequest;
+      const chosen = chosenAccounts(query.accounts);
+      const refused = accountReply(chosen);
+      if (refused !== undefined) return refused;
+      const counted = entries(period).filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
+      return ok({
+        totals: fixtureSpendingTotals(counted, { pending: pending === 'true', transferId: transferId() }),
+      } satisfies SpendingResponse);
+    },
+    'GET /api/spending/monthly': ({ query }) => {
+      const { from, to } = query;
+      const pending = query.pending ?? 'false';
+      if (from === undefined || to === undefined || !monthPattern.test(from) || !monthPattern.test(to) || from > to) return invalidRequest;
+      if (pending !== 'true' && pending !== 'false') return invalidRequest;
+      const chosen = chosenAccounts(query.accounts);
+      const refused = accountReply(chosen);
+      if (refused !== undefined) return refused;
+      const months: string[] = [];
+      for (let month = from; month <= to; month = monthAfter(month)) months.push(month);
+      if (months.length > 36) return invalidRequest;
+      return ok({
+        months: months.map((month) => ({
+          month,
+          totals: fixtureSpendingTotals(
+            entries({ from: `${month}-01`, to: lastDayOfMonth(month) }).filter(
+              (entry) => chosen === undefined || chosen.includes(entry.account.id),
+            ),
+            { pending: pending === 'true', transferId: transferId() },
+          ),
+        })),
+      } satisfies MonthlySpendingResponse);
+    },
+  };
+
+  return {
+    handlers,
+    categories: sorted,
+    assignments: () => new Map(assignments),
+    entries,
+  };
+}
 
 interface CompiledRoute {
   readonly method: string;
@@ -168,7 +438,7 @@ function requestBody(route: Route): unknown {
 
 /** Installs the API mock on `page`; `overrides` replace or add handlers by key. */
 export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Promise<MockedApi> {
-  const merged: MockApi = { ...defaultMockApi };
+  const merged: MockApi = { ...defaultMockApi, ...categoryApi().handlers };
   for (const [key, handler] of Object.entries(overrides)) if (handler !== undefined) merged[key] = handler;
   const routes = compile(merged);
   const writes: MockRequest[] = [];

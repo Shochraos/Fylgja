@@ -1,0 +1,101 @@
+import { useQuery } from '@tanstack/react-query';
+import type { InferResponseType } from 'hono/client';
+import { type Api, api } from './api';
+import { apiError } from './api-errors';
+import { type Categories, transactionsQueryKey } from './dashboard-reads';
+import type { DayRange, MonthRange } from './spending-periods';
+
+// The Categories page's reads. The categories read (`useCategories`, key
+// `['categories']`) and the transactions root stay with the dashboard reads, so
+// each key has one owner; spending has its own root `['spending']`, which the
+// category writes and a finished bank run read again.
+
+export { useCategories } from './dashboard-reads';
+
+export type Category = Categories['categories'][number];
+export type Spending = InferResponseType<Api['api']['spending']['$get'], 200>;
+export type SpendingTotal = Spending['totals'][number];
+export type MonthlySpending = InferResponseType<Api['api']['spending']['monthly']['$get'], 200>;
+export type TransactionsPage = InferResponseType<Api['api']['transactions']['$get'], 200>;
+export type TransactionEntry = TransactionsPage['transactions'][number];
+export type BookedEntry = Extract<TransactionEntry, { kind: 'booked' }>;
+export type PendingEntry = Extract<TransactionEntry, { kind: 'pending' }>;
+
+export const spendingQueryKey = ['spending'] as const;
+
+export interface SpendingOptions {
+  /** Adds outgoing pending entries as Pending totals (`pending=true`). */
+  readonly pending: boolean;
+  /** `false` holds the read back; default `true`. */
+  readonly enabled?: boolean;
+}
+
+/** Spending per category and currency of every owned account over `range` (at most 366 days). */
+export function useSpending(range: DayRange, { pending, enabled = true }: SpendingOptions) {
+  return useQuery({
+    queryKey: [...spendingQueryKey, 'period', range.from, range.to, pending],
+    enabled,
+    queryFn: async () => {
+      const response = await api.api.spending.$get({ query: { from: range.from, to: range.to, pending: String(pending) } });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
+
+/** Spending per category and currency of every owned account for each month of `months` (`YYYY-MM`, at most 36). */
+export function useMonthlySpending(months: MonthRange, { pending, enabled = true }: SpendingOptions) {
+  return useQuery({
+    queryKey: [...spendingQueryKey, 'monthly', months.from, months.to, pending],
+    enabled,
+    queryFn: async () => {
+      const response = await api.api.spending.monthly.$get({ query: { from: months.from, to: months.to, pending: String(pending) } });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
+
+export type TransactionFilter = 'all' | 'uncategorized' | 'pending';
+export type TransactionSort = 'newest' | 'oldest';
+
+export interface TransactionsPageParams extends DayRange {
+  /** The chosen accounts; `null` is every account the user owns or co-owns. */
+  readonly accounts: readonly string[] | null;
+  /** The search text as typed; a blank one searches nothing. */
+  readonly search: string;
+  readonly filter: TransactionFilter;
+  readonly sort: TransactionSort;
+  /** From 1. */
+  readonly page: number;
+  /** Rows per page, 1 to 50. */
+  readonly limit: number;
+}
+
+/** The query string of a table page; a blank search and "all accounts" are left out (the API refuses a blank search). */
+export function transactionsPageQuery(params: TransactionsPageParams): Record<string, string> {
+  const search = params.search.trim();
+  return {
+    from: params.from,
+    to: params.to,
+    ...(params.accounts === null ? {} : { accounts: params.accounts.join(',') }),
+    ...(search === '' ? {} : { search }),
+    filter: params.filter,
+    sort: params.sort,
+    page: String(params.page),
+    limit: String(params.limit),
+  };
+}
+
+/** One page of the transactions table with the count per filter. */
+export function useTransactionsPage(params: TransactionsPageParams) {
+  const query = transactionsPageQuery(params);
+  return useQuery({
+    queryKey: [...transactionsQueryKey, 'page', query],
+    queryFn: async () => {
+      const response = await api.api.transactions.$get({ query });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
