@@ -11,6 +11,8 @@ export type CashBalance = InferResponseType<Api['api']['cash-balance']['$get'], 
 export type NetWorthHistory = InferResponseType<Api['api']['net-worth']['history']['$get'], 200>;
 export type RecentTransactions = InferResponseType<Api['api']['transactions']['$get'], 200>;
 export type Categories = InferResponseType<Api['api']['categories']['$get'], 200>;
+export type ForecastDays = InferResponseType<Api['api']['forecast']['days']['$get'], 200>;
+export type ForecastUpcoming = InferResponseType<Api['api']['forecast']['upcoming']['$get'], 200>;
 
 export const overviewQueryKey = ['overview'] as const;
 export const cashBalanceQueryKey = ['cash-balance'] as const;
@@ -19,6 +21,8 @@ export const transactionsQueryKey = ['transactions'] as const;
 export const categoriesQueryKey = ['categories'] as const;
 /** The Categories page's spending reads (`category-reads.ts`); defined here so the roots below need no import cycle. */
 export const spendingQueryKey = ['spending'] as const;
+/** The forecast reads; category writes read them again too, because categories decide transfers and income. */
+export const forecastQueryKey = ['forecast'] as const;
 
 /**
  * Every read that depends on the tracked items and their bookings; a finished bank run,
@@ -31,6 +35,7 @@ export const dashboardQueryRoots = [
   transactionsQueryKey,
   categoriesQueryKey,
   spendingQueryKey,
+  forecastQueryKey,
 ] as const;
 
 /** What the net-worth figures count: depots, and credit cards subtracted. */
@@ -107,5 +112,31 @@ export function useCategories() {
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },
+  });
+}
+
+/** The projected cash of each day of `month` (`YYYY-MM`) for the cash accounts `accounts`; `enabled` `false` holds the read back. */
+export function useForecastDays(month: string, accounts: readonly string[], enabled: boolean) {
+  return useQuery({
+    queryKey: [...forecastQueryKey, 'days', month, accounts],
+    queryFn: async () => {
+      const response = await api.api.forecast.days.$get({ query: { month, accounts: accounts.join(',') } });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+    enabled,
+  });
+}
+
+/** The next entries from tomorrow on and the next income for the cash accounts `accounts`; `enabled` `false` holds the read back. */
+export function useForecastUpcoming(accounts: readonly string[], enabled: boolean) {
+  return useQuery({
+    queryKey: [...forecastQueryKey, 'upcoming', accounts],
+    queryFn: async () => {
+      const response = await api.api.forecast.upcoming.$get({ query: { accounts: accounts.join(',') } });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+    enabled,
   });
 }

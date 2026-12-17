@@ -31,6 +31,7 @@ export interface StoredBookingRow {
   readonly amountMinor: bigint;
   readonly valueDate: string;
   readonly description: string | null;
+  readonly counterparty: string | null;
   readonly firstSeenRun: number;
   readonly lastSeenRun: number;
 }
@@ -93,6 +94,7 @@ const withMemory: WithHarness = async (run) => {
             amountMinor: row.amountMinor,
             valueDate: row.valueDate,
             description: row.description ?? null,
+            counterparty: row.counterparty ?? null,
             firstSeenRun: row.firstSeenRun,
             lastSeenRun: row.lastSeenRun,
           };
@@ -174,8 +176,15 @@ const withPostgres: WithHarness = async (run) => {
           };
         },
         booking: async (id) => {
-          const [row]: { amount: string; value_date: string; description: string | null; first: number; last: number }[] = await sql`
-            select b.amount_minor::text as amount, b.value_date::text, b.description,
+          const [row]: {
+            amount: string;
+            value_date: string;
+            description: string | null;
+            counterparty: string | null;
+            first: number;
+            last: number;
+          }[] = await sql`
+            select b.amount_minor::text as amount, b.value_date::text, b.description, b.counterparty,
               (select count(*)::int from sync_runs r where r.account_id = b.account_id and r.id <= b.first_seen_run) as first,
               (select count(*)::int from sync_runs r where r.account_id = b.account_id and r.id <= b.last_seen_run) as last
             from bookings b where b.id = ${id}`;
@@ -184,6 +193,7 @@ const withPostgres: WithHarness = async (run) => {
               amountMinor: BigInt(row.amount),
               valueDate: row.value_date,
               description: row.description,
+              counterparty: row.counterparty,
               firstSeenRun: row.first,
               lastSeenRun: row.last,
             }

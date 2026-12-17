@@ -1,0 +1,145 @@
+export const spendingBases = ['lastMonth', '3m', '12m'] as const;
+export type SpendingBasis = (typeof spendingBases)[number];
+export const eventRepeats = ['once', 'yearly'] as const;
+export type EventRepeat = (typeof eventRepeats)[number];
+export type EntryKind = 'income' | 'payment' | 'transfer' | 'planned';
+
+export interface Assumptions {
+  readonly spendingBasis: SpendingBasis;
+  readonly monthlyIncomeMinor: bigint | null;
+  readonly investmentReturn: string;
+  readonly cashWarningMinor: bigint | null;
+}
+
+export interface PlannedEvent {
+  readonly id: string;
+  readonly name: string;
+  readonly day: string;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+  readonly repeat: EventRepeat;
+}
+
+export interface CoveredAccount {
+  readonly id: string;
+  readonly currency: string;
+  readonly coveredFrom: string | null;
+  readonly through: string | null;
+}
+
+export interface CashAccount extends CoveredAccount {
+  readonly currentMinor: bigint | null;
+}
+
+/** `inMinor` ≥ 0 is the sum of inflows, `outMinor` ≤ 0 the sum of outflows. */
+export interface MonthCategorySum {
+  readonly accountId: string;
+  readonly month: string;
+  readonly currency: string;
+  readonly categoryId: string | null;
+  readonly transfer: boolean;
+  readonly inMinor: bigint;
+  readonly outMinor: bigint;
+}
+
+export interface HistoryBooking {
+  readonly accountId: string;
+  readonly bookingDate: string;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+  readonly counterparty: string | null;
+  readonly description: string | null;
+  readonly transfer: boolean;
+}
+
+export interface ForecastInput {
+  readonly today: string;
+  readonly months: number;
+  readonly cashAccounts: readonly CashAccount[];
+  readonly historyAccounts: readonly CoveredAccount[];
+  readonly sums: readonly MonthCategorySum[];
+  readonly bookings: readonly HistoryBooking[];
+  readonly events: readonly PlannedEvent[];
+  readonly assumptions: Assumptions;
+  readonly netWorthMinor: bigint;
+  readonly investmentsMinor: bigint;
+  readonly missing: readonly string[];
+}
+
+export interface RecurringEntry {
+  readonly id: string;
+  readonly accountId: string;
+  readonly kind: Exclude<EntryKind, 'planned'>;
+  readonly name: string;
+  readonly amountMinor: bigint;
+  readonly dayOfMonth: number;
+  readonly newestMonth: string;
+}
+
+export interface ScheduledEntry {
+  readonly day: string;
+  readonly kind: EntryKind;
+  readonly name: string;
+  readonly amountMinor: bigint;
+  readonly accountId: string | null;
+  readonly sourceId: string;
+}
+
+export interface BasisFigures {
+  readonly basis: SpendingBasis;
+  readonly available: boolean;
+  readonly incomeMinor: bigint | null;
+  readonly spendingMinor: bigint | null;
+}
+
+export interface ForecastDay {
+  readonly day: string;
+  readonly cashMinor: bigint;
+  readonly netWorthMinor: bigint;
+  readonly entries: readonly ScheduledEntry[];
+}
+
+export interface ForecastMonth {
+  readonly month: string;
+  readonly current: boolean;
+  readonly netWorthMinor: bigint;
+  readonly changeMinor: bigint;
+  readonly lowMinor: bigint;
+  readonly highMinor: bigint;
+  readonly investmentGrowthMinor: bigint;
+  readonly cashStartMinor: bigint;
+  readonly cashEndMinor: bigint;
+  readonly cashLow: { readonly day: string; readonly amountMinor: bigint };
+  readonly belowWarning: boolean;
+  readonly plannedEvents: number;
+}
+
+export type ForecastResult =
+  | { readonly status: 'notEnoughHistory'; readonly completeMonths: number; readonly requiredMonths: 2 }
+  | {
+      readonly status: 'ready';
+      readonly currency: string;
+      readonly today: string;
+      readonly anchor: string;
+      readonly start: { readonly netWorthMinor: bigint; readonly cashMinor: bigint; readonly investmentsMinor: bigint };
+      readonly missing: readonly string[];
+      readonly bases: readonly BasisFigures[];
+      readonly basis: SpendingBasis;
+      readonly assumptions: Assumptions;
+      readonly incomeMinor: bigint;
+      readonly spendingMinor: bigint;
+      readonly savedMinor: bigint;
+      readonly recurring: readonly (RecurringEntry & { readonly cash: boolean })[];
+      readonly plannedEvents: readonly PlannedEvent[];
+      readonly days: readonly ForecastDay[];
+      readonly months: readonly ForecastMonth[];
+      readonly summary: {
+        readonly netWorthMinor: bigint;
+        readonly changeMinor: bigint;
+        readonly lowMinor: bigint;
+        readonly highMinor: bigint;
+        readonly savedPerMonthMinor: bigint;
+        readonly investmentGrowthMinor: bigint;
+        readonly lowestCash: { readonly day: string; readonly amountMinor: bigint };
+      };
+    };

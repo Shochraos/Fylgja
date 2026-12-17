@@ -26,6 +26,9 @@ export type CashBalanceResponse = InferResponseType<Api['api']['cash-balance']['
 export type NetWorthHistoryResponse = InferResponseType<Api['api']['net-worth']['history']['$get'], 200>;
 export type TransactionsResponse = InferResponseType<Api['api']['transactions']['$get'], 200>;
 export type CategoriesResponse = InferResponseType<Api['api']['categories']['$get'], 200>;
+export type ForecastDaysResponse = InferResponseType<Api['api']['forecast']['days']['$get'], 200>;
+export type ForecastUpcomingResponse = InferResponseType<Api['api']['forecast']['upcoming']['$get'], 200>;
+export type ForecastEntry = Extract<ForecastUpcomingResponse, { status: 'ready' }>['entries'][number];
 
 export const fixtureUser: MeResponse['user'] = {
   id: '0b6c1a52-3f0e-4d7a-9c2b-5e8f1d4a7c01',
@@ -514,6 +517,50 @@ export function fixtureFlatCashBalance(month: string, amountMinor: string): Cash
     current: { amountMinor, observedAt: lastObserved },
   };
 }
+
+/** The salary the forecast expects on the 27th: the inflow `movementOn` books that day. */
+const salarySourceId = '7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918';
+
+function salaryOn(day: string): ForecastEntry {
+  return { day, kind: 'income', name: 'Salary', amountMinor: '210000', accountId: everydayAccountId, sourceId: salarySourceId };
+}
+
+/** The projected end-of-day cash on `day` after `today`: the trend's balance today, carried on by the same daily movement. */
+function projectedOn(day: string, today: string): string {
+  let balance = trendAccountsTotal;
+  for (let n = dayNumberOf(today) + 1; n <= dayNumberOf(day); n += 1) balance += movementOn(n);
+  return balance.toString();
+}
+
+/**
+ * The forecast of `month` for the default trend accounts, seen on `today`: no cash on and before today, then the
+ * cash `fixtureCashBalance` would reach, with the salary on the 27th, and the earliest lowest day after today.
+ */
+export function fixtureForecastDays(month: string, today: string = todayInBerlin()): ForecastDaysResponse {
+  const days = daysOf(month).map((day) =>
+    day > today
+      ? { day, cashMinor: projectedOn(day, today), entries: day.endsWith('-27') ? [salaryOn(day)] : [] }
+      : { day, cashMinor: null, entries: [] },
+  );
+  let lowest: { day: string; amountMinor: string } | null = null;
+  for (const { day, cashMinor } of days) {
+    if (cashMinor !== null && (lowest === null || BigInt(cashMinor) < BigInt(lowest.amountMinor))) lowest = { day, amountMinor: cashMinor };
+  }
+  return { status: 'ready', currency: 'EUR', month, days, lowest };
+}
+
+/** The next five salaries from tomorrow on, the first of them the next income. */
+export function fixtureForecastUpcoming(today: string = todayInBerlin()): ForecastUpcomingResponse {
+  const entries: ForecastEntry[] = [];
+  for (let month = today.slice(0, 7); entries.length < 5; month = monthAfter(month)) {
+    const day = `${month}-27`;
+    if (day > today) entries.push(salaryOn(day));
+  }
+  return { status: 'ready', currency: 'EUR', entries, nextIncome: entries[0] ?? null };
+}
+
+/** The forecast's answer before two complete months of history. */
+export const fixtureNotEnoughHistory = { status: 'notEnoughHistory', completeMonths: 1, requiredMonths: 2 } as const;
 
 /**
  * Twelve month ends and today: two before the first sync, then a first month

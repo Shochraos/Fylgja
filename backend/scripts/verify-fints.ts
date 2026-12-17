@@ -62,6 +62,7 @@ interface StoredRow {
   readonly currency: string;
   readonly description: string | null;
   readonly reference: string | null;
+  readonly counterparty: string | null;
 }
 
 const storeAccount = ({ accountKey, iban }: { readonly accountKey: string; readonly iban: string }) => ({
@@ -101,7 +102,7 @@ async function storedState(sql: SQL): Promise<string> {
     s.window_from::text, s.window_to::text, s.through::text
     from sync_state s join accounts a on a.id = s.account_id join bank_logins l on l.id = a.login_id`;
   const rows = await sql`select id, booking_date::text, value_date::text, amount_minor::text, currency, description,
-    bank_reference, match_key, occurrence, text_digest, reference_digest, last_seen_run::text from bookings order by id`;
+    bank_reference, counterparty, match_key, occurrence, text_digest, reference_digest, last_seen_run::text from bookings order by id`;
   const snapshots = await sql`select count(*)::int as count from balance_snapshots`;
   const closings = await sql`select id::text, sync_run_id::text, day::text, amount_minor::text, currency from closing_balances order by id`;
   return JSON.stringify({ state, rows, snapshots, closings });
@@ -120,7 +121,7 @@ async function closingStored(sql: SQL, scenario: keyof typeof fixtureClosing): P
 
 async function storedBookings(sql: SQL): Promise<Map<string, SyncedBooking>> {
   const rows: StoredRow[] = await sql`select id, booking_date::text as date, value_date::text as value,
-    amount_minor::text as amount, currency, description, bank_reference as reference from bookings`;
+    amount_minor::text as amount, currency, description, bank_reference as reference, counterparty from bookings`;
   return new Map(
     rows.map((row): [string, SyncedBooking] => [
       row.id,
@@ -132,6 +133,7 @@ async function storedBookings(sql: SQL): Promise<Map<string, SyncedBooking>> {
         entryStatus: 'booked',
         ...(row.reference === null ? {} : { bankReference: row.reference }),
         ...(row.description === null ? {} : { description: row.description }),
+        ...(row.counterparty === null ? {} : { counterparty: row.counterparty }),
         id: row.id,
       },
     ]),

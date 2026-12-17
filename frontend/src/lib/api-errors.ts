@@ -57,6 +57,7 @@ const knownReasons = {
   amountInvalid: true,
   dayInvalid: true,
   manualLimitReached: true,
+  eventLimitReached: true,
   userNotFound: true,
   alreadyShared: true,
   ibanTracked: true,

@@ -5,6 +5,7 @@ import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useTrendProjection } from '@/hooks/use-trend-projection';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { useSyncLogins } from '@/lib/bank-login-actions';
@@ -13,7 +14,15 @@ import { todayInBerlin } from '@/lib/berlin-day';
 import { type CashBalance, type Overview, useCashBalance } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
-import { type MonthTrend, monthTrend, oldestTrendMonth, shiftMonth, trendLogins } from '@/lib/month-trend';
+import {
+  chartProjection,
+  type MonthTrend,
+  monthTrend,
+  oldestTrendMonth,
+  shiftMonth,
+  type TrendProjection,
+  trendLogins,
+} from '@/lib/month-trend';
 import { useAmountsHidden, useShownAmount, useShownChange } from '@/lib/shown-amount';
 import type { BankLogin } from '@/lib/sync-state';
 import { cn } from '@/lib/utils';
@@ -22,9 +31,12 @@ import { BalanceTrendChart } from './BalanceTrendChart';
 import { changeTone } from './change-tone';
 import { HeadlineAmount } from './HeadlineAmount';
 import { MonthPager, monthLabel } from './MonthPager';
+import { ProjectionFigures } from './ProjectionFigures';
+import { TrendLegend } from './TrendLegend';
 
 // The dashboard's month trend: the cash balance of one month, its figures,
-// the stepped chart and the state the month's data is in.
+// the stepped chart and the state the month's data is in; in the current
+// month also the projection to the month end.
 
 interface MonthTrendCardProps {
   readonly options: DashboardViewOptions;
@@ -41,6 +53,13 @@ export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
   const cash = useCashBalance(month, options.trendAccounts);
   const trend = cash.data === undefined ? null : monthTrend(cash.data, today);
   const charted = trend !== null && trend.state !== 'notSynced' && trend.state !== 'noAccounts';
+  const projection = useTrendProjection({
+    month,
+    current: newest,
+    shown: options.showProjection,
+    overview,
+    trendAccounts: options.trendAccounts,
+  });
 
   return (
     <section aria-labelledby={headingId}>
@@ -50,7 +69,12 @@ export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
             Cash balance in {monthLabel(month, locale)}
           </h2>
           <MonthPager month={month} newest={newest} oldest={oldestTrendMonth(newest)} onChange={setMonth} />
-          {charted ? <TrendLegend previous={options.compareLastMonth ? monthName(shiftMonth(month, -1), locale) : null} /> : null}
+          {charted ? (
+            <TrendLegend
+              projected={projection?.state === 'ready'}
+              previous={options.compareLastMonth ? monthName(shiftMonth(month, -1), locale) : null}
+            />
+          ) : null}
         </div>
         <CardContent>
           <div className="flex flex-col gap-5">
@@ -63,7 +87,7 @@ export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
                 onRetry={() => void cash.refetch()}
               />
             ) : trend === null ? null : (
-              <TrendBody cash={cash.data} trend={trend} today={today} options={options} overview={overview} />
+              <TrendBody cash={cash.data} trend={trend} today={today} options={options} overview={overview} projection={projection} />
             )}
           </div>
         </CardContent>
@@ -75,23 +99,6 @@ export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
 /** `"2026-11"` → `"November"`. */
 function monthName(month: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
-}
-
-function TrendLegend({ previous }: { readonly previous: string | null }) {
-  return (
-    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      <li className="flex items-center gap-1.5">
-        <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-chart-1" />
-        Balance
-      </li>
-      {previous === null ? null : (
-        <li className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="w-4 border-t-2 border-dotted border-muted-foreground" />
-          {previous}
-        </li>
-      )}
-    </ul>
-  );
 }
 
 function TrendSkeleton() {
@@ -112,10 +119,12 @@ interface TrendBodyProps {
   readonly today: string;
   readonly options: DashboardViewOptions;
   readonly overview: Overview;
+  /** The current month's projection; `null` in a past month, with the option off or before it is read. */
+  readonly projection: TrendProjection | null;
 }
 
 /** The card below its pager, in the state the month's data is in. */
-function TrendBody({ cash, trend, today, options, overview }: TrendBodyProps) {
+function TrendBody({ cash, trend, today, options, overview, projection }: TrendBodyProps) {
   const locale = useLocale();
   const shown = useShownAmount();
   const hidden = useAmountsHidden();
@@ -155,6 +164,7 @@ function TrendBody({ cash, trend, today, options, overview }: TrendBodyProps) {
               {trend.versus === null ? null : (
                 <Figure label={`Versus ${day(trend.versus.day)}`} amountMinor={trend.versus.amountMinor} currency={currency} />
               )}
+              {projection === null ? null : <ProjectionFigures projection={projection} currency={currency} today={today} />}
             </>
           ) : (
             <Figure label={`Over ${monthName(cash.month, locale)}`} amountMinor={trend.overMonth} currency={currency} />
@@ -173,6 +183,7 @@ function TrendBody({ cash, trend, today, options, overview }: TrendBodyProps) {
         shadeWeekends={options.shadeWeekends}
         previousLabel={monthName(shiftMonth(cash.month, -1), locale)}
         label={trendFinding(finding)}
+        projection={isCurrent && projection?.state === 'ready' ? chartProjection(cash, projection, today) : null}
       />
     </>
   );

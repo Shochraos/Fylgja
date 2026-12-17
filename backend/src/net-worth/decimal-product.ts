@@ -4,7 +4,7 @@ function rescaled(decimal: ScaledDecimal, scale: number): bigint {
   return decimal.value * 10n ** BigInt(scale - decimal.scale);
 }
 
-function roundHalfAwayFromZero(value: bigint, divisor: bigint): bigint {
+export function roundHalfAwayFromZero(value: bigint, divisor: bigint): bigint {
   const magnitude = value < 0n ? -value : value;
   const quotient = magnitude / divisor;
   const rounded = (magnitude % divisor) * 2n >= divisor ? quotient + 1n : quotient;
@@ -32,4 +32,15 @@ export function roundedMinor(decimal: ScaledDecimal, digits: number): bigint | u
 export function productMinor(left: string, right: string, digits: number): bigint | undefined {
   const product = decimalProduct(left, right);
   return product ? roundedMinor(product, digits) : undefined;
+}
+
+const monthsPerYearInHundredthPercent = 120000n;
+
+/** `base` after `months` months at the nominal yearly `returnPercent`, compounded monthly, rounded once. */
+export function compoundedValue(base: bigint, returnPercent: string, months: number): bigint | undefined {
+  const rate = scaledDecimal(returnPercent);
+  if (!rate || rate.scale > 2 || !Number.isSafeInteger(months) || months < 0) return undefined;
+  const factor = monthsPerYearInHundredthPercent + rescaled(rate, 2);
+  const exponent = BigInt(months);
+  return roundHalfAwayFromZero(base * factor ** exponent, monthsPerYearInHundredthPercent ** exponent);
 }

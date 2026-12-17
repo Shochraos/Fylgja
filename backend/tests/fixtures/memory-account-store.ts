@@ -99,7 +99,7 @@ export function emptyBankData(): MemoryBankData {
 }
 
 function withoutText(booking: MemoryBooking): MemoryBooking {
-  const { description: _description, bankReference: _bankReference, ...rest } = booking;
+  const { description: _description, bankReference: _bankReference, counterparty: _counterparty, ...rest } = booking;
   return rest;
 }
 
@@ -292,12 +292,13 @@ export class MemoryAccountStore implements BankStore {
     const taken = new Map([...bookings.values()].map((booking) => [`${booking.matchKey}/${booking.occurrence}`, booking.id]));
     for (const booking of delivery.bookings) {
       const previous = bookings.get(booking.id);
-      const { description, bankReference, textDigest, referenceDigest } = booking;
+      const { description, bankReference, counterparty, textDigest, referenceDigest } = booking;
       const stored: MemoryBooking = previous
         ? Object.freeze({
             ...withoutText(previous),
             ...(description === undefined ? {} : { description }),
             ...(bankReference === undefined ? {} : { bankReference }),
+            ...(counterparty === undefined ? {} : { counterparty }),
             textDigest,
             referenceDigest,
             lastSeenRun: runId,

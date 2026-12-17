@@ -51,6 +51,58 @@ function byAccount(rows: readonly EntryRow[]): Map<string, ManualEntryFigures[]>
   return grouped;
 }
 
+/** The user's manual banks and every manual account they can read with its entries, inside the caller's transaction. */
+export async function manualFiguresIn(tx: Transaction, userId: string, since: string): Promise<ManualHoldings> {
+  const banks = await tx
+    .select({ id: manualBanks.id, name: manualBanks.name })
+    .from(manualBanks)
+    .where(eq(manualBanks.userId, userId))
+    .orderBy(asc(manualBanks.createdAt), asc(manualBanks.id));
+  const rows = await tx
+    .select({
+      id: manualAccounts.id,
+      role: manualAccountAccess.role,
+      bankId: manualAccounts.bankId,
+      displayName: manualAccounts.displayName,
+      accountKind: manualAccounts.kind,
+      currency: manualAccounts.currency,
+      ...sharerColumns,
+    })
+    .from(manualAccounts)
+    .innerJoin(manualAccountAccess, readableAccess(userId))
+    .leftJoin(sharer, sharerOf(manualAccountAccess.grantedBy))
+    .orderBy(asc(manualAccounts.createdAt), asc(manualAccounts.id));
+  if (rows.length === 0) return { banks, accounts: [] };
+  const entries = byAccount(
+    await manualEntriesOf(
+      tx,
+      rows.map(({ id }) => id),
+      since,
+    ),
+  );
+  return {
+    banks,
+    accounts: rows.map(withSharedBy).map((row) => {
+      const own = entries.get(row.id.toLowerCase()) ?? [];
+      return { ...row, bankId: ownBankId(row), entries: own, latest: newestEntry(own) };
+    }),
+  };
+}
+
+async function manualEntriesOf(tx: Transaction, ids: readonly string[], since: string): Promise<EntryRow[]> {
+  const before = await tx
+    .selectDistinctOn([manualEntries.accountId], entryColumns)
+    .from(manualEntries)
+    .where(and(inArray(manualEntries.accountId, [...ids]), lte(manualEntries.day, since)))
+    .orderBy(manualEntries.accountId, desc(manualEntries.day));
+  const after = await tx
+    .select(entryColumns)
+    .from(manualEntries)
+    .where(and(inArray(manualEntries.accountId, [...ids]), gt(manualEntries.day, since)))
+    .orderBy(manualEntries.accountId, asc(manualEntries.day));
+  return [...before, ...after];
+}
+
 export class PostgresManualReads {
   readonly #db: Database;
 
@@ -59,57 +111,6 @@ export class PostgresManualReads {
   }
 
   figures(userId: string, since: string): Promise<ManualHoldings> {
-    return this.#db.transaction((tx) => this.#figures(tx, userId, since), snapshotRead);
-  }
-
-  async #figures(tx: Transaction, userId: string, since: string): Promise<ManualHoldings> {
-    const banks = await tx
-      .select({ id: manualBanks.id, name: manualBanks.name })
-      .from(manualBanks)
-      .where(eq(manualBanks.userId, userId))
-      .orderBy(asc(manualBanks.createdAt), asc(manualBanks.id));
-    const rows = await tx
-      .select({
-        id: manualAccounts.id,
-        role: manualAccountAccess.role,
-        bankId: manualAccounts.bankId,
-        displayName: manualAccounts.displayName,
-        accountKind: manualAccounts.kind,
-        currency: manualAccounts.currency,
-        ...sharerColumns,
-      })
-      .from(manualAccounts)
-      .innerJoin(manualAccountAccess, readableAccess(userId))
-      .leftJoin(sharer, sharerOf(manualAccountAccess.grantedBy))
-      .orderBy(asc(manualAccounts.createdAt), asc(manualAccounts.id));
-    if (rows.length === 0) return { banks, accounts: [] };
-    const entries = byAccount(
-      await this.#entries(
-        tx,
-        rows.map(({ id }) => id),
-        since,
-      ),
-    );
-    return {
-      banks,
-      accounts: rows.map(withSharedBy).map((row) => {
-        const own = entries.get(row.id.toLowerCase()) ?? [];
-        return { ...row, bankId: ownBankId(row), entries: own, latest: newestEntry(own) };
-      }),
-    };
-  }
-
-  async #entries(tx: Transaction, ids: readonly string[], since: string): Promise<EntryRow[]> {
-    const before = await tx
-      .selectDistinctOn([manualEntries.accountId], entryColumns)
-      .from(manualEntries)
-      .where(and(inArray(manualEntries.accountId, [...ids]), lte(manualEntries.day, since)))
-      .orderBy(manualEntries.accountId, desc(manualEntries.day));
-    const after = await tx
-      .select(entryColumns)
-      .from(manualEntries)
-      .where(and(inArray(manualEntries.accountId, [...ids]), gt(manualEntries.day, since)))
-      .orderBy(manualEntries.accountId, asc(manualEntries.day));
-    return [...before, ...after];
+    return this.#db.transaction((tx) => manualFiguresIn(tx, userId, since), snapshotRead);
   }
 }

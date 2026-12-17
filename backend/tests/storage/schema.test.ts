@@ -28,12 +28,14 @@ const tables = [
   'depot_holdings',
   'depot_statements',
   'depots',
+  'forecast_assumptions',
   'manual_account_access',
   'manual_accounts',
   'manual_banks',
   'manual_entries',
   'oidc_flows',
   'pending_bookings',
+  'planned_events',
   'sessions',
   'sync_runs',
   'sync_state',
@@ -162,7 +164,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         expect(schemaTables.map((table): string => getTableName(table)).sort()).toEqual(tables);
         expect(await listTables()).toEqual(tables);
         const indexes = schemaTables.flatMap((table) => getTableConfig(table).indexes.map((index) => index.config.name ?? '')).sort();
-        expect(indexes.length).toBe(13);
+        expect(indexes.length).toBe(14);
         expect(
           (
             (await sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ${sql(indexes)} order by indexname`) as {

@@ -123,6 +123,7 @@ function isStoredBooking(booking: StoredBooking, currency: string): booking is B
     booking.entryStatus === 'booked' &&
     isOptionalText(booking.description) &&
     isOptionalText(booking.bankReference) &&
+    isOptionalText(booking.counterparty) &&
     isDigest(booking.matchKey) &&
     Number.isSafeInteger(booking.occurrence) &&
     booking.occurrence >= 1 &&

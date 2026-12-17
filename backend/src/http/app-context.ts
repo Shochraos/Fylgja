@@ -15,6 +15,8 @@ import { PostgresBankLogins } from '../storage/postgres-bank-logins';
 import { PostgresBookingExport } from '../storage/postgres-booking-export';
 import { PostgresCategories } from '../storage/postgres-categories';
 import { PostgresDepotReads } from '../storage/postgres-depot-reads';
+import { PostgresForecastReads } from '../storage/postgres-forecast-reads';
+import { PostgresForecastSettings } from '../storage/postgres-forecast-settings';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
 import { PostgresLoginRuns } from '../storage/postgres-login-runs';
 import { PostgresManualAccounts } from '../storage/postgres-manual-accounts';
@@ -62,6 +64,8 @@ export interface AppContext {
   readonly manualAccounts: PostgresManualAccounts;
   readonly manualEntries: PostgresManualEntries;
   readonly categories: PostgresCategories;
+  readonly forecastSettings: PostgresForecastSettings;
+  readonly forecastReads: PostgresForecastReads;
   readonly spendingReads: PostgresSpendingReads;
   readonly transactionReads: PostgresTransactionReads;
   readonly shares: PostgresShares;
@@ -126,6 +130,8 @@ export function createAppContext(
     manualAccounts: new PostgresManualAccounts(db),
     manualEntries: new PostgresManualEntries(db),
     categories: new PostgresCategories(db),
+    forecastSettings: new PostgresForecastSettings(db),
+    forecastReads: new PostgresForecastReads(db),
     spendingReads: new PostgresSpendingReads(db),
     transactionReads: new PostgresTransactionReads(db),
     shares: new PostgresShares(db),

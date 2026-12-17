@@ -338,6 +338,7 @@ export class PostgresAccountStore implements BankStore {
             entryStatus: booking.entryStatus,
             description: booking.description ?? null,
             bankReference: booking.bankReference ?? null,
+            counterparty: booking.counterparty ?? null,
             matchKey: booking.matchKey,
             occurrence: booking.occurrence,
             textDigest: booking.textDigest,
@@ -352,6 +353,7 @@ export class PostgresAccountStore implements BankStore {
           set: {
             description: sql`excluded.description`,
             bankReference: sql`excluded.bank_reference`,
+            counterparty: sql`excluded.counterparty`,
             textDigest: sql`excluded.text_digest`,
             referenceDigest: sql`excluded.reference_digest`,
             lastSeenRun: sql`excluded.last_seen_run`,

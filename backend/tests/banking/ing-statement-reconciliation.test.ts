@@ -122,7 +122,7 @@ test.each([
   },
 );
 
-const shop = { ...purchase, description: 'Fixture shop' };
+const shop = { ...purchase, description: 'Fixture shop', counterparty: 'Fixture merchant' };
 const credit = { ...refund, description: 'Fixture refund' };
 
 type StatementBalance = readonly [amount: string, debit: boolean, day: string];
@@ -226,6 +226,14 @@ for (const format of formats) {
     expect(historical.bookings).toEqual([shop, shop]);
     expect(historical.balance).toEqual(bookedBalance);
     expect(historical.closingBalance).toEqual({ day: '2026-01-28', amountMinor: 7532n, currency: 'EUR' });
+  });
+
+  test(`${format}: keeps no counterparty when the statement's name is blank`, async () => {
+    const [search, blank] = format === 'mt940' ? ['?32Fixture merchant', '?32   '] : ['<Nm>Fixture merchant</Nm>', '<Nm> </Nm>'];
+    const result = await editStatement(format, 'initial', (payload) => replace(payload, search, blank));
+    complete(result);
+    const unnamed = { ...purchase, description: 'Fixture shop' };
+    expect(result.bookings).toEqual([unnamed, unnamed]);
   });
 
   test(`${format}: returns the last statement's closing balance for ${format === 'mt940' ? 'HKKAZ' : 'HKCAZ'}`, async () => {
