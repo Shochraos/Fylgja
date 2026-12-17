@@ -1,7 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { useBankLogins } from '@/lib/bank-logins';
-import { spendingQueryKey } from '@/lib/category-reads';
 import { dashboardQueryRoots } from '@/lib/dashboard-reads';
 
 /**
@@ -21,6 +20,6 @@ export function useRefreshAfterRuns(): void {
     if (before === null) return;
     const ended = logins.some(({ id, run }) => run === null && before.has(id));
     if (!ended) return;
-    for (const queryKey of [...dashboardQueryRoots, spendingQueryKey]) void queryClient.invalidateQueries({ queryKey });
+    for (const queryKey of dashboardQueryRoots) void queryClient.invalidateQueries({ queryKey });
   }, [logins, queryClient]);
 }

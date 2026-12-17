@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError } from './api-errors';
-import { type Categories, transactionsQueryKey } from './dashboard-reads';
+import { type Categories, spendingQueryKey, transactionsQueryKey } from './dashboard-reads';
 import type { DayRange, MonthRange } from './spending-periods';
 
 // The Categories page's reads. The categories read (`useCategories`, key
@@ -10,7 +10,7 @@ import type { DayRange, MonthRange } from './spending-periods';
 // each key has one owner; spending has its own root `['spending']`, which the
 // category writes and a finished bank run read again.
 
-export { useCategories } from './dashboard-reads';
+export { spendingQueryKey, useCategories } from './dashboard-reads';
 
 export type Category = Categories['categories'][number];
 export type Spending = InferResponseType<Api['api']['spending']['$get'], 200>;
@@ -20,8 +20,6 @@ export type TransactionsPage = InferResponseType<Api['api']['transactions']['$ge
 export type TransactionEntry = TransactionsPage['transactions'][number];
 export type BookedEntry = Extract<TransactionEntry, { kind: 'booked' }>;
 export type PendingEntry = Extract<TransactionEntry, { kind: 'pending' }>;
-
-export const spendingQueryKey = ['spending'] as const;
 
 export interface SpendingOptions {
   /** Adds outgoing pending entries as Pending totals (`pending=true`). */

@@ -17,14 +17,20 @@ export const cashBalanceQueryKey = ['cash-balance'] as const;
 export const netWorthHistoryQueryKey = ['net-worth-history'] as const;
 export const transactionsQueryKey = ['transactions'] as const;
 export const categoriesQueryKey = ['categories'] as const;
+/** The Categories page's spending reads (`category-reads.ts`); defined here so the roots below need no import cycle. */
+export const spendingQueryKey = ['spending'] as const;
 
-/** Every dashboard read; a finished bank run makes each of them read again. */
+/**
+ * Every read that depends on the tracked items and their bookings; a finished bank run,
+ * tracking, untracking and deletions make each of them read again.
+ */
 export const dashboardQueryRoots = [
   overviewQueryKey,
   cashBalanceQueryKey,
   netWorthHistoryQueryKey,
   transactionsQueryKey,
   categoriesQueryKey,
+  spendingQueryKey,
 ] as const;
 
 /** What the net-worth figures count: depots, and credit cards subtracted. */
