@@ -2,7 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tansta
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError, type FailureReason, reasonOf } from './api-errors';
-import { cashBalanceQueryKey, forecastQueryKey, netWorthHistoryQueryKey, overviewQueryKey } from './dashboard-reads';
+import { cashBalanceQueryKey, dashboardQueryRoots, forecastQueryKey, netWorthHistoryQueryKey, overviewQueryKey } from './dashboard-reads';
 import { isSessionReason } from './session';
 
 // The signed-in user's manual banks and manual accounts, and every write on
@@ -30,8 +30,12 @@ export function useManualAccounts() {
   });
 }
 
-function readAgain(queryClient: QueryClient): Promise<void> {
-  return queryClient.invalidateQueries({ queryKey: manualAccountsQueryKey });
+/**
+ * Reads the list again, and every figure read: a name, a kind (its net-worth bucket) or a deleted item changes
+ * the overview, the history, the cash series and the forecast.
+ */
+async function readAgain(queryClient: QueryClient): Promise<void> {
+  await Promise.all([manualAccountsQueryKey, ...dashboardQueryRoots].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
 export interface NewManualAccount {
