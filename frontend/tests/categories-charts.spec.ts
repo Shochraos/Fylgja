@@ -30,7 +30,12 @@ const euros = (minor: string | bigint) => formatAmount(String(minor), 'EUR', loc
 const signedEuros = (minor: bigint) => (minor > 0n ? `+${euros(minor)}` : euros(minor));
 const dayMonth = (day: string) =>
   new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
-const dayOnly = (day: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
+/** A period as the page names it: "1–18 November", as the locale writes a range. */
+const rangeOf = (from: string, to: string) =>
+  new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).formatRange(
+    new Date(`${from}T00:00:00Z`),
+    new Date(`${to}T00:00:00Z`),
+  );
 /** A share in basis points as the legend shows it: one decimal. */
 const percent = (basisPoints: number) =>
   new Intl.NumberFormat(locale, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(basisPoints / 10_000);
@@ -65,9 +70,9 @@ const categoriesOptions = (changes: Partial<{ groupSmallShares: boolean; include
   options: { panelOpen: true, groupSmallShares: true, includePending: false, ...changes },
 });
 
-/** The card description that names the period's total: "€1,866.05 spent from 1 to 18 November". */
+/** The card description that names the period's total: "€1,866.05 spent from 1–18 November". */
 const spentLine = (card: Locator, amount: string, from: string, to: string) =>
-  card.getByText(`${amount} spent from ${dayOnly(from)} to ${dayMonth(to)}`, { exact: true });
+  card.getByText(`${amount} spent from ${rangeOf(from, to)}`, { exact: true });
 
 async function openPage(page: Page, overrides: Partial<MockApi> = {}) {
   await page.clock.setFixedTime(now);
@@ -359,7 +364,7 @@ test.describe('sync coverage', () => {
   test('nothing spent in a synced period says so', async ({ page }) => {
     await openPage(page, { 'GET /api/spending': () => ok({ totals: [] } satisfies SpendingResponse) });
     const card = chartsCard(page);
-    await expect(card.getByText(`Nothing spent from ${dayOnly('2026-11-01')} to ${dayMonth(today)}`, { exact: true })).toBeVisible();
+    await expect(card.getByText(`Nothing spent from ${rangeOf('2026-11-01', today)}`, { exact: true })).toBeVisible();
     await expect(card.getByText(/Totals cover only those days/)).toHaveCount(0);
   });
 });

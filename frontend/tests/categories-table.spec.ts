@@ -35,7 +35,12 @@ const jointId = 'c4d5e6f7-8a9b-4c0d-9e2f-3a4b5c6d7e8f';
 
 const dayMonth = (day: string) =>
   new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
-const dayOnly = (day: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
+/** A period as the page names it: "1–18 November", as the locale writes a range. */
+const rangeOf = (from: string, to: string) =>
+  new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).formatRange(
+    new Date(`${from}T00:00:00Z`),
+    new Date(`${to}T00:00:00Z`),
+  );
 
 const card = (page: Page) => page.getByRole('main').getByRole('region', { name: 'Transactions' });
 const table = (page: Page) => card(page).getByRole('table');
@@ -338,9 +343,7 @@ test.describe('transactions table', () => {
     const transactions = card(page);
     const filters = transactions.getByRole('radiogroup', { name: 'Show' });
 
-    await expect(
-      transactions.getByRole('heading', { name: `No bookings from ${dayOnly('2026-11-01')} to ${dayMonth(today)}` }),
-    ).toBeVisible();
+    await expect(transactions.getByRole('heading', { name: `No bookings from ${rangeOf('2026-11-01', today)}` })).toBeVisible();
     await expect(transactions.getByRole('table')).toHaveCount(0);
 
     await filters.getByRole('radio', { name: 'No category 0' }).click();

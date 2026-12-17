@@ -3,6 +3,7 @@ import { messageFor } from '../src/lib/auth-messages';
 import { categorySwatch, lowestFreeSlot } from '../src/lib/category-colours';
 import { transactionsPageQuery } from '../src/lib/category-reads';
 import { coverage, type OverviewAccount } from '../src/lib/spending-coverage';
+import { dayText, rangeText } from '../src/lib/spending-labels';
 import { isReadableRange, overTimeMonths, type PeriodChoice, periodRange, recentMonths } from '../src/lib/spending-periods';
 import { chooseCurrency, type ShapeOptions, type SpendingTotal, shapeSpending, spendingCurrencies } from '../src/lib/spending-shape';
 import { type CategoriesResponse, fixtureCodeGroup } from './support/fixtures';
@@ -255,6 +256,29 @@ test.describe('shaping', () => {
     expect(chf.currency).toBe('CHF');
     expect(chf.totalMinor).toBe(10000n);
     expect(chf.slices.map(({ key }) => key)).toEqual(['housing', 'books']);
+  });
+});
+
+test.describe('labels', () => {
+  const span = (from: string, to: string, locale: string, withYear = false) =>
+    new Intl.DateTimeFormat(locale, {
+      day: 'numeric',
+      month: 'long',
+      ...(withYear ? { year: 'numeric' } : {}),
+      timeZone: 'UTC',
+    }).formatRange(new Date(`${from}T00:00:00Z`), new Date(`${to}T00:00:00Z`));
+
+  test('a range reads as the locale writes it, a single day once', () => {
+    const today = '2026-11-18';
+    expect(rangeText('2026-11-01', '2026-11-01', 'en-DE', '2026-11-01')).toBe(dayText('2026-11-01', 'en-DE', '2026-11-01'));
+    for (const locale of ['en-DE', 'en-US', 'en-GB', 'de-DE']) {
+      expect(rangeText('2026-11-01', '2026-11-18', locale, today)).toBe(span('2026-11-01', '2026-11-18', locale));
+      expect(rangeText('2026-10-05', '2026-11-04', locale, today)).toBe(span('2026-10-05', '2026-11-04', locale));
+    }
+    // en-US puts the month first: never "1 to November 18".
+    expect(rangeText('2026-11-01', '2026-11-18', 'en-US', today)).toMatch(/^November 1\D+18$/);
+    // The year shows only when a day lies outside today's year.
+    expect(rangeText('2025-12-01', '2026-01-31', 'en-DE', today)).toBe(span('2025-12-01', '2026-01-31', 'en-DE', true));
   });
 });
 
