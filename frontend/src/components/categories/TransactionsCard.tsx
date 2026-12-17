@@ -9,11 +9,11 @@ import { type TransactionFilter, type TransactionSort, useCategories, useTransac
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { useMe } from '@/lib/session';
-import { coverage } from '@/lib/spending-coverage';
+import { type Coverage, coverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import type { PeriodRange } from '@/lib/spending-periods';
 import { type AccountGroup, AccountSwitcher, accountGroups } from './AccountSwitcher';
-import { EmptyBlock, NoOwnAccounts } from './CategoryEmpty';
+import { EmptyBlock, NoOwnAccounts, NotSyncedYet } from './CategoryEmpty';
 import { CoverageNote } from './CoverageNote';
 import { TransactionFilters } from './TransactionFilters';
 import { pageCount, TransactionsPager } from './TransactionsPager';
@@ -130,7 +130,7 @@ function Transactions({ groups, range, today }: TransactionsProps) {
     <CardFrame action={<AccountSwitcher groups={groups} value={account?.id ?? null} onChange={setChosen} />}>
       <div className="flex flex-col gap-3 px-5">
         <TransactionFilters search={search} onSearch={setSearch} filter={filter} onFilter={setFilter} counts={answer?.counts} />
-        <CoverageNote coverage={covered} today={today} />
+        <CoverageNote coverage={covered} today={today} subject="rows" />
       </div>
       {answer !== undefined && categories.data !== undefined ? (
         answer.transactions.length === 0 ? (
@@ -138,7 +138,7 @@ function Transactions({ groups, range, today }: TransactionsProps) {
             <Loading />
           ) : (
             <CardContent>
-              <NoEntries filter={filter} search={search.trim()} period={period} />
+              <NoEntries filter={filter} search={search.trim()} period={period} coverage={covered} range={range} today={today} />
             </CardContent>
           )
         ) : (
@@ -197,10 +197,17 @@ interface NoEntriesProps {
   readonly search: string;
   /** The period as the charts name it: "1 to 18 November". */
   readonly period: string;
+  /** The sync coverage of the period for the chosen accounts. */
+  readonly coverage: Coverage;
+  readonly range: PeriodRange;
+  readonly today: string;
 }
 
-/** Why the table is empty: the search, or the filter that left nothing. */
-function NoEntries({ filter, search, period }: NoEntriesProps) {
+/**
+ * Why the table is empty: the search, or the filter that left nothing. An empty period that is not
+ * fully synced is not confirmed empty, so it says what is not synced yet.
+ */
+function NoEntries({ filter, search, period, coverage: covered, range, today }: NoEntriesProps) {
   if (search !== '')
     return <EmptyBlock icon={<SearchXIcon aria-hidden="true" strokeWidth={1.75} />} title={`No bookings match “${search}”`} />;
   switch (filter) {
@@ -209,6 +216,7 @@ function NoEntries({ filter, search, period }: NoEntriesProps) {
     case 'pending':
       return <EmptyBlock icon={<ClockIcon aria-hidden="true" strokeWidth={1.75} />} title="No pending entries" />;
     case 'all':
+      if (covered.state === 'partial') return <NotSyncedYet coverage={covered} range={range} today={today} subject="rows" />;
       return <EmptyBlock icon={<ReceiptTextIcon aria-hidden="true" strokeWidth={1.75} />} title={`No bookings from ${period}`} />;
   }
 }

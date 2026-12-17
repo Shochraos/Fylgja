@@ -64,12 +64,21 @@ export function shareText(basisPoints: number, locale: string): string {
   );
 }
 
+/** What a coverage warning speaks of: the charts' totals or the table's rows. */
+export type CoverageSubject = 'totals' | 'rows';
+
+const coverageConsequence: Record<CoverageSubject, string> = {
+  totals: 'Totals cover only those days.',
+  rows: 'Only bookings from those days are listed.',
+};
+
 /**
- * The warning under a partly synced period's headline: "Synced from 20 August to 17 November. Totals
- * cover only those days.", or "Not synced yet." while an account never read; `null` when covered.
+ * The warning under a partly synced period's figures: "Synced from 20 August to 17 November. Totals
+ * cover only those days." (the table: "Only bookings from those days are listed."), or "Not synced
+ * yet." while an account never read; `null` when covered.
  */
-export function coverageText(state: Coverage, locale: string, today: string): string | null {
+export function coverageText(state: Coverage, locale: string, today: string, subject: CoverageSubject = 'totals'): string | null {
   if (state.state !== 'partial') return null;
   if (state.from === null || state.to === null) return 'Not synced yet.';
-  return `Synced from ${dayText(state.from, locale, today)} to ${dayText(state.to, locale, today)}. Totals cover only those days.`;
+  return `Synced from ${dayText(state.from, locale, today)} to ${dayText(state.to, locale, today)}. ${coverageConsequence[subject]}`;
 }

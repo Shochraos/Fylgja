@@ -1,8 +1,12 @@
 import { Link } from '@tanstack/react-router';
-import { LandmarkIcon } from 'lucide-react';
+import { CalendarClockIcon, LandmarkIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { useLocale } from '@/lib/locale';
+import type { Coverage } from '@/lib/spending-coverage';
+import { type CoverageSubject, coverageText, dayText } from '@/lib/spending-labels';
+import type { DayRange } from '@/lib/spending-periods';
 
 // The empty states the Categories page's cards share: a titled block with an
 // icon, and the branch of a user without a bank account of their own (ruling 19).
@@ -26,6 +30,33 @@ export function EmptyBlock({ icon, title, description, children }: EmptyBlockPro
       </EmptyHeader>
       {children}
     </Empty>
+  );
+}
+
+interface NotSyncedYetProps {
+  /** The coverage of a period that is not fully synced. */
+  readonly coverage: Extract<Coverage, { state: 'partial' }>;
+  readonly range: DayRange;
+  readonly today: string;
+  readonly subject: CoverageSubject;
+}
+
+/** Nothing found in a period that is not fully synced: not confirmed empty, only not synced yet. */
+export function NotSyncedYet({ coverage, range, today, subject }: NotSyncedYetProps) {
+  const locale = useLocale();
+  const needed = range.to < today ? range.to : today;
+  const description =
+    coverage.to === null
+      ? undefined
+      : coverage.to < needed
+        ? `Bookings after ${dayText(coverage.to, locale, today)} are not synced yet`
+        : (coverageText(coverage, locale, today, subject) ?? undefined);
+  return (
+    <EmptyBlock
+      icon={<CalendarClockIcon aria-hidden="true" strokeWidth={1.75} />}
+      title="Not synced yet"
+      {...(description === undefined ? {} : { description })}
+    />
   );
 }
 

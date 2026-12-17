@@ -1,11 +1,4 @@
-import {
-  CalendarClockIcon,
-  ChartColumnStackedIcon,
-  ChartNoAxesColumnIcon,
-  ChartPieIcon,
-  LayoutPanelLeftIcon,
-  ReceiptTextIcon,
-} from 'lucide-react';
+import { ChartColumnStackedIcon, ChartNoAxesColumnIcon, ChartPieIcon, LayoutPanelLeftIcon, ReceiptTextIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 import { HeadlineAmount } from '@/components/dashboard/HeadlineAmount';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -20,12 +13,12 @@ import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
 import { type Coverage, coverage, monthCoverage, type OverviewAccount } from '@/lib/spending-coverage';
-import { coverageText, dayText, rangeText } from '@/lib/spending-labels';
+import { rangeText } from '@/lib/spending-labels';
 import { overTimeMonths, type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
 import { chooseCurrency, type SpendingShape, shapeSpending, spendingCurrencies } from '@/lib/spending-shape';
 import type { CategoriesViewOptions } from '@/lib/view-options';
 import { CategoryDonutChart } from './CategoryDonutChart';
-import { EmptyBlock, NoOwnAccounts } from './CategoryEmpty';
+import { EmptyBlock, NoOwnAccounts, NotSyncedYet } from './CategoryEmpty';
 import { CategoryRankingChart, comparisonOf } from './CategoryRankingChart';
 import { CategoryTimelineChart, timelineOf } from './CategoryTimelineChart';
 import { CategoryTreemap } from './CategoryTreemap';
@@ -218,20 +211,7 @@ function NoSpending({ coverage: covered, range, today }: NoSpendingProps) {
       />
     );
   }
-  const needed = range.to < today ? range.to : today;
-  const description =
-    covered.to === null
-      ? undefined
-      : covered.to < needed
-        ? `Bookings after ${dayText(covered.to, locale, today)} are not synced yet`
-        : (coverageText(covered, locale, today) ?? undefined);
-  return (
-    <EmptyBlock
-      icon={<CalendarClockIcon aria-hidden="true" strokeWidth={1.75} />}
-      title="Not synced yet"
-      {...(description === undefined ? {} : { description })}
-    />
-  );
+  return <NotSyncedYet coverage={covered} range={range} today={today} subject="totals" />;
 }
 
 interface RankingViewProps {

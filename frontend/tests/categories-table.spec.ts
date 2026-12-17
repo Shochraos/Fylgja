@@ -1,6 +1,14 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { formatAmount, formatDay } from '../src/lib/format';
-import { entryDay, fixtureEntries, fixtureMe, type PendingEntry, type TransactionsResponse } from './support/fixtures';
+import {
+  entryDay,
+  fixtureEntries,
+  fixtureMe,
+  fixtureOverview,
+  type OverviewResponse,
+  type PendingEntry,
+  type TransactionsResponse,
+} from './support/fixtures';
 import { categoryApi, type MockApi, type MockHandler, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The Categories page's transactions card against the mocked API on a pinned
@@ -54,6 +62,17 @@ async function openPage(page: Page, overrides: Partial<MockApi> = {}) {
   await page.clock.setFixedTime(now);
   await mockApi(page, { ...categoryApi({ today }).handlers, ...overrides });
   await page.goto('/categories');
+}
+
+/** The overview with every account the user owns or co-owns covered from `coveredFrom` to `through`. */
+function overviewCovering(coveredFrom: string, through: string): OverviewResponse {
+  return {
+    ...fixtureOverview,
+    banks: fixtureOverview.banks.map((group) => ({
+      ...group,
+      items: group.items.map((item) => (item.kind === 'account' ? { ...item, coveredFrom, through } : item)),
+    })),
+  };
 }
 
 const withPreferences = (changes: Partial<typeof fixtureMe.preferences>) => () =>
@@ -332,6 +351,37 @@ test.describe('transactions table', () => {
 
     await transactions.getByRole('searchbox', { name: 'Search transactions' }).fill('xyz');
     await expect(transactions.getByRole('heading', { name: 'No bookings match “xyz”' })).toBeVisible();
+  });
+
+  test('a period past the last sync says which days the rows cover', async ({ page }) => {
+    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')) });
+    const transactions = card(page);
+    await expect(bodyRows(page)).toHaveCount(25);
+    await expect(
+      transactions.getByText(
+        `Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+        {
+          exact: true,
+        },
+      ),
+    ).toBeVisible();
+    await expect(transactions.getByText(/Totals cover only those days/)).toHaveCount(0);
+  });
+
+  test('an empty table in a period past the last sync is not yet known', async ({ page }) => {
+    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    await openPage(page, {
+      'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')),
+      'GET /api/transactions': () => ok(empty),
+    });
+    const transactions = card(page);
+    await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
+    await expect(transactions.getByText(`Bookings after ${dayMonth('2026-11-17')} are not synced yet`, { exact: true })).toBeVisible();
+    await expect(transactions.getByText(/^No bookings from/)).toHaveCount(0);
+
+    // A filter's own text still says what it found.
+    await transactions.getByRole('radiogroup', { name: 'Show' }).getByRole('radio', { name: 'No category 0' }).click();
+    await expect(transactions.getByRole('heading', { name: 'Every booking has a category' })).toBeVisible();
   });
 
   test('a failed read shows the error and tries again', async ({ page }) => {
