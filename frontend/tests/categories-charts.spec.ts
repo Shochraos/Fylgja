@@ -320,7 +320,8 @@ test.describe('spending charts', () => {
     });
     const card = chartsCard(page);
     const nothing = `Nothing spent from ${rangeOf('2026-11-01', today)}`;
-    await expect(card.getByText(nothing, { exact: true }).first()).toBeVisible();
+    // The card description and the Share panel's empty heading both say it.
+    await expect(card.getByText(nothing, { exact: true })).toHaveCount(2);
     await expect(card.getByRole('tab', { name: 'Share' })).toBeVisible();
     await expect(tabPanel(card, 'Share').getByRole('heading', { name: nothing })).toBeVisible();
 

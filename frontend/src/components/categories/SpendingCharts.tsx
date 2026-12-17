@@ -7,7 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { type Category, type SpendingTotal, useCategories, useMonthlySpending, useSpending } from '@/lib/category-reads';
+import { type Category, useCategories, useMonthlySpending, useSpending } from '@/lib/category-reads';
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
