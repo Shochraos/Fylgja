@@ -558,6 +558,7 @@ const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' 
  */
 export const fixtureTransactions: TransactionsResponse = {
   uncategorized: 7,
+  counts: { all: 5, uncategorized: 1, pending: 2 },
   transactions: [
     {
       kind: 'pending',

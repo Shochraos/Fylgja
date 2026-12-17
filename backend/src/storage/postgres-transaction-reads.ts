@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gte, isNull, lte, type SQLWrapper, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, lte, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { daysOfMonth } from '../dates/calendar-month';
 import type { Database, Transaction } from './database';
 import { accountDisplayName } from './item-display-name';
+import { chosenAccounts, ownedAccounts } from './postgres-spending-reads';
 import { accountAccess, accounts, bookingCategories, bookings, pendingBookings } from './schema';
 
 export interface BookedRow {
@@ -27,15 +28,54 @@ export interface PendingRow {
   readonly description: string | null;
 }
 
-export interface RecentRows {
-  readonly booked: readonly BookedRow[];
-  readonly pending: readonly PendingRow[];
-  readonly uncategorized: number;
+export type TransactionEntry = ({ readonly kind: 'booked' } & BookedRow) | ({ readonly kind: 'pending' } & PendingRow);
+
+export type TransactionFilter = 'all' | 'uncategorized' | 'pending';
+
+export type TransactionSort = 'newest' | 'oldest';
+
+export interface PageQuery {
+  readonly limit: number;
+  readonly page: number;
+  readonly month: string;
+  readonly period: { readonly from: string; readonly to: string } | undefined;
+  readonly accounts: readonly string[] | undefined;
+  readonly search: string | undefined;
+  readonly filter: TransactionFilter;
+  readonly sort: TransactionSort;
 }
 
-export interface RecentQuery {
-  readonly limit: number;
-  readonly month: string;
+export interface TransactionCounts {
+  readonly all: number;
+  readonly uncategorized: number;
+  readonly pending: number;
+}
+
+export interface TransactionPage {
+  readonly entries: readonly TransactionEntry[];
+  readonly uncategorized: number;
+  readonly counts: TransactionCounts;
+}
+
+/** `kind` is 0 for a booked and 1 for a pending entry, so pending entries sort first on the same day when newest first. */
+interface EntryRow {
+  readonly kind: 0 | 1;
+  readonly accountId: string;
+  readonly accountName: string;
+  readonly id: string | null;
+  readonly position: number | null;
+  readonly bookingDate: string | null;
+  readonly valueDate: string | null;
+  readonly amountMinor: string;
+  readonly currency: string;
+  readonly description: string | null;
+  readonly categoryId: string | null;
+}
+
+interface CountRow {
+  readonly total: number;
+  readonly uncategorized: number;
+  readonly pending: number;
 }
 
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -48,48 +88,95 @@ function categoryOf(userId: string) {
   return and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId));
 }
 
-function newestBooked(tx: Transaction, userId: string, limit: number): Promise<BookedRow[]> {
-  return tx
-    .select({
-      accountId: bookings.accountId,
-      accountName: accountDisplayName(),
-      id: bookings.id,
-      bookingDate: bookings.bookingDate,
-      valueDate: bookings.valueDate,
-      amountMinor: bookings.amountMinor,
-      currency: bookings.currency,
-      description: bookings.description,
-      categoryId: bookingCategories.categoryId,
-    })
-    .from(bookings)
-    .innerJoin(accountAccess, ownedBy(bookings.accountId, userId))
-    .innerJoin(accounts, eq(accounts.id, bookings.accountId))
-    .leftJoin(bookingCategories, categoryOf(userId))
-    .orderBy(desc(bookings.bookingDate), desc(bookings.id))
-    .limit(limit);
+function entriesOf(userId: string, ids: readonly string[]): SQL {
+  return sql`
+    select 0 as kind, ${bookings.accountId} as account_id, ${accountDisplayName()} as account_name, ${bookings.id} as id,
+      null::integer as position, ${bookings.bookingDate} as booking_date, ${bookings.valueDate} as value_date,
+      ${bookings.amountMinor} as amount_minor, ${bookings.currency} as currency, ${bookings.description} as description,
+      ${bookingCategories.categoryId} as category_id, ${bookings.bookingDate} as day
+    from ${bookings}
+    inner join ${accounts} on ${eq(accounts.id, bookings.accountId)}
+    left join ${bookingCategories} on ${categoryOf(userId)}
+    where ${inArray(bookings.accountId, [...ids])}
+    union all
+    select 1, ${pendingBookings.accountId}, ${accountDisplayName()}, null::text, ${pendingBookings.position},
+      ${pendingBookings.bookingDate}, ${pendingBookings.valueDate}, ${pendingBookings.amountMinor}, ${pendingBookings.currency},
+      ${pendingBookings.description}, null::uuid, coalesce(${pendingBookings.bookingDate}, ${pendingBookings.valueDate})
+    from ${pendingBookings}
+    inner join ${accounts} on ${eq(accounts.id, pendingBookings.accountId)}
+    where ${inArray(pendingBookings.accountId, [...ids])}`;
 }
 
-function newestPending(tx: Transaction, userId: string, limit: number): Promise<PendingRow[]> {
-  return tx
-    .select({
-      accountId: pendingBookings.accountId,
-      accountName: accountDisplayName(),
-      position: pendingBookings.position,
-      bookingDate: pendingBookings.bookingDate,
-      valueDate: pendingBookings.valueDate,
-      amountMinor: pendingBookings.amountMinor,
-      currency: pendingBookings.currency,
-      description: pendingBookings.description,
-    })
-    .from(pendingBookings)
-    .innerJoin(accountAccess, ownedBy(pendingBookings.accountId, userId))
-    .innerJoin(accounts, eq(accounts.id, pendingBookings.accountId))
-    .orderBy(
-      desc(sql`coalesce(${pendingBookings.bookingDate}, ${pendingBookings.valueDate})`),
-      asc(pendingBookings.accountId),
-      asc(pendingBookings.position),
-    )
-    .limit(limit);
+function likePattern(search: string): string {
+  return `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+}
+
+function matching(query: PageQuery): SQL {
+  const period = query.period === undefined ? sql`true` : sql`entries.day between ${query.period.from} and ${query.period.to}`;
+  const search = query.search === undefined ? sql`true` : sql`entries.description ilike ${likePattern(query.search)} escape '\\'`;
+  return sql`${period} and ${search}`;
+}
+
+const uncategorizedEntry = sql`entries.kind = 0 and entries.category_id is null`;
+
+const pendingEntry = sql`entries.kind = 1`;
+
+const filters: Record<TransactionFilter, SQL> = { all: sql`true`, uncategorized: uncategorizedEntry, pending: pendingEntry };
+
+const orders: Record<TransactionSort, SQL> = {
+  newest: sql`entries.day desc nulls last, entries.kind desc, entries.id collate "C" desc, entries.account_id asc, entries.position asc`,
+  oldest: sql`entries.day asc nulls first, entries.kind asc, entries.id collate "C" asc, entries.account_id desc, entries.position desc`,
+};
+
+function entryOf(row: EntryRow): TransactionEntry {
+  const { accountId, accountName, bookingDate, valueDate, currency, description } = row;
+  const amountMinor = BigInt(row.amountMinor);
+  if (row.kind === 1)
+    return {
+      kind: 'pending',
+      accountId,
+      accountName,
+      position: row.position ?? 0,
+      bookingDate,
+      valueDate,
+      amountMinor,
+      currency,
+      description,
+    };
+  return {
+    kind: 'booked',
+    accountId,
+    accountName,
+    id: row.id ?? '',
+    bookingDate: bookingDate ?? '',
+    valueDate: valueDate ?? '',
+    amountMinor,
+    currency,
+    description,
+    categoryId: row.categoryId,
+  };
+}
+
+async function pageOf(tx: Transaction, userId: string, ids: readonly string[], query: PageQuery): Promise<TransactionEntry[]> {
+  const rows = (await tx.execute(sql`
+    select entries.kind, entries.account_id::text as "accountId", entries.account_name as "accountName", entries.id,
+      entries.position, entries.booking_date::text as "bookingDate", entries.value_date::text as "valueDate",
+      entries.amount_minor::text as "amountMinor", entries.currency::text as currency, entries.description,
+      entries.category_id::text as "categoryId"
+    from (${entriesOf(userId, ids)}) as entries
+    where ${matching(query)} and ${filters[query.filter]}
+    order by ${orders[query.sort]}
+    limit ${query.limit} offset ${(query.page - 1) * query.limit}`)) as unknown as readonly EntryRow[];
+  return rows.map(entryOf);
+}
+
+async function countsOf(tx: Transaction, userId: string, ids: readonly string[], query: PageQuery): Promise<TransactionCounts> {
+  const [row] = (await tx.execute(sql`
+    select count(*)::int as total, (count(*) filter (where ${uncategorizedEntry}))::int as uncategorized,
+      (count(*) filter (where ${pendingEntry}))::int as pending
+    from (${entriesOf(userId, ids)}) as entries
+    where ${matching(query)}`)) as unknown as readonly CountRow[];
+  return { all: row?.total ?? 0, uncategorized: row?.uncategorized ?? 0, pending: row?.pending ?? 0 };
 }
 
 async function uncategorizedIn(tx: Transaction, userId: string, month: string): Promise<number> {
@@ -111,14 +198,15 @@ export class PostgresTransactionReads {
     this.#db = db;
   }
 
-  recent(userId: string, query: RecentQuery): Promise<RecentRows> {
-    return this.#db.transaction(
-      async (tx) => ({
-        booked: await newestBooked(tx, userId, query.limit),
-        pending: await newestPending(tx, userId, query.limit),
-        uncategorized: await uncategorizedIn(tx, userId, query.month),
-      }),
-      snapshotRead,
-    );
+  page(userId: string, query: PageQuery): Promise<TransactionPage | 'notFound'> {
+    return this.#db.transaction((tx) => this.#page(tx, userId, query), snapshotRead);
+  }
+
+  async #page(tx: Transaction, userId: string, query: PageQuery): Promise<TransactionPage | 'notFound'> {
+    const ids = chosenAccounts(await ownedAccounts(tx, userId), query.accounts);
+    if (ids === 'notFound') return 'notFound';
+    const uncategorized = await uncategorizedIn(tx, userId, query.month);
+    if (ids.length === 0) return { entries: [], uncategorized, counts: { all: 0, uncategorized: 0, pending: 0 } };
+    return { entries: await pageOf(tx, userId, ids, query), uncategorized, counts: await countsOf(tx, userId, ids, query) };
   }
 }

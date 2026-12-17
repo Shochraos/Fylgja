@@ -18,9 +18,16 @@ interface Account {
   readonly displayName: string;
 }
 
+interface Counts {
+  readonly all: number;
+  readonly uncategorized: number;
+  readonly pending: number;
+}
+
 interface Answer {
   readonly transactions: readonly Record<string, unknown>[];
   readonly uncategorized: number;
+  readonly counts: Counts;
 }
 
 async function seedOwner(server: ApiServer, username: string): Promise<Reader> {
@@ -99,6 +106,15 @@ async function answer(server: ApiServer, reader: Reader, query = ''): Promise<An
   return (await body(server, `/api/transactions${query}`, reader)) as Answer;
 }
 
+async function described(sql: SQL, ids: readonly (string | undefined)[], descriptions: readonly string[]): Promise<void> {
+  for (const [index, description] of descriptions.entries())
+    await sql`update bookings set description = ${description} where id = ${ids[index] ?? ''}`;
+}
+
+function descriptions(entries: Answer): readonly unknown[] {
+  return entries.transactions.map((entry) => entry.description);
+}
+
 describe.skipIf(!databaseAvailable)('recent transactions', () => {
   const shared = sharedServer({ clock: () => new Date('2026-12-15T12:00:00Z') });
 
@@ -118,6 +134,7 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
         booked(main, ids[0], '2026-12-10', '-100', 0),
       ],
       uncategorized: 2,
+      counts: { all: 3, uncategorized: 2, pending: 1 },
     });
   });
 
@@ -141,6 +158,7 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
         pending(main, 2, '2026-12-09', '2026-12-13', '-40'),
       ],
       uncategorized: 2,
+      counts: { all: 4, uncategorized: 2, pending: 2 },
     });
   });
 
@@ -182,7 +200,11 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     await seedPending(server.sql, viewed.id, [{ position: 1, bookingDate: '2026-12-05', valueDate: null, amountMinor: -5n }]);
     await coOwn(server.sql, joint.id, bob);
     await grantViewer(server.sql, bob.userId, { accountId: viewed.id });
-    expect(await answer(server, bob)).toEqual({ transactions: [booked(joint, jointId, '2026-12-03', '-300', 0)], uncategorized: 1 });
+    expect(await answer(server, bob)).toEqual({
+      transactions: [booked(joint, jointId, '2026-12-03', '-300', 0)],
+      uncategorized: 1,
+      counts: { all: 1, uncategorized: 1, pending: 0 },
+    });
   });
 
   test("categoryId is the caller's own category", async () => {
@@ -194,8 +216,16 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     await coOwn(server.sql, joint.id, bob);
     const food = await created(server, alice.userId, 'Food');
     await assigned(server, alice.userId, [id], food);
-    expect(await answer(server, alice)).toEqual({ transactions: [booked(joint, id, '2026-12-03', '-300', 0, food)], uncategorized: 0 });
-    expect(await answer(server, bob)).toEqual({ transactions: [booked(joint, id, '2026-12-03', '-300', 0)], uncategorized: 1 });
+    expect(await answer(server, alice)).toEqual({
+      transactions: [booked(joint, id, '2026-12-03', '-300', 0, food)],
+      uncategorized: 0,
+      counts: { all: 1, uncategorized: 0, pending: 0 },
+    });
+    expect(await answer(server, bob)).toEqual({
+      transactions: [booked(joint, id, '2026-12-03', '-300', 0)],
+      uncategorized: 1,
+      counts: { all: 1, uncategorized: 1, pending: 0 },
+    });
   });
 
   test('limit defaults to 10 and caps at 50', async () => {
@@ -213,7 +243,11 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     expect(newest(await answer(server, alice))).toEqual(descending.slice(0, 10));
     expect(newest(await answer(server, alice, '?foo=1'))).toEqual(descending.slice(0, 10));
     expect(newest(await answer(server, alice, '?limit=3'))).toEqual(descending.slice(0, 3));
-    expect(await answer(server, alice, '?limit=50')).toEqual({ transactions: expect.any(Array), uncategorized: 12 });
+    expect(await answer(server, alice, '?limit=50')).toEqual({
+      transactions: expect.any(Array),
+      uncategorized: 12,
+      counts: { all: 12, uncategorized: 12, pending: 0 },
+    });
     expect(newest(await answer(server, alice, '?limit=50'))).toEqual(descending);
     for (const query of ['limit=0', 'limit=51', 'limit=x', 'limit=', 'limit=-1', 'limit=1.5'])
       await expectFailure(server, `/api/transactions?${query}`, alice, 400, 'invalidRequest');
@@ -250,5 +284,211 @@ describe.skipIf(!databaseAvailable)('recent transactions at the Berlin month bou
     await grantViewer(server.sql, alice.userId, { accountId: bobs.id });
     expect((await answer(server, alice)).uncategorized).toBe(3);
     expect((await answer(server, bob)).uncategorized).toBe(4);
+  });
+});
+
+describe.skipIf(!databaseAvailable)('filtered transactions', () => {
+  const shared = sharedServer({ clock: () => new Date('2026-12-15T12:00:00Z') });
+
+  test('limits entries to the period', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-period');
+    const main = await ownedAccount(server.sql, alice, 'alice-period-main');
+    const ids = await seedBookings(server.sql, main.id, [
+      { bookingDate: '2026-11-30', amountMinor: -1n },
+      { bookingDate: '2026-12-01', amountMinor: -2n },
+      { bookingDate: '2026-12-10', amountMinor: -3n },
+      { bookingDate: '2027-01-01', amountMinor: -4n },
+    ]);
+    await seedPending(server.sql, main.id, [
+      { position: 1, bookingDate: null, valueDate: '2026-12-20', amountMinor: -5n },
+      { position: 2, bookingDate: '2026-11-29', valueDate: '2026-12-02', amountMinor: -6n },
+    ]);
+    expect(await answer(server, alice, '?from=2026-12-01&to=2026-12-31')).toEqual({
+      transactions: [
+        pending(main, 1, null, '2026-12-20', '-5'),
+        booked(main, ids[2], '2026-12-10', '-3', 2),
+        booked(main, ids[1], '2026-12-01', '-2', 1),
+      ],
+      uncategorized: 2,
+      counts: { all: 3, uncategorized: 2, pending: 1 },
+    });
+  });
+
+  test('answers notFound for an account the caller only views or does not know', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-unknown');
+    const bob = await seedOwner(server, 'bob-unknown');
+    const viewed = await ownedAccount(server.sql, alice, 'alice-unknown-viewed');
+    const own = await ownedAccount(server.sql, bob, 'bob-unknown-own');
+    await seedBookings(server.sql, viewed.id, [{ bookingDate: '2026-12-03', amountMinor: -300n }]);
+    await grantViewer(server.sql, bob.userId, { accountId: viewed.id });
+    for (const accounts of [viewed.id, `${own.id},${viewed.id}`, crypto.randomUUID()])
+      await expectFailure(server, `/api/transactions?accounts=${accounts}`, bob, 404, 'notFound');
+    for (const accounts of ['', 'x', `${own.id},`])
+      await expectFailure(server, `/api/transactions?accounts=${accounts}`, bob, 400, 'invalidRequest');
+  });
+
+  test('lists a co-owned account', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-chosen');
+    const bob = await seedOwner(server, 'bob-chosen');
+    const joint = await ownedAccount(server.sql, alice, 'alice-chosen-joint');
+    const own = await ownedAccount(server.sql, bob, 'bob-chosen-own');
+    const [jointId] = await seedBookings(server.sql, joint.id, [{ bookingDate: '2026-12-03', amountMinor: -300n }]);
+    const [ownId] = await seedBookings(server.sql, own.id, [{ bookingDate: '2026-12-04', amountMinor: -400n }]);
+    await coOwn(server.sql, joint.id, bob);
+    expect((await answer(server, bob, `?accounts=${joint.id.toUpperCase()}`)).transactions).toEqual([
+      booked(joint, jointId, '2026-12-03', '-300', 0),
+    ]);
+    expect((await answer(server, bob, `?accounts=${own.id},${joint.id}`)).transactions).toEqual([
+      booked(own, ownId, '2026-12-04', '-400', 0),
+      booked(joint, jointId, '2026-12-03', '-300', 0),
+    ]);
+  });
+
+  test('searches descriptions literally', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-search');
+    const main = await ownedAccount(server.sql, alice, 'alice-search-main');
+    const days = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'];
+    const ids = await seedBookings(
+      server.sql,
+      main.id,
+      days.map((bookingDate) => ({ bookingDate, amountMinor: -1n })),
+    );
+    await described(server.sql, ids, ['50% off', '500 off', 'a_b', 'axb', 'back\\slash']);
+    await seedPending(server.sql, main.id, [{ position: 1, bookingDate: '2026-12-06', valueDate: null, amountMinor: -5n }]);
+    await server.sql`update pending_bookings set description = null where account_id = ${main.id}`;
+    const found = async (search: string) => descriptions(await answer(server, alice, `?search=${encodeURIComponent(search)}`));
+    expect(await found('50%')).toEqual(['50% off']);
+    expect(await found('a_b')).toEqual(['a_b']);
+    expect(await found('k\\s')).toEqual(['back\\slash']);
+    expect(await found('  OFF ')).toEqual(['500 off', '50% off']);
+    expect((await answer(server, alice, '?search=off')).counts).toEqual({ all: 2, uncategorized: 2, pending: 0 });
+    for (const search of ['', '%20%20', 'x'.repeat(101)])
+      await expectFailure(server, `/api/transactions?search=${search}`, alice, 400, 'invalidRequest');
+  });
+
+  test('filters uncategorised and pending entries and counts each filter', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-filter');
+    const main = await ownedAccount(server.sql, alice, 'alice-filter-main');
+    const ids = await seedBookings(server.sql, main.id, [
+      { bookingDate: '2026-12-01', amountMinor: -1n },
+      { bookingDate: '2026-12-02', amountMinor: -2n },
+      { bookingDate: '2026-12-03', amountMinor: 3n },
+      { bookingDate: '2026-11-20', amountMinor: -4n },
+    ]);
+    await seedPending(server.sql, main.id, [
+      { position: 1, bookingDate: '2026-12-04', valueDate: null, amountMinor: -5n },
+      { position: 2, bookingDate: '2026-12-05', valueDate: null, amountMinor: -6n },
+    ]);
+    await assigned(server, alice.userId, [ids[1]], await transferOf(server, alice.userId));
+    const december = '?from=2026-12-01&to=2026-12-31';
+    const counts = { all: 5, uncategorized: 2, pending: 2 };
+    expect(await answer(server, alice, `${december}&filter=uncategorized`)).toEqual({
+      transactions: [booked(main, ids[2], '2026-12-03', '3', 2), booked(main, ids[0], '2026-12-01', '-1', 0)],
+      uncategorized: 2,
+      counts,
+    });
+    expect(await answer(server, alice, `${december}&filter=pending`)).toEqual({
+      transactions: [pending(main, 2, '2026-12-05', null, '-6'), pending(main, 1, '2026-12-04', null, '-5')],
+      uncategorized: 2,
+      counts,
+    });
+    expect((await answer(server, alice, `${december}&filter=all&limit=1&page=2`)).counts).toEqual(counts);
+    expect((await answer(server, alice, `${december}&filter=pending&search=text`)).counts).toEqual({
+      all: 3,
+      uncategorized: 2,
+      pending: 0,
+    });
+    expect((await answer(server, alice, '?filter=uncategorized')).counts).toEqual({ all: 6, uncategorized: 3, pending: 2 });
+    for (const query of ['filter=booked', 'filter=', 'sort=newer', 'sort='])
+      await expectFailure(server, `/api/transactions?${query}`, alice, 400, 'invalidRequest');
+  });
+
+  test('sorts oldest first as the reverse of newest', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-sort');
+    const first = await ownedAccount(server.sql, alice, 'alice-sort-first');
+    const second = await ownedAccount(server.sql, alice, 'alice-sort-second');
+    const ids = await seedBookings(server.sql, first.id, [
+      { bookingDate: '2026-12-05', amountMinor: -1n },
+      { bookingDate: '2026-12-05', amountMinor: -2n },
+      { bookingDate: '2026-12-04', amountMinor: -3n },
+    ]);
+    await seedBookings(server.sql, second.id, [{ bookingDate: '2026-12-05', amountMinor: -4n }]);
+    for (const account of [first, second])
+      await seedPending(server.sql, account.id, [
+        { position: 2, bookingDate: null, valueDate: '2026-12-05', amountMinor: -20n },
+        { position: 1, bookingDate: '2026-12-05', valueDate: null, amountMinor: -10n },
+      ]);
+    const [low, high] = [first, second].sort((left, right) => (left.id < right.id ? -1 : 1));
+    if (low === undefined || high === undefined) throw new Error('no order');
+    const newest = (await answer(server, alice, '?limit=50')).transactions;
+    expect(newest.slice(0, 4)).toEqual([
+      pending(low, 1, '2026-12-05', null, '-10'),
+      pending(low, 2, null, '2026-12-05', '-20'),
+      pending(high, 1, '2026-12-05', null, '-10'),
+      pending(high, 2, null, '2026-12-05', '-20'),
+    ]);
+    expect(newest.map((entry) => entry.kind)).toEqual(['pending', 'pending', 'pending', 'pending', 'booked', 'booked', 'booked', 'booked']);
+    expect(newest.at(-1)).toEqual(booked(first, ids[2], '2026-12-04', '-3', 2));
+    expect((await answer(server, alice, '?limit=50&sort=oldest')).transactions).toEqual([...newest].reverse());
+    expect((await answer(server, alice, '?limit=50&sort=newest')).transactions).toEqual(newest);
+  });
+
+  test('pages with limit and page', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-pages');
+    const main = await ownedAccount(server.sql, alice, 'alice-pages-main');
+    const ids = await seedBookings(server.sql, main.id, [
+      { bookingDate: '2026-12-01', amountMinor: -1n },
+      { bookingDate: '2026-12-02', amountMinor: -2n },
+      { bookingDate: '2026-12-03', amountMinor: -3n },
+    ]);
+    const counts = { all: 3, uncategorized: 3, pending: 0 };
+    expect((await answer(server, alice, '?limit=2&page=1')).transactions).toEqual([
+      booked(main, ids[2], '2026-12-03', '-3', 2),
+      booked(main, ids[1], '2026-12-02', '-2', 1),
+    ]);
+    expect(await answer(server, alice, '?limit=2&page=2')).toEqual({
+      transactions: [booked(main, ids[0], '2026-12-01', '-1', 0)],
+      uncategorized: 3,
+      counts,
+    });
+    expect(await answer(server, alice, '?limit=2&page=3')).toEqual({ transactions: [], uncategorized: 3, counts });
+    expect((await answer(server, alice, '?page=10000')).transactions).toEqual([]);
+    for (const query of ['page=0', 'page=10001', 'page=x', 'page=', 'page=1.5'])
+      await expectFailure(server, `/api/transactions?${query}`, alice, 400, 'invalidRequest');
+  });
+
+  test('refuses a period over 366 days, a half period and from after to', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-bounds');
+    expect((await answer(server, alice, '?from=2026-01-01&to=2027-01-01')).transactions).toEqual([]);
+    for (const query of [
+      'from=2026-01-01&to=2027-01-02',
+      'from=2026-12-01',
+      'to=2026-12-31',
+      'from=2026-12-31&to=2026-12-01',
+      'from=2026-02-30&to=2026-03-01',
+    ])
+      await expectFailure(server, `/api/transactions?${query}`, alice, 400, 'invalidRequest');
+  });
+
+  test('keeps the current-month uncategorised count', async () => {
+    const server = shared();
+    const alice = await seedOwner(server, 'alice-kept');
+    const main = await ownedAccount(server.sql, alice, 'alice-kept-main');
+    const other = await ownedAccount(server.sql, alice, 'alice-kept-other');
+    await seedBookings(server.sql, main.id, [
+      { bookingDate: '2026-11-10', amountMinor: -1n },
+      { bookingDate: '2026-12-10', amountMinor: -2n },
+    ]);
+    await seedBookings(server.sql, other.id, [{ bookingDate: '2026-12-11', amountMinor: -3n }]);
+    const november = await answer(server, alice, `?from=2026-11-01&to=2026-11-30&accounts=${main.id}&search=nothing&filter=pending`);
+    expect(november).toEqual({ transactions: [], uncategorized: 2, counts: { all: 0, uncategorized: 0, pending: 0 } });
   });
 });

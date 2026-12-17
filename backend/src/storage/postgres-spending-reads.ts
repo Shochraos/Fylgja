@@ -42,13 +42,13 @@ function amounts({ net, outgoing, netCount, outgoingCount }: SummedRow) {
   return { netMinor: BigInt(net), outgoingMinor: BigInt(outgoing), netCount, outgoingCount };
 }
 
-function chosenAccounts(owned: readonly string[], ids: readonly string[] | undefined): readonly string[] | 'notFound' {
+export function chosenAccounts(owned: readonly string[], ids: readonly string[] | undefined): readonly string[] | 'notFound' {
   if (ids === undefined) return owned;
   const known = new Set(owned);
   return ids.every((id) => known.has(id)) ? [...new Set(ids)] : 'notFound';
 }
 
-async function ownedAccounts(tx: Transaction, userId: string): Promise<string[]> {
+export async function ownedAccounts(tx: Transaction, userId: string): Promise<string[]> {
   const rows = await tx
     .select({ id: accountAccess.accountId })
     .from(accountAccess)

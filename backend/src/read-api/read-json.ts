@@ -1,6 +1,6 @@
 import type { AccountSummary, BalanceRecord, BookingRecord, PendingRecord, RunRecord } from '../storage/postgres-account-reads';
 import type { DepotSummary, HoldingRecord, StatementRecord, StatementWithHoldings } from '../storage/postgres-depot-reads';
-import type { RecentEntry } from './recent-transactions';
+import type { TransactionEntry } from '../storage/postgres-transaction-reads';
 
 export interface AmountJson {
   readonly amountMinor: string;
@@ -61,7 +61,7 @@ export function pendingJson(entry: PendingRecord) {
   return { position, bookingDate, valueDate, ...amountJson(amountMinor, currency), description, bankReference };
 }
 
-export function recentEntryJson(entry: RecentEntry) {
+export function recentEntryJson(entry: TransactionEntry) {
   const account = { id: entry.accountId, displayName: entry.accountName };
   const amount = amountJson(entry.amountMinor, entry.currency);
   if (entry.kind === 'pending') {

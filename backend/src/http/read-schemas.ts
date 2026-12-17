@@ -143,6 +143,7 @@ export const pendingResponse = z.object({ pending: z.array(pending) });
 export const recentTransactionsResponse = z.object({
   transactions: z.array(z.discriminatedUnion('kind', [recentBooked, recentPending])),
   uncategorized: z.number().int(),
+  counts: z.object({ all: z.number().int(), uncategorized: z.number().int(), pending: z.number().int() }),
 });
 
 export const balancesResponse = z.object({ balances: z.array(balance) });
