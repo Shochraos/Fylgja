@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Assumptions, HistoryBooking, MonthCategorySum, PlannedEvent } from '../forecast/forecast-types';
+import { sumsSince } from '../forecast/history-months';
 import type { Database, Transaction } from './database';
 import { assumptionsOf, eventsOf } from './postgres-forecast-settings';
 import { type ManualFigures, manualFiguresIn } from './postgres-manual-reads';
@@ -24,8 +25,8 @@ const month = sql<string>`to_char(${bookings.bookingDate}, 'YYYY-MM')`;
 const transfer = sql<boolean>`coalesce(${categories.builtIn} = 'transfer', false)`;
 
 /** The accounts whose bookings the forecast rules can use: owned and still synced. */
-function bookingAccountIds(accounts: readonly AccountFigures[]): string[] {
-  return accounts.filter((account) => account.role === 'owner' && account.synced).map((account) => account.id);
+function bookingAccounts(accounts: readonly AccountFigures[]): AccountFigures[] {
+  return accounts.filter((account) => account.role === 'owner' && account.synced);
 }
 
 function userCategories(userId: string) {
@@ -79,12 +80,17 @@ async function snapshotIn(tx: Transaction, userId: string, since: string): Promi
   const accounts = await accountFiguresIn(tx, userId, since);
   const depots = await depotFiguresIn(tx, userId, since);
   const manual = await manualFiguresIn(tx, userId, since);
-  const ids = bookingAccountIds(accounts);
+  const owned = bookingAccounts(accounts);
+  const ids = owned.map((account) => account.id);
+  const sumsFrom = sumsSince(
+    owned.map((account) => account.through),
+    since,
+  );
   return {
     accounts,
     depots,
     manual: manual.accounts,
-    sums: ids.length === 0 ? [] : await monthCategorySums(tx, userId, ids, since),
+    sums: ids.length === 0 ? [] : await monthCategorySums(tx, userId, ids, sumsFrom),
     bookings: ids.length === 0 ? [] : await historyBookings(tx, userId, ids, since),
     events: await eventsOf(tx, userId),
     assumptions: await assumptionsOf(tx, userId),
@@ -98,7 +104,11 @@ export class PostgresForecastReads {
     this.#db = db;
   }
 
-  /** The figures, booked history from `since`, planned events and assumptions of one user in one read-only repeatable-read transaction. */
+  /**
+   * The figures, booked bookings from `since`, monthly sums from `since` or 12 months before the earliest `through` of the
+   * owned, synced accounts when that is earlier, planned events and assumptions of one user in one read-only
+   * repeatable-read transaction.
+   */
   snapshot(userId: string, since: string): Promise<ForecastSnapshot> {
     const user = userId.toLowerCase();
     return this.#db.transaction((tx) => snapshotIn(tx, user, since), snapshotRead);

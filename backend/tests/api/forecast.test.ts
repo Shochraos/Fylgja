@@ -3,7 +3,7 @@ import type { SQL } from 'bun';
 import type { ZodType } from 'zod';
 import { newSessionToken } from '../../src/auth/session-token';
 import { stateDigest } from '../../src/banking/state-values';
-import { daysOfMonth } from '../../src/dates/calendar-month';
+import { daysOfMonth, monthRange } from '../../src/dates/calendar-month';
 import { daysResponse, forecastResponse, upcomingResponse } from '../../src/http/forecast-schemas';
 import type { ApiServer } from '../fixtures/api-server';
 import {
@@ -94,20 +94,20 @@ async function person(server: ApiServer, username: string): Promise<Member> {
   return { userId: user.id, cookie: `ft_session=${token}` };
 }
 
-/** A complete bank read from `from` through yesterday, with the current balance and the sync state's `through`. */
-async function seedCovered(sql: SQL, accountId: string, from: string, currentMinor: bigint): Promise<void> {
+/** A complete bank read from `from` through `upTo` (by default yesterday), with the current balance and the sync state's `through`. */
+async function seedCovered(sql: SQL, accountId: string, from: string, currentMinor: bigint, upTo = through): Promise<void> {
   const [run]: { id: string }[] = await sql`
     insert into sync_runs (account_id, started_at, finished_at, window_from, window_to, result, reason, added)
-    values (${accountId}, '2026-12-16T18:00:00Z', '2026-12-16T18:00:00Z', ${from}, ${through}, 'complete', null, 0) returning id`;
+    values (${accountId}, '2026-12-16T18:00:00Z', '2026-12-16T18:00:00Z', ${from}, ${upTo}, 'complete', null, 0) returning id`;
   await sql`
     insert into closing_balances (account_id, sync_run_id, day, amount_minor, currency)
-    values (${accountId}, ${run?.id}, ${through}, ${currentMinor.toString()}, 'EUR')`;
+    values (${accountId}, ${run?.id}, ${upTo}, ${currentMinor.toString()}, 'EUR')`;
   await sql`
     insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
     values (${accountId}, 'booked', ${currentMinor.toString()}, 'EUR', '2026-12-16T18:00:00Z', ${run?.id})`;
   await sql`
     insert into sync_state (account_id, window_from, window_to, through, updated_at)
-    values (${accountId}, ${from}, ${through}, ${through}, now())`;
+    values (${accountId}, ${from}, ${upTo}, ${upTo}, now())`;
 }
 
 function monthly(months: readonly string[], day: number, amountMinor: bigint, name: string, transfer = false): Booked[] {
@@ -280,6 +280,28 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
         { basis: 'lastMonth', incomeMinor: '300000', spendingMinor: '210000' },
         { basis: '3m', incomeMinor: '300000', spendingMinor: '195000' },
         { basis: '12m', available: false },
+      ],
+    });
+  });
+
+  test('an account synced last in September keeps the sums of its twelve history months before the 13 months', async () => {
+    const server = shared();
+    const sam = await person(server, 's-sam');
+    const loginId = await seedLogin(server.sql, sam.userId, 's-sam-login');
+    const checking = await seedBankAccount(server.sql, sam.userId, { loginId, key: 's-checking', kind: 'checking' });
+    await seedCovered(server.sql, checking, '2025-06-01', 400_000n, '2026-09-30');
+    const months = monthRange('2025-10', '2026-09');
+    await seedBooked(server, sam.userId, checking, [
+      ...monthly(months, 10, 300_000n, 'Employer'),
+      ...monthly(months, 3, -100_000n, 'Landlord'),
+    ]);
+    const json = await forecastOf(server, sam.cookie, '?months=1');
+    expect(json).toMatchObject({
+      status: 'ready',
+      bases: [
+        { basis: 'lastMonth', available: true, incomeMinor: '300000', spendingMinor: '100000' },
+        { basis: '3m', available: true, incomeMinor: '300000', spendingMinor: '100000' },
+        { basis: '12m', available: true, incomeMinor: '300000', spendingMinor: '100000' },
       ],
     });
   });
