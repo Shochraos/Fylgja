@@ -13,7 +13,7 @@ const missing = '00000000-0000-4000-8000-000000000000';
 const now = new Date('2026-12-07T10:00:00.000Z');
 const later = new Date('2026-12-07T11:00:00.000Z');
 const png = { contentType: 'image/png', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]) } as const;
-const dashboard = { panelOpen: false, trendAccounts: null, history: '24m', sections: { recentTransactions: false } };
+const dashboard = { panelOpen: false, trendAccounts: null, history: '24m', sections: { recentTransactions: false, comingUp: true } };
 
 // Routes take the user ID from the session row and check every other ID with a GUID schema first,
 // so these store inputs come from no route; each store still has to refuse or normalise them.

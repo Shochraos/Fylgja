@@ -18943,16 +18943,23 @@
                             "sections": {
                               "additionalProperties": false,
                               "properties": {
+                                "comingUp": {
+                                  "type": "boolean"
+                                },
                                 "recentTransactions": {
                                   "type": "boolean"
                                 }
                               },
                               "required": [
-                                "recentTransactions"
+                                "recentTransactions",
+                                "comingUp"
                               ],
                               "type": "object"
                             },
                             "shadeWeekends": {
+                              "type": "boolean"
+                            },
+                            "showProjection": {
                               "type": "boolean"
                             },
                             "subtractCreditCards": {
@@ -18979,6 +18986,7 @@
                           "required": [
                             "panelOpen",
                             "trendAccounts",
+                            "showProjection",
                             "compareLastMonth",
                             "shadeWeekends",
                             "countInvestments",
@@ -19134,16 +19142,23 @@
                       "sections": {
                         "additionalProperties": false,
                         "properties": {
+                          "comingUp": {
+                            "type": "boolean"
+                          },
                           "recentTransactions": {
                             "type": "boolean"
                           }
                         },
                         "required": [
-                          "recentTransactions"
+                          "recentTransactions",
+                          "comingUp"
                         ],
                         "type": "object"
                       },
                       "shadeWeekends": {
+                        "type": "boolean"
+                      },
+                      "showProjection": {
                         "type": "boolean"
                       },
                       "subtractCreditCards": {
@@ -19169,6 +19184,7 @@
                     "required": [
                       "panelOpen",
                       "trendAccounts",
+                      "showProjection",
                       "compareLastMonth",
                       "shadeWeekends",
                       "countInvestments",
@@ -19237,16 +19253,23 @@
                             "sections": {
                               "additionalProperties": false,
                               "properties": {
+                                "comingUp": {
+                                  "type": "boolean"
+                                },
                                 "recentTransactions": {
                                   "type": "boolean"
                                 }
                               },
                               "required": [
-                                "recentTransactions"
+                                "recentTransactions",
+                                "comingUp"
                               ],
                               "type": "object"
                             },
                             "shadeWeekends": {
+                              "type": "boolean"
+                            },
+                            "showProjection": {
                               "type": "boolean"
                             },
                             "subtractCreditCards": {
@@ -19273,6 +19296,7 @@
                           "required": [
                             "panelOpen",
                             "trendAccounts",
+                            "showProjection",
                             "compareLastMonth",
                             "shadeWeekends",
                             "countInvestments",

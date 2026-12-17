@@ -24,12 +24,13 @@ const ok = (json: unknown): MockReply => ({ status: 200, json });
 const defaults: DashboardViewOptions = {
   panelOpen: true,
   trendAccounts: null,
+  showProjection: true,
   compareLastMonth: true,
   shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
-  sections: { recentTransactions: true },
+  sections: { recentTransactions: true, comingUp: true },
 };
 
 type OverviewItem = OverviewResponse['shared'][number]['items'][number];
@@ -119,7 +120,7 @@ test('each control saves the whole options object', async ({ page }) => {
     await history(page).click();
     await page.getByRole('option', { name: 'Last 24 months' }).click();
   });
-  await step({ sections: { recentTransactions: false } }, () => toggle(page, 'Recent transactions').click());
+  await step({ sections: { recentTransactions: false, comingUp: true } }, () => toggle(page, 'Recent transactions').click());
 
   expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(expected.map(() => 'PUT /api/preferences/views/dashboard'));
   expect(bodies(api.writes)).toEqual(expected);

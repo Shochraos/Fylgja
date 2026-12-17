@@ -135,12 +135,13 @@ const dashboardOptions = (changes: Partial<ViewOptionsResponse['options']> = {})
   options: {
     panelOpen: true,
     trendAccounts: null,
+    showProjection: true,
     compareLastMonth: true,
     shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
-    sections: { recentTransactions: true },
+    sections: { recentTransactions: true, comingUp: true },
     ...changes,
   },
 });
@@ -1052,7 +1053,7 @@ test.describe('recent transactions', () => {
   test('the recent transactions switch hides the card', async ({ page }) => {
     const transactions = countedTransactions();
     await mockApi(page, {
-      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ sections: { recentTransactions: false } })),
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ sections: { recentTransactions: false, comingUp: true } })),
       'GET /api/transactions': transactions.handler,
     });
     await page.goto('/');

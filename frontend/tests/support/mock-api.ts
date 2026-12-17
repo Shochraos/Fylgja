@@ -75,12 +75,13 @@ const dashboardOptions: ViewOptionsResponse = {
   options: {
     panelOpen: true,
     trendAccounts: null,
+    showProjection: true,
     compareLastMonth: true,
     shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
-    sections: { recentTransactions: true },
+    sections: { recentTransactions: true, comingUp: true },
   },
 };
 
