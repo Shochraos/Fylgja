@@ -1,6 +1,6 @@
 import type { BasisFigures, ForecastMonth, ForecastResult, ScheduledEntry } from '../forecast/forecast-types';
-import { assumptionsJson, plannedEventJson } from '../http/forecast-settings-json';
 import type { DaysForecast, NotEnoughHistory, UpcomingForecast } from './forecast-reads';
+import { assumptionsJson, plannedEventJson } from './forecast-settings-json';
 
 type ReadyForecast = Extract<ForecastResult, { status: 'ready' }>;
 
