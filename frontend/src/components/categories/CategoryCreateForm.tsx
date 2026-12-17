@@ -58,7 +58,7 @@ export function CategoryCreateForm({ categories }: { readonly categories: readon
       <div className="flex items-center gap-2">
         <Popover open={picking} onOpenChange={setPicking}>
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" aria-label="Colour for the new category">
+            <Button type="button" variant="outline" size="icon" aria-label={`Colour for the new category: Colour ${colour}`}>
               <span aria-hidden="true" className={cn('size-3.5 rounded-full', categorySwatch(colour))} />
             </Button>
           </PopoverTrigger>

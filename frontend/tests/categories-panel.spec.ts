@@ -116,7 +116,9 @@ test.describe('category manager', () => {
   test('a new category takes its name and the chosen colour', async ({ page }) => {
     const { writes } = await openPage(page);
 
-    const swatch = manager(page).getByRole('button', { name: 'Colour for the new category' });
+    const swatch = manager(page).getByRole('button', { name: /^Colour for the new category/ });
+    // Its name carries the colour the new category takes.
+    await expect(swatch).toHaveAccessibleName('Colour for the new category: Colour 1');
     await swatch.click();
     const colours = page.getByRole('radiogroup', { name: 'Colour' });
     await expect(colours.getByRole('radio')).toHaveCount(10);
@@ -127,6 +129,7 @@ test.describe('category manager', () => {
     await colours.getByRole('radio', { name: /^Colour 7(,|$)/ }).click();
     await expect(colours).toHaveCount(0);
     await expect(swatch).toBeFocused();
+    await expect(swatch).toHaveAccessibleName('Colour for the new category: Colour 7');
 
     await nameInput(page).fill('Pets');
     await manager(page).getByRole('button', { name: 'Add', exact: true }).click();
