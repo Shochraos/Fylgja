@@ -8,7 +8,8 @@ import { entryKinds, type ForecastEntry, KindIcon } from './forecast-kinds';
 
 // One day of the forecast calendar. A projected day shows its number, from
 // `@3xl` its end-of-day cash and its entries as chips (dots below `@3xl`, the
-// amount from `@5xl`); screen readers get one sentence instead. Days on and
+// amount from `@5xl`); screen readers get one sentence instead, which names
+// each entry's kind, because the chips' icons are hidden from them. Days on and
 // before today carry only their number, and days of the neighbour months say
 // that they lie outside.
 
@@ -45,7 +46,7 @@ export function ForecastDay({ day, cashMinor, entries, lowest, currency }: Forec
   const spoken =
     entries.length === 0
       ? 'no scheduled payments'
-      : entries.map((entry) => `${entry.name} ${signed(entry.amountMinor, currency)}`).join(', ');
+      : entries.map((entry) => `${entry.name}, ${entryKinds[entry.kind].label} ${signed(entry.amountMinor, currency)}`).join(', ');
   const sentence = `${formatDayMonth(day, locale)}: ${spoken}. Projected cash ${shown(cashMinor, currency)}.${lowest ? ' Lowest cash balance of the month.' : ''}`;
   const keyed = keyedEntries(entries);
 

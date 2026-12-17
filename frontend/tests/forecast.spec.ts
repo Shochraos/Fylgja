@@ -300,10 +300,20 @@ const dayMonth = (day: string) => intlDay(day, { day: 'numeric', month: 'long' }
 /** `"December"`. */
 const monthName = (month: string) => intlDay(`${month}-01`, { month: 'long' });
 
-/** A projected day's screen-reader sentence. */
+/** The legend's label of each entry kind. */
+const kindLabels: Record<ForecastEntry['kind'], string> = {
+  income: 'Income',
+  payment: 'Recurring payment',
+  transfer: 'Transfer to your own account',
+  planned: 'Planned event',
+};
+
+/** A projected day's screen-reader sentence: each entry with its kind. */
 function daySentence({ day, cashMinor, entries }: ReadyDay, lowest: boolean): string {
   const spoken =
-    entries.length === 0 ? 'no scheduled payments' : entries.map((entry) => `${entry.name} ${signedEuros(entry.amountMinor)}`).join(', ');
+    entries.length === 0
+      ? 'no scheduled payments'
+      : entries.map((entry) => `${entry.name}, ${kindLabels[entry.kind]} ${signedEuros(entry.amountMinor)}`).join(', ');
   return `${dayMonth(day)}: ${spoken}. Projected cash ${euros(cashMinor ?? '0')}.${lowest ? ' Lowest cash balance of the month.' : ''}`;
 }
 
@@ -455,12 +465,7 @@ test.describe('month grid and calendar', () => {
     await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi(withKinds).handlers });
     await page.goto('/forecast');
 
-    const kinds: Record<ForecastEntry['kind'], string> = {
-      income: 'Income',
-      payment: 'Recurring payment',
-      transfer: 'Transfer to your own account',
-      planned: 'Planned event',
-    };
+    const kinds = kindLabels;
     const listed = answer.days.flatMap(({ day, cashMinor, entries }) =>
       entries.map((entry) => ({ entry, cashMinor: cashMinor ?? '0', day })),
     );
@@ -488,6 +493,11 @@ test.describe('month grid and calendar', () => {
       await expect(grid.getByRole('img', { name: kinds[entry.kind], exact: true, includeHidden: true })).toBeVisible();
       await expect(grid.getByText(signedEuros(entry.amountMinor), { exact: true })).toBeVisible();
     }
+    // The chips are hidden from screen readers, so each day's sentence names every entry's kind.
+    for (const day of answer.days.filter(({ entries }) => entries.length > 0)) {
+      await expect(dayCell(page, daySentence(day, day.day === answer.lowest?.day))).toHaveCount(1);
+    }
+    await expect(grid.getByText(/: Salary, Income \+/)).toHaveCount(1);
   });
 
   test('a smaller horizon that drops the chosen month returns the calendar to the current month', async ({ page }) => {
