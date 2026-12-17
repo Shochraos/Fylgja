@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { formatDay } from '../src/lib/format';
 import { fixtureCategories, fixtureEntries, fixtureMe } from './support/fixtures';
@@ -7,7 +7,7 @@ import { categoryApi, type MockApi, type MockHandler, type MockReply, type MockR
 // Assigning categories on the Categories page against the stateful category
 // mock on a pinned 18 Nov 2026: the picker by keyboard, Remove category,
 // creating from the search text, the bulk bar, undo per toast and the toasts'
-// failure texts, and the dashboard reading its recent list again.
+// failure texts, and the page reading its spending and table again.
 
 const today = '2026-11-18';
 const now = new Date('2026-11-18T10:00:00+01:00');
@@ -297,30 +297,36 @@ test.describe('assigning categories', () => {
     await expect(selection(page)).toHaveCount(0);
   });
 
-  test('after an assignment the dashboard reads its recent list again', async ({ page }) => {
-    const recent: MockRequest[] = [];
+  test('after an assignment the page reads its spending and its table again', async ({ page }) => {
+    const spending: MockRequest[] = [];
+    const listed: MockRequest[] = [];
     const api = categoryApi({ today });
     await page.clock.setFixedTime(now);
     await mockApi(page, {
       ...api.handlers,
+      'GET /api/spending': wrapped(api, 'GET /api/spending', (request, fallback) => {
+        if (request.query.from === '2026-11-01' && request.query.to === '2026-11-30') spending.push(request);
+        return fallback(request);
+      }),
       'GET /api/transactions': wrapped(api, 'GET /api/transactions', (request, fallback) => {
-        if (request.query.from === undefined) recent.push(request);
+        if (request.query.from === '2026-11-01') listed.push(request);
         return fallback(request);
       }),
     });
-    await page.goto('/');
-    await expect.poll(() => recent.length).toBe(1);
-    expect(recent[0]?.query.limit).toBeDefined();
-
-    await sidebarLink(page, 'Categories').click();
+    await page.goto('/categories');
     await expect(bodyRows(page)).toHaveCount(25);
+    await expect.poll(() => spending.length).toBeGreaterThan(0);
+    const spendingBefore = spending.length;
+    const listedBefore = listed.length;
+    expect(listedBefore).toBeGreaterThan(0);
+
     await picker(page, 'Pizzeria Beispiel').click();
     await combobox(page).getByRole('option', { name: 'Groceries' }).click();
     await expect(toast(page).getByText('Moved to Groceries', { exact: true })).toBeVisible();
 
-    await sidebarLink(page, 'Dashboard').click();
-    await expect.poll(() => recent.length).toBe(2);
+    await expect.poll(() => spending.length).toBeGreaterThan(spendingBefore);
+    await expect.poll(() => listed.length).toBeGreaterThan(listedBefore);
+    await expect(page).toHaveURL(/\/categories$/);
   });
 });
 
-const sidebarLink = (page: Page, name: string): Locator => page.getByRole('navigation').getByRole('link', { name, exact: true }).first();
