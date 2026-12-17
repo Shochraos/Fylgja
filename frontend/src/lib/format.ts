@@ -86,6 +86,11 @@ export function formatDay(day: string, locale: string, today: string): string {
   }).format(utcDate(day));
 }
 
+/** `"2027-12"` → `"December 2027"` (`long`) or `"Dec 2027"` (`short`). */
+export function formatMonth(month: string, locale: string, style: 'long' | 'short'): string {
+  return new Intl.DateTimeFormat(locale, { month: style, year: 'numeric', timeZone: 'UTC' }).format(utcDate(`${month.slice(0, 7)}-01`));
+}
+
 const fullDay = { day: 'numeric', month: 'short', year: 'numeric' } as const satisfies Intl.DateTimeFormatOptions;
 
 /** `"2026-11-18"` → `"18 Nov 2026"`, always with the year. */
