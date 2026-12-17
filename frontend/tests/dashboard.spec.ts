@@ -6,6 +6,7 @@ import {
   type BankLogin,
   type CashBalanceResponse,
   type ForecastDaysResponse,
+  type ForecastEntry,
   type ForecastUpcomingResponse,
   fixtureCashBalance,
   fixtureCodeGroup,
@@ -1277,5 +1278,209 @@ test.describe('recent transactions', () => {
     await expect(card).not.toContainText('+');
     // The count is not an amount: it stays.
     await expect(card.getByText('7 still need a category', { exact: true })).toBeVisible();
+  });
+});
+
+test.describe('coming up', () => {
+  const comingUpCard = (page: Page) => main(page).getByRole('region', { name: 'Coming up' });
+  const rows = (card: Locator) => card.getByRole('listitem');
+  const [everydayItem] = fixtureLoginGroup().items;
+  const [jointItem] = fixtureCodeGroup.items;
+  const everydayId = everydayItem?.id ?? '';
+  const jointId = jointItem?.id ?? '';
+  const viewedAccountId = fixtureSharedGroup.items[0]?.id ?? '';
+  const month = (iso: string) => new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(new Date(iso));
+
+  const entry = (day: string, kind: ForecastEntry['kind'], name: string, amountMinor: string, accountId: string | null): ForecastEntry => ({
+    day,
+    kind,
+    name,
+    amountMinor,
+    accountId,
+    sourceId: `0d1e2f3a-4b5c-4d6e-8f7a-${day.replaceAll('-', '').padStart(12, '0')}`,
+  });
+
+  /** Five entries in the API's order: payments, income, a transfer and a planned event, the last one next year. */
+  const upcoming: Extract<ForecastUpcomingResponse, { status: 'ready' }> = {
+    status: 'ready',
+    currency: 'EUR',
+    entries: [
+      entry('2026-12-17', 'payment', 'Internet', '-3999', everydayId),
+      entry('2026-12-27', 'income', 'Salary', '210000', everydayId),
+      entry('2026-12-30', 'transfer', 'Savings plan', '-40000', jointId),
+      entry('2026-12-31', 'planned', 'Car insurance', '-48000', null),
+      entry('2027-01-01', 'payment', 'Rent', '-115000', everydayId),
+    ],
+    nextIncome: entry('2026-12-27', 'income', 'Salary', '210000', everydayId),
+  };
+
+  /** Answers `answer` and records the `accounts` of each upcoming request. */
+  function upcomingReads(answer: () => MockReply = () => ok(upcoming)) {
+    const requests: (string | undefined)[] = [];
+    return {
+      requests,
+      handler: ({ query }: MockRequest): MockReply => {
+        requests.push(query.accounts);
+        return answer();
+      },
+    };
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test('five rows read date, name, account and amount in the order the forecast answers', async ({ page }) => {
+    const reads = upcomingReads();
+    await mockApi(page, { 'GET /api/forecast/upcoming': reads.handler });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(card.getByText('From your monthly payments', { exact: true })).toBeVisible();
+    await expect(rows(card)).toHaveCount(5);
+    await expect(rows(card).locator('[data-slot="item-title"]')).toHaveText([
+      'Internet',
+      'Salary',
+      'Savings plan',
+      'Car insurance',
+      'Rent',
+    ]);
+    // The cash account's name, or Planned for a planned event.
+    await expect(rows(card).locator('[data-slot="item-description"]')).toHaveText([
+      'Alpha Everyday Account',
+      'Alpha Everyday Account',
+      'Alpha Joint Account',
+      'Planned',
+      'Alpha Everyday Account',
+    ]);
+    const days = ['2026-12-17', '2026-12-27', '2026-12-30', '2026-12-31', '2027-01-01'];
+    for (const [index, iso] of days.entries()) {
+      const date = rows(card).nth(index).locator('time');
+      await expect(date).toHaveAttribute('datetime', iso);
+      await expect(date).toHaveText(`${month(iso)}${Number(iso.slice(8))}`);
+    }
+    for (const [index, minor] of ['-3999', '210000', '-40000', '-48000', '-115000'].entries()) {
+      await expect(rows(card).nth(index).locator('[data-slot="item-actions"]')).toHaveText(signedEuros(minor));
+    }
+    // The default trend accounts are the owned checking accounts, so the card asks for both.
+    expect(reads.requests.at(-1)?.split(',').sort()).toEqual([everydayId, jointId].sort());
+  });
+
+  test('the Forecast link opens the forecast', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(rows(card)).toHaveCount(5);
+    await card.getByRole('link', { name: 'Forecast' }).click();
+    await expect(page).toHaveURL(/\/forecast$/);
+  });
+
+  test('too little history says Not enough history yet', async ({ page }) => {
+    await mockApi(page, { 'GET /api/forecast/upcoming': () => ok(fixtureNotEnoughHistory) });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(card.getByText('Not enough history yet', { exact: true })).toBeVisible();
+    await expect(card.getByRole('link', { name: 'Forecast' })).toBeVisible();
+    await expect(rows(card)).toHaveCount(0);
+  });
+
+  test('no entries say Nothing expected', async ({ page }) => {
+    await mockApi(page, { 'GET /api/forecast/upcoming': () => ok({ ...upcoming, entries: [], nextIncome: null }) });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(card.getByText('Nothing expected', { exact: true })).toBeVisible();
+    await expect(rows(card)).toHaveCount(0);
+    await expect(card.getByText('Not enough history yet')).toHaveCount(0);
+  });
+
+  test('a trend account the forecast cannot read says Not enough history yet and asks for nothing', async ({ page }) => {
+    const reads = upcomingReads();
+    await mockApi(page, {
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ trendAccounts: [everydayId, viewedAccountId] })),
+      'GET /api/forecast/upcoming': reads.handler,
+    });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(card.getByText('Not enough history yet', { exact: true })).toBeVisible();
+    await expect(rows(card)).toHaveCount(0);
+    expect(reads.requests).toEqual([]);
+  });
+
+  test('a failed read shows the error, and Try again reads again', async ({ page }) => {
+    let failing = true;
+    await mockApi(page, {
+      'GET /api/forecast/upcoming': () => (failing ? { status: 500, json: { error: 'internalError' } } : ok(upcoming)),
+    });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    const failure = card.getByText('Coming up could not be loaded', { exact: true });
+    // The read retries a server error twice before the card gives up.
+    await expect(failure).toBeVisible({ timeout: 10_000 });
+    await expect(rows(card)).toHaveCount(0);
+
+    failing = false;
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(rows(card)).toHaveCount(5);
+    await expect(failure).toHaveCount(0);
+  });
+
+  test('the Coming up switch hides the card and the choice stays after a reload', async ({ page }) => {
+    let stored = dashboardOptions().options;
+    const api = await mockApi(page, {
+      'GET /api/preferences/views/:page': () => ok({ options: stored }),
+      'PUT /api/preferences/views/:page': ({ body }) => {
+        stored = body as ViewOptionsResponse['options'];
+        return ok({ options: stored });
+      },
+    });
+    await page.goto('/');
+
+    const settings = page.getByRole('complementary', { name: 'Page settings' });
+    const control = settings.getByRole('switch', { name: 'Coming up', exact: true });
+    await expect(rows(comingUpCard(page))).toHaveCount(5);
+    await expect(control).toBeChecked();
+    await control.click();
+
+    await expect.poll(() => api.writes.length).toBe(1);
+    expect(api.writes[0]?.body).toMatchObject({ sections: { recentTransactions: true, comingUp: false } });
+    await expect(comingUpCard(page)).toHaveCount(0);
+    await expect(main(page).getByRole('region', { name: 'Recent transactions' })).toBeVisible();
+
+    await page.reload();
+    await expect(main(page).getByRole('region', { name: 'Recent transactions' })).toBeVisible();
+    await expect(control).not.toBeChecked();
+    await expect(comingUpCard(page)).toHaveCount(0);
+  });
+
+  test('a long name stays inside the card on a phone', async ({ page }) => {
+    const long = 'Yearly membership fee of the regional sports and leisure association';
+    await mockApi(page, {
+      'GET /api/forecast/upcoming': () =>
+        ok({ ...upcoming, entries: upcoming.entries.map((item, index) => (index === 0 ? { ...item, name: long } : item)) }),
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(rows(card)).toHaveCount(5);
+    await expect(rows(card).first().locator('[data-slot="item-title"]')).toHaveText(long);
+    expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+
+  test('hide amounts masks the amounts', async ({ page }) => {
+    await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe, 'GET /api/forecast/upcoming': () => ok(upcoming) });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(rows(card)).toHaveCount(5);
+    await expect(card.getByText('••••', { exact: true })).toHaveCount(5);
+    await expect(card).not.toContainText('€');
+    await expect(card).not.toContainText('+');
   });
 });

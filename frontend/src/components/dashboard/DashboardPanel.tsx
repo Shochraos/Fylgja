@@ -93,6 +93,12 @@ export function DashboardPanel() {
           inactive={inactive}
           onChange={(on) => change({ sections: { ...options.sections, recentTransactions: on } })}
         />
+        <OptionSwitch
+          label="Coming up"
+          checked={options.sections.comingUp}
+          inactive={inactive}
+          onChange={(on) => change({ sections: { ...options.sections, comingUp: on } })}
+        />
         <Button type="button" variant="outline" size="sm" className="self-start" aria-disabled={inactive} onClick={view.reset}>
           Reset this page
         </Button>

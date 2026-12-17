@@ -9,6 +9,7 @@ import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
 import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
+import { UpcomingCard } from '@/components/dashboard/UpcomingCard';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -94,6 +95,11 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
           trend={<MonthTrendCard options={options} overview={overview.data} />}
           netWorth={<NetWorthCard options={options} overview={overview.data} />}
           banks={<AccountsCard overview={overview.data} onAddBank={addBank} choice={choice} />}
+          upcoming={
+            options.sections.comingUp && ownsBankAccount(overview.data) ? (
+              <UpcomingCard overview={overview.data} trendAccounts={options.trendAccounts} />
+            ) : null
+          }
           recent={
             options.sections.recentTransactions && ownsBankAccount(overview.data) ? (
               <RecentTransactionsCard overview={overview.data} />
