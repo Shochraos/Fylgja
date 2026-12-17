@@ -2,7 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tansta
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError, type FailureReason, reasonOf } from './api-errors';
-import { cashBalanceQueryKey, netWorthHistoryQueryKey, overviewQueryKey } from './dashboard-reads';
+import { cashBalanceQueryKey, forecastQueryKey, netWorthHistoryQueryKey, overviewQueryKey } from './dashboard-reads';
 import { isSessionReason } from './session';
 
 // The signed-in user's manual banks and manual accounts, and every write on
@@ -183,9 +183,9 @@ async function saveEntry(day: string, { accountId, ...figures }: BalanceEntry): 
   if (response.status !== 204) throw await apiError(response);
 }
 
-/** Reads the dashboard's balance figures again: the totals, the net-worth history and the cash balance. */
+/** Reads the balance figures again: the totals, the net-worth history, the cash balance and the forecast, which starts from the net worth. */
 async function readFiguresAgain(queryClient: QueryClient): Promise<void> {
-  const figures = [overviewQueryKey, netWorthHistoryQueryKey, cashBalanceQueryKey];
+  const figures = [overviewQueryKey, netWorthHistoryQueryKey, cashBalanceQueryKey, forecastQueryKey];
   await Promise.all(figures.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
