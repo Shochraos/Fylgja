@@ -9,6 +9,7 @@ import { createBankLoginRoutes } from './bank-login-routes';
 import { createCategoryRoutes } from './category-routes';
 import { createDepotReadRoutes } from './depot-read-routes';
 import { createExportRoutes } from './export-routes';
+import { createForecastReadRoutes } from './forecast-routes';
 import { createForecastSettingsRoutes } from './forecast-settings-routes';
 import { createHealthRoutes } from './health-routes';
 import { createManualAccountRoutes } from './manual-account-routes';
@@ -55,6 +56,7 @@ export function createApi(context: AppContext) {
     .route('/profile', createProfileRoutes(context))
     .route('/preferences', createPreferenceRoutes(context))
     .route('/export', createExportRoutes(context))
+    .route('/forecast', createForecastReadRoutes(context))
     .route('/forecast', createForecastSettingsRoutes(context));
 }
 

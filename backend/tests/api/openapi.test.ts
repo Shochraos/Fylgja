@@ -57,6 +57,9 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/spending/monthly': ['from', 'to', 'accounts', 'pending'],
   'GET /api/transactions': ['limit', 'from', 'to', 'accounts', 'search', 'filter', 'sort', 'page'],
   'GET /api/users/lookup': ['username'],
+  'GET /api/forecast': ['months', 'accounts', 'investments', 'liabilities'],
+  'GET /api/forecast/days': ['month', 'accounts'],
+  'GET /api/forecast/upcoming': ['limit', 'accounts'],
 };
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];

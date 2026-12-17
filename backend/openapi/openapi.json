@@ -11270,6 +11270,640 @@
         "summary": "Download your booked bookings with your categories as a CSV file"
       }
     },
+    "/api/forecast": {
+      "get": {
+        "operationId": "getApiForecast",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "months",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "accounts",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "investments",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "liabilities",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "completeMonths": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "requiredMonths": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "status": {
+                          "const": "notEnoughHistory",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "completeMonths",
+                        "requiredMonths"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "assumptions": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cashWarningMinor": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^(0|-?[1-9][0-9]*)$",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "investmentReturn": {
+                              "type": "string"
+                            },
+                            "monthlyIncomeMinor": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^(0|-?[1-9][0-9]*)$",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "spendingBasis": {
+                              "enum": [
+                                "lastMonth",
+                                "3m",
+                                "12m"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "spendingBasis",
+                            "monthlyIncomeMinor",
+                            "investmentReturn",
+                            "cashWarningMinor"
+                          ],
+                          "type": "object"
+                        },
+                        "bases": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "basis": {
+                                "enum": [
+                                  "lastMonth",
+                                  "3m",
+                                  "12m"
+                                ],
+                                "type": "string"
+                              },
+                              "incomeMinor": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^(0|-?[1-9][0-9]*)$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "spendingMinor": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^(0|-?[1-9][0-9]*)$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "basis",
+                              "available",
+                              "incomeMinor",
+                              "spendingMinor"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "basis": {
+                          "enum": [
+                            "lastMonth",
+                            "3m",
+                            "12m"
+                          ],
+                          "type": "string"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "incomeMinor": {
+                          "pattern": "^(0|-?[1-9][0-9]*)$",
+                          "type": "string"
+                        },
+                        "missing": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "months": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "belowWarning": {
+                                "type": "boolean"
+                              },
+                              "cashEndMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "cashLow": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "amountMinor": {
+                                    "pattern": "^(0|-?[1-9][0-9]*)$",
+                                    "type": "string"
+                                  },
+                                  "day": {
+                                    "format": "date",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "day",
+                                  "amountMinor"
+                                ],
+                                "type": "object"
+                              },
+                              "cashStartMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "changeMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "current": {
+                                "type": "boolean"
+                              },
+                              "highMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "investmentGrowthMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "lowMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "month": {
+                                "type": "string"
+                              },
+                              "netWorthMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "plannedEvents": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "month",
+                              "current",
+                              "netWorthMinor",
+                              "changeMinor",
+                              "lowMinor",
+                              "highMinor",
+                              "investmentGrowthMinor",
+                              "cashStartMinor",
+                              "cashEndMinor",
+                              "cashLow",
+                              "belowWarning",
+                              "plannedEvents"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "plannedEvents": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "amountMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "day": {
+                                "format": "date",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "repeat": {
+                                "enum": [
+                                  "once",
+                                  "yearly"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "day",
+                              "amountMinor",
+                              "currency",
+                              "repeat"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "recurring": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "accountId": {
+                                "type": "string"
+                              },
+                              "amountMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "cash": {
+                                "type": "boolean"
+                              },
+                              "dayOfMonth": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "enum": [
+                                  "income",
+                                  "payment",
+                                  "transfer"
+                                ],
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "accountId",
+                              "kind",
+                              "name",
+                              "amountMinor",
+                              "dayOfMonth",
+                              "cash"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "savedMinor": {
+                          "pattern": "^(0|-?[1-9][0-9]*)$",
+                          "type": "string"
+                        },
+                        "spendingMinor": {
+                          "pattern": "^(0|-?[1-9][0-9]*)$",
+                          "type": "string"
+                        },
+                        "start": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cashMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            "investmentsMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            "netWorthMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "netWorthMinor",
+                            "cashMinor",
+                            "investmentsMinor"
+                          ],
+                          "type": "object"
+                        },
+                        "status": {
+                          "const": "ready",
+                          "type": "string"
+                        },
+                        "summary": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "changeMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            "highMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            "investmentGrowthMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            "lowMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            "lowestCash": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "amountMinor": {
+                                  "pattern": "^(0|-?[1-9][0-9]*)$",
+                                  "type": "string"
+                                },
+                                "day": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "day",
+                                "amountMinor"
+                              ],
+                              "type": "object"
+                            },
+                            "netWorthMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            "savedPerMonthMinor": {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "netWorthMinor",
+                            "changeMinor",
+                            "lowMinor",
+                            "highMinor",
+                            "savedPerMonthMinor",
+                            "investmentGrowthMinor",
+                            "lowestCash"
+                          ],
+                          "type": "object"
+                        },
+                        "today": {
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "currency",
+                        "today",
+                        "start",
+                        "missing",
+                        "bases",
+                        "basis",
+                        "assumptions",
+                        "incomeMinor",
+                        "spendingMinor",
+                        "savedMinor",
+                        "months",
+                        "summary",
+                        "recurring",
+                        "plannedEvents"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forecast"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Forecast net worth and cash by month from booked history, monthly payments, planned events and assumptions"
+      }
+    },
     "/api/forecast/assumptions": {
       "get": {
         "operationId": "getApiForecastAssumptions",
@@ -11568,6 +12202,312 @@
           }
         },
         "summary": "Replace your forecast assumptions"
+      }
+    },
+    "/api/forecast/days": {
+      "get": {
+        "operationId": "getApiForecastDays",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "month",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "accounts",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "completeMonths": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "requiredMonths": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "status": {
+                          "const": "notEnoughHistory",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "completeMonths",
+                        "requiredMonths"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "currency": {
+                          "type": "string"
+                        },
+                        "days": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "cashMinor": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^(0|-?[1-9][0-9]*)$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "day": {
+                                "format": "date",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                "type": "string"
+                              },
+                              "entries": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "accountId": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "amountMinor": {
+                                      "pattern": "^(0|-?[1-9][0-9]*)$",
+                                      "type": "string"
+                                    },
+                                    "day": {
+                                      "format": "date",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "enum": [
+                                        "income",
+                                        "payment",
+                                        "transfer",
+                                        "planned"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "sourceId": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "day",
+                                    "kind",
+                                    "name",
+                                    "amountMinor",
+                                    "accountId",
+                                    "sourceId"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "day",
+                              "cashMinor",
+                              "entries"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "lowest": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "amountMinor": {
+                                  "pattern": "^(0|-?[1-9][0-9]*)$",
+                                  "type": "string"
+                                },
+                                "day": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "day",
+                                "amountMinor"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "month": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "const": "ready",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "currency",
+                        "month",
+                        "days",
+                        "lowest"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forecast days"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Forecast the daily cash of one month, from the current month up to 36 months ahead"
       }
     },
     "/api/forecast/events": {
@@ -12190,6 +13130,303 @@
           }
         },
         "summary": "Change some fields of one of your planned events"
+      }
+    },
+    "/api/forecast/upcoming": {
+      "get": {
+        "operationId": "getApiForecastUpcoming",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "accounts",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "completeMonths": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "requiredMonths": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "status": {
+                          "const": "notEnoughHistory",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "completeMonths",
+                        "requiredMonths"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "currency": {
+                          "type": "string"
+                        },
+                        "entries": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "accountId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "amountMinor": {
+                                "pattern": "^(0|-?[1-9][0-9]*)$",
+                                "type": "string"
+                              },
+                              "day": {
+                                "format": "date",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                "type": "string"
+                              },
+                              "kind": {
+                                "enum": [
+                                  "income",
+                                  "payment",
+                                  "transfer",
+                                  "planned"
+                                ],
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "sourceId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "day",
+                              "kind",
+                              "name",
+                              "amountMinor",
+                              "accountId",
+                              "sourceId"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "nextIncome": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "accountId": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "amountMinor": {
+                                  "pattern": "^(0|-?[1-9][0-9]*)$",
+                                  "type": "string"
+                                },
+                                "day": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "income",
+                                    "payment",
+                                    "transfer",
+                                    "planned"
+                                  ],
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "sourceId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "day",
+                                "kind",
+                                "name",
+                                "amountMinor",
+                                "accountId",
+                                "sourceId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "const": "ready",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "currency",
+                        "entries",
+                        "nextIncome"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Upcoming entries"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "List the next expected entries on the cash accounts and planned events, and the next income"
       }
     },
     "/api/health": {

@@ -1,5 +1,9 @@
 import { z } from 'zod';
+import { isCalendarMonth } from '../dates/calendar-month';
 import { eventRepeats, spendingBases } from '../forecast/forecast-types';
+import { forecastMonths, upcomingLimit } from '../read-api/forecast-reads';
+import { accountIds } from './net-worth-schemas';
+import { firstValue } from './read-query';
 
 const amountMinor = z.string().regex(/^(0|-?[1-9][0-9]*)$/);
 
@@ -24,3 +28,117 @@ export const assumptionsResponse = z.object({
 });
 
 export const storedAssumptionsResponse = z.object({ assumptions: assumptionsResponse });
+
+const flag = firstValue
+  .pipe(z.enum(['true', 'false']))
+  .transform((value) => value === 'true')
+  .default(true);
+
+function count(bounds: { readonly min: number; readonly max: number; readonly fallback: number }) {
+  return firstValue
+    .pipe(z.string().regex(/^[1-9][0-9]?$/))
+    .transform(Number)
+    .pipe(z.number().min(bounds.min).max(bounds.max))
+    .default(bounds.fallback);
+}
+
+export const forecastQuery = z.object({ months: count(forecastMonths), accounts: accountIds, investments: flag, liabilities: flag });
+
+export const forecastDaysQuery = z.object({ month: firstValue.pipe(z.string().refine(isCalendarMonth)).optional(), accounts: accountIds });
+
+export const upcomingQuery = z.object({ limit: count(upcomingLimit), accounts: accountIds });
+
+const calendarDate = z.iso.date();
+
+const dayAmount = z.object({ day: calendarDate, amountMinor });
+
+const notEnoughHistory = z.object({
+  status: z.literal('notEnoughHistory'),
+  completeMonths: z.number().int(),
+  requiredMonths: z.number().int(),
+});
+
+const entry = z.object({
+  day: calendarDate,
+  kind: z.enum(['income', 'payment', 'transfer', 'planned']),
+  name: z.string(),
+  amountMinor,
+  accountId: z.string().nullable(),
+  sourceId: z.string(),
+});
+
+const basis = z.object({
+  basis: z.enum(spendingBases),
+  available: z.boolean(),
+  incomeMinor: amountMinor.nullable(),
+  spendingMinor: amountMinor.nullable(),
+});
+
+const forecastMonth = z.object({
+  month: z.string(),
+  current: z.boolean(),
+  netWorthMinor: amountMinor,
+  changeMinor: amountMinor,
+  lowMinor: amountMinor,
+  highMinor: amountMinor,
+  investmentGrowthMinor: amountMinor,
+  cashStartMinor: amountMinor,
+  cashEndMinor: amountMinor,
+  cashLow: dayAmount,
+  belowWarning: z.boolean(),
+  plannedEvents: z.number().int(),
+});
+
+const recurringEntry = z.object({
+  id: z.string(),
+  accountId: z.string(),
+  kind: z.enum(['income', 'payment', 'transfer']),
+  name: z.string(),
+  amountMinor,
+  dayOfMonth: z.number().int(),
+  cash: z.boolean(),
+});
+
+const readyForecast = z.object({
+  status: z.literal('ready'),
+  currency: z.string(),
+  today: calendarDate,
+  start: z.object({ netWorthMinor: amountMinor, cashMinor: amountMinor, investmentsMinor: amountMinor }),
+  missing: z.array(z.string()),
+  bases: z.array(basis),
+  basis: z.enum(spendingBases),
+  assumptions: assumptionsResponse,
+  incomeMinor: amountMinor,
+  spendingMinor: amountMinor,
+  savedMinor: amountMinor,
+  months: z.array(forecastMonth),
+  summary: z.object({
+    netWorthMinor: amountMinor,
+    changeMinor: amountMinor,
+    lowMinor: amountMinor,
+    highMinor: amountMinor,
+    savedPerMonthMinor: amountMinor,
+    investmentGrowthMinor: amountMinor,
+    lowestCash: dayAmount,
+  }),
+  recurring: z.array(recurringEntry),
+  plannedEvents: z.array(plannedEventResponse),
+});
+
+export const forecastResponse = z.discriminatedUnion('status', [notEnoughHistory, readyForecast]);
+
+export const daysResponse = z.discriminatedUnion('status', [
+  notEnoughHistory,
+  z.object({
+    status: z.literal('ready'),
+    currency: z.string(),
+    month: z.string(),
+    days: z.array(z.object({ day: calendarDate, cashMinor: amountMinor.nullable(), entries: z.array(entry) })),
+    lowest: dayAmount.nullable(),
+  }),
+]);
+
+export const upcomingResponse = z.discriminatedUnion('status', [
+  notEnoughHistory,
+  z.object({ status: z.literal('ready'), currency: z.string(), entries: z.array(entry), nextIncome: entry.nullable() }),
+]);
