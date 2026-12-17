@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { forecastMonths } from '../forecast/forecast-types';
 import type { ViewPage } from './view-pages';
 
 const maxTrendAccounts = 20;
@@ -32,19 +33,29 @@ const categoriesSchema = z.strictObject({
   includePending: z.boolean(),
 });
 
-export const viewOptionsSchema = z.union([dashboardSchema, categoriesSchema]);
+const horizon = z.number().int().min(forecastMonths.min).max(forecastMonths.max);
+
+const forecastSchema = z.strictObject({ panelOpen: z.boolean(), horizon });
+
+export const viewOptionsSchema = z.union([dashboardSchema, categoriesSchema, forecastSchema]);
 
 export type DashboardOptions = z.output<typeof dashboardSchema>;
 
 export type CategoriesOptions = z.output<typeof categoriesSchema>;
 
-type OptionsByPage = { dashboard: DashboardOptions; categories: CategoriesOptions };
+export type ForecastOptions = z.output<typeof forecastSchema>;
+
+type OptionsByPage = { dashboard: DashboardOptions; categories: CategoriesOptions; forecast: ForecastOptions };
 
 export type ViewOptions<P extends ViewPage> = OptionsByPage[P];
 
 export type ParsedViewOptions<P extends ViewPage> = { readonly options: ViewOptions<P> } | { readonly reason: 'viewOptionsInvalid' };
 
-const schemas: { [P in ViewPage]: z.ZodType<ViewOptions<P>> } = { dashboard: dashboardSchema, categories: categoriesSchema };
+const schemas: { [P in ViewPage]: z.ZodType<ViewOptions<P>> } = {
+  dashboard: dashboardSchema,
+  categories: categoriesSchema,
+  forecast: forecastSchema,
+};
 
 const defaults: { [P in ViewPage]: () => ViewOptions<P> } = {
   dashboard: () => ({
@@ -59,6 +70,7 @@ const defaults: { [P in ViewPage]: () => ViewOptions<P> } = {
     sections: { recentTransactions: true, comingUp: true },
   }),
   categories: () => ({ panelOpen: true, groupSmallShares: true, includePending: false }),
+  forecast: () => ({ panelOpen: true, horizon: forecastMonths.fallback }),
 };
 
 export function defaultViewOptions<P extends ViewPage>(page: P): ViewOptions<P> {
@@ -115,9 +127,18 @@ function readCategories(stored: StoredFields): CategoriesOptions {
   };
 }
 
+function readForecast(stored: StoredFields): ForecastOptions {
+  const fallback = defaultViewOptions('forecast');
+  return {
+    panelOpen: fieldOf(z.boolean(), stored, 'panelOpen', fallback.panelOpen),
+    horizon: fieldOf(horizon, stored, 'horizon', fallback.horizon),
+  };
+}
+
 const readers: { [P in ViewPage]: (stored: StoredFields, readable: ReadonlySet<string>) => ViewOptions<P> } = {
   dashboard: readDashboard,
   categories: readCategories,
+  forecast: readForecast,
 };
 
 export function readViewOptions<P extends ViewPage>(page: P, stored: unknown, readable: ReadonlySet<string>): ViewOptions<P> {

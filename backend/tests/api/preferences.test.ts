@@ -59,6 +59,10 @@ const dashboard = {
 
 const categories = { panelOpen: false, groupSmallShares: false, includePending: true };
 
+const forecastDefaults = { panelOpen: true, horizon: 12 };
+
+const forecast = { panelOpen: false, horizon: 24 };
+
 let now = apiServerStart;
 
 async function call(server: ApiServer, method: Method, path: string, cookie?: string, body?: unknown): Promise<Response> {
@@ -266,11 +270,12 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(await preferenceRows(server, bob)).toEqual([]);
   });
 
-  test('a fresh user reads the defaults of both view pages without a stored row', async () => {
+  test('a fresh user reads the defaults of every view page without a stored row', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'views-alice');
     expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboardDefaults);
     expect(await readOptions(server, 'categories', alice)).toEqual(categoriesDefaults);
+    expect(await readOptions(server, 'forecast', alice)).toEqual(forecastDefaults);
     expect(await storedPages(server, alice)).toEqual([]);
   });
 
@@ -297,9 +302,12 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       { page: 'dashboard', kind: 'object', history: '24m', panel: 'false', pending: null, updated_at: apiServerStart },
     ]);
     expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboard);
+    for (const horizon of [1, 36, 24]) await putOptions(server, 'forecast', alice, { ...forecast, horizon });
+    expect(await readOptions(server, 'forecast', alice)).toEqual(forecast);
+    expect(await storedPages(server, alice)).toEqual(['categories', 'dashboard', 'forecast']);
   });
 
-  test('PUT accepts each history and refuses an unknown or missing field, a wrong type, an unknown section and the other page with viewOptionsInvalid', async () => {
+  test('PUT accepts each history and refuses an unknown or missing field, a wrong type, an unknown section, a horizon outside 1 to 36 and another page with viewOptionsInvalid', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'shape-alice');
     for (const history of ['6m', '12m', '24m', 'all']) await putOptions(server, 'dashboard', alice, { ...dashboard, history });
@@ -322,6 +330,12 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ['dashboard', { ...dashboard, trendAccounts: ids }],
       ['dashboard', categories],
       ...Object.keys(dashboard).map((key): [string, unknown] => ['dashboard', without(dashboard, key)]),
+      ...[0, 37, 1.5, '12', null].map((horizon): [string, unknown] => ['forecast', { ...forecast, horizon }]),
+      ['forecast', { ...forecast, months: 12 }],
+      ['forecast', { ...forecast, panelOpen: 'yes' }],
+      ['forecast', categories],
+      ['categories', forecast],
+      ...Object.keys(forecast).map((key): [string, unknown] => ['forecast', without(forecast, key)]),
     ];
     for (const [page, body] of refused)
       await expectAnswer(await call(server, 'PUT', `/api/preferences/views/${page}`, alice.cookie, body), 400, 'viewOptionsInvalid');
@@ -489,12 +503,14 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       { panelOpen: false, includePending: true },
       { panelOpen: false, groupSmallShares: true, includePending: true },
     );
+    await read('forecast', { panelOpen: false, horizon: 37, months: 3 }, { panelOpen: false, horizon: 12 });
+    await read('forecast', { horizon: 36 }, { panelOpen: true, horizon: 36 });
   });
 
   test('an unknown page answers notFound on every view route', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'pages-alice');
-    for (const page of ['forecast', 'Dashboard', 'settings']) {
+    for (const page of ['Forecast', 'Dashboard', 'settings']) {
       await expectAnswer(await call(server, 'GET', `/api/preferences/views/${page}`, alice.cookie), 404, 'notFound');
       await expectAnswer(await call(server, 'PUT', `/api/preferences/views/${page}`, alice.cookie, categories), 404, 'notFound');
       await expectAnswer(await call(server, 'DELETE', `/api/preferences/views/${page}`, alice.cookie), 404, 'notFound');

@@ -1,0 +1,2 @@
+ALTER TABLE "user_view_options" DROP CONSTRAINT "user_view_options_page_check";--> statement-breakpoint
+ALTER TABLE "user_view_options" ADD CONSTRAINT "user_view_options_page_check" CHECK ("user_view_options"."page" in ('dashboard', 'categories', 'forecast'));
