@@ -1,4 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { useState } from 'react';
+import { ForecastCalendar } from '@/components/forecast/ForecastCalendar';
+import { ForecastMonthGrid } from '@/components/forecast/ForecastMonthGrid';
 import { ForecastSummary } from '@/components/forecast/ForecastSummary';
 import { ForecastUnavailable } from '@/components/forecast/ForecastUnavailable';
 import { PagePanelSection } from '@/components/shell/PagePanel';
@@ -105,6 +108,7 @@ function ForecastBody({ horizon, onHorizon, accounts, buckets, overview }: Forec
   return (
     <ReadyForecastSections
       forecast={forecast.data}
+      accounts={accounts}
       horizon={horizon}
       onHorizon={onHorizon}
       busy={forecast.isPlaceholderData}
@@ -116,6 +120,8 @@ function ForecastBody({ horizon, onHorizon, accounts, buckets, overview }: Forec
 
 interface ReadyForecastSectionsProps {
   readonly forecast: ReadyForecast;
+  /** The cash accounts the forecast reads, for the calendar's days. */
+  readonly accounts: readonly string[];
   readonly horizon: number;
   readonly onHorizon: (months: number) => void;
   readonly busy: boolean;
@@ -123,9 +129,29 @@ interface ReadyForecastSectionsProps {
   readonly overview: Overview;
 }
 
-/** The sections only a ready forecast fills, the summary first. */
-function ReadyForecastSections({ forecast, horizon, onHorizon, busy, buckets, overview }: ReadyForecastSectionsProps) {
-  return <ForecastSummary forecast={forecast} horizon={horizon} onHorizon={onHorizon} busy={busy} buckets={buckets} overview={overview} />;
+/** The sections only a ready forecast fills: the summary, the month tiles and the calendar of the chosen month. */
+function ReadyForecastSections({ forecast, accounts, horizon, onHorizon, busy, buckets, overview }: ReadyForecastSectionsProps) {
+  const [month, chooseMonth] = useCalendarMonth(forecast);
+  return (
+    <>
+      <ForecastSummary forecast={forecast} horizon={horizon} onHorizon={onHorizon} busy={busy} buckets={buckets} overview={overview} />
+      <ForecastMonthGrid forecast={forecast} selected={month} onSelect={chooseMonth} />
+      <ForecastCalendar forecast={forecast} month={month} onMonth={chooseMonth} accounts={accounts} />
+    </>
+  );
+}
+
+/**
+ * The calendar's month, kept on this page only: the current month until the user picks another, and the current
+ * month again once a shorter horizon no longer lists the pick.
+ */
+function useCalendarMonth(forecast: ReadyForecast): readonly [string, (month: string) => void] {
+  const current = forecast.months[0]?.month ?? forecast.today.slice(0, 7);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const listed = chosen !== null && forecast.months.some(({ month }) => month === chosen);
+  // Adjusting state while rendering: the dropped pick is forgotten, so a longer horizon later starts at the current month too.
+  if (chosen !== null && !listed) setChosen(null);
+  return [listed ? chosen : current, setChosen];
 }
 
 function ForecastPanel() {

@@ -91,6 +91,21 @@ export function formatMonth(month: string, locale: string, style: 'long' | 'shor
   return new Intl.DateTimeFormat(locale, { month: style, year: 'numeric', timeZone: 'UTC' }).format(utcDate(`${month.slice(0, 7)}-01`));
 }
 
+/** `"2027-12"` → `"December"` (`long`) or `"Dec"` (`short`), without the year. */
+export function formatMonthName(month: string, locale: string, style: 'long' | 'short'): string {
+  return new Intl.DateTimeFormat(locale, { month: style, timeZone: 'UTC' }).format(utcDate(`${month.slice(0, 7)}-01`));
+}
+
+/** `"2026-12-17"` → `"17 December"`. */
+export function formatDayMonth(day: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(utcDate(day));
+}
+
+/** `"2026-12-17"` → `"Thu"`. */
+export function formatWeekday(day: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(utcDate(day));
+}
+
 const fullDay = { day: 'numeric', month: 'short', year: 'numeric' } as const satisfies Intl.DateTimeFormatOptions;
 
 /** `"2026-11-18"` → `"18 Nov 2026"`, always with the year. */
