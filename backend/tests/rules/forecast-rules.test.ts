@@ -107,7 +107,7 @@ describe('scheduling', () => {
     expect(scheduled.map((entry) => entry.day)).toEqual(['2027-01-01']);
   });
 
-  test('places an unbooked entry due after the anchor on tomorrow, and none once it is booked', () => {
+  test('places an unbooked entry due after or up to 3 days before the anchor on tomorrow, and none once it is booked', () => {
     const bookings = ['2026-09-15', '2026-10-15', '2026-11-15'].map((day) => booking(day, -4999n, { counterparty: 'Stadtwerke' }));
     const entries = detectRecurring(bookings, today);
     expect(scheduleRecurring(entries, bookings, '2026-12-13', today, '2027-01-31').map((entry) => entry.day)).toEqual([
@@ -116,6 +116,15 @@ describe('scheduling', () => {
     ]);
     const booked = [...bookings, booking('2026-12-14', -4999n, { counterparty: 'Stadtwerke' })];
     expect(scheduleRecurring(entries, booked, '2026-12-13', today, '2027-01-31').map((entry) => entry.day)).toEqual(['2027-01-15']);
+    // Up to 3 days before the anchor an unbooked entry still comes tomorrow; 4 days before, it is skipped for December.
+    for (const [dayOfMonth, days] of [
+      ['13', ['2026-12-18', '2027-01-13']],
+      ['12', ['2027-01-12']],
+    ] as const) {
+      const due = ['09', '10', '11'].map((month) => booking(`2026-${month}-${dayOfMonth}`, -4999n, { counterparty: 'Stadtwerke' }));
+      const scheduled = scheduleRecurring(detectRecurring(due, today), due, '2026-12-16', today, '2027-01-31');
+      expect(scheduled.map((entry) => entry.day)).toEqual([...days]);
+    }
   });
 
   test('repeats a yearly event on 28 February outside leap years and leaves out today and other currencies', () => {
