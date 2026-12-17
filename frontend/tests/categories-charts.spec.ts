@@ -146,7 +146,9 @@ test.describe('spending charts', () => {
     }, 0n);
     const time = tabPanel(card, 'Over time').getByRole('img').first();
     await expect(time).toHaveAttribute('aria-label', new RegExp(`Uncategorized.*${literal(euros(sixMonths))}`));
-    await expect(tabPanel(card, 'Over time').getByText('Not synced', { exact: true })).toHaveCount(4);
+    // June to August hold no synced day, September only its later half (from 15 Sep).
+    await expect(tabPanel(card, 'Over time').getByText('Not synced', { exact: true })).toHaveCount(3);
+    await expect(tabPanel(card, 'Over time').getByText('Partly synced', { exact: true })).toHaveCount(1);
 
     await card.getByRole('tab', { name: 'Map' }).click();
     const map = tabPanel(card, 'Map').getByRole('img').first();
@@ -292,6 +294,46 @@ test.describe('spending charts', () => {
 });
 
 test.describe('sync coverage', () => {
+  const monthName = (month: string) =>
+    new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
+
+  test('over time marks months without a synced day, partly synced months and synced months apart', async ({ page }) => {
+    await openPage(page);
+    const card = chartsCard(page);
+    await card.getByRole('tab', { name: 'Over time' }).click();
+    const panel = tabPanel(card, 'Over time');
+    const segments = (month: string) => panel.locator(`[data-segment][data-month="${month}"]`);
+
+    // October is synced throughout: solid segments and its total under its name.
+    await expect(segments('2026-10').first()).toBeAttached();
+    await expect(panel.locator('[data-segment][data-month="2026-10"][data-partial]')).toHaveCount(0);
+    const { from, to } = monthDays('2026-10');
+    // November spends the same lines to date, so both synced months read the same total.
+    await expect(panel.getByText(euros(spentOf(totalsOf(from, to))), { exact: true })).toHaveCount(2);
+    // September is synced from the 15th: every segment is an outline, and it says so.
+    await expect(segments('2026-09').first()).toBeAttached();
+    await expect(panel.locator('[data-segment][data-month="2026-09"]:not([data-partial])')).toHaveCount(0);
+    await expect(panel.getByText('Partly synced', { exact: true })).toHaveCount(1);
+    // June to August have no synced day: no column, only the note.
+    for (const month of ['2026-06', '2026-07', '2026-08']) await expect(segments(month)).toHaveCount(0);
+    await expect(panel.getByText('Not synced', { exact: true })).toHaveCount(3);
+    await expect(panel.getByRole('img').first()).toHaveAttribute(
+      'aria-label',
+      new RegExp(`${monthName('2026-09')} is only partly synced\\.$`),
+    );
+  });
+
+  test('the text alternative names every partly synced month', async ({ page }) => {
+    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-06-15', '2026-11-17')) });
+    const card = chartsCard(page);
+    await card.getByRole('tab', { name: 'Over time' }).click();
+    const months = new Intl.ListFormat(locale, { type: 'conjunction' }).format([monthName('2026-06'), monthName('2026-11')]);
+    await expect(tabPanel(card, 'Over time').getByRole('img').first()).toHaveAttribute(
+      'aria-label',
+      new RegExp(`${literal(months)} are only partly synced\\.$`),
+    );
+  });
+
   test('a period past the last sync says which days count', async ({ page }) => {
     await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')) });
     const card = chartsCard(page);

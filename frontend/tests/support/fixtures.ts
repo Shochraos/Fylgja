@@ -772,6 +772,17 @@ function pendingOf(today: string): PendingEntry[] {
   ];
 }
 
+/**
+ * The earliest `coveredFrom` among the owned, synced accounts of `fixtureOverview` (15 Sep 2026): no booking is
+ * older, so no month the overview leaves wholly unsynced holds bookings, and September is the one partly synced month.
+ */
+const firstCoveredDay = [...fixtureOverview.banks, ...fixtureOverview.shared]
+  .flatMap((group) => group.items)
+  .flatMap((item) =>
+    item.kind === 'account' && item.role === 'owner' && item.synced && item.coveredFrom !== null ? [item.coveredFrom] : [],
+  )
+  .sort()[0];
+
 /** An entry's day: its booking date, else (pending) its value date. */
 export function entryDay(entry: TransactionEntry): string {
   return entry.bookingDate ?? entry.valueDate ?? '';
@@ -779,12 +790,15 @@ export function entryDay(entry: TransactionEntry): string {
 
 /**
  * Every booked and pending entry from `from` to `to` (both included) as of `today`, unordered. Each month up to
- * today's carries the 32 lines of `fixtureMonthlyBookings`; in today's month the days after today move to today, so
+ * today's carries the 32 lines of `fixtureMonthlyBookings`, none before the overview's first covered day (15 Sep
+ * 2026, so September holds only its later lines); in today's month the days after today move to today, so
  * the current month always fills two table pages of 25. With `from`/`to` the whole range of the request, the
  * transactions and spending mocks answer from this one list.
  */
 export function fixtureEntries(range: { readonly from: string; readonly to: string }, today: string = todayInBerlin()): TransactionEntry[] {
-  const booked = monthsBetween(range.from.slice(0, 7), range.to.slice(0, 7)).flatMap((month) => bookingsOf(month, today));
+  const booked = monthsBetween(range.from.slice(0, 7), range.to.slice(0, 7))
+    .flatMap((month) => bookingsOf(month, today))
+    .filter((entry) => firstCoveredDay === undefined || entry.bookingDate >= firstCoveredDay);
   return [...booked, ...pendingOf(today)].filter((entry) => entryDay(entry) >= range.from && entryDay(entry) <= range.to);
 }
 

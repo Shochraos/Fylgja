@@ -1,5 +1,5 @@
 import type { Overview } from './dashboard-reads';
-import type { DayRange } from './spending-periods';
+import { type DayRange, monthDays } from './spending-periods';
 
 // Whether a period's spending is fully synced, so that no booking can be
 // missing (spec, Coverage; rulings 16 and 18). The accounts that count are the
@@ -33,4 +33,28 @@ export function coverage(accounts: readonly OverviewAccount[], range: DayRange, 
   }
   const needed = range.to < today ? range.to : today;
   return from <= range.from && to >= needed ? { state: 'covered' } : { state: 'partial', from, to };
+}
+
+/** How much of a month the counted accounts cover: every day it needs, some day, or no day at all. */
+export type MonthCoverage = 'covered' | 'partial' | 'none';
+
+/**
+ * The coverage of `month` (`YYYY-MM`) on `today`: `covered` as `coverage` judges the month's days; `none` when
+ * no counted account covers any of its days (the month ends before the earliest `coveredFrom` or starts after
+ * the latest `through`, or no account ever read); `partial` otherwise. Without counted accounts it is `covered`.
+ */
+export function monthCoverage(accounts: readonly OverviewAccount[], month: string, today: string): MonthCoverage {
+  const days = monthDays(month);
+  const state = coverage(accounts, days, today);
+  if (state.state !== 'partial') return 'covered';
+  const counted = accounts.filter((account) => account.kind === 'account' && account.role === 'owner' && account.synced);
+  let earliest: string | null = null;
+  let latest: string | null = null;
+  for (const { coveredFrom, through } of counted) {
+    if (coveredFrom === null || through === null) continue;
+    if (earliest === null || coveredFrom < earliest) earliest = coveredFrom;
+    if (latest === null || through > latest) latest = through;
+  }
+  if (earliest === null || latest === null) return 'none';
+  return days.to < earliest || days.from > latest ? 'none' : 'partial';
 }

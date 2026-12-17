@@ -24,9 +24,9 @@ import { type Category, type SpendingTotal, useCategories, useMonthlySpending, u
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
-import { type Coverage, coverage, type OverviewAccount } from '@/lib/spending-coverage';
+import { type Coverage, coverage, monthCoverage, type OverviewAccount } from '@/lib/spending-coverage';
 import { coverageText, dayText, rangeText } from '@/lib/spending-labels';
-import { monthDays, overTimeMonths, type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
+import { overTimeMonths, type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
 import { chooseCurrency, type SpendingShape, shapeSpending, spendingCurrencies } from '@/lib/spending-shape';
 import type { CategoriesViewOptions } from '@/lib/view-options';
 import { CategoryDonutChart } from './CategoryDonutChart';
@@ -299,7 +299,7 @@ interface TimelineViewProps {
   readonly today: string;
 }
 
-/** Over time with its monthly read; the months not fully synced are marked. */
+/** Over time with its monthly read; each month is marked by how much of it is synced. */
 function TimelineView({ shape, categories, options, range, accounts, today }: TimelineViewProps) {
   const months = overTimeMonths(range);
   const monthly = useMonthlySpending(months, { pending: options.includePending });
@@ -313,10 +313,8 @@ function TimelineView({ shape, categories, options, range, accounts, today }: Ti
     categories,
     grouped: shape.grouped,
   });
-  const unsynced = new Set(
-    timeline.columns.map(({ month }) => month).filter((month) => coverage(accounts, monthDays(month), today).state === 'partial'),
-  );
-  return <CategoryTimelineChart timeline={timeline} currency={shape.currency} unsynced={unsynced} />;
+  const synced = new Map(timeline.columns.map(({ month }) => [month, monthCoverage(accounts, month, today)]));
+  return <CategoryTimelineChart timeline={timeline} currency={shape.currency} synced={synced} />;
 }
 
 function ViewLoading() {
