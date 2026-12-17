@@ -2,14 +2,15 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import { api } from './api';
 import { ApiError, apiError, reasonOf } from './api-errors';
 import { spendingQueryKey } from './category-reads';
-import { categoriesQueryKey, transactionsQueryKey } from './dashboard-reads';
+import { categoriesQueryKey, forecastQueryKey, transactionsQueryKey } from './dashboard-reads';
 import { isSessionReason } from './session';
 
 // The category writes and what each reads again (spec, Data): create, rename
 // and recolour change the categories; delete also returns bookings to
 // Uncategorized, and an assignment moves bookings, so both change spending and
 // the transactions, the dashboard's recent list and uncategorised count
-// included. Each write stays busy until those reads are refreshed.
+// included, and the forecast, whose transfers and income follow the
+// categories. Each write stays busy until those reads are refreshed.
 
 // The API's write guard refuses a write without a JSON content type; hc adds
 // it itself only when a call has a `json` body.
@@ -24,7 +25,7 @@ function readAgain(queryClient: QueryClient, roots: readonly Root[]): Promise<un
   return Promise.all(roots.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
-const movedRoots: readonly Root[] = [spendingQueryKey, transactionsQueryKey];
+const movedRoots: readonly Root[] = [spendingQueryKey, transactionsQueryKey, forecastQueryKey];
 
 export interface NewCategory {
   readonly name: string;

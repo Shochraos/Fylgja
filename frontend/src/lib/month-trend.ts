@@ -1,11 +1,12 @@
 import { primaryActionOf } from './bank-login-action';
 import { todayInBerlin } from './berlin-day';
-import type { CashBalance, Overview } from './dashboard-reads';
+import type { CashBalance, ForecastDays, ForecastUpcoming, Overview } from './dashboard-reads';
 import type { BankLogin } from './sync-state';
 
 // The rules of the dashboard's month trend: which state a month's cash balance
 // is in, the headline balance and the figures that compare it, which months
-// the pager reaches and which bank logins a Sync now from the card starts.
+// the pager reaches, which bank logins a Sync now from the card starts, and
+// which accounts the projection reads and what it draws.
 // Amounts stay minor-unit strings; differences are taken with `bigint`.
 
 export type TrendState = 'loading' | 'notSynced' | 'syncedThrough' | 'unchanged' | 'normal' | 'noAccounts';
@@ -138,4 +139,72 @@ export function trendLogins(overview: Overview, logins: readonly BankLogin[], ac
     item.kind === 'account' && (chosen === null ? item.role === 'owner' && item.accountKind === 'checking' : chosen.has(item.id));
   const behindTrend = new Set(overview.banks.filter((group) => group.id !== null && group.items.some(inTrend)).map(({ id }) => id));
   return logins.filter((login) => behindTrend.has(login.id) && primaryActionOf(login) === 'syncNow').map(({ id }) => id);
+}
+
+type OverviewItem = Overview['banks'][number]['items'][number];
+type OverviewAccount = Extract<OverviewItem, { kind: 'account' }>;
+type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
+export type ForecastEntry = Extract<ForecastUpcoming, { status: 'ready' }>['entries'][number];
+
+/**
+ * The accounts a forecast for the trend reads: the trend's accounts when every one is a bank account the user owns
+ * that a login still syncs, else `null`, because the forecast refuses viewed and detached accounts. `trendAccounts`
+ * `null` means the owned checking accounts, as in `GET /api/cash-balance`.
+ */
+export function forecastAccounts(overview: Overview, trendAccounts: readonly string[] | null): readonly string[] | null {
+  const owned = overview.banks.flatMap((group) => group.items).filter((item): item is OverviewAccount => item.kind === 'account');
+  const inTrend =
+    trendAccounts === null
+      ? owned.filter((account) => account.role === 'owner' && account.accountKind === 'checking')
+      : trendAccounts.map((id) => owned.find((account) => account.id === id));
+  const ids: string[] = [];
+  for (const account of inTrend) {
+    if (account === undefined || account.role !== 'owner' || !account.synced) return null;
+    ids.push(account.id);
+  }
+  return ids.length === 0 ? null : ids;
+}
+
+/** The trend's projection: too little history yet, or the projected days with their low and the next income. */
+export type TrendProjection =
+  | { readonly state: 'notEnoughHistory' }
+  | {
+      readonly state: 'ready';
+      readonly days: ReadyDays['days'];
+      readonly lowest: ReadyDays['lowest'];
+      readonly nextIncome: ForecastEntry | null;
+    };
+
+/** The projection from the forecast's answers; `null` until the days are read. The next income waits for its own answer. */
+export function trendProjection(days: ForecastDays | undefined, upcoming: ForecastUpcoming | undefined): TrendProjection | null {
+  if (days === undefined) return null;
+  if (days.status === 'notEnoughHistory') return { state: 'notEnoughHistory' };
+  const nextIncome = upcoming?.status === 'ready' ? upcoming.nextIncome : null;
+  return { state: 'ready', days: days.days, lowest: days.lowest, nextIncome };
+}
+
+/** What the chart draws of a projection: one value per day of the month, its low and the next income in the month. */
+export interface ChartProjection {
+  /** Aligned with the month's days: today's balance, from which the projection continues, then each later day's cash. */
+  readonly series: readonly (string | null)[];
+  readonly low: { readonly day: string; readonly amountMinor: string } | null;
+  readonly income: ForecastEntry | null;
+}
+
+/** The chart's part of a ready projection over `cash`'s month, seen on `today`. */
+export function chartProjection(
+  cash: CashBalance,
+  projection: Extract<TrendProjection, { state: 'ready' }>,
+  today: string,
+): ChartProjection {
+  const projected = new Map(projection.days.map(({ day, cashMinor }) => [day, cashMinor]));
+  const series = cash.days.map(({ day, amountMinor }) => (day === today ? amountMinor : day > today ? (projected.get(day) ?? null) : null));
+  const { nextIncome } = projection;
+  const income = nextIncome !== null && nextIncome.day.slice(0, 7) === cash.month ? nextIncome : null;
+  return { series, low: projection.lowest, income };
+}
+
+/** Whole days from `today` to `day`, both `YYYY-MM-DD`. */
+export function daysUntil(today: string, day: string): number {
+  return Math.round((utcDay(day).getTime() - utcDay(today).getTime()) / 86_400_000);
 }

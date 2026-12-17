@@ -3,7 +3,7 @@ import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
@@ -52,6 +52,13 @@ export function DashboardPanel() {
       <PagePanelSection title="Trend">
         <TrendAccounts options={options} change={change} inactive={inactive} />
         <OptionSwitch
+          label="Show projection"
+          description="Dashed line up to the month end"
+          checked={options.showProjection}
+          inactive={inactive}
+          onChange={(on) => change({ showProjection: on })}
+        />
+        <OptionSwitch
           label="Compare with last month"
           checked={options.compareLastMonth}
           inactive={inactive}
@@ -96,6 +103,8 @@ export function DashboardPanel() {
 
 interface OptionSwitchProps {
   readonly label: string;
+  /** A line under the label, for a switch whose label alone does not say what it draws. */
+  readonly description?: string;
   readonly checked: boolean;
   /** A reset runs: the switch cannot change. */
   readonly inactive: boolean;
@@ -103,12 +112,26 @@ interface OptionSwitchProps {
 }
 
 /** One on/off view option of a page panel. */
-export function OptionSwitch({ label, checked, inactive, onChange }: OptionSwitchProps) {
+export function OptionSwitch({ label, description, checked, inactive, onChange }: OptionSwitchProps) {
   const id = useId();
+  const descriptionId = `${id}-description`;
   return (
     <Field orientation="horizontal" data-disabled={inactive || undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Switch id={id} checked={checked} disabled={inactive} onCheckedChange={onChange} />
+      {description === undefined ? (
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      ) : (
+        <FieldContent>
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          <FieldDescription id={descriptionId}>{description}</FieldDescription>
+        </FieldContent>
+      )}
+      <Switch
+        id={id}
+        checked={checked}
+        disabled={inactive}
+        aria-describedby={description === undefined ? undefined : descriptionId}
+        onCheckedChange={onChange}
+      />
     </Field>
   );
 }

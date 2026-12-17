@@ -12,6 +12,8 @@ import {
   fixtureCashBalance,
   fixtureCategories,
   fixtureEntries,
+  fixtureForecastDays,
+  fixtureForecastUpcoming,
   fixtureLogin,
   fixtureManualListing,
   fixtureMe,
@@ -91,7 +93,8 @@ const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: 
 
 /**
  * Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and the manual bank of
- * the fixture overview; the dashboard reads answer the fixture overview and a cash balance for whichever month is asked.
+ * the fixture overview; the dashboard reads answer the fixture overview, and a cash balance and a forecast for whichever
+ * month is asked.
  * Every auth and admin write succeeds. The categories, transactions and spending routes come from a fresh
  * `categoryApi()` per `mockApi` call.
  */
@@ -111,6 +114,8 @@ export const defaultMockApi: MockApi = {
   'GET /api/overview': () => ok(fixtureOverview satisfies OverviewResponse),
   'GET /api/cash-balance': ({ query }) => ok(fixtureCashBalance(query.month ?? todayInBerlin().slice(0, 7))),
   'GET /api/net-worth/history': () => ok(fixtureNetWorthHistory satisfies NetWorthHistoryResponse),
+  'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? todayInBerlin().slice(0, 7))),
+  'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming()),
   'GET /api/profile/photo': () => notFound,
   'PATCH /api/profile': ({ body }) =>
     ok({
