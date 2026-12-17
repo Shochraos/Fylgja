@@ -2,9 +2,9 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ForecastCalendar } from '@/components/forecast/ForecastCalendar';
 import { ForecastMonthGrid } from '@/components/forecast/ForecastMonthGrid';
+import { ForecastPanel } from '@/components/forecast/ForecastPanel';
 import { ForecastSummary } from '@/components/forecast/ForecastSummary';
 import { ForecastUnavailable } from '@/components/forecast/ForecastUnavailable';
-import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { SectionSkeleton } from '@/components/states/SectionSkeleton';
 import { reasonOf } from '@/lib/api-errors';
@@ -152,20 +152,4 @@ function useCalendarMonth(forecast: ReadyForecast): readonly [string, (month: st
   // Adjusting state while rendering: the dropped pick is forgotten, so a longer horizon later starts at the current month too.
   if (chosen !== null && !listed) setChosen(null);
   return [listed ? chosen : current, setChosen];
-}
-
-function ForecastPanel() {
-  return (
-    <>
-      <PagePanelSection title="Horizon">
-        <p className="text-sm text-muted-foreground">How many months ahead the forecast looks.</p>
-      </PagePanelSection>
-      <PagePanelSection title="Assumptions">
-        <p className="text-sm text-muted-foreground">Spending basis, income, investment return and the cash warning threshold.</p>
-      </PagePanelSection>
-      <PagePanelSection title="Planned events">
-        <p className="text-sm text-muted-foreground">One-off payments and income you expect.</p>
-      </PagePanelSection>
-    </>
-  );
 }

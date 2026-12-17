@@ -62,22 +62,33 @@ interface PagePanelSectionProps {
    * that removes the control that had the focus (a deleted row's menu).
    */
   readonly headingRef?: RefObject<HTMLHeadingElement | null>;
+  /** A control beside the heading, such as an add button. */
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }
 
 /** One titled group of settings in the panel. */
-export function PagePanelSection({ title, headingRef, children }: PagePanelSectionProps) {
+export function PagePanelSection({ title, headingRef, action, children }: PagePanelSectionProps) {
   const headingId = useId();
+  const heading =
+    headingRef === undefined ? (
+      <h2 id={headingId} className="text-base font-semibold">
+        {title}
+      </h2>
+    ) : (
+      <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">
+        {title}
+      </h2>
+    );
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4 border-b p-4 last:border-b-0">
-      {headingRef === undefined ? (
-        <h2 id={headingId} className="text-base font-semibold">
-          {title}
-        </h2>
+      {action === undefined ? (
+        heading
       ) : (
-        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">
-          {title}
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          {heading}
+          {action}
+        </div>
       )}
       {children}
     </section>
