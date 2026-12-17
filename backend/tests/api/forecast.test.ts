@@ -410,6 +410,8 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     await expectRefusal(server, '/api/forecast', member.cookie, 400, 'invalidRequest');
     await sql`update accounts set kind = 'savings' where id = ${dollars}`;
     const lower = await forecastOf(server, member.cookie, `?accounts=${checking}`);
+    // Only items in the forecast currency without an amount are missing: the detached euro account, not the dollar one.
+    expect(lower.missing).toEqual([detached]);
     expect(await forecastOf(server, member.cookie, `?accounts=${checking.toUpperCase()}`)).toEqual(lower);
     expect(await forecastOf(server, member.cookie)).toEqual(lower);
     for (const query of ['months=0', 'months=37', 'investments=maybe'])

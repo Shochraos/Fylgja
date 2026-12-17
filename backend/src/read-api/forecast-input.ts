@@ -33,10 +33,11 @@ function cash(account: AccountFigures): CashAccount {
   return { ...covered(account), currentMinor: account.current?.amountMinor ?? null };
 }
 
-/** Today's net worth and investments bucket in the forecast currency, with the items left out for having no amount (R8). */
+/** Today's net worth and investments bucket in the forecast currency, with its items left out for having no amount (R8). */
 function netWorthStart(snapshot: ForecastSnapshot, currency: string | undefined, options: NetWorthOptions) {
   const items = netWorthItems(snapshot.accounts, snapshot.depots, snapshot.manual);
-  const { totals, missing } = netWorth(items.map(figureNow), options);
+  const inCurrency = items.map(figureNow).filter((item) => item.currency === currency);
+  const { totals, missing } = netWorth(inCurrency, options);
   const total = totals.find((candidate) => candidate.currency === currency);
   return {
     netWorthMinor: total?.totalMinor ?? 0n,
