@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { decimalProduct, decimalSum, productMinor, roundedMinor } from '../../src/net-worth/decimal-product';
+import { compoundedValue, decimalProduct, decimalSum, productMinor, roundedMinor } from '../../src/net-worth/decimal-product';
 
 test('multiplies exactly into minor units, trailing fraction zeros included', () => {
   expect(productMinor('10', '12.345', 2)).toBe(12345n);
@@ -43,4 +43,11 @@ test('sums exact decimals at a common scale and rounds once', () => {
   expect(roundedMinor({ value: -5n, scale: 3 }, 2)).toBe(-1n);
   expect(roundedMinor({ value: 5n, scale: 0 }, 2)).toBe(500n);
   expect(roundedMinor(half, -1)).toBeUndefined();
+});
+
+test('compounds a nominal yearly percentage monthly and rounds once', () => {
+  expect(compoundedValue(1000000n, '6', 12)).toBe(1061678n);
+  expect(compoundedValue(1000000n, '6', 0)).toBe(1000000n);
+  expect(compoundedValue(1000000n, '5.255', 12)).toBeUndefined();
+  expect(compoundedValue(1000000n, '-50', 1)).toBe(958333n);
 });
