@@ -85,16 +85,21 @@ interface MonthTickProps {
   readonly y?: number;
   readonly payload?: { readonly value: number };
   readonly ticks: readonly Tick[];
+  /** Today's month, `YYYY-MM`: its tick stands out. */
+  readonly current: string;
   readonly locale: string;
 }
 
-/** A month's initial below `@3xl`, its abbreviation from `@3xl`, and the year under the first tick of each year. */
-function MonthTick({ x, y, payload, ticks, locale }: MonthTickProps) {
+/**
+ * A month's initial below `@3xl`, its abbreviation from `@3xl`, and the year under the first tick of each year;
+ * today's month in the foreground colour and heavier.
+ */
+function MonthTick({ x, y, payload, ticks, current, locale }: MonthTickProps) {
   const tick = ticks.find(({ time }) => time === payload?.value);
   if (x === undefined || y === undefined || tick === undefined) return null;
   return (
     <g transform={`translate(${x},${y})`} className="fill-muted-foreground text-xs">
-      <text dy={12} textAnchor="middle">
+      <text dy={12} textAnchor="middle" className={cn(tick.day.startsWith(current) && 'fill-foreground font-semibold')}>
         <tspan className="@3xl/main:hidden">{monthName(tick.day, locale, 'narrow')}</tspan>
         <tspan className="hidden @3xl/main:inline">{monthName(tick.day, locale, 'short')}</tspan>
       </text>
@@ -248,7 +253,7 @@ export function NetWorthForecastChart({ history, forecast }: NetWorthForecastCha
               axisLine={false}
               tickLine={false}
               height={36}
-              tick={<MonthTick ticks={ticks} locale={locale} />}
+              tick={<MonthTick ticks={ticks} current={today.slice(0, 7)} locale={locale} />}
             />
             <YAxis
               width={axisWidth}

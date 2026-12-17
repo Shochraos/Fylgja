@@ -56,7 +56,8 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
     <section aria-labelledby={headingId} aria-busy={busy || undefined}>
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5">
-          <div className="flex min-w-0 flex-col gap-1">
+          {/* Grows from 16rem, so the horizon stays beside the title while the description wraps beside it. */}
+          <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
             <h2 id={headingId} className="text-base leading-snug font-semibold">
               {horizonTitle(months)}
             </h2>

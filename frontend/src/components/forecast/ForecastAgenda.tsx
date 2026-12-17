@@ -40,7 +40,7 @@ export function ForecastAgenda({ month, days, currency }: ForecastAgendaProps) {
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing scheduled in {name}</p>
       ) : (
-        <ul aria-labelledby={headingId} className="-mx-3 flex flex-col">
+        <ul aria-labelledby={headingId} className="-mx-2 flex flex-col">
           {rows.map(({ key, entry, cashMinor }) => (
             <AgendaRow key={key} entry={entry} cashMinor={cashMinor} currency={currency} />
           ))}
@@ -65,8 +65,8 @@ function AgendaRow({ entry, cashMinor, currency }: AgendaRowProps) {
 
   return (
     <li>
-      <Item size="sm">
-        <ItemMedia className="w-10">
+      <Item size="dense">
+        <ItemMedia className="w-12">
           <time dateTime={entry.day} className="flex flex-col items-center text-xs text-muted-foreground">
             <span>{formatWeekday(entry.day, locale)}</span>
             <span className="text-sm font-semibold text-foreground tabular-nums">{Number(entry.day.slice(8))}</span>
