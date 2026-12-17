@@ -4,7 +4,7 @@ import { useBankLogins } from '@/lib/bank-logins';
 import { dashboardQueryRoots } from '@/lib/dashboard-reads';
 
 /**
- * Reads the dashboard's figures again when a bank run ends: a login whose
+ * Reads the dashboard's figures and the spending again when a bank run ends: a login whose
  * `run` was set in the previous bank-login list and is `null` in this one. The
  * list polls while a run goes (`useBankLogins`), so no other polling is needed.
  */

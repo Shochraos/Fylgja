@@ -288,6 +288,8 @@ export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): Overview
         balance: { ...eur('128450'), observedAt: lastObserved },
         monthChange: eur('-41210'),
         through: '2026-12-13',
+        coveredFrom: '2026-09-16',
+        synced: true,
         lastCompleteSync: lastSynced,
       },
       {
@@ -302,6 +304,8 @@ export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): Overview
         balance: { ...eur('1250000'), observedAt: lastObserved },
         monthChange: eur('25000'),
         through: '2026-12-13',
+        coveredFrom: '2026-09-16',
+        synced: true,
         lastCompleteSync: lastSynced,
       },
       {
@@ -342,6 +346,8 @@ export const fixtureCodeGroup: OverviewBankGroup = {
       balance: { ...eur('342000'), observedAt: '2026-12-13T05:09:30.000Z' },
       monthChange: eur('-8000'),
       through: '2026-12-12',
+      coveredFrom: '2026-09-15',
+      synced: true,
       lastCompleteSync: '2026-12-13T05:10:00.000Z',
     },
   ],
@@ -397,6 +403,8 @@ export const fixtureSharedGroup: OverviewResponse['shared'][number] = {
       balance: { ...eur('91000'), observedAt: '2026-12-13T05:09:30.000Z' },
       monthChange: eur('4000'),
       through: '2026-12-12',
+      coveredFrom: '2026-09-15',
+      synced: true,
       lastCompleteSync: '2026-12-13T05:10:00.000Z',
     },
   ],
@@ -532,24 +540,53 @@ export const fixtureNetWorthHistory: NetWorthHistoryResponse = {
 const transferCategoryId = 'e6f7a8b9-0c1d-4e2f-9a4b-5c6d7e8f9a01';
 const groceriesCategoryId = 'f7a8b9c0-1d2e-4f3a-8b5c-6d7e8f9a0b12';
 const housingCategoryId = '08b9c0d1-2e3f-4a4b-9c6d-7e8f9a0b1c23';
+const eatingOutCategoryId = '1ac0d1e2-3f4a-4b5c-9d6e-8f9a0b1c2d34';
+const transportCategoryId = '2bd1e2f3-4a5b-4c6d-8e7f-9a0b1c2d3e45';
+const subscriptionsCategoryId = '3ce2f3a4-5b6c-4d7e-9f8a-0b1c2d3e4f56';
 
-/** Transfer first, then the user's own categories by name. */
+/** Transfer first (colour 10, as the server gives it), then the user's own categories by name. */
 export const fixtureCategories: CategoriesResponse = {
   categories: [
-    { id: transferCategoryId, name: 'Transfer', colour: 1, builtIn: 'transfer' },
+    { id: transferCategoryId, name: 'Transfer', colour: 10, builtIn: 'transfer' },
+    { id: eatingOutCategoryId, name: 'Eating out', colour: 4, builtIn: null },
     { id: groceriesCategoryId, name: 'Groceries', colour: 2, builtIn: null },
     { id: housingCategoryId, name: 'Housing', colour: 3, builtIn: null },
+    { id: subscriptionsCategoryId, name: 'Subscriptions', colour: 6, builtIn: null },
+    { id: transportCategoryId, name: 'Transport', colour: 5, builtIn: null },
   ],
 };
 
+export type TransactionEntry = TransactionsResponse['transactions'][number];
+export type BookedEntry = Extract<TransactionEntry, { kind: 'booked' }>;
+export type PendingEntry = Extract<TransactionEntry, { kind: 'pending' }>;
+export type SpendingResponse = InferResponseType<Api['api']['spending']['$get'], 200>;
+export type SpendingTotal = SpendingResponse['totals'][number];
+export type MonthlySpendingResponse = InferResponseType<Api['api']['spending']['monthly']['$get'], 200>;
+
 const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' };
+const savings = { id: 'a2b3c4d5-6e7f-4a8b-9c0d-1e2f3a4b5c6d', displayName: 'Alpha Savings Account' };
+const joint = { id: 'c4d5e6f7-8a9b-4c0d-9e2f-3a4b5c6d7e8f', displayName: 'Alpha Joint Account' };
+
+/**
+ * The bank accounts whose bookings the transactions and spending mocks list: the everyday and savings accounts of the
+ * fixture login's group and the joint account of the code group, all owned or co-owned. The shared holiday account is
+ * only viewed, so it lists nothing.
+ */
+export const fixtureBookingAccounts: readonly { readonly id: string; readonly displayName: string }[] = [everyday, savings, joint];
+
+const groceriesBookingId = '19c0d1e2-3f4a-4b5c-8d7e-8f9a0b1c2d34';
+const transferBookingId = '2ad1e2f3-4a5b-4c6d-9e8f-9a0b1c2d3e45';
+const rentBookingId = '3be2f3a4-5b6c-4d7e-8f9a-0b1c2d3e4f56';
 
 /**
  * Two pending entries, then three booked ones, newest first; the second pending entry has only a value date and
- * shares its day with the first booked one, ahead of it. Seven bookings this month still lack a category.
+ * shares its day with the first booked one, ahead of it. Seven bookings this month still lack a category. The
+ * dashboard's recent list on 14 Dec 2026: the booked entries are lines of `fixtureMonthlyBookings` in December 2026
+ * with the same IDs, and the pending entries are `fixtureEntries`' pending entries on that day.
  */
 export const fixtureTransactions: TransactionsResponse = {
   uncategorized: 7,
+  counts: { all: 5, uncategorized: 1, pending: 2 },
   transactions: [
     {
       kind: 'pending',
@@ -574,7 +611,7 @@ export const fixtureTransactions: TransactionsResponse = {
     {
       kind: 'booked',
       account: everyday,
-      id: '19c0d1e2-3f4a-4b5c-8d7e-8f9a0b1c2d34',
+      id: groceriesBookingId,
       bookingDate: '2026-12-12',
       valueDate: '2026-12-12',
       amountMinor: '-6418',
@@ -585,7 +622,7 @@ export const fixtureTransactions: TransactionsResponse = {
     {
       kind: 'booked',
       account: everyday,
-      id: '2ad1e2f3-4a5b-4c6d-9e8f-9a0b1c2d3e45',
+      id: transferBookingId,
       bookingDate: '2026-12-11',
       valueDate: '2026-12-11',
       amountMinor: '50000',
@@ -596,7 +633,7 @@ export const fixtureTransactions: TransactionsResponse = {
     {
       kind: 'booked',
       account: everyday,
-      id: '3be2f3a4-5b6c-4d7e-8f9a-0b1c2d3e4f56',
+      id: rentBookingId,
       bookingDate: '2026-12-10',
       valueDate: '2026-12-10',
       amountMinor: '-89000',
@@ -606,3 +643,191 @@ export const fixtureTransactions: TransactionsResponse = {
     },
   ],
 };
+
+interface MonthlyBooking {
+  readonly day: number;
+  readonly account: { readonly id: string; readonly displayName: string };
+  readonly description: string;
+  readonly amountMinor: string;
+  readonly categoryId: string | null;
+}
+
+/**
+ * The bookings of every month, by day of the month; `<Month>` becomes the month's name. 32 lines over three accounts:
+ * income and spending without a category, a Transfer pair, and five categories, one of them (Subscriptions) under 3 %
+ * of a month's spending.
+ */
+export const fixtureMonthlyBookings: readonly MonthlyBooking[] = [
+  { day: 1, account: everyday, description: 'Alpha Employer Salary', amountMinor: '310000', categoryId: null },
+  { day: 1, account: joint, description: 'Testenergie Power', amountMinor: '-8900', categoryId: housingCategoryId },
+  { day: 2, account: everyday, description: 'Testmarkt Filiale 3', amountMinor: '-4235', categoryId: groceriesCategoryId },
+  { day: 2, account: everyday, description: 'Testbahn Monthly Pass', amountMinor: '-5800', categoryId: transportCategoryId },
+  { day: 3, account: everyday, description: 'Teststream Video', amountMinor: '-999', categoryId: subscriptionsCategoryId },
+  { day: 3, account: joint, description: 'Biomarkt Example', amountMinor: '-3120', categoryId: groceriesCategoryId },
+  { day: 4, account: everyday, description: 'Café Muster', amountMinor: '-680', categoryId: eatingOutCategoryId },
+  { day: 5, account: everyday, description: 'Testapotheke', amountMinor: '-1495', categoryId: null },
+  { day: 5, account: joint, description: 'Testmarkt Filiale 12', amountMinor: '-2780', categoryId: groceriesCategoryId },
+  { day: 6, account: everyday, description: 'Pizzeria Beispiel', amountMinor: '-3450', categoryId: eatingOutCategoryId },
+  { day: 7, account: everyday, description: 'Bookshop Example', amountMinor: '-1899', categoryId: null },
+  { day: 8, account: everyday, description: 'Testtank Station', amountMinor: '-6120', categoryId: transportCategoryId },
+  { day: 8, account: joint, description: 'Testmarkt Filiale 3', amountMinor: '-5110', categoryId: groceriesCategoryId },
+  { day: 9, account: everyday, description: 'Refund Testshop Online', amountMinor: '2499', categoryId: null },
+  { day: 10, account: everyday, description: 'Rent <Month>', amountMinor: '-89000', categoryId: null },
+  { day: 11, account: everyday, description: 'Transfer from Alpha Savings Account', amountMinor: '50000', categoryId: transferCategoryId },
+  { day: 11, account: savings, description: 'Transfer to Alpha Everyday Account', amountMinor: '-50000', categoryId: transferCategoryId },
+  { day: 12, account: everyday, description: 'Testmarkt Filiale 12', amountMinor: '-6418', categoryId: groceriesCategoryId },
+  { day: 15, account: everyday, description: 'Testkino Ticket', amountMinor: '-2400', categoryId: null },
+  { day: 15, account: joint, description: 'Biomarkt Example', amountMinor: '-2675', categoryId: groceriesCategoryId },
+  { day: 16, account: everyday, description: 'Burger Example', amountMinor: '-1590', categoryId: eatingOutCategoryId },
+  { day: 17, account: everyday, description: 'Testbahn Ticket', amountMinor: '-2990', categoryId: transportCategoryId },
+  { day: 18, account: everyday, description: 'Testmarkt Filiale 3', amountMinor: '-3895', categoryId: groceriesCategoryId },
+  { day: 19, account: everyday, description: 'Hardware Example Store', amountMinor: '-4999', categoryId: null },
+  { day: 20, account: joint, description: 'Testversicherung Home', amountMinor: '-1850', categoryId: housingCategoryId },
+  { day: 21, account: everyday, description: 'Café Muster', amountMinor: '-720', categoryId: eatingOutCategoryId },
+  { day: 22, account: everyday, description: 'Testmarkt Filiale 12', amountMinor: '-5320', categoryId: groceriesCategoryId },
+  { day: 24, account: everyday, description: 'Testkleidung Shop', amountMinor: '-7990', categoryId: null },
+  { day: 25, account: savings, description: 'Interest Alpha Savings Account', amountMinor: '312', categoryId: null },
+  { day: 26, account: everyday, description: 'Restaurant Example', amountMinor: '-4860', categoryId: eatingOutCategoryId },
+  { day: 27, account: everyday, description: 'Testmarkt Filiale 3', amountMinor: '-4410', categoryId: groceriesCategoryId },
+  { day: 28, account: joint, description: 'Testwasser Utility', amountMinor: '-2900', categoryId: housingCategoryId },
+];
+
+/** December 2026's lines that the dashboard's recent list shows keep its booking IDs. */
+const decemberIds: Readonly<Record<number, string>> = { 14: rentBookingId, 15: transferBookingId, 17: groceriesBookingId };
+
+const monthName = new Intl.DateTimeFormat('en', { month: 'long', timeZone: 'UTC' });
+
+/** A fixed ID per month and line; IDs of later months sort after earlier ones. */
+function bookingIdOf(month: string, line: number): string {
+  if (month === '2026-12') {
+    const fixed = decemberIds[line];
+    if (fixed !== undefined) return fixed;
+  }
+  return `0f000000-0000-4000-8000-${month.replace('-', '')}${String(line).padStart(6, '0')}`;
+}
+
+function monthsBetween(from: string, to: string): string[] {
+  const months: string[] = [];
+  for (let month = from; month <= to; month = monthAfter(month)) months.push(month);
+  return months;
+}
+
+function monthAfter(month: string): string {
+  const [year = 0, monthNumber = 0] = month.split('-').map(Number);
+  const first = new Date(Date.UTC(year, monthNumber, 1));
+  return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function shiftedDay(day: string, days: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + days * dayLength).toISOString().slice(0, 10);
+}
+
+/** The bookings of `month` as of `today`: none after today's month, and in today's month each day at most today. */
+function bookingsOf(month: string, today: string): BookedEntry[] {
+  const todayMonth = today.slice(0, 7);
+  if (month > todayMonth) return [];
+  const days = daysOf(month);
+  const lastDay = month === todayMonth ? Number(today.slice(8, 10)) : days.length;
+  const [year = 0, monthNumber = 0] = month.split('-').map(Number);
+  const name = monthName.format(new Date(Date.UTC(year, monthNumber - 1, 1)));
+  return fixtureMonthlyBookings.map((line, index) => {
+    const day = `${month}-${String(Math.min(line.day, lastDay)).padStart(2, '0')}`;
+    return {
+      kind: 'booked',
+      account: line.account,
+      id: bookingIdOf(month, index),
+      bookingDate: day,
+      valueDate: day,
+      amountMinor: line.amountMinor,
+      currency: 'EUR',
+      description: line.description.replace('<Month>', name),
+      categoryId: line.categoryId,
+    };
+  });
+}
+
+/** The pending entries as of `today`: a purchase today and one with only a value date two days before. */
+function pendingOf(today: string): PendingEntry[] {
+  return [
+    {
+      kind: 'pending',
+      account: everyday,
+      position: 1,
+      bookingDate: today,
+      valueDate: today,
+      amountMinor: '-2499',
+      currency: 'EUR',
+      description: 'Testshop Online',
+    },
+    {
+      kind: 'pending',
+      account: everyday,
+      position: 2,
+      bookingDate: null,
+      valueDate: shiftedDay(today, -2),
+      amountMinor: '-1250',
+      currency: 'EUR',
+      description: null,
+    },
+  ];
+}
+
+/**
+ * The earliest `coveredFrom` among the owned, synced accounts of `fixtureOverview` (15 Sep 2026): no booking is
+ * older, so no month the overview leaves wholly unsynced holds bookings, and September is the one partly synced month.
+ */
+const firstCoveredDay = [...fixtureOverview.banks, ...fixtureOverview.shared]
+  .flatMap((group) => group.items)
+  .flatMap((item) =>
+    item.kind === 'account' && item.role === 'owner' && item.synced && item.coveredFrom !== null ? [item.coveredFrom] : [],
+  )
+  .sort()[0];
+
+/** An entry's day: its booking date, else (pending) its value date. */
+export function entryDay(entry: TransactionEntry): string {
+  return entry.bookingDate ?? entry.valueDate ?? '';
+}
+
+/**
+ * Every booked and pending entry from `from` to `to` (both included) as of `today`, unordered. Each month up to
+ * today's carries the 32 lines of `fixtureMonthlyBookings`, none before the overview's first covered day (15 Sep
+ * 2026, so September holds only its later lines); in today's month the days after today move to today, so
+ * the current month always fills two table pages of 25. With `from`/`to` the whole range of the request, the
+ * transactions and spending mocks answer from this one list.
+ */
+export function fixtureEntries(range: { readonly from: string; readonly to: string }, today: string = todayInBerlin()): TransactionEntry[] {
+  const booked = monthsBetween(range.from.slice(0, 7), range.to.slice(0, 7))
+    .flatMap((month) => bookingsOf(month, today))
+    .filter((entry) => firstCoveredDay === undefined || entry.bookingDate >= firstCoveredDay);
+  return [...booked, ...pendingOf(today)].filter((entry) => entryDay(entry) >= range.from && entryDay(entry) <= range.to);
+}
+
+/**
+ * What the spending routes answer for `entries`: per currency and category the net outflow and the number of
+ * bookings; Uncategorized only from outgoing bookings; Transfer and zero totals left out; with `pending`, the outgoing
+ * pending entries as Uncategorized pending totals.
+ */
+export function fixtureSpendingTotals(
+  entries: readonly TransactionEntry[],
+  { pending, transferId = transferCategoryId }: { readonly pending: boolean; readonly transferId?: string },
+): SpendingTotal[] {
+  const totals = new Map<string, SpendingTotal>();
+  for (const entry of entries) {
+    const amount = BigInt(entry.amountMinor);
+    const categoryId = entry.kind === 'booked' ? entry.categoryId : null;
+    if (entry.kind === 'pending' && !pending) continue;
+    if (categoryId === transferId) continue;
+    if (categoryId === null && amount >= 0n) continue;
+    const key = `${entry.currency}/${categoryId}/${entry.kind}`;
+    const before = totals.get(key);
+    const spent = (before === undefined ? 0n : BigInt(before.spentMinor)) - amount;
+    totals.set(key, {
+      currency: entry.currency,
+      categoryId,
+      pending: entry.kind === 'pending',
+      spentMinor: spent.toString(),
+      count: (before?.count ?? 0) + 1,
+    });
+  }
+  return [...totals.values()].filter(({ spentMinor }) => spentMinor !== '0');
+}

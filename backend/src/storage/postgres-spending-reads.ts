@@ -19,6 +19,8 @@ interface SummedRow {
   readonly currency: string;
   readonly net: string;
   readonly outgoing: string;
+  readonly netCount: number;
+  readonly outgoingCount: number;
 }
 
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -31,20 +33,22 @@ function sums(amount: typeof bookings.amountMinor | typeof pendingBookings.amoun
   return {
     net: sql<string>`sum(${amount})::text`,
     outgoing: sql<string>`coalesce(sum(${amount}) filter (where ${amount} < 0), 0)::text`,
+    netCount: sql<number>`count(*)::int`,
+    outgoingCount: sql<number>`(count(*) filter (where ${amount} < 0))::int`,
   };
 }
 
-function amounts({ net, outgoing }: SummedRow) {
-  return { netMinor: BigInt(net), outgoingMinor: BigInt(outgoing) };
+function amounts({ net, outgoing, netCount, outgoingCount }: SummedRow) {
+  return { netMinor: BigInt(net), outgoingMinor: BigInt(outgoing), netCount, outgoingCount };
 }
 
-function chosenAccounts(owned: readonly string[], ids: readonly string[] | undefined): readonly string[] | 'notFound' {
+export function chosenAccounts(owned: readonly string[], ids: readonly string[] | undefined): readonly string[] | 'notFound' {
   if (ids === undefined) return owned;
   const known = new Set(owned);
   return ids.every((id) => known.has(id)) ? [...new Set(ids)] : 'notFound';
 }
 
-async function ownedAccounts(tx: Transaction, userId: string): Promise<string[]> {
+export async function ownedAccounts(tx: Transaction, userId: string): Promise<string[]> {
   const rows = await tx
     .select({ id: accountAccess.accountId })
     .from(accountAccess)

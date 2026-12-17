@@ -56,6 +56,8 @@ const accountItem = z.object({
   balance: z.object({ amountMinor, currency: z.string(), observedAt: timestamp }).nullable(),
   monthChange: amount.nullable(),
   through: calendarDate.nullable(),
+  coveredFrom: calendarDate.nullable(),
+  synced: z.boolean(),
   lastCompleteSync: timestamp.nullable(),
 });
 

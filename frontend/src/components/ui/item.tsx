@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 // Mockup changes: `ItemMedia` stays centred in the row like `ItemActions`, also beside a description
 // (the mockup's `Item` rows centre both; stock shadcn pins it to the top); the default row has the
 // mockup's `gap-3 px-3 py-3` and a border only in the outline variant, and descriptions are `text-xs`.
+// Added size `dense`: the mockup's `Item data-size="sm"` padding (`gap-2.5 px-2 py-2`) for the panel's category rows.
 function ItemGroup({ className, ...props }: React.ComponentProps<'ul'>) {
   return (
     <ul
@@ -35,6 +36,7 @@ const itemVariants = cva(
         default: 'gap-3 px-3 py-3',
         sm: 'gap-2.5 px-3 py-2.5',
         xs: 'gap-2 px-2.5 py-2 in-data-[slot=dropdown-menu-content]:p-0 in-data-[slot=menu-content]:p-0',
+        dense: 'gap-2.5 px-2 py-2',
       },
     },
     defaultVariants: {

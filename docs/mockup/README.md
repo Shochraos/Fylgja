@@ -169,7 +169,7 @@ Install these with the shadcn CLI. "Change" lists what differs from the stock co
 | `item` | Accounts, recent and upcoming lists, category rows, agenda | none |
 | `empty` | Empty states | Use the plain icon, not the tinted icon tile. |
 | `skeleton`, `spinner` | Loading | none |
-| `sonner` | Confirmation after an action, with Undo | none. Mount `Toaster` once and call `toast()`; the element marked `Sonner` is one rendered toast. |
+| `sonner` | Confirmation after an action, with Undo | The app builds the toast on Radix Toast (`radix-ui`) instead, because sonner injects a `<style>` element without a nonce, which the page CSP blocks. The element marked `Sonner` is one rendered toast. |
 | `tooltip` | Icon-only buttons, the collapsed sidebar | none |
 | `avatar`, `separator`, `pagination` | User, bank initials, dividers, table paging | Bank avatars are `rounded-md` with initials. Use bank logos only if they are licensed. `PaginationPrevious` and `PaginationNext` are outline buttons, small size. |
 | `chart` | All charts | Series colours from the tokens below. |

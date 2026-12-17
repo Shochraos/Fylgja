@@ -3,37 +3,37 @@ import { describeRoute } from 'hono-openapi';
 import { accountDay } from '../banking/fints/checks';
 import { monthOf } from '../dates/calendar-month';
 import { recentEntryJson } from '../read-api/read-json';
-import { newestFirst } from '../read-api/recent-transactions';
 import type { ApiEnv } from './api-env';
+import { fail } from './api-failure';
 import type { AppContext } from './app-context';
 import { describedJson, failureResponses } from './openapi-responses';
-import { readQuery, recentQuery } from './read-query';
+import { readQuery } from './read-query';
 import { recentTransactionsResponse } from './read-schemas';
 import { sessionGuard, signedInFailures } from './session-guard';
+import { transactionQuery } from './transaction-schemas';
 
-const queryFailures = [...signedInFailures, 'invalidRequest'] as const;
+const queryFailures = [...signedInFailures, 'invalidRequest', 'notFound'] as const;
 
 export function createTransactionRoutes(context: AppContext) {
   const signedIn = sessionGuard(context);
   return new Hono<ApiEnv>().get(
     '/',
     describeRoute({
-      summary: 'List the newest booked and pending entries of the accounts you own',
+      summary: 'List the booked and pending entries of the accounts you own, filtered and paged',
       responses: {
-        200: describedJson('Newest entries and the uncategorised count', recentTransactionsResponse),
+        200: describedJson('One page of entries, the count per filter and the uncategorised count', recentTransactionsResponse),
         ...failureResponses(...queryFailures),
       },
     }),
     signedIn,
-    readQuery(recentQuery),
+    readQuery(transactionQuery),
     async (c) => {
-      const { limit } = c.req.valid('query');
+      const { from, to, accounts, search, ...query } = c.req.valid('query');
+      const period = from === undefined || to === undefined ? undefined : { from, to };
       const month = monthOf(accountDay(context.clock()));
-      const rows = await context.transactionReads.recent(c.var.user.id, { limit, month });
-      return c.json(
-        { transactions: newestFirst(rows.booked, rows.pending, limit).map(recentEntryJson), uncategorized: rows.uncategorized },
-        200,
-      );
+      const page = await context.transactionReads.page(c.var.user.id, { ...query, accounts, search, period, month });
+      if (page === 'notFound') return fail(c, page);
+      return c.json({ transactions: page.entries.map(recentEntryJson), uncategorized: page.uncategorized, counts: page.counts }, 200);
     },
   );
 }

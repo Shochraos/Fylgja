@@ -27,6 +27,8 @@ function accountEntryJson({ account, counted, monthChange }: AccountEntry) {
         : { ...amountJson(account.current.amountMinor, account.currency), observedAt: account.current.observedAt.toISOString() },
     monthChange: optionalAmount(monthChange, account.currency),
     through: account.through,
+    coveredFrom: account.coveredFrom,
+    synced: account.synced,
     lastCompleteSync: timestamp(account.lastCompleteSync),
   };
 }

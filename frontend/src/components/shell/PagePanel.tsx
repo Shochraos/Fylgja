@@ -1,5 +1,5 @@
 import { SlidersHorizontalIcon, XIcon } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, type RefObject, useId } from 'react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '@/components/ui/sheet';
 
@@ -57,17 +57,28 @@ export function PagePanel({ docked, shown, sheetOpen, onSheetOpenChange, childre
 
 interface PagePanelSectionProps {
   readonly title: string;
+  /**
+   * Makes the heading a focus target outside the tab order, for an action
+   * that removes the control that had the focus (a deleted row's menu).
+   */
+  readonly headingRef?: RefObject<HTMLHeadingElement | null>;
   readonly children: ReactNode;
 }
 
 /** One titled group of settings in the panel. */
-export function PagePanelSection({ title, children }: PagePanelSectionProps) {
+export function PagePanelSection({ title, headingRef, children }: PagePanelSectionProps) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4 border-b p-4 last:border-b-0">
-      <h2 id={headingId} className="text-base font-semibold">
-        {title}
-      </h2>
+      {headingRef === undefined ? (
+        <h2 id={headingId} className="text-base font-semibold">
+          {title}
+        </h2>
+      ) : (
+        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">
+          {title}
+        </h2>
+      )}
       {children}
     </section>
   );

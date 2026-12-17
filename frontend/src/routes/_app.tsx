@@ -3,6 +3,8 @@ import { LoadFailure } from '@/components/auth/LoadFailure';
 import { Redirect } from '@/components/auth/Redirect';
 import { AppShell } from '@/components/shell/AppShell';
 import { ShellSkeleton } from '@/components/shell/ShellSkeleton';
+import { ShownToast } from '@/components/shell/ShownToast';
+import { ToastProvider, ToastViewport } from '@/components/ui/toast';
 import { useStartPageRedirect } from '@/hooks/use-start-page-redirect';
 import { signInSearch, useMe, useSetupState } from '@/lib/session';
 import type { EntryLocation, StartPage } from '@/lib/start-page';
@@ -40,7 +42,10 @@ function AppGate() {
   return <SignedInApp location={entry} startPage={me.data.preferences.startPage} />;
 }
 
-/** The app shell, once the start page (if any) has replaced the first `/`. */
+/** How long a toast stays, in milliseconds; hovering or focusing it pauses the time. */
+const toastDuration = 6000;
+
+/** The app shell and its one toast, once the start page (if any) has replaced the first `/`. */
 function SignedInApp({ location, startPage }: { readonly location: EntryLocation; readonly startPage: StartPage }) {
   const startPath = useStartPageRedirect(location, startPage);
   if (startPath !== undefined)
@@ -51,8 +56,12 @@ function SignedInApp({ location, startPage }: { readonly location: EntryLocation
       </>
     );
   return (
-    <AppShell>
-      <Outlet />
-    </AppShell>
+    <ToastProvider duration={toastDuration} swipeDirection="right">
+      <AppShell>
+        <Outlet />
+      </AppShell>
+      <ShownToast />
+      <ToastViewport />
+    </ToastProvider>
   );
 }

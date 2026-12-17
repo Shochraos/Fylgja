@@ -8,7 +8,7 @@ export const firstValue = z
   .union([z.string(), z.tuple([z.string()], z.string())])
   .transform((value) => (typeof value === 'string' ? value : value[0]));
 
-const calendarDate = firstValue.pipe(z.string().refine(isCalendarDate)).optional();
+export const calendarDate = firstValue.pipe(z.string().refine(isCalendarDate)).optional();
 
 const bookingCursor = firstValue
   .transform((text, ctx) => {
@@ -19,7 +19,7 @@ const bookingCursor = firstValue
   })
   .optional();
 
-function limit(fallback: number, max: number) {
+export function limit(fallback: number, max: number) {
   return firstValue
     .pipe(z.string().regex(/^[1-9][0-9]{0,3}$/))
     .transform(Number)
@@ -50,8 +50,6 @@ export const balanceQuery = z.object({ from: calendarDate, to: calendarDate }).r
 export const runQuery = z.object({ limit: limit(20, 100) });
 
 export const statementListQuery = z.object({ limit: limit(20, 100) });
-
-export const recentQuery = z.object({ limit: limit(10, 50) });
 
 export function readQuery<S extends ZodType>(schema: S) {
   return validator('query', schema, (result, c) => (result.success ? undefined : fail(c, 'invalidRequest')));
