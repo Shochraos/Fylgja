@@ -65,6 +65,10 @@ const categoriesOptions = (changes: Partial<{ groupSmallShares: boolean; include
   options: { panelOpen: true, groupSmallShares: true, includePending: false, ...changes },
 });
 
+/** The card description that names the period's total: "€1,866.05 spent from 1 to 18 November". */
+const spentLine = (card: Locator, amount: string, from: string, to: string) =>
+  card.getByText(`${amount} spent from ${dayOnly(from)} to ${dayMonth(to)}`, { exact: true });
+
 async function openPage(page: Page, overrides: Partial<MockApi> = {}) {
   await page.clock.setFixedTime(now);
   await mockApi(page, { ...categoryApi({ today }).handlers, ...overrides });
@@ -102,8 +106,9 @@ test.describe('spending charts', () => {
     const card = chartsCard(page);
 
     await expect(card.getByRole('heading', { name: 'Where the money went' })).toBeVisible();
-    await expect(card.getByText(euros(novemberSpent), { exact: true }).first()).toBeVisible();
-    await expect(card.getByText(`spent from ${dayOnly('2026-11-01')} to ${dayMonth(today)}`, { exact: true })).toBeVisible();
+    await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
+    // The donut names the total once more in its centre, as the mockup does.
+    await expect(tabPanel(card, 'Share').getByText(euros(novemberSpent), { exact: true })).toBeVisible();
     // The button names the month short; the options name it in full.
     const shortMonth = new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
       new Date('2026-11-01T00:00:00Z'),
@@ -202,7 +207,7 @@ test.describe('spending charts', () => {
     const card = chartsCard(page);
     const spent = novemberSpent - spentIn(november, eatingOut);
 
-    await expect(card.getByText(euros(spent), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(spent), '2026-11-01', today)).toBeVisible();
     await expect(legend(card).filter({ hasText: 'Uncategorized' })).toContainText(percent(shareOf(novemberUncategorized, spent)));
     await expect(legend(card).filter({ hasText: 'Eating out' })).toHaveCount(0);
 
@@ -217,12 +222,11 @@ test.describe('spending charts', () => {
   test('another period changes the label and the figures', async ({ page }) => {
     await openPage(page);
     const card = chartsCard(page);
-    await expect(card.getByText(euros(novemberSpent), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
 
     await card.getByRole('combobox', { name: 'Period' }).click();
     await page.getByRole('option', { name: 'October 2026' }).click();
-    await expect(card.getByText(`spent from ${dayOnly('2026-10-01')} to ${dayMonth('2026-10-31')}`, { exact: true })).toBeVisible();
-    await expect(card.getByText(euros(spentOf(totalsOf('2026-10-01', '2026-10-31'))), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(spentOf(totalsOf('2026-10-01', '2026-10-31'))), '2026-10-01', '2026-10-31')).toBeVisible();
   });
 
   test('a custom range takes at most 366 days', async ({ page }) => {
@@ -240,8 +244,7 @@ test.describe('spending charts', () => {
     await range.getByLabel('From').fill('2026-11-05');
     await range.getByRole('button', { name: 'Apply' }).click();
     await expect(range).toHaveCount(0);
-    await expect(card.getByText(`spent from ${dayOnly('2026-11-05')} to ${dayMonth(today)}`, { exact: true })).toBeVisible();
-    await expect(card.getByText(euros(spentOf(totalsOf('2026-11-05', today))), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(spentOf(totalsOf('2026-11-05', today))), '2026-11-05', today)).toBeVisible();
   });
 
   test('small shares stay apart when grouping is off', async ({ page }) => {
@@ -256,7 +259,7 @@ test.describe('spending charts', () => {
     const card = chartsCard(page);
     const pending = spentOf(totalsOf('2026-11-01', '2026-11-30', true)) - novemberSpent;
     await expect(legend(card).filter({ hasText: 'Pending' })).toContainText(euros(pending));
-    await expect(card.getByText(euros(novemberSpent + pending), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(novemberSpent + pending), '2026-11-01', today)).toBeVisible();
   });
 
   test('two currencies offer a currency choice', async ({ page }) => {
@@ -266,11 +269,11 @@ test.describe('spending charts', () => {
     const currency = card.getByRole('combobox', { name: 'Currency' });
     // The currency with the larger spending comes first.
     await expect(currency).toHaveText('EUR');
-    await expect(card.getByText(euros(novemberSpent), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
 
     await currency.click();
     await page.getByRole('option', { name: 'USD' }).click();
-    await expect(card.getByText(formatAmount('5000', 'USD', locale), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, formatAmount('5000', 'USD', locale), '2026-11-01', today)).toBeVisible();
     await expect(legend(card)).toHaveCount(1);
   });
 
@@ -281,14 +284,14 @@ test.describe('spending charts', () => {
     await expect(card.getByRole('combobox', { name: 'Currency' })).toHaveCount(0);
   });
 
-  test('hide amounts masks the headline and the legend but keeps the shares', async ({ page }) => {
+  test('hide amounts masks the total and the legend but keeps the shares', async ({ page }) => {
     await openPage(page, { 'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }) });
     const card = chartsCard(page);
     const uncategorized = legend(card).filter({ hasText: 'Uncategorized' });
     await expect(uncategorized).toContainText(percent(shareOf(novemberUncategorized, novemberSpent)));
     await expect(uncategorized).toContainText('••••');
-    await expect(card.getByText('••••', { exact: true }).first()).toBeVisible();
-    await expect(card.getByText(`spent from ${dayOnly('2026-11-01')} to ${dayMonth(today)}`, { exact: true })).toBeVisible();
+    await expect(spentLine(card, '••••', '2026-11-01', today)).toBeVisible();
+    await expect(tabPanel(card, 'Share').getByText('••••', { exact: true }).first()).toBeVisible();
     await expect(card).not.toContainText('€');
   });
 });
@@ -337,7 +340,7 @@ test.describe('sync coverage', () => {
   test('a period past the last sync says which days count', async ({ page }) => {
     await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')) });
     const card = chartsCard(page);
-    await expect(card.getByText(euros(novemberSpent), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
     await expect(
       card.getByText(`Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-17')}. Totals cover only those days.`, { exact: true }),
     ).toBeVisible();
@@ -393,7 +396,7 @@ test.describe('page branches', () => {
 
     failing = false;
     await card.getByRole('button', { name: 'Try again' }).click();
-    await expect(card.getByText(euros(novemberSpent), { exact: true }).first()).toBeVisible();
+    await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
     await expect(failure).toHaveCount(0);
   });
 });

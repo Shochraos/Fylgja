@@ -53,7 +53,7 @@ export function CategoryRow(props: CategoryRowProps) {
 
   if (editing !== null) return <CategoryEditForm {...props} start={editing} />;
   return (
-    <Item asChild size="sm">
+    <Item asChild size="dense">
       <li>
         <ItemMedia>
           <span aria-hidden="true" className={cn('size-2.5 rounded-full', categorySwatch(category.colour))} />
@@ -62,7 +62,7 @@ export function CategoryRow(props: CategoryRowProps) {
           <ItemTitle>{category.name}</ItemTitle>
           {figures === undefined ? null : (
             <ItemDescription>
-              <span className="tabular-nums">{figures}</span>
+              <span className="block leading-4 tabular-nums">{figures}</span>
             </ItemDescription>
           )}
         </ItemContent>
@@ -197,20 +197,20 @@ interface BuiltInRowProps {
 /** Uncategorized or Transfer: listed with a lock instead of a menu. */
 export function BuiltInRow({ name, mark, figures }: BuiltInRowProps) {
   return (
-    <Item asChild size="sm">
+    <Item asChild size="dense">
       <li>
         <ItemMedia>{mark}</ItemMedia>
         <ItemContent>
           <ItemTitle>{name}</ItemTitle>
           {figures === undefined ? null : (
             <ItemDescription>
-              <span className="tabular-nums">{figures}</span>
+              <span className="block leading-4 tabular-nums">{figures}</span>
             </ItemDescription>
           )}
         </ItemContent>
         <ItemActions>
           <span className="flex size-8 items-center justify-center text-muted-foreground">
-            <LockIcon aria-hidden="true" strokeWidth={1.75} />
+            <LockIcon aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
             <span className="sr-only">Cannot be changed</span>
           </span>
         </ItemActions>

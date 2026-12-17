@@ -1,8 +1,7 @@
 import { ChartColumnStackedIcon, ChartNoAxesColumnIcon, ChartPieIcon, LayoutPanelLeftIcon, ReceiptTextIcon } from 'lucide-react';
 import { useId, useState } from 'react';
-import { HeadlineAmount } from '@/components/dashboard/HeadlineAmount';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { Card, CardAction, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -12,6 +11,7 @@ import { type Category, type SpendingTotal, useCategories, useMonthlySpending, u
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
+import { useShownAmount } from '@/lib/shown-amount';
 import { type Coverage, coverage, monthCoverage, type OverviewAccount } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import { overTimeMonths, type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
@@ -67,6 +67,21 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
   const currencies = totals === undefined ? [] : spendingCurrencies(totals);
   const currency =
     chosenCurrency !== null && currencies.includes(chosenCurrency) ? chosenCurrency : totals === undefined ? null : chooseCurrency(totals);
+  const locale = useLocale();
+  const shown = useShownAmount();
+  const shape =
+    totals === undefined || currency === null || categories.data === undefined
+      ? null
+      : shapeSpending(totals, {
+          currency,
+          groupSmallShares: options.groupSmallShares,
+          includePending: options.includePending,
+          categories: categories.data.categories,
+        });
+  const period = `from ${rangeText(range.from, range.labelTo, locale, today)}`;
+  // The mockup names the total once, in the description: “€2,822.92 spent from 1 to 18 November”.
+  const spent =
+    owns && shape !== null && shape.slices.length > 0 ? `${shown(shape.totalMinor.toString(), shape.currency)} spent ${period}` : null;
 
   return (
     <section aria-labelledby={headingId}>
@@ -75,6 +90,7 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             Where the money went
           </h2>
+          {spent === null ? null : <CardDescription>{spent}</CardDescription>}
           {owns ? (
             <CardAction>
               <div className="flex items-center gap-2">
@@ -102,8 +118,8 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
             <NoOwnAccounts />
           ) : totals !== undefined && categories.data !== undefined ? (
             <Spending
-              totals={totals}
-              currency={currency}
+              shape={shape}
+              period={period}
               categories={categories.data.categories}
               options={options}
               range={range}
@@ -139,8 +155,10 @@ function Loading() {
 }
 
 interface SpendingProps {
-  readonly totals: readonly SpendingTotal[];
-  readonly currency: string | null;
+  /** The period's figures in one currency; `null` when there is no currency to show. */
+  readonly shape: SpendingShape | null;
+  /** “from 1 to 18 November”. */
+  readonly period: string;
   readonly categories: readonly Category[];
   readonly options: CategoriesViewOptions;
   readonly range: PeriodRange;
@@ -149,25 +167,15 @@ interface SpendingProps {
 }
 
 /** The period's figures in one currency, or why there are none. */
-function Spending({ totals, currency, categories, options, range, accounts, today }: SpendingProps) {
-  const locale = useLocale();
+function Spending({ shape, period, categories, options, range, accounts, today }: SpendingProps) {
   const [view, setView] = useState<View>('share');
   const covered = coverage(accounts, range, today);
-  const shape =
-    currency === null
-      ? null
-      : shapeSpending(totals, { currency, groupSmallShares: options.groupSmallShares, includePending: options.includePending, categories });
-  const period = `from ${rangeText(range.from, range.labelTo, locale, today)}`;
 
   if (shape === null || shape.slices.length === 0) return <NoSpending coverage={covered} range={range} today={today} />;
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <HeadlineAmount amountMinor={shape.totalMinor.toString()} currency={shape.currency} />
-        <p className="text-sm text-muted-foreground">spent {period}</p>
-        <CoverageNote coverage={covered} today={today} />
-      </div>
+      <CoverageNote coverage={covered} today={today} />
       <Tabs value={view} onValueChange={(next) => setView(next as View)}>
         <TabsList aria-label="Chart type" className="w-full @2xl/main:w-fit">
           {views.map(({ value, label, icon: Icon }) => (

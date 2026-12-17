@@ -38,7 +38,7 @@ import { BuiltInRow, CategoryRow, type EditStart } from './CategoryRow';
 
 type Figures = (categoryId: string | null) => string | undefined;
 
-/** This month's figures per category as “<count> · <amount>” in the month's main currency. */
+/** This month's figures per category as “<count> this month · <amount>” in the month's main currency. */
 function useMonthFigures(): Figures {
   const month = useSpending(monthDays(todayInBerlin().slice(0, 7)), { pending: false });
   // The page reads the overview with these buckets already; nothing is spent yet when there are no totals.
@@ -52,7 +52,7 @@ function useMonthFigures(): Figures {
     const total: SpendingTotal | undefined = totals.find(
       (item) => item.categoryId === categoryId && item.currency === currency && !item.pending,
     );
-    return `${total?.count ?? 0} · ${shown(total?.spentMinor ?? '0', currency)}`;
+    return `${total?.count ?? 0} this month · ${shown(total?.spentMinor ?? '0', currency)}`;
   };
 }
 

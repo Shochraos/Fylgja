@@ -38,7 +38,7 @@ function totalOf(id: string | null): SpendingTotal {
   return total;
 }
 
-const figuresOf = (total: SpendingTotal) => `${total.count} · ${euros(total.spentMinor)}`;
+const figuresOf = (total: SpendingTotal) => `${total.count} this month · ${euros(total.spentMinor)}`;
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Page settings' });
 const manager = (page: Page) => panel(page).getByRole('region', { name: 'Categories' });
@@ -93,7 +93,7 @@ test.describe('category manager', () => {
     ]);
     await expect(rowOf(ownList(page), 'Groceries')).toContainText(figuresOf(totalOf(categoryId('Groceries'))));
     // No booking this month: a zero, in the month's currency.
-    await expect(rowOf(ownList(page), 'Pets')).toContainText(`0 · ${euros(0n)}`);
+    await expect(rowOf(ownList(page), 'Pets')).toContainText(`0 this month · ${euros(0n)}`);
     await expect(actions(page, 'Groceries')).toBeVisible();
 
     const builtIn = builtInList(page).getByRole('listitem');
@@ -108,8 +108,8 @@ test.describe('category manager', () => {
   test('hide amounts keeps the counts and masks the amounts', async ({ page }) => {
     await openPage(page, { 'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }) });
     const groceries = totalOf(categoryId('Groceries'));
-    await expect(rowOf(ownList(page), 'Groceries')).toContainText(`${groceries.count} · ••••`);
-    await expect(rowOf(builtInList(page), 'Uncategorized')).toContainText(`${totalOf(null).count} · ••••`);
+    await expect(rowOf(ownList(page), 'Groceries')).toContainText(`${groceries.count} this month · ••••`);
+    await expect(rowOf(builtInList(page), 'Uncategorized')).toContainText(`${totalOf(null).count} this month · ••••`);
     await expect(manager(page)).not.toContainText('€');
   });
 

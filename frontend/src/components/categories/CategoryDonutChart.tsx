@@ -83,8 +83,9 @@ export function CategoryDonutChart({ shape, period }: CategoryDonutChartProps) {
             />
           </PieChart>
         </ChartContainer>
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           <span className="text-xl font-semibold tracking-tight tabular-nums">{total}</span>
+          <span className="text-xs text-muted-foreground">spent</span>
         </div>
       </div>
       <ul className="w-full min-w-0 flex-1 gap-x-10 text-sm @2xl/main:max-w-md @5xl/main:max-w-none @5xl/main:columns-2">
