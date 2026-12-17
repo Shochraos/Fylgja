@@ -293,7 +293,7 @@ test.describe('the rest', () => {
   });
 
   test('category reasons have their own messages', () => {
-    expect(messageFor('categoryNameInvalid')).toBe('Use a name of 1 to 100 characters without control characters.');
+    expect(messageFor('categoryNameInvalid')).toBe('Use a name of 1 to 100 characters, without tabs or line breaks.');
     expect(messageFor('categoryNameTaken')).toBe('You already have a category with this name.');
     expect(messageFor('colourInvalid')).toBe('Choose one of the ten colours.');
     expect(messageFor('categoryBuiltIn')).toBe('Transfer cannot be changed.');

@@ -54,7 +54,7 @@ const messages: Partial<Record<ApiReason, string>> = {
   amountInvalid: 'An amount was not accepted. Check the amounts and try again.',
   dayInvalid: 'Choose a day between 1 Jan 1900 and today.',
   manualLimitReached: 'You can have up to 20 manual banks and 50 manual accounts, each with up to 2000 balances.',
-  categoryNameInvalid: 'Use a name of 1 to 100 characters without control characters.',
+  categoryNameInvalid: 'Use a name of 1 to 100 characters, without tabs or line breaks.',
   categoryNameTaken: 'You already have a category with this name.',
   colourInvalid: 'Choose one of the ten colours.',
   categoryBuiltIn: 'Transfer cannot be changed.',
