@@ -329,4 +329,3 @@ test.describe('assigning categories', () => {
     await expect(page).toHaveURL(/\/categories$/);
   });
 });
-
