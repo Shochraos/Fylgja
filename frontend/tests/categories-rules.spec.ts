@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { categorySwatch, lowestFreeSlot } from '../src/lib/category-colours';
 import { transactionsPageQuery } from '../src/lib/category-reads';
-import { coverage, type OverviewAccount } from '../src/lib/spending-coverage';
-import { dayText, rangeText } from '../src/lib/spending-labels';
+import { coverage, monthCoverage, type OverviewAccount } from '../src/lib/spending-coverage';
+import { coverageText, dayText, rangeText } from '../src/lib/spending-labels';
 import { isReadableRange, overTimeMonths, type PeriodChoice, periodRange, recentMonths } from '../src/lib/spending-periods';
 import { chooseCurrency, type ShapeOptions, type SpendingTotal, shapeSpending, spendingCurrencies } from '../src/lib/spending-shape';
 import { type CategoriesResponse, fixtureCodeGroup } from './support/fixtures';
@@ -148,6 +148,29 @@ test.describe('coverage', () => {
       account('new', { coveredFrom: null, through: null }),
     ];
     expect(coverage(accounts, november, today)).toEqual({ state: 'partial', from: null, to: null });
+  });
+
+  test('disjoint synced ranges cover no day together and never name an inverted range', () => {
+    const accounts = [
+      account('a', { coveredFrom: '2026-05-01', through: '2026-06-30' }),
+      account('b', { coveredFrom: '2026-09-01', through: '2026-11-18' }),
+    ];
+    expect(coverage(accounts, november, today)).toEqual({ state: 'partial', from: null, to: null });
+    expect(coverageText(coverage(accounts, november, today), 'en-DE', today)).toBe('Not synced yet.');
+    // No month overlaps an empty intersection, the gap between the ranges included.
+    for (const month of ['2026-05', '2026-07', '2026-10']) expect(monthCoverage(accounts, month, today)).toBe('none');
+  });
+
+  test('a month is partly synced only when it overlaps the days every account covers', () => {
+    const accounts = [
+      account('a', { coveredFrom: '2026-09-16', through: '2026-11-17' }),
+      account('b', { coveredFrom: '2026-08-01', through: '2026-11-17' }),
+    ];
+    // August is read by one account only.
+    expect(monthCoverage(accounts, '2026-08', today)).toBe('none');
+    expect(monthCoverage(accounts, '2026-09', today)).toBe('partial');
+    expect(monthCoverage(accounts, '2026-10', today)).toBe('covered');
+    expect(monthCoverage(accounts, '2026-11', today)).toBe('partial');
   });
 
   test('viewed accounts do not count', () => {

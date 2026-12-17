@@ -13,48 +13,51 @@ export type OverviewAccount = Extract<Overview['banks'][number]['items'][number]
 export type Coverage =
   | { readonly state: 'covered' }
   /**
-   * Some days may be missing. `from` is the latest first fully read day and `to` the
-   * earliest last one among the counted accounts; both `null` when one never read.
+   * Some days may be missing. `from` to `to` are the days every counted account read: the
+   * latest first fully read day and the earliest last one. Both `null` when one never read
+   * or when the accounts' read days do not overlap, so the range is never inverted.
    */
   | { readonly state: 'partial'; readonly from: string | null; readonly to: string | null }
   /** No owned, synced bank account: there is nothing to judge coverage by. */
   | { readonly state: 'none' };
 
-/** The coverage of `range` on `today` by the owned, synced bank accounts among `accounts`. */
-export function coverage(accounts: readonly OverviewAccount[], range: DayRange, today: string): Coverage {
-  const counted = accounts.filter((account) => account.kind === 'account' && account.role === 'owner' && account.synced);
-  if (counted.length === 0) return { state: 'none' };
+const countedAccounts = (accounts: readonly OverviewAccount[]) =>
+  accounts.filter((account) => account.kind === 'account' && account.role === 'owner' && account.synced);
+
+/** The days every account in `counted` read; `null` when one never read or their days do not overlap. */
+function sharedDays(counted: readonly OverviewAccount[]): DayRange | null {
   let from = '';
   let to = '';
   for (const { coveredFrom, through } of counted) {
-    if (coveredFrom === null || through === null) return { state: 'partial', from: null, to: null };
+    if (coveredFrom === null || through === null) return null;
     if (coveredFrom > from) from = coveredFrom;
     if (to === '' || through < to) to = through;
   }
+  return from <= to ? { from, to } : null;
+}
+
+/** The coverage of `range` on `today` by the owned, synced bank accounts among `accounts`. */
+export function coverage(accounts: readonly OverviewAccount[], range: DayRange, today: string): Coverage {
+  const counted = countedAccounts(accounts);
+  if (counted.length === 0) return { state: 'none' };
+  const shared = sharedDays(counted);
+  if (shared === null) return { state: 'partial', from: null, to: null };
   const needed = range.to < today ? range.to : today;
-  return from <= range.from && to >= needed ? { state: 'covered' } : { state: 'partial', from, to };
+  return shared.from <= range.from && shared.to >= needed ? { state: 'covered' } : { state: 'partial', ...shared };
 }
 
 /** How much of a month the counted accounts cover: every day it needs, some day, or no day at all. */
 export type MonthCoverage = 'covered' | 'partial' | 'none';
 
 /**
- * The coverage of `month` (`YYYY-MM`) on `today`: `covered` as `coverage` judges the month's days; `none` when
- * no counted account covers any of its days (the month ends before the earliest `coveredFrom` or starts after
- * the latest `through`, or no account ever read); `partial` otherwise. Without counted accounts it is `covered`.
+ * The coverage of `month` (`YYYY-MM`) on `today`: `covered` as `coverage` judges the month's days; `partial`
+ * when the month overlaps the days every counted account read; `none` otherwise (no shared day at all, or
+ * none in this month). Without counted accounts it is `covered`.
  */
 export function monthCoverage(accounts: readonly OverviewAccount[], month: string, today: string): MonthCoverage {
   const days = monthDays(month);
   const state = coverage(accounts, days, today);
   if (state.state !== 'partial') return 'covered';
-  const counted = accounts.filter((account) => account.kind === 'account' && account.role === 'owner' && account.synced);
-  let earliest: string | null = null;
-  let latest: string | null = null;
-  for (const { coveredFrom, through } of counted) {
-    if (coveredFrom === null || through === null) continue;
-    if (earliest === null || coveredFrom < earliest) earliest = coveredFrom;
-    if (latest === null || through > latest) latest = through;
-  }
-  if (earliest === null || latest === null) return 'none';
-  return days.to < earliest || days.from > latest ? 'none' : 'partial';
+  if (state.from === null || state.to === null) return 'none';
+  return days.to < state.from || days.from > state.to ? 'none' : 'partial';
 }
