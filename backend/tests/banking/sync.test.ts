@@ -289,7 +289,7 @@ test('an edited description keeps the booking ID and commits the new text', asyn
   const [originalFirst, originalSecond] = initial.bookings;
   if (!originalFirst || !originalSecond) throw new Error('expected both committed bookings');
 
-  const edited = { ...second, description: 'amended' };
+  const edited = { ...second, description: 'amended', counterparty: 'Fixture payee' };
   const result = await syncAccount(store, january, reader([edited, first]));
   const expected = [
     { ...edited, id: originalSecond.id },

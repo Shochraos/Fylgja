@@ -206,6 +206,7 @@ export const bookings = pgTable(
     entryStatus: text('entry_status', { enum: ['booked'] }).notNull(),
     description: text('description'),
     bankReference: text('bank_reference'),
+    counterparty: text('counterparty'),
     matchKey: text('match_key').notNull(),
     occurrence: integer('occurrence').notNull(),
     textDigest: text('text_digest').notNull(),

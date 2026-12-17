@@ -52,10 +52,10 @@ function readBookings(input: unknown, { from, to }: ReadWindow): Booking[] | und
   for (const row of input) {
     if (!isRecord(row)) return;
     if (row.entryStatus !== 'booked') return;
-    const { bookingDate, valueDate, amountMinor, currency, bankReference, description } = row;
+    const { bookingDate, valueDate, amountMinor, currency, bankReference, description, counterparty } = row;
     if (!isDate(bookingDate) || bookingDate < from || bookingDate > to || !isDate(valueDate)) return;
     if (!isAmount(amountMinor) || !isCurrency(currency)) return;
-    if (!isOptionalText(bankReference) || !isOptionalText(description)) return;
+    if (!isOptionalText(bankReference) || !isOptionalText(description) || !isOptionalText(counterparty)) return;
     bookings.push({
       bookingDate,
       valueDate,
@@ -64,6 +64,7 @@ function readBookings(input: unknown, { from, to }: ReadWindow): Booking[] | und
       entryStatus: 'booked',
       ...(bankReference === undefined ? {} : { bankReference }),
       ...(description === undefined ? {} : { description }),
+      ...(counterparty === undefined ? {} : { counterparty }),
     });
   }
   return bookings;

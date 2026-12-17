@@ -61,6 +61,7 @@ export interface Booking extends Money {
   readonly entryStatus: 'booked';
   readonly bankReference?: string;
   readonly description?: string;
+  readonly counterparty?: string;
 }
 
 export interface PendingEntry extends Money {

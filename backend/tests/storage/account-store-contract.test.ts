@@ -433,12 +433,13 @@ describe.each(storeHarnesses)('%s account contract', (_name, withHarness, skip) 
     'a later delivery of a known booking ID updates only its text, digests and last-seen run, and the state round-trips through a new store',
     async () => {
       await run(async (h) => {
-        await commitRows(h.open(), [first, second, third]);
+        await commitRows(h.open(), [first, { ...second, counterparty: 'Fixture merchant' }, third]);
         const changed = {
           ...second,
           amountMinor: 1n,
           valueDate: '2026-01-20',
           description: 'shop changed',
+          counterparty: 'Fixture payee',
           textDigest: stateDigest(['text', null, 'shop changed']),
         };
         expect(
@@ -453,10 +454,11 @@ describe.each(storeHarnesses)('%s account contract', (_name, withHarness, skip) 
           amountMinor: -155n,
           valueDate: '2026-01-11',
           description: 'shop changed',
+          counterparty: 'Fixture payee',
           firstSeenRun: 1,
           lastSeenRun: 2,
         });
-        expect(await h.booking(third.id)).toMatchObject({ amountMinor: big, firstSeenRun: 1, lastSeenRun: 2 });
+        expect(await h.booking(third.id)).toMatchObject({ amountMinor: big, counterparty: null, firstSeenRun: 1, lastSeenRun: 2 });
         expect(await h.stored(accountKey)).toMatchObject({ bookings: 3, balances: 2 });
       });
     },

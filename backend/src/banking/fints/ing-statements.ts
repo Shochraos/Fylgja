@@ -61,6 +61,11 @@ export function entryTexts(entry: Record<string, unknown>, reason: FailureReason
   return { ...(bankReference ? { bankReference } : {}), ...(description ? { description } : {}) };
 }
 
+function bookingCounterparty(entry: Record<string, unknown>): { counterparty?: string } {
+  const name = isStorableText(entry.remoteName) ? entry.remoteName.trim() : '';
+  return name ? { counterparty: name } : {};
+}
+
 function readBooking(entry: unknown, order: StatementOrder, window: ReadWindow, opening: string, closing: string): Booking {
   requireValid(isRecord(entry), 'bookingInvalid');
   const bookingDate = order === 'HKCAZ' ? entry.bookingDateText : bookingDay(entry.bookingMonthDay, window);
@@ -72,7 +77,8 @@ function readBooking(entry: unknown, order: StatementOrder, window: ReadWindow, 
   const isEuro = order === 'HKCAZ' ? entry.currency === 'EUR' : !entry.fundsCode || entry.fundsCode === 'R';
   requireValid(isEuro, 'bookingInvalid');
   const amountMinor = euroMinor(entry.amountText, 'bookingInvalid');
-  return { amountMinor, currency: 'EUR', bookingDate, valueDate, entryStatus: 'booked', ...entryTexts(entry, 'bookingInvalid') };
+  const texts = { ...entryTexts(entry, 'bookingInvalid'), ...bookingCounterparty(entry) };
+  return { amountMinor, currency: 'EUR', bookingDate, valueDate, entryStatus: 'booked', ...texts };
 }
 
 export function reconcileIngStatements(
