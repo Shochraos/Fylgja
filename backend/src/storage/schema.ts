@@ -22,6 +22,7 @@ import { accountKinds } from '../banking/account-kind';
 import { bankKinds, entryKinds } from '../banking/listed-entry';
 import { runKinds } from '../banking/run-kind';
 import { builtInCategories, colourSlots } from '../categories/category-rules';
+import { eventRepeats, spendingBases } from '../forecast/forecast-types';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
 import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
@@ -574,4 +575,38 @@ export const userPhotos = pgTable(
     check('user_photos_content_type_check', sql`${table.contentType} in (${quotedList(photoContentTypes)})`),
     check('user_photos_bytes_check', sql`octet_length(${table.bytes}) between 1 and ${sql.raw(String(photoMaximumBytes))}`),
   ],
+);
+
+export const plannedEvents = pgTable(
+  'planned_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    day: day('day').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+    repeat: text('repeat', { enum: eventRepeats }).notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    check('planned_events_repeat_check', sql`${table.repeat} in (${quotedList(eventRepeats)})`),
+    index('planned_events_user_id_idx').on(table.userId),
+  ],
+);
+
+export const forecastAssumptions = pgTable(
+  'forecast_assumptions',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    spendingBasis: text('spending_basis', { enum: spendingBases }).notNull(),
+    monthlyIncomeMinor: bigint('monthly_income_minor', { mode: 'bigint' }),
+    investmentReturn: numeric('investment_return').notNull(),
+    cashWarningMinor: bigint('cash_warning_minor', { mode: 'bigint' }),
+  },
+  (table) => [check('forecast_assumptions_spending_basis_check', sql`${table.spendingBasis} in (${quotedList(spendingBases)})`)],
 );

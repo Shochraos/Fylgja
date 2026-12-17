@@ -165,6 +165,9 @@ test('every JSON request body is required with its schema and every body-less wr
       'PUT /api/profile/photo',
       'PATCH /api/preferences',
       'PUT /api/preferences/views/:page',
+      'POST /api/forecast/events',
+      'PATCH /api/forecast/events/:id',
+      'PUT /api/forecast/assumptions',
     ].sort(),
   );
 });
