@@ -1473,6 +1473,35 @@ test.describe('coming up', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 
+  test('beside a taller bank list Coming up sits one card gap below Net worth', async ({ page }) => {
+    await mockApi(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+
+    const trend = main(page).getByRole('region', { name: /^Cash balance in / });
+    const netWorth = main(page).getByRole('region', { name: 'Net worth' });
+    const banks = main(page).getByRole('region', { name: 'Banks and accounts' });
+    const card = comingUpCard(page);
+    await expect(rows(card)).toHaveCount(5);
+    await expect(trend.locator('[data-series="balance"]').first()).toBeAttached();
+    await expect(netWorth.getByRole('img', { name: /^Net worth history/ })).toBeVisible();
+    await expect(loadingCards(page)).toHaveCount(0);
+
+    const edges = async (region: Locator) => {
+      const box = await region.boundingBox();
+      if (box === null) throw new Error('A dashboard card has no box.');
+      return { top: box.y, bottom: box.y + box.height };
+    };
+    const trendBox = await edges(trend);
+    const netWorthBox = await edges(netWorth);
+    const comingUpBox = await edges(card);
+    // The fixture's bank list is taller than Net worth and Coming up together, so their column has height to spare.
+    expect((await edges(banks)).bottom).toBeGreaterThan(comingUpBox.bottom);
+    const trendGap = netWorthBox.top - trendBox.bottom;
+    expect(trendGap).toBeGreaterThan(0);
+    expect(Math.abs(comingUpBox.top - netWorthBox.bottom - trendGap)).toBeLessThan(1);
+  });
+
   test('hide amounts masks the amounts', async ({ page }) => {
     await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe, 'GET /api/forecast/upcoming': () => ok(upcoming) });
     await page.goto('/');

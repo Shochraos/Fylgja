@@ -643,3 +643,12 @@
     }
   }
 }
+
+/* The dashboard's middle grid while Coming up shows (DashboardGrid.tsx): net worth
+   keeps its own height in the first row and the second row takes any extra height
+   of banks and accounts beside them, so Coming up stays one gap below net worth. */
+@container main (width >= 48rem) {
+  [data-dashboard-columns] {
+    grid-template-rows: auto 1fr;
+  }
+}
