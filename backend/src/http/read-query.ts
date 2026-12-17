@@ -51,6 +51,8 @@ export const runQuery = z.object({ limit: limit(20, 100) });
 
 export const statementListQuery = z.object({ limit: limit(20, 100) });
 
+export const recentQuery = z.object({ limit: limit(10, 50) });
+
 export function readQuery<S extends ZodType>(schema: S) {
   return validator('query', schema, (result, c) => (result.success ? undefined : fail(c, 'invalidRequest')));
 }

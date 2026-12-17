@@ -1,18 +1,29 @@
 import { expect, type Page, type Route } from '@playwright/test';
+import { todayInBerlin } from '../../src/lib/berlin-day';
 import {
   type AdminSettingsResponse,
   type AdminUsersResponse,
   type AuthOptionsResponse,
   type BankLoginsResponse,
+  type CategoriesResponse,
   fixtureAdminSettings,
+  fixtureCashBalance,
+  fixtureCategories,
   fixtureLogin,
+  fixtureManualListing,
   fixtureMe,
+  fixtureNetWorthHistory,
+  fixtureOverview,
   fixturePreferences,
+  fixtureTransactions,
   fixtureUser,
   fixtureUsers,
   type ManualListingResponse,
+  type NetWorthHistoryResponse,
+  type OverviewResponse,
   type SetupResponse,
   type SignedInResponse,
+  type TransactionsResponse,
   type ViewOptionsResponse,
 } from './fixtures';
 
@@ -25,6 +36,8 @@ export interface MockRequest {
   readonly method: string;
   readonly path: string;
   readonly params: Readonly<Record<string, string>>;
+  /** The query string's values by name; the last one wins for a repeated name. */
+  readonly query: Readonly<Record<string, string>>;
   /** Request headers, names in lower case. */
   readonly headers: Readonly<Record<string, string>>;
   readonly body: unknown;
@@ -55,13 +68,12 @@ const dashboardOptions: ViewOptionsResponse = {
   options: {
     panelOpen: true,
     trendAccounts: null,
-    showProjection: true,
     compareLastMonth: true,
     shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
-    sections: { recentTransactions: true, comingUp: true },
+    sections: { recentTransactions: true },
   },
 };
 
@@ -69,13 +81,17 @@ const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, gro
 
 const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: dashboardOptions, categories: categoriesOptions };
 
-/** Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and no manual banks; every auth and admin write succeeds. */
+/**
+ * Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and the manual bank of
+ * the fixture overview; the dashboard reads answer the fixture overview and a cash balance for whichever month is asked.
+ * Every auth and admin write succeeds.
+ */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
   'GET /api/auth/options': () => ok({ registration: false, oidc: null } satisfies AuthOptionsResponse),
   'GET /api/auth/me': () => ok(fixtureMe),
   'GET /api/bank-logins': () => ok({ logins: [fixtureLogin('synced')] } satisfies BankLoginsResponse),
-  'GET /api/manual-accounts': () => ok({ banks: [], accounts: [] } satisfies ManualListingResponse),
+  'GET /api/manual-accounts': () => ok(fixtureManualListing satisfies ManualListingResponse),
   'GET /api/preferences/views/:page': ({ params }) => {
     const options = params.page === undefined ? undefined : viewOptions[params.page];
     return options === undefined ? notFound : ok(options);
@@ -83,6 +99,11 @@ export const defaultMockApi: MockApi = {
   'PUT /api/preferences/views/:page': ({ params, body }) =>
     params.page !== undefined && params.page in viewOptions ? ok({ options: body }) : notFound,
   'PATCH /api/preferences': ({ body }) => ok({ preferences: { ...fixturePreferences, ...(body as object) } }),
+  'GET /api/overview': () => ok(fixtureOverview satisfies OverviewResponse),
+  'GET /api/cash-balance': ({ query }) => ok(fixtureCashBalance(query.month ?? todayInBerlin().slice(0, 7))),
+  'GET /api/net-worth/history': () => ok(fixtureNetWorthHistory satisfies NetWorthHistoryResponse),
+  'GET /api/transactions': () => ok(fixtureTransactions satisfies TransactionsResponse),
+  'GET /api/categories': () => ok(fixtureCategories satisfies CategoriesResponse),
   'GET /api/profile/photo': () => notFound,
   'PATCH /api/profile': ({ body }) =>
     ok({
@@ -154,12 +175,19 @@ export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Pro
 
   await page.route('**/api/**', async (route) => {
     const method = route.request().method();
-    const { pathname } = new URL(route.request().url());
+    const { pathname, searchParams } = new URL(route.request().url());
     const segments = pathname.split('/');
     for (const candidate of routes) {
       const params = matchRoute(candidate, method, segments);
       if (params === undefined) continue;
-      const request: MockRequest = { method, path: pathname, params, headers: route.request().headers(), body: requestBody(route) };
+      const request: MockRequest = {
+        method,
+        path: pathname,
+        params,
+        query: Object.fromEntries(searchParams),
+        headers: route.request().headers(),
+        body: requestBody(route),
+      };
       if (method !== 'GET' && method !== 'HEAD') writes.push(request);
       const reply = await candidate.handler(request);
       await route.fulfill(fulfilment(reply));

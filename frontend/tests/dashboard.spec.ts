@@ -1,0 +1,1078 @@
+import { expect, type Locator, type Page, test } from '@playwright/test';
+import { messageFor } from '../src/lib/auth-messages';
+import { formatAmount, formatRelative } from '../src/lib/format';
+import { bankApi, newLoginId } from './support/bank-api';
+import {
+  type BankLogin,
+  type CashBalanceResponse,
+  fixtureCashBalance,
+  fixtureCodeGroup,
+  fixtureDepotId,
+  fixtureEmptyCashBalance,
+  fixtureEmptyOverview,
+  fixtureFlatCashBalance,
+  fixtureListing,
+  fixtureLogin,
+  fixtureLoginGroup,
+  fixtureLoginLabel,
+  fixtureManualBank,
+  fixtureManualGroup,
+  fixtureMe,
+  fixtureNetWorthHistory,
+  fixtureOverview,
+  fixtureSavingsBoxId,
+  fixtureSharedGroup,
+  fixtureTransactions,
+  type OverviewBankGroup,
+  type OverviewResponse,
+  type TransactionsResponse,
+  type ViewOptionsResponse,
+} from './support/fixtures';
+import { type MockReply, type MockRequest, mockApi } from './support/mock-api';
+
+// The dashboard against the mocked API: the page-level states (loading, first
+// run) and how it follows bank runs. The cards' own behaviour is tested per card.
+
+const ok = (json: unknown): MockReply => ({ status: 200, json });
+
+const main = (page: Page) => page.getByRole('main');
+const loadingCards = (page: Page) => main(page).getByRole('status', { name: /, loading$/ });
+const firstRunHeading = (page: Page) => page.getByRole('heading', { name: 'No bank connected yet' });
+
+/** Serves `overview` and counts how often the page reads it. */
+function countedOverview(overview: OverviewResponse) {
+  let reads = 0;
+  return {
+    reads: () => reads,
+    handler: (): MockReply => {
+      reads += 1;
+      return ok(overview);
+    },
+  };
+}
+
+test.describe('first run', () => {
+  test('the first run shows one empty state with Add bank', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [] }),
+      'GET /api/overview': () => ok(fixtureEmptyOverview),
+    });
+    await page.goto('/');
+
+    await expect(firstRunHeading(page)).toBeVisible();
+    // The empty state stands in for every card: no card heading is left.
+    await expect(main(page).getByRole('heading')).toHaveText(['No bank connected yet']);
+    await expect(loadingCards(page)).toHaveCount(0);
+
+    await main(page).getByRole('button', { name: 'Add bank' }).click();
+    await expect(page.getByRole('dialog', { name: 'Add a bank' })).toBeVisible();
+  });
+
+  test('a co-owner without a login is not in the first run', async ({ page }) => {
+    const overview = countedOverview({ ...fixtureEmptyOverview, banks: [fixtureCodeGroup] });
+    await mockApi(page, { 'GET /api/bank-logins': () => ok({ logins: [] }), 'GET /api/overview': overview.handler });
+    await page.goto('/');
+
+    await expect.poll(() => overview.reads()).toBeGreaterThan(0);
+    await expect(loadingCards(page)).toHaveCount(0);
+    await expect(firstRunHeading(page)).toHaveCount(0);
+  });
+});
+
+test('a finished run refreshes the dashboard', async ({ page }) => {
+  const run = { ended: false, loginReads: 0 };
+  const overview = countedOverview(fixtureOverview);
+  await mockApi(page, {
+    'GET /api/bank-logins': () => {
+      run.loginReads += 1;
+      return ok({ logins: [fixtureLogin(run.ended ? 'synced' : 'syncing')] });
+    },
+    'GET /api/overview': overview.handler,
+  });
+  await page.goto('/');
+  await expect(loadingCards(page)).toHaveCount(0);
+
+  // The list polls while the run goes; the figures stay as they are until it ends.
+  await expect.poll(() => run.loginReads, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+  expect(overview.reads()).toBe(1);
+
+  run.ended = true;
+  await expect.poll(() => overview.reads(), { timeout: 10_000 }).toBe(2);
+});
+
+test('two option changes before the page renders again keep both', async ({ page }) => {
+  const mocked = await mockApi(page);
+  await page.goto('/');
+
+  const settings = page.getByRole('complementary', { name: 'Page settings' });
+  const compare = settings.getByRole('switch', { name: 'Compare with last month', exact: true });
+  const weekends = settings.getByRole('switch', { name: 'Shade weekends', exact: true });
+  await expect(weekends).toBeChecked();
+  // Both clicks run in one task, so the page cannot render between them.
+  const second = await weekends.elementHandle();
+  await compare.evaluate((first, other) => {
+    (first as HTMLElement).click();
+    (other as HTMLElement | null)?.click();
+  }, second);
+
+  await expect.poll(() => mocked.writes.length).toBe(2);
+  expect(mocked.writes.at(-1)?.body).toMatchObject({ compareLastMonth: false, shadeWeekends: false });
+  await expect(compare).not.toBeChecked();
+  await expect(weekends).not.toBeChecked();
+});
+
+// Tuesday 15 December 2026, 11:00 in Berlin.
+const now = new Date('2026-12-15T10:00:00Z');
+const today = '2026-12-15';
+const locale = 'en-DE';
+const euros = (minor: string) => formatAmount(minor, 'EUR', locale);
+/** A change as the cards show it: a plus sign when it rises. */
+const signedEuros = (minor: string) => (BigInt(minor) > 0n ? `+${euros(minor)}` : euros(minor));
+const minus = (left: string, right: string) => String(BigInt(left) - BigInt(right));
+const day = (iso: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso));
+
+const dashboardOptions = (changes: Partial<ViewOptionsResponse['options']> = {}): ViewOptionsResponse => ({
+  options: {
+    panelOpen: true,
+    trendAccounts: null,
+    compareLastMonth: true,
+    shadeWeekends: true,
+    countInvestments: true,
+    subtractCreditCards: true,
+    history: '12m',
+    sections: { recentTransactions: true },
+    ...changes,
+  },
+});
+
+const hiddenAmountsMe = () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } });
+
+test.describe('month trend', () => {
+  const trendCard = (page: Page) => main(page).getByRole('region', { name: /^Cash balance in / });
+  const chart = (card: Locator) => card.getByRole('img', { name: /^Cash balance in / });
+  const previousMonth = (card: Locator) => card.getByRole('button', { name: /^Previous month/ });
+  const nextMonth = (card: Locator) => card.getByRole('button', { name: /^Next month/ });
+
+  /** Answers `cash(month)` for the requested month and records which months the page asked for. */
+  function cashBalance(cash: (month: string) => CashBalanceResponse = (month) => fixtureCashBalance(month, today)) {
+    const months: string[] = [];
+    return {
+      months,
+      handler: ({ query }: MockRequest): MockReply => {
+        const month = query.month ?? today.slice(0, 7);
+        months.push(month);
+        return ok(cash(month));
+      },
+    };
+  }
+
+  /** The fixture's balance on `day`, seen on the test's today. */
+  const balanceOn = (day: string) => fixtureCashBalance(day.slice(0, 7), today).days.find((entry) => entry.day === day)?.amountMinor ?? '';
+  /** Today's balance: what the overview's default trend accounts hold. */
+  const todayBalance = fixtureCashBalance('2026-12', today).current?.amountMinor ?? '';
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test("the trend shows today's balance and two figures", async ({ page }) => {
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance().handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.getByRole('heading', { name: 'Cash balance in December 2026' })).toBeAttached();
+    const headline = card.getByText(euros(todayBalance), { exact: true });
+    await expect(headline).toBeVisible();
+    // The decimals stand apart from the whole units.
+    await expect(headline.locator('span')).toHaveText(euros(todayBalance).slice(-3));
+    await expect(card.locator('dt')).toHaveText(['Since 1 Dec', `Versus ${day('2026-11-15')}`]);
+    // Today's balance against the end of November, then against 15 November.
+    await expect(card.locator('dd').first()).toHaveText(signedEuros(minus(todayBalance, balanceOn('2026-11-30'))));
+    await expect(card.locator('dd').last()).toHaveText(signedEuros(minus(todayBalance, balanceOn('2026-11-15'))));
+  });
+
+  test('a past month shows its month-end balance and one figure', async ({ page }) => {
+    const cash = cashBalance();
+    await mockApi(page, { 'GET /api/cash-balance': cash.handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(nextMonth(card)).toHaveAttribute('aria-disabled', 'true');
+    await previousMonth(card).click();
+
+    await expect(card.getByRole('heading', { name: 'Cash balance in November 2026' })).toBeAttached();
+    // The balance on 30 November, and the change from the end of October.
+    await expect(card.getByText(euros(balanceOn('2026-11-30')), { exact: true })).toBeVisible();
+    expect(cash.months).toContain('2026-11');
+    await expect(card.locator('dt')).toHaveText(['Over November']);
+    await expect(card.locator('dd')).toHaveText([signedEuros(minus(balanceOn('2026-11-30'), balanceOn('2026-10-31')))]);
+    await expect(nextMonth(card)).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('the month picker lists the last 36 months', async ({ page }) => {
+    const cash = cashBalance();
+    await mockApi(page, { 'GET /api/cash-balance': cash.handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await card.getByRole('button', { name: 'December 2026' }).click();
+    const picker = page.getByRole('dialog', { name: 'Choose a month' });
+    const months = picker.getByRole('button', { name: /^[A-Z][a-z]+ \d{4}$/, disabled: false });
+
+    const listed: string[] = [];
+    for (const year of ['2026', '2025', '2024']) {
+      await expect(picker.getByText(year, { exact: true })).toBeVisible();
+      listed.push(...(await months.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label') ?? ''))));
+      if (year !== '2024') await picker.getByRole('button', { name: 'Previous year' }).click();
+    }
+    await expect(picker.getByRole('button', { name: 'Previous year' })).toHaveAttribute('aria-disabled', 'true');
+    expect(listed).toHaveLength(36);
+    expect(listed).toContain('January 2024');
+    expect(listed).toContain('December 2026');
+
+    await picker.getByRole('button', { name: 'January 2024' }).click();
+    await expect(card.getByRole('heading', { name: 'Cash balance in January 2024' })).toBeAttached();
+    await expect.poll(() => cash.months).toContain('2024-01');
+    await expect(previousMonth(card)).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('a month without data says it is not synced', async ({ page }) => {
+    const login = fixtureLogin('synced');
+    let syncs = 0;
+    await mockApi(page, {
+      'GET /api/cash-balance': cashBalance((month) => fixtureEmptyCashBalance(month)).handler,
+      'POST /api/bank-logins/:id/sync': ({ params }) => {
+        syncs += 1;
+        expect(params.id).toBe(login.id);
+        return { status: 202, json: fixtureLogin('syncing') };
+      },
+    });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.getByText('No balance for December 2026 yet.')).toBeVisible();
+    await expect(chart(card)).toHaveCount(0);
+    await card.getByRole('button', { name: 'Sync now' }).click();
+    await expect.poll(() => syncs).toBe(1);
+    // The login now syncs, so the card offers nothing more to start.
+    await expect(card.getByRole('button', { name: 'Sync now' })).toHaveCount(0);
+
+    // A sync never reaches back to a past month: no action there.
+    await previousMonth(card).click();
+    await expect(card.getByText('No balance for November 2026 yet.')).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Sync now' })).toHaveCount(0);
+    expect(syncs).toBe(1);
+  });
+
+  test('Sync now for two logins starts both, shows the first failure and reads a running login again', async ({ page }) => {
+    const first = fixtureLogin('synced');
+    const second: BankLogin = { ...first, id: '6e3f9a25-8b4c-4d7e-9f0a-1b2c3d4e5f60', label: 'Beta Household Banking' };
+    const firstGroup = fixtureLoginGroup();
+    const [everyday] = firstGroup.items;
+    if (everyday?.kind !== 'account') throw new Error('The fixture login group starts with an account.');
+    const secondGroup: OverviewBankGroup = {
+      ...firstGroup,
+      id: second.id,
+      items: [{ ...everyday, id: '1f2a3b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c', displayName: 'Beta Everyday Account' }],
+    };
+    const posts: string[] = [];
+    let loginReads = 0;
+    await mockApi(page, {
+      'GET /api/bank-logins': () => {
+        loginReads += 1;
+        return ok({ logins: [first, second] });
+      },
+      'GET /api/overview': () => ok({ ...fixtureOverview, banks: [firstGroup, secondGroup] }),
+      'GET /api/cash-balance': cashBalance((month) => fixtureEmptyCashBalance(month)).handler,
+      'POST /api/bank-logins/:id/sync': ({ params }) => {
+        posts.push(params.id ?? '');
+        return params.id === first.id
+          ? { status: 500, json: { error: 'internalError' } }
+          : { status: 409, json: { error: 'runInProgress' } };
+      },
+    });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    const syncNow = card.getByRole('button', { name: 'Sync now' });
+    await expect(syncNow).toBeVisible();
+    const readsBefore = loginReads;
+    await syncNow.click();
+    // Both starts failed: the first failure shows, and the run the list does not know yet makes it read again.
+    await expect(card.getByText(messageFor('internalError'), { exact: true })).toBeVisible();
+    await expect.poll(() => loginReads).toBeGreaterThan(readsBefore);
+    expect(new Set(posts)).toEqual(new Set([first.id, second.id]));
+    expect(posts).toHaveLength(2);
+  });
+
+  test('an unchanged month says so', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/cash-balance': cashBalance((month) =>
+        month === '2026-11' ? fixtureFlatCashBalance(month, '150000') : fixtureCashBalance(month, today),
+      ).handler,
+    });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(chart(card)).toBeVisible();
+    await expect(card.getByText(/^The balance did not change/)).toHaveCount(0);
+    await previousMonth(card).click();
+
+    await expect(card.getByText('The balance did not change in November 2026.')).toBeVisible();
+    await expect(card.getByText(/^No balance for/)).toHaveCount(0);
+    await expect(chart(card)).toBeVisible();
+  });
+
+  test('a gap before yesterday says synced through', async ({ page }) => {
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance((month) => fixtureCashBalance(month, '2026-12-10')).handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.getByText(`Synced through ${day('2026-12-10')}.`)).toBeVisible();
+    await expect(card.getByText(`as of ${day('2026-12-10')}`)).toBeVisible();
+    await expect(
+      card.getByText(euros(fixtureCashBalance('2026-12', '2026-12-10').current?.amountMinor ?? ''), { exact: true }),
+    ).toBeVisible();
+    await expect(chart(card)).toBeVisible();
+  });
+
+  test('no trend accounts offers the page settings', async ({ page }) => {
+    const mocked = await mockApi(page, {
+      'GET /api/cash-balance': cashBalance((month) => fixtureEmptyCashBalance(month, null)).handler,
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ panelOpen: false })),
+    });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.getByText('Choose accounts for the trend in the page settings.')).toBeVisible();
+    await expect(card.getByText(/^No balance for/)).toHaveCount(0);
+    const settings = page.getByRole('complementary', { name: 'Page settings' });
+    await expect(settings).toHaveCount(0);
+
+    // Docked from 1280 px: the panel shows and stays shown.
+    await card.getByRole('button', { name: 'Open page settings' }).click();
+    await expect(settings).toBeVisible();
+    await expect.poll(() => mocked.writes.map(({ body }) => (body as { panelOpen?: boolean }).panelOpen)).toEqual([true]);
+
+    // Below 1280 px the panel is a sheet.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await card.getByRole('button', { name: 'Open page settings' }).click();
+    await expect(page.getByRole('dialog', { name: 'Page settings' })).toBeVisible();
+  });
+
+  test('the chart states its finding', async ({ page }) => {
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance().handler });
+    await page.goto('/');
+
+    const finding = chart(trendCard(page));
+    await expect(finding).toHaveAccessibleName(/Cash balance in .+ on .+, (up|down) .+ since 1 /);
+    await expect(finding).toHaveAccessibleName(
+      `Cash balance in December 2026: ${euros(todayBalance)} on ${day(today)}, down ${euros(minus(balanceOn('2026-11-30'), todayBalance))} since 1 Dec.`,
+    );
+  });
+
+  test('the today line, dot and tag sit on the ruler day', async ({ page }) => {
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance().handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    const line = card.locator('[data-marker="today"]:not(circle)');
+    const cell = card.locator('li[aria-current="date"]');
+    /** Whether the today line's x lies within the today cell of the ruler. */
+    const lineInCell = async () => {
+      const [lineBox, cellBox] = await Promise.all([line.boundingBox(), cell.boundingBox()]);
+      if (lineBox === null || cellBox === null) return false;
+      const x = lineBox.x + lineBox.width / 2;
+      return x >= cellBox.x && x <= cellBox.x + cellBox.width;
+    };
+    for (const [width, height] of [
+      [390, 844],
+      [820, 1180],
+      [1440, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(lineInCell, { message: `${width} px` }).toBe(true);
+      await expect(card.locator('circle[data-marker="today"]')).toBeAttached();
+    }
+
+    // The tag names today's balance from 42rem of the page's width.
+    await expect(card.getByText(`Today ${euros(todayBalance)}`, { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(card.getByText(`Today ${euros(todayBalance)}`, { exact: true })).toBeHidden();
+  });
+
+  test('compare and weekend switches change the chart', async ({ page }) => {
+    let options = dashboardOptions();
+    await mockApi(page, {
+      'GET /api/cash-balance': cashBalance().handler,
+      'GET /api/preferences/views/:page': () => ok(options),
+    });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.locator('[data-series="balance"]').first()).toBeAttached();
+    await expect(card.locator('[data-series="previous"]').first()).toBeAttached();
+    await expect(card.locator('[data-marker="weekend"]').first()).toBeAttached();
+    await expect(card.locator('[data-marker="today"]').first()).toBeAttached();
+
+    options = dashboardOptions({ compareLastMonth: false, shadeWeekends: false });
+    await page.reload();
+    await expect(card.locator('[data-series="balance"]').first()).toBeAttached();
+    await expect(card.locator('[data-series="previous"]')).toHaveCount(0);
+    await expect(card.locator('[data-marker="weekend"]')).toHaveCount(0);
+  });
+
+  test('hide amounts masks the trend', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/cash-balance': cashBalance().handler,
+      'GET /api/auth/me': hiddenAmountsMe,
+    });
+    // Wide enough for the today tag.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.locator('[data-series="balance"]').first()).toBeAttached();
+    await expect(card.getByText('••••', { exact: true })).toHaveCount(3);
+    const name = (await chart(card).getAttribute('aria-label')) ?? '';
+    expect(name).toBe(`Cash balance in December 2026 on ${day(today)}, down since 1 Dec.`);
+    await expect(card.getByText('Today', { exact: true })).toBeVisible();
+    // No axis value, and a tooltip that shows but names no amount.
+    await chart(card).hover();
+    const tooltip = card.locator('.recharts-tooltip-wrapper');
+    await expect(tooltip.getByText('Balance', { exact: true })).toBeVisible();
+    await expect(tooltip.getByText('••••', { exact: true }).first()).toBeVisible();
+    expect((await card.locator('svg text').allTextContents()).filter((text) => /\d/.test(text))).toEqual([]);
+    await expect(card).not.toContainText('€');
+  });
+});
+
+test.describe('net worth', () => {
+  const netWorthCard = (page: Page) => main(page).getByRole('region', { name: 'Net worth' });
+  const history = (card: Locator) => card.getByRole('img', { name: /^Net worth history/ });
+  const [eurTotal] = fixtureOverview.netWorth.totals;
+
+  /** The fixture overview with `changes` applied to its net worth. */
+  const withNetWorth = (changes: Partial<OverviewResponse['netWorth']>): OverviewResponse => ({
+    ...fixtureOverview,
+    netWorth: { ...fixtureOverview.netWorth, ...changes },
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test('the card shows the total, its change and the breakdown', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    await expect(card.getByRole('heading', { name: 'Net worth', level: 2 })).toBeVisible();
+    await expect(card.getByText(euros('6495535'), { exact: true })).toBeVisible();
+    await expect(card.getByText(`+${euros('19715')}`, { exact: true })).toBeVisible();
+    await expect(card.getByText(`since ${day('2026-11-30')}`, { exact: true })).toBeVisible();
+
+    // Assets with their share; no credit card or other bucket in the fixture.
+    await expect(card.locator('dt')).toHaveText(['Cash', 'Savings', 'Investments']);
+    const percent = new Intl.NumberFormat(locale, { style: 'percent' });
+    for (const [share, amount] of [
+      [7, '470450'],
+      [27, '1750000'],
+      [66, '4275085'],
+    ] as const) {
+      await expect(card.getByText(percent.format(share / 100), { exact: true })).toBeVisible();
+      await expect(card.getByText(euros(amount), { exact: true })).toBeVisible();
+    }
+  });
+
+  test('two currencies show two totals', async ({ page }) => {
+    const dollars = (minor: string) => formatAmount(minor, 'USD', locale);
+    if (eurTotal === undefined) throw new Error('The fixture overview has a EUR total.');
+    await mockApi(page, {
+      'GET /api/overview': () =>
+        ok(
+          withNetWorth({
+            totals: [
+              eurTotal,
+              {
+                currency: 'USD',
+                total: { amountMinor: '250000', currency: 'USD' },
+                changeSinceMonthEnd: null,
+                split: {
+                  cash: { amountMinor: '250000', currency: 'USD' },
+                  savings: null,
+                  investments: null,
+                  liabilities: null,
+                  other: null,
+                },
+              },
+            ],
+          }),
+        ),
+    });
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    const totals = card.getByRole('list', { name: 'Totals' }).getByRole('listitem');
+    await expect(totals).toHaveCount(2);
+    await expect(totals.first()).toContainText(euros('6495535'));
+    await expect(totals.last()).toContainText(dollars('250000'));
+    // The dollar total has no change since the month end.
+    await expect(totals.last()).not.toContainText('since');
+  });
+
+  test('history drops months before the first sync and mutes partial months', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    // Thirteen points, two before the first sync: eleven bars, two of them partial.
+    await expect(card.locator('[data-bar]')).toHaveCount(11);
+    await expect(card.locator('[data-partial]')).toHaveCount(2);
+    // Today's bar alone stands out from the past months.
+    await expect(card.locator('[data-current]')).toHaveCount(1);
+    await expect(card.locator('[data-bar]').last()).toHaveAttribute('data-current', '');
+    // The change runs from the first month with every item counted, 31 March, not from February.
+    await expect(history(card)).toHaveAccessibleName(
+      `Net worth history: up ${euros('1253735')} from ${day('2026-03-31')} to ${day('2026-12-14')}.`,
+    );
+
+    await card.locator('[data-partial]').first().hover();
+    await expect(card.getByText('Not every item counted')).toBeVisible();
+  });
+
+  test('missing items are named', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/overview': () => ok(withNetWorth({ missing: [fixtureSavingsBoxId, fixtureDepotId] })),
+    });
+    await page.goto('/');
+
+    await expect(netWorthCard(page).getByText('Not counted: Alpha Savings Box and Alpha Depot, no balance yet.')).toBeVisible();
+  });
+
+  test('paid-in and gain show only when every depot reports them', async ({ page }) => {
+    let overview = fixtureOverview;
+    await mockApi(page, { 'GET /api/overview': () => ok(overview) });
+    await page.goto('/');
+
+    // The bank depot and the manual broker together.
+    const card = netWorthCard(page);
+    await expect(card.getByText(`${euros('3500000')} paid in`)).toBeVisible();
+    await expect(card.getByText(`+${euros('775085')} gain`)).toBeVisible();
+
+    const [group, ...rest] = fixtureOverview.banks;
+    if (group === undefined) throw new Error('The fixture overview has a bank group.');
+    overview = {
+      ...fixtureOverview,
+      banks: [
+        { ...group, items: group.items.map((item) => (item.kind === 'depot' ? { ...item, paidIn: null, gain: null } : item)) },
+        ...rest,
+      ],
+    };
+    await page.reload();
+    await expect(card.getByText(euros('4275085'), { exact: true })).toBeVisible();
+    await expect(card.getByText(/paid in/)).toHaveCount(0);
+    await expect(card.getByText(/ gain$/)).toHaveCount(0);
+  });
+
+  test('the allocation bar states its shares', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    await expect(netWorthCard(page).getByRole('img', { name: /Assets: \d+ percent cash/ })).toHaveAccessibleName(
+      'Assets: 7 percent cash, 27 percent savings, 66 percent investments',
+    );
+  });
+
+  test('count investments off sends investments=false', async ({ page }) => {
+    const reads: { path: string; query: Readonly<Record<string, string>> }[] = [];
+    const recorded =
+      (reply: MockReply) =>
+      ({ path, query }: MockRequest): MockReply => {
+        reads.push({ path, query });
+        return reply;
+      };
+    await mockApi(page, {
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ countInvestments: false, history: 'all' })),
+      'GET /api/overview': recorded(ok(fixtureOverview)),
+      'GET /api/net-worth/history': recorded(ok(fixtureNetWorthHistory)),
+    });
+    await page.goto('/');
+    await expect(netWorthCard(page).locator('[data-bar]').first()).toBeAttached();
+
+    const overviewRead = reads.find(({ path }) => path === '/api/overview');
+    const historyRead = reads.find(({ path }) => path === '/api/net-worth/history');
+    expect(overviewRead?.query).toEqual({ investments: 'false', liabilities: 'true' });
+    expect(historyRead?.query).toEqual({ months: '36', investments: 'false', liabilities: 'true' });
+  });
+
+  test('hide amounts masks the net worth card', async ({ page }) => {
+    await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe });
+    await page.goto('/');
+
+    const card = netWorthCard(page);
+    await expect(card.locator('[data-bar]').first()).toBeAttached();
+    // Total, change, three buckets, paid-in and gain.
+    await expect(card.getByText(/••••/)).toHaveCount(7);
+    await expect(history(card)).toHaveAccessibleName(`Net worth history: up from ${day('2026-03-31')} to ${day('2026-12-14')}.`);
+    // Shares are not amounts, so they stay.
+    await expect(card.getByRole('img', { name: /^Assets: / })).toHaveAccessibleName(
+      'Assets: 7 percent cash, 27 percent savings, 66 percent investments',
+    );
+    await card.locator('[data-partial]').first().hover();
+    await expect(card.getByText('Not every item counted')).toBeVisible();
+    expect((await card.locator('svg text').allTextContents()).filter((text) => /\d/.test(text))).toEqual([]);
+    await expect(card).not.toContainText('€');
+  });
+});
+
+test.describe('banks and accounts', () => {
+  const banksCard = (page: Page) => main(page).getByRole('region', { name: 'Banks and accounts' });
+  const group = (card: Locator, name: string) => card.getByRole('region', { name, exact: true });
+  const item = (scope: Locator, name: string) => scope.getByRole('listitem', { name, exact: true });
+  const relative = (instant: string) => formatRelative(instant, now, locale);
+  const [loginGroup, codeGroup] = fixtureOverview.banks;
+  if (loginGroup === undefined || codeGroup === undefined) throw new Error('The fixture overview has two bank groups.');
+
+  /** The fixture overview with `banks` in place of its bank groups. */
+  const withBanks = (banks: OverviewBankGroup[]): OverviewResponse => ({ ...fixtureOverview, banks });
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test("a held login's group shows its state, subtotal and items", async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = banksCard(page);
+    await expect(card.getByRole('heading', { name: 'Banks and accounts', level: 2 })).toBeVisible();
+    const held = group(card, fixtureLoginLabel);
+    await expect(held.getByText(`Synced ${relative('2026-12-14T05:00:40.000Z')}`)).toBeVisible();
+    await expect(held.getByText(euros('3221660'), { exact: true })).toBeVisible();
+    await expect(held.getByRole('listitem')).toHaveCount(3);
+
+    const everyday = item(held, 'Alpha Everyday Account');
+    await expect(everyday).toContainText('Checking · ••3000');
+    await expect(everyday).toContainText(euros('128450'));
+    await expect(everyday).toContainText(`${euros('-41210')} this month`);
+    const depot = item(held, 'Alpha Depot');
+    await expect(depot).toContainText('Depot · ••1234');
+    await expect(depot).toContainText(euros('1843210'));
+    await expect(depot).toContainText(`+${euros('343210')} gain`);
+    // Changes take the tone of the other cards' changes.
+    await expect(everyday.getByText(`${euros('-41210')} this month`)).toHaveClass(/\btext-negative\b/);
+    await expect(depot.getByText(`+${euros('343210')} gain`)).toHaveClass(/\btext-positive\b/);
+    await expect(held.getByRole('button')).toHaveText(['Sync now']);
+  });
+
+  test('a long account name wraps on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    await page.goto('/');
+
+    const title = item(banksCard(page), 'Alpha Everyday Account').locator('[data-slot="item-title"]');
+    await expect(title).toHaveText('Alpha Everyday Account');
+    // Nothing of the name is cut off.
+    expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  });
+
+  test('approval needed shows the warning notice and opens the ING sign-in dialog', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [fixtureLogin('approvalNeeded')] }),
+      'GET /api/overview': () => ok(withBanks([fixtureLoginGroup('approvalNeeded'), codeGroup])),
+    });
+    await page.goto('/');
+
+    const held = group(banksCard(page), fixtureLoginLabel);
+    await expect(held.getByText('Approval needed', { exact: true })).toBeVisible();
+    const notice = held.getByRole('status').filter({ hasText: `${fixtureLoginLabel} is waiting for your approval` });
+    await expect(notice).toBeVisible();
+    // The primary action sits in the notice, not beside the subtotal.
+    await expect(held.getByRole('button')).toHaveText(['Sign in to ING']);
+    await notice.getByRole('button', { name: 'Sign in to ING' }).click();
+    await expect(page.getByRole('dialog', { name: 'Sign in to ING' })).toBeVisible();
+  });
+
+  test("Sync now on a group posts once and the header's sync state changes with the card's", async ({ page }) => {
+    const bank = bankApi([fixtureLogin('synced')]);
+    let posts = 0;
+    const startSync = bank.handlers['POST /api/bank-logins/:id/sync'];
+    if (startSync === undefined) throw new Error('The bank mock starts syncs.');
+    await mockApi(page, {
+      ...bank.handlers,
+      'POST /api/bank-logins/:id/sync': (request) => {
+        posts += 1;
+        return startSync(request);
+      },
+    });
+    await page.goto('/');
+
+    const held = group(banksCard(page), fixtureLoginLabel);
+    const header = page.getByRole('button', { name: /^Sync: / });
+    await expect(header).toHaveAccessibleName('Sync: Bank synced');
+    await expect(held.getByText(/^Synced /)).toBeVisible();
+
+    await held.getByRole('button', { name: 'Sync now' }).click();
+    // The run's answer reaches the list both read: the header and the badge change together.
+    await expect(header).toHaveAccessibleName('Sync: Syncing');
+    await expect(held.getByText('Syncing', { exact: true })).toBeVisible();
+    // A running login offers no action, so nothing more can be sent.
+    await expect(held.getByRole('button')).toHaveCount(0);
+    expect(posts).toBe(1);
+    expect(bank.logins()[0]?.run).not.toBeNull();
+  });
+
+  test('a group without a held login has a label, a read-only badge and no action', async ({ page }) => {
+    const otherBank: OverviewBankGroup = { ...codeGroup, id: null, login: null, bankCode: '12030000', lastCompleteSync: null };
+    const unheld: OverviewBankGroup = {
+      id: '8a9b0c1d-2e3f-4a5b-9c6d-7e8f9a0b1c2d',
+      login: null,
+      lastCompleteSync: null,
+      subtotals: [],
+      items: [],
+    };
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [] }),
+      'GET /api/overview': () => ok(withBanks([codeGroup, otherBank, unheld])),
+    });
+    await page.goto('/');
+
+    const card = banksCard(page);
+    const ing = group(card, 'ING');
+    await expect(ing.getByText(`Synced ${relative('2026-12-13T05:10:00.000Z')}`)).toBeVisible();
+    // The subtotal and its one account's balance.
+    await expect(ing.getByText(euros('342000'), { exact: true })).toHaveCount(2);
+    await expect(item(ing, 'Alpha Joint Account')).toBeVisible();
+    await expect(group(card, 'Bank 12030000').getByText('Never synced')).toBeVisible();
+    await expect(group(card, 'Bank login').getByText('Never synced')).toBeVisible();
+    // Only the login's holder can sync it: no group offers an action.
+    for (const name of ['ING', 'Bank 12030000', 'Bank login']) await expect(group(card, name).getByRole('button')).toHaveCount(0);
+  });
+
+  test('manual groups offer Update balances', async ({ page }) => {
+    const overview = countedOverview(fixtureOverview);
+    let historyReads = 0;
+    await mockApi(page, {
+      'GET /api/overview': overview.handler,
+      'GET /api/net-worth/history': () => {
+        historyReads += 1;
+        return ok(fixtureNetWorthHistory);
+      },
+      'PUT /api/manual-banks/:id/balances': () => ({ status: 204 }),
+    });
+    await page.goto('/');
+
+    const manual = group(banksCard(page), fixtureManualBank.name);
+    await expect(manual.getByText('Manual', { exact: true })).toBeVisible();
+    await expect(manual.getByText(euros('2931875'), { exact: true })).toBeVisible();
+    await expect(item(manual, 'Alpha Broker')).toContainText(`+${euros('431875')} gain`);
+    await expect(item(manual, 'Alpha Savings Box')).toContainText(`${euros('0')} this month`);
+
+    await manual.getByRole('button', { name: 'Update balances' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Update balances' });
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => historyReads).toBe(1);
+    const reads = overview.reads();
+    // Cancel saves nothing, so it reads nothing.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    // A saved balance reads the figures again: the totals and the net-worth history, which count manual accounts.
+    await manual.getByRole('button', { name: 'Update balances' }).click();
+    await dialog.getByLabel('Alpha Savings Box', { exact: true }).fill('5,000');
+    await dialog.getByRole('button', { name: 'Save balances' }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => historyReads).toBe(2);
+    await expect.poll(() => overview.reads()).toBe(reads + 1);
+  });
+
+  test('shared items sit under Shared with you', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const shared = group(banksCard(page), 'Shared with you');
+    await expect(shared.getByText('Testperson Beta', { exact: true })).toBeVisible();
+    await expect(item(shared, 'Beta Holiday Account')).toContainText('Savings · ••9890');
+    await expect(shared.getByRole('button')).toHaveCount(0);
+  });
+
+  test('an old balance says as of its day', async ({ page }) => {
+    // 23:30 UTC on the 14th is already the 15th in Berlin: today, so no day is named.
+    const lateObserved = '2026-12-14T23:30:00.000Z';
+    await mockApi(page, {
+      'GET /api/overview': () =>
+        ok(
+          withBanks([
+            {
+              ...loginGroup,
+              items: loginGroup.items.map((entry) =>
+                entry.kind === 'account' && entry.accountKind === 'checking' && entry.balance !== null
+                  ? { ...entry, balance: { ...entry.balance, observedAt: lateObserved } }
+                  : entry,
+              ),
+            },
+            codeGroup,
+          ]),
+        ),
+    });
+    await page.goto('/');
+
+    const held = group(banksCard(page), fixtureLoginLabel);
+    await expect(item(held, 'Alpha Savings Account')).toContainText(`as of ${day('2026-12-14')}`);
+    await expect(item(held, 'Alpha Depot')).toContainText(`as of ${day('2026-12-12')}`);
+    await expect(item(held, 'Alpha Everyday Account')).toContainText(euros('128450'));
+    await expect(item(held, 'Alpha Everyday Account')).not.toContainText('as of');
+  });
+
+  test('an uncounted item says Not counted', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const card = banksCard(page);
+    await expect(item(card, 'Beta Holiday Account').getByText('Not counted', { exact: true })).toBeVisible();
+    await expect(item(card, 'Alpha Everyday Account')).toBeVisible();
+    await expect(item(card, 'Alpha Everyday Account').getByText('Not counted')).toHaveCount(0);
+  });
+
+  test('Add bank opens the Add bank dialog then Choose accounts', async ({ page }) => {
+    const bank = bankApi([fixtureLogin('synced')]);
+    const mocked = await mockApi(page, bank.handlers);
+    await page.goto('/');
+
+    await banksCard(page).getByRole('button', { name: 'Add bank' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add a bank' });
+    await dialog.getByLabel('Login name', { exact: true }).fill('alpha-household-7');
+    await dialog.getByLabel('PIN', { exact: true }).fill('Qx7-lantern-Zebra');
+    await dialog.getByRole('button', { name: 'Connect bank' }).click();
+
+    await expect(page.getByRole('dialog', { name: 'Choose accounts' })).toBeVisible();
+    expect(mocked.writes.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      'POST /api/bank-logins',
+      `POST /api/bank-logins/${newLoginId}/listing`,
+    ]);
+  });
+
+  test('tracking in Choose accounts reads the dashboard again before the dialog closes', async ({ page }) => {
+    const login = fixtureLogin('noItems');
+    const bank = bankApi([login], { [login.id]: fixtureListing });
+    const overview = countedOverview(fixtureOverview);
+    await mockApi(page, { ...bank.handlers, 'GET /api/overview': overview.handler });
+    await page.goto('/');
+
+    await group(banksCard(page), fixtureLoginLabel).getByRole('button', { name: 'Choose accounts' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Choose accounts' });
+    await expect(dialog).toBeVisible();
+    bank.finishRun(login.id);
+    const savings = dialog.getByRole('listitem', { name: 'DE02 1203 0000 0000 2020 51', exact: true });
+    await expect(savings).toBeVisible({ timeout: 10_000 });
+    // The finished listing read the figures once more; count from there.
+    await expect.poll(() => overview.reads()).toBe(2);
+
+    await savings.getByRole('checkbox').click();
+    await expect(dialog.getByRole('listitem', { name: 'Savings account ···2051', exact: true }).getByRole('checkbox')).toBeChecked();
+    await expect.poll(() => overview.reads()).toBe(3);
+    await expect(dialog).toBeVisible();
+  });
+
+  test('hide amounts masks balances and subtotals', async ({ page }) => {
+    await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe });
+    await page.goto('/');
+
+    const card = banksCard(page);
+    await expect(item(card, 'Alpha Everyday Account')).toBeVisible();
+    // Subtotals of the login (1), the joint account (1) and the manual bank (1); a balance and a figure
+    // for each of its 3 + 1 + 2 + 1 items.
+    await expect(card.getByText(/••••/)).toHaveCount(17);
+    await expect(card).not.toContainText('€');
+    await expect(card).not.toContainText('+');
+    // Masked numbers stay: they are not amounts.
+    await expect(item(card, 'Alpha Everyday Account')).toContainText('Checking · ••3000');
+  });
+});
+
+test.describe('recent transactions', () => {
+  const recentCard = (page: Page) => main(page).getByRole('region', { name: 'Recent transactions' });
+  const netWorthHeading = (page: Page) => main(page).getByRole('heading', { name: 'Net worth', level: 2 });
+  const noTransactions: TransactionsResponse = { transactions: [], uncategorized: 0 };
+
+  /** Serves `answer` and counts how often the page reads it. */
+  function countedTransactions(answer: TransactionsResponse = fixtureTransactions) {
+    let reads = 0;
+    return {
+      reads: () => reads,
+      handler: (): MockReply => {
+        reads += 1;
+        return ok(answer);
+      },
+    };
+  }
+
+  /** `group` with no complete sync on the group or any of its items. */
+  const neverSynced = (group: OverviewBankGroup): OverviewBankGroup => ({
+    ...group,
+    lastCompleteSync: null,
+    items: group.items.map((entry) => ({ ...entry, lastCompleteSync: null })),
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  test('five rows with pending first on their day', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/');
+
+    const rows = recentCard(page).getByRole('listitem');
+    await expect(rows).toHaveCount(5);
+    // The answer's order: the pending entry dated by its value date stands before the booking of the same day.
+    await expect(rows.locator('[data-slot="item-title"]')).toHaveText([
+      'Testshop Online',
+      'No description',
+      'Testmarkt Filiale 12',
+      'Transfer from Alpha Savings Account',
+      'Rent December',
+    ]);
+    // A no-break space keeps each dot with the part before it.
+    await expect(rows.locator('[data-slot="item-description"]')).toHaveText([
+      /^14 Dec\u00a0· /,
+      /^12 Dec\u00a0· /,
+      /^12 Dec\u00a0· /,
+      /^11 Dec\u00a0· /,
+      /^10 Dec\u00a0· /,
+    ]);
+    for (const [index, pending] of [true, true, false, false, false].entries()) {
+      await expect(rows.nth(index).getByText('Pending', { exact: true })).toHaveCount(pending ? 1 : 0);
+    }
+  });
+
+  test('a row reads day, account and category', async ({ page }) => {
+    const [first, second, groceries, transfer, rent] = fixtureTransactions.transactions;
+    if (first === undefined || second === undefined || groceries === undefined || transfer === undefined || rent === undefined)
+      throw new Error('The fixture lists five entries.');
+    // A booking of another owned account in another currency keeps its own account and currency.
+    const joint = { id: 'c4d5e6f7-8a9b-4c0d-9e2f-3a4b5c6d7e8f', displayName: 'Alpha Joint Account' };
+    const travel = { ...groceries, account: joint, currency: 'CHF' };
+    await mockApi(page, {
+      'GET /api/transactions': () => ok({ ...fixtureTransactions, transactions: [first, second, travel, transfer, rent] }),
+    });
+    await page.goto('/');
+
+    const rows = recentCard(page).getByRole('listitem');
+    const meta = (index: number) => rows.nth(index).locator('[data-slot="item-description"]');
+    // Pending entries cannot carry a category, so their line names none.
+    await expect(meta(0)).toHaveText('14 Dec · Alpha Everyday Account');
+    await expect(rows.nth(1).locator('[data-slot="item-title"]')).toHaveText('No description');
+    await expect(rows.nth(1)).toContainText(euros('-1250'));
+    await expect(meta(2)).toHaveText('12 Dec · Alpha Joint Account · Groceries');
+    await expect(rows.nth(2)).toContainText(formatAmount('-6418', 'CHF', locale));
+    // Transfer is named as the categories answer names it; a rising amount carries its plus sign.
+    await expect(meta(3)).toHaveText('11 Dec · Alpha Everyday Account · Transfer');
+    await expect(rows.nth(3)).toContainText(`+${euros('50000')}`);
+    await expect(meta(4)).toHaveText('10 Dec · Alpha Everyday Account · No category');
+    await expect(rows.nth(4)).toContainText(euros('-89000'));
+  });
+
+  test('the category count links to Categories', async ({ page }) => {
+    let uncategorized = 7;
+    await mockApi(page, { 'GET /api/transactions': () => ok({ ...fixtureTransactions, uncategorized }) });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByText('7 still need a category', { exact: true })).toBeVisible();
+    await card.getByRole('link', { name: 'Categorize' }).click();
+    await expect(page).toHaveURL(/\/categories$/);
+
+    // Nothing left to categorise: neither the count nor the link.
+    uncategorized = 0;
+    await page.goto('/');
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(card.getByText(/still need a category/)).toHaveCount(0);
+    await expect(card.getByRole('link', { name: 'Categorize' })).toHaveCount(0);
+  });
+
+  test('a failed read shows the error, and Try again reads again', async ({ page }) => {
+    let failing = true;
+    await mockApi(page, {
+      'GET /api/transactions': () => (failing ? { status: 500, json: { error: 'internalError' } } : ok(fixtureTransactions)),
+    });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    const failure = card.getByText('Recent transactions could not be loaded', { exact: true });
+    // The read retries a server error twice before the card gives up.
+    await expect(failure).toBeVisible({ timeout: 10_000 });
+    await expect(card.getByRole('listitem')).toHaveCount(0);
+
+    failing = false;
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(failure).toHaveCount(0);
+  });
+
+  test('no entries before any complete sync says Not synced yet.', async ({ page }) => {
+    const [loginGroup, codeGroup] = fixtureOverview.banks;
+    if (loginGroup === undefined || codeGroup === undefined) throw new Error('The fixture overview has two bank groups.');
+    await mockApi(page, {
+      'GET /api/overview': () => ok({ ...fixtureOverview, banks: [neverSynced(loginGroup), neverSynced(codeGroup)] }),
+      'GET /api/transactions': () => ok(noTransactions),
+    });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByText('Not synced yet.', { exact: true })).toBeVisible();
+    await expect(card.getByText('No transactions yet.')).toHaveCount(0);
+  });
+
+  test('no entries after a sync says No transactions yet.', async ({ page }) => {
+    await mockApi(page, { 'GET /api/transactions': () => ok(noTransactions) });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByText('No transactions yet.', { exact: true })).toBeVisible();
+    await expect(card.getByText('Not synced yet.')).toHaveCount(0);
+  });
+
+  test('only view-only shares hide the card', async ({ page }) => {
+    // A manual account has no bookings either: only an owned bank account shows the card.
+    const transactions = countedTransactions();
+    await mockApi(page, {
+      'GET /api/bank-logins': () => ok({ logins: [] }),
+      'GET /api/overview': () => ok({ ...fixtureEmptyOverview, manual: [fixtureManualGroup], shared: [fixtureSharedGroup] }),
+      'GET /api/transactions': transactions.handler,
+    });
+    await page.goto('/');
+
+    await expect(netWorthHeading(page)).toBeVisible();
+    await expect(loadingCards(page)).toHaveCount(0);
+    await expect(recentCard(page)).toHaveCount(0);
+    expect(transactions.reads()).toBe(0);
+  });
+
+  test('the recent transactions switch hides the card', async ({ page }) => {
+    const transactions = countedTransactions();
+    await mockApi(page, {
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ sections: { recentTransactions: false } })),
+      'GET /api/transactions': transactions.handler,
+    });
+    await page.goto('/');
+
+    await expect(netWorthHeading(page)).toBeVisible();
+    await expect(loadingCards(page)).toHaveCount(0);
+    await expect(recentCard(page)).toHaveCount(0);
+    expect(transactions.reads()).toBe(0);
+  });
+
+  test('hide amounts masks the rows', async ({ page }) => {
+    await mockApi(page, { 'GET /api/auth/me': hiddenAmountsMe });
+    await page.goto('/');
+
+    const card = recentCard(page);
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(card.getByText('••••', { exact: true })).toHaveCount(5);
+    await expect(card).not.toContainText('€');
+    await expect(card).not.toContainText('+');
+    // The count is not an amount: it stays.
+    await expect(card.getByText('7 still need a category', { exact: true })).toBeVisible();
+  });
+});

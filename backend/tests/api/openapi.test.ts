@@ -55,6 +55,7 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/cash-balance': ['month', 'accounts'],
   'GET /api/spending': ['from', 'to', 'accounts', 'pending'],
   'GET /api/spending/monthly': ['from', 'to', 'accounts', 'pending'],
+  'GET /api/transactions': ['limit'],
   'GET /api/users/lookup': ['username'],
 };
 

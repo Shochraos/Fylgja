@@ -21,6 +21,7 @@ import { createSetupRoutes } from './setup-routes';
 import { createShareRoutes } from './share-routes';
 import { createSpendingRoutes } from './spending-routes';
 import { createTrackedAccountRoutes, createTrackedDepotRoutes } from './tracked-item-routes';
+import { createTransactionRoutes } from './transaction-routes';
 import { createUserLookupRoutes } from './user-lookup-routes';
 
 export function createApi(context: AppContext) {
@@ -49,6 +50,7 @@ export function createApi(context: AppContext) {
     .route('/manual-accounts', createShareRoutes(context, 'manualAccount'))
     .route('/users', createUserLookupRoutes(context))
     .route('/spending', createSpendingRoutes(context))
+    .route('/transactions', createTransactionRoutes(context))
     .route('/profile', createProfileRoutes(context))
     .route('/preferences', createPreferenceRoutes(context))
     .route('/export', createExportRoutes(context));

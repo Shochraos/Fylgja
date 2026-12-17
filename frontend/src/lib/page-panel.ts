@@ -1,22 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { InferResponseType } from 'hono/client';
-import { type Api, api } from './api';
-import { apiError } from './api-errors';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useStoredViewOptions, type ViewPage } from './view-options';
 
 // Whether a page's right panel is docked (from 1280 px). The dashboard and
-// categories pages keep it in the user's stored view options; the forecast page
-// keeps it for this session only.
+// categories pages keep it as `panelOpen` in their stored view options, saved
+// like any other option (`view-options.ts`); the forecast page keeps it for
+// this session only. While a reset of the page runs, the toggle shows its
+// choice at once and saves it once the reset has answered, into the options
+// the reset left; when those could not be read, or the user moved to another
+// page first, the choice is dropped unsaved.
 
-export type PanelPage = 'dashboard' | 'categories' | 'forecast';
+export type PanelPage = ViewPage | 'forecast';
 
-type StoredPage = Exclude<PanelPage, 'forecast'>;
-
-type ViewOptions = InferResponseType<Api['api']['preferences']['views'][':page']['$get'], 200>['options'];
-
-interface PanelEntry {
+interface SessionPanel {
   readonly panelOpen: boolean;
-  /** The page's stored view options; `null` for a page that stores none. */
-  readonly options: ViewOptions | null;
 }
 
 export interface PanelOpen {
@@ -24,50 +21,59 @@ export interface PanelOpen {
   readonly setOpen: (open: boolean) => void;
 }
 
-// A page shows its panel until the stored options say otherwise.
+// A page shows its panel until its options say otherwise.
 const defaultOpen = true;
 
-function isStored(page: PanelPage): page is StoredPage {
-  return page !== 'forecast';
-}
+const sessionPanelKey = ['view-options', 'forecast'] as const;
 
-async function readEntry(page: PanelPage): Promise<PanelEntry> {
-  if (!isStored(page)) return { panelOpen: defaultOpen, options: null };
-  const response = await api.api.preferences.views[':page'].$get({ param: { page } });
-  if (response.status !== 200) throw await apiError(response);
-  const { options } = await response.json();
-  return { panelOpen: options.panelOpen, options };
-}
-
-async function writeOptions({ page, options }: { page: StoredPage; options: ViewOptions }): Promise<void> {
-  const response = await api.api.preferences.views[':page'].$put({ param: { page }, json: options });
-  if (response.status !== 200) throw await apiError(response);
+function storedPageOf(page: PanelPage): ViewPage | null {
+  return page === 'forecast' ? null : page;
 }
 
 export function usePanelOpen(page: PanelPage): PanelOpen {
   const queryClient = useQueryClient();
-  const queryKey = ['view-options', page] as const;
+  // Both reads run on every page, so the hook order holds while the shell moves between pages.
+  const stored = useStoredViewOptions(storedPageOf(page));
+  const held = useHeldDuringReset(storedPageOf(page), stored);
   // The forecast entry lives only in this cache, which sign-out clears.
-  const entry = useQuery({
-    queryKey,
-    queryFn: () => readEntry(page),
-    ...(isStored(page) ? {} : { staleTime: Number.POSITIVE_INFINITY, gcTime: Number.POSITIVE_INFINITY }),
-  });
-  const save = useMutation({
-    mutationFn: writeOptions,
-    // A refused write leaves the panel as the server has it.
-    onError: () => queryClient.invalidateQueries({ queryKey }),
+  const session = useQuery({
+    queryKey: sessionPanelKey,
+    queryFn: (): SessionPanel => ({ panelOpen: defaultOpen }),
+    enabled: page === 'forecast',
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: Number.POSITIVE_INFINITY,
   });
 
-  const current = entry.data;
+  if (page === 'forecast') {
+    return {
+      open: session.data?.panelOpen ?? defaultOpen,
+      setOpen: (open) => queryClient.setQueryData<SessionPanel>(sessionPanelKey, { panelOpen: open }),
+    };
+  }
   return {
-    open: current?.panelOpen ?? defaultOpen,
-    setOpen: (open) => {
-      if (current === undefined) return;
-      // The PUT replaces the page's whole options object, so send it back with only `panelOpen` changed.
-      const options = current.options === null ? null : { ...current.options, panelOpen: open };
-      queryClient.setQueryData<PanelEntry>(queryKey, { panelOpen: open, options });
-      if (options !== null && isStored(page)) save.mutate({ page, options });
-    },
+    open: held.open ?? stored.options?.panelOpen ?? defaultOpen,
+    setOpen: (open) => (stored.resetting ? held.hold(open) : stored.change({ panelOpen: open })),
   };
+}
+
+interface HeldChoice {
+  readonly page: ViewPage | null;
+  readonly open: boolean;
+}
+
+/**
+ * A toggle made while a reset of `page` runs, saved once the reset has
+ * answered. The frame stays mounted across pages, so the choice keeps its page
+ * and never reaches another one.
+ */
+function useHeldDuringReset(page: ViewPage | null, stored: ReturnType<typeof useStoredViewOptions>) {
+  const [held, setHeld] = useState<HeldChoice | null>(null);
+  const { resetting, options, change } = stored;
+  const own = held !== null && held.page === page ? held.open : null;
+  useEffect(() => {
+    if (held === null || (own !== null && resetting)) return;
+    setHeld(null);
+    if (own !== null && options !== undefined && options.panelOpen !== own) change({ panelOpen: own });
+  }, [held, own, resetting, options, change]);
+  return { open: own, hold: (open: boolean) => setHeld({ page, open }) };
 }

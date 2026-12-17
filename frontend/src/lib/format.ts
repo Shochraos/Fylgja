@@ -8,8 +8,8 @@ const minusSign = '\u2212';
 
 const minorUnits = /^(-?)(\d+)$/;
 
-/** `"-123456"`, `"EUR"`, `"en"` → `"−€1,234.56"`. */
-export function formatAmount(minor: string, currency: string, locale: string): string {
+/** The formatted pieces of an amount, the true minus sign included. */
+function amountPieces(minor: string, currency: string, locale: string): Intl.NumberFormatPart[] {
   const match = minorUnits.exec(minor);
   if (match === null) throw new RangeError('An amount must be a whole number of minor units.');
   const [, sign = '', digits = '0'] = match;
@@ -29,13 +29,41 @@ export function formatAmount(minor: string, currency: string, locale: string): s
     signDisplay: negative ? 'always' : 'auto',
   }).formatToParts(whole);
 
-  return parts
-    .map((part) => {
-      if (part.type === 'fraction') return fraction;
-      if (part.type === 'plusSign' || part.type === 'minusSign') return minusSign;
-      return part.value;
-    })
+  return parts.map((part) => {
+    if (part.type === 'fraction') return { ...part, value: fraction };
+    if (part.type === 'plusSign' || part.type === 'minusSign') return { ...part, value: minusSign };
+    return part;
+  });
+}
+
+/** `"-123456"`, `"EUR"`, `"en"` → `"−€1,234.56"`. */
+export function formatAmount(minor: string, currency: string, locale: string): string {
+  return amountPieces(minor, currency, locale)
+    .map(({ value }) => value)
     .join('');
+}
+
+/** An amount split around its decimals: `"−€1,234"`, `".56"`, `""`; `de` gives `"1.234"`, `",56"`, `" €"`. */
+export interface AmountParts {
+  readonly lead: string;
+  /** The decimal separator and the fraction digits; empty for a currency without minor units. */
+  readonly fraction: string;
+  readonly trail: string;
+}
+
+/** `formatAmount` in three parts, so the decimals can read quieter than the whole units. */
+export function formatAmountParts(minor: string, currency: string, locale: string): AmountParts {
+  const pieces = amountPieces(minor, currency, locale);
+  const decimal = pieces.findIndex(({ type }) => type === 'decimal');
+  const join = (from: number, to?: number) =>
+    pieces
+      .slice(from, to)
+      .map(({ value }) => value)
+      .join('');
+  if (decimal === -1) return { lead: join(0), fraction: '', trail: '' };
+  const end = pieces.findIndex(({ type }, index) => index > decimal && type !== 'fraction');
+  const after = end === -1 ? pieces.length : end;
+  return { lead: join(0, decimal), fraction: join(decimal, after), trail: join(after) };
 }
 
 const isoDay = /^(\d{4})-(\d{2})-(\d{2})$/;

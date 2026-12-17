@@ -4,10 +4,12 @@ import { api } from './api';
 import { apiError } from './api-errors';
 import { bankListingQueryKey } from './bank-listing';
 import { bankLoginsQueryKey } from './bank-logins';
+import { dashboardQueryRoots } from './dashboard-reads';
 
 // Tracking an entry of a bank login's listing and stopping it. Each write
-// stays busy until the listing and the logins are read again, so the checkbox
-// and the row behind the dialog change together.
+// stays busy until the listing, the logins and the dashboard's figures are
+// read again, so the checkbox and the row or group behind the dialog change
+// together. Reads no page shows only turn stale.
 
 // The API's write guard refuses a write without a JSON content type; hc adds
 // it itself only when a call has a `json` body.
@@ -17,6 +19,7 @@ async function readAgain(queryClient: QueryClient, loginId: string): Promise<voi
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: bankListingQueryKey(loginId) }),
     queryClient.invalidateQueries({ queryKey: bankLoginsQueryKey }),
+    ...dashboardQueryRoots.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
   ]);
 }
 

@@ -75,6 +75,31 @@ const pending = z.object({
   bankReference: z.string().nullable(),
 });
 
+const entryAccount = z.object({ id: z.string(), displayName: z.string() });
+
+const recentBooked = z.object({
+  kind: z.literal('booked'),
+  account: entryAccount,
+  id: z.string(),
+  bookingDate: calendarDate,
+  valueDate: calendarDate,
+  amountMinor,
+  currency: z.string(),
+  description: z.string().nullable(),
+  categoryId: z.string().nullable(),
+});
+
+const recentPending = z.object({
+  kind: z.literal('pending'),
+  account: entryAccount,
+  position: z.number().int(),
+  bookingDate: calendarDate.nullable(),
+  valueDate: calendarDate.nullable(),
+  amountMinor,
+  currency: z.string(),
+  description: z.string().nullable(),
+});
+
 const run = z.object({
   startedAt: timestamp,
   finishedAt: timestamp.nullable(),
@@ -114,6 +139,11 @@ export const accountsResponse = z.object({ items: z.array(z.discriminatedUnion('
 export const bookingPageResponse = z.object({ bookings: z.array(booking), nextCursor: z.string().nullable() });
 
 export const pendingResponse = z.object({ pending: z.array(pending) });
+
+export const recentTransactionsResponse = z.object({
+  transactions: z.array(z.discriminatedUnion('kind', [recentBooked, recentPending])),
+  uncategorized: z.number().int(),
+});
 
 export const balancesResponse = z.object({ balances: z.array(balance) });
 

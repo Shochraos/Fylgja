@@ -1,0 +1,105 @@
+import { useQuery } from '@tanstack/react-query';
+import type { InferResponseType } from 'hono/client';
+import { type Api, api } from './api';
+import { apiError } from './api-errors';
+
+// The API reads behind the dashboard's cards. Each read has its own query-key
+// root, so a finished bank run can refresh all of them (`use-refresh-after-runs.ts`).
+
+export type Overview = InferResponseType<Api['api']['overview']['$get'], 200>;
+export type CashBalance = InferResponseType<Api['api']['cash-balance']['$get'], 200>;
+export type NetWorthHistory = InferResponseType<Api['api']['net-worth']['history']['$get'], 200>;
+export type RecentTransactions = InferResponseType<Api['api']['transactions']['$get'], 200>;
+export type Categories = InferResponseType<Api['api']['categories']['$get'], 200>;
+
+export const overviewQueryKey = ['overview'] as const;
+export const cashBalanceQueryKey = ['cash-balance'] as const;
+export const netWorthHistoryQueryKey = ['net-worth-history'] as const;
+export const transactionsQueryKey = ['transactions'] as const;
+export const categoriesQueryKey = ['categories'] as const;
+
+/** Every dashboard read; a finished bank run makes each of them read again. */
+export const dashboardQueryRoots = [
+  overviewQueryKey,
+  cashBalanceQueryKey,
+  netWorthHistoryQueryKey,
+  transactionsQueryKey,
+  categoriesQueryKey,
+] as const;
+
+/** What the net-worth figures count: depots, and credit cards subtracted. */
+export interface CountedBuckets {
+  readonly investments: boolean;
+  readonly liabilities: boolean;
+}
+
+function bucketQuery({ investments, liabilities }: CountedBuckets) {
+  return { investments: String(investments), liabilities: String(liabilities) };
+}
+
+/** The months `GET /api/net-worth/history` reaches back; `all` in the options means 36. */
+export type HistoryMonths = 6 | 12 | 24 | 36;
+
+/** Bank groups, manual groups, shared items and the net worth. */
+export function useOverview(options: CountedBuckets) {
+  return useQuery({
+    queryKey: [...overviewQueryKey, options.investments, options.liabilities],
+    queryFn: async () => {
+      const response = await api.api.overview.$get({ query: bucketQuery(options) });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
+
+/** The summed daily cash balance of `month` (`YYYY-MM`); `accounts` `null` means the owned checking accounts. */
+export function useCashBalance(month: string, accounts: readonly string[] | null) {
+  return useQuery({
+    queryKey: [...cashBalanceQueryKey, month, accounts],
+    queryFn: async () => {
+      const response = await api.api['cash-balance'].$get({
+        query: accounts === null ? { month } : { month, accounts: accounts.join(',') },
+      });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
+
+/** The net worth at each of the last `months` month ends and today. */
+export function useNetWorthHistory(months: HistoryMonths, options: CountedBuckets) {
+  return useQuery({
+    queryKey: [...netWorthHistoryQueryKey, months, options.investments, options.liabilities],
+    queryFn: async () => {
+      const response = await api.api['net-worth'].history.$get({ query: { months: String(months), ...bucketQuery(options) } });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
+
+const recentLimit = 5;
+
+/** The newest five entries of the accounts the user owns or co-owns, and this month's uncategorised count. */
+export function useRecentTransactions() {
+  return useQuery({
+    queryKey: [...transactionsQueryKey, recentLimit],
+    queryFn: async () => {
+      const response = await api.api.transactions.$get({ query: { limit: String(recentLimit) } });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
+
+/** The user's categories, Transfer first. */
+export function useCategories() {
+  return useQuery({
+    queryKey: categoriesQueryKey,
+    queryFn: async () => {
+      const response = await api.api.categories.$get();
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}

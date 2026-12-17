@@ -34,13 +34,12 @@ const allowed: [string, readonly unknown[]][] = [
 const dashboardDefaults = {
   panelOpen: true,
   trendAccounts: null,
-  showProjection: true,
   compareLastMonth: true,
   shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
-  sections: { recentTransactions: true, comingUp: true },
+  sections: { recentTransactions: true },
 };
 
 const categoriesDefaults = { panelOpen: true, groupSmallShares: true, includePending: false };
@@ -48,13 +47,12 @@ const categoriesDefaults = { panelOpen: true, groupSmallShares: true, includePen
 const dashboard = {
   panelOpen: false,
   trendAccounts: null,
-  showProjection: false,
   compareLastMonth: true,
   shadeWeekends: false,
   countInvestments: true,
   subtractCreditCards: false,
   history: '24m',
-  sections: { recentTransactions: false, comingUp: true },
+  sections: { recentTransactions: false },
 };
 
 const categories = { panelOpen: false, groupSmallShares: false, includePending: true };
@@ -314,7 +312,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ['dashboard', { ...dashboard, layout: 'wide' }],
       ['dashboard', { ...dashboard, shadeWeekends: 'yes' }],
       ['dashboard', { ...dashboard, sections: { ...dashboard.sections, footer: true } }],
-      ['dashboard', { ...dashboard, sections: { recentTransactions: true } }],
+      ['dashboard', { ...dashboard, sections: {} }],
       ['dashboard', { ...dashboard, history: '3m' }],
       ['dashboard', { ...dashboard, history: '36m' }],
       ['dashboard', { ...dashboard, trendAccounts: [] }],
@@ -452,11 +450,11 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     };
     await read(
       'dashboard',
-      { ...dashboard, history: '36m', sections: { recentTransactions: false, comingUp: 'no' }, footer: true },
+      { ...dashboard, history: '36m', sections: { recentTransactions: 'no' }, footer: true },
       {
         ...dashboard,
         history: '12m',
-        sections: { recentTransactions: false, comingUp: true },
+        sections: { recentTransactions: true },
       },
     );
     expect(await server.sql`select jsonb_typeof(options) as kind from user_view_options where user_id = ${alice.userId}`).toEqual([

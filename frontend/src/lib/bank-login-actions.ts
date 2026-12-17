@@ -117,26 +117,55 @@ export function useRemoveBankLogin() {
 
 type RunKind = 'sync' | 'listing';
 
+/** Starts a run of the login; answers the login with its run. */
+async function startRun(kind: RunKind, loginId: string) {
+  const route = api.api['bank-logins'][':id'];
+  const start = kind === 'sync' ? route.sync : route.listing;
+  const response = await start.$post({ param: { id: loginId } }, jsonHeaders);
+  if (response.status !== 202) throw await apiError(response);
+  return await response.json();
+}
+
+/**
+ * After starts failed: a run the list does not show yet (another tab, the
+ * scheduled sync) reads the list, so the row shows it and the poll runs until
+ * it ends.
+ */
+function afterFailedStarts(queryClient: QueryClient, errors: readonly unknown[]): void {
+  if (errors.some((error) => reasonOf(error) === 'runInProgress')) readAgain(queryClient);
+}
+
 function useStartRun(kind: RunKind) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (loginId: string) => {
-      const route = api.api['bank-logins'][':id'];
-      const start = kind === 'sync' ? route.sync : route.listing;
-      const response = await start.$post({ param: { id: loginId } }, jsonHeaders);
-      if (response.status !== 202) throw await apiError(response);
-      return await response.json();
-    },
+    mutationFn: (loginId: string) => startRun(kind, loginId),
     onSuccess: (login) => showLogin(queryClient, login),
-    // A run the list does not show yet (another tab, the scheduled sync): read
-    // the list, so the row shows it and the poll runs until it ends.
-    onError: (error) => (reasonOf(error) === 'runInProgress' ? readAgain(queryClient) : undefined),
+    onError: (error) => afterFailedStarts(queryClient, [error]),
   });
 }
 
 /** Sync now: reads every tracked account and depot of the login. */
 export function useSyncNow() {
   return useStartRun('sync');
+}
+
+/**
+ * Sync now for several logins at once: one write that stays busy until every
+ * start has answered. Each started login shows as the server answered it; any
+ * start refused for a running run reads the list again; the first failure is
+ * the write's failure.
+ */
+export function useSyncLogins() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (loginIds: readonly string[]) => {
+      const starts = await Promise.allSettled(loginIds.map((loginId) => startRun('sync', loginId)));
+      await Promise.all(starts.flatMap((start) => (start.status === 'fulfilled' ? [showLogin(queryClient, start.value)] : [])));
+      const failures = starts.flatMap((start) => (start.status === 'rejected' ? [start.reason as unknown] : []));
+      afterFailedStarts(queryClient, failures);
+      if (failures.length > 0) throw failures[0];
+    },
+  });
 }
 
 /** Starts a listing of what the bank offers for the login; the list polls until it ends. */

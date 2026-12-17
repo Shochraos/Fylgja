@@ -104,7 +104,8 @@ test.describe('login rows', () => {
   });
 
   test('no bank login shows the first-run state with Add bank', async ({ page }) => {
-    await mockBank(page, []);
+    // No manual bank either: the default mock lists one.
+    await mockBank(page, [], { 'GET /api/manual-accounts': () => ({ status: 200, json: { banks: [], accounts: [] } }) });
     await openBanks(page);
     await expect(page.getByRole('heading', { name: 'No bank connected yet' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add bank' }).first()).toBeVisible();

@@ -3,9 +3,7 @@ import { useCallback, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardDescription, CardHeader } from '@/components/ui/card';
 import { FocusReturnContext } from '@/hooks/focus-return';
-import { reasonOf } from '@/lib/api-errors';
-import { messageFor } from '@/lib/auth-messages';
-import { useStartListing } from '@/lib/bank-login-actions';
+import { useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useBankLogins } from '@/lib/bank-logins';
 import { useManualAccounts } from '@/lib/manual-banks';
 import { AddBankDialog } from './AddBankDialog';
@@ -27,20 +25,8 @@ export function BankConnections() {
   const focusHeading = useCallback(() => heading.current?.focus(), []);
   const logins = useBankLogins();
   const manual = useManualAccounts();
-  const listing = useStartListing();
+  const choice = useChooseAccounts();
   const [adding, setAdding] = useState<'bank' | 'manualBank' | null>(null);
-  const [choosingFor, setChoosingFor] = useState<string | null>(null);
-
-  // Choose accounts always starts a fresh listing first (ruling 9) and opens once it runs.
-  const chooseAccounts = (loginId: string) => listing.mutate(loginId, { onSuccess: () => setChoosingFor(loginId) });
-  const listingFailureOf = (loginId: string) =>
-    listing.isError && listing.variables === loginId ? messageFor(reasonOf(listing.error)) : undefined;
-  // A later run of the login makes the failed listing start old news. Only a failure is
-  // cleared: a reset drops a listing start still under way and the dialog it opens.
-  const clearListingFailureOf = (loginId: string) => {
-    if (listing.isError && listing.variables === loginId) listing.reset();
-  };
-  const choosing = logins.data?.find(({ id }) => id === choosingFor);
   const adder = (kind: 'bank' | 'manualBank') => ({
     open: adding === kind,
     onOpenChange: (open: boolean) => setAdding(open ? kind : null),
@@ -81,23 +67,17 @@ export function BankConnections() {
               <BankLoginRow
                 key={login.id}
                 login={login}
-                onChooseAccounts={chooseAccounts}
-                listingPending={listing.isPending && listing.variables === login.id}
-                listingFailure={listingFailureOf(login.id)}
-                onClearListingFailure={() => clearListingFailureOf(login.id)}
+                onChooseAccounts={choice.chooseAccounts}
+                listingPending={choice.pendingFor(login.id)}
+                listingFailure={choice.failureOf(login.id)}
+                onClearListingFailure={() => choice.clearFailureOf(login.id)}
               />
             )}
           />
         </Card>
-        <AddBankDialog {...adder('bank')} onAdded={(login) => chooseAccounts(login.id)} />
+        <AddBankDialog {...adder('bank')} onAdded={(login) => choice.chooseAccounts(login.id)} />
         <AddManualBankDialog {...adder('manualBank')} />
-        <ChooseAccountsDialog
-          login={choosing}
-          open={choosing !== undefined}
-          onOpenChange={(open) => {
-            if (!open) setChoosingFor(null);
-          }}
-        />
+        <ChooseAccountsDialog {...choice.dialog} />
       </section>
     </FocusReturnContext>
   );
