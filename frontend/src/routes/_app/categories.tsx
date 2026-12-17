@@ -2,12 +2,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { CategoriesPanel } from '@/components/categories/CategoriesPanel';
 import { SpendingCharts } from '@/components/categories/SpendingCharts';
 import { TransactionsCard } from '@/components/categories/TransactionsCard';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
-import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { SectionSkeleton } from '@/components/states/SectionSkeleton';
 import { useChooseAccounts } from '@/hooks/use-choose-accounts';
@@ -84,18 +84,5 @@ function Categories() {
       />
       <ChooseAccountsDialog {...choice.dialog} />
     </div>
-  );
-}
-
-function CategoriesPanel() {
-  return (
-    <>
-      <PagePanelSection title="Categories">
-        <p className="text-sm text-muted-foreground">Create, rename and colour your categories here.</p>
-      </PagePanelSection>
-      <PagePanelSection title="Chart">
-        <p className="text-sm text-muted-foreground">How the spending charts group small shares and pending entries.</p>
-      </PagePanelSection>
-    </>
   );
 }

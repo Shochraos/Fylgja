@@ -102,7 +102,8 @@ interface OptionSwitchProps {
   readonly onChange: (checked: boolean) => void;
 }
 
-function OptionSwitch({ label, checked, inactive, onChange }: OptionSwitchProps) {
+/** One on/off view option of a page panel. */
+export function OptionSwitch({ label, checked, inactive, onChange }: OptionSwitchProps) {
   const id = useId();
   return (
     <Field orientation="horizontal" data-disabled={inactive || undefined}>
