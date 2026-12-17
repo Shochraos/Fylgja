@@ -1410,6 +1410,24 @@ test.describe('coming up', () => {
     expect(reads.requests).toEqual([]);
   });
 
+  test('default trend accounts in two currencies say Not enough history yet and ask for nothing', async ({ page }) => {
+    const reads = upcomingReads();
+    const dollars: OverviewResponse = {
+      ...fixtureOverview,
+      banks: [
+        fixtureLoginGroup(),
+        { ...fixtureCodeGroup, items: fixtureCodeGroup.items.map((item) => (item.id === jointId ? { ...item, currency: 'USD' } : item)) },
+      ],
+    };
+    await mockApi(page, { 'GET /api/overview': () => ok(dollars), 'GET /api/forecast/upcoming': reads.handler });
+    await page.goto('/');
+
+    const card = comingUpCard(page);
+    await expect(card.getByText('Not enough history yet', { exact: true })).toBeVisible();
+    await expect(rows(card)).toHaveCount(0);
+    expect(reads.requests).toEqual([]);
+  });
+
   test('a failed read shows the error, and Try again reads again', async ({ page }) => {
     let failing = true;
     await mockApi(page, {

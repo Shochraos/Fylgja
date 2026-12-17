@@ -17,8 +17,8 @@ import { cn } from '@/lib/utils';
 
 // The dashboard's Coming up card: the next entries the forecast expects on the
 // trend's cash accounts, planned events included, in the order the API answers.
-// The forecast reads only accounts the user owns and a login still syncs, so a
-// trend with any other account gets the same line as too little history.
+// The forecast reads only accounts the user owns and a login still syncs, all in
+// one currency, so any other trend gets the same line as too little history.
 
 interface UpcomingCardProps {
   /** The overview the page already read: the names of the cash accounts and whether the forecast can read them. */
@@ -97,9 +97,9 @@ function Entries({ entries, currency, overview }: EntriesProps) {
   const names = new Map(ownedBankAccounts(overview).map(({ id, displayName }) => [id, displayName]));
   return (
     <ul className="flex flex-col px-2">
-      {entries.map((entry) => (
+      {keyedRows(entries).map(({ key, entry }) => (
         <EntryRow
-          key={`${entry.sourceId}-${entry.day}`}
+          key={key}
           entry={entry}
           currency={currency}
           account={entry.kind === 'planned' ? 'Planned' : entry.accountId === null ? undefined : names.get(entry.accountId)}
@@ -107,6 +107,17 @@ function Entries({ entries, currency, overview }: EntriesProps) {
       ))}
     </ul>
   );
+}
+
+/** Each entry with a unique key: a late entry of this month and next month's can share a source and a day. */
+function keyedRows(entries: readonly ForecastEntry[]): { readonly key: string; readonly entry: ForecastEntry }[] {
+  const seen = new Map<string, number>();
+  return entries.map((entry) => {
+    const base = `${entry.sourceId}-${entry.day}`;
+    const repeat = seen.get(base) ?? 0;
+    seen.set(base, repeat + 1);
+    return { key: `${base}-${repeat}`, entry };
+  });
 }
 
 interface EntryRowProps {

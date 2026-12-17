@@ -148,8 +148,9 @@ export type ForecastEntry = Extract<ForecastUpcoming, { status: 'ready' }>['entr
 
 /**
  * The accounts a forecast for the trend reads: the trend's accounts when every one is a bank account the user owns
- * that a login still syncs, else `null`, because the forecast refuses viewed and detached accounts. `trendAccounts`
- * `null` means the owned checking accounts, as in `GET /api/cash-balance`.
+ * that a login still syncs and all share one currency, else `null`, because the forecast refuses viewed and detached
+ * accounts and accounts in two currencies. `trendAccounts` `null` means the owned checking accounts, as in
+ * `GET /api/cash-balance`.
  */
 export function forecastAccounts(overview: Overview, trendAccounts: readonly string[] | null): readonly string[] | null {
   const owned = overview.banks.flatMap((group) => group.items).filter((item): item is OverviewAccount => item.kind === 'account');
@@ -162,7 +163,8 @@ export function forecastAccounts(overview: Overview, trendAccounts: readonly str
     if (account === undefined || account.role !== 'owner' || !account.synced) return null;
     ids.push(account.id);
   }
-  return ids.length === 0 ? null : ids;
+  const currencies = new Set(inTrend.map((account) => account?.currency));
+  return ids.length === 0 || currencies.size > 1 ? null : ids;
 }
 
 /** The trend's projection: too little history yet, or the projected days with their low and the next income. */
