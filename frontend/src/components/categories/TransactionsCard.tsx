@@ -1,11 +1,19 @@
 import { CircleCheckIcon, ClockIcon, ReceiptTextIcon, SearchXIcon } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
+import { type AssignedRow, useCategoryAssignment } from '@/lib/assignment-undo';
 import { messageFor } from '@/lib/auth-messages';
-import { type TransactionFilter, type TransactionSort, useCategories, useTransactionsPage } from '@/lib/category-reads';
+import {
+  type BookedEntry,
+  type Category,
+  type TransactionFilter,
+  type TransactionSort,
+  useCategories,
+  useTransactionsPage,
+} from '@/lib/category-reads';
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { useMe } from '@/lib/session';
@@ -13,6 +21,7 @@ import { type Coverage, coverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import type { PeriodRange } from '@/lib/spending-periods';
 import { type AccountGroup, AccountSwitcher, accountGroups } from './AccountSwitcher';
+import { BulkActionBar } from './BulkActionBar';
 import { EmptyBlock, NoOwnAccounts, NotSyncedYet } from './CategoryEmpty';
 import { CoverageNote } from './CoverageNote';
 import { TransactionFilters } from './TransactionFilters';
@@ -53,10 +62,12 @@ export function TransactionsCard({ overview, range, today }: TransactionsCardPro
 
 interface CardFrameProps {
   readonly action?: ReactNode;
+  /** The heading, focused when the control that had the focus goes away (the bulk bar). */
+  readonly headingRef?: RefObject<HTMLHeadingElement | null>;
   readonly children: ReactNode;
 }
 
-function CardFrame({ action, children }: CardFrameProps) {
+function CardFrame({ action, headingRef, children }: CardFrameProps) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId}>
@@ -64,7 +75,7 @@ function CardFrame({ action, children }: CardFrameProps) {
         {/* The tools sit in one padded column, so the table can run to the card's edges. */}
         <div className="flex flex-col gap-4 px-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id={headingId} className="text-base leading-snug font-semibold">
+            <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-base leading-snug font-semibold outline-none">
               Transactions
             </h2>
             {action}
@@ -113,6 +124,8 @@ function Transactions({ groups, range, today }: TransactionsProps) {
     limit: size,
   });
   const categories = useCategories();
+  const assignment = useCategoryAssignment(categories.data?.categories ?? []);
+  const heading = useRef<HTMLHeadingElement>(null);
   const answer = transactions.data;
   const total = answer?.counts[filter];
   const fresh = answer !== undefined && !transactions.isPlaceholderData;
@@ -124,13 +137,41 @@ function Transactions({ groups, range, today }: TransactionsProps) {
   }, [fresh, page, lastPage, setPage]);
 
   const covered = coverage(account === null ? accounts : [account], range, today);
+
+  // The ticked booked rows of this page, as they were before any assignment.
+  const ticked: AssignedRow[] = (answer?.transactions ?? []).flatMap((entry) =>
+    entry.kind === 'booked' && selected.has(entry.id) ? [{ id: entry.id, categoryId: entry.categoryId }] : [],
+  );
+  const clearSelection = () => {
+    setSelected(new Set());
+    heading.current?.focus();
+  };
+  const pickOne = (entry: BookedEntry, category: Category | null) => {
+    if ((category?.id ?? null) === entry.categoryId) return;
+    void assignment.move([{ id: entry.id, categoryId: entry.categoryId }], category);
+  };
+  const createOne = (entry: BookedEntry, name: string) => void assignment.create([{ id: entry.id, categoryId: entry.categoryId }], name);
+  // A bulk assignment that went through clears the selection; the bar goes, so the focus moves to the heading.
+  const afterBulk = (outcome: { readonly failed: number } | null) => {
+    if (outcome !== null && outcome.failed === 0) clearSelection();
+  };
   const period = rangeText(range.from, range.labelTo, locale, today);
 
   return (
-    <CardFrame action={<AccountSwitcher groups={groups} value={account?.id ?? null} onChange={setChosen} />}>
+    <CardFrame headingRef={heading} action={<AccountSwitcher groups={groups} value={account?.id ?? null} onChange={setChosen} />}>
       <div className="flex flex-col gap-3 px-5">
         <TransactionFilters search={search} onSearch={setSearch} filter={filter} onFilter={setFilter} counts={answer?.counts} />
         <CoverageNote coverage={covered} today={today} subject="rows" />
+        {ticked.length === 0 || categories.data === undefined ? null : (
+          <BulkActionBar
+            count={ticked.length}
+            categories={categories.data.categories}
+            busy={assignment.busy}
+            onPick={(category) => void assignment.move(ticked, category).then(afterBulk)}
+            onCreate={(name) => void assignment.create(ticked, name).then(afterBulk)}
+            onClear={clearSelection}
+          />
+        )}
       </div>
       {answer !== undefined && categories.data !== undefined ? (
         answer.transactions.length === 0 ? (
@@ -152,6 +193,8 @@ function Transactions({ groups, range, today }: TransactionsProps) {
               showAccount={account === null}
               selected={selected}
               onSelect={setSelected}
+              onPick={pickOne}
+              onCreate={createOne}
               compact={compact}
               today={today}
               stale={transactions.isPlaceholderData}

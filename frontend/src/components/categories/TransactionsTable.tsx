@@ -1,21 +1,20 @@
-import { ChevronDownIcon, ChevronUpIcon, RepeatIcon } from 'lucide-react';
+import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { categorySwatch } from '@/lib/category-colours';
-import type { Category, TransactionEntry, TransactionSort } from '@/lib/category-reads';
+import type { BookedEntry, Category, TransactionEntry, TransactionSort } from '@/lib/category-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import { useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
+import { CategoryPicker } from './CategoryPicker';
 
 // The transactions table: checkbox, date (the one sortable column), description
 // with a meta line, category and amount. Below 42rem of content width the date
 // and category columns hide and their content moves into the description cell,
 // so the table keeps its table semantics at every width. Pending entries carry
 // an outline "Pending" badge and offer neither a checkbox nor a category
-// (ruling 13). Until the category picker arrives, the category cell shows the
-// assigned category as a dot and its name.
+// (ruling 13). A booked row's category cell is its category picker.
 
 /** A row's key: a booking's ID, or a pending entry's account and position. */
 export function entryKey(entry: TransactionEntry): string {
@@ -39,6 +38,10 @@ interface TransactionsTableProps {
   /** The booking IDs ticked on this page. */
   readonly selected: ReadonlySet<string>;
   readonly onSelect: (selected: ReadonlySet<string>) => void;
+  /** A category picked for a booked row; `null` removes its category. */
+  readonly onPick: (entry: BookedEntry, category: Category | null) => void;
+  /** A category to create from the search text and give the row. */
+  readonly onCreate: (entry: BookedEntry, name: string) => void;
   readonly compact: boolean;
   readonly today: string;
   /** An answer for older parameters is still showing while the new one loads. */
@@ -54,6 +57,8 @@ export function TransactionsTable({
   showAccount,
   selected,
   onSelect,
+  onPick,
+  onCreate,
   compact,
   today,
   stale,
@@ -101,6 +106,9 @@ export function TransactionsTable({
             key={entryKey(entry)}
             entry={entry}
             category={entry.kind === 'booked' && entry.categoryId !== null ? byId.get(entry.categoryId) : undefined}
+            categories={categories}
+            onPick={onPick}
+            onCreate={onCreate}
             showAccount={showAccount}
             selected={entry.kind === 'booked' && selected.has(entry.id)}
             onSelect={(on) => {
@@ -121,13 +129,16 @@ export function TransactionsTable({
 interface EntryRowProps {
   readonly entry: TransactionEntry;
   readonly category: Category | undefined;
+  readonly categories: readonly Category[];
+  readonly onPick: (entry: BookedEntry, category: Category | null) => void;
+  readonly onCreate: (entry: BookedEntry, name: string) => void;
   readonly showAccount: boolean;
   readonly selected: boolean;
   readonly onSelect: (selected: boolean) => void;
   readonly today: string;
 }
 
-function EntryRow({ entry, category, showAccount, selected, onSelect, today }: EntryRowProps) {
+function EntryRow({ entry, category, categories, onPick, onCreate, showAccount, selected, onSelect, today }: EntryRowProps) {
   const locale = useLocale();
   const signed = useShownChange();
   const day = dayOf(entry);
@@ -135,6 +146,17 @@ function EntryRow({ entry, category, showAccount, selected, onSelect, today }: E
   const description = entry.description ?? 'No description';
   const pending = entry.kind === 'pending';
   const rises = BigInt(entry.amountMinor) > 0n;
+  // Pending entries take no category (ruling 13). The picker shows in one of two cells, by width.
+  const picker =
+    entry.kind === 'pending' ? null : (
+      <CategoryPicker
+        row={date === null ? description : `${description}, ${date}`}
+        category={category}
+        categories={categories}
+        onPick={(picked) => onPick(entry, picked)}
+        onCreate={(name) => onCreate(entry, name)}
+      />
+    );
 
   return (
     <TableRow data-state={selected ? 'selected' : undefined}>
@@ -160,15 +182,9 @@ function EntryRow({ entry, category, showAccount, selected, onSelect, today }: E
           ) : null}
         </div>
         <MetaLine date={date} account={showAccount ? entry.account.displayName : null} />
-        {category === undefined ? null : (
-          <div className="mt-1.5 @2xl/main:hidden">
-            <CategoryLabel category={category} />
-          </div>
-        )}
+        {picker === null ? null : <div className="mt-1.5 @2xl/main:hidden">{picker}</div>}
       </TableCell>
-      <TableCell className="hidden w-px @2xl/main:table-cell">
-        {category === undefined ? null : <CategoryLabel category={category} />}
-      </TableCell>
+      <TableCell className="hidden w-px @2xl/main:table-cell">{picker}</TableCell>
       <TableCell className="w-px align-top @2xl/main:align-middle">
         {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}
         <span className={cn('block text-right font-medium whitespace-nowrap tabular-nums', rises && 'text-positive')}>
@@ -192,22 +208,5 @@ function MetaLine({ date, account }: { readonly date: string | null; readonly ac
       )}
       {account}
     </div>
-  );
-}
-
-/** A category as a colour dot and its name; Transfer with its own icon, as the mockup draws it. */
-function CategoryLabel({ category }: { readonly category: Category }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      {/* One slot for the dot and the icon, so every name starts at the same edge. */}
-      <span aria-hidden="true" className="inline-flex size-3.5 shrink-0 items-center justify-center">
-        {category.builtIn === 'transfer' ? (
-          <RepeatIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
-        ) : (
-          <span className={cn('size-2 rounded-full', categorySwatch(category.colour))} />
-        )}
-      </span>
-      {category.name}
-    </span>
   );
 }

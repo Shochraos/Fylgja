@@ -1,6 +1,6 @@
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import { apiError, reasonOf } from './api-errors';
+import { ApiError, apiError, reasonOf } from './api-errors';
 import { spendingQueryKey } from './category-reads';
 import { categoriesQueryKey, transactionsQueryKey } from './dashboard-reads';
 import { isSessionReason } from './session';
@@ -95,22 +95,46 @@ function requestsOf(groups: readonly Assignment[]): Assignment[] {
   );
 }
 
+/** What an assignment saved: bookings counted per request that went through or failed. */
+export interface AssignmentOutcome {
+  readonly saved: number;
+  readonly failed: number;
+  /** The bookings of the requests that went through. */
+  readonly savedBookings: readonly string[];
+  /** The first failure; `null` when every request went through. */
+  readonly error: ApiError | null;
+}
+
 /**
  * Puts each group's bookings into its category: one assignment, or an undo
  * that restores several previous categories with one request per previous
- * value. Every request runs to its end (`Promise.allSettled`); a session-ending
- * reason is thrown first so the session handling takes over, else the first
- * failure. Spending and the transactions are read again either way, because
- * the other requests may have gone through.
+ * value. Every request runs to its end (`Promise.allSettled`) and the outcome
+ * says how many bookings were saved and which failure came first; a
+ * session-ending reason is thrown at once instead, so the session handling
+ * takes over. Spending and the transactions are read again either way,
+ * because some requests may have gone through.
  */
 export function useAssignCategory() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (groups: readonly Assignment[]) => {
-      const results = await Promise.allSettled(requestsOf(groups).map(({ bookings, categoryId }) => assign(bookings, categoryId)));
-      const failures = results.flatMap((result) => (result.status === 'rejected' ? [result.reason as unknown] : []));
-      const first = failures.find((error) => isSessionReason(reasonOf(error))) ?? failures[0];
-      if (first !== undefined) throw first;
+    mutationFn: async (groups: readonly Assignment[]): Promise<AssignmentOutcome> => {
+      const requests = requestsOf(groups);
+      const results = await Promise.allSettled(requests.map(({ bookings, categoryId }) => assign(bookings, categoryId)));
+      const savedBookings: string[] = [];
+      let failed = 0;
+      let error: ApiError | null = null;
+      for (const [index, result] of results.entries()) {
+        const bookings = requests[index]?.bookings ?? [];
+        if (result.status === 'fulfilled') {
+          savedBookings.push(...bookings);
+          continue;
+        }
+        const reason = reasonOf(result.reason);
+        if (isSessionReason(reason)) throw result.reason;
+        failed += bookings.length;
+        error ??= result.reason instanceof ApiError ? result.reason : new ApiError(reason);
+      }
+      return { saved: savedBookings.length, failed, savedBookings, error };
     },
     onSettled: () => readAgain(queryClient, movedRoots),
   });
