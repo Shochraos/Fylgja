@@ -1,0 +1,102 @@
+import { Cell, Pie, PieChart } from 'recharts';
+import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
+import { useLocale } from '@/lib/locale';
+import { useShownAmount } from '@/lib/shown-amount';
+import { shareText } from '@/lib/spending-labels';
+import type { SpendingShape } from '@/lib/spending-shape';
+import { cn } from '@/lib/utils';
+import { sliceConfig, slicePaint, sliceSwatch } from './slice-style';
+
+// Share: the period's spending as a donut with the total in the centre, and a
+// legend with each slice's share and amount. Sector sizes are whole minor units
+// (`Number(minor)`); every amount shown is formatted from the minor units, or masked.
+
+interface CategoryDonutChartProps {
+  readonly shape: SpendingShape;
+  /** The period as the headline names it: "from 1 to 18 November". */
+  readonly period: string;
+}
+
+interface SectorDatum {
+  readonly index: number;
+  readonly label: string;
+  readonly value: number;
+  readonly minor: string;
+  readonly share: number;
+}
+
+export function CategoryDonutChart({ shape, period }: CategoryDonutChartProps) {
+  const locale = useLocale();
+  const shown = useShownAmount();
+  const { slices, currency } = shape;
+  const total = shown(shape.totalMinor.toString(), currency);
+  const data: SectorDatum[] = slices.map((slice, index) => ({
+    index,
+    label: slice.label,
+    value: Number(slice.minor),
+    minor: slice.minor.toString(),
+    share: slice.share,
+  }));
+  const [largest] = slices;
+  const label =
+    largest === undefined
+      ? `Share of spending ${period}: nothing spent.`
+      : `Share of spending ${period}: ${largest.label} is the largest at ${shareText(largest.share, locale)}. Total ${total}.`;
+
+  return (
+    <div className="flex flex-col items-center gap-6 @2xl/main:flex-row @2xl/main:gap-10">
+      <div role="img" aria-label={label} className="relative size-52 shrink-0">
+        <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className="aspect-square size-full">
+          <PieChart accessibilityLayer={false}>
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="label"
+              innerRadius="64%"
+              outerRadius="100%"
+              startAngle={90}
+              endAngle={-270}
+              stroke="var(--card)"
+              strokeWidth={2}
+              isAnimationActive={false}
+            >
+              {slices.map((slice, index) => {
+                const { stroke, ...paint } = slicePaint(slice, index);
+                return <Cell key={slice.key} {...paint} stroke={stroke ?? 'var(--card)'} />;
+              })}
+            </Pie>
+            <ChartTooltip
+              isAnimationActive={false}
+              content={({ active, payload }) => {
+                const sector = payload?.[0]?.payload as SectorDatum | undefined;
+                if (!active || sector === undefined) return null;
+                return (
+                  <div className="grid min-w-32 gap-1 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+                    <p className="font-medium">{sector.label}</p>
+                    <p className="flex justify-between gap-3 tabular-nums">
+                      <span className="text-muted-foreground">{shareText(sector.share, locale)}</span>
+                      <span className="font-medium text-foreground">{shown(sector.minor, currency)}</span>
+                    </p>
+                  </div>
+                );
+              }}
+            />
+          </PieChart>
+        </ChartContainer>
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="text-xl font-semibold tracking-tight tabular-nums">{total}</span>
+        </div>
+      </div>
+      <ul className="w-full min-w-0 flex-1 gap-x-10 text-sm @2xl/main:max-w-md @5xl/main:max-w-none @5xl/main:columns-2">
+        {slices.map((slice) => (
+          <li key={slice.key} className="flex break-inside-avoid items-center gap-2.5 py-1.5">
+            <span aria-hidden="true" className={cn('size-2.5 shrink-0 rounded-full', sliceSwatch(slice))} />
+            <span className="min-w-0 flex-1 truncate">{slice.label}</span>
+            <span className="text-muted-foreground tabular-nums">{shareText(slice.share, locale)}</span>
+            <span className="min-w-20 text-right font-medium tabular-nums">{shown(slice.minor.toString(), currency)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

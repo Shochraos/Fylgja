@@ -1,9 +1,26 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { TagsIcon } from 'lucide-react';
+import { useState } from 'react';
+import { FailureAlert } from '@/components/auth/FailureAlert';
+import { SpendingCharts } from '@/components/categories/SpendingCharts';
+import { FirstRun } from '@/components/dashboard/FirstRun';
+import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
+import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { PagePanelSection } from '@/components/shell/PagePanel';
-import { PlaceholderCard } from '@/components/states/PlaceholderCard';
+import { ErrorAlert } from '@/components/states/ErrorAlert';
+import { SectionSkeleton } from '@/components/states/SectionSkeleton';
+import { useChooseAccounts } from '@/hooks/use-choose-accounts';
+import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
+import { reasonOf } from '@/lib/api-errors';
+import { messageFor } from '@/lib/auth-messages';
+import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
+import { isFirstRun } from '@/lib/first-run';
+import { useViewOptions } from '@/lib/view-options';
 
-// Spending by category and the transactions to sort (#45 builds its content).
+// Spending by category and the transactions to sort (#45). Like the dashboard,
+// a user who sees no item at all gets the first run instead of the cards
+// (ruling 19); the cards themselves handle a user without a bank account of
+// their own.
 export const Route = createFileRoute('/_app/categories')({
   ssr: false,
   head: () => ({ meta: [{ title: 'Categories · Finance Tracker' }] }),
@@ -12,15 +29,54 @@ export const Route = createFileRoute('/_app/categories')({
 });
 
 function Categories() {
+  useRefreshAfterRuns();
+  const queryClient = useQueryClient();
+  const view = useViewOptions('categories');
+  // The overview's accounts and their coverage do not depend on the counted buckets; these are the dashboard's defaults.
+  const overview = useOverview({ investments: true, liabilities: true });
+  // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
+  const choice = useChooseAccounts();
+  const [adding, setAdding] = useState(false);
+  // The login Add bank created: while the page is still in its first run, a failed listing start of it shows here.
+  const [added, setAdded] = useState<string | null>(null);
+  const addedFailure = added === null ? undefined : choice.failureOf(added);
+  const failure = overview.isError ? overview.error : view.isError ? view.error : null;
+
   return (
     <div className="grid gap-6 @xl/main:gap-8">
-      <PlaceholderCard
-        heading="Spending"
-        description="Where your money went, by category."
-        icon={TagsIcon}
-        emptyTitle="Categories are not built yet"
-        emptyDescription="Spending charts by category and your transactions, ready to sort into categories, will show here."
+      {failure !== null ? (
+        <ErrorAlert
+          title="Spending could not be loaded"
+          message={messageFor(reasonOf(failure))}
+          onRetry={() => {
+            if (overview.isError) void overview.refetch();
+            if (view.isError) view.retry();
+          }}
+        />
+      ) : overview.data === undefined || view.options === undefined ? (
+        <SectionSkeleton label="Where the money went" />
+      ) : isFirstRun(overview.data) ? (
+        <>
+          {addedFailure === undefined ? null : <FailureAlert message={addedFailure} />}
+          <FirstRun onAddBank={() => setAdding(true)} />
+        </>
+      ) : (
+        <>
+          <SpendingCharts overview={overview.data} options={view.options} />
+          {/* The transactions card goes here, below the charts (#45, Task 5). */}
+        </>
+      )}
+      <AddBankDialog
+        open={adding}
+        onOpenChange={setAdding}
+        onAdded={(login) => {
+          // The new login is a bank group: the page leaves its first run.
+          void queryClient.invalidateQueries({ queryKey: overviewQueryKey });
+          setAdded(login.id);
+          choice.chooseAccounts(login.id);
+        }}
       />
+      <ChooseAccountsDialog {...choice.dialog} />
     </div>
   );
 }
