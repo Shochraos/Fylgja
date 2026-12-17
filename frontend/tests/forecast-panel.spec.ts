@@ -1,4 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
+import { messageFor } from '../src/lib/auth-messages';
 import { formatAmount } from '../src/lib/format';
 import type { DashboardViewOptions, ForecastViewOptions } from '../src/lib/view-options';
 import {
@@ -8,6 +9,7 @@ import {
   fixtureLoginGroup,
   fixtureMe,
   fixtureOverview,
+  fixturePlannedEvents,
   fixtureSharedGroup,
   type OverviewResponse,
 } from './support/fixtures';
@@ -76,6 +78,14 @@ function summaryReads(page: Page): string[] {
 
 const writesTo = (api: MockedApi, method: string, path: string | RegExp) =>
   api.writes.filter((write) => write.method === method && (typeof path === 'string' ? write.path === path : path.test(write.path)));
+/** The colour an element's text takes and the opacity it is painted with, through every ancestor. */
+const looks = (locator: Locator) =>
+  locator.evaluate((element) => {
+    let opacity = 1;
+    for (let node: Element | null = element; node !== null; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
+    return { color: getComputedStyle(element).color, opacity };
+  });
+
 const horizonWrites = (api: MockedApi) =>
   writesTo(api, 'PUT', '/api/preferences/views/forecast').map(({ body }) => (body as ForecastViewOptions).horizon);
 const assumptionWrites = (api: MockedApi) => writesTo(api, 'PUT', '/api/forecast/assumptions').map(({ body }) => body);
@@ -148,6 +158,11 @@ test('the spending basis lists each basis with its spending and saves a choice w
   await expect(twelveMonths).toBeDisabled();
   await expect(twelveMonths).toHaveAccessibleDescription('Needs 12 complete months');
   await expect(basis.getByText('Needs 12 complete months', { exact: true })).toBeVisible();
+  // The unavailable card dims its radio and its title, not the reason it gives.
+  const reason = await looks(basis.getByText('Needs 12 complete months', { exact: true }));
+  const figure = await looks(basis.getByText(`${euros('168900')} per month`, { exact: true }));
+  expect(reason).toEqual(figure);
+  expect((await looks(basis.getByText('Average of the last 12 months', { exact: true }))).opacity).toBeLessThan(1);
 
   const readsBefore = reads.length;
   await basisGroup(page).getByRole('radio', { name: 'Last month', exact: true }).click();
@@ -248,6 +263,24 @@ test('an emptied income saves no income, and a signed amount is refused under it
   await expect(field).toHaveValue('');
 });
 
+test('a failed assumption save shows the failure under the field and keeps the typed value', async ({ page }) => {
+  const api = await mockApi(page, {
+    ...forecastApi({ today }).handlers,
+    'PUT /api/forecast/assumptions': () => ({ status: 500, json: { error: 'internalError' } }),
+  });
+  await page.goto('/forecast');
+
+  const field = section(page, 'Assumptions').getByRole('textbox', { name: 'Warn when cash falls below' });
+  await expect(field).toHaveValue('4,100.00');
+  await field.fill('3,000');
+  await field.press('Enter');
+
+  await expect.poll(() => assumptionWrites(api)).toEqual([{ ...fixtureAssumptions(today), cashWarningMinor: '300000' }]);
+  await expect(field).toHaveAccessibleDescription(messageFor('internalError'));
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await expect(field).toHaveValue('3,000');
+});
+
 test('a new planned event checks its amount, is added in the forecast currency and the forecast reads again', async ({ page }) => {
   const reads = summaryReads(page);
   const api = await mockApi(page, forecastApi({ today }).handlers);
@@ -255,7 +288,7 @@ test('a new planned event checks its amount, is added in the forecast currency a
 
   const events = section(page, 'Planned events');
   await expect(eventRows(page)).toHaveCount(2);
-  await expect(eventRows(page).nth(0)).toContainText(`Alpha Employer Bonus${fullDay('2026-05-15')} · yearly+${euros('120000')}`);
+  await expect(eventRows(page).nth(0)).toContainText(`Alpha Employer Bonus${fullDay('2027-05-15')} · yearly+${euros('120000')}`);
   await expect(eventRows(page).nth(1)).toContainText(`Testgarage Car Service${fullDay('2027-02-10')}${euros('-65000')}`);
 
   await events.getByRole('button', { name: 'Add a planned event' }).click();
@@ -330,6 +363,25 @@ test('a planned event edits only what changed, and a confirmed delete removes it
   await expect.poll(() => reads.length).toBeGreaterThan(readsBefore);
   await expect(eventRows(page)).toHaveCount(1);
   await expect(section(page, 'Planned events').getByRole('heading', { name: 'Planned events' })).toBeFocused();
+});
+
+test('a yearly event shows its next day, on 28 February in years without the 29th, and a once event before today says Past', async ({
+  page,
+}) => {
+  const [bonus, carService] = fixturePlannedEvents(today);
+  if (bonus === undefined || carService === undefined) throw new Error('The fixture has two planned events.');
+  const events = [
+    { ...bonus, day: '2024-02-29' },
+    { ...bonus, id: '7c6d5e4f-3a2b-4c1d-8e9f-0a1b2c3d4e5f', name: 'Alpha Club Fee', day: '2025-12-20', amountMinor: '-9000' },
+    { ...carService, day: '2026-11-02' },
+  ];
+  await mockApi(page, forecastApi({ today, events }).handlers);
+  await page.goto('/forecast');
+
+  await expect(eventRows(page)).toHaveCount(3);
+  await expect(eventRows(page).nth(0)).toContainText(`Alpha Employer Bonus${fullDay('2027-02-28')} · yearly+`);
+  await expect(eventRows(page).nth(1)).toContainText(`Alpha Club Fee${fullDay('2026-12-20')} · yearly${euros('-9000')}`);
+  await expect(eventRows(page).nth(2)).toContainText(`Testgarage Car Service${fullDay('2026-11-02')} · Past${euros('-65000')}`);
 });
 
 test('the event limit shows its message in the dialog', async ({ page }) => {

@@ -9,6 +9,7 @@ import { FocusReturnContext } from '@/hooks/focus-return';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
+import { shownOccurrence } from '@/lib/event-occurrence';
 import { type PlannedEvent, useForecastEvents } from '@/lib/forecast-reads';
 import { formatFullDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
@@ -18,7 +19,7 @@ import { PlannedEventDialog, type PlannedEventTarget } from './PlannedEventDialo
 
 // The panel's planned events (mockup `PlannedEventList`): an add button
 // beside the title and one row per event in the server's order, which opens
-// it for editing. A dialog whose row is gone (a deleted event) returns the
+// it for editing. A yearly row shows its next day, a once row its own day. A dialog whose row is gone (a deleted event) returns the
 // focus to the section's heading.
 
 interface PlannedEventsProps {
@@ -93,8 +94,7 @@ function EventList({ onEdit }: { readonly onEdit: (event: PlannedEvent) => void 
 function EventRow({ event, onEdit }: { readonly event: PlannedEvent; readonly onEdit: (event: PlannedEvent) => void }) {
   const locale = useLocale();
   const shownChange = useShownChange();
-  const past = event.repeat === 'once' && event.day < todayInBerlin();
-  const day = formatFullDay(event.day, locale);
+  const { day, past } = shownOccurrence(event, todayInBerlin());
   return (
     <li>
       <Item asChild size="dense">
@@ -105,7 +105,7 @@ function EventRow({ event, onEdit }: { readonly event: PlannedEvent; readonly on
           <ItemContent>
             <ItemTitle>{event.name}</ItemTitle>
             <ItemDescription>
-              {day}
+              {formatFullDay(day, locale)}
               {event.repeat === 'yearly' ? ' · yearly' : ''}
               {past ? ' · Past' : ''}
             </ItemDescription>

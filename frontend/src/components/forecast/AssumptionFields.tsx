@@ -1,5 +1,4 @@
 import { type KeyboardEvent, useId, useState } from 'react';
-import { FailureAlert } from '@/components/auth/FailureAlert';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -17,7 +16,7 @@ import { hiddenAmount, useAmountsHidden, useShownAmount } from '@/lib/shown-amou
 // The panel's assumptions: monthly income, the yearly investment return and
 // the cash warning. Each field saves on blur and on Enter, and only when its
 // value changed; a value that does not read shows its problem under the field
-// and saves nothing. The two amounts take the forecast's currency and show
+// and saves nothing, and a save that fails shows why there and keeps the text. The two amounts take the forecast's currency and show
 // only when there is one; the return always shows.
 
 const returnMessage = 'Enter a percentage from −50 to 50 with at most 2 decimals.';
@@ -66,7 +65,7 @@ function Fields({ assumptions, currency, forecast }: FieldsProps) {
   const locale = useLocale();
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
-  const { change, error } = useAssumptionChange();
+  const { change } = useAssumptionChange();
   const decimal = currency === null ? '.' : separatorsOf(locale, currency).decimal;
   const basisIncome = forecast?.bases.find(({ basis }) => basis === forecast.basis)?.incomeMinor ?? null;
 
@@ -82,7 +81,6 @@ function Fields({ assumptions, currency, forecast }: FieldsProps) {
 
   return (
     <>
-      {error === null ? null : <FailureAlert message={messageFor(reasonOf(error))} />}
       {currency === null ? null : (
         <AssumptionField
           label="Monthly income"
@@ -132,7 +130,7 @@ interface AssumptionFieldProps {
   readonly description?: string;
   /** The change the typed text makes (`null`: none), or what to tell the user. */
   readonly read: (text: string) => FieldReading;
-  readonly onChange: (change: Partial<Assumptions>) => void;
+  readonly onChange: (change: Partial<Assumptions>, onFailure: (error: Error) => void) => void;
 }
 
 /** One assumption typed as text: saved on blur and Enter when it changed. */
@@ -157,8 +155,16 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
       return;
     }
     setProblem(null);
-    if (reading.change === null) setText(shown);
-    else onChange(reading.change);
+    if (reading.change === null) {
+      setText(shown);
+      return;
+    }
+    const typed = text;
+    // Runs after the reread put the stored value back: the field keeps what was typed, to correct or send again.
+    onChange(reading.change, (error) => {
+      setText(typed);
+      setProblem(messageFor(reasonOf(error)));
+    });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return;
