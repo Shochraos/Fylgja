@@ -565,15 +565,17 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
     });
   });
 
-  test('replacing the credentials seals them, lifts the auth halt, confirms the web sign-in and keeps the session only for the same username', async () => {
+  test('replacing the credentials seals them, lifts the auth halt, confirms the web sign-in and keeps the session only for the same username when it opens', async () => {
     await withBankHarness(async (harness) => {
       const { app } = harness.server;
       const { id: aliceId, cookie } = await member(harness, 'alice');
       const login = await createdLogin(harness, cookie);
       const path = `/api/bank-logins/${login.id}/credentials`;
+      const readable = await sealText(app.sessionKey, login.id, 'stored-session');
       await harness.server.sql`
         update bank_logins set auth_halted = true, web_sign_in_confirmed_at = ${earlier}, updated_at = ${earlier},
-          session_ciphertext = ${session} where id = ${login.id}`;
+          session_ciphertext = ${readable} where id = ${login.id}`;
+      expect(await sessionOf(harness, login.id)).toEqual(Buffer.from(readable));
       for (const body of [{ username: fakeIng.userId, pin: '' }, { username: '', pin: fakeIng.pin }, { pin: fakeIng.pin }])
         await expectFailure(await harness.call('PUT', path, cookie, body), 400, 'credentialsInvalid');
       await expectFailure(await harness.call('PUT', path, cookie, { ...otherCredentials, bank: 'ing' }), 400, 'invalidRequest');
@@ -583,12 +585,21 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
       const kept = await harness.call('PUT', path, cookie, samePerson);
       expect(`${kept.status} ${await kept.text()}`).toBe('204 ');
       expect(await app.bankCredentials.open(login.id)).toEqual({ kind: 'opened', credentials: samePerson });
-      expect(await sessionOf(harness, login.id)).toEqual(Buffer.from(session));
+      expect(await sessionOf(harness, login.id)).toEqual(Buffer.from(readable));
       expect(
         await harness.server.sql`
           select auth_halted as halted, web_sign_in_confirmed_at as confirmed, updated_at as updated from bank_logins where id = ${login.id}`,
       ).toEqual([{ halted: false, confirmed: fakeNow(), updated: fakeNow() }]);
       expect(await loginOf(harness, login.id, cookie)).toEqual({ ...login, authHalted: false });
+      const foreign = await sealText(await newKey(), login.id, 'stored-session');
+      const unknownFormat = Uint8Array.of(2, ...readable.slice(1));
+      for (const unopened of [session, foreign, unknownFormat]) {
+        await harness.server.sql`update bank_logins set session_ciphertext = ${unopened} where id = ${login.id}`;
+        expect(await sessionOf(harness, login.id)).toEqual(Buffer.from(unopened));
+        expect((await harness.call('PUT', path, cookie, samePerson)).status).toBe(204);
+        expect(await sessionOf(harness, login.id)).toBeNull();
+        expect(await storedUsername(harness, login.id)).toBe(fakeIng.userId);
+      }
       expect((await harness.call('PUT', path, cookie, otherCredentials)).status).toBe(204);
       expect(await storedUsername(harness, login.id)).toBe(otherCredentials.username);
       expect(await sessionOf(harness, login.id)).toBeNull();

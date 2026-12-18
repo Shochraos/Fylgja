@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
+import { sealText } from '../../src/crypto/sealed-text';
 import { loginResponse } from '../../src/http/bank-login-schemas';
 import { maxConcurrentRuns } from '../../src/sync-jobs/run-capacity';
 import {
@@ -53,6 +54,12 @@ async function loginRow(harness: BankHarness, id: string): Promise<unknown[]> {
   return harness.server.sql`select * from bank_logins where id = ${id}`;
 }
 
+async function storedSession(harness: BankHarness, id: string): Promise<string | null> {
+  const [row]: { session: string | null }[] = await harness.server
+    .sql`select encode(session_ciphertext, 'hex') as session from bank_logins where id = ${id}`;
+  return row?.session ?? null;
+}
+
 describe.skipIf(!databaseAvailable)('bank login runs', () => {
   test('a listing run and a sync run through the simulated bank record their last run, and the synced account reads its bookings', async () => {
     await withBankHarness(async (harness) => {
@@ -93,6 +100,35 @@ describe.skipIf(!databaseAvailable)('bank login runs', () => {
       const bookings = await harness.call('GET', `/api/accounts/${account.id}/bookings?from=2025-01-01`, cookie);
       expect(bookings.status).toBe(200);
       expect(((await bookings.json()) as { bookings: unknown[] }).bookings.length).toBeGreaterThan(0);
+    });
+  });
+
+  test('saving the same username again discards a session of unknown format, so the next sync completes instead of ending sessionFormatUnknown', async () => {
+    await withBankHarness(async (harness) => {
+      const { id: userId, cookie } = await member(harness, 'alice');
+      const login = await createdLogin(harness, cookie);
+      await trackedAccount(harness, login.id, userId);
+      const sealed = await sealText(harness.server.app.sessionKey, login.id, 'stored-session');
+      await harness.server.sql`update bank_logins set session_ciphertext = set_byte(${sealed}, 0, 2) where id = ${login.id}`;
+      const unknown = await storedSession(harness, login.id);
+      expect(unknown?.slice(0, 2)).toBe('02');
+      const sync = async (): Promise<LoginBody> => {
+        harness.use(fakeIngBank('initial', 'mt940', { accountKey: fakeIng.accountKey, ...syncedWindow }).exchange);
+        expect((await harness.call('POST', `/api/bank-logins/${login.id}/sync`, cookie)).status).toBe(202);
+        return settled(harness, login.id, cookie);
+      };
+      expect((await sync()).lastRun).toMatchObject({ kind: 'sync', reason: 'sessionFormatUnknown' });
+      expect(await storedSession(harness, login.id)).toBe(unknown);
+      const saved = await harness.call('PUT', `/api/bank-logins/${login.id}/credentials`, cookie, {
+        username: fakeIng.userId,
+        pin: fakeIng.pin,
+      });
+      expect(saved.status).toBe(204);
+      expect(await storedSession(harness, login.id)).toBeNull();
+      expect(await sync()).toMatchObject({
+        lastRun: { kind: 'sync', result: 'complete', reason: null },
+        accounts: [{ through: syncedWindow.to, lastResult: 'complete', lastReason: null }],
+      });
     });
   });
 

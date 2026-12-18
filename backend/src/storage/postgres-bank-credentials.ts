@@ -4,6 +4,7 @@ import { openText, sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
 import { requireReadCommitted } from './read-committed';
 import { bankLogins, users } from './schema';
+import { openStoredSession } from './stored-session';
 import { tryLoginLock } from './sync-locks';
 import { isStoredUuid } from './uuid-text';
 
@@ -19,8 +20,10 @@ export type SaveCredentialsResult = 'saved' | 'loginDuplicate' | 'syncRunning' |
 interface LockedLogin {
   readonly id: string;
   readonly userId: string | null;
+  readonly loginKey: string;
   readonly bankCode: string;
   readonly credentialsCiphertext: Uint8Array | null;
+  readonly sessionCiphertext: Uint8Array | null;
 }
 
 const missing: OpenedCredentials = Object.freeze({ kind: 'missing' });
@@ -60,8 +63,10 @@ async function lockLoginRow(tx: Transaction, loginId: string): Promise<LockedLog
     .select({
       id: bankLogins.id,
       userId: bankLogins.userId,
+      loginKey: bankLogins.loginKey,
       bankCode: bankLogins.bankCode,
       credentialsCiphertext: bankLogins.credentialsCiphertext,
+      sessionCiphertext: bankLogins.sessionCiphertext,
     })
     .from(bankLogins)
     .where(eq(bankLogins.id, loginId))
@@ -109,7 +114,7 @@ export class PostgresBankCredentials {
     if (login === undefined) return 'notFound';
     if (login.userId !== null) await tx.select({ id: users.id }).from(users).where(eq(users.id, login.userId)).for('no key update');
     if (await this.#usernameTaken(tx, login, credentials.username)) return 'loginDuplicate';
-    const keepSession = await sealedHoldsUsername(this.#key, login.id, login.credentialsCiphertext, credentials.username);
+    const keepSession = await this.#sessionKept(login, credentials.username);
     const credentialsCiphertext = await sealText(
       this.#key,
       credentialsAssociatedData(login.id),
@@ -126,6 +131,12 @@ export class PostgresBankCredentials {
       })
       .where(eq(bankLogins.id, login.id));
     return 'saved';
+  }
+
+  async #sessionKept(login: LockedLogin, username: string): Promise<boolean> {
+    if (login.sessionCiphertext === null) return false;
+    if (!(await sealedHoldsUsername(this.#key, login.id, login.credentialsCiphertext, username))) return false;
+    return (await openStoredSession(this.#key, login.loginKey, login.sessionCiphertext)).kind === 'opened';
   }
 
   async #usernameTaken(tx: Transaction, login: LockedLogin, username: string): Promise<boolean> {

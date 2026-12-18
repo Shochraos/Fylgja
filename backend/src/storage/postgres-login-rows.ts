@@ -3,9 +3,10 @@ import type { LoginState } from '../banking/account-store';
 import { isLoginState, sameLoginState } from '../banking/account-store-checks';
 import { requireValid } from '../banking/fints/checks';
 import { isSession } from '../banking/state-values';
-import { openText, sealText } from '../crypto/sealed-text';
+import { sealText } from '../crypto/sealed-text';
 import type { Database, Transaction } from './database';
 import { accounts, bankLogins, syncRuns } from './schema';
+import { openStoredSession } from './stored-session';
 
 export type SessionPolicy = 'open' | 'unopened' | 'discardUnreadable' | 'discard';
 export type Saved = 'saved' | 'halted';
@@ -36,11 +37,10 @@ export class LoginRows {
     requireValid(row, 'stateUnreadable');
     let session: string | null = null;
     if (row.ciphertext !== null && policy !== 'discard' && policy !== 'unopened') {
-      const opened = await openText(this.#key, this.#loginKey, row.ciphertext);
-      requireValid(opened.kind !== 'unknownFormat', 'sessionFormatUnknown');
-      const readable = opened.kind === 'opened' && isSession(opened.text);
-      requireValid(readable || policy === 'discardUnreadable', 'sessionUnreadable');
-      session = readable ? opened.text : null;
+      const opened = await openStoredSession(this.#key, this.#loginKey, row.ciphertext);
+      requireValid(opened.kind !== 'formatUnknown', 'sessionFormatUnknown');
+      requireValid(opened.kind === 'opened' || policy === 'discardUnreadable', 'sessionUnreadable');
+      session = opened.kind === 'opened' ? opened.session : null;
     }
     return { authHalted: row.authHalted, session, ciphertext: row.ciphertext };
   }
