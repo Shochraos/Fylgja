@@ -85,6 +85,10 @@ export interface AppContext {
   readonly runner: LoginRunner;
 }
 
+export interface AppContextOptions {
+  readonly debug?: (block: string) => void;
+}
+
 function productionTransport(): FinTSTransport {
   return createIngTransport();
 }
@@ -96,6 +100,7 @@ export function createAppContext(
   clock: () => Date,
   oidc: OidcClient = new OidcClient(),
   bankTransport: () => FinTSTransport = productionTransport,
+  options: AppContextOptions = {},
 ): AppContext {
   const bankCredentials = new PostgresBankCredentials(db, settings.sessionKey);
   const loginRuns = new PostgresLoginRuns(db);
@@ -107,6 +112,7 @@ export function createAppContext(
     productId: () => config.current().productId,
     transport: bankTransport,
     clock,
+    ...(options.debug === undefined ? {} : { debug: options.debug }),
   };
   return {
     db,

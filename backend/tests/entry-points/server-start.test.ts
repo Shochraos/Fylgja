@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serve, serverPort, startScheduler } from '../../scripts/serve';
+import { parseServeArgs, serve, serverPort, startScheduler } from '../../scripts/serve';
 import { configProblemMessage } from '../../src/config/config-messages';
 import { serverMessages } from '../../src/http/server-messages';
 import type { ServerSettings } from '../../src/http/server-settings';
@@ -42,8 +42,8 @@ function freePort(): number {
   return port;
 }
 
-function spawnServe(env: Record<string, string>) {
-  return Bun.spawn([process.execPath, '--no-env-file', script], {
+function spawnServe(env: Record<string, string>, args: readonly string[] = []) {
+  return Bun.spawn([process.execPath, '--no-env-file', script, ...args], {
     env: { TMPDIR: tmpdir(), HOME: tmpdir(), ...env },
     stdin: 'ignore',
     stdout: 'pipe',
@@ -216,6 +216,33 @@ test('creates the default config before the database wait and stops promptly on 
   }
 }, 15_000);
 
+test('reads no argument as debug off and exactly --debug as on; anything else is a usage error', () => {
+  expect(parseServeArgs([])).toEqual({ debug: false });
+  expect(parseServeArgs(['--debug'])).toEqual({ debug: true });
+  for (const args of [['--debug', '--debug'], ['--diagnose'], ['x'], ['--debug=1']]) expect(parseServeArgs(args)).toBe('usage');
+});
+
+test('refuses an unknown argument with the usage line and exit 2, before reading settings or waiting for the database', async () => {
+  const port = freePort();
+  const child = spawnServe(
+    {
+      ...databaseEnv({ ...unusedDatabase, host: '127.0.0.1', port, name: 'unreachable' }),
+      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
+      FINANCE_TRACKER_CONFIG_FILE: configPath,
+    },
+    ['--diagnose'],
+  );
+  try {
+    const code = await Promise.race([child.exited, Bun.sleep(5_000).then(() => 'timeout' as const)]);
+    expect(code).toBe(2);
+    expect(await new Response(child.stdout).text()).toBe('');
+    expect(await new Response(child.stderr).text()).toBe('Usage: serve.ts [--debug]\n');
+    expect(await readdir(folder)).toEqual([]);
+  } finally {
+    child.kill('SIGKILL');
+  }
+}, 15_000);
+
 test('listens on port 8080', () => {
   expect(serverPort).toBe(8080);
 });
@@ -277,36 +304,43 @@ describe.skipIf(!databaseAvailable)('serve', () => {
     });
   }, 60_000);
 
-  test('listens on the given port, answers /api/health and returns 0 when stopped', async () => {
-    await withTestDatabase(async (database) => {
-      const db = openDatabase(database);
-      const port = freePort();
-      const settings: ServerSettings = { database, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], configPath: '' };
-      let stopServer = () => {};
-      const stopped = new Promise<void>((resolve) => {
-        stopServer = resolve;
+  test.each([
+    ['without', undefined, ''],
+    ['with', () => {}, 'Debug trace on: every bank run prints a FinTS trace to this log.\\n'],
+  ] as const)(
+    'listens on the given port %s debug, answers /api/health and returns 0 when stopped',
+    async (_name, debug, debugLine) => {
+      await withTestDatabase(async (database) => {
+        const db = openDatabase(database);
+        const port = freePort();
+        const settings: ServerSettings = { database, sessionKey: await newKey(), publicUrl: undefined, trustedProxies: [], configPath: '' };
+        let stopServer = () => {};
+        const stopped = new Promise<void>((resolve) => {
+          stopServer = resolve;
+        });
+        const written: string[] = [];
+        const stdout = spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+          written.push(String(chunk));
+          return true;
+        });
+        try {
+          const running = serve(db, settings, await newConfigStore(), { stopped, requested: () => false }, port, undefined, debug);
+          const response = await waitForHealth(`http://127.0.0.1:${port}/api/health`);
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({ ok: true });
+          stopServer();
+          expect(await running).toBe(0);
+          const accessLine = `GET /api/health 200 \\d+ms ${requestIdPattern}`;
+          expect(written.join('')).toMatch(new RegExp(`^${debugLine}Listening on port ${port}\\.\\n${accessLine}\\n$`));
+          expect(written.join('')).toContain(`${response.headers.get('x-request-id')}\n`);
+          await expect(fetch(`http://127.0.0.1:${port}/api/health`)).rejects.toThrow();
+        } finally {
+          stdout.mockRestore();
+          stopServer();
+          await closeDatabase(db);
+        }
       });
-      const written: string[] = [];
-      const stdout = spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-        written.push(String(chunk));
-        return true;
-      });
-      try {
-        const running = serve(db, settings, await newConfigStore(), { stopped, requested: () => false }, port);
-        const response = await waitForHealth(`http://127.0.0.1:${port}/api/health`);
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ ok: true });
-        stopServer();
-        expect(await running).toBe(0);
-        const accessLine = `GET /api/health 200 \\d+ms ${requestIdPattern}`;
-        expect(written.join('')).toMatch(new RegExp(`^Listening on port ${port}\\.\\n${accessLine}\\n$`));
-        expect(written.join('')).toContain(`${response.headers.get('x-request-id')}\n`);
-        await expect(fetch(`http://127.0.0.1:${port}/api/health`)).rejects.toThrow();
-      } finally {
-        stdout.mockRestore();
-        stopServer();
-        await closeDatabase(db);
-      }
-    });
-  }, 60_000);
+    },
+    60_000,
+  );
 });

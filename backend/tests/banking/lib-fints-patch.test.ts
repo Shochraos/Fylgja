@@ -4,7 +4,7 @@ import { FinTSClient, FinTSConfig, Mt940Parser } from 'lib-fints';
 import { frameSummary } from '../../src/banking/fints/failure-stage';
 import { fakeIng, fakeIngBank, fakeWindow, privateCanary } from '../../src/banking/fints/fake-ing-bank';
 import { ingFinTsUrl } from '../../src/banking/fints/ing-transport';
-import { describeDiagnostic } from '../../src/live-check/diagnostic-trace';
+import { describeDiagnostic } from '../../src/sync-jobs/run-trace';
 import { editFirstBinary } from '../fixtures/ing-wire';
 
 test('classifies approval, stopped pages, parser errors and auth rejection with no raw output or SDK logging', () => {

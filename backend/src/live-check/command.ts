@@ -2,20 +2,20 @@ import { resolve } from 'node:path';
 import type { FinTSTransport } from 'lib-fints';
 import type { AccountStore, BankStore } from '../banking/account-store';
 import type { DepotStore } from '../banking/depot-store';
-import { syncDepots } from '../banking/depot-sync';
+import { type DepotSyncResult, syncDepots } from '../banking/depot-sync';
 import { createIngConnection, type IngConnection, type IngDepot } from '../banking/fints/ing-connection';
 import { type DiagnosticEvent, ingBankCode } from '../banking/fints/ing-reader';
 import { listLogin } from '../banking/login-listing';
-import { type AccountOutcome, syncLogin } from '../banking/login-sync';
+import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../banking/login-sync';
 import { configProblemMessage } from '../config/config-messages';
 import { certificateChecksDisabled } from '../crypto/tls-verification';
 import { readStoreSettings } from '../http/server-settings';
 import { waitingForDatabase } from '../storage/database-wait';
+import { runTrace } from '../sync-jobs/run-trace';
 import { withBankStores } from './account-database';
 import { describeAccount } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
 import { reportDepots, savedLine } from './depot-report';
-import { diagnosticTrace } from './diagnostic-trace';
 import { readImportFile } from './import-file';
 import { type ProductIdProblem, readProductId } from './product-id';
 import { type HiddenTerminal, readHidden } from './prompt';
@@ -123,7 +123,7 @@ async function readPeriod(io: LiveCheckIo, command: ReadCommand, config: LiveCon
   const reads = config.accounts.map(({ accountKey }) => ({ accountKey, from: command.from, to: command.to }));
   const result = await syncLogin(store, ingBankCode, reads, connection);
   const code = result.kind === 'synced' ? reportAccounts(io, command, result.accounts) : report(io, result, unfinishedRead);
-  if (command.diagnose) for (const line of diagnosticTrace(events, result)) io.out(line);
+  if (command.diagnose) for (const line of runTrace(events, reasonsOf(result))) io.out(line);
   return code;
 }
 
@@ -143,8 +143,14 @@ async function readAndSaveDepots(
     result.kind === 'synced'
       ? reportDepots(result.depots, io.out, (failure, prefix) => report(io, failure, unfinishedDepot, prefix))
       : report(io, result, unfinishedDepot);
-  if (command.diagnose) for (const line of diagnosticTrace(events, result)) io.out(line);
+  if (command.diagnose) for (const line of runTrace(events, reasonsOf(result))) io.out(line);
   return code;
+}
+
+function reasonsOf(result: LoginSyncResult | DepotSyncResult): readonly string[] {
+  if (result.kind !== 'synced') return 'reason' in result ? [result.reason] : [];
+  const outcomes = 'accounts' in result ? result.accounts : result.depots;
+  return outcomes.flatMap((outcome) => ('reason' in outcome.result ? [outcome.result.reason] : []));
 }
 
 function reportAccounts(io: LiveCheckIo, command: ReadCommand, outcomes: readonly AccountOutcome[]): number {

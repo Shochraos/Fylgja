@@ -1,6 +1,6 @@
-import type { DepotSyncResult } from '../banking/depot-sync';
 import type { DiagnosticEvent, FrameSummary, HeaderSummary, Mt535FrameSummary, SegmentSummary } from '../banking/fints/ing-reader';
-import type { LoginSyncResult } from '../banking/login-sync';
+import type { RunKind } from '../banking/run-kind';
+import type { RunSummary } from '../banking/run-summary';
 
 const noExchange = 'No messages were exchanged with ING.';
 const replyFailures = { unreadable: '(unreadable body)', failed: '(no usable FinTS reply)' } as const;
@@ -10,12 +10,6 @@ const stagedReasons: ReadonlySet<string> = new Set(['unexpectedError', 'statemen
 
 function isFrameEvent(event: DiagnosticEvent): event is FrameSummary | Mt535FrameSummary {
   return event.kind === 'mt940Frame' || event.kind === 'mt942Frame' || event.kind === 'mt535Frame';
-}
-
-function resultReasons(result: LoginSyncResult | DepotSyncResult): readonly string[] {
-  if (result.kind !== 'synced') return 'reason' in result ? [result.reason] : [];
-  const outcomes = 'accounts' in result ? result.accounts : result.depots;
-  return outcomes.flatMap((outcome) => ('reason' in outcome.result ? [outcome.result.reason] : []));
 }
 
 function tracedEvents(events: readonly DiagnosticEvent[], reasons: readonly string[]): readonly DiagnosticEvent[] {
@@ -73,6 +67,12 @@ export function describeDiagnostic(event: DiagnosticEvent): string {
   return `#${index} sent ${describeSegments(sent)} | reply ${unusable ?? describeSegments(reply)} | header ${unusable ? 'unavailable' : flags}`;
 }
 
-export function diagnosticTrace(events: readonly DiagnosticEvent[], result: LoginSyncResult | DepotSyncResult): readonly string[] {
-  return describeTrace(tracedEvents(events, resultReasons(result)));
+export function runTrace(events: readonly DiagnosticEvent[], reasons: readonly string[]): readonly string[] {
+  return describeTrace(tracedEvents(events, reasons));
+}
+
+export function debugBlock(kind: RunKind, loginId: string, summary: RunSummary, lines: readonly string[]): string {
+  const reason = summary.reason === null ? '' : ` (${summary.reason})`;
+  const header = `${kind} run of bank login ${loginId} ended ${summary.result}${reason}`;
+  return [header, ...lines].map((line) => `debug: ${line}\n`).join('');
 }
