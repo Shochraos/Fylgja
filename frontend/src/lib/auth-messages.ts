@@ -60,6 +60,14 @@ const messages: Partial<Record<ApiReason, string>> = {
   categoryBuiltIn: 'Transfer cannot be changed.',
   categoryLimitReached: 'You already have 100 categories. Delete one to add another.',
   eventLimitReached: 'You can plan up to 200 events. Delete one to add another.',
+  importUnreadable: "Finance Tracker can't read this file. Use the CSV export from ING online banking.",
+  importAccountMismatch: 'This file belongs to a different account.',
+  importCurrencyMismatch: 'This file uses a different currency than the account.',
+  importFormatUnsupported: 'Finance Tracker can only import ING exports so far.',
+  importTooLarge: 'This file is too large. Export a shorter period.',
+  importGap: "The file doesn't reach the history already stored. Export a period that ends today.",
+  importBalanceMismatch: "The balances in this file don't match the stored bookings. Nothing was imported.",
+  importFailed: "The import couldn't be saved. Nothing was imported.",
 };
 
 /** The fixed user text for `reason`; any unknown value gets the generic text. */
