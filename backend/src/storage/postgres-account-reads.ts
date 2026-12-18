@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, lt, lte, or, type SQL, sql } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { AccountKind } from '../banking/account-kind';
+import type { ReadKind } from '../banking/read-kind';
 import type { BookingCursor } from '../read-api/booking-cursor';
 import type { Database } from './database';
 import { accountDisplayName } from './item-display-name';
@@ -38,6 +39,7 @@ export interface RunSummary {
 }
 
 export interface RunRecord extends RunSummary {
+  readonly kind: ReadKind;
   readonly windowFrom: string;
   readonly windowTo: string;
   readonly added: number | null;
@@ -222,7 +224,13 @@ export class PostgresAccountReads {
 
   runs(accountId: string, limit: number): Promise<readonly RunRecord[]> {
     return this.#db
-      .select({ ...runSummaryColumns, windowFrom: syncRuns.windowFrom, windowTo: syncRuns.windowTo, added: syncRuns.added })
+      .select({
+        kind: syncRuns.kind,
+        ...runSummaryColumns,
+        windowFrom: syncRuns.windowFrom,
+        windowTo: syncRuns.windowTo,
+        added: syncRuns.added,
+      })
       .from(syncRuns)
       .where(eq(syncRuns.accountId, accountId))
       .orderBy(desc(syncRuns.startedAt), desc(syncRuns.id))
@@ -242,7 +250,7 @@ export class PostgresAccountReads {
     const rows = await this.#db
       .selectDistinctOn([syncRuns.accountId], { accountId: syncRuns.accountId, ...runSummaryColumns })
       .from(syncRuns)
-      .where(inArray(syncRuns.accountId, [...ids]))
+      .where(and(inArray(syncRuns.accountId, [...ids]), eq(syncRuns.kind, 'sync')))
       .orderBy(syncRuns.accountId, desc(syncRuns.startedAt), desc(syncRuns.id));
     return new Map(rows.map(({ accountId, ...run }) => [accountId, run]));
   }

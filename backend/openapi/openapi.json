@@ -1387,6 +1387,13 @@
                               }
                             ]
                           },
+                          "kind": {
+                            "enum": [
+                              "sync",
+                              "import"
+                            ],
+                            "type": "string"
+                          },
                           "reason": {
                             "type": [
                               "string",
@@ -1416,6 +1423,7 @@
                           }
                         },
                         "required": [
+                          "kind",
                           "startedAt",
                           "finishedAt",
                           "windowFrom",

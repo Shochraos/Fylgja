@@ -62,7 +62,7 @@ interface BankRead {
   readonly day: string;
   readonly amountMinor: bigint;
   readonly window: DayWindow;
-  readonly finishedAt: Date | null;
+  readonly syncFinishedAt: Date | null;
 }
 
 interface BankReadSummary {
@@ -111,7 +111,7 @@ function summarize(reads: readonly BankRead[]): Map<string, BankReadSummary> {
   for (const read of reads) {
     const summary = summaries.get(read.accountId) ?? { anchor: read, windows: [], lastCompleteSync: null };
     summary.windows.push(read.window);
-    summary.lastCompleteSync = laterSync(summary.lastCompleteSync, read.finishedAt);
+    summary.lastCompleteSync = laterSync(summary.lastCompleteSync, read.syncFinishedAt);
     if (isNewer(read, summary.anchor)) summary.anchor = read;
     summaries.set(read.accountId, summary);
   }
@@ -234,12 +234,17 @@ async function bankReads(tx: Transaction, ids: readonly string[]): Promise<BankR
       amountMinor: closingBalances.amountMinor,
       from: syncRuns.windowFrom,
       to: syncRuns.windowTo,
+      kind: syncRuns.kind,
       finishedAt: syncRuns.finishedAt,
     })
     .from(closingBalances)
     .innerJoin(syncRuns, eq(syncRuns.id, closingBalances.syncRunId))
     .where(inArray(closingBalances.accountId, [...ids]));
-  return rows.map(({ from, to, ...read }) => ({ ...read, window: { from, to } }));
+  return rows.map(({ from, to, kind, finishedAt, ...read }) => ({
+    ...read,
+    window: { from, to },
+    syncFinishedAt: kind === 'sync' ? finishedAt : null,
+  }));
 }
 
 async function currentBalances(tx: Transaction, ids: readonly string[]): Promise<Map<string, { amountMinor: bigint; observedAt: Date }>> {

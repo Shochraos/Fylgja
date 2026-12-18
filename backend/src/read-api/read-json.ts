@@ -74,6 +74,7 @@ export function recentEntryJson(entry: TransactionEntry) {
 
 export function runJson(run: RunRecord) {
   return {
+    kind: run.kind,
     startedAt: run.startedAt.toISOString(),
     finishedAt: timestamp(run.finishedAt),
     windowFrom: run.windowFrom,

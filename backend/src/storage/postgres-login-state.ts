@@ -139,9 +139,12 @@ export class PostgresLoginState {
       .selectDistinctOn([syncRuns.accountId], { accountId: syncRuns.accountId, result: syncRuns.result, reason: syncRuns.reason })
       .from(syncRuns)
       .where(
-        inArray(
-          syncRuns.accountId,
-          rows.map((row) => row.id),
+        and(
+          inArray(
+            syncRuns.accountId,
+            rows.map((row) => row.id),
+          ),
+          eq(syncRuns.kind, 'sync'),
         ),
       )
       .orderBy(syncRuns.accountId, desc(syncRuns.startedAt), desc(syncRuns.id));

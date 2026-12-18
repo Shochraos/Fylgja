@@ -1,5 +1,6 @@
 import type {
   AccountFailure,
+  AccountRunOptions,
   AccountState,
   AccountTransaction,
   BankStore,
@@ -376,6 +377,7 @@ export class MemoryAccountStore implements BankStore {
     accountKey: string,
     window: DateRange | null,
     op: (tx: AccountTransaction) => Promise<R>,
+    _options?: AccountRunOptions,
   ): Promise<R | AccountFailure> {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
     if (rejected) return rejected;

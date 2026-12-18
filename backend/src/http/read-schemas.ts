@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { accountKinds } from '../banking/account-kind';
+import { readKinds } from '../banking/read-kind';
 
 const amountMinor = z.string().regex(/^-?(0|[1-9][0-9]*)$/);
 
@@ -101,6 +102,7 @@ const recentPending = z.object({
 });
 
 const run = z.object({
+  kind: z.enum(readKinds),
   startedAt: timestamp,
   finishedAt: timestamp.nullable(),
   windowFrom: calendarDate,

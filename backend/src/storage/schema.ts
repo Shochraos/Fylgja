@@ -20,6 +20,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { accountKinds } from '../banking/account-kind';
 import { bankKinds, entryKinds } from '../banking/listed-entry';
+import { readKinds } from '../banking/read-kind';
 import { runKinds } from '../banking/run-kind';
 import { builtInCategories, colourSlots } from '../categories/category-rules';
 import { eventRepeats, spendingBases } from '../forecast/forecast-types';
@@ -179,19 +180,24 @@ export const bankLoginListing = pgTable(
   ],
 );
 
-export const syncRuns = pgTable('sync_runs', {
-  id: runId('id').primaryKey().generatedAlwaysAsIdentity(),
-  accountId: uuid('account_id')
-    .notNull()
-    .references(() => accounts.id),
-  startedAt: timestamptz('started_at').notNull(),
-  finishedAt: timestamptz('finished_at'),
-  windowFrom: day('window_from').notNull(),
-  windowTo: day('window_to').notNull(),
-  result: text('result'),
-  reason: text('reason'),
-  added: integer('added'),
-});
+export const syncRuns = pgTable(
+  'sync_runs',
+  {
+    id: runId('id').primaryKey().generatedAlwaysAsIdentity(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    kind: text('kind', { enum: readKinds }).notNull().default('sync'),
+    startedAt: timestamptz('started_at').notNull(),
+    finishedAt: timestamptz('finished_at'),
+    windowFrom: day('window_from').notNull(),
+    windowTo: day('window_to').notNull(),
+    result: text('result'),
+    reason: text('reason'),
+    added: integer('added'),
+  },
+  (table) => [check('sync_runs_kind_check', sql`${table.kind} in (${quotedList(readKinds)})`)],
+);
 
 export const bookings = pgTable(
   'bookings',
