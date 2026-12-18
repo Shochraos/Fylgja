@@ -230,9 +230,10 @@ function DeleteEvent({ event, onDeleted }: { readonly event: PlannedEvent; reado
   const remove = useDeleteEvent();
   return (
     <AlertDialog
-      onOpenChange={(open) => {
-        // A failure belongs to the confirmation it was shown in: the next one starts clean.
-        if (!open && remove.isError) remove.reset();
+      onOpenChange={() => {
+        // A failure belongs to the confirmation it was shown in, also one that answered after it closed: each opening
+        // and closing starts clean. A pending or finished delete keeps its state, which closes the edit dialog.
+        if (remove.isError) remove.reset();
       }}
     >
       <AlertDialogTrigger asChild>

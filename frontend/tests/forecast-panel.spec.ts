@@ -366,6 +366,91 @@ test('a save that fails while a later one waits keeps its typed value and error,
   await expect(rate).not.toHaveAttribute('aria-invalid', 'true');
 });
 
+test('a change made while the forecast reads again after a save is saved too, with the first change', async ({ page }) => {
+  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const handlers = forecastApi({ today, assumptions: stored }).handlers;
+  const read = handlers['GET /api/forecast'];
+  const write = handlers['PUT /api/forecast/assumptions'];
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let saved = false;
+  let heldReads = 0;
+  const api = await mockApi(page, {
+    ...handlers,
+    'PUT /api/forecast/assumptions': (request: MockRequest) => {
+      saved = true;
+      return write === undefined ? ok(null) : write(request);
+    },
+    // The forecast's reread after the first save waits until the second change is made.
+    'GET /api/forecast': async (request: MockRequest) => {
+      if (saved) {
+        heldReads += 1;
+        await held;
+      }
+      return read === undefined ? ok(null) : read(request);
+    },
+  });
+  await page.goto('/forecast');
+
+  const assumptions = section(page, 'Assumptions');
+  const income = assumptions.getByRole('textbox', { name: 'Monthly income' });
+  const rate = assumptions.getByRole('textbox', { name: 'Investment return per year' });
+  await expect(income).toHaveValue('2,500.00');
+  await income.fill('3000');
+  await income.press('Enter');
+  await expect.poll(() => heldReads).toBeGreaterThan(0);
+  await rate.fill('8');
+  await rate.press('Enter');
+  release();
+
+  await expect.poll(() => assumptionWrites(api)).toHaveLength(2);
+  expect(assumptionWrites(api)[1]).toEqual({ ...stored, monthlyIncomeMinor: '300000', investmentReturn: '8' });
+  await expect(income).toHaveValue('3,000.00');
+  await expect(rate).toHaveValue('8');
+  await expect(rate).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(assumptions.getByText(messageFor('unknown'), { exact: true })).toHaveCount(0);
+});
+
+test('a failed save does not overwrite a later save of the same field that succeeded', async ({ page }) => {
+  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const handlers = forecastApi({ today, assumptions: stored }).handlers;
+  const write = handlers['PUT /api/forecast/assumptions'];
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let puts = 0;
+  const api = await mockApi(page, {
+    ...handlers,
+    'PUT /api/forecast/assumptions': async (request: MockRequest) => {
+      puts += 1;
+      if (puts === 1) {
+        await held;
+        return { status: 500, json: { error: 'internalError' } };
+      }
+      return write === undefined ? ok(null) : write(request);
+    },
+  });
+  await page.goto('/forecast');
+
+  const income = section(page, 'Assumptions').getByRole('textbox', { name: 'Monthly income' });
+  await expect(income).toHaveValue('2,500.00');
+  await income.fill('3000');
+  await income.press('Enter');
+  await expect.poll(() => puts).toBe(1);
+  await income.fill('4000');
+  await income.press('Enter');
+  release();
+
+  await expect.poll(() => assumptionWrites(api)).toHaveLength(2);
+  expect(assumptionWrites(api)[1]).toEqual({ ...stored, monthlyIncomeMinor: '400000' });
+  await expect(income).toHaveValue('4,000.00');
+  await expect(income).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(income).toHaveAccessibleDescription(`Leave empty to use your average income, ${euros('210000')} a month.`);
+});
+
 test('a basis choice saves over the forecast assumptions when their own read failed', async ({ page }) => {
   const api = await mockApi(page, {
     ...forecastApi({ today }).handlers,
@@ -488,6 +573,44 @@ test('a failed delete says why, and the confirmation opens again without it', as
   await dialog.getByRole('button', { name: 'Delete event' }).click();
   await expect(confirm.getByText('It leaves the forecast.', { exact: true })).toBeVisible();
   await expect(failure).toHaveCount(0);
+});
+
+test('a delete that fails after its confirmation was closed shows nothing when it opens again', async ({ page }) => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let deletes = 0;
+  let answered = false;
+  await mockApi(page, {
+    ...forecastApi({ today }).handlers,
+    'DELETE /api/forecast/events/:id': async () => {
+      deletes += 1;
+      await held;
+      answered = true;
+      return { status: 500, json: { error: 'internalError' } };
+    },
+  });
+  await page.goto('/forecast');
+
+  await section(page, 'Planned events')
+    .getByRole('button', { name: /^Testgarage Car Service/ })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Edit planned event' });
+  await dialog.getByRole('button', { name: 'Delete event' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Delete Testgarage Car Service?' });
+  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect.poll(() => deletes).toBe(1);
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  release();
+  await expect.poll(() => answered).toBe(true);
+  // The failure reaches the page after its answer.
+  await page.waitForTimeout(500);
+
+  await dialog.getByRole('button', { name: 'Delete event' }).click();
+  await expect(confirm.getByText('It leaves the forecast.', { exact: true })).toBeVisible();
+  await expect(confirm.getByText(messageFor('internalError'), { exact: true })).toHaveCount(0);
 });
 
 test('a yearly event shows its next day, on 28 February in years without the 29th, and a once event before today says Past', async ({

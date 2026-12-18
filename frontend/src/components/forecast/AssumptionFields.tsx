@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useId, useState } from 'react';
+import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -144,6 +144,8 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
   const [problem, setProblem] = useState<string | null>(null);
   /** The text whose save failed, while it is still in the field: leaving the field does not send it again. */
   const [failedText, setFailedText] = useState<string | null>(null);
+  /** Counts typing and saves: a failure of an earlier save no longer speaks for the field. */
+  const attempt = useRef(0);
   // Adjusting state while rendering: a saved or reread value replaces what was typed, unless its save failed.
   if (shown !== showing) {
     setShowing(shown);
@@ -161,6 +163,8 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
     }
     setProblem(null);
     setFailedText(null);
+    attempt.current += 1;
+    const save = attempt.current;
     if (reading.change === null) {
       setText(shown);
       return;
@@ -169,6 +173,7 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
     // The stored value comes back in the cache; the field keeps what was typed, to correct or send again with Enter.
     onChange(reading.change, {
       onFailure: (error) => {
+        if (attempt.current !== save) return;
         setText(typed);
         setFailedText(typed);
         setProblem(messageFor(reasonOf(error)));
@@ -200,6 +205,7 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
           onChange={(event) => {
             setText(event.target.value);
             setFailedText(null);
+            attempt.current += 1;
           }}
           onBlur={onBlur}
           onKeyDown={onKeyDown}
