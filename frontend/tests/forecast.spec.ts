@@ -4,6 +4,7 @@ import type { DashboardViewOptions, ForecastViewOptions } from '../src/lib/view-
 import {
   type ForecastDaysResponse,
   type ForecastEntry,
+  fixtureAssumptions,
   fixtureCodeGroup,
   fixtureForecast,
   fixtureForecastDays,
@@ -157,7 +158,8 @@ test.describe('summary', () => {
       `${compactEuros(figures.lowMinor)} to ${compactEuros(figures.highMinor)}`,
       signedEuros(figures.savedPerMonthMinor),
       signedEuros(figures.investmentGrowthMinor),
-      euros(figures.lowestCash.amountMinor),
+      // The horizon's lowest cash falls below the warning, which screen readers hear too.
+      `${euros(figures.lowestCash.amountMinor)}, below your warning`,
     ]);
 
     await expect(horizon(page).getByRole('radio', { name: '12 months' })).toHaveAttribute('aria-checked', 'true');
@@ -253,13 +255,17 @@ test.describe('summary', () => {
     const forecast = fixtureForecast(12, today);
     const horizonMonth = forecast.months.at(-1)?.month ?? '';
     await mockApi(page, {
-      ...forecastApi({ today }).handlers,
+      ...forecastApi({ today, assumptions: { ...fixtureAssumptions(today), investmentReturn: '-2.5' } }).handlers,
       'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }),
     });
     await page.goto('/forecast');
 
     const card = summary(page);
     await expect(card.getByRole('heading', { name: 'Net worth in 12 months', level: 2 })).toBeVisible();
+    // A falling return reads with a true minus.
+    await expect(
+      card.getByText('Estimate if you keep spending like in the last 3 months with a \u22122.5 % return a year', { exact: true }),
+    ).toBeVisible();
     await expect(card.getByText('••••', { exact: true }).first()).toBeVisible();
     await expect(card.locator('dt')).toHaveCount(4);
     await expect(chart(card)).toHaveAccessibleName(new RegExp(monthYear(horizonMonth, 'long')));
@@ -367,7 +373,12 @@ test.describe('month grid and calendar', () => {
     const calm = forecast.months.findIndex(({ belowWarning }) => !belowWarning);
     expect(warned).toBeGreaterThanOrEqual(0);
     await expect(warningIcon(tiles(page).nth(warned))).toBeVisible();
+    await expect(tiles(page).nth(warned)).toHaveAccessibleName(
+      new RegExp(`Low ${escaped(euros(forecast.months[warned]?.cashLow.amountMinor ?? '0'))}, below your warning`),
+    );
     await expect(tiles(page).nth(calm)).toContainText('Low ');
+    await expect(tiles(page).nth(calm)).toHaveAccessibleName(/Low /);
+    await expect(tiles(page).nth(calm)).not.toHaveAccessibleName(/below your warning/);
     await expect(warningIcon(tiles(page).nth(calm))).toHaveCount(0);
 
     // A month with a planned event says so to screen readers; one without says nothing.

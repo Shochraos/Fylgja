@@ -55,7 +55,9 @@ export function ForecastMonthTile({ figures, currency, scale, pressed, onSelect 
       {figures.belowWarning ? (
         <span className="flex items-center gap-1 text-xs font-medium text-warning-foreground tabular-nums">
           <TriangleAlertIcon aria-hidden="true" strokeWidth={2} className="size-3" />
-          Low {shown(figures.cashLow.amountMinor, currency)}
+          {/* One text for screen readers: a hidden clause beside the visible one would be read after a pause. */}
+          <span aria-hidden="true">Low {shown(figures.cashLow.amountMinor, currency)}</span>
+          <span className="sr-only">Low {shown(figures.cashLow.amountMinor, currency)}, below your warning</span>
         </span>
       ) : (
         <span className="text-xs text-muted-foreground tabular-nums">Low {shown(figures.cashLow.amountMinor, currency)}</span>

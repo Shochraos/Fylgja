@@ -178,6 +178,7 @@ function Stat({ label, children, warns = false }: StatProps) {
       <dd className={cn('mt-1 flex items-center gap-1 font-medium tabular-nums', warns && 'text-warning-foreground')}>
         {warns ? <TriangleAlertIcon aria-hidden="true" strokeWidth={2} className="size-4" /> : null}
         {children}
+        {warns ? <span className="sr-only">, below your warning</span> : null}
       </dd>
     </div>
   );

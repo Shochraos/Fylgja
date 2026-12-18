@@ -99,7 +99,8 @@ export function summaryDescription(forecast: ReadyForecast, format: (minor: stri
   let text = `Estimate if you keep spending like ${basisPhrase(forecast.basis)}`;
   if (monthlyIncomeMinor !== null) text += `, with ${format(monthlyIncomeMinor)} income a month`;
   if (investmentReturn !== '0') {
-    const rate = showReturn(investmentReturn, separatorsOf(locale, forecast.currency).decimal);
+    // The input keeps an ASCII minus (`showReturn`); text reads with a true one.
+    const rate = showReturn(investmentReturn, separatorsOf(locale, forecast.currency).decimal).replace('-', '\u2212');
     text += `${monthlyIncomeMinor === null ? ' with' : ' and'} a ${rate} % return a year`;
   }
   return text;
