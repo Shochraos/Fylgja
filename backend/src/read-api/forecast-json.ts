@@ -39,6 +39,7 @@ function monthJson(month: ForecastMonth) {
     investmentGrowthMinor: amount(month.investmentGrowthMinor),
     cashStartMinor: amount(month.cashStartMinor),
     cashEndMinor: amount(month.cashEndMinor),
+    cashByDayMinor: month.cashByDay.map(amount),
     cashLow: dayAmount(month.cashLow),
     belowWarning: month.belowWarning,
     plannedEvents: month.plannedEvents,

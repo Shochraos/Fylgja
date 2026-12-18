@@ -29,6 +29,11 @@ export type CategoriesResponse = InferResponseType<Api['api']['categories']['$ge
 export type ForecastDaysResponse = InferResponseType<Api['api']['forecast']['days']['$get'], 200>;
 export type ForecastUpcomingResponse = InferResponseType<Api['api']['forecast']['upcoming']['$get'], 200>;
 export type ForecastEntry = Extract<ForecastUpcomingResponse, { status: 'ready' }>['entries'][number];
+export type ForecastResponse = InferResponseType<Api['api']['forecast']['$get'], 200>;
+export type ReadyForecastResponse = Extract<ForecastResponse, { status: 'ready' }>;
+export type ForecastAssumptions = InferResponseType<Api['api']['forecast']['assumptions']['$get'], 200>['assumptions'];
+export type PlannedEventsResponse = InferResponseType<Api['api']['forecast']['events']['$get'], 200>;
+export type PlannedEventFixture = PlannedEventsResponse['events'][number];
 
 export const fixtureUser: MeResponse['user'] = {
   id: '0b6c1a52-3f0e-4d7a-9c2b-5e8f1d4a7c01',
@@ -561,6 +566,224 @@ export function fixtureForecastUpcoming(today: string = todayInBerlin()): Foreca
 
 /** The forecast's answer before two complete months of history. */
 export const fixtureNotEnoughHistory = { status: 'notEnoughHistory', completeMonths: 1, requiredMonths: 2 } as const;
+
+/** `month` (`YYYY-MM`) moved by `count` months. */
+function monthsOn(month: string, count: number): string {
+  const [year = 0, monthNumber = 0] = month.split('-').map(Number);
+  return new Date(Date.UTC(year, monthNumber - 1 + count, 1)).toISOString().slice(0, 7);
+}
+
+const carServiceEventId = '8a7b6c5d-4e3f-4a2b-9c1d-0e9f8a7b6c5d';
+const bonusEventId = '9b8c7d6e-5f4a-4b3c-8d2e-1f0a9b8c7d6e';
+
+/**
+ * Two planned events seen on `today`, by day: a yearly bonus that started a year before its next day, the 15th five
+ * months on, and a car service once, on the 10th two months on.
+ */
+export function fixturePlannedEvents(today: string = todayInBerlin()): PlannedEventFixture[] {
+  const month = today.slice(0, 7);
+  const bonusMonth = monthsOn(month, 5 - 12);
+  return [
+    { id: bonusEventId, name: 'Alpha Employer Bonus', day: `${bonusMonth}-15`, amountMinor: '120000', currency: 'EUR', repeat: 'yearly' },
+    {
+      id: carServiceEventId,
+      name: 'Testgarage Car Service',
+      day: `${monthsOn(month, 2)}-10`,
+      amountMinor: '-65000',
+      currency: 'EUR',
+      repeat: 'once',
+    },
+  ];
+}
+
+/** The overview's EUR net worth and its investments: where the forecast starts. */
+const [startTotal] = fixtureOverview.netWorth.totals;
+const startNetWorth = BigInt(startTotal?.total.amountMinor ?? '0');
+const startInvestments = BigInt(startTotal?.split.investments?.amountMinor ?? '0');
+
+/** The spending bases of two and a half synced months: last month and three months, not twelve. */
+const fixtureBases: ReadyForecastResponse['bases'] = [
+  { basis: 'lastMonth', available: true, incomeMinor: '210000', spendingMinor: '172530' },
+  { basis: '3m', available: true, incomeMinor: '210000', spendingMinor: '168900' },
+  { basis: '12m', available: false, incomeMinor: null, spendingMinor: null },
+];
+
+/** The basis the stored one falls back to when it lacks history: the longest available, as the API chooses. */
+function effectiveBasis(stored: ForecastAssumptions['spendingBasis']): ForecastAssumptions['spendingBasis'] {
+  const available = fixtureBases.filter(({ available }) => available).map(({ basis }) => basis);
+  return available.includes(stored) ? stored : (available.at(-1) ?? 'lastMonth');
+}
+
+/** The days of the planned events after `today` through `lastDay`, as the API repeats them. */
+function eventDays(events: readonly PlannedEventFixture[], today: string, lastDay: string): string[] {
+  const days: string[] = [];
+  for (const event of events) {
+    const candidates =
+      event.repeat === 'once'
+        ? [event.day]
+        : Array.from({ length: Number(lastDay.slice(0, 4)) - Number(today.slice(0, 4)) + 1 }, (_, index) => {
+            const day = `${Number(today.slice(0, 4)) + index}${event.day.slice(4)}`;
+            return day.endsWith('-02-29') && !daysOf(day.slice(0, 7)).includes(day) ? day.replace('-29', '-28') : day;
+          }).filter((day) => day >= event.day);
+    days.push(...candidates.filter((day) => day > today && day <= lastDay));
+  }
+  return days;
+}
+
+/** The planned events' order in the API's answers: by day, then name, then ID. */
+export function byDayThenName(a: PlannedEventFixture, b: PlannedEventFixture): number {
+  const left = [a.day, a.name, a.id];
+  const right = [b.day, b.name, b.id];
+  const index = left.findIndex((value, position) => value !== right[position]);
+  if (index === -1) return 0;
+  return (left[index] ?? '') < (right[index] ?? '') ? -1 : 1;
+}
+
+/** The return in hundredths of a percent: `"5.25"` → 525. */
+function returnHundredths(rate: string): bigint {
+  const negative = rate.startsWith('-');
+  const [whole = '0', fraction = ''] = rate.replace('-', '').split('.');
+  const hundredths = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
+  return negative ? -hundredths : hundredths;
+}
+
+type ForecastMonthFigures = ReadyForecastResponse['months'][number];
+
+interface ProjectedCash {
+  readonly months: ForecastMonthFigures[];
+  readonly lowest: { readonly day: string; readonly amountMinor: string } | null;
+}
+
+/**
+ * The current month and the next `months`: the cash of each day after `today` from the movement `fixtureForecastDays`
+ * draws (`projectedOn`), the net worth moving with the cash plus a simple monthly return on the investments, and a
+ * range that widens by €15 a day. Planned events count in their month but move no figure, so the month tiles stay in
+ * step with the calendar's days.
+ */
+function projectedMonths(months: number, today: string, settings: FixtureForecastSettings): ProjectedCash {
+  const startCash = trendAccountsTotal;
+  const listed = Array.from({ length: months + 1 }, (_, index) => monthsOn(today.slice(0, 7), index));
+  const lastDay = daysOf(listed.at(-1) ?? today.slice(0, 7)).at(-1) ?? today;
+  const planned = eventDays(settings.events, today, lastDay);
+  const warning = settings.assumptions.cashWarningMinor;
+  const rate = returnHundredths(settings.assumptions.investmentReturn);
+  let cash = startCash;
+  let daysAhead = 0n;
+  let previous = { netWorth: startNetWorth, cash: startCash };
+  let lowest: ProjectedCash['lowest'] = null;
+  const figures = listed.map((month, index): ForecastMonthFigures => {
+    const cashByDay: string[] = [];
+    let low: { day: string; amountMinor: string } | null = null;
+    for (const day of daysOf(month).filter((day) => day > today)) {
+      cash += movementOn(dayNumberOf(day));
+      daysAhead += 1n;
+      cashByDay.push(cash.toString());
+      if (low === null || cash < BigInt(low.amountMinor)) low = { day, amountMinor: cash.toString() };
+    }
+    if (low !== null && (lowest === null || BigInt(low.amountMinor) < BigInt(lowest.amountMinor))) lowest = low;
+    const cashLow = low ?? { day: today, amountMinor: startCash.toString() };
+    const growth = (startInvestments * rate * BigInt(index)) / 120_000n;
+    const netWorth = startNetWorth + (cash - startCash) + growth;
+    const half = 1_500n * daysAhead;
+    const monthFigures: ForecastMonthFigures = {
+      month,
+      current: index === 0,
+      netWorthMinor: netWorth.toString(),
+      changeMinor: (netWorth - previous.netWorth).toString(),
+      lowMinor: (netWorth - half).toString(),
+      highMinor: (netWorth + half).toString(),
+      investmentGrowthMinor: growth.toString(),
+      cashStartMinor: previous.cash.toString(),
+      cashEndMinor: cash.toString(),
+      cashByDayMinor: cashByDay,
+      cashLow,
+      belowWarning: warning !== null && BigInt(cashLow.amountMinor) < BigInt(warning),
+      plannedEvents: planned.filter((day) => day.startsWith(month)).length,
+    };
+    previous = { netWorth, cash };
+    return monthFigures;
+  });
+  return { months: figures, lowest };
+}
+
+/** What the forecast reads besides the movement: the stored assumptions and planned events. */
+export interface FixtureForecastSettings {
+  readonly assumptions: ForecastAssumptions;
+  readonly events: readonly PlannedEventFixture[];
+}
+
+/**
+ * The default assumptions seen on `today`: the stored default basis (3 months), no income set, a 5 % return, and a
+ * cash warning on the next €100 above the lowest cash of the current and the next month, so exactly the month with
+ * that low (each later month's low lies higher) is below the warning.
+ */
+export function fixtureAssumptions(today: string = todayInBerlin()): ForecastAssumptions {
+  const base: ForecastAssumptions = { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '5', cashWarningMinor: null };
+  const lows = projectedMonths(1, today, { assumptions: base, events: [] }).months.map(({ cashLow }) => BigInt(cashLow.amountMinor));
+  let low = trendAccountsTotal;
+  for (const [index, amount] of lows.entries()) if (index === 0 || amount < low) low = amount;
+  return { ...base, cashWarningMinor: ((low / 10_000n + 1n) * 10_000n).toString() };
+}
+
+/**
+ * The forecast of the current month and the next `months` for the default trend accounts, seen on `today`: starting at
+ * the overview's EUR net worth and the trend accounts' cash, with the cash of every day as `fixtureForecastDays` has
+ * it, the bases of `fixtureBases` and the basis the stored one falls back to, and `settings`' assumptions and events.
+ */
+export function fixtureForecast(
+  months: number,
+  today: string = todayInBerlin(),
+  settings: FixtureForecastSettings = { assumptions: fixtureAssumptions(today), events: fixturePlannedEvents(today) },
+): ReadyForecastResponse {
+  const { assumptions, events } = settings;
+  const projected = projectedMonths(months, today, settings);
+  const basis = effectiveBasis(assumptions.spendingBasis);
+  const figures = fixtureBases.find((entry) => entry.basis === basis);
+  const incomeMinor = assumptions.monthlyIncomeMinor ?? figures?.incomeMinor ?? '0';
+  const spendingMinor = figures?.spendingMinor ?? '0';
+  const savedMinor = (BigInt(incomeMinor) - BigInt(spendingMinor)).toString();
+  const horizon = projected.months.at(-1);
+  if (horizon === undefined) throw new RangeError('A forecast lists at least the current month.');
+  return {
+    status: 'ready',
+    currency: 'EUR',
+    today,
+    start: {
+      netWorthMinor: startNetWorth.toString(),
+      cashMinor: trendAccountsTotal.toString(),
+      investmentsMinor: startInvestments.toString(),
+    },
+    missing: [],
+    bases: fixtureBases,
+    basis,
+    assumptions,
+    incomeMinor,
+    spendingMinor,
+    savedMinor,
+    months: projected.months,
+    summary: {
+      netWorthMinor: horizon.netWorthMinor,
+      changeMinor: (BigInt(horizon.netWorthMinor) - startNetWorth).toString(),
+      lowMinor: horizon.lowMinor,
+      highMinor: horizon.highMinor,
+      savedPerMonthMinor: savedMinor,
+      investmentGrowthMinor: horizon.investmentGrowthMinor,
+      lowestCash: projected.lowest ?? { day: today, amountMinor: trendAccountsTotal.toString() },
+    },
+    recurring: [
+      {
+        id: salarySourceId,
+        accountId: everydayAccountId,
+        kind: 'income',
+        name: 'Salary',
+        amountMinor: '210000',
+        dayOfMonth: 27,
+        cash: true,
+      },
+    ],
+    plannedEvents: [...events].sort(byDayThenName),
+  };
+}
 
 /**
  * Twelve month ends and today: two before the first sync, then a first month

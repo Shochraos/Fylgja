@@ -4,6 +4,9 @@ export const eventRepeats = ['once', 'yearly'] as const;
 export type EventRepeat = (typeof eventRepeats)[number];
 export type EntryKind = 'income' | 'payment' | 'transfer' | 'planned';
 
+/** The months a forecast lists after the current one: the `months` query and the forecast page's horizon. */
+export const forecastMonths = { min: 1, max: 36, fallback: 12 } as const;
+
 export interface Assumptions {
   readonly spendingBasis: SpendingBasis;
   readonly monthlyIncomeMinor: bigint | null;
@@ -109,6 +112,8 @@ export interface ForecastMonth {
   readonly investmentGrowthMinor: bigint;
   readonly cashStartMinor: bigint;
   readonly cashEndMinor: bigint;
+  /** The end-of-day cash of each projected day in the month, oldest first: the days after today in the current month. */
+  readonly cashByDay: readonly bigint[];
   readonly cashLow: { readonly day: string; readonly amountMinor: bigint };
   readonly belowWarning: boolean;
   readonly plannedEvents: number;

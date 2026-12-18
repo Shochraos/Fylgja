@@ -4,6 +4,7 @@ import { apiReasonStatus } from '../../src/http/api-reasons';
 import { openApiFileText, openApiFileUrl } from '../../src/http/openapi-file';
 import { defaultPreferences } from '../../src/preferences/preference-values';
 import { defaultViewOptions } from '../../src/preferences/view-options';
+import type { ViewPage } from '../../src/preferences/view-pages';
 import { publicRoutes, servedRoutes } from '../fixtures/api-routes';
 
 interface JsonSchema {
@@ -189,7 +190,7 @@ function closedKeys(schema: JsonSchema | undefined): string {
     .join(',')}`;
 }
 
-function pageKeys(page: 'dashboard' | 'categories'): string {
+function pageKeys(page: ViewPage): string {
   return `object false ${Object.keys(defaultViewOptions(page)).sort().join(',')}`;
 }
 
@@ -197,10 +198,10 @@ test('the preference change body lists the seven preferences and no other key', 
   expect(closedKeys(requestSchema('PATCH /api/preferences'))).toBe(`object false ${Object.keys(defaultPreferences).sort().join(',')}`);
 });
 
-test('the view options body is the closed dashboard or categories object, not a free-form object', () => {
+test('the view options body is the closed dashboard, categories or forecast object, not a free-form object', () => {
   const body = requestSchema('PUT /api/preferences/views/:page');
   expect(body?.additionalProperties).not.toEqual({});
-  expect((body?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories')]);
+  expect((body?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories'), pageKeys('forecast')]);
   const trendAccounts = body?.anyOf?.[0]?.properties?.trendAccounts;
   expect(trendAccounts?.anyOf?.map((choice) => `${choice.type} ${choice.items?.type ?? ''} ${choice.items?.format ?? ''}`.trim())).toEqual([
     'array string uuid',
@@ -211,7 +212,7 @@ test('the view options body is the closed dashboard or categories object, not a 
 test('the view options answer lists the fields of each page', () => {
   const options =
     operation('GET /api/preferences/views/:page')?.responses['200']?.content?.['application/json']?.schema?.properties?.options;
-  expect((options?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories')]);
+  expect((options?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories'), pageKeys('forecast')]);
 });
 
 test('every route has a summary, its path and query parameters, and a success and failure answer, or is a body-less redirect', () => {

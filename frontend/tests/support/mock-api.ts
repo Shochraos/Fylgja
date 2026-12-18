@@ -5,13 +5,17 @@ import {
   type AdminUsersResponse,
   type AuthOptionsResponse,
   type BankLoginsResponse,
+  byDayThenName,
   type CategoriesResponse,
   entryDay,
+  type ForecastAssumptions,
   fixtureAdminSettings,
+  fixtureAssumptions,
   fixtureBookingAccounts,
   fixtureCashBalance,
   fixtureCategories,
   fixtureEntries,
+  fixtureForecast,
   fixtureForecastDays,
   fixtureForecastUpcoming,
   fixtureLogin,
@@ -19,6 +23,7 @@ import {
   fixtureMe,
   fixtureNetWorthHistory,
   fixtureOverview,
+  fixturePlannedEvents,
   fixturePreferences,
   fixtureSpendingTotals,
   fixtureTransactions,
@@ -28,6 +33,7 @@ import {
   type MonthlySpendingResponse,
   type NetWorthHistoryResponse,
   type OverviewResponse,
+  type PlannedEventFixture,
   type SetupResponse,
   type SignedInResponse,
   type SpendingResponse,
@@ -89,14 +95,20 @@ const dashboardOptions: ViewOptionsResponse = {
 
 const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, groupSmallShares: true, includePending: false } };
 
-const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = { dashboard: dashboardOptions, categories: categoriesOptions };
+const forecastOptions: ViewOptionsResponse = { options: { panelOpen: true, horizon: 12 } };
+
+const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = {
+  dashboard: dashboardOptions,
+  categories: categoriesOptions,
+  forecast: forecastOptions,
+};
 
 /**
  * Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and the manual bank of
  * the fixture overview; the dashboard reads answer the fixture overview, and a cash balance and a forecast for whichever
  * month is asked.
  * Every auth and admin write succeeds. The categories, transactions and spending routes come from a fresh
- * `categoryApi()` per `mockApi` call.
+ * `categoryApi()` per `mockApi` call, the forecast, its assumptions and its planned events from a fresh `forecastApi()`.
  */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
@@ -402,6 +414,149 @@ export function categoryApi({
   };
 }
 
+export interface ForecastApiOptions {
+  /** The day the forecast is seen on; default today in Berlin. Pass the pinned browser day of a test. */
+  readonly today?: string;
+  /** The stored assumptions at the start; default `fixtureAssumptions(today)`. */
+  readonly assumptions?: ForecastAssumptions;
+  /** The planned events at the start; default `fixturePlannedEvents(today)`. */
+  readonly events?: readonly PlannedEventFixture[];
+}
+
+export interface ForecastApi {
+  /** `GET /api/forecast`, the assumptions and the planned-event routes, for `mockApi`. */
+  readonly handlers: MockApi;
+  /** The assumptions as the next read returns them. */
+  assumptions(): ForecastAssumptions;
+  /** The planned events as the next read lists them. */
+  events(): PlannedEventFixture[];
+}
+
+const earliestEventDay = '1900-01-01';
+const maxForecastAmount = 10n ** 12n;
+const maxEvents = 200;
+const canonicalInteger = /^(0|-?[1-9]\d*)$/;
+const canonicalReturn = /^-?(0|[1-9]\d?)(\.\d?[1-9])?$/;
+const eventFields = ['name', 'day', 'amountMinor', 'currency', 'repeat'];
+const assumptionFields = ['spendingBasis', 'monthlyIncomeMinor', 'investmentReturn', 'cashWarningMinor'];
+
+const objectOf = (body: unknown): Record<string, unknown> | undefined =>
+  typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
+
+/** A canonical amount from `min` to 10^12 minor units; `nonZero` refuses 0. */
+function isForecastAmount(value: unknown, min: bigint, nonZero = false): boolean {
+  if (typeof value !== 'string' || !canonicalInteger.test(value)) return false;
+  const amount = BigInt(value);
+  return amount >= min && amount <= maxForecastAmount && (!nonZero || amount !== 0n);
+}
+
+function isReturn(value: unknown): boolean {
+  if (typeof value !== 'string' || value === '-0' || !canonicalReturn.test(value)) return false;
+  const [whole = '0', fraction = ''] = value.replace('-', '').split('.');
+  return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0')) <= 5000n;
+}
+
+/** The reason the API answers for the event fields of `body`, first field first; `undefined` when they are valid. */
+function eventReason(body: Record<string, unknown>): string | undefined {
+  const { name, day, amountMinor, currency, repeat } = body;
+  if (name !== undefined) {
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if ([...trimmed].length < 1 || [...trimmed].length > 100 || controlCharacter.test(trimmed)) return 'nameInvalid';
+  }
+  if (day !== undefined && (typeof day !== 'string' || !isDay(day) || day < earliestEventDay)) return 'dayInvalid';
+  if (amountMinor !== undefined && !isForecastAmount(amountMinor, -maxForecastAmount, true)) return 'amountInvalid';
+  if (currency !== undefined && (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency))) return 'currencyInvalid';
+  if (repeat !== undefined && repeat !== 'once' && repeat !== 'yearly') return 'invalidRequest';
+  return undefined;
+}
+
+/** The reason the API answers for an assumptions body; `undefined` when it is valid. */
+function assumptionsReason(body: Record<string, unknown>): string | undefined {
+  const keys = Object.keys(body);
+  if (keys.some((key) => !assumptionFields.includes(key)) || assumptionFields.some((key) => !(key in body))) return 'invalidRequest';
+  if (!['lastMonth', '3m', '12m'].includes(String(body.spendingBasis))) return 'invalidRequest';
+  if (body.monthlyIncomeMinor !== null && !isForecastAmount(body.monthlyIncomeMinor, 0n)) return 'amountInvalid';
+  if (!isReturn(body.investmentReturn)) return 'invalidRequest';
+  if (body.cashWarningMinor !== null && !isForecastAmount(body.cashWarningMinor, 0n)) return 'amountInvalid';
+  return undefined;
+}
+
+/**
+ * A stateful stand-in for the forecast and the routes that change it: assumption and planned-event writes change
+ * what the next read of the assumptions, the events and `GET /api/forecast` answers. The forecast answers the
+ * requested `months` (default 12) from `fixtureForecast`; it reads the accounts it is given as the default trend
+ * accounts. Bodies are checked as the API checks them, with the same reasons.
+ */
+export function forecastApi({
+  today = todayInBerlin(),
+  assumptions: initialAssumptions = fixtureAssumptions(today),
+  events: initialEvents = fixturePlannedEvents(today),
+}: ForecastApiOptions = {}): ForecastApi {
+  let assumptions: ForecastAssumptions = { ...initialAssumptions };
+  let events: PlannedEventFixture[] = initialEvents.map((event) => ({ ...event }));
+  let created = 0;
+  const sorted = () => [...events].sort(byDayThenName);
+
+  const handlers: MockApi = {
+    'GET /api/forecast': ({ query }) => {
+      const months = query.months ?? '12';
+      if (!/^[1-9]\d?$/.test(months) || Number(months) > 36) return invalidRequest;
+      return ok(fixtureForecast(Number(months), today, { assumptions, events: sorted() }));
+    },
+    'GET /api/forecast/assumptions': () => ok({ assumptions }),
+    'PUT /api/forecast/assumptions': ({ body }) => {
+      const fields = objectOf(body);
+      if (fields === undefined) return invalidRequest;
+      const reason = assumptionsReason(fields);
+      if (reason !== undefined) return refusal(reason);
+      assumptions = fields as unknown as ForecastAssumptions;
+      return ok({ assumptions });
+    },
+    'GET /api/forecast/events': () => ok({ events: sorted() }),
+    'POST /api/forecast/events': ({ body }) => {
+      const fields = objectOf(body);
+      const keys = fields === undefined ? [] : Object.keys(fields);
+      if (fields === undefined || keys.length !== eventFields.length || keys.some((key) => !eventFields.includes(key)))
+        return invalidRequest;
+      const reason = eventReason(fields);
+      if (reason !== undefined) return refusal(reason);
+      if (events.length >= maxEvents) return { status: 409, json: { error: 'eventLimitReached' } };
+      created += 1;
+      const event = {
+        ...(fields as unknown as Omit<PlannedEventFixture, 'id'>),
+        name: String(fields.name).trim(),
+        id: `0e000000-0000-4000-8000-${String(created).padStart(12, '0')}`,
+      };
+      events.push(event);
+      return { status: 201, json: { event } };
+    },
+    'PATCH /api/forecast/events/:id': ({ params, body }) => {
+      const fields = objectOf(body);
+      const keys = fields === undefined ? [] : Object.keys(fields);
+      if (fields === undefined || keys.length === 0 || keys.some((key) => !eventFields.includes(key))) return invalidRequest;
+      const reason = eventReason(fields);
+      if (reason !== undefined) return refusal(reason);
+      const event = events.find(({ id }) => id === params.id);
+      if (event === undefined) return notFound;
+      const changed = {
+        ...event,
+        ...(fields as Partial<PlannedEventFixture>),
+        ...(fields.name === undefined ? {} : { name: String(fields.name).trim() }),
+        id: event.id,
+      };
+      events = events.map((item) => (item.id === event.id ? changed : item));
+      return ok({ event: changed });
+    },
+    'DELETE /api/forecast/events/:id': ({ params }) => {
+      if (!events.some(({ id }) => id === params.id)) return notFound;
+      events = events.filter(({ id }) => id !== params.id);
+      return { status: 204 };
+    },
+  };
+
+  return { handlers, assumptions: () => ({ ...assumptions }), events: sorted };
+}
+
 interface CompiledRoute {
   readonly method: string;
   readonly segments: readonly string[];
@@ -444,7 +599,7 @@ function requestBody(route: Route): unknown {
 
 /** Installs the API mock on `page`; `overrides` replace or add handlers by key. */
 export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Promise<MockedApi> {
-  const merged: MockApi = { ...defaultMockApi, ...categoryApi().handlers };
+  const merged: MockApi = { ...defaultMockApi, ...categoryApi().handlers, ...forecastApi().handlers };
   for (const [key, handler] of Object.entries(overrides)) if (handler !== undefined) merged[key] = handler;
   const routes = compile(merged);
   const writes: MockRequest[] = [];

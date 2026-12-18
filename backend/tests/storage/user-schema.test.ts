@@ -232,7 +232,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL user schema', () => {
         }
         for (const page of viewPages) await insertViewOptions(sql, userId, page);
         expect(await sql`select count(*)::int as n from user_view_options`).toEqual([{ n: viewPages.length }]);
-        await expect(insertViewOptions(sql, userId, 'forecast')).rejects.toThrow(/user_view_options_page_check/);
+        await expect(insertViewOptions(sql, userId, 'settings')).rejects.toThrow(/user_view_options_page_check/);
         for (const contentType of photoContentTypes) {
           for (const size of [1, photoMaximumBytes]) {
             await insertPhoto(sql, userId, contentType, size);

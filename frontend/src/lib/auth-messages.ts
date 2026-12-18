@@ -59,6 +59,7 @@ const messages: Partial<Record<ApiReason, string>> = {
   colourInvalid: 'Choose one of the ten colours.',
   categoryBuiltIn: 'Transfer cannot be changed.',
   categoryLimitReached: 'You already have 100 categories. Delete one to add another.',
+  eventLimitReached: 'You can plan up to 200 events. Delete one to add another.',
 };
 
 /** The fixed user text for `reason`; any unknown value gets the generic text. */

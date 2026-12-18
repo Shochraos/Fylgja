@@ -1,14 +1,12 @@
 import { accountDay } from '../banking/fints/checks';
 import { daysOfMonth, isCalendarMonth, monthOf, monthRange, previousMonth } from '../dates/calendar-month';
 import { forecast } from '../forecast/forecast-projection';
-import type { ForecastDay, ForecastResult, ScheduledEntry } from '../forecast/forecast-types';
+import { type ForecastDay, type ForecastResult, forecastMonths, type ScheduledEntry } from '../forecast/forecast-types';
 import type { NetWorthOptions } from '../net-worth/figures';
 import type { PostgresForecastReads } from '../storage/postgres-forecast-reads';
 import { forecastInput, type InputRefusal } from './forecast-input';
 
 type Snapshots = Pick<PostgresForecastReads, 'snapshot'>;
-
-export const forecastMonths = { min: 1, max: 36, fallback: 12 } as const;
 
 export const upcomingLimit = { min: 1, max: 20, fallback: 5 } as const;
 

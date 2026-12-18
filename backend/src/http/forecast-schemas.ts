@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isCalendarMonth } from '../dates/calendar-month';
-import { eventRepeats, spendingBases } from '../forecast/forecast-types';
-import { forecastMonths, upcomingLimit } from '../read-api/forecast-reads';
+import { eventRepeats, forecastMonths, spendingBases } from '../forecast/forecast-types';
+import { upcomingLimit } from '../read-api/forecast-reads';
 import { accountIds } from './net-worth-schemas';
 import { firstValue } from './read-query';
 
@@ -84,6 +84,7 @@ const forecastMonth = z.object({
   investmentGrowthMinor: amountMinor,
   cashStartMinor: amountMinor,
   cashEndMinor: amountMinor,
+  cashByDayMinor: z.array(amountMinor),
   cashLow: dayAmount,
   belowWarning: z.boolean(),
   plannedEvents: z.number().int(),

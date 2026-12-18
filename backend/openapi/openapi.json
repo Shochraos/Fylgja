@@ -11522,6 +11522,13 @@
                               "belowWarning": {
                                 "type": "boolean"
                               },
+                              "cashByDayMinor": {
+                                "items": {
+                                  "pattern": "^(0|-?[1-9][0-9]*)$",
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
                               "cashEndMinor": {
                                 "pattern": "^(0|-?[1-9][0-9]*)$",
                                 "type": "string"
@@ -11591,6 +11598,7 @@
                               "investmentGrowthMinor",
                               "cashStartMinor",
                               "cashEndMinor",
+                              "cashByDayMinor",
                               "cashLow",
                               "belowWarning",
                               "plannedEvents"
@@ -18792,7 +18800,8 @@
             "schema": {
               "enum": [
                 "dashboard",
-                "categories"
+                "categories",
+                "forecast"
               ],
               "type": "string"
             }
@@ -18904,7 +18913,8 @@
             "schema": {
               "enum": [
                 "dashboard",
-                "categories"
+                "categories",
+                "forecast"
               ],
               "type": "string"
             }
@@ -19015,6 +19025,24 @@
                             "includePending"
                           ],
                           "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "horizon": {
+                              "maximum": 36,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "panelOpen": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "panelOpen",
+                            "horizon"
+                          ],
+                          "type": "object"
                         }
                       ]
                     }
@@ -19107,7 +19135,8 @@
             "schema": {
               "enum": [
                 "dashboard",
-                "categories"
+                "categories",
+                "forecast"
               ],
               "type": "string"
             }
@@ -19211,6 +19240,24 @@
                       "panelOpen",
                       "groupSmallShares",
                       "includePending"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "horizon": {
+                        "maximum": 36,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "panelOpen": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "panelOpen",
+                      "horizon"
                     ],
                     "type": "object"
                   }
@@ -19323,6 +19370,24 @@
                             "panelOpen",
                             "groupSmallShares",
                             "includePending"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "horizon": {
+                              "maximum": 36,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "panelOpen": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "panelOpen",
+                            "horizon"
                           ],
                           "type": "object"
                         }

@@ -185,6 +185,7 @@ function monthFigures(input: ForecastInput, projection: Projection, days: readon
       investmentGrowthMinor: growth,
       cashStartMinor: previous.cashMinor,
       cashEndMinor,
+      cashByDay: inMonth.map((day) => day.cashMinor),
       cashLow,
       belowWarning: warning !== null && cashLow.amountMinor < warning,
       plannedEvents: inMonth.flatMap((day) => day.entries).filter((entry) => entry.kind === 'planned').length,

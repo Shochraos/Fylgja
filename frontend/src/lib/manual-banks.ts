@@ -2,7 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tansta
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError, type FailureReason, reasonOf } from './api-errors';
-import { cashBalanceQueryKey, netWorthHistoryQueryKey, overviewQueryKey } from './dashboard-reads';
+import { dashboardQueryRoots } from './dashboard-reads';
 import { isSessionReason } from './session';
 
 // The signed-in user's manual banks and manual accounts, and every write on
@@ -30,8 +30,13 @@ export function useManualAccounts() {
   });
 }
 
-function readAgain(queryClient: QueryClient): Promise<void> {
-  return queryClient.invalidateQueries({ queryKey: manualAccountsQueryKey });
+/**
+ * Reads the list again, and every figure read: a balance, a name, a kind (its net-worth bucket) or a deleted item
+ * changes the overview, the history, the cash series and the forecast. Each root is invalidated once, because a
+ * second invalidation of the same read cancels the first request and sends another.
+ */
+async function readAgain(queryClient: QueryClient): Promise<void> {
+  await Promise.all([manualAccountsQueryKey, ...dashboardQueryRoots].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
 export interface NewManualAccount {
@@ -183,12 +188,6 @@ async function saveEntry(day: string, { accountId, ...figures }: BalanceEntry): 
   if (response.status !== 204) throw await apiError(response);
 }
 
-/** Reads the dashboard's balance figures again: the totals, the net-worth history and the cash balance. */
-async function readFiguresAgain(queryClient: QueryClient): Promise<void> {
-  const figures = [overviewQueryKey, netWorthHistoryQueryKey, cashBalanceQueryKey];
-  await Promise.all(figures.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
-}
-
 /**
  * Saves one day's balances. A bank's accounts go in one request, all or
  * nothing; a refusal throws. Accounts under no bank have no such request and
@@ -220,6 +219,6 @@ export function useSaveBalances() {
       }
       return failed;
     },
-    onSettled: () => Promise.all([readAgain(queryClient), readFiguresAgain(queryClient)]),
+    onSettled: () => readAgain(queryClient),
   });
 }

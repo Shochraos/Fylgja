@@ -54,6 +54,8 @@ interface MonthJson {
   readonly investmentGrowthMinor: string;
   readonly cashStartMinor: string;
   readonly cashEndMinor: string;
+  readonly cashByDayMinor: readonly string[];
+  readonly cashLow: { readonly day: string; readonly amountMinor: string };
 }
 
 interface ForecastJson {
@@ -186,6 +188,13 @@ async function answer<T>(server: ApiServer, path: string, cookie: string, schema
   return json;
 }
 
+/** A month's daily cash list: its length, its last value and its lowest value. */
+function dailyCash({ month, cashByDayMinor }: MonthJson) {
+  const values = cashByDayMinor.map(BigInt);
+  const lowest = values.reduce<bigint | undefined>((low, value) => (low === undefined || value < low ? value : low), undefined);
+  return { month, days: values.length, last: cashByDayMinor.at(-1), lowest: lowest?.toString() };
+}
+
 function forecastOf(server: ApiServer, cookie: string, query = ''): Promise<ForecastJson> {
   return answer(server, `/api/forecast${query}`, cookie, forecastResponse);
 }
@@ -246,6 +255,10 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     const january = json.months[1];
     expect(january?.changeMinor).toBe('155500');
     expect(BigInt(january?.cashEndMinor ?? '0') - BigInt(january?.cashStartMinor ?? '0')).toBe(105_000n);
+    expect(json.months.slice(0, 2).map(dailyCash)).toEqual([
+      { month: '2026-12', days: 14, last: json.months[0]?.cashEndMinor, lowest: json.months[0]?.cashLow.amountMinor },
+      { month: '2027-01', days: 31, last: january?.cashEndMinor, lowest: january?.cashLow.amountMinor },
+    ]);
     expect(
       json.recurring
         .map(
