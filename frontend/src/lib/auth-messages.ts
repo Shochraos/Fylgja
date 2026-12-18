@@ -37,7 +37,7 @@ const messages: Partial<Record<ApiReason, string>> = {
   loginDuplicate: 'You already added a bank with this login name. Use Change login on that bank instead.',
   loginLimitReached: 'You can add up to 20 banks. Remove one you no longer use first.',
   runInProgress: 'This bank is syncing right now. Try again when it has finished.',
-  syncRunning: 'The live check is using this bank login. Try again when it has finished.',
+  syncRunning: 'A sync or another change is using this bank login. Try again in a moment.',
   lastAdmin: 'Keep at least one enabled admin. Make another user an admin first.',
   selfAction: 'You cannot do this to your own account.',
   publicUrlMissing: 'Single sign-on needs FINANCE_TRACKER_PUBLIC_URL in .env. Set it and restart the app.',

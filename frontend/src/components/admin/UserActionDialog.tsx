@@ -67,7 +67,7 @@ function confirmationOf(action: UserAction, name: string, self: boolean): Confir
   }
 }
 
-// On Delete the reason means one of the user's banks, not the live check.
+// On Delete the reason means one of the user's banks is syncing, not a single bank login.
 const deleteSyncRunningMessage = "One of this user's banks is syncing right now. Try again when it has finished.";
 
 interface UserActionDialogProps {
