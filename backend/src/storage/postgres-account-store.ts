@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type {
   AccountFailure,
+  AccountRunOptions,
   AccountState,
   AccountTransaction,
   BankStore,
@@ -33,6 +34,7 @@ import { type CommitAttempt, runWithSingleCommit } from '../banking/commit-outco
 import { requireValid, ValidationError } from '../banking/fints/checks';
 import type { FailureReason } from '../banking/fints/types';
 import { LoginScopes, mayOpenJournal, startLoginWrite } from '../banking/login-scope';
+import type { ReadKind } from '../banking/read-kind';
 import { isAccountKey, isCurrency } from '../banking/state-values';
 import type { Database, Transaction } from './database';
 import { insertClosingRow } from './postgres-closing-rows';
@@ -56,6 +58,8 @@ interface Run {
   readonly id: number;
   readonly window: DateRange;
 }
+
+const bookingChunk = 1000;
 
 function failed(reason: FailureReason): StoreFailure {
   return { kind: 'failed', reason };
@@ -248,13 +252,19 @@ export class PostgresAccountStore implements BankStore {
       .orderBy(asc(bookings.matchKey), asc(bookings.occurrence));
   }
 
-  async #startRun(accountId: string, window: DateRange): Promise<number> {
-    const [run] = await this.#db
+  // A sync run is journalled outside the account transaction so a crash leaves it unfinished and marks the login interrupted;
+  // an import run lives inside the transaction, so a rollback removes it with everything else.
+  async #startRun(tx: Transaction, accountId: string, window: DateRange, kind: ReadKind): Promise<number> {
+    const [run] = await (kind === 'import' ? tx : this.#db)
       .insert(syncRuns)
-      .values({ accountId, startedAt: new Date(), windowFrom: window.from, windowTo: window.to })
+      .values({ accountId, kind, startedAt: new Date(), windowFrom: window.from, windowTo: window.to })
       .returning({ id: syncRuns.id });
     requireValid(run, 'stateWriteFailed');
     return run.id;
+  }
+
+  async #dropRun(tx: Transaction, runId: number): Promise<void> {
+    await tx.delete(syncRuns).where(eq(syncRuns.id, runId));
   }
 
   async #finishRun(tx: Transaction, runId: number, result: string, added: number | null, reason: FailureReason | null): Promise<void> {
@@ -324,11 +334,11 @@ export class PostgresAccountStore implements BankStore {
 
   async #writeDelivery(tx: Transaction, accountId: string, runId: number, delivery: CheckedDelivery): Promise<void> {
     const firstSeenAt = new Date();
-    if (delivery.bookings.length > 0) {
+    for (let start = 0; start < delivery.bookings.length; start += bookingChunk) {
       await tx
         .insert(bookings)
         .values(
-          delivery.bookings.map((booking) => ({
+          delivery.bookings.slice(start, start + bookingChunk).map((booking) => ({
             id: booking.id,
             accountId,
             bookingDate: booking.bookingDate,
@@ -383,7 +393,12 @@ export class PostgresAccountStore implements BankStore {
       .onConflictDoUpdate({ target: syncState.accountId, set: state });
   }
 
-  withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure> {
+  withAccount<R>(
+    accountKey: string,
+    window: DateRange | null,
+    op: (tx: AccountTransaction) => Promise<R>,
+    options?: AccountRunOptions,
+  ): Promise<R | AccountFailure> {
     const rejected = this.#precheck(accountKey) ?? (isWindow(window) ? undefined : failed('invalidWindow'));
     if (rejected) return Promise.resolve(rejected);
     const account = this.#account(accountKey) as StoreAccount;
@@ -391,7 +406,7 @@ export class PostgresAccountStore implements BankStore {
       if (loginAlive && !(await loginAlive())) return failed('stateWriteFailed');
       const insideLogin = loginAlive !== undefined;
       return this.#locked<R | AccountFailure>({ loginLock: !insideLogin, account }, (tx, ids, stage) =>
-        this.#runAccount(tx, ids, stage, account, window, op, insideLogin),
+        this.#runAccount(tx, ids, stage, account, window, op, insideLogin, options?.kind ?? 'sync'),
       );
     });
   }
@@ -408,12 +423,13 @@ export class PostgresAccountStore implements BankStore {
     window: DateRange | null,
     op: (tx: AccountTransaction) => Promise<R>,
     insideLogin: boolean,
+    kind: ReadKind,
   ): Promise<R | AccountFailure> {
     if (await this.#interrupted(tx, ids, insideLogin)) return { kind: 'recoveryRequired', reason: 'interruptedRun' };
     const loaded = await this.#load(tx, ids, account);
     const { state } = loaded;
     stage.current = 'write';
-    const run = window === null ? null : { id: await this.#startRun(ids.accountId, window), window };
+    const run = window === null ? null : { id: await this.#startRun(tx, ids.accountId, window, kind), window };
 
     const { value, outcome } = await runWithSingleCommit(
       (commit) => op(Object.freeze({ state, commit })),
@@ -421,7 +437,8 @@ export class PostgresAccountStore implements BankStore {
     );
     if (run === null) return value;
     const runId = run.id;
-    if (outcome.kind !== 'committed')
+    if (outcome.kind !== 'committed' && kind === 'import') await this.#dropRun(tx, runId);
+    else if (outcome.kind !== 'committed')
       await this.#finishRun(tx, runId, outcome.kind === 'none' ? 'noChange' : 'rejected', null, resultReason(value));
     else if (outcome.staged.stateOnly)
       await tx.transaction((savepoint) => this.#recordReason(savepoint, runId, resultReason(value))).catch(() => {});

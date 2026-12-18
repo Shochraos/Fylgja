@@ -1,12 +1,9 @@
+import { isStorableText } from '../storable-text';
 import { euroMinor, isIngDate, isRecord, isUnknownArray, requireValid } from './checks';
 import type { Booking, ClosingBalance, FailureReason, ReadWindow } from './types';
 
 export type StatementOrder = 'HKKAZ' | 'HKCAZ';
 export const ingCamtFormat = 'urn:iso:std:iso:20022:tech:xsd:camt.052.001.08';
-
-function isStorableText(value: unknown): value is string {
-  return typeof value === 'string' && !value.includes('\u0000');
-}
 
 function bookingDay(monthDay: unknown, { from, to }: ReadWindow): string {
   requireValid(typeof monthDay === 'string' && /^\d{4}$/.test(monthDay), 'bookingInvalid');

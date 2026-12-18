@@ -1,5 +1,5 @@
-import { ClockIcon, EllipsisIcon, KeyRoundIcon, PencilIcon, RefreshCwIcon, Trash2Icon, WalletIcon } from 'lucide-react';
-import { Fragment, useId, useRef } from 'react';
+import { ClockIcon, EllipsisIcon, FileUpIcon, KeyRoundIcon, PencilIcon, RefreshCwIcon, Trash2Icon, WalletIcon } from 'lucide-react';
+import { Fragment, useId, useRef, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { SyncStateBadge } from '@/components/shell/SyncStateBadge';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { useLocale } from '@/lib/locale';
 import { type BankLogin, syncLabelOf, syncStateOf } from '@/lib/sync-state';
 import { AutomaticSyncDialog } from './AutomaticSyncDialog';
 import { CredentialsDialog } from './CredentialsDialog';
+import { ImportHistoryDialog } from './ImportHistoryDialog';
 import { IngSignInDialog } from './IngSignInDialog';
 import { LoginActionButton } from './LoginActionButton';
 import { RemoveBankDialog } from './RemoveBankDialog';
@@ -54,7 +55,8 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
   const titleId = useId();
   // A dialog chosen in the menu opens once the menu has closed and given focus back to its
   // trigger, so the dialog returns focus there when it closes.
-  const menuChoice = useRef<RowDialog | null>(null);
+  const menuChoice = useRef<RowDialog | 'importHistory' | null>(null);
+  const [importing, setImporting] = useState(false);
   const wiring = useBankLoginAction(login, {
     pending: listingPending,
     failure: listingFailure,
@@ -109,11 +111,15 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
               onCloseAutoFocus={() => {
                 const next = menuChoice.current;
                 menuChoice.current = null;
-                if (next !== null) openDialog(next);
+                if (next === 'importHistory') setImporting(true);
+                else if (next !== null) openDialog(next);
               }}
             >
               <RowMenuAction icon={RefreshCwIcon} label="Sync now" onSelect={syncNow} />
               <RowMenuAction icon={WalletIcon} label="Choose accounts" onSelect={chooseAccounts} />
+              {login.accounts.length === 0 ? null : (
+                <RowMenuAction icon={FileUpIcon} label="Import history" onSelect={() => (menuChoice.current = 'importHistory')} />
+              )}
               <RowMenuAction icon={ClockIcon} label="Automatic sync…" onSelect={() => (menuChoice.current = 'automaticSync')} />
               <RowMenuAction icon={KeyRoundIcon} label="Change login" onSelect={() => (menuChoice.current = 'credentials')} />
               <RowMenuAction icon={PencilIcon} label="Rename" onSelect={() => (menuChoice.current = 'rename')} />
@@ -133,6 +139,7 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
       <AutomaticSyncDialog {...dialogProps('automaticSync')} />
       <RenameDialog {...dialogProps('rename')} />
       <RemoveBankDialog {...dialogProps('remove')} />
+      <ImportHistoryDialog accounts={login.accounts} open={importing} onOpenChange={setImporting} />
     </li>
   );
 }

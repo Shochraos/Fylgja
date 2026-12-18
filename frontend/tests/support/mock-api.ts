@@ -1,5 +1,6 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import { todayInBerlin } from '../../src/lib/berlin-day';
+import type { HistoryImport } from '../../src/lib/history-import';
 import {
   type AdminSettingsResponse,
   type AdminUsersResponse,
@@ -107,8 +108,9 @@ const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = {
  * Setup done, registration off, no OIDC, signed in as the fixture admin with one synced login and the manual bank of
  * the fixture overview; the dashboard reads answer the fixture overview, and a cash balance and a forecast for whichever
  * month is asked.
- * Every auth and admin write succeeds. The categories, transactions and spending routes come from a fresh
- * `categoryApi()` per `mockApi` call, the forecast, its assumptions and its planned events from a fresh `forecastApi()`.
+ * Every auth and admin write succeeds, and an account import stores nothing new. The categories, transactions and
+ * spending routes come from a fresh `categoryApi()` per `mockApi` call, the forecast, its assumptions and its planned
+ * events from a fresh `forecastApi()`.
  */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
@@ -129,6 +131,7 @@ export const defaultMockApi: MockApi = {
   'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? todayInBerlin().slice(0, 7))),
   'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming()),
   'GET /api/profile/photo': () => notFound,
+  'POST /api/accounts/:id/import': () => ok({ added: 0, skipped: 0, from: null, to: null } satisfies HistoryImport),
   'PATCH /api/profile': ({ body }) =>
     ok({
       user: { ...fixtureUser, displayName: String((body as { displayName?: unknown }).displayName).trim() },

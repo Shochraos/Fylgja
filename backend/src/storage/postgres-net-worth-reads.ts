@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, gte, inArray, lte, max, sql } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { AccountKind } from '../banking/account-kind';
+import { addDays } from '../dates/calendar-month';
 import { coverageStart } from '../net-worth/account-day-balance';
 import { statementWindowStart } from '../net-worth/depot-figures';
 import type { AccountHistory, DailySum, DayWindow, DepotStatementFigures, HoldingFigures } from '../net-worth/figures';
@@ -62,7 +63,7 @@ interface BankRead {
   readonly day: string;
   readonly amountMinor: bigint;
   readonly window: DayWindow;
-  readonly finishedAt: Date | null;
+  readonly syncFinishedAt: Date | null;
 }
 
 interface BankReadSummary {
@@ -111,7 +112,7 @@ function summarize(reads: readonly BankRead[]): Map<string, BankReadSummary> {
   for (const read of reads) {
     const summary = summaries.get(read.accountId) ?? { anchor: read, windows: [], lastCompleteSync: null };
     summary.windows.push(read.window);
-    summary.lastCompleteSync = laterSync(summary.lastCompleteSync, read.finishedAt);
+    summary.lastCompleteSync = laterSync(summary.lastCompleteSync, read.syncFinishedAt);
     if (isNewer(read, summary.anchor)) summary.anchor = read;
     summaries.set(read.accountId, summary);
   }
@@ -185,6 +186,15 @@ export async function accountFiguresIn(tx: Transaction, userId: string, since: s
   }));
 }
 
+/** One account's day-balance history over its whole coverage, inside the caller's transaction; null before its first closing balance. */
+export async function accountHistoryIn(tx: Transaction, rawAccountId: string): Promise<AccountHistory | null> {
+  const accountId = rawAccountId.toLowerCase();
+  const summary = summarize(await bankReads(tx, [accountId])).get(accountId);
+  if (summary === undefined) return null;
+  const since = addDays(coverageStart(summary.anchor.window, summary.windows), -1);
+  return historyOf(summary, (await dailySums(tx, [accountId], since)).get(accountId), since);
+}
+
 /** Every depot the user can read with its statements, inside the caller's transaction. */
 export async function depotFiguresIn(tx: Transaction, userId: string, since: string): Promise<readonly DepotFigures[]> {
   const rows = await tx
@@ -234,12 +244,17 @@ async function bankReads(tx: Transaction, ids: readonly string[]): Promise<BankR
       amountMinor: closingBalances.amountMinor,
       from: syncRuns.windowFrom,
       to: syncRuns.windowTo,
+      kind: syncRuns.kind,
       finishedAt: syncRuns.finishedAt,
     })
     .from(closingBalances)
     .innerJoin(syncRuns, eq(syncRuns.id, closingBalances.syncRunId))
     .where(inArray(closingBalances.accountId, [...ids]));
-  return rows.map(({ from, to, ...read }) => ({ ...read, window: { from, to } }));
+  return rows.map(({ from, to, kind, finishedAt, ...read }) => ({
+    ...read,
+    window: { from, to },
+    syncFinishedAt: kind === 'sync' ? finishedAt : null,
+  }));
 }
 
 async function currentBalances(tx: Transaction, ids: readonly string[]): Promise<Map<string, { amountMinor: bigint; observedAt: Date }>> {

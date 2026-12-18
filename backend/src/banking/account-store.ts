@@ -68,8 +68,17 @@ export interface LoginTransaction {
   saveSession(session: string): Promise<'saved' | 'halted'>;
 }
 
+export interface AccountRunOptions {
+  readonly kind: 'import';
+}
+
 export interface AccountStore {
-  withAccount<R>(accountKey: string, window: DateRange | null, op: (tx: AccountTransaction) => Promise<R>): Promise<R | AccountFailure>;
+  withAccount<R>(
+    accountKey: string,
+    window: DateRange | null,
+    op: (tx: AccountTransaction) => Promise<R>,
+    options?: AccountRunOptions,
+  ): Promise<R | AccountFailure>;
 }
 
 export interface LoginStore {

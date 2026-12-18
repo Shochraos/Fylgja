@@ -530,7 +530,14 @@ describe.skipIf(!databaseAvailable)('item reads', () => {
     const balance = { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' };
     expect(await body(server(), `${path}/balances`, reader)).toEqual({ balances: [balance] });
     expect(await body(server(), `${path}/balances?to=2026-01-30&to=2026-02-01`, reader)).toEqual({ balances: [] });
-    const run = { finishedAt: expect.any(String), windowFrom: '2026-01-01', windowTo: '2026-01-31', result: 'complete', reason: null };
+    const run = {
+      kind: 'sync',
+      finishedAt: expect.any(String),
+      windowFrom: '2026-01-01',
+      windowTo: '2026-01-31',
+      result: 'complete',
+      reason: null,
+    };
     expect(await body(server(), `${path}/runs`, reader)).toEqual({ runs: [{ startedAt: expect.any(String), ...run, added: 1 }] });
     for (const [amount, observedAt] of [
       [5, '2026-01-31T23:30:00+00:00'],
