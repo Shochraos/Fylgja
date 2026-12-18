@@ -146,8 +146,8 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
   const [failedText, setFailedText] = useState<string | null>(null);
   /** Counts typing and saves: a failure of an earlier save no longer speaks for the field. */
   const attempt = useRef(0);
-  /** The change this field's last save sends, while it has not answered: leaving the field does not send it twice. */
-  const sending = useRef<string | null>(null);
+  /** This field's last save and the change it sends, while it has not answered: leaving the field does not send it twice. */
+  const sending = useRef<{ readonly save: number; readonly change: string } | null>(null);
   // Adjusting state while rendering: a saved or reread value replaces what was typed, unless its save failed.
   if (shown !== showing) {
     setShowing(shown);
@@ -165,8 +165,8 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
     }
     const next = reading.change;
     const change = next === null ? null : JSON.stringify(next);
-    // The same change is still being saved: its answer still speaks for the field.
-    if (change !== null && change === sending.current) return;
+    // The same change is still being saved and nothing was typed since: its answer still speaks for the field.
+    if (change !== null && sending.current?.change === change && sending.current.save === attempt.current) return;
     setProblem(null);
     setFailedText(null);
     if (next === null) {
@@ -175,7 +175,7 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
     }
     attempt.current += 1;
     const save = attempt.current;
-    sending.current = change;
+    sending.current = { save, change: JSON.stringify(next) };
     const typed = text;
     // The stored value comes back in the cache; the field keeps what was typed, to correct or send again with Enter.
     onChange(next, {
@@ -186,7 +186,7 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
         setProblem(messageFor(reasonOf(error)));
       },
       onSettled: () => {
-        if (sending.current === change) sending.current = null;
+        if (sending.current?.save === save) sending.current = null;
       },
     });
   };
