@@ -29,21 +29,28 @@ function pendingAssumptionSaves(queryClient: QueryClient): number {
 
 /**
  * Starts a save of `change` over `current`, the assumptions shown: the first save of a run remembers them as the
- * last confirmed ones, which each save builds its body on when it is sent.
+ * last confirmed ones, which each save builds its body on when it is sent. A save that starts while the last one
+ * still waits for the forecast's reread finds them kept.
  */
 export function beginAssumptionSave(queryClient: QueryClient, current: Assumptions): void {
-  if (pendingAssumptionSaves(queryClient) === 0) confirmedAssumptions.set(queryClient, current);
+  if (pendingAssumptionSaves(queryClient) === 0 || !confirmedAssumptions.has(queryClient)) {
+    confirmedAssumptions.set(queryClient, current);
+  }
 }
 
-function settleSaved(queryClient: QueryClient, saved: Assumptions): Promise<void> | undefined {
+async function settleSaved(queryClient: QueryClient, saved: Assumptions): Promise<void> {
   confirmedAssumptions.set(queryClient, saved);
   // A later save settles the page.
-  if (pendingAssumptionSaves(queryClient) > 1) return undefined;
-  confirmedAssumptions.delete(queryClient);
+  if (pendingAssumptionSaves(queryClient) > 1) return;
   // A read that started before the save would answer the old assumptions.
   void queryClient.cancelQueries({ queryKey: forecastAssumptionsQueryKey });
   queryClient.setQueryData(forecastAssumptionsQueryKey, saved);
-  return queryClient.invalidateQueries({ queryKey: forecastQueryKey });
+  try {
+    await queryClient.invalidateQueries({ queryKey: forecastQueryKey });
+  } finally {
+    // The save stays pending through the reread: a change made meanwhile builds on the kept assumptions.
+    if (pendingAssumptionSaves(queryClient) <= 1) confirmedAssumptions.delete(queryClient);
+  }
 }
 
 function settleFailed(queryClient: QueryClient, change: Partial<Assumptions>): void {
@@ -75,6 +82,7 @@ export function useSaveAssumptions() {
     mutationKey: assumptionsMutationKey,
     scope: { id: 'forecast-assumptions' },
     mutationFn: async (change: Partial<Assumptions>): Promise<Assumptions> => {
+      // `beginAssumptionSave` keeps a snapshot from before the first pending save until the last one settled.
       const confirmed = confirmedAssumptions.get(queryClient);
       if (confirmed === undefined) throw new ApiError('unknown');
       const response = await api.api.forecast.assumptions.$put({ json: { ...confirmed, ...change } });
