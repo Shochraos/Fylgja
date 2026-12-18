@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, gte, inArray, lte, max, sql } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { AccountKind } from '../banking/account-kind';
+import { addDays } from '../dates/calendar-month';
 import { coverageStart } from '../net-worth/account-day-balance';
 import { statementWindowStart } from '../net-worth/depot-figures';
 import type { AccountHistory, DailySum, DayWindow, DepotStatementFigures, HoldingFigures } from '../net-worth/figures';
@@ -183,6 +184,14 @@ export async function accountFiguresIn(tx: Transaction, userId: string, since: s
     lastCompleteSync: summaries.get(row.id)?.lastCompleteSync ?? null,
     history: historyOf(summaries.get(row.id), sums.get(row.id), since),
   }));
+}
+
+/** One account's day-balance history over its whole coverage, inside the caller's transaction; null before its first closing balance. */
+export async function accountHistoryIn(tx: Transaction, accountId: string): Promise<AccountHistory | null> {
+  const summary = summarize(await bankReads(tx, [accountId])).get(accountId);
+  if (summary === undefined) return null;
+  const since = addDays(coverageStart(summary.anchor.window, summary.windows), -1);
+  return historyOf(summary, (await dailySums(tx, [accountId], since)).get(accountId), since);
 }
 
 /** Every depot the user can read with its statements, inside the caller's transaction. */

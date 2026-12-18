@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { createAccountImportRoutes } from './account-import-routes';
 import { createAccountReadRoutes } from './account-read-routes';
 import { createAdminSettingsRoutes } from './admin-settings-routes';
 import { createAdminUserRoutes } from './admin-user-routes';
@@ -38,6 +39,7 @@ export function createApi(context: AppContext) {
     .route('/accounts', createAccountReadRoutes(context))
     .route('/accounts', createTrackedAccountRoutes(context))
     .route('/accounts', createShareRoutes(context, 'account'))
+    .route('/accounts', createAccountImportRoutes(context))
     .route('/depots', createDepotReadRoutes(context))
     .route('/depots', createTrackedDepotRoutes(context))
     .route('/depots', createShareRoutes(context, 'depot'))

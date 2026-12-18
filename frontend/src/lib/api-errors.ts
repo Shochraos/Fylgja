@@ -68,6 +68,14 @@ const knownReasons = {
   photoTooLarge: true,
   preferencesInvalid: true,
   viewOptionsInvalid: true,
+  importFormatUnsupported: true,
+  importUnreadable: true,
+  importAccountMismatch: true,
+  importCurrencyMismatch: true,
+  importTooLarge: true,
+  importGap: true,
+  importBalanceMismatch: true,
+  importFailed: true,
   internalError: true,
 } as const satisfies Record<ApiReason, true>;
 

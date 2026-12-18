@@ -160,6 +160,7 @@ test('every JSON request body is required with its schema and every body-less wr
       'PATCH /api/manual-accounts/:id',
       'PUT /api/manual-accounts/:id/entries/:day',
       'POST /api/accounts/:id/shares',
+      'POST /api/accounts/:id/import',
       'PUT /api/accounts/:id/shares/:userId',
       'POST /api/depots/:id/shares',
       'PUT /api/depots/:id/shares/:userId',

@@ -99,6 +99,14 @@ const reasonStatuses = [
   'photoTooLarge 413',
   'preferencesInvalid 400',
   'viewOptionsInvalid 400',
+  'importFormatUnsupported 400',
+  'importUnreadable 400',
+  'importAccountMismatch 400',
+  'importCurrencyMismatch 400',
+  'importTooLarge 413',
+  'importGap 409',
+  'importBalanceMismatch 409',
+  'importFailed 500',
   'internalError 500',
 ];
 

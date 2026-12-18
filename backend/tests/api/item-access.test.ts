@@ -25,12 +25,16 @@ const readRoutes = [
   'GET /api/manual-accounts/:id/shares',
 ];
 
+// Standard base64 of a short byte string; the route answers notFound before it reads the file.
+const importFile = 'AAAA';
+
 const writeRoutes = [
   'PATCH /api/accounts/:id',
   'DELETE /api/accounts/:id',
   'POST /api/accounts/:id/shares',
   'PUT /api/accounts/:id/shares/:userId',
   'DELETE /api/accounts/:id/shares/:userId',
+  'POST /api/accounts/:id/import',
   'PATCH /api/depots/:id',
   'DELETE /api/depots/:id',
   'POST /api/depots/:id/shares',
@@ -108,6 +112,7 @@ function bodyOf(route: string, manualAccount: string): unknown {
   if (route.endsWith('/shares/:userId')) return { role: 'viewer' };
   if (route.endsWith('/balances')) return { day: today, entries: [{ accountId: manualAccount, amountMinor: '100' }] };
   if (route.endsWith('/entries/:day')) return { amountMinor: '100' };
+  if (route.endsWith('/import')) return { file: importFile };
   if (route.includes(' /api/categories/') || route.includes(' /api/manual-banks/')) return { name: 'Mine' };
   return { displayName: 'Mine' };
 }
@@ -159,6 +164,7 @@ async function itemWrites(fixture: ShareFixture, reader: Reader): Promise<[Metho
   return [
     ['PATCH', `/api/accounts/${items.account}`, { displayName: 'Mine' }],
     ['DELETE', `/api/accounts/${items.account}`, undefined],
+    ['POST', `/api/accounts/${items.account}/import`, { file: importFile }],
     ['PATCH', `/api/depots/${items.depot}`, { displayName: 'Mine' }],
     ['DELETE', `/api/depots/${items.depot}`, undefined],
     ['PUT', '/api/categories/assignments', { bookings: [booking?.id], categoryId: category }],
@@ -252,7 +258,7 @@ describe.skipIf(!databaseAvailable)('item access', () => {
       const listed = JSON.parse(await expectOk(server, '/api/accounts', bob)) as { items: { id: string; role: string }[] };
       expect(listed.items.filter((item) => item.role === 'viewer').map((item) => item.id)).toEqual([items.account, items.depot]);
       const writes = await itemWrites(fixture, bob);
-      expect(writes.length).toBe(19);
+      expect(writes.length).toBe(20);
       const before = await itemState(fixture);
       const answers: string[] = [];
       for (const [method, path, body] of writes) {
