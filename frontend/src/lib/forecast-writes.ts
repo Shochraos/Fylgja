@@ -53,13 +53,25 @@ async function settleSaved(queryClient: QueryClient, saved: Assumptions): Promis
   }
 }
 
+/** The fields that the assumption saves still waiting or under way change, apart from the save of `change`. */
+function fieldsOfOtherSaves(queryClient: QueryClient, change: Partial<Assumptions>): Set<string> {
+  const others = queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: assumptionsMutationKey, status: 'pending' })
+    .filter((mutation) => mutation.state.variables !== change);
+  return new Set(others.flatMap((mutation) => Object.keys(mutation.state.variables ?? {})));
+}
+
 function settleFailed(queryClient: QueryClient, change: Partial<Assumptions>): void {
   const confirmed = confirmedAssumptions.get(queryClient);
   if (pendingAssumptionSaves(queryClient) > 1) {
-    // A later save is waiting: only this change's fields go back to the confirmed values.
+    // A later save is waiting: only this change's fields go back to the confirmed values, and only those
+    // the later saves leave alone; a field a later save changes keeps the value that save sends.
     const current = queryClient.getQueryData<Assumptions>(forecastAssumptionsQueryKey);
     if (confirmed !== undefined && current !== undefined) {
-      const restored = Object.fromEntries(Object.keys(change).map((key) => [key, confirmed[key as keyof Assumptions]]));
+      const later = fieldsOfOtherSaves(queryClient, change);
+      const keys = Object.keys(change).filter((key) => !later.has(key));
+      const restored = Object.fromEntries(keys.map((key) => [key, confirmed[key as keyof Assumptions]]));
       queryClient.setQueryData(forecastAssumptionsQueryKey, { ...current, ...restored });
     }
     return;

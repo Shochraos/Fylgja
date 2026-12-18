@@ -421,6 +421,10 @@ test('a failed save does not overwrite a later save of the same field that succe
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let releaseLater: () => void = () => {};
+  const heldLater = new Promise<void>((resolve) => {
+    releaseLater = resolve;
+  });
   let puts = 0;
   const api = await mockApi(page, {
     ...handlers,
@@ -430,6 +434,7 @@ test('a failed save does not overwrite a later save of the same field that succe
         await held;
         return { status: 500, json: { error: 'internalError' } };
       }
+      await heldLater;
       return write === undefined ? ok(null) : write(request);
     },
   });
@@ -445,6 +450,11 @@ test('a failed save does not overwrite a later save of the same field that succe
   await income.fill('4000');
   await income.press('Enter');
   release();
+
+  // The later save is sent only once the failed one settled; while it runs, the field keeps its value.
+  await expect.poll(() => puts).toBe(2);
+  await expect(income).toHaveValue('4,000.00');
+  releaseLater();
 
   await expect.poll(() => assumptionWrites(api)).toHaveLength(2);
   expect(assumptionWrites(api)[1]).toEqual({ ...stored, monthlyIncomeMinor: '400000' });
