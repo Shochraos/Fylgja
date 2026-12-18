@@ -76,6 +76,8 @@ function summaryReads(page: Page): string[] {
   return reads;
 }
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const writesTo = (api: MockedApi, method: string, path: string | RegExp) =>
   api.writes.filter((write) => write.method === method && (typeof path === 'string' ? write.path === path : path.test(write.path)));
 /** The colour an element's text takes and the opacity it is painted with, through every ancestor. */
@@ -279,6 +281,102 @@ test('a failed assumption save shows the failure under the field and keeps the t
   await expect(field).toHaveAccessibleDescription(messageFor('internalError'));
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   await expect(field).toHaveValue('3,000');
+
+  // Leaving the field does not send the failed value again; Enter does.
+  await field.press('Tab');
+  await expect(field).not.toBeFocused();
+  await page.waitForTimeout(500);
+  expect(assumptionWrites(api)).toHaveLength(1);
+  await field.focus();
+  await field.press('Enter');
+  await expect.poll(() => assumptionWrites(api)).toHaveLength(2);
+});
+
+test('a failed save whose reread fails too puts the stored assumptions back, so Enter sends the value again', async ({ page }) => {
+  const handlers = forecastApi({ today }).handlers;
+  const read = handlers['GET /api/forecast/assumptions'];
+  let reads = 0;
+  const api = await mockApi(page, {
+    ...handlers,
+    'GET /api/forecast/assumptions': (request: MockRequest) => {
+      reads += 1;
+      return reads === 1 && read !== undefined ? read(request) : { status: 500, json: { error: 'internalError' } };
+    },
+    'PUT /api/forecast/assumptions': () => ({ status: 500, json: { error: 'internalError' } }),
+  });
+  await page.goto('/forecast');
+
+  const field = section(page, 'Assumptions').getByRole('textbox', { name: 'Warn when cash falls below' });
+  await expect(field).toHaveValue('4,100.00');
+  await field.fill('3,000');
+  await field.press('Enter');
+  await expect(field).toHaveAccessibleDescription(messageFor('internalError'));
+  await expect(field).toHaveValue('3,000');
+  await expect.poll(() => reads).toBeGreaterThan(1);
+
+  await field.press('Enter');
+  await expect.poll(() => assumptionWrites(api)).toHaveLength(2);
+  expect(assumptionWrites(api)[1]).toEqual({ ...fixtureAssumptions(today), cashWarningMinor: '300000' });
+});
+
+test('a save that fails while a later one waits keeps its typed value and error, and the later one sends the stored value', async ({
+  page,
+}) => {
+  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const handlers = forecastApi({ today, assumptions: stored }).handlers;
+  const write = handlers['PUT /api/forecast/assumptions'];
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let puts = 0;
+  const api = await mockApi(page, {
+    ...handlers,
+    'PUT /api/forecast/assumptions': async (request: MockRequest) => {
+      puts += 1;
+      if (puts === 1) {
+        await held;
+        return { status: 500, json: { error: 'internalError' } };
+      }
+      return write === undefined ? ok(null) : write(request);
+    },
+  });
+  await page.goto('/forecast');
+
+  const assumptions = section(page, 'Assumptions');
+  const income = assumptions.getByRole('textbox', { name: 'Monthly income' });
+  const rate = assumptions.getByRole('textbox', { name: 'Investment return per year' });
+  await expect(income).toHaveValue('2,500.00');
+  await income.fill('3000');
+  await income.press('Tab');
+  await expect.poll(() => puts).toBe(1);
+  await rate.fill('8');
+  await rate.press('Enter');
+  release();
+
+  await expect.poll(() => assumptionWrites(api)).toHaveLength(2);
+  expect(assumptionWrites(api)).toEqual([
+    { ...stored, monthlyIncomeMinor: '300000' },
+    { ...stored, investmentReturn: '8' },
+  ]);
+  await expect(income).toHaveAccessibleDescription(new RegExp(escaped(messageFor('internalError'))));
+  await expect(income).toHaveAttribute('aria-invalid', 'true');
+  await expect(income).toHaveValue('3000');
+  await expect(rate).toHaveValue('8');
+  await expect(rate).not.toHaveAttribute('aria-invalid', 'true');
+});
+
+test('a basis choice saves over the forecast assumptions when their own read failed', async ({ page }) => {
+  const api = await mockApi(page, {
+    ...forecastApi({ today }).handlers,
+    'GET /api/forecast/assumptions': () => ({ status: 500, json: { error: 'internalError' } }),
+  });
+  await page.goto('/forecast');
+
+  const lastMonth = basisGroup(page).getByRole('radio', { name: 'Last month', exact: true });
+  await expect(lastMonth).toBeVisible();
+  await lastMonth.click();
+  await expect.poll(() => assumptionWrites(api)).toEqual([{ ...fixtureAssumptions(today), spendingBasis: 'lastMonth' }]);
 });
 
 test('a new planned event checks its amount, is added in the forecast currency and the forecast reads again', async ({ page }) => {
@@ -302,6 +400,9 @@ test('a new planned event checks its amount, is added in the forecast currency a
   for (const [typed, message] of [
     ['0', 'Enter an amount above 0.'],
     ['-5', 'Enter an amount without a sign.'],
+    ['-0', 'Enter an amount without a sign.'],
+    ['\u22120', 'Enter an amount without a sign.'],
+    ['-1000000000000000', 'Enter an amount without a sign.'],
     ['10000000000.01', `Enter at most ${euros('1000000000000')}.`],
   ] as const) {
     await amount.fill(typed);
@@ -363,6 +464,30 @@ test('a planned event edits only what changed, and a confirmed delete removes it
   await expect.poll(() => reads.length).toBeGreaterThan(readsBefore);
   await expect(eventRows(page)).toHaveCount(1);
   await expect(section(page, 'Planned events').getByRole('heading', { name: 'Planned events' })).toBeFocused();
+});
+
+test('a failed delete says why, and the confirmation opens again without it', async ({ page }) => {
+  await mockApi(page, {
+    ...forecastApi({ today }).handlers,
+    'DELETE /api/forecast/events/:id': () => ({ status: 500, json: { error: 'internalError' } }),
+  });
+  await page.goto('/forecast');
+
+  await section(page, 'Planned events')
+    .getByRole('button', { name: /^Testgarage Car Service/ })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Edit planned event' });
+  await dialog.getByRole('button', { name: 'Delete event' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Delete Testgarage Car Service?' });
+  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+  const failure = confirm.getByText(messageFor('internalError'), { exact: true });
+  await expect(failure).toBeVisible();
+
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Delete event' }).click();
+  await expect(confirm.getByText('It leaves the forecast.', { exact: true })).toBeVisible();
+  await expect(failure).toHaveCount(0);
 });
 
 test('a yearly event shows its next day, on 28 February in years without the 29th, and a once event before today says Past', async ({

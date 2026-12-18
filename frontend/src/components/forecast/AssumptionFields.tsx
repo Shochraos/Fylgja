@@ -7,7 +7,7 @@ import { separatorsOf } from '@/lib/amount-input';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { currencySymbol, forecastAmountText, readForecastAmount } from '@/lib/forecast-amount-input';
-import { useAssumptionChange } from '@/lib/forecast-assumption-change';
+import { type AssumptionChangeOptions, useAssumptionChange } from '@/lib/forecast-assumption-change';
 import { type Assumptions, type ReadyForecast, useForecastAssumptions } from '@/lib/forecast-reads';
 import { useLocale } from '@/lib/locale';
 import { parseReturnInput, showReturn } from '@/lib/return-input';
@@ -16,8 +16,9 @@ import { hiddenAmount, useAmountsHidden, useShownAmount } from '@/lib/shown-amou
 // The panel's assumptions: monthly income, the yearly investment return and
 // the cash warning. Each field saves on blur and on Enter, and only when its
 // value changed; a value that does not read shows its problem under the field
-// and saves nothing, and a save that fails shows why there and keeps the text. The two amounts take the forecast's currency and show
-// only when there is one; the return always shows.
+// and saves nothing, and a save that fails shows why there and keeps the text, which Enter sends
+// again. The two amounts take the forecast's currency and show only when
+// there is one; the return always shows.
 
 const returnMessage = 'Enter a percentage from −50 to 50 with at most 2 decimals.';
 
@@ -130,7 +131,7 @@ interface AssumptionFieldProps {
   readonly description?: string;
   /** The change the typed text makes (`null`: none), or what to tell the user. */
   readonly read: (text: string) => FieldReading;
-  readonly onChange: (change: Partial<Assumptions>, onFailure: (error: Error) => void) => void;
+  readonly onChange: (change: Partial<Assumptions>, options: AssumptionChangeOptions) => void;
 }
 
 /** One assumption typed as text: saved on blur and Enter when it changed. */
@@ -141,11 +142,15 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
   const [text, setText] = useState(shown);
   const [showing, setShowing] = useState(shown);
   const [problem, setProblem] = useState<string | null>(null);
-  // Adjusting state while rendering: a saved or reread value replaces what was typed.
+  /** The text whose save failed, while it is still in the field: leaving the field does not send it again. */
+  const [failedText, setFailedText] = useState<string | null>(null);
+  // Adjusting state while rendering: a saved or reread value replaces what was typed, unless its save failed.
   if (shown !== showing) {
     setShowing(shown);
-    setText(shown);
-    setProblem(null);
+    if (failedText === null) {
+      setText(shown);
+      setProblem(null);
+    }
   }
 
   const commit = () => {
@@ -155,16 +160,24 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
       return;
     }
     setProblem(null);
+    setFailedText(null);
     if (reading.change === null) {
       setText(shown);
       return;
     }
     const typed = text;
-    // Runs after the reread put the stored value back: the field keeps what was typed, to correct or send again.
-    onChange(reading.change, (error) => {
-      setText(typed);
-      setProblem(messageFor(reasonOf(error)));
+    // The stored value comes back in the cache; the field keeps what was typed, to correct or send again with Enter.
+    onChange(reading.change, {
+      onFailure: (error) => {
+        setText(typed);
+        setFailedText(typed);
+        setProblem(messageFor(reasonOf(error)));
+      },
     });
+  };
+  const onBlur = () => {
+    if (failedText !== null && text === failedText) return;
+    commit();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return;
@@ -184,8 +197,11 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
           autoComplete="off"
           value={text}
           placeholder={placeholder}
-          onChange={(event) => setText(event.target.value)}
-          onBlur={commit}
+          onChange={(event) => {
+            setText(event.target.value);
+            setFailedText(null);
+          }}
+          onBlur={onBlur}
           onKeyDown={onKeyDown}
           aria-invalid={problem === null ? undefined : true}
           aria-describedby={describedBy === '' ? undefined : describedBy}

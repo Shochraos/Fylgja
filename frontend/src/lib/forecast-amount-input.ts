@@ -12,16 +12,19 @@ import { formatAmount } from './format';
 /** The largest amount the forecast writes take, in minor units (`maxForecastAmount` in backend/src/forecast/forecast-settings-input.ts). */
 export const maxForecastAmountMinor = 10n ** 12n;
 
+/** A leading minus sign, `-` or `−`. */
+const signed = /^[-\u2212]/;
+
 export type ForecastAmountInput = { readonly minor: string } | { readonly message: string };
 
 /** `text` as minor units of `currency` from 0 (or from 1, when `zero` is refused) to the forecast's bound, or what to tell the user. */
 export function readForecastAmount(text: string, locale: string, currency: string, zero: 'allowed' | 'refused'): ForecastAmountInput {
   const tooLarge = { message: `Enter at most ${formatAmount(maxForecastAmountMinor.toString(), currency, locale)}.` };
   const parsed = parseAmountInput(text, locale, currency);
-  if ('problem' in parsed)
-    return parsed.problem === 'range' ? tooLarge : { message: amountProblemMessage(parsed.problem, locale, currency) };
-  if (parsed.minor.startsWith('-')) return { message: 'Enter an amount without a sign.' };
-  if (BigInt(parsed.minor) > maxForecastAmountMinor) return tooLarge;
+  if ('problem' in parsed && parsed.problem !== 'range') return { message: amountProblemMessage(parsed.problem, locale, currency) };
+  // The typed sign first: the reader drops it on zero and reports a huge negative as too large.
+  if (signed.test(text.trim())) return { message: 'Enter an amount without a sign.' };
+  if ('problem' in parsed || BigInt(parsed.minor) > maxForecastAmountMinor) return tooLarge;
   if (zero === 'refused' && parsed.minor === '0') return { message: 'Enter an amount above 0.' };
   return { minor: parsed.minor };
 }

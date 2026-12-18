@@ -1,21 +1,24 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { type Assumptions, forecastAssumptionsQueryKey } from './forecast-reads';
-import { useSaveAssumptions } from './forecast-writes';
+import { beginAssumptionSave, useSaveAssumptions } from './forecast-writes';
 
-// One assumption changed from the forecast panel: the full object the API
-// replaces, built from the cache at call time plus the change, shown at once
-// and saved. Two changes made before a reread then both reach the server,
-// because the second builds on the first; a failed save reads the stored
-// assumptions again (`useSaveAssumptions` invalidates every forecast read),
-// and then tells the caller, which can put its typed text back.
+// One assumption changed from the forecast panel: shown at once over the
+// cached assumptions and saved (`useSaveAssumptions` builds the body the API
+// replaces from the confirmed assumptions when the save is sent). A failed
+// save puts the confirmed values back and tells its own caller, also while
+// another field saves.
+
+export interface AssumptionChangeOptions {
+  /** What to change over while the assumptions' own read has no answer (the forecast's copy of them). */
+  readonly base?: Assumptions;
+  /** Runs when this change's save fails. */
+  readonly onFailure?: (error: Error) => void;
+}
 
 export interface AssumptionChange {
-  /**
-   * Saves `next` over the cached assumptions; does nothing until they are loaded. `onFailure` runs after a
-   * failed save and the reread of the stored assumptions, for the last change only.
-   */
-  readonly change: (next: Partial<Assumptions>, onFailure?: (error: Error) => void) => void;
+  /** Saves `next` over the cached assumptions, else over `base`; does nothing without either. */
+  readonly change: (next: Partial<Assumptions>, options?: AssumptionChangeOptions) => void;
   /** The last save's failure, if it failed. */
   readonly error: Error | null;
 }
@@ -23,18 +26,19 @@ export interface AssumptionChange {
 export function useAssumptionChange(): AssumptionChange {
   const queryClient = useQueryClient();
   const save = useSaveAssumptions();
-  const { mutate } = save;
+  const { mutateAsync } = save;
   const change = useCallback(
-    (next: Partial<Assumptions>, onFailure?: (error: Error) => void) => {
-      const current = queryClient.getQueryData<Assumptions>(forecastAssumptionsQueryKey);
+    (next: Partial<Assumptions>, { base, onFailure }: AssumptionChangeOptions = {}) => {
+      const current = queryClient.getQueryData<Assumptions>(forecastAssumptionsQueryKey) ?? base;
       if (current === undefined) return;
-      const assumptions = { ...current, ...next };
+      beginAssumptionSave(queryClient, current);
       // A read in flight would put the old assumptions back over the change.
       void queryClient.cancelQueries({ queryKey: forecastAssumptionsQueryKey });
-      queryClient.setQueryData(forecastAssumptionsQueryKey, assumptions);
-      mutate(assumptions, onFailure === undefined ? undefined : { onError: onFailure });
+      queryClient.setQueryData(forecastAssumptionsQueryKey, { ...current, ...next });
+      // The promise, not `mutate`'s callbacks: those reach only the latest save of this observer.
+      mutateAsync(next).catch((error: Error) => onFailure?.(error));
     },
-    [queryClient, mutate],
+    [queryClient, mutateAsync],
   );
   return { change, error: save.error };
 }

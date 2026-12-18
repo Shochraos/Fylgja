@@ -229,7 +229,12 @@ function ChoiceField<V extends string>({ id, legend, labels, value, onChange }: 
 function DeleteEvent({ event, onDeleted }: { readonly event: PlannedEvent; readonly onDeleted: () => void }) {
   const remove = useDeleteEvent();
   return (
-    <AlertDialog>
+    <AlertDialog
+      onOpenChange={(open) => {
+        // A failure belongs to the confirmation it was shown in: the next one starts clean.
+        if (!open && remove.isError) remove.reset();
+      }}
+    >
       <AlertDialogTrigger asChild>
         <Button type="button" variant="ghost" className="sm:mr-auto">
           <Trash2Icon aria-hidden="true" strokeWidth={1.75} />

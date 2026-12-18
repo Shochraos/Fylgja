@@ -41,7 +41,7 @@ export function SpendingBasisField({ forecast }: { readonly forecast: ReadyForec
         aria-label="Spending basis"
         value={checked}
         onValueChange={(value) => {
-          if (isBasis(value)) change({ spendingBasis: value });
+          if (isBasis(value)) change({ spendingBasis: value }, { base: forecast.assumptions });
         }}
       >
         {forecast.bases.map(({ basis, available, spendingMinor }) => {
