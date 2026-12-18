@@ -13,6 +13,7 @@ import { closeDatabase, openDatabase } from '../../src/storage/database';
 import { PostgresBankCredentials } from '../../src/storage/postgres-bank-credentials';
 import { PostgresLoginRuns } from '../../src/storage/postgres-login-runs';
 import { type LoginJobDeps, runLoginJob } from '../../src/sync-jobs/login-job';
+import { loadLoginStores } from '../../src/sync-jobs/login-stores';
 import { newKey, withClient } from '../fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 
@@ -394,6 +395,37 @@ describe.skipIf(!databaseAvailable)('a bank login run with a debug sink', () => 
       const completeLines = traceOf(complete);
       expect(completeLines.some((line) => line.startsWith('mt535 '))).toBe(false);
       expect(exchangeLines(completeLines).length).toBe(complete.wire);
+    });
+  });
+
+  test('a run whose job throws after connecting keeps its stage lines', async () => {
+    await withJobs(async ({ deps, seed }) => {
+      const lostAfterRead: typeof loadLoginStores = async (...args) => {
+        const stores = await loadLoginStores(...args);
+        if (stores === undefined) return stores;
+        const real = stores.bankStore;
+        const withLogin: typeof real.withLogin = async (loginKey, op) => {
+          await real.withLogin(loginKey, op);
+          throw new Error(fakeIng.pin);
+        };
+        const bankStore = new Proxy(real, {
+          get: (target, property) => {
+            if (property === 'withLogin') return withLogin;
+            const value: unknown = Reflect.get(target, property, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+        return { ...stores, bankStore };
+      };
+      const loginId = await seed();
+      const blocks: string[] = [];
+      const bank = fixtureBank('malformed');
+      const summary = await runLoginJob(deps(bank, { loadStores: lostAfterRead, debug: (block) => blocks.push(block) }), loginId, 'sync');
+      expect(summary).toEqual({ result: 'failed', reason: 'unexpectedError', approvalRequested: false });
+      const lines = traceOf({ loginId, summary, blocks, wire: bank.wire() });
+      expect(lines.filter((line) => line.startsWith('failed stage:'))).toEqual(['failed stage: statement mt940Frame']);
+      expect(lines).toContain('mt940 statement=1 line=5 of=12 expected=opening kind=:67: previous=:28C: endings=crlf');
+      expect(exchangeLines(lines)).toHaveLength(bank.wire());
     });
   });
 

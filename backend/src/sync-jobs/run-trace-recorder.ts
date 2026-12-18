@@ -30,7 +30,8 @@ export class RunTraceRecorder {
     this.#reasons.push(...resultReasons(result));
   }
 
-  lines(): readonly string[] {
-    return this.#connected ? runTrace(this.#events, this.#reasons) : [];
+  lines(summaryReason: string | null): readonly string[] {
+    if (!this.#connected) return [];
+    return runTrace(this.#events, summaryReason === null ? this.#reasons : [...this.#reasons, summaryReason]);
   }
 }

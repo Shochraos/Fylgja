@@ -129,7 +129,7 @@ async function runWithStoredLogin(
 function writeDebug(deps: LoginJobDeps, kind: RunKind, loginId: string, summary: RunSummary, trace: RunTraceRecorder | undefined): void {
   if (deps.debug === undefined || trace === undefined) return;
   try {
-    deps.debug(debugBlock(kind, loginId, summary, trace.lines()));
+    deps.debug(debugBlock(kind, loginId, summary, trace.lines(summary.reason)));
   } catch {}
 }
 
