@@ -32,7 +32,7 @@ The server listens only on `127.0.0.1:8080` and serves the web app and the API o
 Open the app in a browser at your `FINANCE_TRACKER_PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in and registration, and under Settings your profile and password, the theme, colour scheme and other site settings, the CSV export, and your banks: ING logins with the accounts and depots to track, Sync now, automatic sync at a time you choose, and manual banks with their balances. Everything else works through the JSON API under `/api/`:
 
 - Users, sign-in, registration and OIDC, with per-user data: [API](docs/api.md#users-and-sign-in).
-- ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now and switch on the daily automatic sync: [Banking and sync](docs/banking-and-sync.md).
+- ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now, switch on the daily automatic sync and import an account's CSV export from ING: [Banking and sync](docs/banking-and-sync.md).
 - Net worth overview and history, cash balance, categories and spending, manual accounts, preferences and a CSV export of bookings: [API](docs/api.md#with-a-session).
 - Sharing an account, a depot or a manual account with another user: [Sharing](docs/api.md#sharing).
 
