@@ -30,7 +30,7 @@ function isValidKey(key: unknown): key is string {
   return typeof key === 'string' && key.trim().length > 0 && key.length <= 256;
 }
 
-export function isValidIngAccount({ accountKey, iban }: IngAccount): boolean {
+function isValidIngAccount({ accountKey, iban }: IngAccount): boolean {
   return (
     isValidKey(accountKey) &&
     typeof iban === 'string' &&

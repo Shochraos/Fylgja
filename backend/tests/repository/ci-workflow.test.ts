@@ -184,7 +184,7 @@ describe.each(containerJobs)('the %s job', (name) => {
 
   test('starts the API server on the empty database right after the image checks and sees no account after setup', () => {
     const names = stepsOf(name).map((step) => step.name);
-    const before = name === 'docker' ? 'Verify synthetic FinTS in the image' : 'Build the image';
+    const before = name === 'docker' ? 'Verify synthetic FinTS in the image' : 'Start the PostgreSQL container';
     expect(names.indexOf(before)).toBeGreaterThan(-1);
     expect(names.indexOf('Start the API server')).toBe(names.indexOf(before) + 1);
     expect(runOf(name, 'Set up the first admin and see no accounts')).toContain(`jq -e '.items == []' <<<"$accounts"`);

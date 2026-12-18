@@ -4,14 +4,14 @@ import { certificateChecksDisabled, type TlsVerificationProblem } from '../crypt
 import { type DatabaseSettings, type DatabaseSettingsProblem, readDatabaseSettings } from '../storage/database-settings';
 import { type ParsedCidr, parseTrustedProxies } from './trusted-proxy';
 
-export interface StoreSettings {
+interface StoreSettings {
   readonly database: DatabaseSettings;
   readonly sessionKey: CryptoKey;
 }
 
 export type StoreSettingsProblem = DatabaseSettingsProblem | SessionKeyProblem;
 
-export async function readStoreSettings(env: Readonly<Record<string, string | undefined>>): Promise<StoreSettings | StoreSettingsProblem> {
+async function readStoreSettings(env: Readonly<Record<string, string | undefined>>): Promise<StoreSettings | StoreSettingsProblem> {
   const database = readDatabaseSettings(env);
   if (typeof database === 'string') return database;
   const sessionKey = await deriveSessionKey(env.FINANCE_TRACKER_SESSION_KEY);

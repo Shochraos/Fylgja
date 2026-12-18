@@ -229,6 +229,8 @@ jobs:
           } > .env
       - name: Build the image
         run: podman compose build app
+      - name: Start the PostgreSQL container
+        run: podman compose up --detach postgres
       - name: Start the API server
         run: podman compose up --detach app
       - name: Wait for the API server

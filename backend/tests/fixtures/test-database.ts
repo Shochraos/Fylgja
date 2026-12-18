@@ -53,7 +53,7 @@ export async function withTestDatabase<R>(run: (database: DatabaseSettings) => P
   }
 }
 
-export async function createTestDatabase(): Promise<ScratchDatabase> {
+async function createTestDatabase(): Promise<ScratchDatabase> {
   const server = testDatabaseServer();
   template ??= createScratchDatabase(server).catch((error) => {
     template = undefined;
