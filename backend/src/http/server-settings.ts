@@ -1,8 +1,23 @@
 import { configPathFrom } from '../config/app-config';
+import { deriveSessionKey, type SessionKeyProblem } from '../crypto/session-key';
 import { certificateChecksDisabled, type TlsVerificationProblem } from '../crypto/tls-verification';
-import { readStoreSettings, type StoreSettingsProblem } from '../live-check/store-settings';
-import type { DatabaseSettings } from '../storage/database-settings';
+import { type DatabaseSettings, type DatabaseSettingsProblem, readDatabaseSettings } from '../storage/database-settings';
 import { type ParsedCidr, parseTrustedProxies } from './trusted-proxy';
+
+interface StoreSettings {
+  readonly database: DatabaseSettings;
+  readonly sessionKey: CryptoKey;
+}
+
+type StoreSettingsProblem = DatabaseSettingsProblem | SessionKeyProblem;
+
+async function readStoreSettings(env: Readonly<Record<string, string | undefined>>): Promise<StoreSettings | StoreSettingsProblem> {
+  const database = readDatabaseSettings(env);
+  if (typeof database === 'string') return database;
+  const sessionKey = await deriveSessionKey(env.FINANCE_TRACKER_SESSION_KEY);
+  if (typeof sessionKey === 'string') return sessionKey;
+  return { database, sessionKey };
+}
 
 export interface ServerSettings {
   readonly database: DatabaseSettings;

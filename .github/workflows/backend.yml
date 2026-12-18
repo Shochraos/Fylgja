@@ -80,8 +80,6 @@ jobs:
           {
             echo "DATABASE_PASSWORD=$password"
             echo "FINANCE_TRACKER_SESSION_KEY=$key"
-            echo "FINANCE_TRACKER_ACCOUNT_KEY=ci-synthetic-account"
-            echo "FINANCE_TRACKER_IBAN=DE57500105170000000042"
           } > .env
       - name: Build the image
         run: docker compose build app
@@ -89,20 +87,6 @@ jobs:
         run: docker compose up --detach --wait postgres
       - name: Verify synthetic FinTS in the image
         run: docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/verify-fints.ts --mode=synthetic </dev/null
-      - name: Generate a synthetic bookings file
-        run: |
-          umask 077
-          mkdir -p "$RUNNER_TEMP/import"
-          docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"
-          sudo chown 4321:4321 "$RUNNER_TEMP/import/bookings.json"
-      - name: Restart the PostgreSQL container from scratch
-        run: docker compose down --volumes
-      - name: Import the synthetic file as another user from a read-only mount
-        run: |
-          out="$(docker compose run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
-          printf '%s\n' "$out"
-          grep -Fx 'imported: 2 new, 0 already saved.' <<<"$out"
-          grep -Fx 'Start the next read on or before 2026-01-20.' <<<"$out"
       - name: Start the API server
         run: docker compose up --detach app
       - name: Wait for the API server
@@ -131,7 +115,7 @@ jobs:
           jq -e '.ok == true' <<<"$health"
           grep -iq '^content-type: application/json' "$headers"
           grep -iq "^content-security-policy: default-src 'none'" "$headers"
-      - name: Set up the first admin and see the imported account
+      - name: Set up the first admin and see no accounts
         run: |
           set -euo pipefail
           trap 'docker compose logs app' ERR
@@ -147,7 +131,7 @@ jobs:
           echo "::add-mask::$session"
           test -n "$session"
           accounts="$(curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts)"
-          jq -e '[.items[] | select(.kind == "account")] | length == 1' <<<"$accounts"
+          jq -e '.items == []' <<<"$accounts"
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail
@@ -242,25 +226,11 @@ jobs:
           {
             echo "DATABASE_PASSWORD=$password"
             echo "FINANCE_TRACKER_SESSION_KEY=$key"
-            echo "FINANCE_TRACKER_ACCOUNT_KEY=ci-synthetic-account"
-            echo "FINANCE_TRACKER_IBAN=DE57500105170000000042"
           } > .env
       - name: Build the image
         run: podman compose build app
-      - name: Generate a synthetic bookings file
-        run: |
-          umask 077
-          mkdir -p "$RUNNER_TEMP/import"
-          podman compose run --rm -T --entrypoint bun app run --no-env-file scripts/synthetic-bookings-file.ts </dev/null > "$RUNNER_TEMP/import/bookings.json"
-          chmod 644 "$RUNNER_TEMP/import/bookings.json"
-      - name: Restart the PostgreSQL container from scratch
-        run: podman compose down --volumes
-      - name: Import the synthetic file from a read-only mount
-        run: |
-          out="$(podman compose run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null)"
-          printf '%s\n' "$out"
-          grep -Fx 'imported: 2 new, 0 already saved.' <<<"$out"
-          grep -Fx 'Start the next read on or before 2026-01-20.' <<<"$out"
+      - name: Start the PostgreSQL container
+        run: podman compose up --detach postgres
       - name: Start the API server
         run: podman compose up --detach app
       - name: Wait for the API server
@@ -289,7 +259,7 @@ jobs:
           jq -e '.ok == true' <<<"$health"
           grep -iq '^content-type: application/json' "$headers"
           grep -iq "^content-security-policy: default-src 'none'" "$headers"
-      - name: Set up the first admin and see the imported account
+      - name: Set up the first admin and see no accounts
         run: |
           set -euo pipefail
           trap 'podman compose logs app' ERR
@@ -305,7 +275,7 @@ jobs:
           echo "::add-mask::$session"
           test -n "$session"
           accounts="$(curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts)"
-          jq -e '[.items[] | select(.kind == "account")] | length == 1' <<<"$accounts"
+          jq -e '.items == []' <<<"$accounts"
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail

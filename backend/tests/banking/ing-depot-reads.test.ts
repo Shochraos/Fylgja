@@ -16,7 +16,7 @@ import { type DepotScenario, depotScenarios } from '../../src/banking/fints/fake
 import { createIngConnection, type IngLoginProfile } from '../../src/banking/fints/ing-connection';
 import type { DiagnosticEvent } from '../../src/banking/fints/ing-reader';
 import { parseMt535 } from '../../src/banking/fints/mt535-statement';
-import { describeDiagnostic } from '../../src/live-check/diagnostic-trace';
+import { describeDiagnostic } from '../../src/sync-jobs/run-trace';
 import { changed, editedBank, editFirstBinary } from '../fixtures/ing-wire';
 import { expectSafeDiagnostic } from '../fixtures/reason-privacy';
 import { dialogsOf } from '../fixtures/sync-dialog';

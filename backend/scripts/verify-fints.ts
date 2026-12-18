@@ -6,7 +6,7 @@ import { createIngReader, ingBankCode, ingCurrency } from '../src/banking/fints/
 import { type AccountOutcome, type LoginSyncResult, syncLogin } from '../src/banking/login-sync';
 import type { SyncedBooking, SyncResult } from '../src/banking/sync';
 import { syncAccount } from '../src/banking/sync';
-import { setupMessages } from '../src/live-check/settings';
+import { serverMessages } from '../src/http/server-messages';
 import { closeDatabase, openDatabase } from '../src/storage/database';
 import { clearDatabaseClientEnvironment } from '../src/storage/database-client-environment';
 import { type DatabaseSettings, readDatabaseSettings } from '../src/storage/database-settings';
@@ -375,7 +375,7 @@ async function main(args: string[]): Promise<number> {
   }
   const configured = process.env.DATABASE_PASSWORD ? readDatabaseSettings(process.env) : undefined;
   if (typeof configured === 'string') {
-    console.error(setupMessages[configured]);
+    console.error(serverMessages[configured]);
     return 2;
   }
   if (configured !== undefined) return (await verify(configured)) ? 0 : 1;

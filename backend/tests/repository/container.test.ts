@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { deriveSessionKey } from '../../src/crypto/session-key';
-import { readLiveConfig } from '../../src/live-check/settings';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (name: string) => readFileSync(`${root}${name}`, 'utf8');
@@ -138,16 +137,6 @@ describe('Dockerfile', () => {
     expect(of('EXPOSE')).toEqual(['8080']);
   });
 
-  test('installs the live-check command as root-owned and executable before switching user', () => {
-    const install = instructions.findIndex(
-      (item) => item.keyword === 'RUN' && item.args === 'install -o root -g root -m 0755 scripts/live-check.sh /usr/local/bin/live-check',
-    );
-    const scripts = instructions.findIndex((item) => item.keyword === 'COPY' && item.args.startsWith('backend/scripts '));
-    const user = instructions.findIndex((item) => item.keyword === 'USER');
-    expect(install).toBeGreaterThan(scripts);
-    expect(install).toBeLessThan(user);
-  });
-
   test('creates /config for the bun user only, before switching user', () => {
     const config = instructions.findIndex((item) => item.keyword === 'RUN' && item.args === 'install -d -o bun -g bun -m 0700 /config');
     const user = instructions.findIndex((item) => item.keyword === 'USER');
@@ -202,11 +191,8 @@ describe('.env files', () => {
       ['DATABASE_PASSWORD', 'CHANGE_ME'],
       ['FINANCE_TRACKER_SESSION_KEY', 'CHANGE_ME'],
       ['FINANCE_TRACKER_PUBLIC_URL', 'https://finance.example.internal'],
-      ['FINANCE_TRACKER_ACCOUNTS', 'my-giro=DE00500105170000000000'],
-      ['FINANCE_TRACKER_DEPOTS', 'my-depot=0000000000'],
     ]);
     expect(await deriveSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBe('sessionKeyInvalid');
-    expect(readLiveConfig(Object.fromEntries(entries), { requireAccounts: true })).toBe('accountsInvalid');
     for (const value of entries.values()) expect(value).not.toMatch(/[A-Za-z0-9+/]{32,}={0,2}/);
   });
 });

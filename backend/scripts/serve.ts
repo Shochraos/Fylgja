@@ -6,9 +6,9 @@ import { type FrontendHandler, loadFrontend } from '../src/http/frontend-pages';
 import { startServer } from '../src/http/server';
 import { type ServerProblem, serverMessages } from '../src/http/server-messages';
 import { readServerSettings, type ServerSettings } from '../src/http/server-settings';
-import { retryUntilReady, waitingForDatabase } from '../src/live-check/database-wait';
 import { closeDatabase, type Database } from '../src/storage/database';
 import { clearDatabaseClientEnvironment } from '../src/storage/database-client-environment';
+import { retryUntilReady, waitingForDatabase } from '../src/storage/database-wait';
 import { openMigratedDatabase } from '../src/storage/migrated-database';
 import { PostgresScheduledLogins } from '../src/storage/postgres-scheduled-logins';
 import { ScheduledSync, type SyncTimer } from '../src/sync-jobs/scheduled-sync';
@@ -16,6 +16,11 @@ import { ScheduledSync, type SyncTimer } from '../src/sync-jobs/scheduled-sync';
 export const serverPort = 8080;
 
 const runSettleMs = 30_000;
+const debugFlag = '--debug';
+const usage = 'Usage: serve.ts [--debug]';
+const debugOn = 'Debug trace on: every bank run prints a FinTS trace to this log.';
+
+export type DebugSink = (block: string) => void;
 
 export interface StopSignal {
   readonly stopped: Promise<void>;
@@ -24,6 +29,11 @@ export interface StopSignal {
 
 function report(problem: ServerProblem): void {
   process.stderr.write(`${serverMessages[problem]}\n`);
+}
+
+export function parseServeArgs(args: readonly string[]): { readonly debug: boolean } | 'usage' {
+  if (args.length === 0) return { debug: false };
+  return args.length === 1 && args[0] === debugFlag ? { debug: true } : 'usage';
 }
 
 function listenForStop(): StopSignal {
@@ -67,9 +77,11 @@ export async function serve(
   signal: StopSignal,
   port: number = serverPort,
   frontend?: FrontendHandler,
+  debug?: DebugSink,
 ): Promise<number> {
   if (signal.requested()) return 0;
-  const context = createAppContext(db, settings, config, () => new Date());
+  const options = debug === undefined ? {} : { debug };
+  const context = createAppContext(db, settings, config, () => new Date(), undefined, undefined, options);
   let server: ReturnType<typeof startServer>;
   try {
     server = startServer(context, { port, hostname: '0.0.0.0', ...(frontend === undefined ? {} : { frontend }) });
@@ -77,6 +89,7 @@ export async function serve(
     report('startFailed');
     return 1;
   }
+  if (debug !== undefined) process.stdout.write(`${debugOn}\n`);
   process.stdout.write(`Listening on port ${port}.\n`);
   const stopScheduler = startScheduler(context);
   await signal.stopped;
@@ -87,6 +100,11 @@ export async function serve(
 }
 
 async function main(): Promise<number> {
+  const args = parseServeArgs(process.argv.slice(2));
+  if (args === 'usage') {
+    process.stderr.write(`${usage}\n`);
+    return 2;
+  }
   clearDatabaseClientEnvironment();
   const settings = await readServerSettings(process.env);
   if (typeof settings === 'string') {
@@ -118,7 +136,8 @@ async function main(): Promise<number> {
     return 1;
   }
   try {
-    return await serve(db, settings, config, signal, serverPort, frontend);
+    const debug: DebugSink | undefined = args.debug ? (block) => process.stdout.write(block) : undefined;
+    return await serve(db, settings, config, signal, serverPort, frontend, debug);
   } finally {
     await closeDatabase(db);
   }

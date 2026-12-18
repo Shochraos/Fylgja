@@ -38,17 +38,9 @@ describe.skipIf(!databaseAvailable)('setup lock', () => {
   });
 
   test.each(['read committed', 'repeatable read'])(
-    'under a %s default a setup waits for the setup lock, then sees the user created under it, answers setupClosed and adopts nothing',
+    'under a %s default a setup waits for the setup lock, then sees the user created under it and answers setupClosed',
     async (isolation) => {
       await withSetup(async (db, _, sql) => {
-        const [login]: { id: string }[] = await sql`
-        insert into bank_logins (login_key, bank_code, updated_at, user_id) values ('late-login', '50010517', now(), null) returning id`;
-        await sql`
-        insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
-        values ('late-account', '50010517', 'DE02500105170000000000', 'EUR', now(), ${login?.id ?? null})`;
-        await sql`
-        insert into depots (depot_key, bank_code, depot_number, created_at, login_id)
-        values ('late-depot', '50010517', '0000000045', now(), ${login?.id ?? null})`;
         const release = Promise.withResolvers<void>();
         const locked = Promise.withResolvers<void>();
         const holder = sql.begin(async (tx) => {
@@ -78,9 +70,6 @@ describe.skipIf(!databaseAvailable)('setup lock', () => {
         await holder;
         expect(await waiting).toBe('setupClosed');
         expect(await sql`select username from users`).toEqual([{ username: 'holder' }]);
-        expect(await sql`select count(*)::int as n from account_access`).toEqual([{ n: 0 }]);
-        expect(await sql`select count(*)::int as n from depot_access`).toEqual([{ n: 0 }]);
-        expect(await sql`select login_key, user_id from bank_logins`).toEqual([{ login_key: 'late-login', user_id: null }]);
       }, isolation);
     },
   );

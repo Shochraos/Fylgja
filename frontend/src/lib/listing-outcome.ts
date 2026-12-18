@@ -13,7 +13,7 @@ const notListedMessages: Readonly<Record<Exclude<RunResult, 'complete'>, string>
   actionRequired: 'ING asked you to approve access. Sign in at ing.de or in the ING app, confirm what it asks for, then try again.',
   authHalted: 'ING refused the sign-in, so Finance Tracker stopped signing in with this login. Use Sign in to ING or Change login first.',
   recoveryRequired: 'An earlier sync of this login was interrupted. Use Recover on the bank first.',
-  busy: 'The live check is using this bank login. Try again when it has finished.',
+  busy: 'This bank login is busy. Try again in a moment.',
   failed: 'ING could not list your accounts this time. Try again.',
   credentialsMissing: 'Add the login name and PIN for this bank first.',
   credentialsUnreadable: 'The stored login name and PIN can no longer be read. Use Change login first.',

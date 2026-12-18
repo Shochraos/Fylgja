@@ -47,7 +47,7 @@ interface Context {
   readonly runs: PostgresLoginRuns;
   readonly deps: (bank: Bank, overrides?: Partial<LoginJobDeps>) => LoginJobDeps;
   readonly seedLogin: (options?: { readonly loginKey?: string; readonly stored?: boolean }) => Promise<string>;
-  readonly trackAccount: (loginId: string) => Promise<void>;
+  readonly trackAccount: (loginId: string, account?: { readonly accountKey: string; readonly iban: string }) => Promise<void>;
   readonly trackDepot: (loginId: string) => Promise<void>;
 }
 
@@ -76,9 +76,9 @@ async function withJobs(run: (context: Context) => Promise<void>): Promise<void>
           if (options.stored !== false) expect(await stored.save(id, credentials, fakeNow())).toBe('saved');
           return id;
         };
-        const trackAccount = async (loginId: string) => {
+        const trackAccount = async (loginId: string, { accountKey, iban }: { accountKey: string; iban: string } = fakeIng) => {
           await sql`insert into accounts (account_key, bank_code, iban, currency, login_id, created_at)
-            values (${fakeIng.accountKey}, ${bankCode}, ${fakeIng.iban}, 'EUR', ${loginId}, now())`;
+            values (${accountKey}, ${bankCode}, ${iban}, 'EUR', ${loginId}, now())`;
         };
         const trackDepot = async (loginId: string) => {
           await sql`insert into depots (depot_key, bank_code, depot_number, login_id, created_at)
@@ -102,6 +102,13 @@ async function loginRow(sql: SQL, loginId: string) {
     approval_needed_at: Date | null;
   }[] = await sql`
     select last_run_kind, last_run_result, last_run_reason, last_run_finished_at is not null as finished, auth_halted, approval_needed_at
+    from bank_logins where id = ${loginId}`;
+  return row;
+}
+
+async function journalAndSession(sql: SQL, loginId: string) {
+  const [row]: { journal: boolean; session: boolean; halted: boolean }[] = await sql`
+    select run_started_at is not null as journal, session_ciphertext is not null as session, auth_halted as halted
     from bank_logins where id = ${loginId}`;
   return row;
 }
@@ -178,6 +185,23 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
     });
   });
 
+  test('a sync reads every tracked account over one connection with one synchronization, and a listing after it reuses the saved session', async () => {
+    await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
+      const loginId = await seedLogin();
+      for (const account of [fakeIng, fakeExtraAccounts.listed, fakeExtraAccounts.discovered]) await trackAccount(loginId, account);
+      const first = countingBank('several-accounts');
+      expect(await runLoginJob(deps(first), loginId, 'sync')).toEqual(refused('complete'));
+      expect(first.seen?.filter((segment) => segment === 'HKSYN')).toEqual(['HKSYN']);
+      expect(first.seen?.filter((segment) => segment === 'HKSPA')).toEqual(['HKSPA']);
+      expect(await sql`select count(*)::int as n from sync_state where through = ${expectedWindow.to}`).toEqual([{ n: 3 }]);
+      expect(await journalAndSession(sql, loginId)).toEqual({ journal: false, session: true, halted: false });
+      const listing = countingBank('several-accounts');
+      expect(await runLoginJob(deps(listing), loginId, 'listing')).toEqual(refused('complete'));
+      expect(await sql`select count(*)::int as n from bank_login_listing where login_id = ${loginId}`).toEqual([{ n: 5 }]);
+      expect(listing.seen).not.toContain('HKSYN');
+    });
+  });
+
   test('a sync reads tracked depots after the accounts and records each depot result', async () => {
     await withJobs(async ({ sql, deps, seedLogin, trackAccount, trackDepot }) => {
       const loginId = await seedLogin();
@@ -212,8 +236,8 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
     });
   });
 
-  test('a listing stores the several-accounts entries', async () => {
-    await withJobs(async ({ sql, deps, seedLogin }) => {
+  test('a listing stores the several-accounts entries and the session that the next sync reuses', async () => {
+    await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
       const loginId = await seedLogin();
       const bank = countingBank('several-accounts');
       expect(await runLoginJob(deps(bank), loginId, 'listing')).toEqual(refused('complete'));
@@ -225,10 +249,16 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
       );
       expect(rows.filter((row) => row.entry_kind === 'depot').map((row) => row.depot_number)).toEqual([fakeDepot.depotNumber]);
       expect(await loginRow(sql, loginId)).toMatchObject({ last_run_kind: 'listing', last_run_result: 'complete', finished: true });
+      expect(await journalAndSession(sql, loginId)).toEqual({ journal: false, session: true, halted: false });
+      await trackAccount(loginId);
+      const sync = countingBank('several-accounts');
+      expect(await runLoginJob(deps(sync), loginId, 'sync')).toEqual(refused('complete'));
+      expect(sync.seen).toContain('HKKAZ');
+      expect(sync.seen).not.toContain('HKSYN');
     });
   });
 
-  test('a failed listing keeps the previous listing', async () => {
+  test('a failed listing keeps the previous listing, closes the journal and leaves the login usable', async () => {
     await withJobs(async ({ sql, deps, seedLogin }) => {
       const loginId = await seedLogin();
       expect(await runLoginJob(deps(countingBank('several-accounts')), loginId, 'listing')).toEqual(refused('complete'));
@@ -239,6 +269,8 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
         approvalRequested: false,
       });
       expect(await sql`select * from bank_login_listing where login_id = ${loginId} order by position`).toEqual(before);
+      expect(await journalAndSession(sql, loginId)).toMatchObject({ journal: false, halted: false });
+      expect(await runLoginJob(deps(countingBank('several-accounts')), loginId, 'listing')).toEqual(refused('complete'));
     });
   });
 
@@ -363,24 +395,27 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
     });
   });
 
-  test('a run while the live check holds the login lock records busy and writes no account data', async () => {
-    await withJobs(async ({ db, sql, key, deps, seedLogin, trackAccount }) => {
-      const loginId = await seedLogin({ loginKey: bankCode });
-      await trackAccount(loginId);
-      const liveCheck = new PostgresAccountStore(
-        db,
-        key,
-        [{ accountKey: fakeIng.accountKey, bankCode, iban: fakeIng.iban, currency: 'EUR' }],
-        { loginKey: bankCode, bankCode },
-      );
-      const bank = countingBank('initial');
-      const held = await liveCheck.withLogin(bankCode, () => runLoginJob(deps(bank), loginId, 'sync'));
-      expect(held).toEqual(refused('busy'));
-      expect(bank.requests()).toBe(0);
-      expect(await loginRow(sql, loginId)).toMatchObject({ last_run_result: 'busy', finished: true });
-      expect(await bankData(sql)).toEqual(zeroCounts);
+  for (const kind of ['sync', 'listing'] as const) {
+    test(`a ${kind} while another store holds the login lock records busy, sends nothing and writes no account data`, async () => {
+      await withJobs(async ({ db, sql, key, deps, seedLogin, trackAccount }) => {
+        const loginId = await seedLogin({ loginKey: bankCode });
+        await trackAccount(loginId);
+        const other = new PostgresAccountStore(
+          db,
+          key,
+          [{ accountKey: fakeIng.accountKey, bankCode, iban: fakeIng.iban, currency: 'EUR' }],
+          { loginKey: bankCode, bankCode },
+        );
+        const bank = countingBank(kind === 'sync' ? 'initial' : 'several-accounts');
+        const held = await other.withLogin(bankCode, () => runLoginJob(deps(bank), loginId, kind));
+        expect(held).toEqual(refused('busy'));
+        expect(bank.requests()).toBe(0);
+        expect(await loginRow(sql, loginId)).toMatchObject({ last_run_kind: kind, last_run_result: 'busy', finished: true });
+        expect(await bankData(sql)).toEqual(zeroCounts);
+        expect(await sql`select count(*)::int as n from bank_login_listing`).toEqual([{ n: 0 }]);
+      });
     });
-  });
+  }
 
   test('a thrown error records failed with unexpectedError', async () => {
     await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {

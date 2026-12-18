@@ -14,6 +14,8 @@ import type { Database } from '../storage/database';
 import type { PostgresBankCredentials } from '../storage/postgres-bank-credentials';
 import type { PostgresLoginRuns } from '../storage/postgres-login-runs';
 import { type LoginStores, loadLoginStores } from './login-stores';
+import { debugBlock } from './run-trace';
+import { RunTraceRecorder } from './run-trace-recorder';
 
 type LoginRuns = Pick<PostgresLoginRuns, 'start' | 'finish' | 'recordDepot' | 'replaceListing'>;
 
@@ -26,6 +28,7 @@ export interface LoginJobDeps {
   readonly transport: () => FinTSTransport;
   readonly clock: () => Date;
   readonly loadStores?: typeof loadLoginStores;
+  readonly debug?: (block: string) => void;
 }
 
 const unexpected: RunSummary = Object.freeze({ result: 'failed', reason: 'unexpectedError', approvalRequested: false });
@@ -36,15 +39,32 @@ function refused(result: RunResult): RunSummary {
   return { result, reason: null, approvalRequested: false };
 }
 
-function connect(deps: LoginJobDeps, productId: string, login: BankCredentials, stores: LoginStores, kind: RunKind): IngConnection {
+interface Connected {
+  readonly stores: LoginStores;
+  readonly connection: IngConnection;
+  readonly trace: RunTraceRecorder | undefined;
+}
+
+function connect(
+  deps: LoginJobDeps,
+  productId: string,
+  login: BankCredentials,
+  stores: LoginStores,
+  kind: RunKind,
+  trace: RunTraceRecorder | undefined,
+): IngConnection {
   const tracked = kind === 'sync';
   const accounts = tracked ? stores.accounts.map(({ accountKey, iban }) => ({ accountKey, iban })) : [];
   const depots = tracked ? stores.depots.map(({ depotKey, depotNumber }) => ({ depotKey, depotNumber })) : [];
-  return createIngConnection({ productId, userId: login.username, pin: login.pin, accounts, depots }, deps.transport(), deps.clock);
+  const profile = { productId, userId: login.username, pin: login.pin, accounts, depots };
+  const transport = deps.transport();
+  if (trace === undefined) return createIngConnection(profile, transport, deps.clock);
+  return createIngConnection(profile, transport, deps.clock, trace.diagnostics());
 }
 
-async function runListing(deps: LoginJobDeps, loginId: string, stores: LoginStores, connection: IngConnection): Promise<RunSummary> {
+async function runListing(deps: LoginJobDeps, loginId: string, { stores, connection, trace }: Connected): Promise<RunSummary> {
   const listed = await listLogin(stores.bankStore, stores.loginKey, connection);
+  trace?.note(listed);
   if (listed.kind === 'listed') {
     try {
       await deps.runs.replaceListing(loginId, listed.accounts, deps.clock());
@@ -75,19 +95,26 @@ async function recordDepots(deps: LoginJobDeps, loginId: string, depots: DepotSy
   }
 }
 
-async function runSync(deps: LoginJobDeps, loginId: string, stores: LoginStores, connection: IngConnection): Promise<RunSummary> {
+async function runSync(deps: LoginJobDeps, loginId: string, { stores, connection, trace }: Connected): Promise<RunSummary> {
   const today = accountDay(deps.clock());
   const reads = stores.accounts.map(({ accountKey, through }) => ({ accountKey, ...syncWindow(through, today) }));
   const accounts = await syncLogin(stores.bankStore, stores.loginKey, reads, connection);
+  trace?.note(accounts);
   if (stores.depots.length === 0 || !depotsMayRun(accounts)) return summarizeSync(accounts, undefined);
   const depotKeys = stores.depots.map(({ depotKey }) => depotKey);
   const depots = await syncDepots(stores.bankStore, stores.depotStore, stores.loginKey, depotKeys, connection);
+  trace?.note(depots);
   const summary = summarizeSync(accounts, depots);
   await recordDepots(deps, loginId, depots);
   return summary;
 }
 
-async function runWithStoredLogin(deps: LoginJobDeps, loginId: string, kind: RunKind): Promise<RunSummary> {
+async function runWithStoredLogin(
+  deps: LoginJobDeps,
+  loginId: string,
+  kind: RunKind,
+  trace: RunTraceRecorder | undefined,
+): Promise<RunSummary> {
   const opened = await deps.credentials.open(loginId);
   if (opened.kind === 'missing') return refused('credentialsMissing');
   if (opened.kind === 'unreadable') return refused('credentialsUnreadable');
@@ -95,20 +122,29 @@ async function runWithStoredLogin(deps: LoginJobDeps, loginId: string, kind: Run
   if (productId === null) return refused('bankAccessUnconfigured');
   const stores = await (deps.loadStores ?? loadLoginStores)(deps.db, deps.sessionKey, loginId);
   if (stores === undefined) return loginVanished;
-  const connection = connect(deps, productId, opened.credentials, stores, kind);
-  return kind === 'listing' ? runListing(deps, loginId, stores, connection) : runSync(deps, loginId, stores, connection);
+  const connected = { stores, connection: connect(deps, productId, opened.credentials, stores, kind, trace), trace };
+  return kind === 'listing' ? runListing(deps, loginId, connected) : runSync(deps, loginId, connected);
+}
+
+function writeDebug(deps: LoginJobDeps, kind: RunKind, loginId: string, summary: RunSummary, trace: RunTraceRecorder | undefined): void {
+  if (deps.debug === undefined || trace === undefined) return;
+  try {
+    deps.debug(debugBlock(kind, loginId, summary, trace.lines(summary.reason)));
+  } catch {}
 }
 
 export async function runLoginJob(deps: LoginJobDeps, loginId: string, kind: RunKind): Promise<RunSummary> {
+  const trace = deps.debug === undefined ? undefined : new RunTraceRecorder();
   let summary: RunSummary;
   try {
     await deps.runs.start(loginId, kind, deps.clock());
-    summary = await runWithStoredLogin(deps, loginId, kind);
+    summary = await runWithStoredLogin(deps, loginId, kind, trace);
   } catch {
     summary = unexpected;
   }
   try {
     await deps.runs.finish(loginId, summary, deps.clock());
   } catch {}
+  writeDebug(deps, kind, loginId, summary, trace);
   return summary;
 }

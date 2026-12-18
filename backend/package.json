@@ -10,7 +10,6 @@
     "format": "biome format --write .",
     "test": "bun test",
     "verify:fints": "bun run --no-env-file scripts/verify-fints.ts",
-    "live-check": "bun run --no-env-file scripts/live-check.ts",
     "db:generate": "drizzle-kit generate",
     "openapi:generate": "bun run --no-env-file scripts/openapi-generate.ts"
   },

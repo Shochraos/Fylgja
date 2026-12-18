@@ -58,7 +58,7 @@ function ResultLine({ result, locale }: { readonly result: HistoryImport; readon
   );
 }
 
-/** The message of a failed import; a running sync reads as the bank being busy, not as the live check. */
+/** The message of a failed import; a busy bank login (`syncRunning`) reads as the running sync that holds it. */
 function failureMessage(error: unknown): string {
   const reason = reasonOf(error);
   return messageFor(reason === 'syncRunning' ? 'runInProgress' : reason);

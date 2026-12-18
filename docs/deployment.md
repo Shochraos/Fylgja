@@ -4,7 +4,7 @@ This guide covers running Finance Tracker with Docker or Podman: the `.env` sett
 
 ## Docker
 
-The app runs in a container: the API server is its main process and also serves the web app, and the live check runs inside the same container. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. With Podman, enable its API socket once with `systemctl --user enable --now podman.socket`; `podman compose` must use Docker Compose 2.20 or later as its provider. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
+The app runs in a container: the API server is its main process and also serves the web app. You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`. With Podman, enable its API socket once with `systemctl --user enable --now podman.socket`; `podman compose` must use Docker Compose 2.20 or later as its provider. The commands below use Docker; with Podman, replace `docker` with `podman` in every command. All commands run from the repository root.
 
 Create your private configuration file from the template. `.env` is ignored by Git and must stay on your machine:
 
@@ -13,7 +13,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Open `.env` in a text editor and replace every placeholder, so that your values never become shell commands or land in your shell history. Every value is plain text that you type yourself; no line needs a generated key or a connection URL. The server and the live check refuse the placeholder passphrase and the placeholder password `CHANGE_ME`, and the live check refuses the placeholder IBAN. Replace `CHANGE_ME` in `DATABASE_PASSWORD` before the first start: the PostgreSQL container takes whatever value it finds then, and afterwards you would have to change the password in the database as described below.
+Open `.env` in a text editor and replace every placeholder, so that your values never become shell commands or land in your shell history. Every value is plain text that you type yourself; no line needs a generated key or a connection URL. The server refuses the placeholder passphrase and the placeholder password `CHANGE_ME`. Replace `CHANGE_ME` in `DATABASE_PASSWORD` before the first start: the PostgreSQL container takes whatever value it finds then, and afterwards you would have to change the password in the database as described below.
 
 | Setting | Required | Default | Purpose |
 | --- | --- | --- | --- |
@@ -30,13 +30,11 @@ Leave out the four `DATABASE_HOST` to `DATABASE_USER` lines for the PostgreSQL c
 
 Compose reads `.env` line by line and treats a few characters in an unquoted value specially. A password or passphrase must therefore not contain `$`, must not contain a space followed by `#`, must not start or end with whitespace such as a space or a tab, and must not start with a quote (`'` or `"`). Everything else, including letters, digits, `@`, `:`, `/`, `#`, `%`, `?`, `&` and other punctuation, reaches the app unchanged. Do not put quotes around a value. Do not export `DATABASE_PASSWORD` in the shell you run `docker compose` from: Compose then gives the shell value to the PostgreSQL container, while the app reads the value in `.env`.
 
-The live check, a temporary command-line tool, also reads `FINANCE_TRACKER_ACCOUNTS` and `FINANCE_TRACKER_DEPOTS` from `.env`; [Temporary command-line steps](temporary-cli.md#settings-in-env) describes them.
-
-The server and the live check do not start while `NODE_TLS_REJECT_UNAUTHORIZED` is set to anything other than `1` or an empty value, because that variable switches off the certificate checks for the connections to the bank and the OIDC provider.
+The server does not start while `NODE_TLS_REJECT_UNAUTHORIZED` is set to anything other than `1` or an empty value, because that variable switches off the certificate checks for the connections to the bank and the OIDC provider.
 
 The FinTS product ID, registration and OIDC are not in `.env`. They live in [`config.yaml`](configuration.md), and an admin changes them under Administration in the app or through the API.
 
-Your ING username and PIN never go into `.env`. The live check asks for them at hidden prompts on every read. A bank login that you add through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
+Your ING username and PIN never go into `.env`. A bank login that you add in the web app or through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `FINANCE_TRACKER_SESSION_KEY`.
 
 Compose downloads the app image `ghcr.io/shochraos/finance-tracker:latest` from the GitHub Container Registry; [Images](#images) lists the other tags and how to build the image yourself. The image contains the backend, its production dependencies with the patched `lib-fints`, the database migrations and the built web app. The image sets `FINANCE_TRACKER_FRONTEND_DIR` to the web app itself; leave it out of `.env`. Then start the PostgreSQL container and the API server:
 
@@ -46,9 +44,11 @@ docker compose up -d
 
 The server reads `.env`, then reads `config.yaml` or writes the default file on the first start, waits for the database, applies pending migrations, then prints `Listening on port 8080.` Read its messages with `docker compose logs app`. While the database is not reachable yet, it prints `Waiting up to 30 seconds for the database.` If a setting in `.env` is missing or invalid, the server prints one message that names the setting and stops; fix the value and run `docker compose up -d` again. A problem with `config.yaml` stops it the same way, as described in [App settings in config.yaml](configuration.md). Compose publishes the server only on `127.0.0.1:8080` of your machine; you can [choose another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy). Then open the app in a browser and create the first admin on the setup page, at your `FINANCE_TRACKER_PUBLIC_URL` or, if you set none, at `http://localhost:8080` on the machine itself. Do this right after the first start: whoever completes the setup first becomes the admin.
 
+To have the server print a FinTS trace of every bank run to this log, start it with `--debug`, as described in [Debug trace](banking-and-sync.md#debug-trace).
+
 The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port; the app reaches it under the name `postgres`. Under rootful Docker, processes and host-network containers on your machine can still connect to its address on the project network, so only its password protects it. If you created the volume while `DATABASE_PASSWORD` still held `CHANGE_ME`, which earlier versions allowed, change the password now as described below. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
 
-The live check waits up to 30 seconds for the database before it reports that the database is unavailable, and so does the server. This applies to the PostgreSQL container and to your [own PostgreSQL server](#own-postgresql-server).
+The server waits up to 30 seconds for the database before it reports that the database is unavailable. This applies to the PostgreSQL container and to your [own PostgreSQL server](#own-postgresql-server).
 
 The PostgreSQL container reads `DATABASE_PASSWORD` only when it creates the volume for the first time. Changing the value in `.env` later does not change the password. To change it, set the new password in the database first, then put it into `DATABASE_PASSWORD` and run `docker compose up -d --force-recreate app`. Open an interactive `psql` session:
 
@@ -58,7 +58,7 @@ docker compose exec postgres psql -U finance -d finance
 
 At the `finance=#` prompt, type `\password finance`, enter the new value twice at the hidden prompts, then type `\q`. The password never appears on a command line or in your shell history. Follow the `.env` rules above when you choose it.
 
-The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation; it can write only to `/tmp` and to the `config` volume. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. It also waits up to 30 seconds for a listing or sync started through the API to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it. A run that is still going when the server stops counts as interrupted; see [Bank logins and Sync now](banking-and-sync.md#bank-logins-and-sync-now). Every start of the server or of a live check command applies pending migrations first.
+The app container runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation; it can write only to `/tmp` and to the `config` volume. `docker compose stop` reaches the server through a small init process, and the server finishes open requests before it exits. It also waits up to 30 seconds for a listing or sync started through the API to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it. A run that is still going when the server stops counts as interrupted; see [Bank logins and Sync now](banking-and-sync.md#bank-logins-and-sync-now). Every start of the server applies pending migrations first.
 
 ## Images
 
@@ -169,7 +169,7 @@ The bookings, balances and checkpoints exist only in the database, and the app s
 
 Delete or move an older `finance-backup.dump` first, and an older `config-backup.yaml` too: the shell writes into an existing file without changing its permissions, so only a new file gets the private permissions.
 
-Store both files privately: the dump contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login added through the API, and `config-backup.yaml` contains the encrypted OIDC client secret. To restore them, stop the server first with `docker compose stop app`, which also ends any running live check, and start it again with `docker compose up -d` afterwards:
+Store both files privately: the dump contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login, and `config-backup.yaml` contains the encrypted OIDC client secret. To restore them, stop the server first with `docker compose stop app`, and start it again with `docker compose up -d` afterwards:
 
 ```sh
 docker compose exec -T postgres pg_restore -U finance -d finance --clean --if-exists < finance-backup.dump
@@ -180,12 +180,14 @@ For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that serv
 
 ## The session passphrase
 
-`FINANCE_TRACKER_SESSION_KEY` is a passphrase of 20 to 1024 characters that you choose and type into `.env` as plain text. The app uses it exactly as written, including spaces, and counts characters, not bytes. It derives the encryption key from it with Argon2id, which takes a moment and 64 MiB of memory at every start of the server and of a live check command. The derivation uses a fixed salt, so two installations with the same passphrase get the same key. Choose a long passphrase that you use nowhere else: whoever has a copy of the database or of `config.yaml` can try to guess it, and its strength decides how well your stored PINs resist.
+`FINANCE_TRACKER_SESSION_KEY` is a passphrase of 20 to 1024 characters that you choose and type into `.env` as plain text. The app uses it exactly as written, including spaces, and counts characters, not bytes. It derives the encryption key from it with Argon2id, which takes a moment and 64 MiB of memory at every start of the server. The derivation uses a fixed salt, so two installations with the same passphrase get the same key. Choose a long passphrase that you use nowhere else: whoever has a copy of the database or of `config.yaml` can try to guess it, and its strength decides how well your stored PINs resist.
 
-The passphrase encrypts the FinTS session that ING assigned to this installation. The server and the live check refuse to start without a valid passphrase. Keep a copy of `.env` with your backups.
+The passphrase encrypts the username and PIN of every bank login, the FinTS session that ING assigned to each bank login, and the OIDC client secret in `config.yaml`. Your bookings, balances and checkpoints are not encrypted, so a lost or changed passphrase leaves them intact. The server refuses to start without a valid passphrase. Keep a copy of `.env` with your backups.
 
-The passphrase also encrypts the username and PIN of every bank login added through the API. After a passphrase change they cannot be decrypted: the login shows `credentials: "unreadable"`, Sync now ends with `credentialsUnreadable`, and you save them again with `PUT /api/bank-logins/:id/credentials`.
+If the passphrase is lost or changed, first try to put the previous one back into `.env`, for example from the copy you keep with your backups, and run `docker compose up -d --force-recreate app`. If it cannot be restored, the server cannot decrypt the stored username and PIN of any bank login: each login shows `credentials: "unreadable"`, and every listing or sync of it ends with `credentialsUnreadable`. Save the username and PIN again, in the web app with Change login in the login's menu under Settings → Banks and sync, or with `PUT /api/bank-logins/:id/credentials`. The save also discards the stored FinTS session, because the new passphrase cannot decrypt it either. The next listing or sync then logs in as a new installation, and ING registers it as a new device; if ING asks for approval, follow [Approval](banking-and-sync.md#approval).
 
-The passphrase also encrypts the OIDC client secret in `config.yaml`. After a passphrase change, the server can no longer decrypt the saved secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin enters the client secret again under Administration → Instance settings, or saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
+If a run can decrypt the username and PIN but not the stored FinTS session, it ends with `failed` and `sessionUnreadable`. Save the username and PIN again in the same way. A save keeps the stored session only when the username is the same as before and the server can still open the session; otherwise it discards the session.
 
-Each bank login also stores the FinTS session that ING assigned to it, encrypted with the passphrase. After a passphrase change, saving the username and PIN again with `PUT /api/bank-logins/:id/credentials` also discards the unreadable session. For the live check's bank login without stored credentials, or for `sessionFormatUnknown` on it, follow [Lost or changed session passphrase](temporary-cli.md#lost-or-changed-session-passphrase).
+A run that ends with `failed` and `sessionFormatUnknown` found a session that a newer version of the app saved, or a damaged one. Update the app first. If it is already current, save the username and PIN again: the save discards that session, and the next run logs in as a new installation, which ING registers as a new device. Like every save of the username and PIN, it also lifts an authentication halt, as described in [Authentication halt](banking-and-sync.md#authentication-halt).
+
+After a passphrase change, the server can no longer decrypt the saved OIDC client secret, and OIDC is off until an admin enters the secret again: the sign-in options hide the OIDC button, `GET /api/auth/oidc/start` sends the browser back with `oidcNotConfigured`, and `POST /api/auth/oidc/link` answers `oidcNotConfigured`. `GET /api/admin/settings` then shows the client secret as not set (`"clientSecretSet": false`). To switch OIDC back on, an admin enters the client secret again under Administration → Instance settings, or saves the OIDC settings with `PUT /api/admin/settings` including `clientSecret`; a save without it answers `invalidRequest` and changes nothing.
