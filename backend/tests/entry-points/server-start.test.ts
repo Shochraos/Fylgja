@@ -181,7 +181,7 @@ test('refuses to start while NODE_TLS_REJECT_UNAUTHORIZED switches certificate c
   }
 });
 
-test('refuses a missing database password with the live check text', async () => {
+test('refuses a missing database password with its fixed message', async () => {
   const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase });
   try {
     expect(await child.exited).toBe(2);

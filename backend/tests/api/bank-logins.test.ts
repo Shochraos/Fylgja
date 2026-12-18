@@ -228,7 +228,7 @@ describe.skipIf(!databaseAvailable)('bank logins', () => {
     });
   });
 
-  test('the live check login shows to its holder labelled ING, halted and without credentials', async () => {
+  test('a login row without stored credentials shows to its holder labelled ING, halted and with credentials missing', async () => {
     await withBankHarness(async (harness) => {
       const alice = await member(harness, 'alice');
       const id = await insertLogin(harness, { userId: alice.id, loginKey: ing });

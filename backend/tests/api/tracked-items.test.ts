@@ -436,7 +436,7 @@ describe.skipIf(!databaseAvailable)('tracked items', () => {
     });
   });
 
-  test('tracking answers syncRunning at once while a live check holds the login row or a sync holds the login lock', async () => {
+  test('tracking answers syncRunning at once while another transaction holds the login row or a sync holds the login lock', async () => {
     await withBankHarness(async (harness) => {
       const { cookie } = await member(harness, 'alice');
       const loginId = await listedLogin(harness, cookie, seededListing);

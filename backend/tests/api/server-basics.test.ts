@@ -432,7 +432,7 @@ describe('server settings', () => {
     }
   });
 
-  test('a setting problem is refused with a fixed message: the live check text for the store, the variable name otherwise', async () => {
+  test('a setting problem is refused with a fixed message: the database or session key text for the store, the variable name otherwise', async () => {
     expect(await readServerSettings({})).toBe('databasePasswordMissing');
     expect(await readServerSettings({ ...storeEnv, DATABASE_PORT: '0' })).toBe('databasePortInvalid');
     expect(await readServerSettings({ ...storeEnv, DATABASE_USER: 'fin\tance' })).toBe('databaseSettingInvalid');

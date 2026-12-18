@@ -477,7 +477,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL account store stored evidence an
 });
 
 describe.skipIf(!databaseAvailable)('PostgreSQL account store login identities', () => {
-  test('the live check store creates its login row, a store for an existing login never does', async () => {
+  test('a store not built for an existing login creates its login row, a store for an existing login never does', async () => {
     await withTestDatabase(async (database) => {
       const key = await newKey();
       await withLoginStore(database, key, async (store) => {
