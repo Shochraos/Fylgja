@@ -9,7 +9,6 @@ import { serverMessages } from '../../src/http/server-messages';
 import { readServerSettings } from '../../src/http/server-settings';
 import { sessionGuard } from '../../src/http/session-guard';
 import { writeGuards } from '../../src/http/write-guards';
-import { setupMessages } from '../../src/live-check/settings';
 import { apiServerStart, withServer } from '../fixtures/api-server';
 import { signedIn } from '../fixtures/read-api-data';
 import { testSessionPassphrase } from '../fixtures/session-passphrase';
@@ -443,18 +442,6 @@ describe('server settings', () => {
     }
     for (const on of ['1', '']) {
       expect(typeof (await readServerSettings({ ...storeEnv, NODE_TLS_REJECT_UNAUTHORIZED: on }))).toBe('object');
-    }
-    for (const problem of [
-      'databasePasswordMissing',
-      'databasePasswordPlaceholder',
-      'tlsVerificationDisabled',
-      'databasePortInvalid',
-      'databaseSettingInvalid',
-      'sessionKeyMissing',
-      'sessionKeyInvalid',
-      'databaseUnavailable',
-    ] as const) {
-      expect(serverMessages[problem]).toBe(setupMessages[problem]);
     }
     const proxies = await readServerSettings({ ...storeEnv, FINANCE_TRACKER_TRUSTED_PROXY: '172.18.0.0/16, 10.0.0.1,fd00::/8, ::1' });
     if (typeof proxies === 'string') throw new Error(proxies);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SQL } from 'bun';
-import { setupMessages } from '../../src/live-check/settings';
+import { serverMessages } from '../../src/http/server-messages';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import { clearDatabaseClientEnvironment } from '../../src/storage/database-client-environment';
 import { type DatabaseSettings, type DatabaseSettingsProblem, readDatabaseSettings } from '../../src/storage/database-settings';
@@ -152,7 +152,7 @@ test('a missing or empty password is missing, and a password reaches the client 
 test('the placeholder password of .env.example is refused, and a password that only contains it is not', () => {
   expect(readDatabaseSettings({ DATABASE_PASSWORD: 'CHANGE_ME' })).toBe('databasePasswordPlaceholder');
   expect(clientFor({ DATABASE_PASSWORD: 'CHANGE_ME ' }).password).toBe('CHANGE_ME ');
-  expect(setupMessages.databasePasswordPlaceholder).toBe(
+  expect(serverMessages.databasePasswordPlaceholder).toBe(
     'Replace the placeholder CHANGE_ME in DATABASE_PASSWORD with the database password first.',
   );
 });
@@ -188,15 +188,15 @@ test('no database message contains the password', () => {
     'databaseSettingInvalid',
   ];
   for (const problem of problems) {
-    expect(setupMessages[problem]).not.toContain(password);
-    expect(setupMessages[problem]).not.toContain('p@ss');
+    expect(serverMessages[problem]).not.toContain(password);
+    expect(serverMessages[problem]).not.toContain('p@ss');
   }
-  expect(setupMessages.databasePasswordMissing).toBe('Set DATABASE_PASSWORD to the database password first.');
-  expect(setupMessages.databasePortInvalid).toBe('DATABASE_PORT must be a whole number from 1 to 65535.');
-  expect(setupMessages.databaseSettingInvalid).toBe(
+  expect(serverMessages.databasePasswordMissing).toBe('Set DATABASE_PASSWORD to the database password first.');
+  expect(serverMessages.databasePortInvalid).toBe('DATABASE_PORT must be a whole number from 1 to 65535.');
+  expect(serverMessages.databaseSettingInvalid).toBe(
     'DATABASE_HOST, DATABASE_NAME and DATABASE_USER must not be empty or contain control characters.',
   );
-  expect(setupMessages.databaseUnavailable).toBe(
+  expect(serverMessages.databaseUnavailable).toBe(
     'Could not open or migrate the database at DATABASE_HOST. Check that it is running and reachable.',
   );
 });

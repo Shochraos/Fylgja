@@ -1,12 +1,12 @@
 import type { IngAccount, IngDepot } from '../banking/fints/ing-connection';
 import { ingBankCode, ingCurrency } from '../banking/fints/ing-reader';
+import type { StoreSettings } from '../http/server-settings';
 import { closeDatabase, type Database } from '../storage/database';
+import { retryUntilReady, type WaitClock } from '../storage/database-wait';
 import { openMigratedDatabase } from '../storage/migrated-database';
 import { PostgresAccountStore } from '../storage/postgres-account-store';
 import { PostgresDepotStore } from '../storage/postgres-depot-store';
 import { prepareLoginHolder } from '../storage/postgres-login-holder';
-import { retryUntilReady, type WaitClock } from './database-wait';
-import type { StoreSettings } from './store-settings';
 
 async function holderProblem(db: Database, owner: string | undefined): Promise<BankStoresProblem | undefined> {
   try {

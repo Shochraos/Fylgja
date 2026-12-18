@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { type CheckSlot, checkOrder, reportLines } from '../../scripts/verify-fints';
 import { fakeDepot, fakeExtraAccounts, fakeIng, fakePending, privateCanary } from '../../src/banking/fints/fake-ing-bank';
-import { setupMessages } from '../../src/live-check/settings';
+import { serverMessages } from '../../src/http/server-messages';
 import { databaseEnv } from '../fixtures/database-env';
 import { testSessionPassphrase } from '../fixtures/session-passphrase';
 import { configuredTestDatabaseServer, databaseAvailable, testDatabaseServer, withTestDatabase } from '../fixtures/test-database';
@@ -149,8 +149,8 @@ test.each([
   expect(stderr.toString()).toBe('Usage: bun run verify:fints [--mode=synthetic]. Live access is not enabled.\n');
 });
 test.each([
-  ['DATABASE_PORT', { DATABASE_PORT: '0' }, setupMessages.databasePortInvalid],
-  ['DATABASE_HOST', { DATABASE_HOST: 'db\nhost' }, setupMessages.databaseSettingInvalid],
+  ['DATABASE_PORT', { DATABASE_PORT: '0' }, serverMessages.databasePortInvalid],
+  ['DATABASE_HOST', { DATABASE_HOST: 'db\nhost' }, serverMessages.databaseSettingInvalid],
 ] as const)('refuses an invalid %s with a fixed message and exit 2', (_name, env, message) => {
   const password = 'SYNTHETIC_DATABASE_PASSWORD_CANARY';
   const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, '--no-env-file', command], {

@@ -9,10 +9,11 @@ import { listLogin } from '../banking/login-listing';
 import { type AccountOutcome, syncLogin } from '../banking/login-sync';
 import { configProblemMessage } from '../config/config-messages';
 import { certificateChecksDisabled } from '../crypto/tls-verification';
+import { readStoreSettings } from '../http/server-settings';
+import { waitingForDatabase } from '../storage/database-wait';
 import { withBankStores } from './account-database';
 import { describeAccount } from './account-listing';
 import { type BookingsFile, type ImportRefusal, importBookingsFile, parseBookingsFile } from './bookings-import';
-import { waitingForDatabase } from './database-wait';
 import { reportDepots, savedLine } from './depot-report';
 import { diagnosticTrace } from './diagnostic-trace';
 import { readImportFile } from './import-file';
@@ -20,7 +21,6 @@ import { type ProductIdProblem, readProductId } from './product-id';
 import { type HiddenTerminal, readHidden } from './prompt';
 import { hintFor, reasonHints } from './reason-hints';
 import { checkWindow, type LiveCommand, type LiveConfig, type LiveScope, parseCommand, readLiveConfig, setupMessages } from './settings';
-import { readStoreSettings } from './store-settings';
 
 export interface LiveCheckIo {
   readonly args: readonly string[];

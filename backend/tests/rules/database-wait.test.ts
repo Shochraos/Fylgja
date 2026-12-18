@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { retryUntilReady, type WaitClock } from '../../src/live-check/database-wait';
+import { retryUntilReady, type WaitClock } from '../../src/storage/database-wait';
 
 function fakeClock() {
   const state = { now: 0, sleeps: [] as number[] };

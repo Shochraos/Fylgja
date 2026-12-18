@@ -6,7 +6,7 @@ import { maxAccountsPerLogin, maxDepotsPerLogin } from '../banking/login-limits'
 import { earliestRequestDay } from '../banking/lookback-limit';
 import { isAccountKey } from '../banking/state-values';
 import type { TlsVerificationProblem } from '../crypto/tls-verification';
-import type { StoreSettingsProblem } from './store-settings';
+import type { StoreSettingsProblem } from '../http/server-settings';
 
 type BareCommand =
   | { readonly kind: 'read'; readonly from: string; readonly to: string; readonly diagnose: boolean }
