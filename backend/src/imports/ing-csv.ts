@@ -108,14 +108,19 @@ function readRows(lines: readonly string[], accountCurrency: string): Read<reado
   return read(rows);
 }
 
-/** Rows newest first: dated inside the period, descending, each balance the next older balance plus its amount, the newest balance the closing one. */
+/**
+ * Rows newest first: dated inside the period, descending, each balance the next older balance plus its amount, the newest
+ * balance the closing one, and the balance before the oldest row storable too.
+ */
 function isConsistent(rows: readonly ImportRow[], { from, to, closingMinor }: Metadata): boolean {
   const chained = rows.every((row, at) => {
     const older = rows[at + 1];
     const inPeriod = row.bookingDate >= from && row.bookingDate <= to;
     return inPeriod && (!older || (older.bookingDate <= row.bookingDate && older.balanceMinor + row.amountMinor === row.balanceMinor));
   });
-  return chained && (rows[0]?.balanceMinor ?? closingMinor) === closingMinor;
+  const oldest = rows.at(-1);
+  const openingStorable = oldest === undefined || isStorableMinor(oldest.balanceMinor - oldest.amountMinor);
+  return chained && openingStorable && (rows[0]?.balanceMinor ?? closingMinor) === closingMinor;
 }
 
 export const parseIngCsv: ImportFormat = (bytes, accountCurrency) => {

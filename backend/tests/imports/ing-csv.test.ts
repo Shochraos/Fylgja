@@ -122,6 +122,8 @@ describe('ING CSV format', () => {
   test.each([
     ['an amount', 2n ** 62n, -(2n ** 63n) - 1n],
     ['a balance', 2n ** 63n - 2n, 2n],
+    ['an opening balance', 2n ** 63n, -2n],
+    ['a negative opening balance', -(2n ** 63n) - 1n, 2n],
   ])('%s beyond a 64-bit integer is unreadable while the running balance still adds up', (_name, openingMinor, amountMinor) => {
     const file = ingCsv({ ...period, openingMinor, rows: [{ bookingDate: '2026-03-02', amountMinor, bookingText: 'Gutschrift' }] });
     expect(parseIngCsv(file, 'EUR')).toStrictEqual({ kind: 'refused', reason: 'importUnreadable' });
