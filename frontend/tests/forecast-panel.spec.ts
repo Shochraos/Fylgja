@@ -440,6 +440,8 @@ test('a failed save does not overwrite a later save of the same field that succe
   await income.fill('3000');
   await income.press('Enter');
   await expect.poll(() => puts).toBe(1);
+  // Type again only once the field shows the pending value, as a person would; typing earlier races its re-render.
+  await expect(income).toHaveValue('3,000.00');
   await income.fill('4000');
   await income.press('Enter');
   release();
