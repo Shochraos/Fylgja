@@ -454,9 +454,14 @@ test('a failed save does not overwrite a later save of the same field that succe
   // The later save is sent only once the failed one settled; while it runs, the field keeps its value.
   await expect.poll(() => puts).toBe(2);
   await expect(income).toHaveValue('4,000.00');
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/forecast/assumptions' && response.ok(),
+  );
   releaseLater();
+  await saved;
 
-  await expect.poll(() => assumptionWrites(api)).toHaveLength(2);
+  expect(assumptionWrites(api)).toHaveLength(2);
   expect(assumptionWrites(api)[1]).toEqual({ ...stored, monthlyIncomeMinor: '400000' });
   await expect(income).toHaveValue('4,000.00');
   await expect(income).not.toHaveAttribute('aria-invalid', 'true');
