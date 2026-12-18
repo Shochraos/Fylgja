@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow, lastDayWindow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
+import { importBaseline } from '../../src/storage/postgres-import-reads';
 import {
   type BankHarness,
   createdLogin,
@@ -352,6 +353,26 @@ describe.skipIf(!databaseAvailable)('CSV import', () => {
         values (${held.accountId}, now(), '2026-01-01', '2026-01-31')`;
       await expectFailure(await upload(harness, held.accountId, held.alice.cookie, firstReadFile), 500, 'importFailed');
       expect(await storedCounts(harness)).toEqual({ bookings: 0, runs: 1, closings: 0, snapshots: 0, states: 0 });
+    });
+  });
+
+  test('an account with a checkpoint but no closing balance answers importFailed and stores nothing', async () => {
+    await withBankHarness(async (harness) => {
+      const held = await heldAccount(harness);
+      await harness.server.sql`insert into sync_state (account_id, window_from, window_to, through, updated_at)
+        values (${held.accountId}, '2026-01-01', '2026-01-31', '2026-01-31', now())`;
+      await expectFailure(await upload(harness, held.accountId, held.alice.cookie, olderFile), 500, 'importFailed');
+      expect(await storedCounts(harness)).toEqual({ bookings: 0, runs: 0, closings: 0, snapshots: 0, states: 1 });
+    });
+  });
+
+  test('the import reads take an uppercase account ID like its lowercase form', async () => {
+    await withBankHarness(async (harness) => {
+      const held = await heldAccount(harness);
+      await syncNow(harness, held, syncedWindow);
+      const lower = await importBaseline(harness.server.app.db, held.accountId);
+      expect(lower?.kind).toBe('covered');
+      expect(await importBaseline(harness.server.app.db, held.accountId.toUpperCase())).toEqual(lower);
     });
   });
 });

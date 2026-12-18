@@ -187,7 +187,8 @@ export async function accountFiguresIn(tx: Transaction, userId: string, since: s
 }
 
 /** One account's day-balance history over its whole coverage, inside the caller's transaction; null before its first closing balance. */
-export async function accountHistoryIn(tx: Transaction, accountId: string): Promise<AccountHistory | null> {
+export async function accountHistoryIn(tx: Transaction, rawAccountId: string): Promise<AccountHistory | null> {
+  const accountId = rawAccountId.toLowerCase();
   const summary = summarize(await bankReads(tx, [accountId])).get(accountId);
   if (summary === undefined) return null;
   const since = addDays(coverageStart(summary.anchor.window, summary.windows), -1);

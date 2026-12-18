@@ -37,7 +37,8 @@ export async function heldImportTarget(db: Database, userId: string, accountId: 
 }
 
 /** Undefined when the account has a checkpoint but no closing balance to anchor its coverage. */
-export function importBaseline(db: Database, accountId: string): Promise<Baseline | undefined> {
+export function importBaseline(db: Database, rawAccountId: string): Promise<Baseline | undefined> {
+  const accountId = rawAccountId.toLowerCase();
   return db.transaction(async (tx) => {
     const [state] = await tx.select({ through: syncState.through }).from(syncState).where(eq(syncState.accountId, accountId));
     if (state?.through === null || state?.through === undefined) return { kind: 'empty' } as const;
