@@ -144,8 +144,10 @@ describe.skipIf(!databaseAvailable)('import runs in the account store', () => {
       harness.use(fakeIngBank('initial', 'mt940', { accountKey: row?.account_key ?? '', ...synced }).exchange);
       expect((await harness.call('POST', `/api/bank-logins/${loginId}/sync`, cookie)).status).toBe(202);
       await settled(harness, loginId, cookie);
+      // The store stamps runs with this process's clock, so the seeded run takes the same clock: after the sync, before the import.
+      const seededAt = new Date();
       await sql`insert into sync_runs (account_id, started_at, finished_at, window_from, window_to, result, reason)
-        values (${accountId}, now(), now(), ${synced.to}, ${synced.to}, 'noChange', 'transportFailed')`;
+        values (${accountId}, ${seededAt}, ${seededAt}, ${synced.to}, ${synced.to}, 'noChange', 'transportFailed')`;
       const read = async () => {
         const listed = (await (await harness.call('GET', '/api/accounts', cookie)).json()) as { items: { id: string; lastRun: unknown }[] };
         const account = listed.items.find((entry) => entry.id === accountId);
