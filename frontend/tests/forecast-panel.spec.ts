@@ -451,6 +451,39 @@ test('a failed save does not overwrite a later save of the same field that succe
   await expect(income).toHaveAccessibleDescription(`Leave empty to use your average income, ${euros('210000')} a month.`);
 });
 
+test('leaving the field while its save runs still shows that save failing', async ({ page }) => {
+  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const handlers = forecastApi({ today, assumptions: stored }).handlers;
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let puts = 0;
+  await mockApi(page, {
+    ...handlers,
+    'PUT /api/forecast/assumptions': async () => {
+      puts += 1;
+      await held;
+      return { status: 500, json: { error: 'internalError' } };
+    },
+  });
+  await page.goto('/forecast');
+
+  const income = section(page, 'Assumptions').getByRole('textbox', { name: 'Monthly income' });
+  await expect(income).toHaveValue('2,500.00');
+  await income.fill('3000');
+  await income.press('Enter');
+  await expect.poll(() => puts).toBe(1);
+  // The field already shows the pending value, so leaving it changes nothing.
+  await expect(income).toHaveValue('3,000.00');
+  await income.press('Tab');
+  release();
+
+  await expect(income).toHaveAttribute('aria-invalid', 'true');
+  await expect(income).toHaveValue('3000');
+  expect(puts).toBe(1);
+});
+
 test('a basis choice saves over the forecast assumptions when their own read failed', async ({ page }) => {
   const api = await mockApi(page, {
     ...forecastApi({ today }).handlers,

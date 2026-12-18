@@ -14,6 +14,8 @@ export interface AssumptionChangeOptions {
   readonly base?: Assumptions;
   /** Runs when this change's save fails. */
   readonly onFailure?: (error: Error) => void;
+  /** Runs once this change's save has answered, after `onFailure`. */
+  readonly onSettled?: () => void;
 }
 
 export interface AssumptionChange {
@@ -28,7 +30,7 @@ export function useAssumptionChange(): AssumptionChange {
   const save = useSaveAssumptions();
   const { mutateAsync } = save;
   const change = useCallback(
-    (next: Partial<Assumptions>, { base, onFailure }: AssumptionChangeOptions = {}) => {
+    (next: Partial<Assumptions>, { base, onFailure, onSettled }: AssumptionChangeOptions = {}) => {
       const current = queryClient.getQueryData<Assumptions>(forecastAssumptionsQueryKey) ?? base;
       if (current === undefined) return;
       beginAssumptionSave(queryClient, current);
@@ -36,7 +38,9 @@ export function useAssumptionChange(): AssumptionChange {
       void queryClient.cancelQueries({ queryKey: forecastAssumptionsQueryKey });
       queryClient.setQueryData(forecastAssumptionsQueryKey, { ...current, ...next });
       // The promise, not `mutate`'s callbacks: those reach only the latest save of this observer.
-      mutateAsync(next).catch((error: Error) => onFailure?.(error));
+      mutateAsync(next)
+        .catch((error: Error) => onFailure?.(error))
+        .finally(() => onSettled?.());
     },
     [queryClient, mutateAsync],
   );
