@@ -37,6 +37,26 @@ test('shortens the last sleep so slow attempts never start after the 30-second d
   expect(failures).toBe(1);
 });
 
+test('a database that appears during the wait is used, after one wait message', async () => {
+  const { state, clock } = fakeClock();
+  let calls = 0;
+  let failures = 0;
+  const value = await retryUntilReady(
+    async () => {
+      calls += 1;
+      return calls < 3 ? undefined : 'ready';
+    },
+    clock,
+    () => {
+      failures += 1;
+    },
+  );
+  expect(value).toBe('ready');
+  expect(calls).toBe(3);
+  expect(state.sleeps).toEqual([1000, 1000]);
+  expect(failures).toBe(1);
+});
+
 test('a stop request ends the wait before the next attempt, or before the first one', async () => {
   const stopped = fakeClock();
   const later = failingAttempts();
