@@ -169,7 +169,7 @@ The bookings, balances and checkpoints exist only in the database, and the app s
 
 Delete or move an older `finance-backup.dump` first, and an older `config-backup.yaml` too: the shell writes into an existing file without changing its permissions, so only a new file gets the private permissions.
 
-Store both files privately: the dump contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login added through the API, and `config-backup.yaml` contains the encrypted OIDC client secret. To restore them, stop the server first with `docker compose stop app`, and start it again with `docker compose up -d` afterwards:
+Store both files privately: the dump contains your bookings in plain text, the encrypted FinTS session and the encrypted username and PIN of every bank login, and `config-backup.yaml` contains the encrypted OIDC client secret. To restore them, stop the server first with `docker compose stop app`, and start it again with `docker compose up -d` afterwards:
 
 ```sh
 docker compose exec -T postgres pg_restore -U finance -d finance --clean --if-exists < finance-backup.dump

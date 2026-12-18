@@ -9,7 +9,7 @@ interface StoreSettings {
   readonly sessionKey: CryptoKey;
 }
 
-export type StoreSettingsProblem = DatabaseSettingsProblem | SessionKeyProblem;
+type StoreSettingsProblem = DatabaseSettingsProblem | SessionKeyProblem;
 
 async function readStoreSettings(env: Readonly<Record<string, string | undefined>>): Promise<StoreSettings | StoreSettingsProblem> {
   const database = readDatabaseSettings(env);

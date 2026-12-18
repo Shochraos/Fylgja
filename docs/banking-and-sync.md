@@ -146,7 +146,7 @@ services:
 docker compose up -d app
 ```
 
-The server then prints `Debug trace on: every bank run prints a FinTS trace to this log.` before `Listening on port 8080.`, and `docker compose logs app` shows the traces. To switch the trace off, remove the `command` again and run `docker compose up -d app` once more. The server accepts no other argument: anything else stops it at once with `Usage: serve.ts [--debug]` and exit status 2. In the development shell, add `--debug` after `scripts/serve.ts`.
+The server then prints `Debug trace on: every bank run prints a FinTS trace to this log.` before `Listening on port 8080.`, and `docker compose logs app` shows the traces. To switch the trace off, remove the `command` line again, or delete `compose.override.yaml` if it holds nothing else, and run `docker compose up -d app` once more. The server accepts no other argument: anything else stops it at once with `Usage: serve.ts [--debug]` and exit status 2. In the development shell, add `--debug` after `scripts/serve.ts`.
 
 The flag starts no run by itself. While it is on, every listing and sync prints a trace, whether you started it or the scheduled sync did, so switch it on for the run you want to look at and off again afterwards. Each run is a real sign-in at ING. Before you start one to trace an unexplained failure, check in ING online banking that your access is not locked and that your username and PIN are correct; a refusal that the app cannot match to its login message ends with `replyUncorrelated` without halting the login, so the next run signs in again.
 
