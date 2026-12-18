@@ -219,7 +219,7 @@ test('creates the default config before the database wait and stops promptly on 
 test('reads no argument as debug off and exactly --debug as on; anything else is a usage error', () => {
   expect(parseServeArgs([])).toEqual({ debug: false });
   expect(parseServeArgs(['--debug'])).toEqual({ debug: true });
-  for (const args of [['--debug', '--debug'], ['--diagnose'], ['x'], ['--debug=1']]) expect(parseServeArgs(args)).toBe('usage');
+  for (const args of [['--debug', '--debug'], ['--verbose'], ['x'], ['--debug=1']]) expect(parseServeArgs(args)).toBe('usage');
 });
 
 test('refuses an unknown argument with the usage line and exit 2, before reading settings or waiting for the database', async () => {
@@ -230,7 +230,7 @@ test('refuses an unknown argument with the usage line and exit 2, before reading
       FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
       FINANCE_TRACKER_CONFIG_FILE: configPath,
     },
-    ['--diagnose'],
+    ['--verbose'],
   );
   try {
     const code = await Promise.race([child.exited, Bun.sleep(5_000).then(() => 'timeout' as const)]);

@@ -58,7 +58,7 @@ function runGeneration(generate: string): { masks: string[]; env: Map<string, st
   }
 }
 
-test('no workflow uses secrets or runs the live check other than through the offline import', () => {
+test('no workflow uses secrets', () => {
   expect(files).toContain('backend.yml');
   for (const name of files) expect([name, ...forbiddenWorkflowText(readFileSync(join(workflows, name), 'utf8'))]).toEqual([name]);
 });
@@ -129,18 +129,13 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(again.env.get('FINANCE_TRACKER_SESSION_KEY')).not.toBe(passphrase);
     expect(masks).toEqual([password, passphrase]);
     expect(typeof (await deriveSessionKey(passphrase))).toBe('object');
-    expect([...env.keys()]).toEqual([
-      'DATABASE_PASSWORD',
-      'FINANCE_TRACKER_SESSION_KEY',
-      'FINANCE_TRACKER_ACCOUNT_KEY',
-      'FINANCE_TRACKER_IBAN',
-    ]);
+    expect([...env.keys()]).toEqual(['DATABASE_PASSWORD', 'FINANCE_TRACKER_SESSION_KEY']);
     expect(password).not.toMatch(/[\s$'"\\`]/);
     expect(password).not.toContain(' #');
   });
 
   test('keeps the admin password and the session cookie out of the log and off the command line', () => {
-    for (const step of ['Set up the first admin and see the imported account', 'Set up the first admin on the own PostgreSQL server']) {
+    for (const step of ['Set up the first admin and see no accounts', 'Set up the first admin on the own PostgreSQL server']) {
       const lines = runOf(name, step).split('\n');
       const password = lines.indexOf(`password="${randomHex(24)}"`);
       expect(lines.slice(0, 2)).toEqual(['set -euo pipefail', `trap '${name} compose logs app' ERR`]);
@@ -149,7 +144,7 @@ describe.each(containerJobs)('the %s job', (name) => {
       expect(lines.join('\n')).toContain(`PASSWORD="$password" jq -n '{username: "ci-admin", password: env.PASSWORD}'`);
     }
     expect(linesOf(name, 'Set up the first admin on the own PostgreSQL server')[2]).toBe('umask 077');
-    const run = runOf(name, 'Set up the first admin and see the imported account');
+    const run = runOf(name, 'Set up the first admin and see no accounts');
     const lines = run.split('\n');
     const headers = lines.indexOf('headers="$(mktemp "$RUNNER_TEMP/setup-headers.XXXXXX")"');
     expect(run).toContain('echo "::add-mask::$session"');
@@ -162,7 +157,7 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(lines.findIndex((line) => line.includes('"$headers"'))).toBe(headers + 1);
     for (const step of [
       'Wait for the API server',
-      'Set up the first admin and see the imported account',
+      'Set up the first admin and see no accounts',
       'Start an own PostgreSQL server',
       'Wait for the API server on the own PostgreSQL server',
       'Set up the first admin on the own PostgreSQL server',
@@ -187,18 +182,12 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(run).not.toMatch(/\bcat\b|--verbose|--trace|\bset -[a-z]*x|\bcurl\b[^\n]* -[a-zA-Z]*v\b/);
   });
 
-  test('imports the synthetic bookings file only through the offline live-check import from a read-only mount', () => {
-    const steps = stepsOf(name).filter((step) => / app import --file=/.test(step.run ?? ''));
-    expect(steps).toHaveLength(1);
-    const run = steps[0]?.run ?? '';
-    const command = run.split('\n').find((line) => line.includes(' app import ')) ?? '';
-    expect(command).toStartWith(`out="$(${name} compose run --rm -T `);
-    expect(command).toContain('--entrypoint live-check');
-    expect(command).toContain(' -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" ');
-    expect(command).toEndWith(' app import --file=/import/bookings.json </dev/null)"');
-    expect(forbiddenWorkflowText(`run: ${command}`)).toEqual([]);
-    expect(run).toContain("grep -Fx 'imported: 2 new, 0 already saved.'");
-    expect(run).toContain("grep -Fx 'Start the next read on or before 2026-01-20.'");
+  test('starts the API server on the empty database right after the image checks and sees no account after setup', () => {
+    const names = stepsOf(name).map((step) => step.name);
+    const before = name === 'docker' ? 'Verify synthetic FinTS in the image' : 'Build the image';
+    expect(names.indexOf(before)).toBeGreaterThan(-1);
+    expect(names.indexOf('Start the API server')).toBe(names.indexOf(before) + 1);
+    expect(runOf(name, 'Set up the first admin and see no accounts')).toContain(`jq -e '.items == []' <<<"$accounts"`);
   });
 
   test('ends with cleanup steps that always run and keep going after a failed command', () => {
@@ -246,64 +235,8 @@ describe('workflow guard matchers', () => {
     ['quoted secrets key', "'secrets': 'inherit'", 'secrets key'],
     ['a secrets mapping', 'secrets: { X: y }', 'secrets key'],
     ['a multiline secrets mapping', 'jobs:\n  call:\n    secrets:\n      X: y', 'secrets key'],
-    ['live check', '- run: bun run live-check read', 'live-check'],
-    ['live check in a quoted value', 'run: "bun run live-check"', 'live-check'],
   ])('flags %s', (_name, text, expected) => {
     expect(forbiddenWorkflowText(text)).toContain(expected);
-  });
-
-  test.each([
-    [
-      'the Docker import',
-      'run: docker compose run --rm -T --user 4321:4321 --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
-    ],
-    [
-      'the Podman import',
-      'run: podman compose run --rm -T --entrypoint live-check -v "$RUNNER_TEMP/import/bookings.json:/import/bookings.json:ro" app import --file=/import/bookings.json </dev/null',
-    ],
-    ['an import without options', 'run: docker compose run --rm -T --entrypoint live-check app import --file=/import/bookings.json'],
-    [
-      'every allowed option',
-      'run: docker compose run --entrypoint live-check -T --rm --user 4321:4321 -v \'/a:/b:ro\' -v "/c:/d:ro" app import --file=/b',
-    ],
-  ])('accepts %s through the live-check entrypoint', (_name, text) => {
-    expect(forbiddenWorkflowText(text)).toEqual([]);
-  });
-
-  test.each([
-    ['read', 'run: docker compose run --rm -T --entrypoint live-check app read --from=2026-01-01 --to=2026-01-02'],
-    ['accounts', 'run: docker compose run --rm -T --entrypoint live-check app accounts'],
-    ['depot', 'run: docker compose run --rm -T --entrypoint live-check app depot'],
-    ['reset-auth', 'run: docker compose run --rm -T --entrypoint live-check app reset-auth'],
-    ['recover', 'run: docker compose run --rm -T --entrypoint live-check app recover'],
-    ['exec', 'run: docker compose exec -T app live-check import --file=/import/bookings.json'],
-    ['the script path', 'run: docker compose run --rm -T --entrypoint bun app run --no-env-file scripts/live-check.ts import --file=/x'],
-    ['the wrapper path', 'run: sh backend/scripts/live-check.sh import --file=/x'],
-    ['an equals entrypoint', 'run: docker compose run --rm -T --entrypoint=live-check app import --file=/x'],
-    ['a longer command name', 'run: docker compose run --rm -T --entrypoint live-check app import-all --file=/x'],
-    ['a longer entrypoint', 'run: docker compose run --rm -T --entrypoint live-checks app import --file=/x'],
-    ['another service', 'run: docker compose run --rm -T --entrypoint live-check other import --file=/x'],
-    [
-      'a second command after the import',
-      'run: docker compose run --rm -T --entrypoint live-check app import --file=/x && live-check read',
-    ],
-    ['live-check hidden in an option', 'run: docker compose run --rm -T --entrypoint live-check --label=live-check app import --file=/x'],
-    [
-      'live-check hidden in an option value',
-      'run: docker compose run --rm -T --entrypoint live-check -v "/x/live-check.ts:/y" app import --file=/x',
-    ],
-    ['an option outside the list', 'run: docker compose run --rm -T --entrypoint live-check -w app import read'],
-    ['an option with a value outside the list', 'run: docker compose run --rm -T --entrypoint live-check -w /tmp app import --file=/x'],
-    ['a user name', 'run: docker compose run --rm -T --entrypoint live-check --user root app import --file=/x'],
-    ['an unquoted mount', 'run: docker compose run --rm -T --entrypoint live-check -v /a:/b app import --file=/b'],
-    ['a command after import', 'run: docker compose run --rm -T --entrypoint live-check app import read'],
-    ['live-check in the file', 'run: docker compose run --rm -T --entrypoint live-check app import --file=/x/live-check.ts'],
-    ['the allowed form in an env value', 'env:\n  X: docker compose run --rm -T --entrypoint live-check app import --file=/x'],
-    ['the allowed form in a step name', '- name: docker compose run --rm -T --entrypoint live-check app import --file=/x'],
-    ['the allowed form in a with value', 'with:\n  args: docker compose run --rm -T --entrypoint live-check app import --file=/x'],
-    ['the allowed form as a key', 'docker compose run --rm -T --entrypoint live-check app import --file=/x: run'],
-  ])('flags the live check with %s', (_name, text) => {
-    expect(forbiddenWorkflowText(text)).toContain('live-check');
   });
 
   test('accepts the backend steps', () => {

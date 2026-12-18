@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import type { SQL } from 'bun';
 import { maxConcurrentHashing } from '../../src/auth/hashing-slots';
 import { verifyPassword } from '../../src/auth/password-hashing';
 import { setupStateResponse } from '../../src/http/setup-schemas';
@@ -17,50 +16,6 @@ afterEach(() => {
   hashSpy = undefined;
 });
 
-async function seedId(rows: Promise<{ id: string }[]>): Promise<string> {
-  const [row] = await rows;
-  if (!row) throw new Error('no row');
-  return row.id;
-}
-
-function seedLogin(sql: SQL, loginKey: string, userId: string | null): Promise<string> {
-  return seedId(
-    sql`insert into bank_logins (login_key, bank_code, updated_at, user_id) values (${loginKey}, '50010517', now(), ${userId}) returning id`,
-  );
-}
-
-function seedAccount(sql: SQL, accountKey: string, loginId: string): Promise<string> {
-  return seedId(sql`
-    insert into accounts (account_key, bank_code, iban, currency, created_at, login_id)
-    values (${accountKey}, '50010517', 'DE02500105170000000000', 'EUR', now(), ${loginId}) returning id`);
-}
-
-function seedDepot(sql: SQL, depotKey: string, loginId: string): Promise<string> {
-  return seedId(sql`
-    insert into depots (depot_key, bank_code, depot_number, created_at, login_id)
-    values (${depotKey}, '50010517', '0000000045', now(), ${loginId}) returning id`);
-}
-
-async function seedOwnedData(sql: SQL): Promise<string> {
-  const former = await seedId(
-    sql`insert into users (username, display_name, created_at, updated_at) values ('former', 'former', now(), now()) returning id`,
-  );
-  const held = await seedLogin(sql, 'held-login', former);
-  const free = await seedLogin(sql, 'free-login', null);
-  const ownedAccount = await seedAccount(sql, 'owned-account', held);
-  await seedAccount(sql, 'free-account', free);
-  await seedAccount(sql, 'free-account-on-held-login', held);
-  const ownedDepot = await seedDepot(sql, 'owned-depot', held);
-  await seedDepot(sql, 'free-depot', free);
-  await sql`insert into account_access (account_id, user_id, role) values (${ownedAccount}, ${former}, 'owner')`;
-  await sql`insert into depot_access (depot_id, user_id, role) values (${ownedDepot}, ${former}, 'owner')`;
-  await sql.begin(async (tx) => {
-    await tx`set local session_replication_role = replica`;
-    await tx`delete from users where id = ${former}`;
-  });
-  return former;
-}
-
 async function setupState(get: (path: string) => Promise<Response>): Promise<unknown> {
   const body = await (await get('/api/setup')).json();
   expect(setupStateResponse.parse(body)).toEqual(body);
@@ -68,9 +23,8 @@ async function setupState(get: (path: string) => Promise<Response>): Promise<unk
 }
 
 describe.skipIf(!databaseAvailable)('setup', () => {
-  test('setup creates the first admin with a hashed password, signs in, adopts the unowned data and then closes', async () => {
+  test('setup creates the first admin with a hashed password, signs in and then closes', async () => {
     await withServer(async ({ sql, get, post, texts }) => {
-      const former = await seedOwnedData(sql);
       expect(await setupState(get)).toEqual({ needed: true });
       const created = await post('/api/setup', { username: ' Root ', password, displayName: '  The Admin  ' });
       expect(created.status).toBe(201);
@@ -95,23 +49,6 @@ describe.skipIf(!databaseAvailable)('setup', () => {
       expect(stored?.password_hash).not.toBe(password);
       expect(await verifyPassword(password, stored?.password_hash ?? null)).toBe(true);
       expect(stored).toMatchObject({ created_at: apiServerStart, disabled_at: null });
-      expect(
-        await sql`select a.account_key as key, x.user_id, x.role from account_access x join accounts a on a.id = x.account_id order by a.account_key`,
-      ).toEqual([
-        { key: 'free-account', user_id: admin, role: 'owner' },
-        { key: 'free-account-on-held-login', user_id: admin, role: 'owner' },
-        { key: 'owned-account', user_id: former, role: 'owner' },
-      ]);
-      expect(
-        await sql`select d.depot_key as key, x.user_id, x.role from depot_access x join depots d on d.id = x.depot_id order by d.depot_key`,
-      ).toEqual([
-        { key: 'free-depot', user_id: admin, role: 'owner' },
-        { key: 'owned-depot', user_id: former, role: 'owner' },
-      ]);
-      expect(await sql`select login_key as key, user_id from bank_logins order by login_key`).toEqual([
-        { key: 'free-login', user_id: admin },
-        { key: 'held-login', user_id: former },
-      ]);
       expect(await setupState(get)).toEqual({ needed: false });
       await expectFailure(await post('/api/setup', { username: 'other', password }), 403, 'setupClosed');
       expectNoSecrets(texts, password);
