@@ -111,8 +111,20 @@ describe('ING CSV format', () => {
     ['no Saldo line', dropMetadata('Saldo')],
     ['a NUL in a text field', editField(oldest, 4, 'Rechnung\u0000')],
     ['a UTF-8 byte order mark', replaceLine(0, (line) => `\u00ef\u00bb\u00bf${line}`)],
+    [
+      'a period that starts in year 0',
+      (lines: string[]) => lines.map((line) => line.replace('Zeitraum;01.03.2026', 'Zeitraum;01.01.0000')),
+    ],
   ])('%s is unreadable', (_name, mutate) => {
     expect(parseIngCsv(validFile(mutate), 'EUR')).toStrictEqual({ kind: 'refused', reason: 'importUnreadable' });
+  });
+
+  test.each([
+    ['an amount', 2n ** 62n, -(2n ** 63n) - 1n],
+    ['a balance', 2n ** 63n - 2n, 2n],
+  ])('%s beyond a 64-bit integer is unreadable while the running balance still adds up', (_name, openingMinor, amountMinor) => {
+    const file = ingCsv({ ...period, openingMinor, rows: [{ bookingDate: '2026-03-02', amountMinor, bookingText: 'Gutschrift' }] });
+    expect(parseIngCsv(file, 'EUR')).toStrictEqual({ kind: 'refused', reason: 'importUnreadable' });
   });
 
   test.each([

@@ -1,5 +1,6 @@
 import { isStorableText } from '../banking/storable-text';
 import { isCalendarDate } from '../dates/calendar-date';
+import { isImportDay, isStorableMinor } from './import-bounds';
 import type { FileRefusal, ImportFile, ImportFormat, ImportRow } from './import-file';
 
 // ING's account export ("Umsatzanzeige"): Windows-1252, `;` without quoting, metadata lines, then this header and rows newest first.
@@ -33,11 +34,13 @@ function textLines(bytes: Uint8Array): string[] | undefined {
 function isoDay(text: string): string | undefined {
   const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(text);
   const day = match ? `${match[3]}-${match[2]}-${match[1]}` : undefined;
-  return isCalendarDate(day) ? day : undefined;
+  return isCalendarDate(day) && isImportDay(day) ? day : undefined;
 }
 
 function minorUnits(text: string | undefined): bigint | undefined {
-  return text !== undefined && amountPattern.test(text) ? BigInt(text.replace(/[.,]/g, '')) : undefined;
+  if (text === undefined || !amountPattern.test(text)) return undefined;
+  const minor = BigInt(text.replace(/[.,]/g, ''));
+  return isStorableMinor(minor) ? minor : undefined;
 }
 
 function currencyRefusal(code: string, accountCurrency: string): FileRefusal | undefined {
