@@ -16,7 +16,7 @@ import { CopyButton } from './CopyButton';
 import { TurnOffSignOnDialog } from './TurnOffSignOnDialog';
 
 // On this page the reason means the issuer, not a sign-in that could not start.
-const discoveryFailedMessage = "Finance Tracker could not read the provider's settings at this issuer URL. Check the URL.";
+const discoveryFailedMessage = "Fylgja could not read the provider's settings at this issuer URL. Check the URL.";
 
 type Stored = AdminSettings['oidc'];
 

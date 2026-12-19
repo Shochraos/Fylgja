@@ -307,7 +307,7 @@ async function checkedWithConfig(
 }
 
 export async function apiSyncCheck(database: DatabaseSettings, sessionKey: CryptoKey, label: string): Promise<[string, boolean]> {
-  const directory = await mkdtemp(join(tmpdir(), 'ft-verify-config-'));
+  const directory = await mkdtemp(join(tmpdir(), 'fylgja-verify-config-'));
   try {
     const configPath = join(directory, 'config.yaml');
     const config = await configuredStore(configPath);

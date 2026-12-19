@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>.tile{fill:#171717}.mark{fill:#fafafa}@media (prefers-color-scheme:dark){.tile{fill:#e8e8e8}.mark{fill:#121212}}</style><rect class="tile" width="16" height="16" rx="3"/><path class="mark" d="M2 14V6A4 4 0 0 1 6 2H14V5H6A1 1 0 0 0 5 6V11A3 3 0 0 1 8 8H12V10H8A1 1 0 0 0 7 11V14Z"/></svg>

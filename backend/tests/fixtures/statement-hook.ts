@@ -21,9 +21,7 @@ function rendered(query: Parameters<Transaction['execute']>[0]): RenderedStateme
 
 export function isLoginLockFor(statement: RenderedStatement, loginId: string): boolean {
   return (
-    statement.sql.includes('pg_try_advisory_xact_lock') &&
-    statement.sql.includes('finance-tracker-login:') &&
-    statement.params.includes(loginId)
+    statement.sql.includes('pg_try_advisory_xact_lock') && statement.sql.includes('fylgja-login:') && statement.params.includes(loginId)
   );
 }
 

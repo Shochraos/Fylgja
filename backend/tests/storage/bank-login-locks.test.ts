@@ -141,7 +141,7 @@ describe.skipIf(!databaseAvailable)('bank login locks', () => {
       const result = await holdingTransaction(
         sql,
         async (holder) => {
-          await holder`select pg_advisory_xact_lock(hashtextextended('finance-tracker-login:first', 0))`;
+          await holder`select pg_advisory_xact_lock(hashtextextended('fylgja-login:first', 0))`;
           await holder`select id from bank_logins where id = ${loginId} for update`;
         },
         () => within(credentials.save(loginId, login, savedAt), 2000),

@@ -45,7 +45,7 @@ function AutomaticSyncForm({ login, onSaved }: { readonly login: BankLogin; read
     <form className="flex flex-col gap-4" onSubmit={submit}>
       <DialogHeader>
         <DialogTitle>Automatic sync</DialogTitle>
-        <DialogDescription>Finance Tracker syncs {login.label} once a day at the time you choose.</DialogDescription>
+        <DialogDescription>Fylgja syncs {login.label} once a day at the time you choose.</DialogDescription>
       </DialogHeader>
       {change.isError ? <FailureAlert message={messageFor(reasonOf(change.error))} /> : null}
       <FieldGroup>

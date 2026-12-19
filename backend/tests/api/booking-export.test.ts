@@ -144,7 +144,7 @@ describe.skipIf(!databaseAvailable)('booking export', () => {
         sniff: response.headers.get('x-content-type-options'),
       }).toEqual({
         contentType: 'text/csv; charset=utf-8',
-        disposition: 'attachment; filename="finance-tracker-bookings-2026-12-05.csv"',
+        disposition: 'attachment; filename="fylgja-bookings-2026-12-05.csv"',
         cache: 'no-store',
         sniff: 'nosniff',
       });
@@ -171,7 +171,7 @@ describe.skipIf(!databaseAvailable)('booking export', () => {
     const server = shared();
     const { bob } = await seeded();
     const response = await exported(server, bob.cookie);
-    expect(response.headers.get('content-disposition')).toBe('attachment; filename="finance-tracker-bookings-2026-12-04.csv"');
+    expect(response.headers.get('content-disposition')).toBe('attachment; filename="fylgja-bookings-2026-12-04.csv"');
     expect(await response.text()).toBe(
       `${header}\r\n` +
         '"account-bob-login","DE02500105170000000000","2026-01-05","2026-01-05","-12.34","EUR","text","",""\r\n' +
@@ -187,7 +187,7 @@ describe.skipIf(!databaseAvailable)('booking export', () => {
     const carol = await seedUser(server.app, 'carol', null);
     const response = await exported(server, await signedIn(server.app, carol.id));
     expect(response.status).toBe(200);
-    expect(response.headers.get('content-disposition')).toBe('attachment; filename="finance-tracker-bookings-2026-12-04.csv"');
+    expect(response.headers.get('content-disposition')).toBe('attachment; filename="fylgja-bookings-2026-12-04.csv"');
     expect(await response.text()).toBe(`${header}\r\n`);
   });
 });

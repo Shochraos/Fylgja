@@ -40,7 +40,7 @@ describe.skipIf(!databaseAvailable)('setup', () => {
       });
       const admin = String(body.user.id);
       const cookie = sessionCookieOf(created);
-      expect(cookie).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
+      expect(cookie).toMatch(/^fylgja_session=[A-Za-z0-9_-]{43}$/);
       const me = await get('/api/auth/me', cookie);
       expect(me.status).toBe(200);
       expect(await me.json()).toEqual({ user: body.user, hasPhoto: false, preferences: defaultPreferences });

@@ -29,7 +29,7 @@ export const Route = createFileRoute('/_app/')({
   ssr: false,
   validateSearch: (search: Record<string, unknown>): { error?: string } =>
     typeof search.error === 'string' ? { error: search.error } : {},
-  head: () => ({ meta: [{ title: 'Dashboard · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Dashboard · Fylgja' }] }),
   staticData: { title: 'Dashboard', panel: { page: 'dashboard', Content: DashboardPanel } },
   component: Dashboard,
 });

@@ -96,7 +96,7 @@ const gone = { login_id: null, accounts: 0, bookings: 0, sync_state: 0, sync_run
 async function loginKeys(harness: BankHarness, accountId: string): Promise<{ login: string; account: string }> {
   const [keys]: { login_key: string; account_key: string }[] = await harness.server.sql`
     select l.login_key, a.account_key from accounts a join bank_logins l on l.id = a.login_id where a.id = ${accountId}`;
-  return { login: `finance-tracker-login:${keys?.login_key ?? ''}`, account: `finance-tracker:${keys?.account_key ?? ''}` };
+  return { login: `fylgja-login:${keys?.login_key ?? ''}`, account: `fylgja:${keys?.account_key ?? ''}` };
 }
 
 function scheduledSync(harness: BankHarness): () => Promise<WorkerSummary> {

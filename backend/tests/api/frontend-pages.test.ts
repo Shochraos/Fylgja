@@ -13,7 +13,7 @@ const fixtures = (name: string) => fileURLToPath(new URL(`../fixtures/${name}`, 
 const stubDir = fixtures('frontend-handler');
 const apiCsp = "default-src 'none'; frame-ancestors 'none'";
 const requestId = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const storeEnv = { DATABASE_PASSWORD: 'frontend-pages-test', FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase };
+const storeEnv = { DATABASE_PASSWORD: 'frontend-pages-test', SESSION_KEY: testSessionPassphrase };
 
 async function loaded(dir: string): Promise<FrontendHandler> {
   const handler = await loadFrontend(dir);
@@ -131,15 +131,15 @@ describe('loading the built frontend', () => {
     expect(typeof (await loadFrontend(stubDir))).toBe('object');
   });
 
-  test('FINANCE_TRACKER_FRONTEND_DIR names the directory; unset or empty means API only', async () => {
-    const set = await readServerSettings({ ...storeEnv, FINANCE_TRACKER_FRONTEND_DIR: '/app/frontend' });
+  test('FRONTEND_DIR names the directory; unset or empty means API only', async () => {
+    const set = await readServerSettings({ ...storeEnv, FRONTEND_DIR: '/app/frontend' });
     if (typeof set === 'string') throw new Error(set);
     expect(set.frontendDir).toBe('/app/frontend');
-    for (const env of [storeEnv, { ...storeEnv, FINANCE_TRACKER_FRONTEND_DIR: '' }]) {
+    for (const env of [storeEnv, { ...storeEnv, FRONTEND_DIR: '' }]) {
       const unset = await readServerSettings(env);
       if (typeof unset === 'string') throw new Error(unset);
       expect(unset.frontendDir).toBeUndefined();
     }
-    expect(serverMessages.frontendUnavailable).toContain('FINANCE_TRACKER_FRONTEND_DIR');
+    expect(serverMessages.frontendUnavailable).toContain('FRONTEND_DIR');
   });
 });

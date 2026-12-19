@@ -319,7 +319,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL account store transactions', () 
 
   test('database errors map to fixed reasons without exception text', async () => {
     await withTestDatabase(async (database) => {
-      const db = openDatabase({ ...database, name: 'ft_missing_database' });
+      const db = openDatabase({ ...database, name: 'fylgja_missing_database' });
       try {
         const store = new PostgresAccountStore(db, await newKey(), account);
         const result = await store.withAccount(accountKey, window, async () => 'ran');

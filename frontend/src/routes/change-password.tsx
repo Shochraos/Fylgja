@@ -17,7 +17,7 @@ import { useChangePassword, useMe } from '@/lib/session';
 // user with a forced change here.
 export const Route = createFileRoute('/change-password')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Change password · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Change password · Fylgja' }] }),
   component: ChangePasswordPage,
 });
 

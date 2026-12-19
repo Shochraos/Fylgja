@@ -75,7 +75,7 @@ function AddBankForm({ onAdded }: { readonly onAdded: (login: BankLogin) => void
     <form className="flex flex-col gap-4" onSubmit={submit}>
       <DialogHeader>
         <DialogTitle>Add a bank</DialogTitle>
-        <DialogDescription>Finance Tracker reads balances and transactions. It cannot make payments.</DialogDescription>
+        <DialogDescription>Fylgja reads balances and transactions. It cannot make payments.</DialogDescription>
       </DialogHeader>
       {alert === undefined ? null : <FailureAlert message={alert} />}
       <FieldGroup>
@@ -96,7 +96,7 @@ function AddBankForm({ onAdded }: { readonly onAdded: (login: BankLogin) => void
             aria-describedby={labelError === undefined ? labelHintId : labelErrorId}
           />
           {labelError === undefined ? (
-            <FieldDescription id={labelHintId}>How this bank appears in Finance Tracker.</FieldDescription>
+            <FieldDescription id={labelHintId}>How this bank appears in Fylgja.</FieldDescription>
           ) : (
             <FieldError id={labelErrorId}>{labelError}</FieldError>
           )}

@@ -15,7 +15,7 @@ export const Route = createFileRoute('/_app/admin')({
     if (me !== null && !me.user.mustChangePassword && !me.user.isAdmin) throw notFound();
     if (location.pathname.replace(/\/$/, '') === '/admin') throw redirect({ to: '/admin/instance', replace: true });
   },
-  head: () => ({ meta: [{ title: 'Administration · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Administration · Fylgja' }] }),
   staticData: { title: 'Administration' },
   component: AdminLayout,
 });

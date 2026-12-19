@@ -84,8 +84,8 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
 
   test('uses the DATABASE_* settings instead of starting its own cluster and ignores leftover client variables', async () => {
     const leftovers = {
-      DATABASE_URL: 'postgres://old:old@127.0.0.1:1/old?sslmode=require&max=1&options=-c%20search_path%3Dft_missing',
-      PGOPTIONS: '-c search_path=ft_missing',
+      DATABASE_URL: 'postgres://old:old@127.0.0.1:1/old?sslmode=require&max=1&options=-c%20search_path%3Dfylgja_missing',
+      PGOPTIONS: '-c search_path=fylgja_missing',
     };
     const { exitCode, stdout } = verify([], { ...databaseEnv(testDatabaseServer()), ...leftovers, PATH: '' });
     expect(exitCode).toBe(0);
@@ -110,7 +110,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
         const settings = readDatabaseSettings(process.env);
         if (typeof settings === 'string') process.exit(1);
         const db = openDatabase(settings);
-        const key = await deriveSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY);
+        const key = await deriveSessionKey(process.env.SESSION_KEY);
         if (typeof key === 'string') process.exit(1);
         const store = new PostgresAccountStore(db, key, { accountKey: fakeIng.accountKey, bankCode: ingBankCode, iban: fakeIng.iban, currency: ingCurrency });
         const reader = createIngReader(fakeIng, fakeIngBank('${scenario}').exchange, fakeNow);
@@ -121,7 +121,7 @@ describe.skipIf(!databaseAvailable)('with a database', () => {
       `;
         const child = Bun.spawnSync([process.execPath, '--no-env-file', '--eval', script], {
           cwd: fileURLToPath(new URL('../../', import.meta.url)),
-          env: { ...databaseEnv(database), FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase },
+          env: { ...databaseEnv(database), SESSION_KEY: testSessionPassphrase },
           stdin: 'ignore',
           stdout: 'pipe',
           stderr: 'pipe',

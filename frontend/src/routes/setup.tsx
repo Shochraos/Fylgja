@@ -9,7 +9,7 @@ import { useSetup, useSetupState } from '@/lib/session';
 // First-run setup: open only while the API says the first admin is missing.
 export const Route = createFileRoute('/setup')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Set up · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Set up · Fylgja' }] }),
   component: SetupPage,
 });
 

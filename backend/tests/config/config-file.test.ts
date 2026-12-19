@@ -13,7 +13,7 @@ let folder: string;
 let configPath: string;
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'ft-config-file-'));
+  folder = await mkdtemp(join(tmpdir(), 'fylgja-config-file-'));
   configPath = join(folder, 'config.yaml');
 });
 

@@ -1,5 +1,5 @@
 {
-  description = "Finance Tracker development environment and documentation package";
+  description = "Fylgja development environment and documentation package";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -13,21 +13,23 @@
       packages = forAllSystems (pkgs:
         let
           guides = builtins.path {
-            name = "finance-tracker-guides";
+            name = "fylgja-guides";
             path = ./docs;
             filter = path: type: type == "regular" && pkgs.lib.hasSuffix ".md" path;
           };
         in
         {
-          default = pkgs.runCommandNoCC "finance-tracker-bootstrap" {
+          default = pkgs.runCommandNoCC "fylgja-bootstrap" {
             meta = {
-              description = "Finance Tracker README, guides and license";
+              description = "Fylgja README with its logo, guides and license";
               license = pkgs.lib.licenses.agpl3Plus;
             };
           } ''
-            install -Dm644 ${./README.md} "$out/share/finance-tracker/README.md"
-            install -Dm644 ${./LICENSE} "$out/share/finance-tracker/LICENSE"
-            install -Dm644 -t "$out/share/finance-tracker/docs" ${guides}/*.md
+            install -Dm644 ${./README.md} "$out/share/fylgja/README.md"
+            install -Dm644 ${./LICENSE} "$out/share/fylgja/LICENSE"
+            install -Dm644 -t "$out/share/fylgja/docs" ${guides}/*.md
+            install -Dm644 ${./docs/logo/fylgja-icon-light.svg} "$out/share/fylgja/docs/logo/fylgja-icon-light.svg"
+            install -Dm644 ${./docs/logo/fylgja-icon-dark.svg} "$out/share/fylgja/docs/logo/fylgja-icon-dark.svg"
           '';
         });
 
@@ -35,7 +37,7 @@
         let
           coreutils = "${pkgs.coreutils}/bin";
           checkoutIdentity = ''
-            finance_tracker_checkout_identity() {
+            fylgja_checkout_identity() {
               local cwd_id git_top git_id
               pwd -P >/dev/null 2>&1 || return 1
               cwd_id=$(${coreutils}/stat -Lc '%d:%i' -- . 2>/dev/null) || return 1
@@ -70,8 +72,8 @@
               exit 127
             fi
 
-            if [[ $# != 1 || $1 != build || -z ''${FINANCE_TRACKER_CHECKOUT_ID:-} ]] ||
-               ! checkout_id=$(finance_tracker_checkout_identity) || [[ $checkout_id != "$FINANCE_TRACKER_CHECKOUT_ID" ]]; then
+            if [[ $# != 1 || $1 != build || -z ''${FYLGJA_CHECKOUT_ID:-} ]] ||
+               ! checkout_id=$(fylgja_checkout_identity) || [[ $checkout_id != "$FYLGJA_CHECKOUT_ID" ]]; then
               exec "$host_nix" "$@"
             fi
 
@@ -97,7 +99,7 @@
             ${coreutils}/chmod -R u+rwX -- ./result
           '';
           pinnedBiome = (builtins.fromJSON (builtins.readFile ./backend/package.json)).devDependencies."@biomejs/biome";
-          biome = pkgs.writeShellScriptBin "finance-tracker-biome" (
+          biome = pkgs.writeShellScriptBin "fylgja-biome" (
             if pkgs.biome.version == pinnedBiome then
               ''exec ${pkgs.biome}/bin/biome "$@"''
             else
@@ -116,11 +118,11 @@
                   withWebkit = false;
                 };
                 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-                FINANCE_TRACKER_PLAYWRIGHT_FONTCONFIG = playwrightFonts;
+                FYLGJA_PLAYWRIGHT_FONTCONFIG = playwrightFonts;
               }
             else
               {
-                FINANCE_TRACKER_PLAYWRIGHT_MISMATCH = "dev shell provides ${pkgs.playwright-driver.version}, frontend pins ${pinnedPlaywright}";
+                FYLGJA_PLAYWRIGHT_MISMATCH = "dev shell provides ${pkgs.playwright-driver.version}, frontend pins ${pinnedPlaywright}";
               };
         in
         {
@@ -133,16 +135,16 @@
               pkgs.python3
               pkgs.uv
             ];
-            BIOME_BINARY = "${biome}/bin/finance-tracker-biome";
+            BIOME_BINARY = "${biome}/bin/fylgja-biome";
             shellHook = ''
-              unset FINANCE_TRACKER_CHECKOUT_ID
-              if FINANCE_TRACKER_CHECKOUT_ID=$(
+              unset FYLGJA_CHECKOUT_ID
+              if FYLGJA_CHECKOUT_ID=$(
                 ${checkoutIdentity}
-                finance_tracker_checkout_identity
+                fylgja_checkout_identity
               ); then
-                export FINANCE_TRACKER_CHECKOUT_ID
+                export FYLGJA_CHECKOUT_ID
               else
-                unset FINANCE_TRACKER_CHECKOUT_ID
+                unset FYLGJA_CHECKOUT_ID
               fi
             '';
           } // playwright);

@@ -53,7 +53,7 @@ function CredentialsForm({ loginId, title, onSaved }: CredentialsFormProps) {
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>
-          The login name and PIN you use for ING online banking. Saving also lets Finance Tracker sign in again after ING refused it.
+          The login name and PIN you use for ING online banking. Saving also lets Fylgja sign in again after ING refused it.
         </DialogDescription>
       </DialogHeader>
       {save.isError ? <FailureAlert message={messageFor(reasonOf(save.error))} /> : null}

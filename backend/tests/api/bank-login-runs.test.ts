@@ -329,13 +329,13 @@ describe.skipIf(!databaseAvailable)('bank login runs', () => {
       const base = `/api/bank-logins/${login.id}`;
       await harness.server.sql`update bank_logins set web_sign_in_confirmed_at = ${earlier}, auth_halted = true where id = ${login.id}`;
       const before = await loginRow(harness, login.id);
-      await withHeldLock(harness.server.sql, `finance-tracker-login:${login.id}`, async () => {
+      await withHeldLock(harness.server.sql, `fylgja-login:${login.id}`, async () => {
         await expectFailure(await harness.call('PUT', `${base}/credentials`, cookie, otherCredentials), 409, 'syncRunning');
         await expectFailure(await harness.call('DELETE', base, cookie), 409, 'syncRunning');
         await expectFailure(await harness.call('POST', `${base}/recover`, cookie), 409, 'syncRunning');
         await expectFailure(await harness.call('POST', `${base}/web-sign-in`, cookie), 409, 'syncRunning');
       });
-      await withHeldLock(harness.server.sql, `finance-tracker:${account.key}`, async () => {
+      await withHeldLock(harness.server.sql, `fylgja:${account.key}`, async () => {
         await expectFailure(await harness.call('DELETE', base, cookie), 409, 'syncRunning');
       });
       expect(await loginRow(harness, login.id)).toEqual(before);

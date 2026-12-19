@@ -36,7 +36,7 @@ async function seedOwner(server: ApiServer, username: string): Promise<Reader> {
   await server.sql`delete from bookings where account_id = ${reader.held.accountId}`;
   const { token, hash } = newSessionToken();
   await server.app.sessions.create(reader.userId, hash, server.app.clock());
-  return { ...reader, cookie: `ft_session=${token}` };
+  return { ...reader, cookie: `fylgja_session=${token}` };
 }
 
 async function ownedAccount(sql: SQL, reader: Reader, key: string): Promise<Account> {

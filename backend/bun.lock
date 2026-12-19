@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@finance-tracker/backend",
+      "name": "@fylgja/backend",
       "dependencies": {
         "@hono/bun": "1.0.1",
         "drizzle-orm": "0.45.4",

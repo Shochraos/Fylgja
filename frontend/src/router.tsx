@@ -13,7 +13,7 @@ declare module '@tanstack/react-start' {
   interface Register {
     // `src/server.ts` passes a fresh nonce with every page request in production;
     // in dev it passes none and pages carry no CSP. `scheme` is the colour
-    // scheme of the request's `ft_scheme` cookie, if it names a known one.
+    // scheme of the request's `fylgja_scheme` cookie, if it names a known one.
     server: { requestContext: { nonce?: string; scheme?: ColourScheme } };
   }
 }

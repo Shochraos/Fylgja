@@ -46,7 +46,7 @@ function hex(text: string): string {
 }
 
 async function signedInUser(server: ApiServer, response: Response): Promise<Record<string, unknown>> {
-  const me = await server.get('/api/auth/me', pair(cookieNamed(response, 'ft_session')));
+  const me = await server.get('/api/auth/me', pair(cookieNamed(response, 'fylgja_session')));
   expect(me.status).toBe(200);
   return ((await me.json()) as { user: Record<string, unknown> }).user;
 }
@@ -110,10 +110,10 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     expect(`${location.origin}${location.pathname}`).toBe(`${provider.issuer.origin}/authorize`);
     const params = Object.fromEntries(location.searchParams);
     expect(response.headers.getSetCookie()).toHaveLength(1);
-    const [bindingPair = '', ...bindingAttributes] = cookieParts(cookieNamed(response, 'ft_oidc'));
-    expect(bindingPair).toMatch(/^ft_oidc=[A-Za-z0-9_-]{43}$/);
+    const [bindingPair = '', ...bindingAttributes] = cookieParts(cookieNamed(response, 'fylgja_oidc'));
+    expect(bindingPair).toMatch(/^fylgja_oidc=[A-Za-z0-9_-]{43}$/);
     expect(bindingAttributes).toEqual(oidcCookieAttributes);
-    const binding = bindingPair.slice('ft_oidc='.length);
+    const binding = bindingPair.slice('fylgja_oidc='.length);
     const [flow]: {
       state_hash: Uint8Array;
       browser_binding_hash: Uint8Array;
@@ -170,9 +170,9 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     expect(first.status).toBe(302);
     expect(first.headers.get('location')).toBe('/');
     expect(first.headers.get('cache-control')).toBe('no-store');
-    expect(cookieParts(cookieNamed(first, 'ft_oidc'))).toEqual(clearedOidcCookie);
-    const [sessionPair, ...attributes] = cookieParts(cookieNamed(first, 'ft_session'));
-    expect(sessionPair).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
+    expect(cookieParts(cookieNamed(first, 'fylgja_oidc'))).toEqual(clearedOidcCookie);
+    const [sessionPair, ...attributes] = cookieParts(cookieNamed(first, 'fylgja_session'));
+    expect(sessionPair).toMatch(/^fylgja_session=[A-Za-z0-9_-]{43}$/);
     expect(attributes).toEqual(sessionAttributes);
     const user = await signedInUser(server(), first);
     expect(user).toEqual({
@@ -214,8 +214,8 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe('/?error=registrationClosed');
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(cookieNamed(response, 'ft_session')).toBeUndefined();
-    expect(cookieParts(cookieNamed(response, 'ft_oidc'))).toEqual(clearedOidcCookie);
+    expect(cookieNamed(response, 'fylgja_session')).toBeUndefined();
+    expect(cookieParts(cookieNamed(response, 'fylgja_oidc'))).toEqual(clearedOidcCookie);
     expect(await oidcRowCounts(server())).toEqual(before);
   });
 
@@ -225,7 +225,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     await server().sql`update users set disabled_at = now() where id = ${user.id as string}`;
     const response = await signInAs(server(), provider, 'subject-disabled');
     expect(response.headers.get('location')).toBe('/?error=accountDisabled');
-    expect(cookieNamed(response, 'ft_session')).toBeUndefined();
+    expect(cookieNamed(response, 'fylgja_session')).toBeUndefined();
     expect(await server().sql`select count(*)::int as n from sessions where user_id = ${user.id as string}`).toEqual([{ n: 1 }]);
   });
 
@@ -242,7 +242,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
       const response = await signInAs(server(), provider, 'subject-straddle');
       expect(spy).toHaveBeenCalledTimes(1);
       expect(response.headers.get('location')).toBe('/?error=accountDisabled');
-      expect(cookieNamed(response, 'ft_session')).toBeUndefined();
+      expect(cookieNamed(response, 'fylgja_session')).toBeUndefined();
     } finally {
       spy.mockRestore();
     }
@@ -310,7 +310,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     const refused = async (from: FakeOidcProvider, tokensBefore: number) => {
       const response = await signInAs(server(), from, 'subject-mallory', { preferred_username: 'mallory' });
       expect(response.headers.get('location')).toBe('/?error=oidcRejected');
-      expect(cookieNamed(response, 'ft_session')).toBeUndefined();
+      expect(cookieNamed(response, 'fylgja_session')).toBeUndefined();
       expect(from.tokenRequests()).toBe(tokensBefore + 1);
     };
     for (const options of [
@@ -340,7 +340,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     expect(await server().sql`select count(*)::int as n from oidc_flows where nonce = ${nonce}`).toEqual([{ n: 0 }]);
     const replay = await navigate(server(), callback, started.oidcCookie);
     expect(replay.headers.get('location')).toBe('/?error=oidcFlowInvalid');
-    expect(cookieNamed(replay, 'ft_session')).toBeUndefined();
+    expect(cookieNamed(replay, 'fylgja_session')).toBeUndefined();
     expect(provider.tokenRequests()).toBe(tokens + 1);
   });
 
@@ -356,14 +356,14 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     for (const [path, cookie] of [
       [callback, undefined],
       [callback, other.oidcCookie],
-      [callback, 'ft_oidc=short'],
+      [callback, 'fylgja_oidc=short'],
       [callbackPath(unknownState), started.oidcCookie],
       ['/api/auth/oidc/callback?code=x', started.oidcCookie],
     ] as const) {
       const response = await navigate(server(), path, cookie);
       expect(response.headers.get('location')).toBe('/?error=oidcFlowInvalid');
-      expect(cookieNamed(response, 'ft_session')).toBeUndefined();
-      expect(cookieParts(cookieNamed(response, 'ft_oidc'))).toEqual(clearedOidcCookie);
+      expect(cookieNamed(response, 'fylgja_session')).toBeUndefined();
+      expect(cookieParts(cookieNamed(response, 'fylgja_oidc'))).toEqual(clearedOidcCookie);
     }
     expect(provider.tokenRequests()).toBe(tokens);
     expect((await navigate(server(), callback, started.oidcCookie)).headers.get('location')).toBe('/');
@@ -454,7 +454,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
     const refused = await navigate(server(), '/api/auth/oidc/start');
     expect(refused.status).toBe(302);
     expect(refused.headers.get('location')).toBe('/?error=oidcNotConfigured');
-    expect(cookieParts(cookieNamed(refused, 'ft_oidc'))).toEqual(clearedOidcCookie);
+    expect(cookieParts(cookieNamed(refused, 'fylgja_oidc'))).toEqual(clearedOidcCookie);
     const link = await server().post('/api/auth/oidc/link', {}, admin);
     expect(link.status).toBe(400);
     expect(await link.json()).toEqual({ error: 'oidcNotConfigured' });
@@ -471,7 +471,7 @@ describe.skipIf(!databaseAvailable)('OIDC sign-in', () => {
       discoveryNow += 1;
       const failed = await navigate(server(), '/api/auth/oidc/start');
       expect(failed.headers.get('location')).toBe('/?error=oidcDiscoveryFailed');
-      expect(cookieParts(cookieNamed(failed, 'ft_oidc'))).toEqual(clearedOidcCookie);
+      expect(cookieParts(cookieNamed(failed, 'fylgja_oidc'))).toEqual(clearedOidcCookie);
     });
     await storeOidc(server(), { issuer: 'http://127.0.0.1:1/' });
     expect((await navigate(server(), '/api/auth/oidc/start')).headers.get('location')).toBe('/?error=oidcDiscoveryFailed');

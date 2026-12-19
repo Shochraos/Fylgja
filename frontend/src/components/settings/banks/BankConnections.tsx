@@ -47,7 +47,7 @@ export function BankConnections() {
             <h2 id={headingId} ref={heading} tabIndex={-1} className="text-base leading-snug font-semibold outline-none">
               Bank connections
             </h2>
-            <CardDescription>Read-only. Finance Tracker cannot make payments.</CardDescription>
+            <CardDescription>Read-only. Fylgja cannot make payments.</CardDescription>
             {/* On a phone the two buttons take their own line under the description. */}
             <CardAction className="@max-md/main:col-span-full @max-md/main:col-start-1 @max-md/main:row-span-1 @max-md/main:row-start-3 @max-md/main:mt-3 @max-md/main:justify-self-start">
               <div className="flex flex-wrap gap-2 @md/main:justify-end">

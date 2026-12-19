@@ -2,14 +2,14 @@ import { defineConfig, devices } from '@playwright/test';
 
 // The dev shell sets this when its Playwright browsers do not fit the pinned
 // `@playwright/test`; the suite then refuses to run instead of failing obscurely.
-const mismatch = process.env.FINANCE_TRACKER_PLAYWRIGHT_MISMATCH;
+const mismatch = process.env.FYLGJA_PLAYWRIGHT_MISMATCH;
 if (mismatch !== undefined && mismatch !== '') throw new Error(`Playwright version mismatch: ${mismatch}`);
 
 const port = 4173;
 
 // The Nix dev shell's Chromium has no fonts of its own; the shell names a font
 // configuration for the test browser only. CI and other hosts use system fonts.
-const fontconfig = process.env.FINANCE_TRACKER_PLAYWRIGHT_FONTCONFIG;
+const fontconfig = process.env.FYLGJA_PLAYWRIGHT_FONTCONFIG;
 const launchOptions = fontconfig ? { env: { ...process.env, FONTCONFIG_FILE: fontconfig } } : {};
 
 export default defineConfig({

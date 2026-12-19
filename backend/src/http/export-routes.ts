@@ -10,7 +10,7 @@ import { sessionGuard, signedInFailures } from './session-guard';
 const csvFile = { schema: { type: 'string' as const } };
 
 function attachment(day: string): string {
-  return `attachment; filename="finance-tracker-bookings-${day}.csv"`;
+  return `attachment; filename="fylgja-bookings-${day}.csv"`;
 }
 
 export function createExportRoutes(context: AppContext) {

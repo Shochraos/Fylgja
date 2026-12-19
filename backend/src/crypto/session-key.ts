@@ -4,7 +4,7 @@ export type SessionKeyProblem = 'sessionKeyMissing' | 'sessionKeyInvalid';
 
 export const sessionKeyDerivation = Object.freeze({
   algorithm: 'argon2id',
-  nonce: 'finance-tracker-session-key-v1',
+  nonce: 'fylgja-session-key-v1',
   parallelism: 4,
   memory: 65536,
   passes: 3,

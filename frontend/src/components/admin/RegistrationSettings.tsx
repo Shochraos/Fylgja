@@ -24,7 +24,7 @@ export function RegistrationSettings({ registrationOpen }: { readonly registrati
           <Field orientation="horizontal">
             <FieldContent>
               <FieldLabel htmlFor={id}>Open registration</FieldLabel>
-              <FieldDescription>Anyone who can reach Finance Tracker can create an account, also through single sign-on.</FieldDescription>
+              <FieldDescription>Anyone who can reach Fylgja can create an account, also through single sign-on.</FieldDescription>
             </FieldContent>
             <Switch
               id={id}

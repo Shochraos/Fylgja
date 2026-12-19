@@ -8,7 +8,7 @@ export const Route = createFileRoute('/_app/settings')({
   beforeLoad: ({ location }) => {
     if (location.pathname.replace(/\/$/, '') === '/settings') throw redirect({ to: '/settings/profile', replace: true });
   },
-  head: () => ({ meta: [{ title: 'Settings · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Settings · Fylgja' }] }),
   staticData: { title: 'Settings' },
   component: SettingsLayout,
 });

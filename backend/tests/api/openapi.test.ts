@@ -93,12 +93,12 @@ test('the file describes exactly the routes the server serves', async () => {
 
 test('the file names the API and its version from package.json', () => {
   expect(document.openapi).toBe('3.1.0');
-  expect(document.info.title).toBe('Finance Tracker API');
+  expect(document.info.title).toBe('Fylgja API');
   expect(document.info.version).toBe(packageVersion);
 });
 
 test('every route needs the session cookie except the R19 public routes', () => {
-  expect(document.components.securitySchemes).toEqual({ sessionCookie: { type: 'apiKey', in: 'cookie', name: 'ft_session' } });
+  expect(document.components.securitySchemes).toEqual({ sessionCookie: { type: 'apiKey', in: 'cookie', name: 'fylgja_session' } });
   expect(document.security).toEqual([{ sessionCookie: [] }]);
   const open = operations().filter(([, operation]) => operation.security !== undefined);
   expect(open.map(([, operation]) => operation.security)).toEqual(open.map(() => []));

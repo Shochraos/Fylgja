@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
+import { brandMarkPath } from './support/brand-mark';
 import { fixtureMe, type MeResponse } from './support/fixtures';
 import { type MockApi, type MockReply, mockApi } from './support/mock-api';
 
@@ -194,7 +195,7 @@ for (const screen of [
     });
     await page.goto(screen.path);
 
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Finance Tracker could not load');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Fylgja could not load');
     await expect(page.getByRole('alert')).toHaveText(messageFor('internalError'));
 
     server.failing = false;
@@ -216,4 +217,12 @@ test('OIDC error from callback is shown', async ({ page }) => {
   await page.goto('/?error=identityInUse');
   await expect(page.getByRole('alert')).toHaveText(messageFor('identityInUse'));
   await expectAt(page, '/');
+});
+
+test('the sign-in screen shows the brand mark beside the name', async ({ page }) => {
+  await mockApi(page, { 'GET /api/auth/me': () => signedOut });
+  await page.goto('/sign-in');
+  await expect(page.getByText('Fylgja', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="brand-mark"]')).toBeVisible();
+  await expect(page.locator('[data-slot="brand-mark"] path')).toHaveAttribute('d', brandMarkPath);
 });

@@ -27,7 +27,7 @@ import { useViewOptions } from '@/lib/view-options';
 // visit (ruling 5).
 export const Route = createFileRoute('/_app/categories')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Categories · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Categories · Fylgja' }] }),
   staticData: { title: 'Categories', panel: { page: 'categories', Content: CategoriesPanel } },
   component: Categories,
 });

@@ -34,6 +34,12 @@ const pages = [
   '/no-such-page',
 ];
 
+const icons = [
+  { path: '/favicon.svg', type: 'image/svg+xml' },
+  { path: '/favicon.ico', type: 'image/x-icon' },
+  { path: '/apple-touch-icon.png', type: 'image/png' },
+];
+
 function nonceOf(csp: string | undefined): string {
   const nonce = /'nonce-([A-Za-z0-9+/=]+)'/.exec(csp ?? '')?.[1];
   if (nonce === undefined) throw new Error('The page CSP carries no nonce.');
@@ -110,4 +116,20 @@ test('hashed assets are immutable', async ({ request }) => {
   expect(response.status()).toBe(200);
   expect(response.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
   expect(response.headers()).toMatchObject(securityHeaders);
+});
+
+test('the icon files answer with their type and the security headers, and every page links them', async ({ request }) => {
+  for (const { path, type } of icons) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()['content-type'], path).toBe(type);
+    expect(response.headers()['cache-control'], path).toBe('no-cache');
+    expect(response.headers(), path).toMatchObject(securityHeaders);
+    expect((await response.body()).length, path).toBeGreaterThan(0);
+  }
+  for (const path of pages) {
+    const html = await (await request.get(path)).text();
+    for (const icon of icons) expect(html, path).toContain(`href="${icon.path}"`);
+    expect(html, path).toMatch(/<title>[^<]*Fylgja<\/title>/);
+  }
 });

@@ -27,7 +27,7 @@ export const Route = createFileRoute('/sign-in')({
     ...(typeof search.redirect === 'string' ? { redirect: search.redirect } : {}),
     ...(typeof search.error === 'string' ? { error: search.error } : {}),
   }),
-  head: () => ({ meta: [{ title: 'Sign in · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Sign in · Fylgja' }] }),
   component: SignInPage,
 });
 

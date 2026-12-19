@@ -20,7 +20,7 @@ import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 // for cash accounts the forecast can read.
 export const Route = createFileRoute('/_app/forecast')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Forecast · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Forecast · Fylgja' }] }),
   staticData: { title: 'Forecast', panel: { page: 'forecast', Content: ForecastPanel } },
   component: Forecast,
 });

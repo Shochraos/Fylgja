@@ -10,7 +10,7 @@ import { useAuthOptions, useRegister } from '@/lib/session';
 // Registration of a local member: open only while the sign-in options say so.
 export const Route = createFileRoute('/register')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Create account · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Create account · Fylgja' }] }),
   component: RegisterPage,
 });
 

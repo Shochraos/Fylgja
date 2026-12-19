@@ -1,5 +1,6 @@
 import { Link, type LinkProps } from '@tanstack/react-router';
 import { CalendarRangeIcon, LayoutDashboardIcon, type LucideIcon, SettingsIcon, TagsIcon } from 'lucide-react';
+import { BrandMark } from '@/components/brand/BrandMark';
 import {
   Sidebar,
   SidebarContent,
@@ -36,18 +37,9 @@ export function AppSidebar() {
     <Sidebar side="left" collapsible="icon">
       <SidebarHeader>
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="size-5 fill-none stroke-current"
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M3 7h5v5h5v5h8" />
-          </svg>
+          <BrandMark />
         </span>
-        {rail ? null : <span className="truncate text-base font-semibold">Finance Tracker</span>}
+        {rail ? null : <span className="truncate text-base font-semibold">Fylgja</span>}
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>

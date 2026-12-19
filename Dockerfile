@@ -25,7 +25,7 @@ RUN install -d -o bun -g bun -m 0700 /config
 
 USER bun
 
-ENV FINANCE_TRACKER_FRONTEND_DIR=/app/frontend
+ENV FRONTEND_DIR=/app/frontend
 
 EXPOSE 8080
 

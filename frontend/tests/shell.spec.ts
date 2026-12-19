@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
+import { brandMarkPath } from './support/brand-mark';
 import { fixtureLogin, fixtureLoginLabel, fixtureMe, fixtureUser } from './support/fixtures';
 import { type MockApi, mockApi } from './support/mock-api';
 
@@ -361,4 +362,14 @@ test('an unknown path shows the page-not-found screen', async ({ page }) => {
   expect(response?.status()).toBe(404);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Page not found');
   await expect(page.getByRole('link', { name: 'Go to the dashboard' })).toHaveAttribute('href', '/');
+});
+
+test('the sidebar shows the brand mark beside the name', async ({ page }) => {
+  await mockApi(page);
+  await page.setViewportSize(desktop);
+  await open(page, '/', 'Dashboard');
+  const header = page.locator('[data-slot="sidebar-header"]');
+  await expect(header.getByText('Fylgja', { exact: true })).toBeVisible();
+  await expect(header.locator('[data-slot="brand-mark"]')).toBeVisible();
+  await expect(header.locator('[data-slot="brand-mark"] path')).toHaveAttribute('d', brandMarkPath);
 });

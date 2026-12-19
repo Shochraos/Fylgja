@@ -3,17 +3,17 @@ import { requireValid } from '../banking/fints/checks';
 import type { Transaction } from './database';
 
 export function loginLockQuery(loginId: string): SQL {
-  return sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker-login:' || login_key, 0)) as locked
+  return sql`select pg_try_advisory_xact_lock(hashtextextended('fylgja-login:' || login_key, 0)) as locked
             from bank_logins where id = ${loginId}`;
 }
 
 export function accountLockQuery(accountId: string): SQL {
-  return sql`select pg_try_advisory_xact_lock(hashtextextended('finance-tracker:' || account_key, 0)) as locked
+  return sql`select pg_try_advisory_xact_lock(hashtextextended('fylgja:' || account_key, 0)) as locked
             from accounts where id = ${accountId}`;
 }
 
 export function trackingLockQuery(userId: string): SQL {
-  return sql`select pg_advisory_xact_lock(hashtextextended(${`finance-tracker-tracking:${userId.toLowerCase()}`}, 0))`;
+  return sql`select pg_advisory_xact_lock(hashtextextended(${`fylgja-tracking:${userId.toLowerCase()}`}, 0))`;
 }
 
 export type TryLock = 'locked' | 'busy' | 'gone';

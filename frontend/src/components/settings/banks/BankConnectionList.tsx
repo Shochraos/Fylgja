@@ -50,7 +50,7 @@ export function BankConnectionList({ logins, manual, addBank, renderLogin }: Ban
       <EmptyState
         icon={LandmarkIcon}
         title="No bank connected yet"
-        description="Add your bank to see your balances and transactions here. Finance Tracker only reads them."
+        description="Add your bank to see your balances and transactions here. Fylgja only reads them."
         action={addBank}
       />
     );

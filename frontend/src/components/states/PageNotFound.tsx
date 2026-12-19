@@ -12,7 +12,7 @@ export function PageNotFound() {
           icon={CompassIcon}
           level={1}
           title="Page not found"
-          description="This address does not lead to a page in Finance Tracker. Check it for typos, or start again from the dashboard."
+          description="This address does not lead to a page in Fylgja. Check it for typos, or start again from the dashboard."
           action={
             <Button asChild size="sm">
               <Link to="/">Go to the dashboard</Link>

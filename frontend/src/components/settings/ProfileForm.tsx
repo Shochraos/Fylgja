@@ -93,7 +93,7 @@ function ProfileCard({ me }: { readonly me: Me }) {
             <h2 id={headingId} className="text-base leading-snug font-semibold">
               Profile
             </h2>
-            <CardDescription>How you appear in Finance Tracker. Only you can see this.</CardDescription>
+            <CardDescription>How you appear in Fylgja. Only you can see this.</CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>

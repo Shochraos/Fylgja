@@ -1,4 +1,4 @@
-# Finance Tracker UI mockup
+# Fylgja UI mockup
 
 `index.html` is a static picture of the planned frontend. It is the reference for building the real one with TanStack Start, React, Tailwind CSS v4 and shadcn/ui. It contains no data handling. Every name, bank, balance and transaction in it is made up.
 

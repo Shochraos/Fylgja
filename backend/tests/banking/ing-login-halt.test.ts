@@ -260,7 +260,7 @@ async function runIng(database: DatabaseSettings, scenario: IngScenario, invalid
 
 function runIngProcess(database: DatabaseSettings, scenario: IngScenario) {
   const child = Bun.spawnSync([process.execPath, '--no-env-file', childScript, scenario], {
-    env: { TMPDIR: tmpdir(), FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase, ...databaseEnv(database) },
+    env: { TMPDIR: tmpdir(), SESSION_KEY: testSessionPassphrase, ...databaseEnv(database) },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

@@ -1,14 +1,14 @@
 import { type ColourScheme, isColourScheme } from './colour-schemes';
 
-// The `ft_scheme` cookie: the account's colour scheme as this browser last saw
+// The `fylgja_scheme` cookie: the account's colour scheme as this browser last saw
 // it, so the page server can render it on the first paint. It holds a scheme
 // name and nothing else; the page server ignores any other value.
 
-export const schemeCookieName = 'ft_scheme';
+export const schemeCookieName = 'fylgja_scheme';
 
 const oneYearSeconds = 31_536_000;
 
-/** The scheme named by the first `ft_scheme` entry of a `Cookie` header, if it is a known one. */
+/** The scheme named by the first `fylgja_scheme` entry of a `Cookie` header, if it is a known one. */
 export function schemeFromCookieHeader(header: string | null): ColourScheme | undefined {
   if (header === null) return undefined;
   for (const entry of header.split(';')) {

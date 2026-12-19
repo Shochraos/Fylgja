@@ -25,7 +25,7 @@ function write(server: ApiServer, route: string, headers: Record<string, string>
 async function freshSession(server: ApiServer, userId: string): Promise<string> {
   const { token, hash } = newSessionToken();
   await server.app.sessions.create(userId, hash, apiServerStart);
-  return `ft_session=${token}`;
+  return `fylgja_session=${token}`;
 }
 
 test('every R19 public route is served', async () => {

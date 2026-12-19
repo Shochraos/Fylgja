@@ -24,8 +24,8 @@ interface UntrackDialogProps {
 
 const consequences: Readonly<Record<TrackedItem['kind'], string>> = {
   account:
-    'If you are its last owner, Finance Tracker deletes this account with all its bookings, balances and history. If someone else co-owns it, it stays with them and only your access and your categories go. This cannot be undone.',
-  depot: 'Finance Tracker deletes this depot with all its snapshots, also for anyone you shared it with. This cannot be undone.',
+    'If you are its last owner, Fylgja deletes this account with all its bookings, balances and history. If someone else co-owns it, it stays with them and only your access and your categories go. This cannot be undone.',
+  depot: 'Fylgja deletes this depot with all its snapshots, also for anyone you shared it with. This cannot be undone.',
 };
 
 /** Asks before tracking stops and says what goes with it (`DELETE /api/accounts/:id` or `/api/depots/:id`). */

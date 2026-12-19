@@ -109,7 +109,7 @@ const reasonStatuses = [
   'internalError 500',
 ];
 
-const storeEnv = { DATABASE_PASSWORD: 'fixture database password', FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase };
+const storeEnv = { DATABASE_PASSWORD: 'fixture database password', SESSION_KEY: testSessionPassphrase };
 
 function testRoutes(app: AppContext): Hono<ApiEnv> {
   const writes = writeGuards(app.settings.publicUrl);
@@ -291,7 +291,7 @@ describe.skipIf(!databaseAvailable)('server basics', () => {
       const health = await call('/api/health');
       const missing = await call(`/api/${canary}?code=${canary}`, { headers: { 'x-request-id': canary } });
       const other = await call('/api/health', { method: 'PROPFIND' });
-      const headers = { ...json(), cookie: `ft_session=${canary}`, 'x-note': canary, 'x-request-id': canary };
+      const headers = { ...json(), cookie: `fylgja_session=${canary}`, 'x-note': canary, 'x-request-id': canary };
       const posted = await call(`/api/test/items/${canary}?code=${canary}`, { method: 'POST', body: `{"p":"${canary}"}`, headers });
       expect([health.status, missing.status, other.status, posted.status]).toEqual([200, 404, 405, 200]);
       const ids = [health, missing, other, posted].map((response) => response.headers.get('x-request-id'));
@@ -342,9 +342,9 @@ describe.skipIf(!databaseAvailable)('server basics', () => {
   test('a thrown handler answers 500 internalError and logs only method, route pattern and request ID', async () => {
     const responses: Response[] = [];
     const stderr = await capturedStderr(async () => {
-      const headers = { ...json(), cookie: `ft_session=${canary}`, 'x-note': canary };
+      const headers = { ...json(), cookie: `fylgja_session=${canary}`, 'x-note': canary };
       responses.push(await call(`/api/test/throws?q=${canary}`, { method: 'POST', body: `{"p":"${canary}"}`, headers }));
-      responses.push(await call(`/api/test/throws?q=${canary}`, { headers: { cookie: `ft_session=${canary}`, 'x-note': canary } }));
+      responses.push(await call(`/api/test/throws?q=${canary}`, { headers: { cookie: `fylgja_session=${canary}`, 'x-note': canary } }));
     });
     const [posted, got] = responses;
     for (const response of responses) {
@@ -376,7 +376,7 @@ describe.skipIf(!databaseAvailable)('server basics', () => {
     expect(direct.status).toBe(200);
     expect(direct.headers.get('cache-control')).toBe('no-store');
     expect(await direct.json()).toEqual({ ip: '127.0.0.1' });
-    const settings = await readServerSettings({ ...storeEnv, FINANCE_TRACKER_TRUSTED_PROXY: '127.0.0.1, 10.0.0.0/8' });
+    const settings = await readServerSettings({ ...storeEnv, TRUSTED_PROXY: '127.0.0.1, 10.0.0.0/8' });
     if (typeof settings === 'string') throw new Error(settings);
     await withServer(
       async ({ base }) => {
@@ -389,7 +389,7 @@ describe.skipIf(!databaseAvailable)('server basics', () => {
 });
 
 describe('server settings', () => {
-  test('the server reads its settings from the environment with fixed defaults and ignores the removed variables', async () => {
+  test('the server reads its settings from the environment with fixed defaults', async () => {
     const settings = await readServerSettings(storeEnv);
     if (typeof settings === 'string') throw new Error(settings);
     expect(settings.database).toEqual({
@@ -403,33 +403,17 @@ describe('server settings', () => {
     expect(settings.trustedProxies).toEqual([]);
     expect(settings.configPath).toBe('/config/config.yaml');
     expect(Object.keys(settings).sort()).toEqual(['configPath', 'database', 'publicUrl', 'sessionKey', 'trustedProxies']);
-    const configured = await readServerSettings({ ...storeEnv, FINANCE_TRACKER_CONFIG_FILE: '/srv/ft/config.yaml' });
+    const configured = await readServerSettings({ ...storeEnv, CONFIG_FILE: '/srv/fylgja/config.yaml' });
     if (typeof configured === 'string') throw new Error(configured);
-    expect(configured.configPath).toBe('/srv/ft/config.yaml');
+    expect(configured.configPath).toBe('/srv/fylgja/config.yaml');
     const empty = await readServerSettings({
       ...storeEnv,
-      FINANCE_TRACKER_PUBLIC_URL: '',
-      FINANCE_TRACKER_TRUSTED_PROXY: '',
-      FINANCE_TRACKER_CONFIG_FILE: '',
+      PUBLIC_URL: '',
+      TRUSTED_PROXY: '',
+      CONFIG_FILE: '',
     });
     if (typeof empty === 'string') throw new Error(empty);
     expect({ ...empty, sessionKey: null }).toEqual({ ...settings, sessionKey: null });
-    const removed = await readServerSettings({
-      ...storeEnv,
-      FINANCE_TRACKER_PORT: '1',
-      FINANCE_TRACKER_SYNC_TIME: 'garbage',
-      FINANCE_TRACKER_PRODUCT_ID: 'bad!',
-    });
-    if (typeof removed === 'string') throw new Error(removed);
-    expect({ ...removed, sessionKey: null }).toEqual({ ...settings, sessionKey: null });
-    expect(Object.keys(serverMessages)).not.toContain('portInvalid');
-    expect(Object.keys(serverMessages)).not.toContain('syncTimeInvalid');
-    expect(Object.keys(serverMessages)).not.toContain('productIdInvalid');
-    for (const message of Object.values(serverMessages)) {
-      expect(message).not.toContain('FINANCE_TRACKER_PORT');
-      expect(message).not.toContain('FINANCE_TRACKER_SYNC_TIME');
-      expect(message).not.toContain('FINANCE_TRACKER_PRODUCT_ID');
-    }
   });
 
   test('a setting problem is refused with a fixed message: the database or session key text for the store, the variable name otherwise', async () => {
@@ -443,15 +427,13 @@ describe('server settings', () => {
     for (const on of ['1', '']) {
       expect(typeof (await readServerSettings({ ...storeEnv, NODE_TLS_REJECT_UNAUTHORIZED: on }))).toBe('object');
     }
-    const proxies = await readServerSettings({ ...storeEnv, FINANCE_TRACKER_TRUSTED_PROXY: '172.18.0.0/16, 10.0.0.1,fd00::/8, ::1' });
+    const proxies = await readServerSettings({ ...storeEnv, TRUSTED_PROXY: '172.18.0.0/16, 10.0.0.1,fd00::/8, ::1' });
     if (typeof proxies === 'string') throw new Error(proxies);
     expect(proxies.trustedProxies).toHaveLength(4);
     for (const value of ['172.18.0.0/33', 'proxy', '10.0.0.1,,10.0.0.2', '10.0.0.256', 'fd00::/129', '10.0.0.1/']) {
-      expect(`${value} ${await readServerSettings({ ...storeEnv, FINANCE_TRACKER_TRUSTED_PROXY: value })}`).toBe(
-        `${value} trustedProxyInvalid`,
-      );
+      expect(`${value} ${await readServerSettings({ ...storeEnv, TRUSTED_PROXY: value })}`).toBe(`${value} trustedProxyInvalid`);
     }
-    expect(serverMessages.trustedProxyInvalid).toContain('FINANCE_TRACKER_TRUSTED_PROXY');
-    expect(serverMessages.publicUrlInvalid).toContain('FINANCE_TRACKER_PUBLIC_URL');
+    expect(serverMessages.trustedProxyInvalid).toContain('TRUSTED_PROXY');
+    expect(serverMessages.publicUrlInvalid).toContain('PUBLIC_URL');
   });
 });
