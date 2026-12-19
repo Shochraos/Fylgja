@@ -21,13 +21,15 @@
         {
           default = pkgs.runCommandNoCC "fylgja-bootstrap" {
             meta = {
-              description = "Fylgja README, guides and license";
+              description = "Fylgja README with its logo, guides and license";
               license = pkgs.lib.licenses.unlicense;
             };
           } ''
             install -Dm644 ${./README.md} "$out/share/fylgja/README.md"
             install -Dm644 ${./UNLICENSE} "$out/share/fylgja/UNLICENSE"
             install -Dm644 -t "$out/share/fylgja/docs" ${guides}/*.md
+            install -Dm644 ${./docs/logo/fylgja-icon-light.svg} "$out/share/fylgja/docs/logo/fylgja-icon-light.svg"
+            install -Dm644 ${./docs/logo/fylgja-icon-dark.svg} "$out/share/fylgja/docs/logo/fylgja-icon-dark.svg"
           '';
         });
 
