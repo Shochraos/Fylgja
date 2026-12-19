@@ -51,7 +51,7 @@ test('Choose accounts starts a listing, shows progress while it runs, then lists
 
   const card = entry(page, 'DE12 5001 0517 0648 4898 90');
   await expect(card.getByRole('checkbox')).toBeDisabled();
-  await expect(card.getByText("Finance Tracker can't read this account yet.", { exact: true })).toBeVisible();
+  await expect(card.getByText("Fylgja can't read this account yet.", { exact: true })).toBeVisible();
   await expect(card.getByRole('textbox')).toHaveCount(0);
 
   await expect(entry(page, 'Depot 5550001234').getByRole('checkbox')).toBeEnabled();

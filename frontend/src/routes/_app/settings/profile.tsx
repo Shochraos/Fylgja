@@ -3,6 +3,6 @@ import { ProfileForm } from '@/components/settings/ProfileForm';
 
 export const Route = createFileRoute('/_app/settings/profile')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Profile · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Profile · Fylgja' }] }),
   component: ProfileForm,
 });

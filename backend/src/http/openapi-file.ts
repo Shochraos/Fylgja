@@ -14,7 +14,7 @@ const offlineDatabase = { host: '127.0.0.1', port: 1, name: 'openapi', user: 'op
 const offlineConfigPath = '/nonexistent/openapi/config.yaml';
 
 const description =
-  'JSON API of Finance Tracker. All routes answer with JSON, except GET /api/profile/photo, which answers the image itself, and GET /api/export/bookings, which answers a CSV file. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.';
+  'JSON API of Fylgja. All routes answer with JSON, except GET /api/profile/photo, which answers the image itself, and GET /api/export/bookings, which answers a CSV file. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.';
 
 function sortedKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortedKeys);
@@ -36,7 +36,7 @@ export async function openApiFileText(): Promise<string> {
     const config = new ConfigStore(offlineConfigPath, defaultAppConfig, async () => 'configUnwritable');
     const document = await generateSpecs(createApi(createAppContext(db, settings, config, () => new Date(0))), {
       documentation: {
-        info: { title: 'Finance Tracker API', version: packageVersion(), description },
+        info: { title: 'Fylgja API', version: packageVersion(), description },
         components: { securitySchemes: { sessionCookie: { type: 'apiKey', in: 'cookie', name: 'ft_session' } } },
         security: [{ sessionCookie: [] }],
       },

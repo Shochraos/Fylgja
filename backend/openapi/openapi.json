@@ -9,8 +9,8 @@
     }
   },
   "info": {
-    "description": "JSON API of Finance Tracker. All routes answer with JSON, except GET /api/profile/photo, which answers the image itself, and GET /api/export/bookings, which answers a CSV file. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.",
-    "title": "Finance Tracker API",
+    "description": "JSON API of Fylgja. All routes answer with JSON, except GET /api/profile/photo, which answers the image itself, and GET /api/export/bookings, which answers a CSV file. Requests other than GET need Content-Type: application/json and an Origin header equal to the public URL of the app.",
+    "title": "Fylgja API",
     "version": "0.2.0"
   },
   "openapi": "3.1.0",

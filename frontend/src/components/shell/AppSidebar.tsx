@@ -47,7 +47,7 @@ export function AppSidebar() {
             <path d="M3 7h5v5h5v5h8" />
           </svg>
         </span>
-        {rail ? null : <span className="truncate text-base font-semibold">Finance Tracker</span>}
+        {rail ? null : <span className="truncate text-base font-semibold">Fylgja</span>}
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>

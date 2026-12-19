@@ -26,7 +26,7 @@ export function AuthLayout({ title, description, children }: AuthLayoutProps) {
               <path d="M3 7h5v5h5v5h8" />
             </svg>
           </span>
-          <span className="text-base font-semibold">Finance Tracker</span>
+          <span className="text-base font-semibold">Fylgja</span>
         </div>
         <Card>
           <CardHeader>

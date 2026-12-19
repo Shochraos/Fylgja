@@ -109,7 +109,7 @@ export function ListingEntryRow({ login, entry }: ListingEntryRowProps) {
         <p id={ids.detail} className="text-xs text-muted-foreground tabular-nums">
           {detail}
         </p>
-        {entry.supported ? null : <p className="text-sm text-muted-foreground">Finance Tracker can't read this account yet.</p>}
+        {entry.supported ? null : <p className="text-sm text-muted-foreground">Fylgja can't read this account yet.</p>}
         {elsewhere ? <p className="text-sm text-muted-foreground">Tracked through another bank login.</p> : null}
         {notReadYet && item !== undefined ? (
           <div className="mt-2">

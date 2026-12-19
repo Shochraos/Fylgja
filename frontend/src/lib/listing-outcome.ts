@@ -11,7 +11,7 @@ export type ListingOutcome = { readonly kind: 'listed' } | { readonly kind: 'not
 const notListedMessages: Readonly<Record<Exclude<RunResult, 'complete'>, string>> = {
   partial: 'ING did not list every account this time. Try again.',
   actionRequired: 'ING asked you to approve access. Sign in at ing.de or in the ING app, confirm what it asks for, then try again.',
-  authHalted: 'ING refused the sign-in, so Finance Tracker stopped signing in with this login. Use Sign in to ING or Change login first.',
+  authHalted: 'ING refused the sign-in, so Fylgja stopped signing in with this login. Use Sign in to ING or Change login first.',
   recoveryRequired: 'An earlier sync of this login was interrupted. Use Recover on the bank first.',
   busy: 'This bank login is busy. Try again in a moment.',
   failed: 'ING could not list your accounts this time. Try again.',

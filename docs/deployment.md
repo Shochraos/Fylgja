@@ -1,6 +1,6 @@
 # Deployment
 
-This guide covers running Finance Tracker with Docker or Podman: the `.env` settings, the database, the network setup, backups and the session passphrase. The settings an admin changes at runtime are in [App settings in config.yaml](configuration.md).
+This guide covers running Fylgja with Docker or Podman: the `.env` settings, the database, the network setup, backups and the session passphrase. The settings an admin changes at runtime are in [App settings in config.yaml](configuration.md).
 
 ## Docker
 

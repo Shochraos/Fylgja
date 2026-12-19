@@ -194,7 +194,7 @@ for (const screen of [
     });
     await page.goto(screen.path);
 
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Finance Tracker could not load');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Fylgja could not load');
     await expect(page.getByRole('alert')).toHaveText(messageFor('internalError'));
 
     server.failing = false;

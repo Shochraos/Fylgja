@@ -5,7 +5,7 @@ import { DisplaySettings } from '@/components/settings/DisplaySettings';
 
 export const Route = createFileRoute('/_app/settings/site')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Site settings · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Site settings · Fylgja' }] }),
   component: SiteSettings,
 });
 

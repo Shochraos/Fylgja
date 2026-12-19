@@ -106,7 +106,7 @@ function AddManualBankForm({ onAdded }: { readonly onAdded: () => void }) {
     <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
       <DialogHeader>
         <DialogTitle>Add a manual bank</DialogTitle>
-        <DialogDescription>For a bank Finance Tracker cannot read. You enter its balances yourself.</DialogDescription>
+        <DialogDescription>For a bank Fylgja cannot read. You enter its balances yourself.</DialogDescription>
       </DialogHeader>
       {notAdded === null ? null : <FailureAlert message={notAddedMessage(notAdded)} />}
       {alert === undefined ? null : <FailureAlert message={alert} />}

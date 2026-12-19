@@ -18,7 +18,7 @@ export function ShellSkeleton() {
         </div>
         <div className="px-4 py-5 md:px-6 md:py-6">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-            <SectionSkeleton label="Finance Tracker" />
+            <SectionSkeleton label="Fylgja" />
           </div>
         </div>
       </div>

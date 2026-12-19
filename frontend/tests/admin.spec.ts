@@ -286,9 +286,7 @@ test.describe('instance settings', () => {
     const sso = card(page, 'Single sign-on');
     await sso.getByLabel('Provider name').fill('Example Login');
     await sso.getByRole('button', { name: 'Save' }).click();
-    await expect(sso.getByRole('alert')).toHaveText(
-      "Finance Tracker could not read the provider's settings at this issuer URL. Check the URL.",
-    );
+    await expect(sso.getByRole('alert')).toHaveText("Fylgja could not read the provider's settings at this issuer URL. Check the URL.");
     await expect(sso.getByLabel('Provider name')).toHaveValue('Example Login');
   });
 

@@ -40,9 +40,9 @@ export function IngSignInDialog({ login, open, onOpenChange, onChangeLogin, reco
 
 /** Why ING waits for the holder, from the login as the dialog opened. */
 function situationOf(login: BankLogin, step: SignInStep, recovered: boolean, locale: string): string {
-  if (step === 'approval') return 'ING asked you to approve access. Finance Tracker cannot approve it for you.';
+  if (step === 'approval') return 'ING asked you to approve access. Fylgja cannot approve it for you.';
   if (recovered || login.interrupted) return 'The interrupted sync was closed. Sign in once before the next sync.';
-  if (login.authHalted) return 'ING refused the last sign-in, so Finance Tracker stopped signing in with this login.';
+  if (login.authHalted) return 'ING refused the last sign-in, so Fylgja stopped signing in with this login.';
   const dueAt = login.webSignIn?.dueAt ?? null;
   const due = dueAt === null ? '' : ` This login is due by ${formatInstantDay(dueAt, locale)}.`;
   return `ING asks you to sign in to online banking at least every 90 days.${due}`;

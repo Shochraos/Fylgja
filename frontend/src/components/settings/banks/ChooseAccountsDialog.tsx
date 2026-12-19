@@ -55,7 +55,7 @@ function ChooseAccounts({ login }: { readonly login: BankLogin }) {
     <div className="flex min-w-0 flex-col gap-4">
       <DialogHeader>
         <DialogTitle>Choose accounts</DialogTitle>
-        <DialogDescription>Tick what Finance Tracker should sync for {login.label}.</DialogDescription>
+        <DialogDescription>Tick what Fylgja should sync for {login.label}.</DialogDescription>
       </DialogHeader>
       {body()}
       {restart.isError ? <FailureAlert message={messageFor(reasonOf(restart.error))} /> : null}

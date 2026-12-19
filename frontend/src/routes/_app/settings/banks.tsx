@@ -3,7 +3,7 @@ import { BankConnections } from '@/components/settings/banks/BankConnections';
 
 export const Route = createFileRoute('/_app/settings/banks')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Banks and sync · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Banks and sync · Fylgja' }] }),
   component: BanksSettings,
 });
 

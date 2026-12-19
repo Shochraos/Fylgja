@@ -3,6 +3,6 @@ import { UserList } from '@/components/admin/UserList';
 
 export const Route = createFileRoute('/_app/admin/users')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Users · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Users · Fylgja' }] }),
   component: UserList,
 });

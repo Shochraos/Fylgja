@@ -3,6 +3,6 @@ import { InstanceSettings } from '@/components/admin/InstanceSettings';
 
 export const Route = createFileRoute('/_app/admin/instance')({
   ssr: false,
-  head: () => ({ meta: [{ title: 'Instance settings · Finance Tracker' }] }),
+  head: () => ({ meta: [{ title: 'Instance settings · Fylgja' }] }),
   component: InstanceSettings,
 });

@@ -1,5 +1,5 @@
 {
-  description = "Finance Tracker development environment and documentation package";
+  description = "Fylgja development environment and documentation package";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -21,7 +21,7 @@
         {
           default = pkgs.runCommandNoCC "finance-tracker-bootstrap" {
             meta = {
-              description = "Finance Tracker README, guides and license";
+              description = "Fylgja README, guides and license";
               license = pkgs.lib.licenses.unlicense;
             };
           } ''

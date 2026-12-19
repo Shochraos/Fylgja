@@ -25,7 +25,7 @@ export interface RouteMeta {
 
 export function useRouteMeta(): RouteMeta {
   const matches = useMatches();
-  let title = 'Finance Tracker';
+  let title = 'Fylgja';
   let panel: RoutePanel | undefined;
   for (const { staticData } of matches) {
     if (staticData.title !== undefined) title = staticData.title;

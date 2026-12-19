@@ -93,7 +93,7 @@ test('the file describes exactly the routes the server serves', async () => {
 
 test('the file names the API and its version from package.json', () => {
   expect(document.openapi).toBe('3.1.0');
-  expect(document.info.title).toBe('Finance Tracker API');
+  expect(document.info.title).toBe('Fylgja API');
   expect(document.info.version).toBe(packageVersion);
 });
 
