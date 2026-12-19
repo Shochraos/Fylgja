@@ -50,7 +50,7 @@ jobs:
           docker build --platform linux/amd64 --iidfile "$RUNNER_TEMP/image-id" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label org.opencontainers.image.licenses=Unlicense \
+            --label org.opencontainers.image.licenses=AGPL-3.0-or-later \
             .
       - name: Push the image
         env:

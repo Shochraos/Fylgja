@@ -22,11 +22,11 @@
           default = pkgs.runCommandNoCC "finance-tracker-bootstrap" {
             meta = {
               description = "Finance Tracker README, guides and license";
-              license = pkgs.lib.licenses.unlicense;
+              license = pkgs.lib.licenses.agpl3Plus;
             };
           } ''
             install -Dm644 ${./README.md} "$out/share/finance-tracker/README.md"
-            install -Dm644 ${./UNLICENSE} "$out/share/finance-tracker/UNLICENSE"
+            install -Dm644 ${./LICENSE} "$out/share/finance-tracker/LICENSE"
             install -Dm644 -t "$out/share/finance-tracker/docs" ${guides}/*.md
           '';
         });
