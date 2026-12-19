@@ -27,7 +27,7 @@ test('an unknown or malformed scheme cookie renders no scheme', async ({ request
     'fylgja_scheme=nord%20',
     'fylgja_scheme=',
     'fylgja_scheme=Nord',
-    'xft_scheme=nord',
+    'xfylgja_scheme=nord',
     'fylgja_scheme=evil; fylgja_scheme=nord',
   ]) {
     expect(await htmlTag(request, cookie), cookie).not.toContain('data-scheme');

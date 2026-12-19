@@ -13,7 +13,7 @@ test('setting the session cookie keeps an earlier Set-Cookie', async () => {
 });
 
 test('reads a cookie by exact name, the first of repeated ones, skipping a malformed quoted value', () => {
-  const request = new Request('http://localhost/', { headers: { cookie: 'other=1; fylgja_session=tok-en_1;x_ft_session=no' } });
+  const request = new Request('http://localhost/', { headers: { cookie: 'other=1; fylgja_session=tok-en_1;x_fylgja_session=no' } });
   expect(readCookie(request, 'fylgja_session')).toBe('tok-en_1');
   expect(readCookie(request, 'other')).toBe('1');
   expect(readCookie(request, 'missing')).toBeUndefined();

@@ -6,7 +6,7 @@ With Nix flakes enabled, enter the development environment from the repository r
 nix develop
 ```
 
-If you use direnv, run `direnv allow` from the root to load the same shell automatically. In this environment, plain `nix build` at the root silently replaces `result/` with an ordinary, writable directory, even if Nix already built the package. The package contains the README, the guides in `docs/` and the license. Keep your own files out of `result/`. Other Nix invocations work as usual.
+If you use direnv, run `direnv allow` from the root to load the same shell automatically. In this environment, plain `nix build` at the root silently replaces `result/` with an ordinary, writable directory, even if Nix already built the package. The package contains the README with its logo, the guides in `docs/` and the license. Keep your own files out of `result/`. Other Nix invocations work as usual.
 
 Install the backend dependencies in that shell:
 
