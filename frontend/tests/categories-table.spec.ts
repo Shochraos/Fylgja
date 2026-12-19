@@ -357,12 +357,12 @@ test.describe('transactions table', () => {
   });
 
   test('a period past the last sync says which days the rows cover', async ({ page }) => {
-    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')) });
+    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-16')) });
     const transactions = card(page);
     await expect(bodyRows(page)).toHaveCount(25);
     await expect(
       transactions.getByText(
-        `Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+        `Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-16')}. Only bookings from those days are listed.`,
         {
           exact: true,
         },
@@ -374,16 +374,16 @@ test.describe('transactions table', () => {
   test('an empty table in a period past the last sync is not yet known', async ({ page }) => {
     const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
     await openPage(page, {
-      'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')),
+      'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-16')),
       'GET /api/transactions': () => ok(empty),
     });
     const transactions = card(page);
     await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
-    await expect(transactions.getByText(`Bookings after ${dayMonth('2026-11-17')} are not synced yet`, { exact: true })).toBeVisible();
+    await expect(transactions.getByText(`Bookings after ${dayMonth('2026-11-16')} are not synced yet`, { exact: true })).toBeVisible();
     await expect(transactions.getByText(/^No bookings from/)).toHaveCount(0);
     // The empty state says what is not synced; no warning line repeats it above.
     const warning = transactions.getByText(
-      `Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+      `Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-16')}. Only bookings from those days are listed.`,
       { exact: true },
     );
     await expect(warning).toHaveCount(0);
@@ -394,10 +394,28 @@ test.describe('transactions table', () => {
     await expect(warning).toHaveCount(1);
   });
 
+  test('an empty table in a period read to yesterday but not from its first day names the synced days', async ({ page }) => {
+    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    await openPage(page, {
+      'GET /api/overview': () => ok(overviewCovering('2026-11-04', '2026-11-17')),
+      'GET /api/transactions': () => ok(empty),
+    });
+    const transactions = card(page);
+    await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
+    // The days missing are at the start: nothing after yesterday is unsynced.
+    await expect(
+      transactions.getByText(
+        `Synced from ${dayMonth('2026-11-04')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    await expect(transactions.getByText(/^Bookings after/)).toHaveCount(0);
+  });
+
   test('an empty table in a period before the first sync names the synced days once', async ({ page }) => {
     const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
     await openPage(page, {
-      'GET /api/overview': () => ok(overviewCovering('2026-09-16', '2026-11-17')),
+      'GET /api/overview': () => ok(overviewCovering('2026-09-16', '2026-11-16')),
       'GET /api/transactions': () => ok(empty),
     });
     await page.getByRole('main').getByRole('combobox', { name: 'Period' }).click();
@@ -406,7 +424,7 @@ test.describe('transactions table', () => {
     await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
     await expect(
       transactions.getByText(
-        `Synced from ${dayMonth('2026-09-16')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+        `Synced from ${dayMonth('2026-09-16')} to ${dayMonth('2026-11-16')}. Only bookings from those days are listed.`,
         { exact: true },
       ),
     ).toHaveCount(1);

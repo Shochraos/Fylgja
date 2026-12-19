@@ -87,6 +87,11 @@ function fromDayNumber(value: number): string {
   return new Date(value * dayLength).toISOString().slice(0, 10);
 }
 
+/** The day before `day`. */
+export function previousDay(day: string): string {
+  return fromDayNumber(dayNumber(day) - 1);
+}
+
 /** The number of days from `from` to `to`, both included. */
 export function daysIn({ from, to }: DayRange): number {
   return dayNumber(to) - dayNumber(from) + 1;

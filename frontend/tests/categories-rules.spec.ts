@@ -122,6 +122,15 @@ test.describe('coverage', () => {
     expect(coverage(accounts, november, today)).toEqual({ state: 'covered' });
   });
 
+  test('an account read through yesterday covers a period that runs to today', () => {
+    // A sync never reads today, so right after one the period counts as synced.
+    const synced = [account('a', { coveredFrom: '2026-09-01', through: '2026-11-17' })];
+    expect(coverage(synced, november, today)).toEqual({ state: 'covered' });
+    expect(monthCoverage(synced, '2026-11', today)).toBe('covered');
+    const dayBehind = [account('a', { coveredFrom: '2026-09-01', through: '2026-11-16' })];
+    expect(coverage(dayBehind, november, today)).toEqual({ state: 'partial', from: '2026-09-01', to: '2026-11-16' });
+  });
+
   test('partial names the latest first day and the earliest last day', () => {
     const accounts = [
       account('a', { coveredFrom: '2026-11-04', through: '2026-11-18' }),
@@ -163,8 +172,8 @@ test.describe('coverage', () => {
 
   test('a month is partly synced only when it overlaps the days every account covers', () => {
     const accounts = [
-      account('a', { coveredFrom: '2026-09-16', through: '2026-11-17' }),
-      account('b', { coveredFrom: '2026-08-01', through: '2026-11-17' }),
+      account('a', { coveredFrom: '2026-09-16', through: '2026-11-16' }),
+      account('b', { coveredFrom: '2026-08-01', through: '2026-11-16' }),
     ];
     // August is read by one account only.
     expect(monthCoverage(accounts, '2026-08', today)).toBe('none');
