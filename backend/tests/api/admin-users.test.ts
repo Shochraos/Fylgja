@@ -377,11 +377,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
       await sql`update accounts set login_id = null where id = ${sole.accountId}`;
       const held = await seedHeldData(sql, alice?.id ?? '', 'alice-login');
       const before = await everyRow(sql);
-      for (const key of [
-        `finance-tracker-login:${held.loginKey}`,
-        `finance-tracker:${held.accountKey}`,
-        `finance-tracker:${sole.accountKey}`,
-      ]) {
+      for (const key of [`fylgja-login:${held.loginKey}`, `fylgja:${held.accountKey}`, `fylgja:${sole.accountKey}`]) {
         await withHeldLock(sql, key, async () => {
           await expectFailure(await remove(server, alice?.id ?? '', root?.cookie ?? ''), 409, 'syncRunning');
         });
@@ -461,7 +457,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
       const all = { manual_banks: 4, manual_accounts: 6, manual_account_access: 7, manual_entries: 6 };
       expect(await manualCounts(sql)).toEqual(all);
       const held = await seedHeldData(sql, fixture.alice, 'alice-login');
-      await withHeldLock(sql, `finance-tracker-login:${held.loginKey}`, async () => {
+      await withHeldLock(sql, `fylgja-login:${held.loginKey}`, async () => {
         await expectFailure(await remove(server, fixture.alice, root?.cookie ?? ''), 409, 'syncRunning');
       });
       expect(await manualCounts(sql)).toEqual(all);

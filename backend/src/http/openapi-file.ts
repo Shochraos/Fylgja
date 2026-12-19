@@ -37,7 +37,7 @@ export async function openApiFileText(): Promise<string> {
     const document = await generateSpecs(createApi(createAppContext(db, settings, config, () => new Date(0))), {
       documentation: {
         info: { title: 'Fylgja API', version: packageVersion(), description },
-        components: { securitySchemes: { sessionCookie: { type: 'apiKey', in: 'cookie', name: 'ft_session' } } },
+        components: { securitySchemes: { sessionCookie: { type: 'apiKey', in: 'cookie', name: 'fylgja_session' } } },
         security: [{ sessionCookie: [] }],
       },
       defaultValidationErrorResponse: false,

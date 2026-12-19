@@ -2,11 +2,11 @@ import type { Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { type CookieOptions, parse } from 'hono/utils/cookie';
 
-export const sessionCookieName = 'ft_session';
+export const sessionCookieName = 'fylgja_session';
 const sessionMaxAgeSeconds = 2_592_000;
 const sessionAttributes: CookieOptions = { path: '/', httpOnly: true, secure: true, sameSite: 'Lax' };
 const clearedAttributes: CookieOptions = { ...sessionAttributes, maxAge: 0 };
-const oidcCookieName = 'ft_oidc';
+const oidcCookieName = 'fylgja_oidc';
 const oidcMaxAgeSeconds = 600;
 const oidcAttributes: CookieOptions = { path: '/api/auth/oidc', httpOnly: true, secure: true, sameSite: 'Lax' };
 

@@ -4,6 +4,9 @@ export type SessionKeyProblem = 'sessionKeyMissing' | 'sessionKeyInvalid';
 
 export const sessionKeyDerivation = Object.freeze({
   algorithm: 'argon2id',
+  // The salt of the key that seals every stored secret. It keeps the product's
+  // former name on purpose: another value derives another key, and no stored
+  // bank login, FinTS session or OIDC client secret would open again.
   nonce: 'finance-tracker-session-key-v1',
   parallelism: 4,
   memory: 65536,

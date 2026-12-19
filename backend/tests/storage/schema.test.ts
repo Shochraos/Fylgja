@@ -407,7 +407,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         expect(row?.n).toBe(0);
         const name = first;
         const [left]: { n: number }[] = await sql`select count(*)::int as n from pg_database where datname = ${name}`;
-        expect(name).toMatch(/^ft_test_[a-z0-9]+$/);
+        expect(name).toMatch(/^fylgja_test_[a-z0-9]+$/);
         expect(left?.n).toBe(0);
       });
     });

@@ -60,7 +60,7 @@ async function createTestDatabase(): Promise<ScratchDatabase> {
     throw error;
   });
   const source = (await template).database.name;
-  const name = `ft_test_${randomBytes(8).toString('hex')}`;
+  const name = `fylgja_test_${randomBytes(8).toString('hex')}`;
   const admin = new SQL(sqlOptions(server));
   const drop = async () => {
     try {

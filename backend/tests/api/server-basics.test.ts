@@ -291,7 +291,7 @@ describe.skipIf(!databaseAvailable)('server basics', () => {
       const health = await call('/api/health');
       const missing = await call(`/api/${canary}?code=${canary}`, { headers: { 'x-request-id': canary } });
       const other = await call('/api/health', { method: 'PROPFIND' });
-      const headers = { ...json(), cookie: `ft_session=${canary}`, 'x-note': canary, 'x-request-id': canary };
+      const headers = { ...json(), cookie: `fylgja_session=${canary}`, 'x-note': canary, 'x-request-id': canary };
       const posted = await call(`/api/test/items/${canary}?code=${canary}`, { method: 'POST', body: `{"p":"${canary}"}`, headers });
       expect([health.status, missing.status, other.status, posted.status]).toEqual([200, 404, 405, 200]);
       const ids = [health, missing, other, posted].map((response) => response.headers.get('x-request-id'));
@@ -342,9 +342,9 @@ describe.skipIf(!databaseAvailable)('server basics', () => {
   test('a thrown handler answers 500 internalError and logs only method, route pattern and request ID', async () => {
     const responses: Response[] = [];
     const stderr = await capturedStderr(async () => {
-      const headers = { ...json(), cookie: `ft_session=${canary}`, 'x-note': canary };
+      const headers = { ...json(), cookie: `fylgja_session=${canary}`, 'x-note': canary };
       responses.push(await call(`/api/test/throws?q=${canary}`, { method: 'POST', body: `{"p":"${canary}"}`, headers }));
-      responses.push(await call(`/api/test/throws?q=${canary}`, { headers: { cookie: `ft_session=${canary}`, 'x-note': canary } }));
+      responses.push(await call(`/api/test/throws?q=${canary}`, { headers: { cookie: `fylgja_session=${canary}`, 'x-note': canary } }));
     });
     const [posted, got] = responses;
     for (const response of responses) {
@@ -403,9 +403,9 @@ describe('server settings', () => {
     expect(settings.trustedProxies).toEqual([]);
     expect(settings.configPath).toBe('/config/config.yaml');
     expect(Object.keys(settings).sort()).toEqual(['configPath', 'database', 'publicUrl', 'sessionKey', 'trustedProxies']);
-    const configured = await readServerSettings({ ...storeEnv, CONFIG_FILE: '/srv/ft/config.yaml' });
+    const configured = await readServerSettings({ ...storeEnv, CONFIG_FILE: '/srv/fylgja/config.yaml' });
     if (typeof configured === 'string') throw new Error(configured);
-    expect(configured.configPath).toBe('/srv/ft/config.yaml');
+    expect(configured.configPath).toBe('/srv/fylgja/config.yaml');
     const empty = await readServerSettings({
       ...storeEnv,
       PUBLIC_URL: '',

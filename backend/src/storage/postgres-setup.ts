@@ -9,7 +9,7 @@ import { users } from './schema';
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
 async function lockSetup(tx: Transaction): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('finance-tracker-setup', 0))`);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('fylgja-setup', 0))`);
 }
 
 async function anyUserExists(executor: Database | Transaction): Promise<boolean> {

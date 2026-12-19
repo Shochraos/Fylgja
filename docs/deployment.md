@@ -36,7 +36,7 @@ The FinTS product ID, registration and OIDC are not in `.env`. They live in [`co
 
 Your ING username and PIN never go into `.env`. A bank login that you add in the web app or through the [API](banking-and-sync.md#bank-logins-and-sync-now) stores them in the database, encrypted with `SESSION_KEY`.
 
-Compose downloads the app image `ghcr.io/shochraos/finance-tracker:latest` from the GitHub Container Registry; [Images](#images) lists the other tags and how to build the image yourself. The image contains the backend, its production dependencies with the patched `lib-fints`, the database migrations and the built web app. The image sets `FRONTEND_DIR` to the web app itself; leave it out of `.env`. Then start the PostgreSQL container and the API server:
+Compose downloads the app image `ghcr.io/shochraos/fylgja:latest` from the GitHub Container Registry; [Images](#images) lists the other tags and how to build the image yourself. The image contains the backend, its production dependencies with the patched `lib-fints`, the database migrations and the built web app. The image sets `FRONTEND_DIR` to the web app itself; leave it out of `.env`. Then start the PostgreSQL container and the API server:
 
 ```sh
 docker compose up -d
@@ -46,7 +46,7 @@ The server reads `.env`, then reads `config.yaml` or writes the default file on 
 
 To have the server print a FinTS trace of every bank run to this log, start it with `--debug`, as described in [Debug trace](banking-and-sync.md#debug-trace).
 
-The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `finance-tracker_postgres-data`. It publishes no port; the app reaches it under the name `postgres`. Under rootful Docker, processes and host-network containers on your machine can still connect to its address on the project network, so only its password protects it. If you created the volume while `DATABASE_PASSWORD` still held `CHANGE_ME`, which earlier versions allowed, change the password now as described below. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
+The PostgreSQL container keeps its data in the `postgres-data` volume, which Compose names after the project, for example `fylgja_postgres-data`. It publishes no port; the app reaches it under the name `postgres`. Under rootful Docker, processes and host-network containers on your machine can still connect to its address on the project network, so only its password protects it. If you created the volume while `DATABASE_PASSWORD` still held `CHANGE_ME`, which earlier versions allowed, change the password now as described below. `docker compose down` stops and removes both containers and keeps the volumes. Adding `--volumes` to that command deletes all saved bookings and `config.yaml`.
 
 The server waits up to 30 seconds for the database before it reports that the database is unavailable. This applies to the PostgreSQL container and to your [own PostgreSQL server](#own-postgresql-server).
 
@@ -62,7 +62,7 @@ The app container runs as an unprivileged user with a read-only file system, no 
 
 ## Images
 
-GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.io/shochraos/finance-tracker` only after all backend and frontend checks have passed:
+GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.io/shochraos/fylgja` only after all backend and frontend checks have passed:
 
 | Tag | Image |
 | --- | --- |
@@ -75,7 +75,7 @@ GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.
 ```yaml
 services:
   app:
-    image: ghcr.io/shochraos/finance-tracker:release
+    image: ghcr.io/shochraos/fylgja:release
 ```
 
 To update, download the image and recreate the container. The server applies pending migrations when it starts, so take a [backup](#backups) first:
@@ -85,7 +85,7 @@ docker compose pull app
 docker compose up -d
 ```
 
-If the package is private, log in once on each machine with `docker login ghcr.io`, your GitHub username and a personal access token with the `read:packages` scope. When Compose cannot download the image, `docker compose up -d` builds it from your checkout instead, while `docker compose pull app` fails. Docker Compose does not read the login of `podman login`, so with Podman download a private image with `podman pull ghcr.io/shochraos/finance-tracker:latest`, or the tag you use, instead of `podman compose pull app`.
+If the package is private, log in once on each machine with `docker login ghcr.io`, your GitHub username and a personal access token with the `read:packages` scope. When Compose cannot download the image, `docker compose up -d` builds it from your checkout instead, while `docker compose pull app` fails. Docker Compose does not read the login of `podman login`, so with Podman download a private image with `podman pull ghcr.io/shochraos/fylgja:latest`, or the tag you use, instead of `podman compose pull app`.
 
 To build the image yourself, run `docker compose build app` before `docker compose up -d`, and again after every `git pull`. The local build carries the tag named in `image:`, so the next `docker compose pull app` replaces it with the published image.
 

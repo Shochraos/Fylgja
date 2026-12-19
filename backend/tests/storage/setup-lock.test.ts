@@ -8,7 +8,7 @@ import { withClient } from '../fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 
 const now = new Date('2026-12-04T10:00:00.000Z');
-const setupLock = "select pg_advisory_xact_lock(hashtextextended('finance-tracker-setup', 0))";
+const setupLock = "select pg_advisory_xact_lock(hashtextextended('fylgja-setup', 0))";
 
 async function withSetup(run: (first: Database, second: Database, sql: SQL) => Promise<void>, isolation = 'read committed'): Promise<void> {
   await withTestDatabase(async (database) => {

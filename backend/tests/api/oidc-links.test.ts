@@ -58,7 +58,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     expect(linkStartResponse.parse(body)).toEqual(body);
     expect(Object.keys(body)).toEqual(['url']);
     expect(started.url.searchParams.get('redirect_uri')).toBe('https://finance.example.test/api/auth/oidc/callback');
-    expect(cookieParts(cookieNamed(started.response, 'ft_oidc')).slice(1)).toEqual(oidcCookieAttributes);
+    expect(cookieParts(cookieNamed(started.response, 'fylgja_oidc')).slice(1)).toEqual(oidcCookieAttributes);
     const nonce = started.url.searchParams.get('nonce') ?? '';
     expect(await server().sql`select purpose, user_id from oidc_flows where nonce = ${nonce}`).toEqual([
       { purpose: 'link', user_id: carol.id },
@@ -66,13 +66,13 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     const callback = await provider.approve(started.url, 'subject-carol');
     const linked = await navigate(server(), callbackPath(callback), `${started.oidcCookie}; ${carol.cookie}`);
     expect(linked.headers.get('location')).toBe('/');
-    expect(cookieNamed(linked, 'ft_session')).toBeUndefined();
-    expect(cookieParts(cookieNamed(linked, 'ft_oidc'))).toEqual(clearedOidcCookie);
+    expect(cookieNamed(linked, 'fylgja_session')).toBeUndefined();
+    expect(cookieParts(cookieNamed(linked, 'fylgja_oidc'))).toEqual(clearedOidcCookie);
     expect(await server().sql`select user_id, issuer, subject from user_identities where subject = 'subject-carol'`).toEqual([
       { user_id: carol.id, issuer: provider.issuer.origin, subject: 'subject-carol' },
     ]);
     const signedIn = await signInAs(server(), provider, 'subject-carol');
-    const me = await server().get('/api/auth/me', pair(cookieNamed(signedIn, 'ft_session')));
+    const me = await server().get('/api/auth/me', pair(cookieNamed(signedIn, 'fylgja_session')));
     expect(((await me.json()) as { user: { id: string } }).user.id).toBe(carol.id);
     const again = await startLink(server(), carol.cookie, password);
     const relinked = await navigate(
@@ -98,7 +98,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
       const cookies = session === undefined ? started.oidcCookie : `${started.oidcCookie}; ${session}`;
       const response = await navigate(server(), callbackPath(callback), cookies);
       expect(response.headers.get('location')).toBe('/?error=oidcFlowInvalid');
-      expect(cookieNamed(response, 'ft_session')).toBeUndefined();
+      expect(cookieNamed(response, 'fylgja_session')).toBeUndefined();
     }
     expect(await server().sql`select count(*)::int as n from user_identities where subject = 'subject-x'`).toEqual([{ n: 0 }]);
     expect(provider.tokenRequests()).toBe(tokens);
@@ -127,7 +127,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
     const response = await navigate(
       server(),
       `/api/auth/oidc/callback?code=x&state=${state.token}`,
-      `ft_oidc=${binding.token}; ${judy.cookie}`,
+      `fylgja_oidc=${binding.token}; ${judy.cookie}`,
     );
     expect(response.headers.get('location')).toBe('/?error=oidcFlowInvalid');
     expect(await identities(judy.id)).toEqual([]);
@@ -151,7 +151,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
   test('unlinking the only sign-in method of a user without a password is refused', async () => {
     expect(await server().app.config.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
     const signedIn = await signInAs(server(), provider, 'subject-gina', { preferred_username: 'gina' });
-    const cookie = pair(cookieNamed(signedIn, 'ft_session'));
+    const cookie = pair(cookieNamed(signedIn, 'fylgja_session'));
     await expectFailure(await server().send('DELETE', '/api/auth/oidc/link', {}, cookie), 409, 'lastSignInMethod');
     expect(await server().sql`select count(*)::int as n from user_identities where subject = 'subject-gina'`).toEqual([{ n: 1 }]);
   });
@@ -176,7 +176,7 @@ describe.skipIf(!databaseAvailable)('OIDC links', () => {
   test('a user without a password links without one', async () => {
     expect(await server().app.config.update((current) => ({ ...current, registrationOpen: true }))).toBe('saved');
     const signedIn = await signInAs(server(), provider, 'subject-lena', { preferred_username: 'lena' });
-    const started = await startLink(server(), pair(cookieNamed(signedIn, 'ft_session')));
+    const started = await startLink(server(), pair(cookieNamed(signedIn, 'fylgja_session')));
     expect(started.url.searchParams.get('client_id')).toBe(provider.clientId);
   });
 

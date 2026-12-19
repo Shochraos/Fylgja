@@ -346,7 +346,7 @@ describe.skipIf(!databaseAvailable)('CSV import', () => {
         gate.open();
       }
       await settled(harness, held.loginId, held.alice.cookie);
-      await withHeldLock(harness.server.sql, `finance-tracker:${fakeIng.accountKey}`, async () => {
+      await withHeldLock(harness.server.sql, `fylgja:${fakeIng.accountKey}`, async () => {
         await expectFailure(await upload(harness, held.accountId, held.alice.cookie, firstReadFile), 409, 'syncRunning');
       });
       await harness.server.sql`insert into sync_runs (account_id, started_at, window_from, window_to)

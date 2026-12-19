@@ -34,7 +34,7 @@ describe.skipIf(!databaseAvailable)('sync locks', () => {
   test('take the login, account and lowercased tracking keys for the transaction only', async () => {
     await withLocks(async (db, sql, held) => {
       const userId = '9b2c1e4a-5d6f-4a7b-8c9d-0e1f2a3b4c5d';
-      const keys = [`finance-tracker-login:${held.loginKey}`, `finance-tracker:${held.accountKey}`, `finance-tracker-tracking:${userId}`];
+      const keys = [`fylgja-login:${held.loginKey}`, `fylgja:${held.accountKey}`, `fylgja-tracking:${userId}`];
       await db.transaction(async (tx) => {
         expect(await tryAdvisoryXactLock(tx, loginLockQuery(held.loginId))).toBe(true);
         expect(await tryAdvisoryXactLock(tx, accountLockQuery(held.accountId))).toBe(true);
@@ -47,11 +47,11 @@ describe.skipIf(!databaseAvailable)('sync locks', () => {
 
   test('answer false while another connection holds the key', async () => {
     await withLocks(async (db, sql, held) => {
-      await withHeldLock(sql, `finance-tracker-login:${held.loginKey}`, async () => {
+      await withHeldLock(sql, `fylgja-login:${held.loginKey}`, async () => {
         expect(await db.transaction((tx) => tryAdvisoryXactLock(tx, loginLockQuery(held.loginId)))).toBe(false);
         expect(await db.transaction((tx) => tryAdvisoryXactLock(tx, accountLockQuery(held.accountId)))).toBe(true);
       });
-      await withHeldLock(sql, `finance-tracker:${held.accountKey}`, async () => {
+      await withHeldLock(sql, `fylgja:${held.accountKey}`, async () => {
         expect(await db.transaction((tx) => tryAdvisoryXactLock(tx, accountLockQuery(held.accountId)))).toBe(false);
         expect(await db.transaction((tx) => tryAdvisoryXactLock(tx, loginLockQuery(held.loginId)))).toBe(true);
       });

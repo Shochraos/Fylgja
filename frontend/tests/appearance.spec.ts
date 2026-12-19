@@ -16,19 +16,19 @@ async function htmlTag(request: APIRequestContext, cookie?: string): Promise<str
 }
 
 test("page HTML carries the cookie's scheme", async ({ request }) => {
-  expect(await htmlTag(request, 'a=1; ft_scheme=nord; b=2')).toContain('data-scheme="nord"');
-  expect(await htmlTag(request, 'ft_scheme=rose-pine')).toContain('data-scheme="rose-pine"');
+  expect(await htmlTag(request, 'a=1; fylgja_scheme=nord; b=2')).toContain('data-scheme="nord"');
+  expect(await htmlTag(request, 'fylgja_scheme=rose-pine')).toContain('data-scheme="rose-pine"');
 });
 
 test('an unknown or malformed scheme cookie renders no scheme', async ({ request }) => {
   for (const cookie of [
-    'ft_scheme=evil',
-    'ft_scheme="nord"',
-    'ft_scheme=nord%20',
-    'ft_scheme=',
-    'ft_scheme=Nord',
+    'fylgja_scheme=evil',
+    'fylgja_scheme="nord"',
+    'fylgja_scheme=nord%20',
+    'fylgja_scheme=',
+    'fylgja_scheme=Nord',
     'xft_scheme=nord',
-    'ft_scheme=evil; ft_scheme=nord',
+    'fylgja_scheme=evil; fylgja_scheme=nord',
   ]) {
     expect(await htmlTag(request, cookie), cookie).not.toContain('data-scheme');
   }
@@ -43,7 +43,7 @@ const themeToggle = (page: Page) => page.getByRole('button', { name: /^Switch to
 const html = (page: Page) => page.locator('html');
 
 async function schemeCookie(page: Page): Promise<string | undefined> {
-  return (await page.context().cookies()).find((cookie) => cookie.name === 'ft_scheme')?.value;
+  return (await page.context().cookies()).find((cookie) => cookie.name === 'fylgja_scheme')?.value;
 }
 
 async function openDashboard(page: Page) {

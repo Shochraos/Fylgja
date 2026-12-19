@@ -11,7 +11,7 @@ let root: string | undefined;
 
 function configRoot(): string {
   if (root === undefined) {
-    const created = mkdtempSync(join(tmpdir(), 'ft-config-store-'));
+    const created = mkdtempSync(join(tmpdir(), 'fylgja-config-store-'));
     process.once('exit', () => rmSync(created, { recursive: true, force: true }));
     root = created;
   }

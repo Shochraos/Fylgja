@@ -26,7 +26,7 @@ function runTool(command: string, args: string[]): void {
 
 export function startEphemeralPostgres(): EphemeralPostgres {
   if (initdb === null || pgCtl === null) throw new Error('initdb and pg_ctl are not on PATH');
-  const root = mkdtempSync(join(tmpdir(), 'ft-pg-'));
+  const root = mkdtempSync(join(tmpdir(), 'fylgja-pg-'));
   const data = join(root, 'data');
   let running = true;
   const stop = () => {
@@ -55,7 +55,7 @@ export interface ScratchDatabase {
 }
 
 export async function createScratchDatabase(server: DatabaseSettings): Promise<ScratchDatabase> {
-  const name = `ft_test_${randomBytes(8).toString('hex')}`;
+  const name = `fylgja_test_${randomBytes(8).toString('hex')}`;
   const admin = new SQL(sqlOptions(server));
   const drop = async () => {
     try {

@@ -22,7 +22,7 @@ const start = apiServerStart;
 const day = 86_400_000;
 const exact = `{"a":"${'x'.repeat(65_536 - 8)}"}`;
 const largeExact = `{"name":"a","rest":"${'x'.repeat(100_000 - 22)}"}`;
-const clearedCookie = ['ft_session=', 'HttpOnly', 'Max-Age=0', 'Path=/', 'SameSite=Lax', 'Secure'];
+const clearedCookie = ['fylgja_session=', 'HttpOnly', 'Max-Age=0', 'Path=/', 'SameSite=Lax', 'Secure'];
 const storeEnv = { DATABASE_PASSWORD: 'fixture database password', SESSION_KEY: testSessionPassphrase };
 const schema = z.object({ name: z.string(), rest: z.unknown() });
 
@@ -88,7 +88,7 @@ async function seedUser(app: AppContext, username: string, isAdmin = false, pass
 async function cookieFor(app: AppContext, user: UserRecord, at = start): Promise<string> {
   const { token, hash } = newSessionToken();
   await app.sessions.create(user.id, hash, at);
-  return `ft_session=${token}`;
+  return `fylgja_session=${token}`;
 }
 
 async function lastSeen(sql: SQL, userId: string): Promise<Date[]> {
@@ -363,7 +363,14 @@ describe.skipIf(!databaseAvailable)('write guards', () => {
     const deletedCookie = await cookieFor(app, dave);
     await sql`delete from users where id = ${dave.id}`;
     now = new Date(start.getTime() + 60_000);
-    const cookies = [undefined, 'ft_session=short', `ft_session=${newSessionToken().token}`, disabledCookie, expiredCookie, deletedCookie];
+    const cookies = [
+      undefined,
+      'fylgja_session=short',
+      `fylgja_session=${newSessionToken().token}`,
+      disabledCookie,
+      expiredCookie,
+      deletedCookie,
+    ];
     for (const cookie of cookies) {
       const response = await call('/api/test/plain', cookie === undefined ? {} : { headers: { cookie } });
       expect(response.headers.get('set-cookie')).toBeNull();
@@ -374,7 +381,7 @@ describe.skipIf(!databaseAvailable)('write guards', () => {
   });
 
   test('a signed-out request on a clearsCookieWhenSignedOut route clears the session cookie with 401', async () => {
-    const response = await call('/api/test/clears', { headers: { cookie: `ft_session=${newSessionToken().token}` } });
+    const response = await call('/api/test/clears', { headers: { cookie: `fylgja_session=${newSessionToken().token}` } });
     expect(cookieParts(response.headers.get('set-cookie'))).toEqual(clearedCookie);
     await expectFailure(response, 401, 'signInRequired');
   });

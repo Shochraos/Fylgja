@@ -46,8 +46,8 @@
         return null
       }
     }
-    const theme = read("finance-tracker-mockup-theme")
-    const scheme = read("finance-tracker-mockup-scheme")
+    const theme = read("fylgja-mockup-theme")
+    const scheme = read("fylgja-mockup-scheme")
     const dark = theme ? theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches
     document.documentElement.classList.toggle("dark", dark)
     if (scheme) document.documentElement.dataset.scheme = scheme
@@ -3679,8 +3679,8 @@
   <script data-mockup-only="demo-behaviour">
     (() => {
       const root = document.body
-      const themeKey = "finance-tracker-mockup-theme"
-      const schemeKey = "finance-tracker-mockup-scheme"
+      const themeKey = "fylgja-mockup-theme"
+      const schemeKey = "fylgja-mockup-scheme"
       const views = ["dashboard", "categories", "forecast", "settings", "reference"]
       const tablet = matchMedia("(min-width: 48rem)")
       const laptop = matchMedia("(min-width: 64rem)")

@@ -17,7 +17,7 @@ const fullConfig: AppConfig = {
   registrationOpen: true,
   oidc: {
     issuer: 'https://id.example.com/realms/home',
-    clientId: 'finance-tracker',
+    clientId: 'fylgja',
     clientSecretCiphertext: sealedSecret,
     label: 'Home ID: sign in',
   },

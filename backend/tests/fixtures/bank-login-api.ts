@@ -109,7 +109,7 @@ export async function member(harness: BankHarness, username: string, isAdmin = f
   if (user === 'usernameTaken') throw new Error(`${username} taken`);
   const { token, hash } = newSessionToken();
   await app.sessions.create(user.id, hash, fakeNow());
-  return { id: user.id, cookie: `ft_session=${token}` };
+  return { id: user.id, cookie: `fylgja_session=${token}` };
 }
 
 export async function expectFailure(response: Response, status: number, reason: string): Promise<void> {

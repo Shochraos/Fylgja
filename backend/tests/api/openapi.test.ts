@@ -98,7 +98,7 @@ test('the file names the API and its version from package.json', () => {
 });
 
 test('every route needs the session cookie except the R19 public routes', () => {
-  expect(document.components.securitySchemes).toEqual({ sessionCookie: { type: 'apiKey', in: 'cookie', name: 'ft_session' } });
+  expect(document.components.securitySchemes).toEqual({ sessionCookie: { type: 'apiKey', in: 'cookie', name: 'fylgja_session' } });
   expect(document.security).toEqual([{ sessionCookie: [] }]);
   const open = operations().filter(([, operation]) => operation.security !== undefined);
   expect(open.map(([, operation]) => operation.security)).toEqual(open.map(() => []));

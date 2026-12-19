@@ -3,7 +3,7 @@
     "securitySchemes": {
       "sessionCookie": {
         "in": "cookie",
-        "name": "ft_session",
+        "name": "fylgja_session",
         "type": "apiKey"
       }
     }

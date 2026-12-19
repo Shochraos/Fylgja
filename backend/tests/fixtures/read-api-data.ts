@@ -42,7 +42,7 @@ async function one(rows: Promise<{ id: string | number }[]>): Promise<string> {
 export async function signedIn(app: AppContext, userId: string): Promise<string> {
   const { token, hash } = newSessionToken();
   await app.sessions.create(userId, hash, apiServerStart);
-  return `ft_session=${token}`;
+  return `fylgja_session=${token}`;
 }
 
 export async function seedReader(app: AppContext, sql: SQL, username: string): Promise<Reader> {

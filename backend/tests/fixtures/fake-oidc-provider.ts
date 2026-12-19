@@ -61,7 +61,7 @@ export async function startFakeOidcProvider(options: FakeOidcOptions = {}): Prom
     ['sign', 'verify'],
   );
   const publicJwk = { ...(await crypto.subtle.exportKey('jwk', keys.publicKey)), kid: keyId, alg: 'RS256', use: 'sig' };
-  const clientId = 'finance-tracker-test';
+  const clientId = 'fylgja-test';
   const clientSecret = base64url(randomBytes(24));
   const grants = new Map<string, Grant>();
   let tokenRequests = 0;

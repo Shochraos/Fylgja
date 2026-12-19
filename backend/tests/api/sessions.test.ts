@@ -17,7 +17,7 @@ const minute = 60_000;
 const password = 'alice correct horse';
 const otherPassword = 'bob battery staple';
 const nextPassword = 'a brand new passphrase';
-const clearedCookie = 'ft_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+const clearedCookie = 'fylgja_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
 const sampleId = '00000000-0000-4000-8000-000000000001';
 
 let now = start;
@@ -50,7 +50,7 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
   async function sessionCookie(userId: string): Promise<string> {
     const { token, hash } = newSessionToken();
     await server().app.sessions.create(userId, hash, now);
-    return `ft_session=${token}`;
+    return `fylgja_session=${token}`;
   }
 
   async function expiries(userId: string): Promise<Date[]> {
@@ -60,7 +60,7 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
   }
 
   async function expiryOf(cookie: string): Promise<Date | undefined> {
-    const hash = hashSessionToken(cookie.slice('ft_session='.length));
+    const hash = hashSessionToken(cookie.slice('fylgja_session='.length));
     const [row]: { expires_at: Date }[] = await server().sql`select expires_at from sessions where token_hash = ${hash ?? null}`;
     return row?.expires_at;
   }
@@ -153,9 +153,9 @@ describe.skipIf(!databaseAvailable)('sessions', () => {
   test('logout with an unknown, expired or missing cookie answers 401 and clears the cookie, me and password change only answer 401', async () => {
     const { app, post } = server();
     const nina = await seedUser(app, 'nina', password);
-    const unknown = `ft_session=${newSessionToken().token}`;
+    const unknown = `fylgja_session=${newSessionToken().token}`;
     for (const token of [newSessionToken().token, '', 'a'.repeat(42), 'a'.repeat(44), `${'a'.repeat(42)}=`, `${'a'.repeat(42)}+`]) {
-      await expectFailure(await post('/api/auth/logout', {}, `ft_session=${token}`), 401, 'signInRequired', clearedCookie);
+      await expectFailure(await post('/api/auth/logout', {}, `fylgja_session=${token}`), 401, 'signInRequired', clearedCookie);
     }
     now = at(-8 * day);
     const expired = await sessionCookie(nina.id);

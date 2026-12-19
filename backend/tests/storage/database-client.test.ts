@@ -20,7 +20,7 @@ const sqlOptionsModule = fileURLToPath(new URL('../../src/storage/sql-options.ts
 const password = 'p@ss:/w#%?& rd"\'';
 
 const tcp: DatabaseSettings = { host: 'db.example.test', port: 6432, name: 'ledger', user: 'owner', password: 'p@ss:/w#%?& rd"\'' };
-const socket: DatabaseSettings = { host: '/run/ft-socket', port: 5433, name: 'finance', user: 'finance', password: 'unused' };
+const socket: DatabaseSettings = { host: '/run/fylgja-socket', port: 5433, name: 'finance', user: 'finance', password: 'unused' };
 
 const leftoverEnv = {
   DATABASE_URL: 'postgres://old:oldpw@oldhost:6543/olddb?sslmode=require',
@@ -131,7 +131,7 @@ test('an absolute host is a socket directory and the client connects to the sock
       DATABASE_PASSWORD: socket.password,
     }),
   ).toEqual({
-    path: '/run/ft-socket/.s.PGSQL.5433',
+    path: '/run/fylgja-socket/.s.PGSQL.5433',
     hostname: 'localhost',
     port: 5433,
     database: 'finance',
@@ -216,7 +216,7 @@ test('openDatabase bounds each connection attempt only when asked to', async () 
 });
 
 test('openMigratedDatabase answers undefined for a database that cannot be reached and for settings the client refuses', async () => {
-  const socketDirectory = mkdtempSync(join(tmpdir(), 'ft-no-pg-'));
+  const socketDirectory = mkdtempSync(join(tmpdir(), 'fylgja-no-pg-'));
   try {
     const missing = { ...unusedDatabase, host: socketDirectory, name: 'missing' };
     expect(await openMigratedDatabase(missing)).toBeUndefined();
@@ -324,7 +324,7 @@ test('leftover connection variables do not reach a TCP or a socket client', asyn
   expect(tcpOptions.path ?? '').toBe('');
   const socketOptions = await spawnedClientOptions(socket, leftoverEnv);
   expect(socketOptions).toMatchObject({
-    path: '/run/ft-socket/.s.PGSQL.5433',
+    path: '/run/fylgja-socket/.s.PGSQL.5433',
     hostname: 'localhost',
     port: 5433,
     database: 'finance',

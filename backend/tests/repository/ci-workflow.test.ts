@@ -36,7 +36,7 @@ const removesOnly = (run: string) => {
 };
 
 function runGeneration(generate: string): { masks: string[]; env: Map<string, string>; mode: number } {
-  const directory = mkdtempSync(join(tmpdir(), 'ft-ci-env-'));
+  const directory = mkdtempSync(join(tmpdir(), 'fylgja-ci-env-'));
   try {
     const result = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', generate], { cwd: directory, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).toBe(0);
@@ -148,7 +148,7 @@ describe.each(containerJobs)('the %s job', (name) => {
     const lines = run.split('\n');
     const headers = lines.indexOf('headers="$(mktemp "$RUNNER_TEMP/setup-headers.XXXXXX")"');
     expect(run).toContain('echo "::add-mask::$session"');
-    expect(run).toContain('curl -fsS -H "Cookie: ft_session=$session" http://127.0.0.1:8080/api/accounts');
+    expect(run).toContain('curl -fsS -H "Cookie: fylgja_session=$session" http://127.0.0.1:8080/api/accounts');
     expect(run).not.toMatch(/echo "\$password"|printf '%s\\n' "\$password"/);
     expect(run).not.toContain('-b ');
     expect(run).not.toContain('--cookie');
@@ -199,7 +199,7 @@ describe.each(containerJobs)('the %s job', (name) => {
     for (const step of cleanup) expect(step.if).toBe('always()');
     expect(commands).toContain(`${name} compose down --volumes`);
     expect(commands.some((line) => line.startsWith(`${name} rm --force --volumes own-postgres`))).toBe(true);
-    expect(commands.some((line) => line.startsWith(`${name} network rm ft-own-db`))).toBe(true);
+    expect(commands.some((line) => line.startsWith(`${name} network rm fylgja-own-db`))).toBe(true);
     expect(commands).toContain('rm -f compose.override.yaml');
     expect(cleanup.at(-1)?.run).toBe(`${name} compose down --volumes`);
     for (const step of cleanup) {
@@ -212,7 +212,7 @@ describe.each(containerJobs)('the %s job', (name) => {
     const lines = linesOf(name, 'Start an own PostgreSQL server');
     expect(composeImage).toMatch(pinnedPostgres);
     expect(lines).toContain(
-      `POSTGRES_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' .env)" ${name} run --detach --name own-postgres --network ft-own-db -e POSTGRES_USER=own -e POSTGRES_DB=own -e POSTGRES_PASSWORD docker.io/library/${composeImage}`,
+      `POSTGRES_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' .env)" ${name} run --detach --name own-postgres --network fylgja-own-db -e POSTGRES_USER=own -e POSTGRES_DB=own -e POSTGRES_PASSWORD docker.io/library/${composeImage}`,
     );
     expect(lines.join('\n')).not.toContain('--env-file');
   });

@@ -25,7 +25,7 @@ let folder: string;
 let configPath: string;
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'ft-serve-start-'));
+  folder = await mkdtemp(join(tmpdir(), 'fylgja-serve-start-'));
   configPath = join(folder, 'config.yaml');
 });
 

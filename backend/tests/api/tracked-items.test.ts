@@ -450,7 +450,7 @@ describe.skipIf(!databaseAvailable)('tracked items', () => {
         await tx`select id from bank_logins where id = ${loginId} for update`;
         await refused();
       });
-      await withHeldLock(harness.server.sql, `finance-tracker-login:${loginId}`, refused);
+      await withHeldLock(harness.server.sql, `fylgja-login:${loginId}`, refused);
       expect(await rowCounts(harness.server.sql)).toMatchObject({ accounts: 0, depots: 0, account_access: 0, depot_access: 0 });
       await trackedId(await track(harness, cookie, loginId, { iban: fakeIng.iban, displayName: 'Giro' }));
     });
@@ -555,7 +555,7 @@ describe.skipIf(!databaseAvailable)('tracked items', () => {
         await trackedId(await track(harness, bob.cookie, full, { iban: numbered(index), displayName: `a${index}` }));
       await expectFailure(await track(harness, bob.cookie, full, { iban: heldIban, displayName: 'Joint' }), 409, 'trackLimitReached');
       const bobs = await listedLogin(harness, bob.cookie, [listedAccount(heldIban)], 'second-customer');
-      await withHeldLock(sql, `finance-tracker:${held.accountKey}`, async () => {
+      await withHeldLock(sql, `fylgja:${held.accountKey}`, async () => {
         await expectFailure(await track(harness, bob.cookie, bobs, { iban: heldIban, displayName: 'Joint' }), 409, 'syncRunning');
       });
       expect(await sql`select login_id from accounts where id = ${held.accountId}`).toEqual([{ login_id: null }]);

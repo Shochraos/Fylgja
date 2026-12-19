@@ -144,7 +144,7 @@ async function openInstanceSettings(page: Page) {
   await expect(page.getByRole('heading', { name: 'Bank access' })).toBeVisible();
 }
 
-const storedOidc = { issuer: 'https://id.example.test/', clientId: 'finance-tracker', label: 'Example ID', clientSecretSet: true };
+const storedOidc = { issuer: 'https://id.example.test/', clientId: 'fylgja', label: 'Example ID', clientSecretSet: true };
 
 test.describe('instance settings', () => {
   test('saves the FinTS product ID', async ({ page }) => {
@@ -211,7 +211,7 @@ test.describe('instance settings', () => {
     await openInstanceSettings(page);
     const sso = card(page, 'Single sign-on');
     await sso.getByLabel('Issuer URL').fill('https://id.example.test');
-    await sso.getByLabel('Client ID').fill('finance-tracker');
+    await sso.getByLabel('Client ID').fill('fylgja');
     await sso.getByLabel('Provider name').fill('Example ID');
     await sso.getByRole('button', { name: 'Save' }).click();
     await expect(sso.getByText('Enter the client secret.')).toBeVisible();
@@ -224,7 +224,7 @@ test.describe('instance settings', () => {
         {
           oidc: {
             issuer: 'https://id.example.test',
-            clientId: 'finance-tracker',
+            clientId: 'fylgja',
             clientSecret: 'fixture-client-secret',
             label: 'Example ID',
           },

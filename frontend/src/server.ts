@@ -9,7 +9,7 @@ import { listStaticFiles, staticCacheControl } from './server/static-files';
 // every non-API request: an exact hit in the built client files, or a page
 // rendered with a fresh CSP nonce. In dev Vite serves files and pages carry no
 // CSP, because Vite injects inline scripts. Pages in both carry the colour
-// scheme of the `ft_scheme` cookie, so the first paint has the right colours.
+// scheme of the `fylgja_scheme` cookie, so the first paint has the right colours.
 
 let staticFiles: Promise<ReadonlyMap<string, string>> | undefined;
 

@@ -75,7 +75,7 @@ describe.skipIf(!databaseAvailable)('sign-in', () => {
     const first = await login(' Alice ', password);
     expect(first.status).toBe(200);
     const [pair = '', ...attributes] = cookieParts(first.headers.get('set-cookie'));
-    expect(pair).toMatch(/^ft_session=[A-Za-z0-9_-]{43}$/);
+    expect(pair).toMatch(/^fylgja_session=[A-Za-z0-9_-]{43}$/);
     expect(attributes).toEqual(sessionAttributes);
     const body = await first.json();
     expect(body).toEqual({ user: publicUser(alice.id, 'alice') });
@@ -84,7 +84,7 @@ describe.skipIf(!databaseAvailable)('sign-in', () => {
     expect(second.status).toBe(200);
     expect(sessionCookieOf(second)).not.toBe(sessionCookieOf(first));
     const bobLogin = await login('bob', otherPassword);
-    const tokens = [first, second].map((response) => sessionCookieOf(response).slice('ft_session='.length));
+    const tokens = [first, second].map((response) => sessionCookieOf(response).slice('fylgja_session='.length));
     const stored: { token_hash: Uint8Array }[] = await sql`select token_hash from sessions where user_id = ${alice.id}`;
     expect(stored.map((row) => Buffer.from(row.token_hash).toString('hex')).sort()).toEqual(tokens.map(sha256Hex).sort());
     for (const [response, user] of [

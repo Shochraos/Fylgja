@@ -93,7 +93,7 @@ async function person(server: ApiServer, username: string): Promise<Member> {
   if (user === 'usernameTaken') throw new Error('taken');
   const { token, hash } = newSessionToken();
   await server.app.sessions.create(user.id, hash, now);
-  return { userId: user.id, cookie: `ft_session=${token}` };
+  return { userId: user.id, cookie: `fylgja_session=${token}` };
 }
 
 /** A complete bank read from `from` through `upTo` (by default yesterday), with the current balance and the sync state's `through`. */

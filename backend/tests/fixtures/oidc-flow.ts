@@ -6,7 +6,7 @@ import type { FakeOidcProvider } from './fake-oidc-provider';
 
 export const publicUrl = new URL('https://finance.example.test');
 export const oidcCookieAttributes = ['HttpOnly', 'Max-Age=600', 'Path=/api/auth/oidc', 'SameSite=Lax', 'Secure'];
-export const clearedOidcCookie = ['ft_oidc=', 'HttpOnly', 'Max-Age=0', 'Path=/api/auth/oidc', 'SameSite=Lax', 'Secure'];
+export const clearedOidcCookie = ['fylgja_oidc=', 'HttpOnly', 'Max-Age=0', 'Path=/api/auth/oidc', 'SameSite=Lax', 'Secure'];
 
 export async function saveOidc(server: ApiServer, provider: FakeOidcProvider, update: Partial<OidcUpdate> = {}): Promise<void> {
   const { sessionKey } = server.app;
@@ -52,7 +52,7 @@ export async function startSignIn(server: ApiServer): Promise<StartedSignIn> {
   return {
     response,
     authorizationUrl: new URL(response.headers.get('location') ?? ''),
-    oidcCookie: pair(cookieNamed(response, 'ft_oidc')),
+    oidcCookie: pair(cookieNamed(response, 'fylgja_oidc')),
   };
 }
 
@@ -79,7 +79,7 @@ export async function startLink(
   const response = await server.post('/api/auth/oidc/link', current === undefined ? {} : { current }, cookie);
   expect(response.status).toBe(200);
   const { url } = (await response.clone().json()) as { url: string };
-  return { url: new URL(url), oidcCookie: pair(cookieNamed(response, 'ft_oidc')), response };
+  return { url: new URL(url), oidcCookie: pair(cookieNamed(response, 'fylgja_oidc')), response };
 }
 
 export async function oidcRowCounts(server: ApiServer): Promise<{ users: number; sessions: number; identities: number }> {
