@@ -49,7 +49,7 @@ From `frontend/`, after the backend install, run `bun install --no-env-file --fr
 - Read `.hermes/IDEA.md` if present, otherwise `IDEA.md` or `idea.md`. Follow the component choices above if older notes leave them open.
 - Keep agent-only notes, evidence and handoffs under the ignored `.hermes/` directory. Verify they stay untracked and excluded from packages. Preserve `.hermes/IDEA.md` and unconsumed handoffs.
 - Work on a task branch, not `main`. Keep follow-up fixes on that branch while its PR is open. Preserve unrelated changes and review the exact diff before delivery. Do not merge or rewrite history without explicit authorization.
-- Keep `README.md` short and user-facing, with Summary, Installation, Usage, Architecture and License, and put reference detail in the guides under `docs/`. Keep both current with the code; when a change makes a section of `docs/architecture.md` inaccurate, update that section in the same change. Preserve `UNLICENSE` and third-party notices.
+- Keep `README.md` short and user-facing, with Summary, Installation, Usage, Architecture and License, and put reference detail in the guides under `docs/`. Keep both current with the code; when a change makes a section of `docs/architecture.md` inaccurate, update that section in the same change. Preserve `LICENSE` and third-party notices.
 - Change this file only to add, change or remove a repository rule, or when a large feature changes the overall layout, setup or commands. New modules, routes, tables and fixes belong in `docs/`, not here.
 - Temporary development workarounds, such as the command-line live check, are listed in issue #43. Add each new one there when you introduce it, and remove them only as that issue describes.
 
