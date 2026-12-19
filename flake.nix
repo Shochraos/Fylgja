@@ -70,8 +70,8 @@
               exit 127
             fi
 
-            if [[ $# != 1 || $1 != build || -z ''${FINANCE_TRACKER_CHECKOUT_ID:-} ]] ||
-               ! checkout_id=$(finance_tracker_checkout_identity) || [[ $checkout_id != "$FINANCE_TRACKER_CHECKOUT_ID" ]]; then
+            if [[ $# != 1 || $1 != build || -z ''${FYLGJA_CHECKOUT_ID:-} ]] ||
+               ! checkout_id=$(finance_tracker_checkout_identity) || [[ $checkout_id != "$FYLGJA_CHECKOUT_ID" ]]; then
               exec "$host_nix" "$@"
             fi
 
@@ -116,11 +116,11 @@
                   withWebkit = false;
                 };
                 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-                FINANCE_TRACKER_PLAYWRIGHT_FONTCONFIG = playwrightFonts;
+                FYLGJA_PLAYWRIGHT_FONTCONFIG = playwrightFonts;
               }
             else
               {
-                FINANCE_TRACKER_PLAYWRIGHT_MISMATCH = "dev shell provides ${pkgs.playwright-driver.version}, frontend pins ${pinnedPlaywright}";
+                FYLGJA_PLAYWRIGHT_MISMATCH = "dev shell provides ${pkgs.playwright-driver.version}, frontend pins ${pinnedPlaywright}";
               };
         in
         {
@@ -135,14 +135,14 @@
             ];
             BIOME_BINARY = "${biome}/bin/finance-tracker-biome";
             shellHook = ''
-              unset FINANCE_TRACKER_CHECKOUT_ID
-              if FINANCE_TRACKER_CHECKOUT_ID=$(
+              unset FYLGJA_CHECKOUT_ID
+              if FYLGJA_CHECKOUT_ID=$(
                 ${checkoutIdentity}
                 finance_tracker_checkout_identity
               ); then
-                export FINANCE_TRACKER_CHECKOUT_ID
+                export FYLGJA_CHECKOUT_ID
               else
-                unset FINANCE_TRACKER_CHECKOUT_ID
+                unset FYLGJA_CHECKOUT_ID
               fi
             '';
           } // playwright);

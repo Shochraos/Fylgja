@@ -11,7 +11,7 @@ import { PostgresAccountStore } from '../../src/storage/postgres-account-store';
 const database = readDatabaseSettings(process.env);
 const scenario = process.argv[2] as IngScenario | undefined;
 const invalidBodyFor = process.argv[3];
-const sessionKey = await deriveSessionKey(process.env.FINANCE_TRACKER_SESSION_KEY);
+const sessionKey = await deriveSessionKey(process.env.SESSION_KEY);
 if (typeof database === 'string' || !scenario || typeof sessionKey === 'string') throw new Error('Missing test fixture options');
 
 globalThis.fetch = new Proxy(globalThis.fetch, {

@@ -15,6 +15,6 @@ export const defaultAppConfig: AppConfig = Object.freeze({
 export const defaultConfigPath = '/config/config.yaml';
 
 export function configPathFrom(env: Readonly<Record<string, string | undefined>>): string {
-  const configured = env.FINANCE_TRACKER_CONFIG_FILE;
+  const configured = env.CONFIG_FILE;
   return configured === undefined || configured === '' ? defaultConfigPath : configured;
 }

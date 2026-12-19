@@ -23,7 +23,7 @@ const day = 86_400_000;
 const exact = `{"a":"${'x'.repeat(65_536 - 8)}"}`;
 const largeExact = `{"name":"a","rest":"${'x'.repeat(100_000 - 22)}"}`;
 const clearedCookie = ['ft_session=', 'HttpOnly', 'Max-Age=0', 'Path=/', 'SameSite=Lax', 'Secure'];
-const storeEnv = { DATABASE_PASSWORD: 'fixture database password', FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase };
+const storeEnv = { DATABASE_PASSWORD: 'fixture database password', SESSION_KEY: testSessionPassphrase };
 const schema = z.object({ name: z.string(), rest: z.unknown() });
 
 let now = start;
@@ -169,7 +169,7 @@ describe.skipIf(!databaseAvailable)('write guards', () => {
       ['http://localhost:8080', 'http://localhost:8080'],
       ['http://127.0.0.1:3000/', 'http://127.0.0.1:3000'],
     ] as const) {
-      const settings = await readServerSettings({ ...storeEnv, FINANCE_TRACKER_PUBLIC_URL: value });
+      const settings = await readServerSettings({ ...storeEnv, PUBLIC_URL: value });
       if (typeof settings === 'string') throw new Error(`${value}: ${settings}`);
       expect(settings.publicUrl?.origin).toBe(origin);
     }
@@ -183,9 +183,9 @@ describe.skipIf(!databaseAvailable)('write guards', () => {
       'money.example.org',
       'http://localhost.example.org',
     ]) {
-      expect(`${value} ${await readServerSettings({ ...storeEnv, FINANCE_TRACKER_PUBLIC_URL: value })}`).toBe(`${value} publicUrlInvalid`);
+      expect(`${value} ${await readServerSettings({ ...storeEnv, PUBLIC_URL: value })}`).toBe(`${value} publicUrlInvalid`);
     }
-    const settings = await readServerSettings({ ...storeEnv, FINANCE_TRACKER_PUBLIC_URL: 'https://money.example.org' });
+    const settings = await readServerSettings({ ...storeEnv, PUBLIC_URL: 'https://money.example.org' });
     if (typeof settings === 'string') throw new Error(settings);
     await withServer(
       async ({ base }) => {

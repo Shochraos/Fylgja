@@ -40,7 +40,7 @@ const messages: Partial<Record<ApiReason, string>> = {
   syncRunning: 'A sync or another change is using this bank login. Try again in a moment.',
   lastAdmin: 'Keep at least one enabled admin. Make another user an admin first.',
   selfAction: 'You cannot do this to your own account.',
-  publicUrlMissing: 'Single sign-on needs FINANCE_TRACKER_PUBLIC_URL in .env. Set it and restart the app.',
+  publicUrlMissing: 'Single sign-on needs PUBLIC_URL in .env. Set it and restart the app.',
   settingsWriteFailed: 'The settings file could not be saved, so nothing changed. Check that the app can write config.yaml.',
   recoveryFailed: 'The interrupted sync could not be closed. Try again in a moment.',
   notInListing: 'ING no longer lists this. Close this window and choose accounts again.',

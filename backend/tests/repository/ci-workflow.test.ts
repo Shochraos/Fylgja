@@ -109,7 +109,7 @@ test('the backend job runs the tests and the synthetic verifier against the Post
     DATABASE_PASSWORD: 'postgres',
   });
   const testStep = backend?.steps?.find((step) => step.run === 'bun test --no-env-file --timeout 20000');
-  const url = new URL(testStep?.env?.FINANCE_TRACKER_TEST_DATABASE_URL ?? 'invalid:');
+  const url = new URL(testStep?.env?.FYLGJA_TEST_DATABASE_URL ?? 'invalid:');
   expect(url.protocol).toBe('postgres:');
   expect(`${url.hostname}:${url.port}`).toBe('127.0.0.1:5432');
 });
@@ -121,15 +121,15 @@ describe.each(containerJobs)('the %s job', (name) => {
     const { masks, env, mode } = runGeneration(generate);
     const again = runGeneration(generate);
     const password = env.get('DATABASE_PASSWORD') ?? '';
-    const passphrase = env.get('FINANCE_TRACKER_SESSION_KEY') ?? '';
+    const passphrase = env.get('SESSION_KEY') ?? '';
     expect(mode).toBe(0o600);
     expect(password).toMatch(/^[0-9a-f]{48}@:\/#%\?&$/);
     expect(passphrase).toMatch(/^[0-9a-f]{40}$/);
     expect(again.env.get('DATABASE_PASSWORD')).not.toBe(password);
-    expect(again.env.get('FINANCE_TRACKER_SESSION_KEY')).not.toBe(passphrase);
+    expect(again.env.get('SESSION_KEY')).not.toBe(passphrase);
     expect(masks).toEqual([password, passphrase]);
     expect(typeof (await deriveSessionKey(passphrase))).toBe('object');
-    expect([...env.keys()]).toEqual(['DATABASE_PASSWORD', 'FINANCE_TRACKER_SESSION_KEY']);
+    expect([...env.keys()]).toEqual(['DATABASE_PASSWORD', 'SESSION_KEY']);
     expect(password).not.toMatch(/[\s$'"\\`]/);
     expect(password).not.toContain(' #');
   });

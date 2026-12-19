@@ -20,7 +20,6 @@ import { unusedDatabase } from '../fixtures/unused-database';
 const script = fileURLToPath(new URL('../../scripts/serve.ts', import.meta.url));
 const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const canonicalDefault = 'version: 1\nfints:\n  productId: null\nregistration:\n  open: false\noidc: null\n';
-const oldVariables = { FINANCE_TRACKER_PORT: '1', FINANCE_TRACKER_SYNC_TIME: 'garbage', FINANCE_TRACKER_PRODUCT_ID: 'bad!' };
 
 let folder: string;
 let configPath: string;
@@ -88,8 +87,8 @@ async function readRest(reader: ReadableStreamDefaultReader<Uint8Array>): Promis
 test('refuses an invalid public URL with a fixed message and exit 2', async () => {
   const child = spawnServe({
     ...databaseEnv(unusedDatabase),
-    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-    FINANCE_TRACKER_PUBLIC_URL: 'http://SERVE_CANARY.example/path',
+    SESSION_KEY: testSessionPassphrase,
+    PUBLIC_URL: 'http://SERVE_CANARY.example/path',
   });
   try {
     expect(await child.exited).toBe(2);
@@ -103,9 +102,9 @@ test('refuses an invalid public URL with a fixed message and exit 2', async () =
 test('refuses a frontend directory without a built page handler with a fixed message and exit 2, before writing the config', async () => {
   const child = spawnServe({
     ...databaseEnv(unusedDatabase),
-    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-    FINANCE_TRACKER_CONFIG_FILE: configPath,
-    FINANCE_TRACKER_FRONTEND_DIR: join(folder, 'SERVE_CANARY_FRONTEND'),
+    SESSION_KEY: testSessionPassphrase,
+    CONFIG_FILE: configPath,
+    FRONTEND_DIR: join(folder, 'SERVE_CANARY_FRONTEND'),
   });
   try {
     expect(await child.exited).toBe(2);
@@ -118,14 +117,13 @@ test('refuses a frontend directory without a built page handler with a fixed mes
   }
 });
 
-test('refuses a config with an unknown key with a fixed message and exit 2, with the removed variables set', async () => {
+test('refuses a config with an unknown key with a fixed message and exit 2', async () => {
   const text = `${canonicalDefault}leakedsecretkey: leakedsecretvalue\n`;
   await writeFile(configPath, text);
   const child = spawnServe({
     ...databaseEnv(unusedDatabase),
-    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-    FINANCE_TRACKER_CONFIG_FILE: configPath,
-    ...oldVariables,
+    SESSION_KEY: testSessionPassphrase,
+    CONFIG_FILE: configPath,
   });
   try {
     expect(await child.exited).toBe(2);
@@ -142,8 +140,8 @@ test('refuses a config with an unknown key with a fixed message and exit 2, with
 test('refuses a config path inside a missing directory with the configUnwritable message and exit 2', async () => {
   const child = spawnServe({
     ...databaseEnv(unusedDatabase),
-    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-    FINANCE_TRACKER_CONFIG_FILE: join(folder, 'absent', 'config.yaml'),
+    SESSION_KEY: testSessionPassphrase,
+    CONFIG_FILE: join(folder, 'absent', 'config.yaml'),
   });
   try {
     expect(await child.exited).toBe(2);
@@ -159,8 +157,8 @@ test('refuses a config path that is a directory with the configUnreadable messag
   await mkdir(configPath);
   const child = spawnServe({
     ...databaseEnv(unusedDatabase),
-    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-    FINANCE_TRACKER_CONFIG_FILE: configPath,
+    SESSION_KEY: testSessionPassphrase,
+    CONFIG_FILE: configPath,
   });
   try {
     expect(await child.exited).toBe(2);
@@ -172,7 +170,7 @@ test('refuses a config path that is a directory with the configUnreadable messag
 });
 
 test('refuses to start while NODE_TLS_REJECT_UNAUTHORIZED switches certificate checks off', async () => {
-  const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase, NODE_TLS_REJECT_UNAUTHORIZED: '0' });
+  const child = spawnServe({ SESSION_KEY: testSessionPassphrase, NODE_TLS_REJECT_UNAUTHORIZED: '0' });
   try {
     expect(await child.exited).toBe(2);
     expect(await new Response(child.stderr).text()).toBe(`${serverMessages.tlsVerificationDisabled}\n`);
@@ -182,7 +180,7 @@ test('refuses to start while NODE_TLS_REJECT_UNAUTHORIZED switches certificate c
 });
 
 test('refuses a missing database password with its fixed message', async () => {
-  const child = spawnServe({ FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase });
+  const child = spawnServe({ SESSION_KEY: testSessionPassphrase });
   try {
     expect(await child.exited).toBe(2);
     expect(await new Response(child.stderr).text()).toBe(`${serverMessages.databasePasswordMissing}\n`);
@@ -191,13 +189,12 @@ test('refuses a missing database password with its fixed message', async () => {
   }
 });
 
-test('creates the default config before the database wait and stops promptly on SIGTERM, with the removed variables set', async () => {
+test('creates the default config before the database wait and stops promptly on SIGTERM', async () => {
   const port = freePort();
   const child = spawnServe({
     ...databaseEnv({ ...unusedDatabase, host: '127.0.0.1', port, name: 'unreachable' }),
-    FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-    FINANCE_TRACKER_CONFIG_FILE: configPath,
-    ...oldVariables,
+    SESSION_KEY: testSessionPassphrase,
+    CONFIG_FILE: configPath,
   });
   const stderr = child.stderr.getReader();
   try {
@@ -227,8 +224,8 @@ test('refuses an unknown argument with the usage line and exit 2, before reading
   const child = spawnServe(
     {
       ...databaseEnv({ ...unusedDatabase, host: '127.0.0.1', port, name: 'unreachable' }),
-      FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-      FINANCE_TRACKER_CONFIG_FILE: configPath,
+      SESSION_KEY: testSessionPassphrase,
+      CONFIG_FILE: configPath,
     },
     ['--verbose'],
   );
@@ -281,8 +278,8 @@ describe.skipIf(!databaseAvailable)('serve', () => {
       const readOnly = '-c default_transaction_read_only=on';
       const child = spawnServe({
         ...databaseEnv(database),
-        FINANCE_TRACKER_SESSION_KEY: testSessionPassphrase,
-        FINANCE_TRACKER_CONFIG_FILE: configPath,
+        SESSION_KEY: testSessionPassphrase,
+        CONFIG_FILE: configPath,
         DATABASE_URL: `postgres://leftover:leftover@127.0.0.1:1/leftover?options=${encodeURIComponent(readOnly)}`,
         PGOPTIONS: readOnly,
       });

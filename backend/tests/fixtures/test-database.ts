@@ -11,15 +11,15 @@ import {
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { sqlOptions } from '../../src/storage/sql-options';
 
-const configuredUrl = process.env.FINANCE_TRACKER_TEST_DATABASE_URL || undefined;
+const configuredUrl = process.env.FYLGJA_TEST_DATABASE_URL || undefined;
 
 export const configuredTestDatabaseServer = configuredUrl === undefined ? undefined : databaseSettingsFromUrl(configuredUrl);
 
 export const databaseAvailable = configuredTestDatabaseServer !== undefined || ephemeralPostgresAvailable;
 
 if (!databaseAvailable) {
-  if (process.env.CI) throw new Error('FINANCE_TRACKER_TEST_DATABASE_URL is required in CI');
-  console.warn('Database tests skipped: run them inside nix develop or set FINANCE_TRACKER_TEST_DATABASE_URL');
+  if (process.env.CI) throw new Error('FYLGJA_TEST_DATABASE_URL is required in CI');
+  console.warn('Database tests skipped: run them inside nix develop or set FYLGJA_TEST_DATABASE_URL');
 }
 
 let cluster: EphemeralPostgres | undefined;

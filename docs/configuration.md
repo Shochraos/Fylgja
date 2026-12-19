@@ -1,6 +1,6 @@
 # App settings in config.yaml
 
-The settings that an admin changes live in `config.yaml`: the FinTS product ID, registration and OIDC. Under Compose the file is `/config/config.yaml` in the `config` volume, which Compose names after the project, for example `finance-tracker_config`. `FINANCE_TRACKER_CONFIG_FILE` sets another full path; Compose does not need it. When the file does not exist, the server writes this default on its first start:
+The settings that an admin changes live in `config.yaml`: the FinTS product ID, registration and OIDC. Under Compose the file is `/config/config.yaml` in the `config` volume, which Compose names after the project, for example `finance-tracker_config`. `CONFIG_FILE` sets another full path; Compose does not need it. When the file does not exist, the server writes this default on its first start:
 
 ```yaml
 version: 1

@@ -14,7 +14,7 @@ type StoreSettingsProblem = DatabaseSettingsProblem | SessionKeyProblem;
 async function readStoreSettings(env: Readonly<Record<string, string | undefined>>): Promise<StoreSettings | StoreSettingsProblem> {
   const database = readDatabaseSettings(env);
   if (typeof database === 'string') return database;
-  const sessionKey = await deriveSessionKey(env.FINANCE_TRACKER_SESSION_KEY);
+  const sessionKey = await deriveSessionKey(env.SESSION_KEY);
   if (typeof sessionKey === 'string') return sessionKey;
   return { database, sessionKey };
 }
@@ -58,11 +58,11 @@ export async function readServerSettings(env: Env): Promise<ServerSettings | Ser
   if (certificateChecksDisabled(env)) return 'tlsVerificationDisabled';
   const store = await readStoreSettings(env);
   if (typeof store === 'string') return store;
-  const publicUrl = readPublicUrl(env.FINANCE_TRACKER_PUBLIC_URL);
+  const publicUrl = readPublicUrl(env.PUBLIC_URL);
   if (publicUrl === 'publicUrlInvalid') return publicUrl;
-  const proxyText = env.FINANCE_TRACKER_TRUSTED_PROXY;
+  const proxyText = env.TRUSTED_PROXY;
   const trustedProxies = proxyText ? parseTrustedProxies(proxyText) : [];
   if (trustedProxies === undefined) return 'trustedProxyInvalid';
-  const frontendDir = env.FINANCE_TRACKER_FRONTEND_DIR;
+  const frontendDir = env.FRONTEND_DIR;
   return { ...store, publicUrl, trustedProxies, configPath: configPathFrom(env), ...(frontendDir ? { frontendDir } : {}) };
 }

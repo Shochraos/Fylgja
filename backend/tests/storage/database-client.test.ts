@@ -258,7 +258,7 @@ test('removes the client URL variables and every PG variable', () => {
     PG: 'bare',
     DATABASE_PASSWORD: 'kept password',
     DATABASE_HOST: 'kept-host',
-    FINANCE_TRACKER_TEST_DATABASE_URL: 'postgres://kept@localhost/kept',
+    FYLGJA_TEST_DATABASE_URL: 'postgres://kept@localhost/kept',
     PATH: '/usr/bin',
     HOME: '/home/finance',
     pgLower: 'kept',
@@ -267,7 +267,7 @@ test('removes the client URL variables and every PG variable', () => {
   expect(env).toEqual({
     DATABASE_PASSWORD: 'kept password',
     DATABASE_HOST: 'kept-host',
-    FINANCE_TRACKER_TEST_DATABASE_URL: 'postgres://kept@localhost/kept',
+    FYLGJA_TEST_DATABASE_URL: 'postgres://kept@localhost/kept',
     PATH: '/usr/bin',
     HOME: '/home/finance',
     pgLower: 'kept',

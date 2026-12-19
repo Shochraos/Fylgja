@@ -117,7 +117,7 @@ describe('Dockerfile', () => {
     expect(patches).toBeLessThan(install);
   });
 
-  test('builds the frontend from its lockfile in its own stage and ships only the built dist, named by FINANCE_TRACKER_FRONTEND_DIR', () => {
+  test('builds the frontend from its lockfile in its own stage and ships only the built dist, named by FRONTEND_DIR', () => {
     const runs = buildStage.filter((item) => item.keyword === 'RUN').map((item) => item.args);
     expect(runs).toEqual(['bun install --no-env-file --frozen-lockfile --ignore-scripts', 'bun run --no-env-file build']);
     expect(buildStage.filter((item) => item.keyword === 'COPY').every((item) => item.args.startsWith('frontend'))).toBe(true);
@@ -125,7 +125,7 @@ describe('Dockerfile', () => {
     expect(fromBuild.map((item) => item.args)).toEqual(['--from=frontend-build /build/frontend/dist ./frontend']);
     expect(imageStage.some((item) => item.keyword === 'COPY' && /^frontend/.test(item.args))).toBe(false);
     expect(of('WORKDIR').at(-1)).toBe('/app');
-    expect(of('ENV')).toEqual(['FINANCE_TRACKER_FRONTEND_DIR=/app/frontend']);
+    expect(of('ENV')).toEqual(['FRONTEND_DIR=/app/frontend']);
   });
 
   test('runs the API server as the bun user on port 8080', () => {
@@ -189,10 +189,10 @@ describe('.env files', () => {
     const entries = readEnvExample();
     expect([...entries]).toEqual([
       ['DATABASE_PASSWORD', 'CHANGE_ME'],
-      ['FINANCE_TRACKER_SESSION_KEY', 'CHANGE_ME'],
-      ['FINANCE_TRACKER_PUBLIC_URL', 'https://finance.example.internal'],
+      ['SESSION_KEY', 'CHANGE_ME'],
+      ['PUBLIC_URL', 'https://finance.example.internal'],
     ]);
-    expect(await deriveSessionKey(entries.get('FINANCE_TRACKER_SESSION_KEY'))).toBe('sessionKeyInvalid');
+    expect(await deriveSessionKey(entries.get('SESSION_KEY'))).toBe('sessionKeyInvalid');
     for (const value of entries.values()) expect(value).not.toMatch(/[A-Za-z0-9+/]{32,}={0,2}/);
   });
 });
