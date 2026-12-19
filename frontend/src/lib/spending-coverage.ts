@@ -1,5 +1,5 @@
 import type { Overview } from './dashboard-reads';
-import { type DayRange, monthDays } from './spending-periods';
+import { type DayRange, monthDays, previousDay } from './spending-periods';
 
 // Whether a period's spending is fully synced, so that no booking can be
 // missing (spec, Coverage; rulings 16 and 18). The accounts that count are the
@@ -36,14 +36,17 @@ function sharedDays(counted: readonly OverviewAccount[]): DayRange | null {
   return from <= to ? { from, to } : null;
 }
 
-/** The coverage of `range` on `today` by the owned, synced bank accounts among `accounts`. */
+/**
+ * The coverage of `range` on `today` by the owned, synced bank accounts among `accounts`. A sync reads up to
+ * yesterday, never today, so an account read through yesterday covers a period that runs to today or later.
+ */
 export function coverage(accounts: readonly OverviewAccount[], range: DayRange, today: string): Coverage {
   const counted = countedAccounts(accounts);
   if (counted.length === 0) return { state: 'none' };
   const shared = sharedDays(counted);
   if (shared === null) return { state: 'partial', from: null, to: null };
-  const needed = range.to < today ? range.to : today;
-  return shared.from <= range.from && shared.to >= needed ? { state: 'covered' } : { state: 'partial', ...shared };
+  const readToEnd = shared.to >= range.to || shared.to >= previousDay(today);
+  return shared.from <= range.from && readToEnd ? { state: 'covered' } : { state: 'partial', ...shared };
 }
 
 /** How much of a month the counted accounts cover: every day it needs, some day, or no day at all. */

@@ -419,7 +419,7 @@ test.describe('sync coverage', () => {
   });
 
   test('the text alternative names every partly synced month', async ({ page }) => {
-    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-06-15', '2026-11-17')) });
+    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-06-15', '2026-11-16')) });
     const card = chartsCard(page);
     await card.getByRole('tab', { name: 'Over time' }).click();
     const months = new Intl.ListFormat(locale, { type: 'conjunction' }).format([monthName('2026-06'), monthName('2026-11')]);
@@ -430,21 +430,21 @@ test.describe('sync coverage', () => {
   });
 
   test('a period past the last sync says which days count', async ({ page }) => {
-    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')) });
+    await openPage(page, { 'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-16')) });
     const card = chartsCard(page);
     await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
     await expect(
-      card.getByText(`Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-17')}. Totals cover only those days.`, { exact: true }),
+      card.getByText(`Synced from ${dayMonth('2026-08-20')} to ${dayMonth('2026-11-16')}. Totals cover only those days.`, { exact: true }),
     ).toBeVisible();
   });
 
   test('nothing spent in a period past the last sync is not yet known', async ({ page }) => {
     await openPage(page, {
-      'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-17')),
+      'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-16')),
       'GET /api/spending': () => ok({ totals: [] } satisfies SpendingResponse),
     });
     const card = chartsCard(page);
-    await expect(card.getByText(`Bookings after ${dayMonth('2026-11-17')} are not synced yet`, { exact: true })).toBeVisible();
+    await expect(card.getByText(`Bookings after ${dayMonth('2026-11-16')} are not synced yet`, { exact: true })).toBeVisible();
     await expect(card.getByText(/^Nothing spent/)).toHaveCount(0);
   });
 
