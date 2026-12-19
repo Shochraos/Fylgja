@@ -32,7 +32,7 @@ test('a passphrase with a lone surrogate is invalid', async () => {
 
 test('a fixed passphrase opens a frozen sealed text', async () => {
   const key = await derivedKey('known answer passphrase for tests');
-  const sealed = new Uint8Array(Buffer.from('ASczQ7kwq7hxPoxtYLMUR6Q2eQJRNxmAABi56olKdLQEsv+Kjvi8X3I=', 'base64'));
+  const sealed = new Uint8Array(Buffer.from('AWXR2HEqyhZY/EkN+eSOnax0woEjhmdTEn2P5Vwecr9tK3UrMiX/gbc=', 'base64'));
   expect(await openText(key, 'session-key-known-answer', sealed)).toEqual({ kind: 'opened', text: 'known answer' });
 });
 
@@ -63,7 +63,7 @@ test('derives a non-extractable AES-GCM key for encrypt and decrypt with fixed A
   expect([...key.usages].sort()).toEqual(['decrypt', 'encrypt']);
   expect(sessionKeyDerivation).toEqual({
     algorithm: 'argon2id',
-    nonce: 'finance-tracker-session-key-v1',
+    nonce: 'fylgja-session-key-v1',
     parallelism: 4,
     memory: 65536,
     passes: 3,
