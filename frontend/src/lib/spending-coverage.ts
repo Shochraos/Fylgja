@@ -37,16 +37,23 @@ function sharedDays(counted: readonly OverviewAccount[]): DayRange | null {
 }
 
 /**
- * The coverage of `range` on `today` by the owned, synced bank accounts among `accounts`. A sync reads up to
- * yesterday, never today, so an account read through yesterday covers a period that runs to today or later.
+ * The last day of `range` a sync can have read on `today`: its own last day, or yesterday when it runs to
+ * today or later, because a sync never reads today.
  */
+export function lastReadableDay(range: DayRange, today: string): string {
+  const yesterday = previousDay(today);
+  if (range.to < yesterday) return range.to;
+  return yesterday;
+}
+
+/** The coverage of `range` on `today` by the owned, synced bank accounts among `accounts`. */
 export function coverage(accounts: readonly OverviewAccount[], range: DayRange, today: string): Coverage {
   const counted = countedAccounts(accounts);
   if (counted.length === 0) return { state: 'none' };
   const shared = sharedDays(counted);
   if (shared === null) return { state: 'partial', from: null, to: null };
-  const readToEnd = shared.to >= range.to || shared.to >= previousDay(today);
-  return shared.from <= range.from && readToEnd ? { state: 'covered' } : { state: 'partial', ...shared };
+  const covered = shared.from <= range.from && shared.to >= lastReadableDay(range, today);
+  return covered ? { state: 'covered' } : { state: 'partial', ...shared };
 }
 
 /** How much of a month the counted accounts cover: every day it needs, some day, or no day at all. */

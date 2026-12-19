@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { useLocale } from '@/lib/locale';
-import type { Coverage } from '@/lib/spending-coverage';
+import { type Coverage, lastReadableDay } from '@/lib/spending-coverage';
 import { type CoverageSubject, coverageText, dayText } from '@/lib/spending-labels';
 import type { DayRange } from '@/lib/spending-periods';
 
@@ -46,11 +46,10 @@ interface NotSyncedYetProps {
 /** Nothing found in a period that is not fully synced: not confirmed empty, only not synced yet. */
 export function NotSyncedYet({ coverage, range, today, subject, described = true }: NotSyncedYetProps) {
   const locale = useLocale();
-  const needed = range.to < today ? range.to : today;
   const description =
     !described || coverage.to === null
       ? undefined
-      : coverage.to < needed
+      : coverage.to < lastReadableDay(range, today)
         ? `Bookings after ${dayText(coverage.to, locale, today)} are not synced yet`
         : (coverageText(coverage, locale, today, subject) ?? undefined);
   return (

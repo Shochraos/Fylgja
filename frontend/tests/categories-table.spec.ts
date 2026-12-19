@@ -394,6 +394,24 @@ test.describe('transactions table', () => {
     await expect(warning).toHaveCount(1);
   });
 
+  test('an empty table in a period read to yesterday but not from its first day names the synced days', async ({ page }) => {
+    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    await openPage(page, {
+      'GET /api/overview': () => ok(overviewCovering('2026-11-04', '2026-11-17')),
+      'GET /api/transactions': () => ok(empty),
+    });
+    const transactions = card(page);
+    await expect(transactions.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
+    // The days missing are at the start: nothing after yesterday is unsynced.
+    await expect(
+      transactions.getByText(
+        `Synced from ${dayMonth('2026-11-04')} to ${dayMonth('2026-11-17')}. Only bookings from those days are listed.`,
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    await expect(transactions.getByText(/^Bookings after/)).toHaveCount(0);
+  });
+
   test('an empty table in a period before the first sync names the synced days once', async ({ page }) => {
     const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
     await openPage(page, {
