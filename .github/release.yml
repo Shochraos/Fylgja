@@ -1,0 +1,17 @@
+# Template for the release notes GitHub generates for a tag: one line per merged
+# pull request since the previous release, with its title, author and link,
+# grouped by the pull request's label.
+changelog:
+  categories:
+    - title: Features
+      labels:
+        - enhancement
+    - title: Fixes
+      labels:
+        - bug
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Other changes
+      labels:
+        - "*"
