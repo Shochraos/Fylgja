@@ -16,6 +16,7 @@ import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
+import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import type { PeriodChoice } from '@/lib/spending-periods';
@@ -37,6 +38,7 @@ function Categories() {
   useRefreshAfterRuns();
   const queryClient = useQueryClient();
   const view = useViewOptions('categories');
+  const editor = useLayoutEditor('categories');
   // The overview's accounts and their coverage do not depend on the counted buckets; these are the dashboard's defaults.
   const overview = useOverview({ investments: true, liabilities: true });
   // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
@@ -72,6 +74,7 @@ function Categories() {
           overview={overview.data}
           options={view.options}
           layout={view.layout}
+          editor={editor}
           period={period}
           onPeriodChange={setPeriod}
           today={today}
@@ -96,6 +99,7 @@ interface CategoriesCardsProps {
   readonly overview: Overview;
   readonly options: CategoriesViewOptions;
   readonly layout: CardLayout;
+  readonly editor: LayoutEditor;
   /** The period both cards read, kept on the page. */
   readonly period: PeriodChoice;
   readonly onPeriodChange: (period: PeriodChoice) => void;
@@ -103,13 +107,14 @@ interface CategoriesCardsProps {
 }
 
 /** The page's cards on the card grid. */
-function CategoriesCards({ overview, options, layout, period, onPeriodChange, today }: CategoriesCardsProps) {
-  // Without the charts, which hold the period select, the transactions card shows it.
-  const charted = layout.cards.some((card) => card.type === 'spendingCharts');
+function CategoriesCards({ overview, options, layout, editor, period, onPeriodChange, today }: CategoriesCardsProps) {
+  // Without the charts, which hold the period select, the transactions card shows it; while editing, the draft decides.
+  const charted = (editor.draft ?? layout).cards.some((card) => card.type === 'spendingCharts');
   return (
     <CardGrid
       page="categories"
       layout={layout}
+      editor={editor}
       render={(card) => {
         switch (card.type) {
           case 'spendingCharts':

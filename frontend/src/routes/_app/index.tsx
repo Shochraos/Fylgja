@@ -19,6 +19,7 @@ import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
+import { useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
@@ -82,7 +83,9 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
   const [added, setAdded] = useState<string | null>(null);
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const addBank = () => setAdding(true);
-  const upcomingLimit = upcomingLimitOf(layout);
+  const editor = useLayoutEditor('dashboard');
+  // While editing, the draft's Coming up step decides the count, so the projection keeps sharing the card's read.
+  const upcomingLimit = upcomingLimitOf(editor.draft ?? layout);
 
   return (
     <>
@@ -103,6 +106,8 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
         <CardGrid
           page="dashboard"
           layout={layout}
+          editor={editor}
+          ownsBankAccount={ownsBankAccount(overview.data)}
           render={(card) => dashboardCard(card, { options, overview: overview.data, onAddBank: addBank, choice, upcomingLimit })}
         />
       )}
@@ -134,7 +139,7 @@ interface DashboardCardContext {
  * Coming up's entry count at its size step, or the count of its default step without the card: the cash balance's
  * projection reads the same answer, so the page asks for it once.
  */
-function upcomingLimitOf(layout: CardLayout): number {
+function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: string; readonly step: number }[] }): number {
   const comingUp = layout.cards.find((card) => card.type === 'comingUp');
   return atStep(comingUpLimits, comingUp?.step ?? 1);
 }

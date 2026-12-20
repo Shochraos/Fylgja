@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { LayoutPanelSection } from '@/components/layout/LayoutPanelSection';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
@@ -15,9 +16,9 @@ import { useShownAmount } from '@/lib/shown-amount';
 import { type BankAccount, isFixedChoice, toggledTrendAccounts, trendChoice } from '@/lib/trend-account-choice';
 import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } from '@/lib/view-options';
 
-// The dashboard's page settings: which accounts the trend sums and what its
-// chart shows, what the net worth counts and how far back its history goes,
-// and a reset. Every change saves the whole options object at once
+// The dashboard's page settings: the layout's edit mode, which accounts the
+// trend sums and what its chart shows, what the net worth counts and how far
+// back its history goes, and a reset. Every change saves the whole options object at once
 // (`view-options.ts`); while a reset runs, every control is inactive.
 
 type History = DashboardViewOptions['history'];
@@ -48,6 +49,7 @@ export function DashboardPanel() {
   const { options, change, resetting: inactive } = view;
   return (
     <>
+      <LayoutPanelSection />
       <PagePanelSection title="Trend">
         <TrendAccounts options={options} change={change} inactive={inactive} />
         <OptionSwitch

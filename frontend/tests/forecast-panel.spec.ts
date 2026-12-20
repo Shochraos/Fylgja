@@ -748,7 +748,9 @@ test('trend accounts the forecast cannot read leave out the spending basis, and 
   await page.goto('/forecast');
 
   await expect(main(page).getByRole('heading', { name: 'No forecast for these accounts', level: 2 })).toBeVisible();
-  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(['Horizon', 'Assumptions', 'Planned events']);
+  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(['Layout', 'Horizon', 'Assumptions', 'Planned events']);
+  // Without a forecast there are no cards to arrange.
+  await expect(section(page, 'Layout').getByRole('button', { name: 'Edit layout' })).toHaveAttribute('aria-disabled', 'true');
   await expect(section(page, 'Spending basis')).toHaveCount(0);
   await expect(section(page, 'Assumptions').getByRole('textbox', { name: 'Monthly income' })).toBeVisible();
 

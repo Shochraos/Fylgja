@@ -1,4 +1,5 @@
 import { OptionSwitch } from '@/components/dashboard/DashboardPanel';
+import { LayoutPanelSection } from '@/components/layout/LayoutPanelSection';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -7,13 +8,14 @@ import { messageFor } from '@/lib/auth-messages';
 import { useViewOptions } from '@/lib/view-options';
 import { CategoryManager } from './CategoryManager';
 
-// The Categories page's right panel: the category manager, then the chart
-// options. The switches save through the page's view options, which the
-// charts read too, so a change shows in the charts at once.
+// The Categories page's right panel: the layout's edit mode, the category
+// manager, then the chart options. The switches save through the page's view
+// options, which the charts read too, so a change shows in the charts at once.
 
 export function CategoriesPanel() {
   return (
     <>
+      <LayoutPanelSection />
       <CategoryManager />
       <ChartOptions />
     </>
