@@ -145,6 +145,19 @@ test.describe('on the wide grid', () => {
     await expect(liveRegion(page)).toHaveText('Net worth moved to row 2, column 2.');
   });
 
+  test('the card menu opens again at once after an entry, while the last one still closes', async ({ page }) => {
+    await editDashboard(page);
+    const openMenu = page.locator('[role="menu"][data-state="open"]');
+    await optionsButton(page, 'Net worth').click();
+    // Taller leaves the options button where it is, so the next click lands while the menu animates out.
+    await openMenu.getByRole('menuitem', { name: 'Taller' }).click();
+    await optionsButton(page, 'Net worth').click();
+
+    await expect(openMenu).toHaveCount(1);
+    await openMenu.getByRole('menuitem', { name: 'Shorter' }).click();
+    await expect(liveRegion(page)).toHaveText('Net worth set to size Medium.');
+  });
+
   test('dragging the resize handle changes the width in columns', async ({ page }) => {
     const api = await editDashboard(page);
     const trend = await box(gridCard(page, 'cash-balance'));

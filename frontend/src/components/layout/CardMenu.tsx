@@ -12,6 +12,7 @@ import {
   UnfoldHorizontalIcon,
   UnfoldVerticalIcon,
 } from 'lucide-react';
+import { useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -77,6 +78,7 @@ interface CardMenuProps {
 
 export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
   const { onEdit, changeAccount } = editing;
+  const trigger = useRef<HTMLButtonElement | null>(null);
   // The menu gives the focus back itself when it closes: to its trigger, or to Add card once the card has gone.
   const run = (edit: Edit) => onEdit(edit, null);
   const groups = menuGroups(card, editing);
@@ -84,13 +86,19 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={`${name} options`} data-layout-control="menu">
+        <Button type="button" variant="ghost" size="icon-sm" ref={trigger} aria-label={`${name} options`} data-layout-control="menu">
           <EllipsisIcon aria-hidden="true" strokeWidth={1.75} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
         className="w-44"
+        // The trigger opens and closes the menu itself. A menu still animating out after an entry keeps listening for
+        // presses outside it, and would otherwise close the menu the trigger has just opened again.
+        onPointerDownOutside={(event) => {
+          const target = event.detail.originalEvent.target;
+          if (target instanceof Node && trigger.current?.contains(target) === true) event.preventDefault();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           editing.focus({ card: card.id, control: 'menu' });

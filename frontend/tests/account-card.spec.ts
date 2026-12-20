@@ -219,8 +219,6 @@ test('the size steps ask for 3, 5 and 10 entries', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Taller' }).click();
   await expect(liveRegion(page)).toHaveText('Alpha Everyday Account set to size Medium.');
   await expect(entryRows(page, 'account-1')).toHaveCount(5);
-  // A click on the trigger while the menu still animates out would close it again.
-  await expect(page.getByRole('menu')).toHaveCount(0);
   await optionsButton(page, 'Alpha Everyday Account').click();
   await page.getByRole('menuitem', { name: 'Taller' }).click();
   await expect(liveRegion(page)).toHaveText('Alpha Everyday Account set to size Large.');
