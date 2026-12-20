@@ -330,6 +330,16 @@ test.describe('on the wide grid', () => {
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect.poll(transitionOf).toBe('none');
+
+    // The library's placeholder, where a dragged card will land, does not glide either.
+    const start = await center(moveHandle(page, 'Net worth'));
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 40, start.y + 120, { steps: 8 });
+    const placeholder = main(page).locator('.react-grid-placeholder');
+    await expect(placeholder).toHaveCount(1);
+    expect(await placeholder.evaluate((element) => getComputedStyle(element).transitionProperty)).toBe('none');
+    await page.mouse.up();
   });
 });
 

@@ -689,6 +689,12 @@
       bottom: 2rem;
     }
   }
+  /* The library glides its placeholder; not for a user who asks for reduced motion. */
+  @media (prefers-reduced-motion: reduce) {
+    .react-grid-item.react-grid-placeholder {
+      transition: none;
+    }
+  }
   /* The card being dragged lifts above the others. */
   .react-grid-item.react-draggable-dragging [data-card-frame] {
     box-shadow: 0 12px 24px -8px oklch(0 0 0 / 0.25);
