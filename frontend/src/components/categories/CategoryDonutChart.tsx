@@ -44,7 +44,7 @@ export function CategoryDonutChart({ shape, period }: CategoryDonutChartProps) {
       : `Share of spending ${period}: ${largest.label} is the largest at ${shareText(largest.share, locale)}. Total ${total}.`;
 
   return (
-    <div className="flex flex-col items-center gap-6 @2xl/main:flex-row @2xl/main:gap-10">
+    <div className="flex flex-col items-center gap-6 @2xl/card:flex-row @2xl/card:gap-10">
       <div role="img" aria-label={label} className="relative size-52 shrink-0">
         <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className="aspect-square size-full">
           <PieChart accessibilityLayer={false}>
@@ -88,7 +88,7 @@ export function CategoryDonutChart({ shape, period }: CategoryDonutChartProps) {
           <span className="text-xs text-muted-foreground">spent</span>
         </div>
       </div>
-      <ul className="w-full min-w-0 flex-1 gap-x-10 text-sm @2xl/main:max-w-md @5xl/main:max-w-none @5xl/main:columns-2">
+      <ul className="w-full min-w-0 flex-1 gap-x-10 text-sm @2xl/card:max-w-md @5xl/card:max-w-none @5xl/card:columns-2">
         {slices.map((slice) => (
           <li key={slice.key} className="flex break-inside-avoid items-center gap-2.5 py-1.5">
             <span aria-hidden="true" className={cn('size-2.5 shrink-0 rounded-full', sliceSwatch(slice))} />

@@ -100,7 +100,7 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts }: Forecas
             <ErrorAlert title="Month could not be loaded" message={messageFor(reasonOf(days.error))} onRetry={() => void days.refetch()} />
           ) : (
             <div role="status" aria-busy="true" aria-label={`${title}, loading`}>
-              <Skeleton className="h-72 w-full @3xl/main:h-176" />
+              <Skeleton className="h-72 w-full @3xl/card:h-176" />
             </div>
           )}
         </CardContent>
@@ -131,8 +131,8 @@ function Legend() {
       {kindOrder.map((kind) => (
         <li key={kind} className="flex items-center gap-1.5">
           {/* The mark the days use: a dot below @3xl, a chip with the kind's icon from @3xl. */}
-          <span className={cn('size-2 rounded-full @3xl/main:hidden', entryKinds[kind].dot)} />
-          <span className={cn('hidden size-4 items-center justify-center rounded-sm @3xl/main:flex', entryKinds[kind].chip)}>
+          <span className={cn('size-2 rounded-full @3xl/card:hidden', entryKinds[kind].dot)} />
+          <span className={cn('hidden size-4 items-center justify-center rounded-sm @3xl/card:flex', entryKinds[kind].chip)}>
             <KindIcon kind={kind} labelled={false} className="size-3" />
           </span>
           {entryKinds[kind].label}

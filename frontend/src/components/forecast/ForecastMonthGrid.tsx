@@ -30,7 +30,7 @@ export function ForecastMonthGrid({ forecast, selected, onSelect }: ForecastMont
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <ol className="grid grid-cols-2 gap-3 @xl/main:grid-cols-3 @3xl/main:grid-cols-4 @5xl/main:grid-cols-6">
+          <ol className="grid grid-cols-2 gap-3 @xl/card:grid-cols-3 @3xl/card:grid-cols-4 @5xl/card:grid-cols-6">
             {forecast.months.map((figures) => (
               <li key={figures.month}>
                 <ForecastMonthTile

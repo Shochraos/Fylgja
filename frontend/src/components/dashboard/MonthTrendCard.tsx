@@ -108,7 +108,7 @@ function TrendSkeleton() {
         <Skeleton className="h-8 w-40" />
         <Skeleton className="h-4 w-32" />
       </div>
-      <Skeleton className="h-48 w-full @2xl/main:h-60" />
+      <Skeleton className="h-48 w-full @2xl/card:h-60" />
     </div>
   );
 }
@@ -150,14 +150,14 @@ function TrendBody({ cash, trend, today, options, overview, projection }: TrendB
   };
   return (
     <>
-      <div className="flex flex-col gap-4 @5xl/main:flex-row @5xl/main:items-end @5xl/main:justify-between">
+      <div className="flex flex-col gap-4 @5xl/card:flex-row @5xl/card:items-end @5xl/card:justify-between">
         <div className="shrink-0">
           <HeadlineAmount amountMinor={amountMinor} currency={currency} />
           <p className="mt-2 text-sm text-muted-foreground">
             {asOf !== null ? `as of ${day(asOf)}` : isCurrent ? `Today, ${day(today)}` : `Month end, ${day(monthEnd)}`}
           </p>
         </div>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/main:grid-cols-4 @5xl/main:gap-x-8 @5xl/main:whitespace-nowrap">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/card:grid-cols-4 @5xl/card:gap-x-8 @5xl/card:whitespace-nowrap">
           {isCurrent ? (
             <>
               <Figure label={`Since ${day(first)}`} amountMinor={trend.sinceFirst} currency={currency} />
@@ -249,7 +249,7 @@ function Figure({ label, amountMinor, currency }: FigureProps) {
 function NoTrendAccounts() {
   const openPanel = usePagePanelOpener();
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/main:min-h-60">
+    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/card:min-h-60">
       <p className="text-sm text-muted-foreground">Choose accounts for the trend in the page settings.</p>
       {openPanel === null ? null : (
         <Button type="button" variant="outline" size="sm" onClick={openPanel}>
@@ -270,7 +270,7 @@ interface NotSyncedProps {
 /** A month without any balance: before the first sync, or not read yet. */
 function NotSynced({ name, loginsOf }: NotSyncedProps) {
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/main:min-h-60">
+    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/card:min-h-60">
       <p className="text-sm text-muted-foreground">No balance for {name} yet.</p>
       {loginsOf === null ? null : <TrendSyncNow loginsOf={loginsOf} />}
     </div>

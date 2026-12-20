@@ -41,7 +41,7 @@ export function TransactionFilters({ search, onSearch, filter, onFilter, counts 
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <InputGroup className="@2xl/main:max-w-64">
+      <InputGroup className="@2xl/card:max-w-64">
         <InputGroupAddon>
           <SearchIcon aria-hidden="true" strokeWidth={1.75} />
         </InputGroupAddon>
@@ -64,7 +64,7 @@ export function TransactionFilters({ search, onSearch, filter, onFilter, counts 
           // A single toggle group answers "" when the pressed item is pressed again; the filter stays.
           if (next === 'all' || next === 'uncategorized' || next === 'pending') onFilter(next);
         }}
-        className="w-full *:flex-1 @xl/main:w-fit @xl/main:*:flex-none"
+        className="w-full *:flex-1 @xl/card:w-fit @xl/card:*:flex-none"
       >
         {filters.map(({ value, label }) => (
           <ToggleGroupItem key={value} value={value}>

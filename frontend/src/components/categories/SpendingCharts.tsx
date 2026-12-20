@@ -156,7 +156,7 @@ function Loading() {
   return (
     <div role="status" aria-busy="true" aria-label="Where the money went, loading" className="flex flex-col gap-4">
       <Skeleton className="h-8 w-40" />
-      <Skeleton className="h-9 w-full @2xl/main:w-80" />
+      <Skeleton className="h-9 w-full @2xl/card:w-80" />
       <Skeleton className="h-52 w-full" />
     </div>
   );
@@ -192,10 +192,10 @@ function Spending({ shape, period, categories, options, range, accounts, today }
     <div className="flex flex-col gap-5">
       <CoverageNote coverage={covered} today={today} />
       <Tabs value={view} onValueChange={(next) => setView(next as View)}>
-        <TabsList aria-label="Chart type" className="w-full @2xl/main:w-fit">
+        <TabsList aria-label="Chart type" className="w-full @2xl/card:w-fit">
           {views.map(({ value, label, icon: Icon }) => (
             <TabsTrigger key={value} value={value}>
-              <Icon aria-hidden="true" strokeWidth={1.75} className="@max-2xl/main:hidden" />
+              <Icon aria-hidden="true" strokeWidth={1.75} className="@max-2xl/card:hidden" />
               {label}
             </TabsTrigger>
           ))}

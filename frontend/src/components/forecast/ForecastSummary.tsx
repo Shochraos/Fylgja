@@ -67,7 +67,7 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
         </div>
         <CardContent>
           <div className="flex flex-col gap-5">
-            <div className="flex flex-col gap-4 @5xl/main:flex-row @5xl/main:items-end @5xl/main:justify-between">
+            <div className="flex flex-col gap-4 @5xl/card:flex-row @5xl/card:items-end @5xl/card:justify-between">
               <div className="shrink-0">
                 <HeadlineAmount amountMinor={summary.netWorthMinor} currency={currency} />
                 <Change forecast={forecast} by={formatMonth(horizonMonth, locale, 'long')} />
@@ -153,7 +153,7 @@ function Stats({ forecast }: { readonly forecast: ReadyForecast }) {
   // The lowest cash of the horizon is its month's low, so that month says whether it falls below the warning.
   const warns = forecast.months.find(({ month }) => lowestCash.day.startsWith(month))?.belowWarning === true;
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/main:grid-cols-4 @5xl/main:gap-x-8 @5xl/main:whitespace-nowrap">
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/card:grid-cols-4 @5xl/card:gap-x-8 @5xl/card:whitespace-nowrap">
       <Stat label="Likely range">{`${compact(summary.lowMinor)} to ${compact(summary.highMinor)}`}</Stat>
       <Stat label="Saved per month">{signed(summary.savedPerMonthMinor, currency)}</Stat>
       <Stat label="Investment growth">{signed(summary.investmentGrowthMinor, currency)}</Stat>
@@ -190,7 +190,7 @@ function Chart({ forecast, buckets }: { readonly forecast: ReadyForecast; readon
   if (history.isPending) {
     return (
       <div role="status" aria-busy="true" aria-label="Net worth forecast chart, loading">
-        <Skeleton className="h-52 w-full @2xl/main:h-64" />
+        <Skeleton className="h-52 w-full @2xl/card:h-64" />
       </div>
     );
   }

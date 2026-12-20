@@ -33,7 +33,7 @@ export function ForecastAgenda({ month, days, currency }: ForecastAgendaProps) {
   );
 
   return (
-    <div className="@5xl/main:hidden">
+    <div className="@5xl/card:hidden">
       <h3 id={headingId} className="mb-1 text-sm font-semibold">
         Scheduled in {name}
       </h3>

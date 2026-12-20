@@ -6,6 +6,7 @@ import { CategoriesPanel } from '@/components/categories/CategoriesPanel';
 import { SpendingCharts } from '@/components/categories/SpendingCharts';
 import { TransactionsCard } from '@/components/categories/TransactionsCard';
 import { FirstRun } from '@/components/dashboard/FirstRun';
+import { CardGrid } from '@/components/layout/CardGrid';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -15,10 +16,10 @@ import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
-import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
+import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { type PeriodChoice, periodRange } from '@/lib/spending-periods';
-import { useViewOptions } from '@/lib/view-options';
+import { type CardLayout, type CategoriesViewOptions, useViewOptions } from '@/lib/view-options';
 
 // Spending by category and the transactions to sort (#45). Like the dashboard,
 // a user who sees no item at all gets the first run instead of the cards
@@ -59,7 +60,7 @@ function Categories() {
             if (view.isError) view.retry();
           }}
         />
-      ) : overview.data === undefined || view.options === undefined ? (
+      ) : overview.data === undefined || view.options === undefined || view.layout === undefined ? (
         <SectionSkeleton label="Where the money went" />
       ) : isFirstRun(overview.data) ? (
         <>
@@ -67,10 +68,14 @@ function Categories() {
           <FirstRun onAddBank={() => setAdding(true)} />
         </>
       ) : (
-        <>
-          <SpendingCharts overview={overview.data} options={view.options} choice={period} onChoiceChange={setPeriod} today={today} />
-          <TransactionsCard overview={overview.data} range={periodRange(period, today)} today={today} />
-        </>
+        <CategoriesCards
+          overview={overview.data}
+          options={view.options}
+          layout={view.layout}
+          period={period}
+          onPeriodChange={setPeriod}
+          today={today}
+        />
       )}
       <AddBankDialog
         open={adding}
@@ -84,5 +89,35 @@ function Categories() {
       />
       <ChooseAccountsDialog {...choice.dialog} />
     </div>
+  );
+}
+
+interface CategoriesCardsProps {
+  readonly overview: Overview;
+  readonly options: CategoriesViewOptions;
+  readonly layout: CardLayout;
+  /** The period both cards read, kept on the page. */
+  readonly period: PeriodChoice;
+  readonly onPeriodChange: (period: PeriodChoice) => void;
+  readonly today: string;
+}
+
+/** The page's cards on the card grid. */
+function CategoriesCards({ overview, options, layout, period, onPeriodChange, today }: CategoriesCardsProps) {
+  return (
+    <CardGrid
+      page="categories"
+      layout={layout}
+      render={(card) => {
+        switch (card.type) {
+          case 'spendingCharts':
+            return <SpendingCharts overview={overview} options={options} choice={period} onChoiceChange={onPeriodChange} today={today} />;
+          case 'transactions':
+            return <TransactionsCard overview={overview} range={periodRange(period, today)} today={today} />;
+          default:
+            return null;
+        }
+      }}
+    />
   );
 }

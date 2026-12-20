@@ -100,8 +100,8 @@ function MonthTick({ x, y, payload, ticks, current, locale }: MonthTickProps) {
   return (
     <g transform={`translate(${x},${y})`} className="fill-muted-foreground text-xs">
       <text dy={12} textAnchor="middle" className={cn(tick.day.startsWith(current) && 'fill-foreground font-semibold')}>
-        <tspan className="@3xl/main:hidden">{monthName(tick.day, locale, 'narrow')}</tspan>
-        <tspan className="hidden @3xl/main:inline">{monthName(tick.day, locale, 'short')}</tspan>
+        <tspan className="@3xl/card:hidden">{monthName(tick.day, locale, 'narrow')}</tspan>
+        <tspan className="hidden @3xl/card:inline">{monthName(tick.day, locale, 'short')}</tspan>
       </text>
       {tick.year === null ? null : (
         <text dy={28} textAnchor="middle" className="tabular-nums">
@@ -142,7 +142,7 @@ function TodayMarker({ cx, cy, tag }: TodayMarkerProps) {
         y={below ? cy + 8 : cy - tagHeight - 8}
         width={tagWidth}
         height={tagHeight}
-        className="@max-2xl/main:hidden"
+        className="@max-2xl/card:hidden"
       >
         <div className={cn('flex', rightward ? 'justify-start' : 'justify-end')}>
           <span className="rounded-sm bg-foreground px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-background tabular-nums">
@@ -228,7 +228,7 @@ export function NetWorthForecastChart({ history, forecast }: NetWorthForecastCha
   return (
     <div className="flex flex-col gap-3">
       <div role="img" aria-label={label}>
-        <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-60 w-full @2xl/main:h-72">
+        <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-60 w-full @2xl/card:h-72">
           <ComposedChart data={points} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} accessibilityLayer={false}>
             <CartesianGrid vertical={false} stroke="var(--border)" />
             {end === undefined || end.time === todayTime ? null : (

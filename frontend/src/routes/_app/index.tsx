@@ -1,23 +1,24 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { type ReactElement, useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { AccountsCard } from '@/components/dashboard/AccountsCard';
-import { DashboardGrid, DashboardGridSkeleton } from '@/components/dashboard/DashboardGrid';
 import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
+import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
 import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
 import { UpcomingCard } from '@/components/dashboard/UpcomingCard';
+import { CardGrid } from '@/components/layout/CardGrid';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { useChooseAccounts } from '@/hooks/use-choose-accounts';
+import { type ChooseAccounts, useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
+import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
 import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
@@ -59,12 +60,12 @@ function DashboardBody() {
   if (view.isError) {
     return <ErrorAlert title="Dashboard could not be loaded" message={messageFor(reasonOf(view.error))} onRetry={view.retry} />;
   }
-  return <DashboardGridSkeleton />;
+  return <DashboardSkeleton />;
 }
 
 interface DashboardContentProps {
   readonly options: DashboardViewOptions;
-  /** The layout the page shows; Coming up and Recent transactions show only while it holds them. */
+  /** The layout the page shows. */
   readonly layout: CardLayout;
 }
 
@@ -80,12 +81,11 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
   const [added, setAdded] = useState<string | null>(null);
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const addBank = () => setAdding(true);
-  const shows = (type: string) => layout.cards.some((card) => card.type === type);
 
   return (
     <>
       {overview.isPending ? (
-        <DashboardGridSkeleton />
+        <DashboardSkeleton />
       ) : overview.isError ? (
         <ErrorAlert
           title="Dashboard could not be loaded"
@@ -98,18 +98,10 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
           <FirstRun onAddBank={addBank} />
         </>
       ) : (
-        <DashboardGrid
-          trend={<MonthTrendCard options={options} overview={overview.data} />}
-          netWorth={<NetWorthCard options={options} overview={overview.data} />}
-          banks={<AccountsCard overview={overview.data} onAddBank={addBank} choice={choice} />}
-          upcoming={
-            shows('comingUp') && ownsBankAccount(overview.data) ? (
-              <UpcomingCard overview={overview.data} trendAccounts={options.trendAccounts} />
-            ) : null
-          }
-          recent={
-            shows('recentTransactions') && ownsBankAccount(overview.data) ? <RecentTransactionsCard overview={overview.data} /> : null
-          }
+        <CardGrid
+          page="dashboard"
+          layout={layout}
+          render={(card) => dashboardCard(card, { options, overview: overview.data, onAddBank: addBank, choice })}
         />
       )}
       <AddBankDialog
@@ -125,4 +117,32 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
       <ChooseAccountsDialog {...choice.dialog} />
     </>
   );
+}
+
+interface DashboardCardContext {
+  readonly options: DashboardViewOptions;
+  readonly overview: Overview;
+  readonly onAddBank: () => void;
+  readonly choice: ChooseAccounts;
+}
+
+/** What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their own. */
+function dashboardCard(
+  card: { readonly type: string },
+  { options, overview, onAddBank, choice }: DashboardCardContext,
+): ReactElement | null {
+  switch (card.type) {
+    case 'cashBalance':
+      return <MonthTrendCard options={options} overview={overview} />;
+    case 'netWorth':
+      return <NetWorthCard options={options} overview={overview} />;
+    case 'banks':
+      return <AccountsCard overview={overview} onAddBank={onAddBank} choice={choice} />;
+    case 'comingUp':
+      return ownsBankAccount(overview) ? <UpcomingCard overview={overview} trendAccounts={options.trendAccounts} /> : null;
+    case 'recentTransactions':
+      return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} /> : null;
+    default:
+      return null;
+  }
 }

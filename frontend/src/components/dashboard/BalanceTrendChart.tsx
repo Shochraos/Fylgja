@@ -133,7 +133,7 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
 
   return (
     <div role="img" aria-label={label} className="flex flex-col">
-      <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-48 w-full @2xl/main:h-60">
+      <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-48 w-full @2xl/card:h-60">
         <AreaChart data={points} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
           {shadeWeekends
