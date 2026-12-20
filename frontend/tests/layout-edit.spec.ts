@@ -371,6 +371,28 @@ for (const coarse of [false, true]) {
   });
 }
 
+for (const width of [390, 1440]) {
+  test(`at ${width} px the toolbar stays under the header while the page scrolls to its end`, async ({ page }) => {
+    await mockApi(page, storedViews());
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    await dashboardSettled(page);
+    if (width < 1280) {
+      await page.getByRole('button', { name: 'Toggle page settings' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Edit layout' }).click();
+    } else {
+      await panel(page).getByRole('button', { name: 'Edit layout' }).click();
+    }
+    await expect(toolbar(page)).toBeVisible();
+
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+    await expect(toolbar(page).getByRole('button', { name: 'Done', exact: true })).toBeInViewport();
+    // Below the 56 px header, not under it.
+    expect((await box(toolbar(page))).top).toBeGreaterThanOrEqual(56);
+  });
+}
+
 test('a user without an own bank account saves only the cards the page shows', async ({ page }) => {
   const overview = { ...fixtureOverview, banks: [], shared: [] };
   const api = await mockApi(page, { ...storedViews(), 'GET /api/overview': () => ({ status: 200, json: overview }) });
