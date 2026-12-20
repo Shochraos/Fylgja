@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { usePanelOpen } from '@/lib/page-panel';
 import type { RoutePanel } from '@/lib/route-meta';
@@ -23,6 +23,10 @@ export function PanelPageFrame({ title, panel, children }: PanelPageFrameProps) 
   const [sheetOpen, setSheetOpen] = useState(false);
   // What the page offers to the panel's Edit layout button.
   const [layoutEdit, offerLayoutEdit] = useState<LayoutEditEntry | null>(null);
+  // Where the focus goes when edit mode ends: the docked panel's Edit layout button, else the page heading.
+  const editButton = useRef<HTMLButtonElement | null>(null);
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  const panelShown = docked && shown.open;
   // Crossing into the docked width leaves no sheet behind.
   useEffect(() => {
     if (docked) setSheetOpen(false);
@@ -42,8 +46,13 @@ export function PanelPageFrame({ title, panel, children }: PanelPageFrameProps) 
               },
             },
       offer: offerLayoutEdit,
+      button: editButton,
+      returnFocus: () => {
+        const button = panelShown ? editButton.current : null;
+        (button ?? heading.current)?.focus();
+      },
     }),
-    [layoutEdit, docked],
+    [layoutEdit, docked, panelShown],
   );
 
   const { Content } = panel;
@@ -56,6 +65,7 @@ export function PanelPageFrame({ title, panel, children }: PanelPageFrameProps) 
     <PageLayoutEdit value={layoutEditLink}>
       <PageFrame
         title={title}
+        titleRef={heading}
         panelTrigger={
           <PagePanelTrigger
             expanded={docked ? shown.open : sheetOpen}

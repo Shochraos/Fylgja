@@ -1,13 +1,12 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import type { CardLayout, ViewPage } from '../src/lib/view-options';
-import { fixtureEmptyOverview, fixtureNotEnoughHistory, fixtureOverview, type ViewOptionsResponse } from './support/fixtures';
-import { defaultMockApi, fixtureDefaultLayouts, type MockApi, type MockRequest, mockApi } from './support/mock-api';
+import type { CardLayout } from '../src/lib/view-options';
+import { fixtureEmptyOverview, fixtureNotEnoughHistory, fixtureOverview } from './support/fixtures';
+import { fixtureDefaultLayouts, type MockApi, mockApi } from './support/mock-api';
+import { cardOf, overlapping, sentLayout, storedViews, viewWrites } from './support/stored-views';
 
 // Edit mode of the card grid against the mocked API: started from the page
 // panel, every edit by mouse, keyboard and card menu, announced in the live
 // region, saved once on Done, dropped on Cancel and when leaving the page.
-
-type LayoutCard = CardLayout['cards'][number];
 
 const main = (page: Page) => page.getByRole('main');
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Page settings' });
@@ -20,58 +19,6 @@ const resizeHandle = (page: Page, name: string) => main(page).getByRole('slider'
 
 const netWorthRegion = (page: Page) => main(page).getByRole('region', { name: 'Net worth' });
 const banksRegion = (page: Page) => main(page).getByRole('region', { name: 'Banks and accounts' });
-
-/**
- * The view-option routes with state: a save is what the next read answers, a reset goes back to the defaults, and
- * `initial` is a stored layout per page before any save.
- */
-function storedViews(initial: Partial<Record<ViewPage, CardLayout>> = {}): MockApi {
-  const read = defaultMockApi['GET /api/preferences/views/:page'];
-  if (read === undefined) throw new Error('The default mock reads no view options.');
-  const stored = new Map<string, unknown>();
-  const layouts = new Map<string, CardLayout>(Object.entries(initial));
-  return {
-    'GET /api/preferences/views/:page': async (request) => {
-      const reply = await read(request);
-      const viewPage = request.params.page ?? '';
-      if (reply.status !== 200) return reply;
-      const answer = reply.json as ViewOptionsResponse;
-      const saved = stored.get(viewPage);
-      const layout = layouts.get(viewPage);
-      const options = saved ?? (layout === undefined ? answer.options : { ...answer.options, layout });
-      return { ...reply, json: { ...answer, options } };
-    },
-    'PUT /api/preferences/views/:page': ({ params, body }) => {
-      stored.set(params.page ?? '', body);
-      return { status: 200, json: { options: body } };
-    },
-    'DELETE /api/preferences/views/:page': ({ params }) => {
-      stored.delete(params.page ?? '');
-      layouts.delete(params.page ?? '');
-      return { status: 204 };
-    },
-  };
-}
-
-const viewWrites = (writes: readonly MockRequest[]) => writes.filter(({ path }) => path.startsWith('/api/preferences/views/'));
-
-/** The layout a view-options `PUT` sent. */
-function sentLayout(write: MockRequest | undefined): CardLayout | null {
-  if (write === undefined || write.method !== 'PUT') throw new Error('No view-options save was sent.');
-  return (write.body as { layout: CardLayout | null }).layout;
-}
-
-function cardOf(layout: CardLayout | null, id: string): LayoutCard {
-  const card = layout?.cards.find((item) => item.id === id);
-  if (card === undefined) throw new Error(`The layout has no card ${id}.`);
-  return card;
-}
-
-/** Whether two cards of `layout` share a row slot and a column. */
-function overlapping(layout: CardLayout | null): boolean {
-  const cards = layout?.cards ?? [];
-  return cards.some((a, index) => cards.slice(index + 1).some((b) => a.y === b.y && a.x < b.x + b.w && b.x < a.x + a.w));
-}
 
 async function box(locator: Locator) {
   const found = await locator.boundingBox();
@@ -282,6 +229,16 @@ test.describe('on the wide grid', () => {
     expect(viewWrites(api.writes)).toEqual([]);
   });
 
+  for (const action of ['Done', 'Cancel', 'Reset layout']) {
+    test(`${action} gives the focus to the docked panel's Edit layout button`, async ({ page }) => {
+      await editDashboard(page);
+      await toolbar(page).getByRole('button', { name: action, exact: true }).click();
+
+      await expect(toolbar(page)).toHaveCount(0);
+      await expect(panel(page).getByRole('button', { name: 'Edit layout' })).toBeFocused();
+    });
+  }
+
   test('Reset layout saves layout null at once, leaves edit mode and shows the default', async ({ page }) => {
     const { cards } = fixtureDefaultLayouts.dashboard;
     const moved: CardLayout = {
@@ -407,6 +364,8 @@ test('at 390 px the menu and dragging change only the one-column order', async (
   expect(viewWrites(api.writes)).toEqual([]);
 
   await toolbar(page).getByRole('button', { name: 'Done' }).click();
+  // Without a docked panel the page heading takes the focus.
+  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeFocused();
   await expect.poll(() => viewWrites(api.writes).length).toBe(1);
   const layout = sentLayout(viewWrites(api.writes)[0]);
   expect(layout?.cards).toEqual(fixtureDefaultLayouts.dashboard.cards);

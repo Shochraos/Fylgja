@@ -1,7 +1,7 @@
 import { type ReactElement, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type EventCallback, GridLayout, type Layout, type ResizeHandleAxis } from 'react-grid-layout';
 import { MAX_GRID_ROWS } from 'react-grid-layout/core';
-import { useOfferLayoutEdit } from '@/components/shell/page-layout-edit';
+import { useLayoutEditReturnFocus, useOfferLayoutEdit } from '@/components/shell/page-layout-edit';
 import { cardName, cardTypeInfo, gridColumns } from '@/lib/card-layout/card-types';
 import { clampLayout } from '@/lib/card-layout/clamp';
 import { addCard, type LayoutEdit, type NameOf } from '@/lib/card-layout/layout-edits';
@@ -114,7 +114,9 @@ export function CardGrid({
     if (target !== null) focusIn(frame.current, target);
   });
 
-  // Leaving edit mode removes the control that had the focus; the grid takes it, so keyboard users keep their place.
+  // Leaving edit mode removes the control that had the focus. It goes back where edit mode started: to the docked
+  // panel's Edit layout button, else to the page heading; outside a page with a panel the grid takes it.
+  const returnFocus = useLayoutEditReturnFocus();
   const wasEditing = useRef(editing);
   useEffect(() => {
     const left = wasEditing.current && !editing;
@@ -122,10 +124,14 @@ export function CardGrid({
     const element = frame.current;
     const active = document.activeElement;
     if (!left || element === null || (active !== null && active !== document.body && active.isConnected)) return;
+    if (returnFocus !== null) {
+      returnFocus();
+      return;
+    }
     element.setAttribute('tabindex', '-1');
     element.addEventListener('blur', () => element.removeAttribute('tabindex'), { once: true });
     element.focus({ preventScroll: true });
-  }, [editing]);
+  }, [editing, returnFocus]);
 
   const onEdit = useCallback(
     (edit: (current: CardLayout) => LayoutEdit, focus: FocusTarget | null) => {

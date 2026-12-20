@@ -1,5 +1,5 @@
 import { PagePanelSection } from '@/components/shell/PagePanel';
-import { useLayoutEditEntry } from '@/components/shell/page-layout-edit';
+import { useLayoutEditButton, useLayoutEditEntry } from '@/components/shell/page-layout-edit';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -8,9 +8,11 @@ import { Button } from '@/components/ui/button';
  */
 export function LayoutPanelSection() {
   const entry = useLayoutEditEntry();
+  const button = useLayoutEditButton();
   return (
     <PagePanelSection title="Layout">
       <Button
+        ref={button}
         type="button"
         variant="outline"
         size="sm"
