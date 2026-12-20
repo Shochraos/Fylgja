@@ -8,8 +8,8 @@ import type { LayoutEdit } from './layout-edits';
 // not entered data). Nothing saves while editing: Done after an edit saves the
 // whole options with the new layout once, Done without one only leaves edit
 // mode (a never-edited page keeps `layout: null` and follows the default),
-// Reset layout saves `layout: null` at once, Cancel drops the draft. Every edit that changes the draft names itself in the live
-// region.
+// Reset layout saves `layout: null` at once, Cancel drops the draft. Every
+// edit that changes the draft names itself in the live region.
 
 export interface Announcement {
   readonly text: string;

@@ -9,11 +9,12 @@ import { useCardEditing } from './card-edit';
 // A card's controls in edit mode: a dashed frame that marks the card as
 // movable, and a bar above the card with its name, the move handle (drag the
 // grip, or use the arrow keys on it) and the card menu (every edit by single
-// taps). Only the grip drags and blocks touch scrolling, so a swipe that starts
-// elsewhere on the bar scrolls the page. The bar stands in the flow above the card's inert content, one
-// touch target high on every card, so it hides no part of the card and the
-// bars of cards side by side line up. The resize handle (`ResizeHandle.tsx`)
-// starts below the bar, so keep the two heights together.
+// taps). Only the grip drags and blocks touch scrolling, so a swipe that
+// starts elsewhere on the bar scrolls the page. The bar sits in the flow above
+// the card's inert content, one touch target high on every card, so it hides
+// no part of the card and the bars of cards side by side line up. The resize
+// handle (`ResizeHandle.tsx`) starts below the bar, so keep the two heights
+// together.
 
 const arrowDirections: Readonly<Record<string, Direction>> = {
   ArrowUp: 'up',
