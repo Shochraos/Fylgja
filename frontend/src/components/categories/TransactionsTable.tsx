@@ -83,7 +83,7 @@ export function TransactionsTable({
               />
             )}
           </TableHead>
-          <TableHead aria-sort={sort === 'newest' ? 'descending' : 'ascending'} className="hidden @2xl/main:table-cell">
+          <TableHead aria-sort={sort === 'newest' ? 'descending' : 'ascending'} className="hidden @2xl/card:table-cell">
             <button
               type="button"
               className="inline-flex items-center gap-1 rounded-sm font-medium hover:text-foreground"
@@ -94,7 +94,7 @@ export function TransactionsTable({
             </button>
           </TableHead>
           <TableHead>Description</TableHead>
-          <TableHead className="hidden @2xl/main:table-cell">Category</TableHead>
+          <TableHead className="hidden @2xl/card:table-cell">Category</TableHead>
           <TableHead>
             <span className="block text-right">Amount</span>
           </TableHead>
@@ -170,7 +170,7 @@ function EntryRow({ entry, category, categories, onPick, onCreate, showAccount, 
           />
         )}
       </TableCell>
-      <TableCell className="hidden w-px @2xl/main:table-cell">
+      <TableCell className="hidden w-px @2xl/card:table-cell">
         <span className="whitespace-nowrap text-muted-foreground tabular-nums">{date}</span>
       </TableCell>
       <TableCell className="w-full max-w-0">
@@ -183,10 +183,10 @@ function EntryRow({ entry, category, categories, onPick, onCreate, showAccount, 
           ) : null}
         </div>
         <MetaLine date={date} account={showAccount ? entry.account.displayName : null} />
-        {picker === null ? null : <div className="mt-1.5 @2xl/main:hidden">{picker}</div>}
+        {picker === null ? null : <div className="mt-1.5 @2xl/card:hidden">{picker}</div>}
       </TableCell>
-      <TableCell className="hidden w-px @2xl/main:table-cell">{picker}</TableCell>
-      <TableCell className="w-px align-top @2xl/main:align-middle">
+      <TableCell className="hidden w-px @2xl/card:table-cell">{picker}</TableCell>
+      <TableCell className="w-px align-top @2xl/card:align-middle">
         {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}
         <span className={cn('block text-right font-medium whitespace-nowrap tabular-nums', rises && 'text-positive')}>
           {signed(entry.amountMinor, entry.currency)}
@@ -202,7 +202,7 @@ function MetaLine({ date, account }: { readonly date: string | null; readonly ac
   return (
     <div className="truncate text-xs text-muted-foreground">
       {date === null ? null : (
-        <span className="tabular-nums @2xl/main:hidden">
+        <span className="tabular-nums @2xl/card:hidden">
           {date}
           {account === null ? null : ' · '}
         </span>

@@ -60,25 +60,25 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
   return (
     <ul aria-label={label} className="flex flex-col divide-y text-sm">
       {ranked.map((slice) => (
-        <li key={slice.key} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 py-2 @2xl/main:grid-cols-12">
-          <span className="truncate @2xl/main:col-span-3">{slice.label}</span>
-          <span className="text-right font-medium tabular-nums @2xl/main:order-3 @2xl/main:col-span-2">
+        <li key={slice.key} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 py-2 @2xl/card:grid-cols-12">
+          <span className="truncate @2xl/card:col-span-3">{slice.label}</span>
+          <span className="text-right font-medium tabular-nums @2xl/card:order-3 @2xl/card:col-span-2">
             {shown(slice.minor.toString(), currency)}
           </span>
-          <span className="col-span-2 h-2 overflow-hidden rounded-full bg-muted @2xl/main:order-2 @2xl/main:col-span-5">
+          <span className="col-span-2 h-2 overflow-hidden rounded-full bg-muted @2xl/card:order-2 @2xl/card:col-span-5">
             <span
               className={cn('block h-full w-(--bar) rounded-full', sliceSwatch(slice))}
               style={{ '--bar': barWidth(slice.minor, largest?.minor ?? 0n) } as CSSProperties}
             />
           </span>
-          <span className="col-span-2 text-xs tabular-nums @2xl/main:order-4 @2xl/main:col-span-2 @2xl/main:text-right">
+          <span className="col-span-2 text-xs tabular-nums @2xl/card:order-4 @2xl/card:col-span-2 @2xl/card:text-right">
             {slice.kind === 'pending' ? null : <Change slice={slice} comparison={comparison} currency={currency} />}
           </span>
         </li>
       ))}
       {income.map((slice) => (
-        <li key={slice.key} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 py-2 @2xl/main:grid-cols-12">
-          <span className="truncate @2xl/main:col-span-3">{slice.label}</span>
+        <li key={slice.key} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 py-2 @2xl/card:grid-cols-12">
+          <span className="truncate @2xl/card:col-span-3">{slice.label}</span>
           <IncomeAmount minor={-slice.minor} currency={currency} />
         </li>
       ))}
@@ -89,7 +89,7 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
 function IncomeAmount({ minor, currency }: { readonly minor: bigint; readonly currency: string }) {
   const signed = useShownChange();
   return (
-    <span className="text-right font-medium text-positive tabular-nums @2xl/main:order-3 @2xl/main:col-span-2 @2xl/main:col-start-9">
+    <span className="text-right font-medium text-positive tabular-nums @2xl/card:order-3 @2xl/card:col-span-2 @2xl/card:col-start-9">
       {signed(minor.toString(), currency)}
     </span>
   );

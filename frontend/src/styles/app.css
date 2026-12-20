@@ -4,6 +4,8 @@
 @import "@fontsource/ibm-plex-sans/400.css";
 @import "@fontsource/ibm-plex-sans/500.css";
 @import "@fontsource/ibm-plex-sans/600.css";
+/* The card grid's own rules, static under the page CSP; in a layer, so utilities on the grid win. */
+@import "react-grid-layout/css/styles.css" layer(components);
 
 @custom-variant dark (&:is(.dark *));
 
@@ -644,11 +646,58 @@
   }
 }
 
-/* The dashboard's middle grid while Coming up shows (DashboardGrid.tsx): net worth
-   keeps its own height in the first row and the second row takes any extra height
-   of banks and accounts beside them, so Coming up stays one gap below net worth. */
-@container main (width >= 48rem) {
-  [data-dashboard-columns] {
-    grid-template-rows: auto 1fr;
+@layer components {
+  /* A card on the card grid (CardGrid.tsx) clips content that grows past its box
+     until the grid, a frame later, moves the cards below it; without the clip the
+     grown card shows over its neighbour for that frame. The margin keeps shadows
+     and focus rings at the card's edge; it applies only when both axes clip, so
+     the sides clip too, where the card gap leaves room for it. Edit mode drops
+     the clip, so the resize handle can stand on the card's edge. */
+  .card-grid-item {
+    overflow: clip;
+    overflow-clip-margin: 0.25rem;
+  }
+
+  /* Each grid item ends one card gap below its card, the last one too. The grid
+     (CardGridBody.tsx) takes that gap back with a negative margin, but its box
+     still reaches past it and made the page taller by the gap less `main`'s
+     bottom padding. The box around it clips there, so it no longer does; the
+     margin keeps the cards' shadows and focus rings, and applies only when
+     both axes clip. Edit mode drops the clip, so the resize handles on the
+     cards' right edges and a card dragged below the others show whole. */
+  .card-grid-end {
+    overflow: clip;
+    overflow-clip-margin: 0.25rem;
+  }
+
+  /* Where a dragged or resized card will land in edit mode. The placeholder is a
+     grid item, so its box includes the gap below the card (`gap-6`,
+     `@xl/main:gap-8`); the mark covers the card's part only. */
+  .react-grid-item.react-grid-placeholder {
+    background: none;
+    opacity: 1;
+  }
+  .react-grid-item.react-grid-placeholder::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 1.5rem;
+    border: 2px dashed color-mix(in oklch, var(--primary) 60%, transparent);
+    border-radius: var(--radius-xl);
+    background: color-mix(in oklch, var(--primary) 8%, transparent);
+  }
+  @container main (min-width: 36rem) {
+    .react-grid-item.react-grid-placeholder::before {
+      bottom: 2rem;
+    }
+  }
+  /* The library glides its placeholder; not for a user who asks for reduced motion. */
+  @media (prefers-reduced-motion: reduce) {
+    .react-grid-item.react-grid-placeholder {
+      transition: none;
+    }
+  }
+  /* The card being dragged lifts above the others. */
+  .react-grid-item.react-draggable-dragging [data-card-frame] {
+    box-shadow: 0 12px 24px -8px oklch(0 0 0 / 0.25);
   }
 }

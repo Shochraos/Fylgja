@@ -13,7 +13,15 @@ import {
   fixtureSharedGroup,
   type OverviewResponse,
 } from './support/fixtures';
-import { defaultMockApi, forecastApi, type MockedApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import {
+  defaultMockApi,
+  fixtureDefaultLayouts,
+  forecastApi,
+  type MockedApi,
+  type MockReply,
+  type MockRequest,
+  mockApi,
+} from './support/mock-api';
 
 // The forecast page's right panel against the mocked API: the horizon slider,
 // the spending basis, the assumptions and the planned events.
@@ -44,7 +52,9 @@ function storedForecastOptions(initial: ForecastViewOptions) {
   const defaultWrite = defaultMockApi['PUT /api/preferences/views/:page'];
   return {
     'GET /api/preferences/views/:page': (request: MockRequest) =>
-      request.params.page === 'forecast' ? ok({ options }) : (defaultRead?.(request) ?? ok(null)),
+      request.params.page === 'forecast'
+        ? ok({ options, defaultLayout: fixtureDefaultLayouts.forecast })
+        : (defaultRead?.(request) ?? ok(null)),
     'PUT /api/preferences/views/:page': (request: MockRequest) => {
       if (request.params.page !== 'forecast') return defaultWrite?.(request) ?? ok(null);
       options = request.body as ForecastViewOptions;
@@ -62,7 +72,7 @@ const dashboardOptions = (changes: Partial<DashboardViewOptions> = {}): Dashboar
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
-  sections: { recentTransactions: true, comingUp: true },
+  layout: null,
   ...changes,
 });
 
@@ -98,7 +108,10 @@ test.beforeEach(async ({ page }) => {
 
 test('the slider and the toggle show one horizon, and a slider step or drag saves and reads once', async ({ page }) => {
   const reads = summaryReads(page);
-  const api = await mockApi(page, { ...forecastApi({ today }).handlers, ...storedForecastOptions({ panelOpen: true, horizon: 5 }) });
+  const api = await mockApi(page, {
+    ...forecastApi({ today }).handlers,
+    ...storedForecastOptions({ panelOpen: true, horizon: 5, layout: null }),
+  });
   await page.goto('/forecast');
 
   const horizon = section(page, 'Horizon');
@@ -729,13 +742,15 @@ test('trend accounts the forecast cannot read leave out the spending basis, and 
     'GET /api/overview': () => ok(overview),
     'GET /api/preferences/views/:page': (request: MockRequest) =>
       request.params.page === 'dashboard'
-        ? ok({ options: dashboardOptions({ trendAccounts: [viewed] }) })
+        ? ok({ options: dashboardOptions({ trendAccounts: [viewed] }), defaultLayout: fixtureDefaultLayouts.dashboard })
         : (defaultRead?.(request) ?? ok(null)),
   });
   await page.goto('/forecast');
 
   await expect(main(page).getByRole('heading', { name: 'No forecast for these accounts', level: 2 })).toBeVisible();
-  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(['Horizon', 'Assumptions', 'Planned events']);
+  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(['Layout', 'Horizon', 'Assumptions', 'Planned events']);
+  // Without a forecast there are no cards to arrange.
+  await expect(section(page, 'Layout').getByRole('button', { name: 'Edit layout' })).toHaveAttribute('aria-disabled', 'true');
   await expect(section(page, 'Spending basis')).toHaveCount(0);
   await expect(section(page, 'Assumptions').getByRole('textbox', { name: 'Monthly income' })).toBeVisible();
 

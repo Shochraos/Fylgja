@@ -20,7 +20,8 @@ import { NetWorthHistoryChart } from './NetWorthHistoryChart';
 
 // The dashboard's net worth: the total per currency with its change since the
 // last month end, the month-end history of the first currency, the assets'
-// allocation and the breakdown by bucket.
+// allocation and the breakdown by bucket. The smallest size step leaves the
+// history out.
 
 const historyMonths = { '6m': 6, '12m': 12, '24m': 24, all: 36 } as const satisfies Record<DashboardViewOptions['history'], HistoryMonths>;
 
@@ -28,9 +29,11 @@ interface NetWorthCardProps {
   readonly options: DashboardViewOptions;
   /** The overview the page already read with the same counted buckets. */
   readonly overview: Overview;
+  /** The card's size step: no history at 0, a taller history at 2. */
+  readonly step: number;
 }
 
-export function NetWorthCard({ options, overview }: NetWorthCardProps) {
+export function NetWorthCard({ options, overview, step }: NetWorthCardProps) {
   const headingId = useId();
   const locale = useLocale();
   const today = todayInBerlin();
@@ -64,7 +67,9 @@ export function NetWorthCard({ options, overview }: NetWorthCardProps) {
                 Not counted: {new Intl.ListFormat(locale, { type: 'conjunction' }).format(missingNames)}, no balance yet.
               </p>
             )}
-            {first === undefined ? null : <History options={options} currency={first.currency} today={today} />}
+            {first === undefined || step <= 0 ? null : (
+              <History options={options} currency={first.currency} today={today} tall={step > 1} />
+            )}
             {totals.map((total) => (
               <Breakdown key={total.currency} total={total} overview={overview} named={totals.length > 1} />
             ))}
@@ -108,10 +113,12 @@ interface HistoryProps {
   readonly options: DashboardViewOptions;
   readonly currency: string;
   readonly today: string;
+  /** The taller history of the largest size step. */
+  readonly tall: boolean;
 }
 
 /** The month-end history of `currency`, with its own loading and error states. */
-function History({ options, currency, today }: HistoryProps) {
+function History({ options, currency, today, tall }: HistoryProps) {
   const history = useNetWorthHistory(historyMonths[options.history], {
     investments: options.countInvestments,
     liabilities: options.subtractCreditCards,
@@ -119,7 +126,7 @@ function History({ options, currency, today }: HistoryProps) {
   if (history.isPending) {
     return (
       <div role="status" aria-busy="true" aria-label="Net worth history, loading">
-        <Skeleton className="h-32 w-full" />
+        <Skeleton className={tall ? 'h-48 w-full' : 'h-32 w-full'} />
       </div>
     );
   }
@@ -133,7 +140,9 @@ function History({ options, currency, today }: HistoryProps) {
     );
   }
   const bars = historyBars(history.data.points, currency);
-  return bars.length === 0 ? null : <NetWorthHistoryChart bars={bars} currency={currency} today={today} />;
+  return bars.length === 0 ? null : (
+    <NetWorthHistoryChart bars={bars} currency={currency} today={today} heightClassName={tall ? 'h-48' : 'h-32'} />
+  );
 }
 
 const otherBuckets = [

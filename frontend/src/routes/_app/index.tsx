@@ -1,26 +1,32 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { type ReactElement, useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { AccountCard } from '@/components/dashboard/AccountCard';
 import { AccountsCard } from '@/components/dashboard/AccountsCard';
-import { DashboardGrid, DashboardGridSkeleton } from '@/components/dashboard/DashboardGrid';
 import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
+import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
 import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
 import { UpcomingCard } from '@/components/dashboard/UpcomingCard';
+import { CardGrid } from '@/components/layout/CardGrid';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { useChooseAccounts } from '@/hooks/use-choose-accounts';
+import { type ChooseAccounts, useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
+import { type AccountCardAccount, accountCardAccounts } from '@/lib/account-card-accounts';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
+import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
+import { cardName } from '@/lib/card-layout/card-types';
+import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
+import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
-import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
+import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 
 // The dashboard. A failed OIDC link lands here signed in as `/?error=<reason>`:
 // the alert stays while the param leaves the URL, so a reload does not show it
@@ -55,15 +61,21 @@ function Dashboard() {
 /** Waits for the page's view options, which decide what the figures count. */
 function DashboardBody() {
   const view = useViewOptions('dashboard');
-  if (view.options !== undefined) return <DashboardContent options={view.options} />;
+  if (view.options !== undefined && view.layout !== undefined) return <DashboardContent options={view.options} layout={view.layout} />;
   if (view.isError) {
     return <ErrorAlert title="Dashboard could not be loaded" message={messageFor(reasonOf(view.error))} onRetry={view.retry} />;
   }
-  return <DashboardGridSkeleton />;
+  return <DashboardSkeleton />;
+}
+
+interface DashboardContentProps {
+  readonly options: DashboardViewOptions;
+  /** The layout the page shows. */
+  readonly layout: CardLayout;
 }
 
 /** The cards, or the first-run state while the user sees no item at all. */
-function DashboardContent({ options }: { readonly options: DashboardViewOptions }) {
+function DashboardContent({ options, layout }: DashboardContentProps) {
   const queryClient = useQueryClient();
   const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
   // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
@@ -74,11 +86,14 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
   const [added, setAdded] = useState<string | null>(null);
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const addBank = () => setAdding(true);
+  const editor = useLayoutEditor('dashboard');
+  // While editing, the draft's Coming up step decides the count, so the projection keeps sharing the card's read.
+  const upcomingLimit = upcomingLimitOf(editor.draft ?? layout);
 
   return (
     <>
       {overview.isPending ? (
-        <DashboardGridSkeleton />
+        <DashboardSkeleton />
       ) : overview.isError ? (
         <ErrorAlert
           title="Dashboard could not be loaded"
@@ -92,19 +107,9 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
         </>
       ) : (
         <DashboardGrid
-          trend={<MonthTrendCard options={options} overview={overview.data} />}
-          netWorth={<NetWorthCard options={options} overview={overview.data} />}
-          banks={<AccountsCard overview={overview.data} onAddBank={addBank} choice={choice} />}
-          upcoming={
-            options.sections.comingUp && ownsBankAccount(overview.data) ? (
-              <UpcomingCard overview={overview.data} trendAccounts={options.trendAccounts} />
-            ) : null
-          }
-          recent={
-            options.sections.recentTransactions && ownsBankAccount(overview.data) ? (
-              <RecentTransactionsCard overview={overview.data} />
-            ) : null
-          }
+          layout={layout}
+          editor={editor}
+          context={{ options, overview: overview.data, onAddBank: addBank, choice, upcomingLimit }}
         />
       )}
       <AddBankDialog
@@ -120,4 +125,78 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
       <ChooseAccountsDialog {...choice.dialog} />
     </>
   );
+}
+
+interface DashboardCardContext {
+  readonly options: DashboardViewOptions;
+  readonly overview: Overview;
+  readonly onAddBank: () => void;
+  readonly choice: ChooseAccounts;
+  /** Coming up's entry count, which the cash balance's projection shares. */
+  readonly upcomingLimit: number;
+}
+
+interface DashboardGridProps {
+  readonly layout: CardLayout;
+  readonly editor: LayoutEditor;
+  readonly context: DashboardCardContext;
+}
+
+/** The dashboard's cards on the card grid; Account cards show the owned bank accounts of the overview. */
+function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
+  const { overview } = context;
+  const accounts = accountCardAccounts(overview);
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+  return (
+    <CardGrid
+      page="dashboard"
+      layout={layout}
+      editor={editor}
+      ownsBankAccount={ownsBankAccount(overview)}
+      nameOf={(card) => cardName(card, card.account === undefined ? undefined : byId.get(card.account)?.label)}
+      accounts={accounts.map(({ id, label, detail }) => ({ id, label, detail }))}
+      render={(card) => dashboardCard(card, context, byId)}
+    />
+  );
+}
+
+/**
+ * Coming up's entry count at its size step, or the count of its default step without the card: the cash balance's
+ * projection reads the same answer, so the page asks for it once.
+ */
+function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: string; readonly step: number }[] }): number {
+  const comingUp = layout.cards.find((card) => card.type === 'comingUp');
+  return atStep(comingUpLimits, comingUp?.step ?? 1);
+}
+
+/**
+ * What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their
+ * own, and an Account card nothing without its account among `accounts`.
+ */
+function dashboardCard(
+  card: { readonly type: string; readonly step: number; readonly account?: string | undefined },
+  { options, overview, onAddBank, choice, upcomingLimit }: DashboardCardContext,
+  accounts: ReadonlyMap<string, AccountCardAccount>,
+): ReactElement | null {
+  switch (card.type) {
+    case 'cashBalance':
+      return <MonthTrendCard options={options} overview={overview} step={card.step} upcomingLimit={upcomingLimit} />;
+    case 'netWorth':
+      return <NetWorthCard options={options} overview={overview} step={card.step} />;
+    case 'banks':
+      return <AccountsCard overview={overview} onAddBank={onAddBank} choice={choice} step={card.step} />;
+    case 'comingUp':
+      return ownsBankAccount(overview) ? (
+        <UpcomingCard overview={overview} trendAccounts={options.trendAccounts} limit={upcomingLimit} />
+      ) : null;
+    case 'recentTransactions':
+      return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} step={card.step} /> : null;
+    case 'account': {
+      // An account no longer among the owned bank accounts shows nothing, so the next Done leaves its card out.
+      const account = card.account === undefined ? undefined : accounts.get(card.account);
+      return account === undefined ? null : <AccountCard account={account} step={card.step} />;
+    }
+    default:
+      return null;
+  }
 }

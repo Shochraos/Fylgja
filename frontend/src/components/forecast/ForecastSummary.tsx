@@ -22,7 +22,8 @@ import { NetWorthForecastChart } from './NetWorthForecastChart';
 
 // The forecast page's summary: the net worth at the horizon with its change
 // from today, the basis and assumptions behind it, four stats, the horizon
-// toggle and the chart of past and forecast net worth.
+// toggle and the chart of past and forecast net worth. The size step sets the
+// chart's height.
 
 /** The horizons the toggle offers; the panel's slider reaches every month from 1 to 36. */
 const horizons = [3, 6, 12, 24, 36] as const;
@@ -41,9 +42,11 @@ interface ForecastSummaryProps {
   readonly buckets: CountedBuckets;
   /** The overview the page read with the same buckets: the names of the items the forecast leaves out. */
   readonly overview: Overview;
+  /** The card's size step: the chart's height. */
+  readonly step: number;
 }
 
-export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, overview }: ForecastSummaryProps) {
+export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, overview, step }: ForecastSummaryProps) {
   const headingId = useId();
   const locale = useLocale();
   const shown = useShownAmount();
@@ -67,7 +70,7 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
         </div>
         <CardContent>
           <div className="flex flex-col gap-5">
-            <div className="flex flex-col gap-4 @5xl/main:flex-row @5xl/main:items-end @5xl/main:justify-between">
+            <div className="flex flex-col gap-4 @5xl/card:flex-row @5xl/card:items-end @5xl/card:justify-between">
               <div className="shrink-0">
                 <HeadlineAmount amountMinor={summary.netWorthMinor} currency={currency} />
                 <Change forecast={forecast} by={formatMonth(horizonMonth, locale, 'long')} />
@@ -79,7 +82,7 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
                 Not counted: {new Intl.ListFormat(locale, { type: 'conjunction' }).format(missingNames)}, no balance yet.
               </p>
             )}
-            <Chart forecast={forecast} buckets={buckets} />
+            <Chart forecast={forecast} buckets={buckets} step={step} />
           </div>
         </CardContent>
       </Card>
@@ -153,7 +156,7 @@ function Stats({ forecast }: { readonly forecast: ReadyForecast }) {
   // The lowest cash of the horizon is its month's low, so that month says whether it falls below the warning.
   const warns = forecast.months.find(({ month }) => lowestCash.day.startsWith(month))?.belowWarning === true;
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/main:grid-cols-4 @5xl/main:gap-x-8 @5xl/main:whitespace-nowrap">
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/card:grid-cols-4 @5xl/card:gap-x-8 @5xl/card:whitespace-nowrap">
       <Stat label="Likely range">{`${compact(summary.lowMinor)} to ${compact(summary.highMinor)}`}</Stat>
       <Stat label="Saved per month">{signed(summary.savedPerMonthMinor, currency)}</Stat>
       <Stat label="Investment growth">{signed(summary.investmentGrowthMinor, currency)}</Stat>
@@ -185,12 +188,21 @@ function Stat({ label, children, warns = false }: StatProps) {
 }
 
 /** The chart over the last month ends' net worth, with its own loading and error states. */
-function Chart({ forecast, buckets }: { readonly forecast: ReadyForecast; readonly buckets: CountedBuckets }) {
+function Chart({
+  forecast,
+  buckets,
+  step,
+}: {
+  readonly forecast: ReadyForecast;
+  readonly buckets: CountedBuckets;
+  /** The card's size step: the chart's height, step 1 as before steps. */
+  readonly step: number;
+}) {
   const history = useNetWorthHistory(pastMonths, buckets);
   if (history.isPending) {
     return (
       <div role="status" aria-busy="true" aria-label="Net worth forecast chart, loading">
-        <Skeleton className="h-52 w-full @2xl/main:h-64" />
+        <Skeleton className={step <= 0 ? 'h-48 w-full' : step === 1 ? 'h-52 w-full @2xl/card:h-64' : 'h-72 w-full @2xl/card:h-88'} />
       </div>
     );
   }
@@ -203,5 +215,11 @@ function Chart({ forecast, buckets }: { readonly forecast: ReadyForecast; readon
       />
     );
   }
-  return <NetWorthForecastChart history={historyBars(history.data.points, forecast.currency)} forecast={forecast} />;
+  return (
+    <NetWorthForecastChart
+      history={historyBars(history.data.points, forecast.currency)}
+      forecast={forecast}
+      heightClassName={step <= 0 ? 'h-48' : step === 1 ? 'h-60 @2xl/card:h-72' : 'h-72 @2xl/card:h-88'}
+    />
+  );
 }

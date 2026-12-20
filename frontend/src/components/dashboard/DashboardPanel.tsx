@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { LayoutPanelSection } from '@/components/layout/LayoutPanelSection';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
@@ -15,11 +16,10 @@ import { useShownAmount } from '@/lib/shown-amount';
 import { type BankAccount, isFixedChoice, toggledTrendAccounts, trendChoice } from '@/lib/trend-account-choice';
 import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } from '@/lib/view-options';
 
-// The dashboard's page settings: which accounts the trend sums and what its
-// chart shows, what the net worth counts and how far back its history goes,
-// which sections show, and a reset. Every change saves the whole options
-// object at once (`view-options.ts`); while a reset runs, every control is
-// inactive.
+// The dashboard's page settings: the layout's edit mode, which accounts the
+// trend sums and what its chart shows, what the net worth counts and how far
+// back its history goes, and a reset. Every change saves the whole options object at once
+// (`view-options.ts`); while a reset runs, every control is inactive.
 
 type History = DashboardViewOptions['history'];
 type Change = ViewOptionsControl<DashboardViewOptions>['change'];
@@ -49,6 +49,7 @@ export function DashboardPanel() {
   const { options, change, resetting: inactive } = view;
   return (
     <>
+      <LayoutPanelSection />
       <PagePanelSection title="Trend">
         <TrendAccounts options={options} change={change} inactive={inactive} />
         <OptionSwitch
@@ -85,20 +86,6 @@ export function DashboardPanel() {
           onChange={(on) => change({ subtractCreditCards: on })}
         />
         <HistorySelect history={options.history} change={change} inactive={inactive} />
-      </PagePanelSection>
-      <PagePanelSection title="Sections">
-        <OptionSwitch
-          label="Recent transactions"
-          checked={options.sections.recentTransactions}
-          inactive={inactive}
-          onChange={(on) => change({ sections: { ...options.sections, recentTransactions: on } })}
-        />
-        <OptionSwitch
-          label="Coming up"
-          checked={options.sections.comingUp}
-          inactive={inactive}
-          onChange={(on) => change({ sections: { ...options.sections, comingUp: on } })}
-        />
         <Button type="button" variant="outline" size="sm" className="self-start" aria-disabled={inactive} onClick={view.reset}>
           Reset this page
         </Button>

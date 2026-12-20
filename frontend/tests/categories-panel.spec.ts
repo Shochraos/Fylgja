@@ -9,7 +9,7 @@ import {
   type SpendingTotal,
   type ViewOptionsResponse,
 } from './support/fixtures';
-import { categoryApi, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The Categories page's right panel against the stateful category mock on a
 // pinned 18 Nov 2026: the category list with this month's figures, the
@@ -255,11 +255,13 @@ test.describe('chart options', () => {
 
   test('each switch saves the view options and changes the chart', async ({ page }) => {
     const stored: { options: ViewOptionsResponse['options'] } = {
-      options: { panelOpen: true, groupSmallShares: true, includePending: false },
+      options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null },
     };
     const { writes } = await openPage(page, {
       'GET /api/preferences/views/:page': ({ params }) =>
-        params.page === 'categories' ? ok({ options: stored.options }) : { status: 404, json: { error: 'notFound' } },
+        params.page === 'categories'
+          ? ok({ options: stored.options, defaultLayout: fixtureDefaultLayouts.categories })
+          : { status: 404, json: { error: 'notFound' } },
       'PUT /api/preferences/views/:page': ({ body }) => {
         stored.options = body as ViewOptionsResponse['options'];
         return ok({ options: stored.options });
@@ -281,8 +283,8 @@ test.describe('chart options', () => {
 
     await expect.poll(() => viewWrites().length).toBe(2);
     expect(viewWrites()).toEqual([
-      { panelOpen: true, groupSmallShares: false, includePending: false },
-      { panelOpen: true, groupSmallShares: false, includePending: true },
+      { panelOpen: true, groupSmallShares: false, includePending: false, layout: null },
+      { panelOpen: true, groupSmallShares: false, includePending: true, layout: null },
     ]);
   });
 });

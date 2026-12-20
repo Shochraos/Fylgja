@@ -13,7 +13,7 @@ import {
   fixtureNotEnoughHistory,
   fixtureSharedGroup,
 } from './support/fixtures';
-import { defaultMockApi, forecastApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import { defaultMockApi, fixtureDefaultLayouts, forecastApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The forecast page against the mocked API.
 
@@ -33,7 +33,7 @@ function storedForecastOptions(initial: ForecastViewOptions) {
       'GET /api/preferences/views/:page': (request: MockRequest) => {
         if (request.params.page !== 'forecast') return defaultRead?.(request) ?? ok(null);
         store.reads += 1;
-        return ok({ options: store.options });
+        return ok({ options: store.options, defaultLayout: fixtureDefaultLayouts.forecast });
       },
       'PUT /api/preferences/views/:page': (request: MockRequest) => {
         if (request.params.page !== 'forecast') return defaultWrite?.(request) ?? ok(null);
@@ -45,7 +45,7 @@ function storedForecastOptions(initial: ForecastViewOptions) {
 }
 
 test('the panel toggle saves panelOpen in the forecast options, and a reload keeps the panel closed', async ({ page }) => {
-  const stored = storedForecastOptions({ panelOpen: true, horizon: 12 });
+  const stored = storedForecastOptions({ panelOpen: true, horizon: 12, layout: null });
   const api = await mockApi(page, stored.handlers);
   await page.goto('/forecast');
   await expect(panel(page)).toBeVisible();
@@ -55,7 +55,7 @@ test('the panel toggle saves panelOpen in the forecast options, and a reload kee
   await expect(panel(page)).toHaveCount(0);
   await expect
     .poll(() => api.writes.map(({ method, path, body }) => ({ request: `${method} ${path}`, body })))
-    .toEqual([{ request: 'PUT /api/preferences/views/forecast', body: { panelOpen: false, horizon: 12 } }]);
+    .toEqual([{ request: 'PUT /api/preferences/views/forecast', body: { panelOpen: false, horizon: 12, layout: null } }]);
 
   const readsBefore = stored.store.reads;
   await page.reload();
@@ -108,7 +108,7 @@ const dashboardOptions = (changes: Partial<DashboardViewOptions> = {}): Dashboar
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
-  sections: { recentTransactions: true, comingUp: true },
+  layout: null,
   ...changes,
 });
 
@@ -180,7 +180,7 @@ test.describe('summary', () => {
     await horizon(page).getByRole('radio', { name: '24 months' }).click();
     await expect
       .poll(() => api.writes.map(({ method, path, body }) => ({ request: `${method} ${path}`, body })))
-      .toEqual([{ request: 'PUT /api/preferences/views/forecast', body: { panelOpen: true, horizon: 24 } }]);
+      .toEqual([{ request: 'PUT /api/preferences/views/forecast', body: { panelOpen: true, horizon: 24, layout: null } }]);
     await expect
       .poll(() => reads)
       .toContainEqual({ months: '24', accounts: defaultTrendAccounts, investments: 'true', liabilities: 'true' });
@@ -213,7 +213,7 @@ test.describe('summary', () => {
       ...forecastApi({ today }).handlers,
       'GET /api/preferences/views/:page': (request: MockRequest) =>
         request.params.page === 'dashboard'
-          ? ok({ options: dashboardOptions({ trendAccounts: [viewedAccount] }) })
+          ? ok({ options: dashboardOptions({ trendAccounts: [viewedAccount] }), defaultLayout: fixtureDefaultLayouts.dashboard })
           : (defaultRead?.(request) ?? ok(null)),
     });
     await page.goto('/forecast');
@@ -512,7 +512,7 @@ test.describe('month grid and calendar', () => {
   });
 
   test('a smaller horizon that drops the chosen month returns the calendar to the current month', async ({ page }) => {
-    const stored = storedForecastOptions({ panelOpen: true, horizon: 24 });
+    const stored = storedForecastOptions({ panelOpen: true, horizon: 24, layout: null });
     const days = daysApi();
     await mockApi(page, { ...forecastApi({ today }).handlers, ...days.handlers, ...stored.handlers });
     await page.goto('/forecast');

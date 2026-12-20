@@ -23,7 +23,9 @@ import { AccountItem, type OverviewItem } from './AccountItem';
 
 // The groups of the dashboard's banks card: a bank login the user holds (its
 // sync state and next action), a bank group without such a login (read-only),
-// a manual bank (Update balances) and the items another user shares.
+// a manual bank (Update balances) and the items another user shares. At the
+// banks card's small size step each group shows its header, notice and action
+// without its account rows.
 
 type Amount = { readonly amountMinor: string; readonly currency: string };
 
@@ -38,6 +40,7 @@ interface GroupFrameProps {
   readonly action?: ReactNode;
   /** A notice under the header: the approval alert or a failed action. */
   readonly notice?: ReactNode;
+  /** The account rows; empty when the card shows banks only. */
   readonly items: readonly OverviewItem[];
 }
 
@@ -93,7 +96,13 @@ function approvalTitleOf(login: BankLogin, locale: string): string {
 
 type BankGroupData = Overview['banks'][number];
 
-interface HeldLoginGroupProps {
+/** What every group takes: whether it lists its account rows. */
+interface GroupRows {
+  /** `false` at the banks card's small size step: the group shows its header, notice and action only. */
+  readonly rows: boolean;
+}
+
+interface HeldLoginGroupProps extends GroupRows {
   readonly group: BankGroupData;
   /** The login from the bank-login list, which the header and the sidebar read too. */
   readonly login: BankLogin;
@@ -101,7 +110,7 @@ interface HeldLoginGroupProps {
 }
 
 /** A bank login the user holds: its sync state, its subtotal, its items and its next action. */
-export function HeldLoginGroup({ group, login, listing }: HeldLoginGroupProps) {
+export function HeldLoginGroup({ group, login, listing, rows }: HeldLoginGroupProps) {
   const locale = useLocale();
   const wiring = useBankLoginAction(login, listing);
   const state = syncStateOf(login);
@@ -130,7 +139,7 @@ export function HeldLoginGroup({ group, login, listing }: HeldLoginGroupProps) {
         subtotals={group.subtotals}
         action={approval || wiring.action === 'none' ? null : button}
         notice={notice}
-        items={group.items}
+        items={rows ? group.items : []}
       />
       <IngSignInDialog
         {...wiring.dialogProps('signIn')}
@@ -143,7 +152,7 @@ export function HeldLoginGroup({ group, login, listing }: HeldLoginGroupProps) {
 }
 
 /** Items of a login the user does not hold (another user syncs them): a label, a read-only badge, no action. */
-export function LoginlessGroup({ group }: { readonly group: BankGroupData }) {
+export function LoginlessGroup({ group, rows }: { readonly group: BankGroupData } & GroupRows) {
   const locale = useLocale();
   const label = bankGroupLabel(group);
   const synced = group.lastCompleteSync;
@@ -162,19 +171,19 @@ export function LoginlessGroup({ group }: { readonly group: BankGroupData }) {
         )
       }
       subtotals={group.subtotals}
-      items={group.items}
+      items={rows ? group.items : []}
     />
   );
 }
 
-interface ManualBankGroupProps {
+interface ManualBankGroupProps extends GroupRows {
   readonly group: Overview['manual'][number];
   /** The same bank in the manual-account list, which Update balances edits; absent while it has no account. */
   readonly listed: ManualListingGroup | undefined;
 }
 
 /** A manual bank, or the manual accounts under no bank: the Manual badge and Update balances. */
-export function ManualBankGroup({ group, listed }: ManualBankGroupProps) {
+export function ManualBankGroup({ group, listed, rows }: ManualBankGroupProps) {
   const [updating, setUpdating] = useState(false);
   const { bank } = group;
   const canUpdate = listed !== undefined && listed.accounts.length > 0;
@@ -192,7 +201,7 @@ export function ManualBankGroup({ group, listed }: ManualBankGroupProps) {
             </Button>
           ) : null
         }
-        items={group.items}
+        items={rows ? group.items : []}
       />
       {canUpdate ? (
         // A save reads the figures again itself (`useSaveBalances`), so closing the dialog reads nothing.
@@ -203,14 +212,14 @@ export function ManualBankGroup({ group, listed }: ManualBankGroupProps) {
 }
 
 /** The items one other user shares with the signed-in user. */
-export function SharedGroup({ group }: { readonly group: Overview['shared'][number] }) {
+export function SharedGroup({ group, rows }: { readonly group: Overview['shared'][number] } & GroupRows) {
   return (
     <GroupFrame
       label="Shared with you"
       mark={<UsersIcon className="size-4" strokeWidth={1.75} />}
       {...(group.sharedBy === null ? {} : { byline: group.sharedBy.displayName })}
       subtotals={[]}
-      items={group.items}
+      items={rows ? group.items : []}
     />
   );
 }

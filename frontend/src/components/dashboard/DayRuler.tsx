@@ -12,7 +12,7 @@ const columns: Readonly<Record<number, string>> = {
   31: 'grid-cols-31',
 };
 
-/** Days labelled at every width; below 42rem of `main` the others go. */
+/** Days labelled at every width; below 42rem of the card the others go. */
 const alwaysLabelled = new Set([1, 5, 10, 15, 20, 25, 30]);
 
 interface DayRulerProps {
@@ -40,7 +40,7 @@ export function DayRuler({ days, today }: DayRulerProps) {
               isToday ? 'bg-primary/15 font-semibold text-foreground' : isWeekend(day) ? 'bg-muted' : null,
             )}
           >
-            <span className={alwaysLabelled.has(number) ? undefined : '@max-2xl/main:hidden'}>{number}</span>
+            <span className={alwaysLabelled.has(number) ? undefined : '@max-2xl/card:hidden'}>{number}</span>
           </li>
         );
       })}

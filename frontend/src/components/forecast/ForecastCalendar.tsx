@@ -22,7 +22,7 @@ import { entryKinds, KindIcon, kindOrder } from './forecast-kinds';
 // The days of one forecast month: a Monday-first grid with the projected cash
 // and the scheduled entries of each day, the lowest day marked, and below
 // `@5xl` an agenda of the entries. Previous and next move within the months
-// the forecast lists.
+// the forecast lists. The small size step shows only the agenda.
 
 type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
 
@@ -33,9 +33,11 @@ interface ForecastCalendarProps {
   readonly onMonth: (month: string) => void;
   /** The cash accounts the forecast reads. */
   readonly accounts: readonly string[];
+  /** The card's size step: 0 lists the entries instead of the day grid. */
+  readonly step: number;
 }
 
-export function ForecastCalendar({ forecast, month, onMonth, accounts }: ForecastCalendarProps) {
+export function ForecastCalendar({ forecast, month, onMonth, accounts, step }: ForecastCalendarProps) {
   const headingId = useId();
   const locale = useLocale();
   const days = useForecastDays(month, accounts, true);
@@ -89,18 +91,22 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts }: Forecas
         </CardHeader>
         <CardContent>
           {ready !== undefined ? (
-            <div className="flex flex-col gap-4">
-              <Legend />
-              <MonthDays month={month} days={ready} headingId={headingId} />
-              <ForecastAgenda month={month} days={ready.days} currency={ready.currency} />
-            </div>
+            step > 0 ? (
+              <div className="flex flex-col gap-4">
+                <Legend />
+                <MonthDays month={month} days={ready} headingId={headingId} />
+                <ForecastAgenda month={month} days={ready.days} currency={ready.currency} alone={false} />
+              </div>
+            ) : (
+              <ForecastAgenda month={month} days={ready.days} currency={ready.currency} alone />
+            )
           ) : days.data?.status === 'notEnoughHistory' ? (
             <p className="text-sm text-muted-foreground">Not enough history yet</p>
           ) : days.isError ? (
             <ErrorAlert title="Month could not be loaded" message={messageFor(reasonOf(days.error))} onRetry={() => void days.refetch()} />
           ) : (
             <div role="status" aria-busy="true" aria-label={`${title}, loading`}>
-              <Skeleton className="h-72 w-full @3xl/main:h-176" />
+              <Skeleton className={step > 0 ? 'h-72 w-full @3xl/card:h-176' : 'h-40 w-full'} />
             </div>
           )}
         </CardContent>
@@ -131,8 +137,8 @@ function Legend() {
       {kindOrder.map((kind) => (
         <li key={kind} className="flex items-center gap-1.5">
           {/* The mark the days use: a dot below @3xl, a chip with the kind's icon from @3xl. */}
-          <span className={cn('size-2 rounded-full @3xl/main:hidden', entryKinds[kind].dot)} />
-          <span className={cn('hidden size-4 items-center justify-center rounded-sm @3xl/main:flex', entryKinds[kind].chip)}>
+          <span className={cn('size-2 rounded-full @3xl/card:hidden', entryKinds[kind].dot)} />
+          <span className={cn('hidden size-4 items-center justify-center rounded-sm @3xl/card:flex', entryKinds[kind].chip)}>
             <KindIcon kind={kind} labelled={false} className="size-3" />
           </span>
           {entryKinds[kind].label}

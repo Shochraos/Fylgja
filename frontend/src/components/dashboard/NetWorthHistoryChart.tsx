@@ -4,6 +4,7 @@ import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import type { HistoryBar } from '@/lib/net-worth-figures';
 import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
+import { cn } from '@/lib/utils';
 
 // The net worth at each month end and today, one bar per point: past months
 // quiet, today's bar in the chart colour (mockup). A point that leaves out
@@ -96,9 +97,11 @@ interface NetWorthHistoryChartProps {
   readonly bars: readonly HistoryBar[];
   readonly currency: string;
   readonly today: string;
+  /** The chart's height class, from the card's size step. */
+  readonly heightClassName: string;
 }
 
-export function NetWorthHistoryChart({ bars, currency, today }: NetWorthHistoryChartProps) {
+export function NetWorthHistoryChart({ bars, currency, today, heightClassName }: NetWorthHistoryChartProps) {
   const locale = useLocale();
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
@@ -108,7 +111,7 @@ export function NetWorthHistoryChart({ bars, currency, today }: NetWorthHistoryC
 
   return (
     <div role="img" aria-label={label}>
-      <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-32 w-full">
+      <ChartContainer config={config} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
         <BarChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: 0 }} barCategoryGap="20%" accessibilityLayer={false}>
           <XAxis
             dataKey="day"

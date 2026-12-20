@@ -89,14 +89,18 @@ export function useNetWorthHistory(months: HistoryMonths, options: CountedBucket
   });
 }
 
-const recentLimit = 5;
-
-/** The newest five entries of the accounts the user owns or co-owns, and this month's uncategorised count. */
-export function useRecentTransactions() {
+/**
+ * The newest `limit` entries of the accounts the user owns or co-owns, and this month's uncategorised count;
+ * `accounts` narrows them to those owned accounts, `null` reads every one.
+ */
+export function useRecentTransactions(limit: number, accounts: readonly string[] | null = null) {
   return useQuery({
-    queryKey: [...transactionsQueryKey, recentLimit],
+    queryKey: [...transactionsQueryKey, limit, accounts],
     queryFn: async () => {
-      const response = await api.api.transactions.$get({ query: { limit: String(recentLimit) } });
+      const query = { limit: String(limit) };
+      const response = await api.api.transactions.$get({
+        query: accounts === null ? query : { ...query, accounts: accounts.join(',') },
+      });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },
@@ -128,12 +132,15 @@ export function useForecastDays(month: string, accounts: readonly string[], enab
   });
 }
 
-/** The next entries from tomorrow on and the next income for the cash accounts `accounts`; `enabled` `false` holds the read back. */
-export function useForecastUpcoming(accounts: readonly string[], enabled: boolean) {
+/**
+ * The next `limit` entries from tomorrow on and the next income for the cash accounts `accounts`; `enabled` `false` holds
+ * the read back. The next income does not depend on `limit`.
+ */
+export function useForecastUpcoming(accounts: readonly string[], enabled: boolean, limit: number) {
   return useQuery({
-    queryKey: [...forecastQueryKey, 'upcoming', accounts],
+    queryKey: [...forecastQueryKey, 'upcoming', accounts, limit],
     queryFn: async () => {
-      const response = await api.api.forecast.upcoming.$get({ query: { accounts: accounts.join(',') } });
+      const response = await api.api.forecast.upcoming.$get({ query: { accounts: accounts.join(','), limit: String(limit) } });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },

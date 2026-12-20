@@ -5,14 +5,16 @@ import { ForecastMonthGrid } from '@/components/forecast/ForecastMonthGrid';
 import { ForecastPanel } from '@/components/forecast/ForecastPanel';
 import { ForecastSummary } from '@/components/forecast/ForecastSummary';
 import { ForecastUnavailable } from '@/components/forecast/ForecastUnavailable';
+import { CardGrid } from '@/components/layout/CardGrid';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { SectionSkeleton } from '@/components/states/SectionSkeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
+import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { type CountedBuckets, type Overview, useOverview } from '@/lib/dashboard-reads';
 import { type ReadyForecast, useForecast } from '@/lib/forecast-reads';
 import { forecastAccounts } from '@/lib/month-trend';
-import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
+import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 
 // Where net worth and cash are heading under the rule-based forecast. The page
 // reads its own options (the horizon) and the dashboard's (the trend accounts
@@ -39,9 +41,16 @@ function Forecast() {
 function ForecastOptions() {
   const view = useViewOptions('forecast');
   const dashboard = useViewOptions('dashboard');
-  if (view.options !== undefined && dashboard.options !== undefined) {
+  const editor = useLayoutEditor('forecast');
+  if (view.options !== undefined && view.layout !== undefined && dashboard.options !== undefined) {
     return (
-      <ForecastAccounts horizon={view.options.horizon} onHorizon={(horizon) => view.change({ horizon })} dashboard={dashboard.options} />
+      <ForecastAccounts
+        horizon={view.options.horizon}
+        onHorizon={(horizon) => view.change({ horizon })}
+        layout={view.layout}
+        editor={editor}
+        dashboard={dashboard.options}
+      />
     );
   }
   const failed = [view, dashboard].filter((control) => control.options === undefined && control.isError);
@@ -63,11 +72,14 @@ function ForecastOptions() {
 interface ForecastAccountsProps {
   readonly horizon: number;
   readonly onHorizon: (months: number) => void;
+  /** The layout of the cards a ready forecast fills. */
+  readonly layout: CardLayout;
+  readonly editor: LayoutEditor;
   readonly dashboard: DashboardViewOptions;
 }
 
 /** Reads the overview and picks the cash accounts: the dashboard's trend accounts, when the forecast can read them. */
-function ForecastAccounts({ horizon, onHorizon, dashboard }: ForecastAccountsProps) {
+function ForecastAccounts({ horizon, onHorizon, layout, editor, dashboard }: ForecastAccountsProps) {
   const buckets: CountedBuckets = { investments: dashboard.countInvestments, liabilities: dashboard.subtractCreditCards };
   const overview = useOverview(buckets);
   if (overview.isPending) return <SectionSkeleton label="Forecast" />;
@@ -76,19 +88,31 @@ function ForecastAccounts({ horizon, onHorizon, dashboard }: ForecastAccountsPro
   }
   const accounts = forecastAccounts(overview.data, dashboard.trendAccounts);
   if (accounts === null) return <ForecastUnavailable reason="unavailable" chosenAccounts={dashboard.trendAccounts !== null} />;
-  return <ForecastBody horizon={horizon} onHorizon={onHorizon} accounts={accounts} buckets={buckets} overview={overview.data} />;
+  return (
+    <ForecastBody
+      horizon={horizon}
+      onHorizon={onHorizon}
+      layout={layout}
+      editor={editor}
+      accounts={accounts}
+      buckets={buckets}
+      overview={overview.data}
+    />
+  );
 }
 
 interface ForecastBodyProps {
   readonly horizon: number;
   readonly onHorizon: (months: number) => void;
+  readonly layout: CardLayout;
+  readonly editor: LayoutEditor;
   readonly accounts: readonly string[];
   readonly buckets: CountedBuckets;
   readonly overview: Overview;
 }
 
 /** The forecast of the cash accounts over the stored horizon, or why there is none yet. */
-function ForecastBody({ horizon, onHorizon, accounts, buckets, overview }: ForecastBodyProps) {
+function ForecastBody({ horizon, onHorizon, layout, editor, accounts, buckets, overview }: ForecastBodyProps) {
   const forecast = useForecast(horizon, accounts, buckets);
   if (forecast.data === undefined) {
     if (forecast.isError) {
@@ -108,6 +132,8 @@ function ForecastBody({ horizon, onHorizon, accounts, buckets, overview }: Forec
   return (
     <ReadyForecastSections
       forecast={forecast.data}
+      layout={layout}
+      editor={editor}
       accounts={accounts}
       horizon={horizon}
       onHorizon={onHorizon}
@@ -120,6 +146,8 @@ function ForecastBody({ horizon, onHorizon, accounts, buckets, overview }: Forec
 
 interface ReadyForecastSectionsProps {
   readonly forecast: ReadyForecast;
+  readonly layout: CardLayout;
+  readonly editor: LayoutEditor;
   /** The cash accounts the forecast reads, for the calendar's days. */
   readonly accounts: readonly string[];
   readonly horizon: number;
@@ -129,15 +157,50 @@ interface ReadyForecastSectionsProps {
   readonly overview: Overview;
 }
 
-/** The sections only a ready forecast fills: the summary, the month tiles and the calendar of the chosen month. */
-function ReadyForecastSections({ forecast, accounts, horizon, onHorizon, busy, buckets, overview }: ReadyForecastSectionsProps) {
+/**
+ * The cards only a ready forecast fills, on the card grid: the summary, the month tiles and the calendar of the
+ * chosen month. The month lives here, so the tiles and the calendar share it.
+ */
+function ReadyForecastSections({
+  forecast,
+  layout,
+  editor,
+  accounts,
+  horizon,
+  onHorizon,
+  busy,
+  buckets,
+  overview,
+}: ReadyForecastSectionsProps) {
   const [month, chooseMonth] = useCalendarMonth(forecast);
   return (
-    <>
-      <ForecastSummary forecast={forecast} horizon={horizon} onHorizon={onHorizon} busy={busy} buckets={buckets} overview={overview} />
-      <ForecastMonthGrid forecast={forecast} selected={month} onSelect={chooseMonth} />
-      <ForecastCalendar forecast={forecast} month={month} onMonth={chooseMonth} accounts={accounts} />
-    </>
+    <CardGrid
+      page="forecast"
+      layout={layout}
+      editor={editor}
+      render={(card) => {
+        switch (card.type) {
+          case 'summary':
+            return (
+              <ForecastSummary
+                forecast={forecast}
+                horizon={horizon}
+                onHorizon={onHorizon}
+                busy={busy}
+                buckets={buckets}
+                overview={overview}
+                step={card.step}
+              />
+            );
+          case 'months':
+            return <ForecastMonthGrid forecast={forecast} selected={month} onSelect={chooseMonth} step={card.step} />;
+          case 'calendar':
+            return <ForecastCalendar forecast={forecast} month={month} onMonth={chooseMonth} accounts={accounts} step={card.step} />;
+          default:
+            return null;
+        }
+      }}
+    />
   );
 }
 

@@ -3,10 +3,12 @@ import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { ApiError, apiError } from './api-errors';
 
-// A page's stored view options (`dashboard`, `categories`, `forecast`): one cached object
-// per page under `['view-options', page]`, read by the page's cards, its panel
-// and the panel toggle alike. Every change shows at once and saves the whole
-// object; saves of one page share a mutation key and scope, so they reach the
+// A page's stored view options (`dashboard`, `categories`, `forecast`): one
+// cached read answer per page under `['view-options', page]`, the options beside
+// the page's default card layout, read by the page's cards, its panel and the
+// panel toggle alike. Saves settle the options only and keep the default layout,
+// so a change to `layout: null` shows the default at once. Every change shows at
+// once and saves the whole object; saves of one page share a mutation key and scope, so they reach the
 // server in click order. When the last pending save fails, the page goes back
 // to the options the server last confirmed (the pattern of `preference-change.ts`).
 // A change while a reset runs is ignored: it would build on the options the
@@ -16,7 +18,13 @@ import { ApiError, apiError } from './api-errors';
 
 export type ViewPage = 'dashboard' | 'categories' | 'forecast';
 
-type AnyViewOptions = InferResponseType<Api['api']['preferences']['views'][':page']['$get'], 200>['options'];
+type ViewOptionsAnswer = InferResponseType<Api['api']['preferences']['views'][':page']['$get'], 200>;
+
+type AnyViewOptions = ViewOptionsAnswer['options'];
+
+/** A page's card layout: the cards on its wide grid and their one-column order. */
+export type CardLayout = ViewOptionsAnswer['defaultLayout'];
+export type LayoutCard = CardLayout['cards'][number];
 
 export type DashboardViewOptions = Extract<AnyViewOptions, { history: unknown }>;
 export type CategoriesViewOptions = Extract<AnyViewOptions, { groupSmallShares: unknown }>;
@@ -30,6 +38,10 @@ export type ViewOptions<P extends ViewPage> = P extends 'dashboard'
 export interface ViewOptionsControl<O> {
   /** The options shown now; `undefined` until the first read answers. */
   readonly options: O | undefined;
+  /** The page's default layout, which `layout: null` stands for; `undefined` until the first read answers. */
+  readonly defaultLayout: CardLayout | undefined;
+  /** The layout the page shows: the stored one, else the default; `undefined` until the first read answers. */
+  readonly layout: CardLayout | undefined;
   /** Shows `next` merged into the cached options at once and saves the whole object; ignored while a reset runs. */
   readonly change: (next: Partial<O>) => void;
   /** Puts the page back to its defaults: deletes the stored options, then reads them again. */
@@ -80,10 +92,21 @@ async function asApiFailure<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-async function readOptions(page: ViewPage): Promise<AnyViewOptions> {
+async function readAnswer(page: ViewPage): Promise<ViewOptionsAnswer> {
   const response = await api.api.preferences.views[':page'].$get({ param: { page } });
   if (response.status !== 200) throw await apiError(response);
-  return (await response.json()).options;
+  return response.json();
+}
+
+function cachedOptions(queryClient: QueryClient, page: ViewPage): AnyViewOptions | undefined {
+  return queryClient.getQueryData<ViewOptionsAnswer>(viewOptionsQueryKey(page))?.options;
+}
+
+/** Puts `options` into the cached answer, keeping its default layout; nothing while no answer is cached. */
+function cacheOptions(queryClient: QueryClient, page: ViewPage, options: AnyViewOptions): void {
+  queryClient.setQueryData<ViewOptionsAnswer>(viewOptionsQueryKey(page), (answer) =>
+    answer === undefined ? undefined : { ...answer, options },
+  );
 }
 
 function writeOptions(page: ViewPage, options: AnyViewOptions): Promise<AnyViewOptions> {
@@ -114,7 +137,7 @@ function settleSaved(queryClient: QueryClient, page: ViewPage, options: AnyViewO
   const queryKey = viewOptionsQueryKey(page);
   // A read that started before the save would answer the old options.
   void queryClient.cancelQueries({ queryKey });
-  queryClient.setQueryData(queryKey, options);
+  cacheOptions(queryClient, page, options);
 }
 
 function settleFailed(queryClient: QueryClient, page: ViewPage): void {
@@ -122,9 +145,8 @@ function settleFailed(queryClient: QueryClient, page: ViewPage): void {
   const confirmed = confirmedOf(queryClient);
   const options = confirmed.get(page);
   confirmed.delete(page);
-  const queryKey = viewOptionsQueryKey(page);
-  if (options !== undefined) queryClient.setQueryData(queryKey, options);
-  void queryClient.invalidateQueries({ queryKey });
+  if (options !== undefined) cacheOptions(queryClient, page, options);
+  void queryClient.invalidateQueries({ queryKey: viewOptionsQueryKey(page) });
 }
 
 type SaveRequest = { readonly kind: 'put'; readonly options: AnyViewOptions } | { readonly kind: 'reset' };
@@ -143,7 +165,7 @@ function rememberConfirmed(queryClient: QueryClient, page: ViewPage, current: An
 export function useStoredViewOptions(page: ViewPage): ViewOptionsControl<AnyViewOptions> {
   const queryClient = useQueryClient();
   const queryKey = viewOptionsQueryKey(page);
-  const query = useQuery({ queryKey, queryFn: () => readOptions(page) });
+  const query = useQuery({ queryKey, queryFn: () => readAnswer(page) });
   const save = useMutation<AnyViewOptions | null, ApiError, SaveRequest>({
     mutationKey: mutationKeyOf(page),
     scope: { id: `view-options:${page}` },
@@ -160,21 +182,25 @@ export function useStoredViewOptions(page: ViewPage): ViewOptionsControl<AnyView
   });
   const resets = useIsMutating({ mutationKey: mutationKeyOf(page), predicate: isReset });
 
+  const options = query.data?.options;
+  const defaultLayout = query.data?.defaultLayout;
   return {
-    options: query.data,
+    options,
+    defaultLayout,
+    layout: options?.layout ?? defaultLayout,
     change: (next) => {
       // The cache, not this render's options: a second change before the next render builds on the first.
-      const current = queryClient.getQueryData<AnyViewOptions>(queryKey);
+      const current = cachedOptions(queryClient, page);
       if (current === undefined || pendingResets(queryClient, page) > 0) return;
       rememberConfirmed(queryClient, page, current);
       void queryClient.cancelQueries({ queryKey });
       // `next` holds keys of the page's own options only, so the merge keeps the page's shape.
-      const options = { ...current, ...next } as AnyViewOptions;
-      queryClient.setQueryData(queryKey, options);
-      save.mutate({ kind: 'put', options });
+      const changed = { ...current, ...next } as AnyViewOptions;
+      cacheOptions(queryClient, page, changed);
+      save.mutate({ kind: 'put', options: changed });
     },
     reset: () => {
-      const current = queryClient.getQueryData<AnyViewOptions>(queryKey);
+      const current = cachedOptions(queryClient, page);
       if (current === undefined) return;
       rememberConfirmed(queryClient, page, current);
       save.mutate({ kind: 'reset' });

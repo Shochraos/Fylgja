@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { LayoutPanelSection } from '@/components/layout/LayoutPanelSection';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Field, FieldTitle } from '@/components/ui/field';
@@ -15,8 +16,8 @@ import { AssumptionFields } from './AssumptionFields';
 import { PlannedEvents } from './PlannedEventList';
 import { SpendingBasisField } from './SpendingBasisField';
 
-// The forecast page's right panel: the horizon, the spending basis, the
-// assumptions and the planned events. It reads what the page reads (the
+// The forecast page's right panel: the layout's edit mode, the horizon, the
+// spending basis, the assumptions and the planned events. It reads what the page reads (the
 // options, the overview, the forecast), so both share one answer; the
 // spending basis shows only when the page asks for a forecast.
 
@@ -45,6 +46,7 @@ export function ForecastPanel() {
   const { horizon } = view.options;
   return (
     <>
+      <LayoutPanelSection />
       <PagePanelSection title="Horizon">
         <HorizonSlider horizon={horizon} onCommit={(months) => view.change({ horizon: months })} />
       </PagePanelSection>

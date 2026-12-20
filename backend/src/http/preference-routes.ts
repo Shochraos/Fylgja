@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { describeRoute, validator } from 'hono-openapi';
 import type { ZodType } from 'zod';
+import { defaultLayout, layoutAccounts } from '../preferences/card-layout';
 import { parsePreferenceChange, preferenceChangeSchema } from '../preferences/preference-change';
 import { checkTrendAccounts } from '../preferences/trend-accounts';
 import { parseViewOptions, readViewOptions, viewOptionsSchema } from '../preferences/view-options';
@@ -12,7 +13,7 @@ import { notFoundParam } from './item-param';
 import { jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
-import { changedPreferencesResponse, viewOptionsResponse, viewPageParam } from './preference-schemas';
+import { changedPreferencesResponse, viewOptionsReadResponse, viewOptionsResponse, viewPageParam } from './preference-schemas';
 import { sessionGuard, signedInFailures } from './session-guard';
 import { writeFailures, writeGuards } from './write-guards';
 
@@ -31,6 +32,10 @@ function bodyRefusedAs<S extends ZodType>(schema: S, reason: 'preferencesInvalid
 async function readableIds(context: AppContext, page: ViewPage, userId: string): Promise<ReadonlySet<string>> {
   if (page !== 'dashboard') return new Set();
   return new Set((await context.readableAccounts.currencies(userId)).keys());
+}
+
+async function ownedIds(context: AppContext, page: ViewPage, userId: string): Promise<ReadonlySet<string>> {
+  return page === 'dashboard' ? context.readableAccounts.owned(userId) : new Set();
 }
 
 export function createPreferenceRoutes(context: AppContext) {
@@ -63,15 +68,22 @@ export function createPreferenceRoutes(context: AppContext) {
       '/views/:page',
       describeRoute({
         summary: 'Show the view options of one page, stored or default',
-        responses: { 200: describedJson('View options', viewOptionsResponse), ...failureResponses(...readFailures) },
+        responses: {
+          200: describedJson('View options and the default layout of the page', viewOptionsReadResponse),
+          ...failureResponses(...readFailures),
+        },
       }),
       signedIn,
       viewPage,
       async (c) => {
         const { page } = c.req.valid('param');
         const userId = c.var.user.id;
-        const [stored, readable] = await Promise.all([context.viewOptions.read(userId, page), readableIds(context, page, userId)]);
-        return c.json({ options: readViewOptions(page, stored, readable) }, 200);
+        const [stored, readable, owned] = await Promise.all([
+          context.viewOptions.read(userId, page),
+          readableIds(context, page, userId),
+          ownedIds(context, page, userId),
+        ]);
+        return c.json({ options: readViewOptions(page, stored, readable, owned), defaultLayout: defaultLayout(page) }, 200);
       },
     )
     .put(
@@ -95,6 +107,11 @@ export function createPreferenceRoutes(context: AppContext) {
         if (trendAccounts.length > 0) {
           const checked = checkTrendAccounts(trendAccounts, await context.readableAccounts.currencies(userId));
           if ('reason' in checked) return fail(c, checked.reason);
+        }
+        const cardAccounts = layoutAccounts(parsed.options.layout);
+        if (cardAccounts.length > 0) {
+          const owned = await context.readableAccounts.owned(userId);
+          if (cardAccounts.some((id) => !owned.has(id))) return fail(c, 'notFound');
         }
         const saved = await context.viewOptions.replace(userId, page, parsed.options, context.clock());
         return saved === 'saved' ? c.json({ options: parsed.options }, 200) : fail(c, 'signInRequired');

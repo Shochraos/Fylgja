@@ -1,8 +1,11 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
+import { gridColumns, pageCardType } from '../src/lib/card-layout/card-types';
+import type { CardLayout, ViewPage } from '../src/lib/view-options';
 import { brandMarkPath } from './support/brand-mark';
-import { fixtureLogin, fixtureLoginLabel, fixtureMe, fixtureUser } from './support/fixtures';
-import { type MockApi, mockApi } from './support/mock-api';
+import { fixtureBookingAccounts, fixtureLogin, fixtureLoginLabel, fixtureMe, fixtureUser } from './support/fixtures';
+import { fixtureDefaultLayouts, type MockApi, mockApi } from './support/mock-api';
+import { type LayoutCard, storedViews } from './support/stored-views';
 
 // The app shell against the mocked API: sidebar, header, page panel and routes
 // at the three widths the mockup describes, keyboard reach, and what any later
@@ -205,7 +208,8 @@ test('panel toggle on / writes panelOpen', async ({ page }) => {
   await expect.poll(() => api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['PUT /api/preferences/views/dashboard']);
   const [write] = api.writes;
   expect(write?.headers['content-type']).toBe('application/json');
-  expect(write?.body).toMatchObject({ panelOpen: false, history: '12m', sections: { recentTransactions: true, comingUp: true } });
+  // A save that does not touch the layout keeps `null`, so the page keeps following the default layout.
+  expect(write?.body).toMatchObject({ panelOpen: false, history: '12m', layout: null });
 });
 
 test('user menu links to the three settings tabs and signs out', async ({ page }) => {
@@ -352,6 +356,68 @@ test('no CSP violation on every route', async ({ page }) => {
   for (const { path, title } of routes) {
     await open(page, path, title);
     await page.waitForLoadState('networkidle');
+  }
+  expect(violations).toEqual([]);
+});
+
+/** The default layout of `page` plus `extra`, each card at its type's narrowest width and smallest size, packed row by row. */
+function narrowestLayout(page: ViewPage, extra: readonly LayoutCard[] = []): CardLayout {
+  let x = 0;
+  let y = 0;
+  const cards = [...fixtureDefaultLayouts[page].cards, ...extra].map((card) => {
+    const w = pageCardType(page, card.type)?.widths.min ?? gridColumns;
+    if (x + w > gridColumns) {
+      x = 0;
+      y += 1;
+    }
+    const placed = { ...card, x, y, w, step: 0 };
+    x += w;
+    return placed;
+  });
+  return { cards, narrow: cards.map(({ id }) => id) } as CardLayout;
+}
+
+const [everyday] = fixtureBookingAccounts;
+if (everyday === undefined) throw new Error('The fixture lists a booking account.');
+const accountCard: LayoutCard = { id: 'account-1', type: 'account', x: 0, y: 0, w: 5, step: 1, account: everyday.id };
+
+/** The card pages with their narrowest layouts, and a card each must show, so its checks cover it. */
+const narrowestPages = [
+  { path: '/', title: 'Dashboard', layout: narrowestLayout('dashboard', [accountCard]), shows: everyday.displayName },
+  { path: '/categories', title: 'Categories', layout: narrowestLayout('categories'), shows: 'Transactions' },
+  { path: '/forecast', title: 'Forecast', layout: narrowestLayout('forecast'), shows: 'Month by month' },
+] as const;
+
+test('the shell checks hold with every card at its narrowest width and smallest size', async ({ page }) => {
+  const violations: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) violations.push(message.text());
+  });
+  await mockApi(
+    page,
+    storedViews({ dashboard: narrowestPages[0].layout, categories: narrowestPages[1].layout, forecast: narrowestPages[2].layout }),
+  );
+  const main = page.getByRole('main');
+
+  for (const size of [phone, desktop]) {
+    await page.setViewportSize(size);
+    for (const { path, title, layout, shows } of narrowestPages) {
+      await open(page, path, title);
+      await page.waitForLoadState('networkidle');
+      await expect(main.getByRole('status', { name: /, loading$/ }), path).toHaveCount(0);
+      await expect(main.locator('[data-card-id]'), path).toHaveCount(layout.cards.length);
+      await expect(main.getByRole('region', { name: shows, exact: true }), path).toBeVisible();
+      await expect(page.locator('h1'), path).toHaveCount(1);
+
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `${path} at ${size.width}`).toBeLessThanOrEqual(0);
+      const overflowing = await main
+        .locator('[data-card-id]')
+        .evaluateAll((items) =>
+          items.filter((item) => item.scrollWidth > item.clientWidth).map((item) => item.getAttribute('data-card-id')),
+        );
+      expect(overflowing, `${path} at ${size.width}`).toEqual([]);
+    }
   }
   expect(violations).toEqual([]);
 });

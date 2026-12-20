@@ -10,6 +10,7 @@ import {
   type TransactionsResponse,
 } from './support/fixtures';
 import { categoryApi, type MockApi, type MockHandler, type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import { storedViews } from './support/stored-views';
 
 // The Categories page's transactions card against the mocked API on a pinned
 // 18 Nov 2026: the account switcher, the filters and their counts, search,
@@ -148,6 +149,33 @@ test.describe('transactions table', () => {
     // The charts keep every owned account (ruling 4).
     expect(spending.length).toBeGreaterThan(0);
     expect(spending.every((query) => query.accounts === undefined)).toBe(true);
+  });
+
+  test('on a card narrower than 42rem the switcher fills the card and its count is for screen readers only', async ({ page }) => {
+    await openPage(page, {
+      ...storedViews({
+        categories: {
+          cards: [
+            { id: 'spending-charts', type: 'spendingCharts', x: 0, y: 0, w: 10, step: 1 },
+            { id: 'transactions', type: 'transactions', x: 0, y: 1, w: 6, step: 1 },
+          ],
+          narrow: ['spending-charts', 'transactions'],
+        },
+      }),
+    });
+    const transactions = card(page);
+    const count = transactions.getByText('1 of 4', { exact: true });
+    await expect(count).toBeAttached();
+    const [cardBox, countBox, switcherBox] = await Promise.all([
+      transactions.boundingBox(),
+      count.boundingBox(),
+      transactions.getByRole('combobox', { name: 'Account: All accounts' }).boundingBox(),
+    ]);
+    // The page's content is wider than 42rem; the card, at 6 of 10 columns, is not.
+    expect(cardBox?.width).toBeLessThan(42 * 16);
+    expect(countBox?.width).toBeLessThanOrEqual(1);
+    // The select grows past its 14rem width to fill the row.
+    expect(switcherBox?.width).toBeGreaterThan(14 * 16);
   });
 
   test('the filters show their counts and list their entries', async ({ page }) => {

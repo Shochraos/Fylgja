@@ -254,7 +254,7 @@ export async function savedTheme(client: ApiClient): Promise<string | undefined>
 export async function savedCategoriesOptions(client: ApiClient): Promise<boolean | undefined> {
   const response = await client.api.preferences.views[':page'].$put({
     param: { page: 'categories' },
-    json: { panelOpen: true, groupSmallShares: false, includePending: true },
+    json: { panelOpen: true, groupSmallShares: false, includePending: true, layout: null },
   });
   if (response.status === 200) return (await response.json()).options.panelOpen;
   return undefined;

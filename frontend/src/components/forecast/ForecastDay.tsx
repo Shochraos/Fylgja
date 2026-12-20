@@ -13,7 +13,7 @@ import { entryKinds, type ForecastEntry, KindIcon } from './forecast-kinds';
 // before today carry only their number, and days of the neighbour months say
 // that they lie outside.
 
-const cell = 'flex min-h-14 flex-col gap-1.5 p-1.5 @3xl/main:min-h-28 @3xl/main:p-2';
+const cell = 'flex min-h-14 flex-col gap-1.5 p-1.5 @3xl/card:min-h-28 @3xl/card:p-2';
 
 interface ForecastDayProps {
   /** `YYYY-MM-DD`. */
@@ -60,7 +60,7 @@ export function ForecastDay({ day, cashMinor, entries, lowest, currency }: Forec
         </span>
         <span
           className={cn(
-            'hidden min-w-0 truncate text-xs tabular-nums @3xl/main:inline',
+            'hidden min-w-0 truncate text-xs tabular-nums @3xl/card:inline',
             lowest ? 'font-medium text-warning-foreground' : 'text-muted-foreground',
           )}
         >
@@ -69,16 +69,16 @@ export function ForecastDay({ day, cashMinor, entries, lowest, currency }: Forec
       </div>
       {entries.length === 0 ? null : (
         <>
-          <ul aria-hidden="true" className="hidden flex-col gap-1 text-xs @3xl/main:flex">
+          <ul aria-hidden="true" className="hidden flex-col gap-1 text-xs @3xl/card:flex">
             {keyed.map(({ key, entry }) => (
               <li key={key} className={cn('flex min-w-0 items-center gap-1 rounded-sm px-1.5 py-0.5', entryKinds[entry.kind].chip)}>
                 <KindIcon kind={entry.kind} className="size-3" />
                 <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                <span className="hidden shrink-0 tabular-nums @5xl/main:inline">{signed(entry.amountMinor, currency)}</span>
+                <span className="hidden shrink-0 tabular-nums @5xl/card:inline">{signed(entry.amountMinor, currency)}</span>
               </li>
             ))}
           </ul>
-          <div aria-hidden="true" className="flex flex-wrap gap-1 @3xl/main:hidden">
+          <div aria-hidden="true" className="flex flex-wrap gap-1 @3xl/card:hidden">
             {keyed.map(({ key, entry }) => (
               <span key={key} className={cn('size-1.5 rounded-full', entryKinds[entry.kind].dot)} />
             ))}

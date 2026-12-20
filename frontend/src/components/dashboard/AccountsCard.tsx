@@ -19,7 +19,8 @@ import { HeldLoginGroup, LoginlessGroup, ManualBankGroup, SharedGroup } from './
 // The dashboard's banks and accounts: one group per bank group of the
 // overview, then each manual bank, then what others share. Figures come from
 // the overview; sync state and actions from the bank-login list the header
-// polls too, so both always agree (ruling 6).
+// polls too, so both always agree (ruling 6). The small size step lists the
+// groups with their totals and actions but no account rows.
 
 interface AccountsCardProps {
   readonly overview: Overview;
@@ -27,9 +28,11 @@ interface AccountsCardProps {
   readonly onAddBank: () => void;
   /** The page's Choose accounts flow, whose dialog lives in the route. */
   readonly choice: ChooseAccounts;
+  /** The card's size step: 0 shows the groups without their account rows. */
+  readonly step: number;
 }
 
-export function AccountsCard({ overview, onAddBank, choice }: AccountsCardProps) {
+export function AccountsCard({ overview, onAddBank, choice, step }: AccountsCardProps) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // A dialog whose opener left (Recover turning into the sign-in dialog) hands focus to the heading.
@@ -53,7 +56,7 @@ export function AccountsCard({ overview, onAddBank, choice }: AccountsCardProps)
             </CardAction>
           </CardHeader>
           {logins.data !== undefined && manual.data !== undefined ? (
-            <Groups overview={overview} logins={logins.data} manual={manualGroupsOf(manual.data)} choice={choice} />
+            <Groups overview={overview} logins={logins.data} manual={manualGroupsOf(manual.data)} choice={choice} rows={step > 0} />
           ) : logins.isError || manual.isError ? (
             <CardContent>
               <ErrorAlert
@@ -85,9 +88,11 @@ interface GroupsProps {
   readonly logins: readonly BankLogin[];
   readonly manual: readonly ManualGroup[];
   readonly choice: ChooseAccounts;
+  /** Whether each group lists its account rows. */
+  readonly rows: boolean;
 }
 
-function Groups({ overview, logins, manual, choice }: GroupsProps) {
+function Groups({ overview, logins, manual, choice, rows }: GroupsProps) {
   const groups: { readonly key: string; readonly node: ReactNode }[] = [
     ...overview.banks.map((group, index) => {
       const login = group.id === null ? undefined : logins.find(({ id }) => id === group.id);
@@ -96,11 +101,12 @@ function Groups({ overview, logins, manual, choice }: GroupsProps) {
         key,
         node:
           login === undefined ? (
-            <LoginlessGroup group={group} />
+            <LoginlessGroup group={group} rows={rows} />
           ) : (
             <HeldLoginGroup
               group={group}
               login={login}
+              rows={rows}
               listing={{
                 pending: choice.pendingFor(login.id),
                 failure: choice.failureOf(login.id),
@@ -113,11 +119,13 @@ function Groups({ overview, logins, manual, choice }: GroupsProps) {
     }),
     ...overview.manual.map((group) => ({
       key: `manual-${group.bank?.id ?? 'none'}`,
-      node: <ManualBankGroup group={group} listed={manual.find(({ bank }) => (bank?.id ?? null) === (group.bank?.id ?? null))} />,
+      node: (
+        <ManualBankGroup group={group} listed={manual.find(({ bank }) => (bank?.id ?? null) === (group.bank?.id ?? null))} rows={rows} />
+      ),
     })),
     ...overview.shared.map((group, index) => ({
       key: `shared-${group.sharedBy?.username ?? index}`,
-      node: <SharedGroup group={group} />,
+      node: <SharedGroup group={group} rows={rows} />,
     })),
   ];
 

@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { type AssignedRow, useCategoryAssignment } from '@/lib/assignment-undo';
 import { messageFor } from '@/lib/auth-messages';
+import { atStep, transactionPageSizes } from '@/lib/card-layout/card-steps';
 import {
   type BookedEntry,
   type Category,
@@ -19,11 +20,12 @@ import { useLocale } from '@/lib/locale';
 import { useMe } from '@/lib/session';
 import { type Coverage, coverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
-import type { PeriodRange } from '@/lib/spending-periods';
+import { type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
 import { type AccountGroup, AccountSwitcher, accountGroups } from './AccountSwitcher';
 import { BulkActionBar } from './BulkActionBar';
 import { EmptyBlock, NoOwnAccounts, NotSyncedYet } from './CategoryEmpty';
 import { CoverageNote } from './CoverageNote';
+import { PeriodSelect } from './PeriodSelect';
 import { TransactionFilters } from './TransactionFilters';
 import { pageCount, TransactionsPager } from './TransactionsPager';
 import { TransactionsTable } from './TransactionsTable';
@@ -33,31 +35,42 @@ import { TransactionsTable } from './TransactionsTable';
 // date and paged. The account, the filter, the search and the sort reset per
 // visit (ruling 5); a change to any of them, or to the period, starts again on
 // page 1 and clears the selection. Pages hold 25 rows, 40 with compact tables
-// (ruling 7).
-
-const pageSize = 25;
-const compactPageSize = 40;
+// (ruling 7); the size step makes that 10 or 50. Without the spending charts on
+// the page, the card shows the page's period select itself.
 
 interface TransactionsCardProps {
   /** The overview the page already read: the accounts to choose from and their sync coverage. */
   readonly overview: Overview;
   /** The page's period, the one the charts show. */
-  readonly range: PeriodRange;
+  readonly period: PeriodChoice;
+  /** Set when the page shows no spending charts: the card then shows the period select, which changes the page's period. */
+  readonly onPeriodChange: ((period: PeriodChoice) => void) | null;
   readonly today: string;
+  /** The card's size step: the page size. */
+  readonly step: number;
 }
 
-export function TransactionsCard({ overview, range, today }: TransactionsCardProps) {
+export function TransactionsCard({ overview, period, onPeriodChange, today, step }: TransactionsCardProps) {
   const groups = accountGroups(overview);
+  const periodSelect = onPeriodChange === null ? null : <PeriodSelect choice={period} today={today} onChange={onPeriodChange} />;
   if (groups.length === 0) {
     return (
-      <CardFrame>
+      <CardFrame action={periodSelect}>
         <CardContent>
           <NoOwnAccounts />
         </CardContent>
       </CardFrame>
     );
   }
-  return <Transactions groups={groups} range={range} today={today} />;
+  return (
+    <Transactions
+      groups={groups}
+      range={periodRange(period, today)}
+      today={today}
+      sizes={atStep(transactionPageSizes, step)}
+      periodSelect={periodSelect}
+    />
+  );
 }
 
 interface CardFrameProps {
@@ -97,12 +110,16 @@ interface TransactionsProps {
   readonly groups: readonly AccountGroup[];
   readonly range: PeriodRange;
   readonly today: string;
+  /** Rows per page with roomy and with compact tables. */
+  readonly sizes: { readonly roomy: number; readonly compact: number };
+  /** The period select beside the account switcher; `null` while the charts show it. */
+  readonly periodSelect: ReactNode;
 }
 
-function Transactions({ groups, range, today }: TransactionsProps) {
+function Transactions({ groups, range, today, sizes, periodSelect }: TransactionsProps) {
   const locale = useLocale();
   const compact = useMe().data?.preferences.compactTables ?? false;
-  const size = compact ? compactPageSize : pageSize;
+  const size = compact ? sizes.compact : sizes.roomy;
   const accounts = groups.flatMap((group) => group.accounts);
   const [chosen, setChosen] = useState<string | null>(null);
   const account = accounts.find(({ id }) => id === chosen) ?? null;
@@ -171,9 +188,22 @@ function Transactions({ groups, range, today }: TransactionsProps) {
     if (outcome !== null && outcome.failed === 0) clearSelection();
   };
   const period = rangeText(range.from, range.labelTo, locale, today);
+  const switcher = <AccountSwitcher groups={groups} value={account?.id ?? null} onChange={setChosen} />;
 
   return (
-    <CardFrame headingRef={heading} action={<AccountSwitcher groups={groups} value={account?.id ?? null} onChange={setChosen} />}>
+    <CardFrame
+      headingRef={heading}
+      action={
+        periodSelect === null ? (
+          switcher
+        ) : (
+          <div className="flex max-w-full flex-wrap items-center gap-3">
+            {periodSelect}
+            {switcher}
+          </div>
+        )
+      }
+    >
       <div className="flex flex-col gap-3 px-5">
         <TransactionFilters search={search} onSearch={setSearch} filter={filter} onFilter={setFilter} counts={answer?.counts} />
         {warns ? <CoverageNote coverage={covered} today={today} subject="rows" /> : null}

@@ -208,12 +208,50 @@ test('the view options body is the closed dashboard, categories or forecast obje
     'array string uuid',
     'null',
   ]);
+  expect(pageKeys('dashboard')).toContain(',layout,');
+  expect(pageKeys('dashboard')).not.toContain('sections');
+  const layout = body?.anyOf?.[0]?.properties?.layout?.anyOf?.find((choice) => choice.type === 'object');
+  expect(closedKeys(layout)).toBe('object false cards,narrow');
+  expect(closedKeys(layout?.properties?.cards?.items)).toBe('object false account,id,step,type,w,x,y');
+  expect(layout?.properties?.cards?.items?.properties?.type?.enum).toEqual([
+    'cashBalance',
+    'netWorth',
+    'banks',
+    'comingUp',
+    'recentTransactions',
+    'account',
+  ]);
 });
 
-test('the view options answer lists the fields of each page', () => {
-  const options =
-    operation('GET /api/preferences/views/:page')?.responses['200']?.content?.['application/json']?.schema?.properties?.options;
-  expect((options?.anyOf ?? []).map(closedKeys)).toEqual([pageKeys('dashboard'), pageKeys('categories'), pageKeys('forecast')]);
+function answerSchema(route: string): JsonSchema | undefined {
+  return operation(route)?.responses['200']?.content?.['application/json']?.schema;
+}
+
+test('the view options read answer lists the fields of each page beside the default layout, and the write answer the options alone', () => {
+  const read = answerSchema('GET /api/preferences/views/:page');
+  expect(Object.keys(read?.properties ?? {}).sort()).toEqual(['defaultLayout', 'options']);
+  expect((read?.properties?.options?.anyOf ?? []).map(closedKeys)).toEqual([
+    pageKeys('dashboard'),
+    pageKeys('categories'),
+    pageKeys('forecast'),
+  ]);
+  expect(Object.keys(read?.properties?.defaultLayout?.properties ?? {}).sort()).toEqual(['cards', 'narrow']);
+  expect(Object.keys(read?.properties?.defaultLayout?.properties?.cards?.items?.properties ?? {}).sort()).toEqual([
+    'account',
+    'id',
+    'step',
+    'type',
+    'w',
+    'x',
+    'y',
+  ]);
+  const written = answerSchema('PUT /api/preferences/views/:page');
+  expect(Object.keys(written?.properties ?? {})).toEqual(['options']);
+  expect((written?.properties?.options?.anyOf ?? []).map(closedKeys)).toEqual([
+    pageKeys('dashboard'),
+    pageKeys('categories'),
+    pageKeys('forecast'),
+  ]);
 });
 
 test('every route has a summary, its path and query parameters, and a success and failure answer, or is a body-less redirect', () => {
