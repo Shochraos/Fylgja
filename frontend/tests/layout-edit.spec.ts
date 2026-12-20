@@ -321,6 +321,46 @@ test.describe('on the wide grid', () => {
   });
 });
 
+const dashboardCardNames: Readonly<Record<string, string>> = {
+  'cash-balance': 'Cash balance',
+  'net-worth': 'Net worth',
+  banks: 'Banks and accounts',
+  'coming-up': 'Coming up',
+  'recent-transactions': 'Recent transactions',
+};
+const editBar = (page: Page, id: string) => gridCard(page, id).locator('[data-move-handle]');
+const cardFace = (page: Page, id: string) => gridCard(page, id).locator('[data-slot="card"]').first();
+
+for (const coarse of [false, true]) {
+  test.describe(coarse ? 'under a coarse pointer' : 'under a fine pointer', () => {
+    test.use({ hasTouch: coarse });
+    const barHeight = coarse ? 48 : 44;
+
+    /** Per card, whether its edit bar is `barHeight` high and ends above the card itself. */
+    async function barsAboveCards(page: Page) {
+      const placed: Record<string, boolean> = {};
+      for (const id of Object.keys(dashboardCardNames)) {
+        const [bar, face] = await Promise.all([box(editBar(page, id)), box(cardFace(page, id))]);
+        placed[id] = Math.abs(bar.bottom - bar.top - barHeight) < 0.5 && bar.bottom <= face.top + 0.5;
+      }
+      return placed;
+    }
+    const everyCard = Object.fromEntries(Object.keys(dashboardCardNames).map((id) => [id, true]));
+
+    test(`every edit bar is ${barHeight} px high and stands above its card, so no header hides under it`, async ({ page }) => {
+      await editDashboard(page);
+      await expect.poll(() => barsAboveCards(page)).toEqual(everyCard);
+      // Cards side by side show their bars in one line.
+      const [netWorth, banks] = await Promise.all([box(editBar(page, 'net-worth')), box(editBar(page, 'banks'))]);
+      expect(Math.abs(netWorth.top - banks.top)).toBeLessThan(0.5);
+
+      await page.setViewportSize({ width: 390, height: 1400 });
+      await expect(resizeHandle(page, 'Net worth')).toHaveCount(0);
+      await expect.poll(() => barsAboveCards(page)).toEqual(everyCard);
+    });
+  });
+}
+
 test('a user without an own bank account saves only the cards the page shows', async ({ page }) => {
   const overview = { ...fixtureOverview, banks: [], shared: [] };
   const api = await mockApi(page, { ...storedViews(), 'GET /api/overview': () => ({ status: 200, json: overview }) });

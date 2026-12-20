@@ -189,10 +189,10 @@ export function CardGridBody({ shown, narrow, rendered, edit }: CardGridBodyProp
                 >
                   <MeasuredCard id={card.id} onHeight={onHeight}>
                     <div className="relative">
-                      <div inert={editing}>{content}</div>
                       {edit === null ? null : (
                         <CardEditControls card={edit.draft.cards.find((item) => item.id === card.id) ?? card} draft={edit.draft} />
                       )}
+                      <div inert={editing}>{content}</div>
                     </div>
                   </MeasuredCard>
                 </div>
