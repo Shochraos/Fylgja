@@ -340,7 +340,8 @@ const dashboardCardNames: Readonly<Record<string, string>> = {
   'coming-up': 'Coming up',
   'recent-transactions': 'Recent transactions',
 };
-const editBar = (page: Page, id: string) => gridCard(page, id).locator('[data-move-handle]');
+/** The bar above a card in edit mode: the parent of its move handle. */
+const editBar = (page: Page, id: string) => moveHandle(page, dashboardCardNames[id] ?? id).locator('..');
 const cardFace = (page: Page, id: string) => gridCard(page, id).locator('[data-slot="card"]').first();
 
 for (const coarse of [false, true]) {
@@ -382,6 +383,62 @@ for (const coarse of [false, true]) {
     });
   });
 }
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true });
+
+  /** Moves one finger from `from` to `to` in steps, as a swipe or a touch drag. */
+  async function touchDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+    for (let step = 1; step <= 16; step += 1) {
+      const point = { x: from.x + ((to.x - from.x) * step) / 16, y: from.y + ((to.y - from.y) * step) / 16 };
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+  }
+
+  /** Opens the dashboard at 390 px wide and `height` high and enters edit mode from the panel sheet. */
+  async function editOnPhone(page: Page, height: number) {
+    const api = await mockApi(page, storedViews());
+    await page.setViewportSize({ width: 390, height });
+    await page.goto('/');
+    await dashboardSettled(page);
+    await page.getByRole('button', { name: 'Toggle page settings' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Edit layout' }).click();
+    await expect(toolbar(page)).toBeVisible();
+    return api;
+  }
+
+  test('a swipe that starts on an edit bar beside the grip scrolls the page and moves no card', async ({ page }) => {
+    await editOnPhone(page, 844);
+    const name = editBar(page, 'net-worth').getByText('Net worth', { exact: true });
+    // The bar's name 600 px down the viewport, so the finger can move 300 px up.
+    await name.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 600));
+    const start = await center(name);
+    // The swipe starts on the bar's name, not on the toolbar or the grip.
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.textContent, start)).toBe('Net worth');
+    const before = await page.evaluate(() => window.scrollY);
+
+    await touchDrag(page, start, { x: start.x, y: start.y - 300 });
+
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 100);
+    await expect(liveRegion(page)).not.toContainText('moved');
+  });
+
+  test('a touch drag on the grip moves the card in the one-column order', async ({ page }) => {
+    // Tall enough that every card stands inside the viewport, where the touch can reach it.
+    await editOnPhone(page, 3800);
+    const first = await box(gridCard(page, 'cash-balance'));
+    const grip = await center(moveHandle(page, 'Recent transactions'));
+    const to = { x: grip.x, y: first.top - 20 };
+
+    await touchDrag(page, grip, to);
+
+    await expect(liveRegion(page)).toHaveText('Recent transactions moved to position 1 of 5.');
+  });
+});
 
 for (const width of [390, 1440]) {
   test(`at ${width} px the toolbar stays under the header while the page scrolls to its end`, async ({ page }) => {
