@@ -11,7 +11,7 @@ import { type AccountChoice, AccountPicker } from './AccountPicker';
 // and already does shows "On the page" and cannot be chosen; a type the user
 // cannot show (no bank account of their own) is left out. The Account card
 // opens the account picker next, and is listed only while an account its page
-// offers has no card yet.
+// offers has no card yet and the page holds fewer Account cards than it may.
 
 interface AddCardDialogProps {
   readonly open: boolean;
@@ -20,7 +20,7 @@ interface AddCardDialogProps {
   readonly draft: CardLayout;
   /** Whether the user owns a bank account: the cards that list its bookings need one. */
   readonly ownsBankAccount: boolean;
-  /** The accounts a new Account card may show: the page's offer less those on a card; none, and Account is not listed. */
+  /** The accounts a new Account card may show: the page's offer less those on a card, none at the cap; none, and Account is not listed. */
   readonly accounts?: readonly AccountChoice[];
   readonly onAdd: (type: string, account?: CardAccount) => void;
 }

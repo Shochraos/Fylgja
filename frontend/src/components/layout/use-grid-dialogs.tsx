@@ -1,5 +1,5 @@
 import { type ReactElement, useState } from 'react';
-import { addCard, changeAccount, type NameOf } from '@/lib/card-layout/layout-edits';
+import { addCard, changeAccount, type NameOf, roomForAccountCard } from '@/lib/card-layout/layout-edits';
 import type { ViewPage } from '@/lib/view-options';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import type { AccountChoice } from './AccountPicker';
@@ -37,6 +37,8 @@ export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, accounts,
   const [changing, setChanging] = useState<{ readonly card: LayoutCard; readonly open: boolean } | null>(null);
   // An account goes on one Account card at most: the picker offers those no card of the draft shows.
   const freeAccounts = accounts?.filter((account) => !draft.cards.some((card) => card.account === account.id));
+  // Add card offers a new Account card only below the page's cap; Change account works at the cap too.
+  const addableAccounts = roomForAccountCard(draft) ? freeAccounts : [];
 
   const changeAccountOf: ChangeAccount | undefined =
     freeAccounts === undefined ? undefined : { available: freeAccounts.length > 0, open: (card) => setChanging({ card, open: true }) };
@@ -49,7 +51,7 @@ export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, accounts,
         page={page}
         draft={draft}
         ownsBankAccount={ownsBankAccount}
-        {...(freeAccounts === undefined ? {} : { accounts: freeAccounts })}
+        {...(addableAccounts === undefined ? {} : { accounts: addableAccounts })}
         onAdd={(type, account) => {
           setAdding(false);
           onEdit((current) => addCard(page, current, type, account), null);

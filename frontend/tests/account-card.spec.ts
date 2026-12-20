@@ -291,6 +291,39 @@ test('a failed read shows the error, and Try again reads again', async ({ page }
   await expect(card.getByRole('alert')).toHaveCount(0);
 });
 
+test('at 10 Account cards Add card no longer lists Account, while Change account still offers the free account', async ({ page }) => {
+  const group = fixtureLoginGroup();
+  const [first] = group.items;
+  if (first?.kind !== 'account') throw new Error('The login group starts with an account.');
+  // Eight more owned accounts, for eleven in all.
+  const extra = Array.from({ length: 8 }, (_, index) => ({
+    ...first,
+    id: `e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a0${index + 1}`,
+    displayName: `Alpha Extra Account ${index + 1}`,
+  }));
+  const banks: OverviewBankGroup[] = [{ ...group, items: [...group.items, ...extra] }, ...fixtureOverview.banks.slice(1)];
+  const shown = [everyday.id, savings.id, ...extra.map(({ id }) => id)];
+  await openDashboard(page, {
+    ...storedViews({ dashboard: layoutWith(...shown.map((account) => ({ account }))) }),
+    ...accountReads().handlers,
+    'GET /api/overview': () => ok({ ...fixtureOverview, banks } satisfies OverviewResponse),
+  });
+  await expect(gridCard(page, 'account-10')).toBeVisible();
+  await startEditing(page);
+
+  await toolbar(page).getByRole('button', { name: 'Add card' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a card' });
+  await expect(dialog.getByRole('button', { name: /^Net worth/ })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Account', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await optionsButton(page, 'Alpha Everyday Account').click();
+  await page.getByRole('menuitem', { name: 'Change account' }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose an account' });
+  await expect(picker.getByRole('radio')).toHaveCount(1);
+  await expect(picker.getByRole('radio', { name: 'Alpha Joint Account' })).toBeVisible();
+});
+
 test('an account not synced yet says so, and a synced one without entries has none yet', async ({ page }) => {
   const group = fixtureLoginGroup();
   const [first] = group.items;

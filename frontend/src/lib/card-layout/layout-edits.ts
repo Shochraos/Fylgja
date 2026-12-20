@@ -29,6 +29,11 @@ const defaultName: NameOf = (card) => cardName(card);
 const maxCards = 24;
 const maxAccountCards = 10;
 
+/** Whether `layout` has room for one more Account card. */
+export function roomForAccountCard(layout: CardLayout): boolean {
+  return layout.cards.filter((card) => card.type === accountCardType).length < maxAccountCards;
+}
+
 function unchanged(layout: CardLayout): LayoutEdit {
   return { layout, announcement: null };
 }
@@ -132,8 +137,7 @@ function addable(page: ViewPage, layout: CardLayout, type: string, account: Card
   const info = pageCardType(page, type);
   if (info === undefined || layout.cards.length >= maxCards) return false;
   if (info.single) return account === undefined && !layout.cards.some((card) => card.type === type);
-  const accountCards = layout.cards.filter((card) => card.type === type);
-  return account !== undefined && accountCards.length < maxAccountCards && !accountCards.some((card) => card.account === account.id);
+  return account !== undefined && roomForAccountCard(layout) && !layout.cards.some((card) => card.account === account.id);
 }
 
 /** Puts a card of `type` at the top of the wide grid and of the one-column order, at its type's default width and step. */
