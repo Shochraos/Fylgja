@@ -1,0 +1,138 @@
+import {
+  ArrowDownIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowUpIcon,
+  EllipsisIcon,
+  EyeOffIcon,
+  FoldHorizontalIcon,
+  FoldVerticalIcon,
+  type LucideIcon,
+  RepeatIcon,
+  UnfoldHorizontalIcon,
+  UnfoldVerticalIcon,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { accountCardType } from '@/lib/card-layout/card-types';
+import { hideCard, type LayoutEdit, moveCard, moveNarrow, resizeCard, stepCard } from '@/lib/card-layout/layout-edits';
+import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
+import type { CardEditing } from './card-edit';
+
+// A card's menu in edit mode: every edit by single taps. Entries whose edit
+// would change nothing are disabled.
+
+type Edit = (draft: CardLayout) => LayoutEdit;
+
+interface MenuEntry {
+  readonly label: string;
+  readonly icon: LucideIcon;
+  readonly edit: Edit;
+}
+
+/** The menu's groups of entries: moves, widths (wide grid only), size steps. */
+function menuGroups(card: LayoutCard, { nameOf, narrow }: CardEditing): MenuEntry[][] {
+  const { id } = card;
+  const steps: MenuEntry[] = [
+    { label: 'Taller', icon: UnfoldVerticalIcon, edit: (draft) => stepCard(draft, id, 1, nameOf) },
+    { label: 'Shorter', icon: FoldVerticalIcon, edit: (draft) => stepCard(draft, id, -1, nameOf) },
+  ];
+  if (narrow) {
+    return [
+      [
+        { label: 'Move up', icon: ArrowUpIcon, edit: (draft) => moveNarrow(draft, id, 'up', nameOf) },
+        { label: 'Move down', icon: ArrowDownIcon, edit: (draft) => moveNarrow(draft, id, 'down', nameOf) },
+      ],
+      steps,
+    ];
+  }
+  return [
+    [
+      { label: 'Move up', icon: ArrowUpIcon, edit: (draft) => moveCard(draft, id, 'up', nameOf) },
+      { label: 'Move down', icon: ArrowDownIcon, edit: (draft) => moveCard(draft, id, 'down', nameOf) },
+      { label: 'Move left', icon: ArrowLeftIcon, edit: (draft) => moveCard(draft, id, 'left', nameOf) },
+      { label: 'Move right', icon: ArrowRightIcon, edit: (draft) => moveCard(draft, id, 'right', nameOf) },
+    ],
+    [
+      { label: 'Wider', icon: UnfoldHorizontalIcon, edit: (draft) => resizeCard(draft, id, 1, nameOf) },
+      { label: 'Narrower', icon: FoldHorizontalIcon, edit: (draft) => resizeCard(draft, id, -1, nameOf) },
+    ],
+    steps,
+  ];
+}
+
+interface CardMenuProps {
+  readonly card: LayoutCard;
+  /** The layout being edited, which decides the entries that cannot apply. */
+  readonly draft: CardLayout;
+  readonly name: string;
+  readonly editing: CardEditing;
+}
+
+export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
+  const { onEdit, changeAccount } = editing;
+  // The menu gives the focus back itself when it closes: to its trigger, or to Add card once the card has gone.
+  const run = (edit: Edit) => onEdit(edit, null);
+  const groups = menuGroups(card, editing);
+
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={`${name} options`} data-layout-control="menu">
+          <EllipsisIcon aria-hidden="true" strokeWidth={1.75} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-44"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          editing.focus({ card: card.id, control: 'menu' });
+        }}
+      >
+        {groups.map((entries, index) => (
+          <MenuGroup key={entries[0]?.label} separated={index > 0} entries={entries} draft={draft} onRun={run} />
+        ))}
+        <DropdownMenuSeparator />
+        {card.type === accountCardType && changeAccount !== undefined ? (
+          <DropdownMenuItem disabled={!changeAccount.available} onSelect={() => changeAccount.open(card)}>
+            <RepeatIcon aria-hidden="true" strokeWidth={1.75} />
+            Change account
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem onSelect={() => run((layout) => hideCard(layout, card.id, editing.nameOf))}>
+          <EyeOffIcon aria-hidden="true" strokeWidth={1.75} />
+          Hide
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+interface MenuGroupProps {
+  readonly entries: readonly MenuEntry[];
+  readonly separated: boolean;
+  readonly draft: CardLayout;
+  readonly onRun: (edit: Edit) => void;
+}
+
+/** Entries whose edit would change nothing are disabled, so the menu skips them. */
+function MenuGroup({ entries, separated, draft, onRun }: MenuGroupProps) {
+  return (
+    <>
+      {separated ? <DropdownMenuSeparator /> : null}
+      {entries.map(({ label, icon: Icon, edit }) => (
+        <DropdownMenuItem key={label} disabled={edit(draft).announcement === null} onSelect={() => onRun(edit)}>
+          <Icon aria-hidden="true" strokeWidth={1.75} />
+          {label}
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}

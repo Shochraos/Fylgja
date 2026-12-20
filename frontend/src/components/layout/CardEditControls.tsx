@@ -1,31 +1,10 @@
-import {
-  ArrowDownIcon,
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ArrowUpIcon,
-  EllipsisIcon,
-  EyeOffIcon,
-  FoldHorizontalIcon,
-  FoldVerticalIcon,
-  GripVerticalIcon,
-  type LucideIcon,
-  RepeatIcon,
-  UnfoldHorizontalIcon,
-  UnfoldVerticalIcon,
-} from 'lucide-react';
+import { GripVerticalIcon } from 'lucide-react';
 import { type KeyboardEvent, type RefObject, useLayoutEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { accountCardType } from '@/lib/card-layout/card-types';
-import { type Direction, hideCard, type LayoutEdit, moveCard, moveNarrow, resizeCard, stepCard } from '@/lib/card-layout/layout-edits';
+import { type Direction, moveCard, moveNarrow } from '@/lib/card-layout/layout-edits';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
-import { type CardEditing, useCardEditing } from './card-edit';
+import { CardMenu } from './CardMenu';
+import { useCardEditing } from './card-edit';
 
 // A card's controls in edit mode: a dashed frame that marks the card as
 // movable, and a bar over the card's header row with its name, the move handle
@@ -33,51 +12,12 @@ import { type CardEditing, useCardEditing } from './card-edit';
 // edit by single taps). The bar covers the whole header row, so no header
 // control shows half hidden under it; the content is inert meanwhile.
 
-type Edit = (draft: CardLayout) => LayoutEdit;
-
-interface MenuEntry {
-  readonly label: string;
-  readonly icon: LucideIcon;
-  readonly edit: Edit;
-}
-
 const arrowDirections: Readonly<Record<string, Direction>> = {
   ArrowUp: 'up',
   ArrowDown: 'down',
   ArrowLeft: 'left',
   ArrowRight: 'right',
 };
-
-/** The menu's groups of entries: moves, widths (wide grid only), size steps. */
-function menuGroups(card: LayoutCard, { nameOf, narrow }: CardEditing): MenuEntry[][] {
-  const { id } = card;
-  const steps: MenuEntry[] = [
-    { label: 'Taller', icon: UnfoldVerticalIcon, edit: (draft) => stepCard(draft, id, 1, nameOf) },
-    { label: 'Shorter', icon: FoldVerticalIcon, edit: (draft) => stepCard(draft, id, -1, nameOf) },
-  ];
-  if (narrow) {
-    return [
-      [
-        { label: 'Move up', icon: ArrowUpIcon, edit: (draft) => moveNarrow(draft, id, 'up', nameOf) },
-        { label: 'Move down', icon: ArrowDownIcon, edit: (draft) => moveNarrow(draft, id, 'down', nameOf) },
-      ],
-      steps,
-    ];
-  }
-  return [
-    [
-      { label: 'Move up', icon: ArrowUpIcon, edit: (draft) => moveCard(draft, id, 'up', nameOf) },
-      { label: 'Move down', icon: ArrowDownIcon, edit: (draft) => moveCard(draft, id, 'down', nameOf) },
-      { label: 'Move left', icon: ArrowLeftIcon, edit: (draft) => moveCard(draft, id, 'left', nameOf) },
-      { label: 'Move right', icon: ArrowRightIcon, edit: (draft) => moveCard(draft, id, 'right', nameOf) },
-    ],
-    [
-      { label: 'Wider', icon: UnfoldHorizontalIcon, edit: (draft) => resizeCard(draft, id, 1, nameOf) },
-      { label: 'Narrower', icon: FoldHorizontalIcon, edit: (draft) => resizeCard(draft, id, -1, nameOf) },
-    ],
-    steps,
-  ];
-}
 
 interface CardEditControlsProps {
   readonly card: LayoutCard;
@@ -118,7 +58,7 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
   useHeaderHeight(bar);
   if (editing === null) return null;
   const name = editing.nameOf(card);
-  const { onEdit, narrow, changeAccount } = editing;
+  const { onEdit, narrow } = editing;
 
   const onMoveKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     const direction = arrowDirections[event.key];
@@ -133,10 +73,6 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
     onEdit((layout) => moveCard(layout, card.id, direction, editing.nameOf), { card: card.id, control: 'move' });
   };
 
-  // The menu gives the focus back itself when it closes: to its trigger, or to Add card once the card has gone.
-  const run = (edit: Edit) => onEdit(edit, null);
-  const groups = menuGroups(card, editing);
-
   return (
     <>
       {/* The grid starts a drag only from an element marked as the move handle, and never from the menu button. */}
@@ -149,64 +85,13 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
           <GripVerticalIcon aria-hidden="true" strokeWidth={1.75} />
         </Button>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={`${name} options`} data-layout-control="menu">
-              <EllipsisIcon aria-hidden="true" strokeWidth={1.75} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="w-44"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              editing.focus({ card: card.id, control: 'menu' });
-            }}
-          >
-            {groups.map((entries, index) => (
-              <MenuGroup key={entries[0]?.label} separated={index > 0} entries={entries} draft={draft} onRun={run} />
-            ))}
-            <DropdownMenuSeparator />
-            {card.type === accountCardType && changeAccount !== undefined ? (
-              <DropdownMenuItem disabled={!changeAccount.available} onSelect={() => changeAccount.open(card)}>
-                <RepeatIcon aria-hidden="true" strokeWidth={1.75} />
-                Change account
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem onSelect={() => run((layout) => hideCard(layout, card.id, editing.nameOf))}>
-              <EyeOffIcon aria-hidden="true" strokeWidth={1.75} />
-              Hide
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <CardMenu card={card} draft={draft} name={name} editing={editing} />
       </div>
       <div
         aria-hidden="true"
         data-card-frame=""
         className="pointer-events-none absolute inset-0 z-10 rounded-xl border-2 border-dashed border-primary/50"
       />
-    </>
-  );
-}
-
-interface MenuGroupProps {
-  readonly entries: readonly MenuEntry[];
-  readonly separated: boolean;
-  readonly draft: CardLayout;
-  readonly onRun: (edit: Edit) => void;
-}
-
-/** Entries whose edit would change nothing are disabled, so the menu skips them. */
-function MenuGroup({ entries, separated, draft, onRun }: MenuGroupProps) {
-  return (
-    <>
-      {separated ? <DropdownMenuSeparator /> : null}
-      {entries.map(({ label, icon: Icon, edit }) => (
-        <DropdownMenuItem key={label} disabled={edit(draft).announcement === null} onSelect={() => onRun(edit)}>
-          <Icon aria-hidden="true" strokeWidth={1.75} />
-          {label}
-        </DropdownMenuItem>
-      ))}
     </>
   );
 }
