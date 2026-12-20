@@ -67,8 +67,9 @@ export function ResizeHandle({ handleRef, ...drag }: ResizeHandleProps) {
 
   return (
     // The root runs down the card's right edge without catching the pointer; the grip inside it does, and its events
-    // reach the drag listeners on the root. The gap below the card is left out, so the grip sits at the card's middle.
-    // It straddles the edge: grid items do not clip in edit mode.
+    // reach the drag listeners on the root. It starts below the card's edit bar (`CardEditControls`, 44 px, 48 px under
+    // a coarse pointer), so it never covers the bar's buttons, and leaves out the gap below the card, so the grip sits
+    // at the middle of the rest. It straddles the edge: grid items do not clip in edit mode.
     <div
       ref={setElement}
       {...drag}
@@ -82,7 +83,7 @@ export function ResizeHandle({ handleRef, ...drag }: ResizeHandleProps) {
       aria-valuetext={`${card.w} of ${gridColumns} columns, size ${stepName(card.type, card.step)}`}
       data-layout-control="resize"
       onKeyDown={onKeyDown}
-      className="group/resize pointer-events-none absolute top-0 right-0 bottom-6 z-10 flex w-6 translate-x-1/2 items-center justify-center outline-none pointer-coarse:w-11 @xl/main:bottom-8"
+      className="group/resize pointer-events-none absolute top-11 right-0 bottom-6 z-10 flex w-6 translate-x-1/2 items-center justify-center outline-none pointer-coarse:top-12 pointer-coarse:w-11 @xl/main:bottom-8"
     >
       <div className="pointer-events-auto flex h-12 w-6 cursor-ew-resize pointer-coarse:w-11 touch-none items-center justify-center">
         <div className="flex h-11 w-5 items-center justify-center rounded-full border-2 border-primary/50 bg-background text-primary shadow-sm transition-colors duration-150 group-hover/resize:border-primary group-focus-visible/resize:outline-2 group-focus-visible/resize:outline-offset-2 group-focus-visible/resize:outline-ring group-focus-visible/resize:outline-solid">

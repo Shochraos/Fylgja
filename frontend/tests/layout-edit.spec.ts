@@ -358,6 +358,16 @@ for (const coarse of [false, true]) {
       await expect(resizeHandle(page, 'Net worth')).toHaveCount(0);
       await expect.poll(() => barsAboveCards(page)).toEqual(everyCard);
     });
+
+    test('no resize handle overlaps the edit bar of its card', async ({ page }) => {
+      await editDashboard(page);
+      for (const [id, name] of Object.entries(dashboardCardNames)) {
+        const [bar, handle] = await Promise.all([box(editBar(page, id)), box(resizeHandle(page, name))]);
+        const overlap =
+          handle.left < bar.right && bar.left < handle.right && handle.top < bar.bottom - 0.5 && bar.top < handle.bottom - 0.5;
+        expect(overlap, `${name}: handle ${JSON.stringify(handle)}, bar ${JSON.stringify(bar)}`).toBe(false);
+      }
+    });
   });
 }
 

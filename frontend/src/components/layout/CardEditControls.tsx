@@ -11,7 +11,8 @@ import { useCardEditing } from './card-edit';
 // bar, or use the arrow keys on the grip) and the card menu (every edit by
 // single taps). The bar stands in the flow above the card's inert content, one
 // touch target high on every card, so it hides no part of the card and the
-// bars of cards side by side line up.
+// bars of cards side by side line up. The resize handle (`ResizeHandle.tsx`)
+// starts below the bar, so keep the two heights together.
 
 const arrowDirections: Readonly<Record<string, Direction>> = {
   ArrowUp: 'up',
