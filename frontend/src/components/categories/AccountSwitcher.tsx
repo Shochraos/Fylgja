@@ -49,16 +49,16 @@ export function AccountSwitcher({ groups, value, onChange }: AccountSwitcherProp
   const step = (by: number) => onChange(cycle[(index + by + cycle.length) % cycle.length] ?? null);
 
   return (
-    <div className="flex max-w-full items-center gap-3 @max-2xl/main:w-full">
-      <span aria-live="polite" className="text-xs text-muted-foreground tabular-nums @max-2xl/main:sr-only">
+    <div className="flex max-w-full items-center gap-3 @max-2xl/card:w-full">
+      <span aria-live="polite" className="text-xs text-muted-foreground tabular-nums @max-2xl/card:sr-only">
         {index + 1} of {cycle.length}
       </span>
-      <ButtonGroup className="min-w-0 @max-2xl/main:w-full">
+      <ButtonGroup className="min-w-0 @max-2xl/card:w-full">
         <Button type="button" variant="outline" size="icon" aria-label="Previous account" onClick={() => step(-1)}>
           <ChevronLeftIcon aria-hidden="true" strokeWidth={1.75} />
         </Button>
         <Select value={value ?? allAccounts} onValueChange={(next) => onChange(next === allAccounts ? null : next)}>
-          <SelectTrigger aria-label={`Account: ${label}`} className="w-56 min-w-0 shrink @max-2xl/main:flex-1">
+          <SelectTrigger aria-label={`Account: ${label}`} className="w-56 min-w-0 shrink @max-2xl/card:flex-1">
             <span className="truncate">{label}</span>
           </SelectTrigger>
           <SelectContent position="popper" align="end">
