@@ -240,6 +240,18 @@ test.describe('on the wide grid', () => {
     expect(viewWrites(api.writes)).toEqual([]);
   });
 
+  test('Done without an edit leaves edit mode and sends nothing, so the layout stays null', async ({ page }) => {
+    const api = await editDashboard(page);
+    await toolbar(page).getByRole('button', { name: 'Done' }).click();
+    await expect(toolbar(page)).toHaveCount(0);
+
+    // The next save is the panel switch's alone, and it still sends `layout: null`.
+    await panel(page).getByRole('switch', { name: 'Shade weekends', exact: true }).click();
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    expect(sentLayout(viewWrites(api.writes)[0])).toBeNull();
+    await expect.poll(() => besideBanks(page)).toBe(true);
+  });
+
   for (const action of ['Done', 'Cancel', 'Reset layout']) {
     test(`${action} gives the focus to the docked panel's Edit layout button`, async ({ page }) => {
       await editDashboard(page);
@@ -407,6 +419,10 @@ test('a user without an own bank account saves only the cards the page shows', a
   await expect(dialog.getByRole('button', { name: /^Coming up/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: /^Recent transactions/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
+  // Done saves only after an edit.
+  await optionsButton(page, 'Net worth').click();
+  await page.getByRole('menuitem', { name: 'Taller' }).click();
+  await expect(liveRegion(page)).toHaveText('Net worth set to size Large.');
 
   await toolbar(page).getByRole('button', { name: 'Done' }).click();
 
@@ -485,6 +501,9 @@ test.describe('Edit layout is unavailable', () => {
     const edit = panel(page).getByRole('button', { name: 'Edit layout' });
     await expect(edit).not.toHaveAttribute('aria-disabled', 'true');
     await edit.click();
+    await optionsButton(page, 'Forecast summary').click();
+    await page.getByRole('menuitem', { name: 'Taller' }).click();
+    await expect(liveRegion(page)).toHaveText('Forecast summary set to size Large.');
     await toolbar(page).getByRole('button', { name: 'Done' }).click();
     await expect.poll(() => viewWrites(api.writes).length).toBe(1);
     expect(sentLayout(viewWrites(api.writes)[0])?.cards.map(({ id }) => id)).toEqual(['summary', 'months', 'calendar']);

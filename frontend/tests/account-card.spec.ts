@@ -334,6 +334,10 @@ test('a stored Account card whose account left the overview shows nothing, and D
   expect(reads.requests.some(({ query }) => query.accounts === gone)).toBe(false);
 
   await startEditing(page);
+  // Done saves only after an edit.
+  await optionsButton(page, 'Alpha Everyday Account').click();
+  await page.getByRole('menuitem', { name: 'Taller' }).click();
+  await expect(liveRegion(page)).toHaveText('Alpha Everyday Account set to size Large.');
   await toolbar(page).getByRole('button', { name: 'Done' }).click();
   await expect.poll(() => viewWrites(api.writes).length).toBe(1);
   const layout = sentLayout(viewWrites(api.writes)[0]);

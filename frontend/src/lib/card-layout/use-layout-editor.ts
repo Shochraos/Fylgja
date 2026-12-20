@@ -5,9 +5,10 @@ import type { LayoutEdit } from './layout-edits';
 
 // Edit mode of a page's card grid. The page holds the draft while it is
 // mounted, so leaving the page drops it without asking (the draft is a layout,
-// not entered data). Nothing saves while editing: Done saves the whole options
-// with the new layout once, Reset layout saves `layout: null` at once, Cancel
-// drops the draft. Every edit that changes the draft names itself in the live
+// not entered data). Nothing saves while editing: Done after an edit saves the
+// whole options with the new layout once, Done without one only leaves edit
+// mode (a never-edited page keeps `layout: null` and follows the default),
+// Reset layout saves `layout: null` at once, Cancel drops the draft. Every edit that changes the draft names itself in the live
 // region.
 
 export interface Announcement {
@@ -28,7 +29,7 @@ export interface LayoutEditor {
   /** Starts editing `shown`: the cards the page shows now, in their clamped widths and steps. */
   readonly start: (shown: CardLayout) => void;
   readonly cancel: () => void;
-  /** Saves `rendered`, the cards the grid shows in the slots they show at, and leaves edit mode. */
+  /** Saves `rendered`, the cards the grid shows in the slots they show at, when an edit applied; leaves edit mode. */
   readonly done: (rendered: CardLayout) => void;
   /** Saves `layout: null` (the page's default) at once and leaves edit mode. */
   readonly resetLayout: () => void;
@@ -48,6 +49,8 @@ export function useLayoutEditor<P extends ViewPage>(page: P): LayoutEditor {
   const [draft, setDraftState] = useState<CardLayout | null>(null);
   // The draft as of the last edit, so two edits before a render build on each other.
   const latest = useRef<CardLayout | null>(null);
+  // Whether an edit applied since edit mode started; Done saves only then.
+  const changed = useRef(false);
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   const { change, resetting } = view;
 
@@ -67,6 +70,7 @@ export function useLayoutEditor<P extends ViewPage>(page: P): LayoutEditor {
       if (current === null) return null;
       const { layout, announcement: text } = edit(current);
       if (text === null) return null;
+      changed.current = true;
       setDraft(layout);
       setAnnouncement((previous) => ({ text, key: (previous?.key ?? 0) + 1 }));
       return layout;
@@ -82,12 +86,13 @@ export function useLayoutEditor<P extends ViewPage>(page: P): LayoutEditor {
     available: view.options !== undefined && !resetting,
     start: (shown) => {
       if (latest.current !== null) return;
+      changed.current = false;
       setAnnouncement(null);
       setDraft(shown);
     },
     cancel: () => setDraft(null),
     done: (rendered) => {
-      saveLayout(change, rendered);
+      if (changed.current) saveLayout(change, rendered);
       setDraft(null);
     },
     resetLayout: () => {
