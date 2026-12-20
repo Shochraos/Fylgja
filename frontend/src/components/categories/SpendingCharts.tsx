@@ -30,7 +30,8 @@ import { PeriodSelect } from './PeriodSelect';
 // period belongs to the page, which the transactions table reads too; it, the
 // view and the currency reset per visit (ruling 5); grouping and pending come
 // from the page's stored view options. Charts cover every owned account,
-// whatever the transactions table shows (ruling 4).
+// whatever the transactions table shows (ruling 4). The size step sets the
+// charts' height.
 
 type View = 'share' | 'ranking' | 'time' | 'map';
 
@@ -52,9 +53,11 @@ interface SpendingChartsProps {
   readonly onChoiceChange: (choice: PeriodChoice) => void;
   /** Today in Berlin, as the page reads it. */
   readonly today: string;
+  /** The card's size step: the charts' height. */
+  readonly step: number;
 }
 
-export function SpendingCharts({ overview, options, choice, onChoiceChange, today }: SpendingChartsProps) {
+export function SpendingCharts({ overview, options, choice, onChoiceChange, today, step }: SpendingChartsProps) {
   const headingId = useId();
   const accounts = ownedBankAccounts(overview);
   const owns = accounts.length > 0;
@@ -133,6 +136,7 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
               range={range}
               accounts={accounts}
               today={today}
+              step={step}
             />
           ) : spending.isError || categories.isError ? (
             <ErrorAlert
@@ -172,13 +176,15 @@ interface SpendingProps {
   readonly range: PeriodRange;
   readonly accounts: readonly OverviewAccount[];
   readonly today: string;
+  /** The card's size step: the charts' height, step 1 as before steps; Ranking lists rows and keeps its size. */
+  readonly step: number;
 }
 
 /**
  * The period's figures in one currency, or why there are none. A period with income but no spending keeps
  * the views: Ranking lists the income, the others say nothing was spent.
  */
-function Spending({ shape, period, categories, options, range, accounts, today }: SpendingProps) {
+function Spending({ shape, period, categories, options, range, accounts, today, step }: SpendingProps) {
   const [view, setView] = useState<View>('share');
   const covered = coverage(accounts, range, today);
 
@@ -200,18 +206,38 @@ function Spending({ shape, period, categories, options, range, accounts, today }
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="share">{spends ? <CategoryDonutChart shape={shape} period={period} /> : nothing}</TabsContent>
+        <TabsContent value="share">
+          {spends ? (
+            <CategoryDonutChart shape={shape} period={period} sizeClassName={step <= 0 ? 'size-40' : step === 1 ? 'size-52' : 'size-72'} />
+          ) : (
+            nothing
+          )}
+        </TabsContent>
         <TabsContent value="ranking">
           <RankingView shape={shape} categories={categories} range={range} accounts={accounts} today={today} period={period} />
         </TabsContent>
         <TabsContent value="time">
           {spends ? (
-            <TimelineView shape={shape} categories={categories} options={options} range={range} accounts={accounts} today={today} />
+            <TimelineView
+              shape={shape}
+              categories={categories}
+              options={options}
+              range={range}
+              accounts={accounts}
+              today={today}
+              heightClassName={step <= 0 ? 'h-40' : step === 1 ? 'h-64' : 'h-80'}
+            />
           ) : (
             nothing
           )}
         </TabsContent>
-        <TabsContent value="map">{spends ? <CategoryTreemap shape={shape} period={period} /> : nothing}</TabsContent>
+        <TabsContent value="map">
+          {spends ? (
+            <CategoryTreemap shape={shape} period={period} heightClassName={step <= 0 ? 'h-40' : step === 1 ? 'h-80' : 'h-96'} />
+          ) : (
+            nothing
+          )}
+        </TabsContent>
       </Tabs>
     </div>
   );
@@ -267,10 +293,11 @@ interface TimelineViewProps {
   readonly range: PeriodRange;
   readonly accounts: readonly OverviewAccount[];
   readonly today: string;
+  readonly heightClassName: string;
 }
 
 /** Over time with its monthly read; each month is marked by how much of it is synced. */
-function TimelineView({ shape, categories, options, range, accounts, today }: TimelineViewProps) {
+function TimelineView({ shape, categories, options, range, accounts, today, heightClassName }: TimelineViewProps) {
   const months = overTimeMonths(range);
   const monthly = useMonthlySpending(months, { pending: options.includePending });
   if (monthly.isError) {
@@ -284,7 +311,7 @@ function TimelineView({ shape, categories, options, range, accounts, today }: Ti
     grouped: shape.grouped,
   });
   const synced = new Map(timeline.columns.map(({ month }) => [month, monthCoverage(accounts, month, today)]));
-  return <CategoryTimelineChart timeline={timeline} currency={shape.currency} synced={synced} />;
+  return <CategoryTimelineChart timeline={timeline} currency={shape.currency} synced={synced} heightClassName={heightClassName} />;
 }
 
 function ViewLoading() {

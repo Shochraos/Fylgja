@@ -163,12 +163,13 @@ function ReadyForecastSections({ forecast, layout, accounts, horizon, onHorizon,
                 busy={busy}
                 buckets={buckets}
                 overview={overview}
+                step={card.step}
               />
             );
           case 'months':
-            return <ForecastMonthGrid forecast={forecast} selected={month} onSelect={chooseMonth} />;
+            return <ForecastMonthGrid forecast={forecast} selected={month} onSelect={chooseMonth} step={card.step} />;
           case 'calendar':
-            return <ForecastCalendar forecast={forecast} month={month} onMonth={chooseMonth} accounts={accounts} />;
+            return <ForecastCalendar forecast={forecast} month={month} onMonth={chooseMonth} accounts={accounts} step={card.step} />;
           default:
             return null;
         }

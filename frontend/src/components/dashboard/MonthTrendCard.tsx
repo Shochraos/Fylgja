@@ -42,9 +42,13 @@ interface MonthTrendCardProps {
   readonly options: DashboardViewOptions;
   /** The overview the page already read: which bank logins sit behind the trend's accounts. */
   readonly overview: Overview;
+  /** The card's size step: the chart's height. */
+  readonly step: number;
+  /** Coming up's entry count, so the projection shares its read. */
+  readonly upcomingLimit: number;
 }
 
-export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
+export function MonthTrendCard({ options, overview, step, upcomingLimit }: MonthTrendCardProps) {
   const locale = useLocale();
   const headingId = useId();
   const today = todayInBerlin();
@@ -59,6 +63,7 @@ export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
     shown: options.showProjection,
     overview,
     trendAccounts: options.trendAccounts,
+    upcomingLimit,
   });
 
   return (
@@ -79,7 +84,7 @@ export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
         <CardContent>
           <div className="flex flex-col gap-5">
             {cash.isPending ? (
-              <TrendSkeleton />
+              <TrendSkeleton step={step} />
             ) : cash.isError ? (
               <ErrorAlert
                 title="Cash balance could not be loaded"
@@ -87,7 +92,15 @@ export function MonthTrendCard({ options, overview }: MonthTrendCardProps) {
                 onRetry={() => void cash.refetch()}
               />
             ) : trend === null ? null : (
-              <TrendBody cash={cash.data} trend={trend} today={today} options={options} overview={overview} projection={projection} />
+              <TrendBody
+                cash={cash.data}
+                trend={trend}
+                today={today}
+                options={options}
+                overview={overview}
+                projection={projection}
+                step={step}
+              />
             )}
           </div>
         </CardContent>
@@ -101,14 +114,15 @@ function monthName(month: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
 }
 
-function TrendSkeleton() {
+/** The loading state; the chart's place is as high as the chart at the card's size step. */
+function TrendSkeleton({ step }: { readonly step: number }) {
   return (
     <div role="status" aria-busy="true" aria-label="Cash balance, loading" className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
         <Skeleton className="h-8 w-40" />
         <Skeleton className="h-4 w-32" />
       </div>
-      <Skeleton className="h-48 w-full @2xl/card:h-60" />
+      <Skeleton className={step <= 0 ? 'h-40 w-full' : step === 1 ? 'h-48 w-full @2xl/card:h-60' : 'h-64 w-full @2xl/card:h-80'} />
     </div>
   );
 }
@@ -121,10 +135,12 @@ interface TrendBodyProps {
   readonly overview: Overview;
   /** The current month's projection; `null` in a past month, with the option off or before it is read. */
   readonly projection: TrendProjection | null;
+  /** The card's size step: the chart's height, step 1 as before steps. */
+  readonly step: number;
 }
 
 /** The card below its pager, in the state the month's data is in. */
-function TrendBody({ cash, trend, today, options, overview, projection }: TrendBodyProps) {
+function TrendBody({ cash, trend, today, options, overview, projection, step }: TrendBodyProps) {
   const locale = useLocale();
   const shown = useShownAmount();
   const hidden = useAmountsHidden();
@@ -184,6 +200,7 @@ function TrendBody({ cash, trend, today, options, overview, projection }: TrendB
         previousLabel={monthName(shiftMonth(cash.month, -1), locale)}
         label={trendFinding(finding)}
         projection={isCurrent && projection?.state === 'ready' ? chartProjection(cash, projection, today) : null}
+        heightClassName={step <= 0 ? 'h-40' : step === 1 ? 'h-48 @2xl/card:h-60' : 'h-64 @2xl/card:h-80'}
       />
     </>
   );

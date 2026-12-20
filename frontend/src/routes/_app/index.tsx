@@ -18,6 +18,7 @@ import { type ChooseAccounts, useChooseAccounts } from '@/hooks/use-choose-accou
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
+import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
 import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
@@ -81,6 +82,7 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
   const [added, setAdded] = useState<string | null>(null);
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const addBank = () => setAdding(true);
+  const upcomingLimit = upcomingLimitOf(layout);
 
   return (
     <>
@@ -101,7 +103,7 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
         <CardGrid
           page="dashboard"
           layout={layout}
-          render={(card) => dashboardCard(card, { options, overview: overview.data, onAddBank: addBank, choice })}
+          render={(card) => dashboardCard(card, { options, overview: overview.data, onAddBank: addBank, choice, upcomingLimit })}
         />
       )}
       <AddBankDialog
@@ -124,24 +126,37 @@ interface DashboardCardContext {
   readonly overview: Overview;
   readonly onAddBank: () => void;
   readonly choice: ChooseAccounts;
+  /** Coming up's entry count, which the cash balance's projection shares. */
+  readonly upcomingLimit: number;
+}
+
+/**
+ * Coming up's entry count at its size step, or the count of its default step without the card: the cash balance's
+ * projection reads the same answer, so the page asks for it once.
+ */
+function upcomingLimitOf(layout: CardLayout): number {
+  const comingUp = layout.cards.find((card) => card.type === 'comingUp');
+  return atStep(comingUpLimits, comingUp?.step ?? 1);
 }
 
 /** What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their own. */
 function dashboardCard(
-  card: { readonly type: string },
-  { options, overview, onAddBank, choice }: DashboardCardContext,
+  card: { readonly type: string; readonly step: number },
+  { options, overview, onAddBank, choice, upcomingLimit }: DashboardCardContext,
 ): ReactElement | null {
   switch (card.type) {
     case 'cashBalance':
-      return <MonthTrendCard options={options} overview={overview} />;
+      return <MonthTrendCard options={options} overview={overview} step={card.step} upcomingLimit={upcomingLimit} />;
     case 'netWorth':
-      return <NetWorthCard options={options} overview={overview} />;
+      return <NetWorthCard options={options} overview={overview} step={card.step} />;
     case 'banks':
-      return <AccountsCard overview={overview} onAddBank={onAddBank} choice={choice} />;
+      return <AccountsCard overview={overview} onAddBank={onAddBank} choice={choice} step={card.step} />;
     case 'comingUp':
-      return ownsBankAccount(overview) ? <UpcomingCard overview={overview} trendAccounts={options.trendAccounts} /> : null;
+      return ownsBankAccount(overview) ? (
+        <UpcomingCard overview={overview} trendAccounts={options.trendAccounts} limit={upcomingLimit} />
+      ) : null;
     case 'recentTransactions':
-      return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} /> : null;
+      return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} step={card.step} /> : null;
     default:
       return null;
   }

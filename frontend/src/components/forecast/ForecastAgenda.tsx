@@ -8,8 +8,9 @@ import { cn } from '@/lib/utils';
 import { entryKinds, type ForecastEntry, KindIcon } from './forecast-kinds';
 
 // The calendar's entries as a list below `@5xl`, where the chips are too
-// narrow for their amounts: the day, the name, the cash after the day, the
-// signed amount and the kind's icon.
+// narrow for their amounts, and on every width at the calendar's small size
+// step: the day, the name, the cash after the day, the signed amount and the
+// kind's icon.
 
 interface AgendaDay {
   readonly day: string;
@@ -22,9 +23,11 @@ interface ForecastAgendaProps {
   readonly month: string;
   readonly days: readonly AgendaDay[];
   readonly currency: string;
+  /** Shown on every width, in place of the day grid; otherwise only below `@5xl`, beside it. */
+  readonly alone: boolean;
 }
 
-export function ForecastAgenda({ month, days, currency }: ForecastAgendaProps) {
+export function ForecastAgenda({ month, days, currency, alone }: ForecastAgendaProps) {
   const headingId = useId();
   const locale = useLocale();
   const name = formatMonthName(month, locale, 'long');
@@ -33,7 +36,7 @@ export function ForecastAgenda({ month, days, currency }: ForecastAgendaProps) {
   );
 
   return (
-    <div className="@5xl/card:hidden">
+    <div className={alone ? undefined : '@5xl/card:hidden'}>
       <h3 id={headingId} className="mb-1 text-sm font-semibold">
         Scheduled in {name}
       </h3>

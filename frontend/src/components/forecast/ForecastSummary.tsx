@@ -22,7 +22,8 @@ import { NetWorthForecastChart } from './NetWorthForecastChart';
 
 // The forecast page's summary: the net worth at the horizon with its change
 // from today, the basis and assumptions behind it, four stats, the horizon
-// toggle and the chart of past and forecast net worth.
+// toggle and the chart of past and forecast net worth. The size step sets the
+// chart's height.
 
 /** The horizons the toggle offers; the panel's slider reaches every month from 1 to 36. */
 const horizons = [3, 6, 12, 24, 36] as const;
@@ -41,9 +42,11 @@ interface ForecastSummaryProps {
   readonly buckets: CountedBuckets;
   /** The overview the page read with the same buckets: the names of the items the forecast leaves out. */
   readonly overview: Overview;
+  /** The card's size step: the chart's height. */
+  readonly step: number;
 }
 
-export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, overview }: ForecastSummaryProps) {
+export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, overview, step }: ForecastSummaryProps) {
   const headingId = useId();
   const locale = useLocale();
   const shown = useShownAmount();
@@ -79,7 +82,7 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
                 Not counted: {new Intl.ListFormat(locale, { type: 'conjunction' }).format(missingNames)}, no balance yet.
               </p>
             )}
-            <Chart forecast={forecast} buckets={buckets} />
+            <Chart forecast={forecast} buckets={buckets} step={step} />
           </div>
         </CardContent>
       </Card>
@@ -185,12 +188,21 @@ function Stat({ label, children, warns = false }: StatProps) {
 }
 
 /** The chart over the last month ends' net worth, with its own loading and error states. */
-function Chart({ forecast, buckets }: { readonly forecast: ReadyForecast; readonly buckets: CountedBuckets }) {
+function Chart({
+  forecast,
+  buckets,
+  step,
+}: {
+  readonly forecast: ReadyForecast;
+  readonly buckets: CountedBuckets;
+  /** The card's size step: the chart's height, step 1 as before steps. */
+  readonly step: number;
+}) {
   const history = useNetWorthHistory(pastMonths, buckets);
   if (history.isPending) {
     return (
       <div role="status" aria-busy="true" aria-label="Net worth forecast chart, loading">
-        <Skeleton className="h-52 w-full @2xl/card:h-64" />
+        <Skeleton className={step <= 0 ? 'h-48 w-full' : step === 1 ? 'h-52 w-full @2xl/card:h-64' : 'h-72 w-full @2xl/card:h-88'} />
       </div>
     );
   }
@@ -203,5 +215,11 @@ function Chart({ forecast, buckets }: { readonly forecast: ReadyForecast; readon
       />
     );
   }
-  return <NetWorthForecastChart history={historyBars(history.data.points, forecast.currency)} forecast={forecast} />;
+  return (
+    <NetWorthForecastChart
+      history={historyBars(history.data.points, forecast.currency)}
+      forecast={forecast}
+      heightClassName={step <= 0 ? 'h-48' : step === 1 ? 'h-60 @2xl/card:h-72' : 'h-72 @2xl/card:h-88'}
+    />
+  );
 }

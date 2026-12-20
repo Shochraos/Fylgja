@@ -101,9 +101,20 @@ interface BalanceTrendChartProps {
   readonly label: string;
   /** The projection to the month end, in the current month with the option on and a ready forecast. */
   readonly projection: ChartProjection | null;
+  /** The chart's height classes, from the card's size step. */
+  readonly heightClassName: string;
 }
 
-export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previousLabel, label, projection }: BalanceTrendChartProps) {
+export function BalanceTrendChart({
+  cash,
+  today,
+  compare,
+  shadeWeekends,
+  previousLabel,
+  label,
+  projection,
+  heightClassName,
+}: BalanceTrendChartProps) {
   const locale = useLocale();
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
@@ -133,7 +144,7 @@ export function BalanceTrendChart({ cash, today, compare, shadeWeekends, previou
 
   return (
     <div role="img" aria-label={label} className="flex flex-col">
-      <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-48 w-full @2xl/card:h-60">
+      <ChartContainer config={config} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
         <AreaChart data={points} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
           {shadeWeekends

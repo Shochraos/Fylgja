@@ -200,9 +200,11 @@ interface NetWorthForecastChartProps {
   /** The net worth history in the forecast's currency. */
   readonly history: readonly HistoryBar[];
   readonly forecast: ReadyForecast;
+  /** The chart's height classes, from the summary's size step. */
+  readonly heightClassName: string;
 }
 
-export function NetWorthForecastChart({ history, forecast }: NetWorthForecastChartProps) {
+export function NetWorthForecastChart({ history, forecast, heightClassName }: NetWorthForecastChartProps) {
   const locale = useLocale();
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
@@ -228,7 +230,7 @@ export function NetWorthForecastChart({ history, forecast }: NetWorthForecastCha
   return (
     <div className="flex flex-col gap-3">
       <div role="img" aria-label={label}>
-        <ChartContainer config={config} aria-hidden="true" className="aspect-auto h-60 w-full @2xl/card:h-72">
+        <ChartContainer config={config} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
           <ComposedChart data={points} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} accessibilityLayer={false}>
             <CartesianGrid vertical={false} stroke="var(--border)" />
             {end === undefined || end.time === todayTime ? null : (

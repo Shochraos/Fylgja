@@ -4,6 +4,7 @@ import { useLocale } from '@/lib/locale';
 import { useShownAmount } from '@/lib/shown-amount';
 import { shareText } from '@/lib/spending-labels';
 import { largestSlice, type Slice, type SpendingShape } from '@/lib/spending-shape';
+import { cn } from '@/lib/utils';
 import { seriesKey, sliceConfig } from './slice-style';
 
 // Map: the period's slices as tiles whose area follows the amount. A tile is
@@ -15,6 +16,8 @@ interface CategoryTreemapProps {
   readonly shape: SpendingShape;
   /** "from 1 to 18 November". */
   readonly period: string;
+  /** The map's height class, from the card's size step. */
+  readonly heightClassName: string;
 }
 
 interface TileDatum {
@@ -40,7 +43,7 @@ interface TileProps {
   readonly share?: number;
 }
 
-export function CategoryTreemap({ shape, period }: CategoryTreemapProps) {
+export function CategoryTreemap({ shape, period, heightClassName }: CategoryTreemapProps) {
   const locale = useLocale();
   const shown = useShownAmount();
   const { slices, currency } = shape;
@@ -112,7 +115,7 @@ export function CategoryTreemap({ shape, period }: CategoryTreemapProps) {
 
   return (
     <div role="img" aria-label={label}>
-      <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className="aspect-auto h-80 w-full">
+      <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
         <Treemap data={data} dataKey="value" nameKey="name" aspectRatio={4 / 3} isAnimationActive={false} content={tile} />
       </ChartContainer>
     </div>

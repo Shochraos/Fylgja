@@ -70,6 +70,8 @@ interface CategoryTimelineChartProps {
   readonly currency: string;
   /** How much of each month (`YYYY-MM`) is synced; a month not listed counts as covered. */
   readonly synced: ReadonlyMap<string, MonthCoverage>;
+  /** The chart's height class, from the card's size step. */
+  readonly heightClassName: string;
 }
 
 type ColumnDatum = { readonly month: string; readonly totalMinor: string; readonly synced: MonthCoverage } & Record<
@@ -80,7 +82,7 @@ type ColumnDatum = { readonly month: string; readonly totalMinor: string; readon
 /** The text under a month's name for its coverage; `null` for a covered month. */
 const syncNote: Readonly<Record<MonthCoverage, string | null>> = { covered: null, partial: 'Partly synced', none: 'Not synced' };
 
-export function CategoryTimelineChart({ timeline, currency, synced }: CategoryTimelineChartProps) {
+export function CategoryTimelineChart({ timeline, currency, synced, heightClassName }: CategoryTimelineChartProps) {
   const locale = useLocale();
   const shown = useShownAmount();
   const { series, columns } = timeline;
@@ -123,7 +125,7 @@ export function CategoryTimelineChart({ timeline, currency, synced }: CategoryTi
   return (
     <div className="flex flex-col gap-4">
       <div role="img" aria-label={`${label}${partlyNote}`}>
-        <ChartContainer config={sliceConfig(series)} aria-hidden="true" className="aspect-auto h-64 w-full">
+        <ChartContainer config={sliceConfig(series)} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
           <BarChart data={data} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} barCategoryGap="28%" accessibilityLayer={false}>
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis

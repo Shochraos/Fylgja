@@ -18,7 +18,7 @@ import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
 import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
-import { type PeriodChoice, periodRange } from '@/lib/spending-periods';
+import type { PeriodChoice } from '@/lib/spending-periods';
 import { type CardLayout, type CategoriesViewOptions, useViewOptions } from '@/lib/view-options';
 
 // Spending by category and the transactions to sort (#45). Like the dashboard,
@@ -104,6 +104,8 @@ interface CategoriesCardsProps {
 
 /** The page's cards on the card grid. */
 function CategoriesCards({ overview, options, layout, period, onPeriodChange, today }: CategoriesCardsProps) {
+  // Without the charts, which hold the period select, the transactions card shows it.
+  const charted = layout.cards.some((card) => card.type === 'spendingCharts');
   return (
     <CardGrid
       page="categories"
@@ -111,9 +113,26 @@ function CategoriesCards({ overview, options, layout, period, onPeriodChange, to
       render={(card) => {
         switch (card.type) {
           case 'spendingCharts':
-            return <SpendingCharts overview={overview} options={options} choice={period} onChoiceChange={onPeriodChange} today={today} />;
+            return (
+              <SpendingCharts
+                overview={overview}
+                options={options}
+                choice={period}
+                onChoiceChange={onPeriodChange}
+                today={today}
+                step={card.step}
+              />
+            );
           case 'transactions':
-            return <TransactionsCard overview={overview} range={periodRange(period, today)} today={today} />;
+            return (
+              <TransactionsCard
+                overview={overview}
+                period={period}
+                onPeriodChange={charted ? null : onPeriodChange}
+                today={today}
+                step={card.step}
+              />
+            );
           default:
             return null;
         }

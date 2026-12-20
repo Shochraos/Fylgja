@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
+import { atStep, recentLimits } from '@/lib/card-layout/card-steps';
 import { type Categories, type Overview, type RecentTransactions, useCategories, useRecentTransactions } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
@@ -19,18 +20,21 @@ import { cn } from '@/lib/utils';
 
 // The dashboard's recent transactions: the newest entries of the accounts the
 // user owns or co-owns, booked and pending together in the order the API
-// answers, and this month's count of bookings without a category.
+// answers, and this month's count of bookings without a category. The size
+// step sets how many entries it asks for.
 
 type Entry = RecentTransactions['transactions'][number];
 
 interface RecentTransactionsCardProps {
   /** The overview the page already read; it tells whether any owned account was ever read completely. */
   readonly overview: Overview;
+  /** The card's size step: 5, 10 or 20 entries. */
+  readonly step: number;
 }
 
-export function RecentTransactionsCard({ overview }: RecentTransactionsCardProps) {
+export function RecentTransactionsCard({ overview, step }: RecentTransactionsCardProps) {
   const headingId = useId();
-  const transactions = useRecentTransactions();
+  const transactions = useRecentTransactions(atStep(recentLimits, step));
   const categories = useCategories();
   const uncategorized = transactions.data?.uncategorized ?? 0;
 

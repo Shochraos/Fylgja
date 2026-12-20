@@ -15,6 +15,8 @@ interface CategoryDonutChartProps {
   readonly shape: SpendingShape;
   /** The period as the headline names it: "from 1 to 18 November". */
   readonly period: string;
+  /** The donut's size class, from the card's size step. */
+  readonly sizeClassName: string;
 }
 
 interface SectorDatum {
@@ -25,7 +27,7 @@ interface SectorDatum {
   readonly share: number;
 }
 
-export function CategoryDonutChart({ shape, period }: CategoryDonutChartProps) {
+export function CategoryDonutChart({ shape, period, sizeClassName }: CategoryDonutChartProps) {
   const locale = useLocale();
   const shown = useShownAmount();
   const { slices, currency } = shape;
@@ -45,7 +47,7 @@ export function CategoryDonutChart({ shape, period }: CategoryDonutChartProps) {
 
   return (
     <div className="flex flex-col items-center gap-6 @2xl/card:flex-row @2xl/card:gap-10">
-      <div role="img" aria-label={label} className="relative size-52 shrink-0">
+      <div role="img" aria-label={label} className={cn('relative shrink-0', sizeClassName)}>
         <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className="aspect-square size-full">
           <PieChart accessibilityLayer={false}>
             <Pie

@@ -19,18 +19,21 @@ import { cn } from '@/lib/utils';
 // trend's cash accounts, planned events included, in the order the API answers.
 // The forecast reads only accounts the user owns and a login still syncs, all in
 // one currency, so any other trend gets the same line as too little history.
+// The size step sets how many entries it asks for.
 
 interface UpcomingCardProps {
   /** The overview the page already read: the names of the cash accounts and whether the forecast can read them. */
   readonly overview: Overview;
   /** The trend's accounts from the page options; `null` means the owned checking accounts. */
   readonly trendAccounts: readonly string[] | null;
+  /** The entries to ask for: `comingUpLimits` at the card's size step. */
+  readonly limit: number;
 }
 
-export function UpcomingCard({ overview, trendAccounts }: UpcomingCardProps) {
+export function UpcomingCard({ overview, trendAccounts, limit }: UpcomingCardProps) {
   const headingId = useId();
   const accounts = forecastAccounts(overview, trendAccounts);
-  const upcoming = useForecastUpcoming(accounts ?? [], accounts !== null);
+  const upcoming = useForecastUpcoming(accounts ?? [], accounts !== null, limit);
 
   return (
     <section aria-labelledby={headingId}>
