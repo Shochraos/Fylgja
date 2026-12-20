@@ -89,12 +89,18 @@ export function useNetWorthHistory(months: HistoryMonths, options: CountedBucket
   });
 }
 
-/** The newest `limit` entries of the accounts the user owns or co-owns, and this month's uncategorised count. */
-export function useRecentTransactions(limit: number) {
+/**
+ * The newest `limit` entries of the accounts the user owns or co-owns, and this month's uncategorised count;
+ * `accounts` narrows them to those owned accounts, `null` reads every one.
+ */
+export function useRecentTransactions(limit: number, accounts: readonly string[] | null = null) {
   return useQuery({
-    queryKey: [...transactionsQueryKey, limit],
+    queryKey: [...transactionsQueryKey, limit, accounts],
     queryFn: async () => {
-      const response = await api.api.transactions.$get({ query: { limit: String(limit) } });
+      const query = { limit: String(limit) };
+      const response = await api.api.transactions.$get({
+        query: accounts === null ? query : { ...query, accounts: accounts.join(',') },
+      });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },

@@ -4,15 +4,17 @@ import { MAX_GRID_ROWS } from 'react-grid-layout/core';
 import { useLayoutEditReturnFocus, useOfferLayoutEdit } from '@/components/shell/page-layout-edit';
 import { cardName, cardTypeInfo, gridColumns } from '@/lib/card-layout/card-types';
 import { clampLayout } from '@/lib/card-layout/clamp';
-import { addCard, type LayoutEdit, type NameOf } from '@/lib/card-layout/layout-edits';
+import { addCard, changeAccount, type LayoutEdit, type NameOf } from '@/lib/card-layout/layout-edits';
 import { toGridItems, toSlots } from '@/lib/card-layout/slots';
 import type { LayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { cn } from '@/lib/utils';
 import type { ViewPage } from '@/lib/view-options';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
-import { type AccountStep, AddCardDialog } from './AddCardDialog';
+import type { AccountChoice } from './AccountPicker';
+import { AddCardDialog } from './AddCardDialog';
 import { CardEditControls } from './CardEditControls';
-import { CardEditContext, type CardEditing, controlSelector, type FocusTarget } from './card-edit';
+import { ChangeAccountDialog } from './ChangeAccountDialog';
+import { CardEditContext, type CardEditing, type ChangeAccount, controlSelector, type FocusTarget } from './card-edit';
 import { EmptyLayout } from './EmptyLayout';
 import { LayoutToolbar } from './LayoutToolbar';
 import { MeasuredCard } from './MeasuredCard';
@@ -54,10 +56,8 @@ interface CardGridProps {
   readonly ownsBankAccount?: boolean;
   /** A card's name in the controls and the live region; an Account card is named by its account. */
   readonly nameOf?: NameOf;
-  /** The account picker of Add card for Account cards. */
-  readonly accountStep?: AccountStep;
-  /** Opens the account picker for an Account card's Change account. */
-  readonly onChangeAccount?: (card: LayoutCard) => void;
+  /** The accounts the page offers Account cards for; without them Add card lists no Account card and none changes account. */
+  readonly accounts?: readonly AccountChoice[];
 }
 
 const defaultNameOf: NameOf = (card) => cardName(card);
@@ -78,16 +78,7 @@ function focusIn(frame: HTMLElement | null, target: FocusTarget): void {
   if (element !== null && element !== document.activeElement) element.focus();
 }
 
-export function CardGrid({
-  page,
-  layout,
-  render,
-  editor,
-  ownsBankAccount = true,
-  nameOf = defaultNameOf,
-  accountStep,
-  onChangeAccount,
-}: CardGridProps) {
+export function CardGrid({ page, layout, render, editor, ownsBankAccount = true, nameOf = defaultNameOf, accounts }: CardGridProps) {
   const draft = editor?.draft ?? null;
   const editing = editor !== undefined && draft !== null;
   const source = draft ?? layout;
@@ -106,6 +97,10 @@ export function CardGrid({
   const rendered = useRef<RenderedGrid | null>(null);
   const pendingFocus = useRef<FocusTarget | null>(null);
   const [adding, setAdding] = useState(false);
+  // The Account card whose account the picker changes; the last one stays, so the focus can go back to its menu.
+  const [changing, setChanging] = useState<{ readonly card: LayoutCard; readonly open: boolean } | null>(null);
+  // An account goes on one Account card at most: the picker offers those no card of the draft shows.
+  const freeAccounts = accounts?.filter((account) => !clamped.cards.some((card) => card.account === account.id));
 
   // After an edit, the control that made it keeps the focus, even when the grid moved its card in the page.
   useLayoutEffect(() => {
@@ -142,6 +137,9 @@ export function CardGrid({
     [editor],
   );
 
+  const changeAccountOf: ChangeAccount | undefined =
+    freeAccounts === undefined ? undefined : { available: freeAccounts.length > 0, open: (card) => setChanging({ card, open: true }) };
+
   const finish = () => {
     if (editor === undefined) return;
     const grid = rendered.current;
@@ -175,7 +173,7 @@ export function CardGrid({
                   nameOf,
                   onEdit,
                   focus: (target) => focusIn(frame.current, target),
-                  ...(onChangeAccount === undefined ? {} : { onChangeAccount }),
+                  ...(changeAccountOf === undefined ? {} : { changeAccount: changeAccountOf }),
                 }
               : null
           }
@@ -188,11 +186,23 @@ export function CardGrid({
           page={page}
           draft={clamped}
           ownsBankAccount={ownsBankAccount}
-          {...(accountStep === undefined ? {} : { accountStep })}
+          {...(freeAccounts === undefined ? {} : { accounts: freeAccounts })}
           onAdd={(type, account) => {
             setAdding(false);
             onEdit((current) => addCard(page, current, type, account), null);
           }}
+        />
+      ) : null}
+      {editing && changing !== null && freeAccounts !== undefined ? (
+        <ChangeAccountDialog
+          open={changing.open}
+          onOpenChange={(open) => setChanging({ ...changing, open })}
+          accounts={freeAccounts}
+          onPick={(account) => {
+            setChanging({ ...changing, open: false });
+            onEdit((current) => changeAccount(current, changing.card.id, account, nameOf), null);
+          }}
+          onClosed={() => focusIn(frame.current, { card: changing.card.id, control: 'menu' })}
         />
       ) : null}
     </div>
@@ -266,7 +276,7 @@ interface GridEdit {
   readonly nameOf: NameOf;
   readonly onEdit: CardEditing['onEdit'];
   readonly focus: (target: FocusTarget) => void;
-  readonly onChangeAccount?: (card: LayoutCard) => void;
+  readonly changeAccount?: ChangeAccount;
 }
 
 interface CardGridBodyProps {
@@ -363,7 +373,7 @@ function CardGridBody({ shown, narrow, rendered, edit }: CardGridBodyProps) {
             narrow: !wide,
             onEdit: edit.onEdit,
             focus: edit.focus,
-            ...(edit.onChangeAccount === undefined ? {} : { onChangeAccount: edit.onChangeAccount }),
+            ...(edit.changeAccount === undefined ? {} : { changeAccount: edit.changeAccount }),
           },
     [edit, wide],
   );

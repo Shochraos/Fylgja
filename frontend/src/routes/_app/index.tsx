@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { type ReactElement, useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { AccountCard } from '@/components/dashboard/AccountCard';
 import { AccountsCard } from '@/components/dashboard/AccountsCard';
 import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
 import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
@@ -16,10 +17,12 @@ import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccounts
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { type ChooseAccounts, useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
+import { type AccountCardAccount, accountCardAccounts } from '@/lib/account-card-accounts';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
-import { useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
+import { cardName } from '@/lib/card-layout/card-types';
+import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
@@ -103,12 +106,10 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
           <FirstRun onAddBank={addBank} />
         </>
       ) : (
-        <CardGrid
-          page="dashboard"
+        <DashboardGrid
           layout={layout}
           editor={editor}
-          ownsBankAccount={ownsBankAccount(overview.data)}
-          render={(card) => dashboardCard(card, { options, overview: overview.data, onAddBank: addBank, choice, upcomingLimit })}
+          context={{ options, overview: overview.data, onAddBank: addBank, choice, upcomingLimit }}
         />
       )}
       <AddBankDialog
@@ -135,6 +136,30 @@ interface DashboardCardContext {
   readonly upcomingLimit: number;
 }
 
+interface DashboardGridProps {
+  readonly layout: CardLayout;
+  readonly editor: LayoutEditor;
+  readonly context: DashboardCardContext;
+}
+
+/** The dashboard's cards on the card grid; Account cards show the owned bank accounts of the overview. */
+function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
+  const { overview } = context;
+  const accounts = accountCardAccounts(overview);
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+  return (
+    <CardGrid
+      page="dashboard"
+      layout={layout}
+      editor={editor}
+      ownsBankAccount={ownsBankAccount(overview)}
+      nameOf={(card) => cardName(card, card.account === undefined ? undefined : byId.get(card.account)?.label)}
+      accounts={accounts.map(({ id, label, detail }) => ({ id, label, detail }))}
+      render={(card) => dashboardCard(card, context, byId)}
+    />
+  );
+}
+
 /**
  * Coming up's entry count at its size step, or the count of its default step without the card: the cash balance's
  * projection reads the same answer, so the page asks for it once.
@@ -144,10 +169,14 @@ function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: str
   return atStep(comingUpLimits, comingUp?.step ?? 1);
 }
 
-/** What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their own. */
+/**
+ * What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their
+ * own, and an Account card nothing without its account among `accounts`.
+ */
 function dashboardCard(
-  card: { readonly type: string; readonly step: number },
+  card: { readonly type: string; readonly step: number; readonly account?: string | undefined },
   { options, overview, onAddBank, choice, upcomingLimit }: DashboardCardContext,
+  accounts: ReadonlyMap<string, AccountCardAccount>,
 ): ReactElement | null {
   switch (card.type) {
     case 'cashBalance':
@@ -162,6 +191,11 @@ function dashboardCard(
       ) : null;
     case 'recentTransactions':
       return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} step={card.step} /> : null;
+    case 'account': {
+      // An account no longer among the owned bank accounts shows nothing, so the next Done leaves its card out.
+      const account = card.account === undefined ? undefined : accounts.get(card.account);
+      return account === undefined ? null : <AccountCard account={account} step={card.step} />;
+    }
     default:
       return null;
   }

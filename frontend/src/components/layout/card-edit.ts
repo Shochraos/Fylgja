@@ -13,6 +13,13 @@ export interface FocusTarget {
   readonly control: 'move' | 'menu' | 'resize' | 'add';
 }
 
+export interface ChangeAccount {
+  /** Whether an account the page offers has no card yet; otherwise there is nothing to change to. */
+  readonly available: boolean;
+  /** Opens the account picker for `card`. */
+  readonly open: (card: LayoutCard) => void;
+}
+
 export interface CardEditing {
   /** The cards on the grid by id, as the draft holds them. */
   readonly cards: ReadonlyMap<string, LayoutCard>;
@@ -23,8 +30,8 @@ export interface CardEditing {
   readonly onEdit: (edit: (draft: CardLayout) => LayoutEdit, focus: FocusTarget | null) => void;
   /** Focuses `target` now, or Add card when its card has gone. */
   readonly focus: (target: FocusTarget) => void;
-  /** Opens the account picker for an Account card; absent until a page offers Account cards. */
-  readonly onChangeAccount?: (card: LayoutCard) => void;
+  /** Change account of an Account card, on a page that offers Account cards. */
+  readonly changeAccount?: ChangeAccount;
 }
 
 export const CardEditContext = createContext<CardEditing | null>(null);

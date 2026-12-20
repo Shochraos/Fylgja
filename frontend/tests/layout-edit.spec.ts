@@ -202,8 +202,6 @@ test.describe('on the wide grid', () => {
     const cashBalance = dialog.getByRole('button', { name: /^Cash balance/ });
     await expect(cashBalance).toHaveAttribute('aria-disabled', 'true');
     await expect(cashBalance).toContainText('On the page');
-    // The Account card comes with its account picker later.
-    await expect(dialog.getByRole('button', { name: /^Account/ })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Net worth', exact: true }).click();
 
     await expect(dialog).toHaveCount(0);

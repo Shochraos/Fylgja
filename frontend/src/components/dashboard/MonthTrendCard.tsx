@@ -23,7 +23,7 @@ import {
   type TrendProjection,
   trendLogins,
 } from '@/lib/month-trend';
-import { useAmountsHidden, useShownAmount, useShownChange } from '@/lib/shown-amount';
+import { useShownChange } from '@/lib/shown-amount';
 import type { BankLogin } from '@/lib/sync-state';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
@@ -33,6 +33,7 @@ import { HeadlineAmount } from './HeadlineAmount';
 import { MonthPager, monthLabel } from './MonthPager';
 import { ProjectionFigures } from './ProjectionFigures';
 import { TrendLegend } from './TrendLegend';
+import { directionOf, useTrendFinding } from './trend-finding';
 
 // The dashboard's month trend: the cash balance of one month, its figures,
 // the stepped chart and the state the month's data is in; in the current
@@ -142,13 +143,12 @@ interface TrendBodyProps {
 /** The card below its pager, in the state the month's data is in. */
 function TrendBody({ cash, trend, today, options, overview, projection, step }: TrendBodyProps) {
   const locale = useLocale();
-  const shown = useShownAmount();
-  const hidden = useAmountsHidden();
+  const label = useTrendFinding('Cash balance', cash, trend, today);
   const isCurrent = cash.month === today.slice(0, 7);
   const name = monthLabel(cash.month, locale);
   const { currency } = cash;
   if (currency === null) return <NoTrendAccounts />;
-  if (trend.headline === null) {
+  if (trend.headline === null || label === null) {
     return <NotSynced name={name} loginsOf={isCurrent ? (logins) => trendLogins(overview, logins, options.trendAccounts) : null} />;
   }
 
@@ -156,14 +156,6 @@ function TrendBody({ cash, trend, today, options, overview, projection, step }: 
   const first = `${cash.month}-01`;
   const monthEnd = cash.days.at(-1)?.day ?? first;
   const { amountMinor, asOf } = trend.headline;
-  const change = isCurrent ? trend.sinceFirst : trend.overMonth;
-  const finding = {
-    month: name,
-    amount: hidden ? null : shown(amountMinor, currency),
-    day: day(asOf ?? (isCurrent ? today : monthEnd)),
-    change: change === null ? null : { direction: directionOf(change), amount: hidden ? null : shown(absolute(change), currency) },
-    since: day(first),
-  };
   return (
     <>
       <div className="flex flex-col gap-4 @5xl/card:flex-row @5xl/card:items-end @5xl/card:justify-between">
@@ -198,45 +190,12 @@ function TrendBody({ cash, trend, today, options, overview, projection, step }: 
         compare={options.compareLastMonth}
         shadeWeekends={options.shadeWeekends}
         previousLabel={monthName(shiftMonth(cash.month, -1), locale)}
-        label={trendFinding(finding)}
+        label={label}
         projection={isCurrent && projection?.state === 'ready' ? chartProjection(cash, projection, today) : null}
         heightClassName={step <= 0 ? 'h-40' : step === 1 ? 'h-48 @2xl/card:h-60' : 'h-64 @2xl/card:h-80'}
       />
     </>
   );
-}
-
-type Direction = 'up' | 'down' | 'unchanged';
-
-function directionOf(minor: string): Direction {
-  const change = BigInt(minor);
-  return change > 0n ? 'up' : change < 0n ? 'down' : 'unchanged';
-}
-
-function absolute(minor: string): string {
-  return minor.startsWith('-') ? minor.slice(1) : minor;
-}
-
-interface Finding {
-  readonly month: string;
-  /** The headline balance as shown; `null` while amounts are hidden. */
-  readonly amount: string | null;
-  readonly day: string;
-  readonly change: { readonly direction: Direction; readonly amount: string | null } | null;
-  readonly since: string;
-}
-
-/**
- * The chart's text alternative: "Cash balance in December 2026: €1,284.50 on
- * 15 Dec, down €412.10 since 1 Dec." With amounts hidden it keeps the direction
- * only: "Cash balance in December 2026 on 15 Dec, down since 1 Dec."
- */
-function trendFinding({ month, amount, day, change, since }: Finding): string {
-  const balance = amount === null ? `Cash balance in ${month} on ${day}` : `Cash balance in ${month}: ${amount} on ${day}`;
-  if (change === null) return `${balance}.`;
-  if (change.direction === 'unchanged') return `${balance}, unchanged since ${since}.`;
-  const moved = change.amount === null ? change.direction : `${change.direction} ${change.amount}`;
-  return `${balance}, ${moved} since ${since}.`;
 }
 
 interface FigureProps {

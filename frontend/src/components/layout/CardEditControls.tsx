@@ -118,7 +118,7 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
   useHeaderHeight(bar);
   if (editing === null) return null;
   const name = editing.nameOf(card);
-  const { onEdit, narrow, onChangeAccount } = editing;
+  const { onEdit, narrow, changeAccount } = editing;
 
   const onMoveKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     const direction = arrowDirections[event.key];
@@ -167,8 +167,8 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
               <MenuGroup key={entries[0]?.label} separated={index > 0} entries={entries} draft={draft} onRun={run} />
             ))}
             <DropdownMenuSeparator />
-            {card.type === accountCardType && onChangeAccount !== undefined ? (
-              <DropdownMenuItem onSelect={() => onChangeAccount(card)}>
+            {card.type === accountCardType && changeAccount !== undefined ? (
+              <DropdownMenuItem disabled={!changeAccount.available} onSelect={() => changeAccount.open(card)}>
                 <RepeatIcon aria-hidden="true" strokeWidth={1.75} />
                 Change account
               </DropdownMenuItem>

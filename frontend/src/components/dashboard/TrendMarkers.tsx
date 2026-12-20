@@ -35,7 +35,7 @@ export function TodayMarker({ cx, cy, tag }: MarkerProps) {
         y={below ? cy + 8 : cy - tagHeight - 8}
         width={tagWidth}
         height={tagHeight}
-        className="@max-2xl/main:hidden"
+        className="@max-2xl/card:hidden"
       >
         <div className={cn('flex', leftward ? 'justify-end' : 'justify-start')}>
           <span className="rounded-sm bg-foreground px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-background tabular-nums">
@@ -53,7 +53,7 @@ export function LowMarker({ cx, cy, tag }: MarkerProps) {
   const leftward = cx > tagWidth + 12;
   const below = cy < 140;
   return (
-    <g className="@max-2xl/main:hidden">
+    <g className="@max-2xl/card:hidden">
       <circle data-marker="low" cx={cx} cy={cy} r={4} fill="var(--card)" stroke="var(--color-balance)" strokeWidth={2} />
       <foreignObject
         data-marker="low-tag"
@@ -81,7 +81,7 @@ export function IncomeMarker({ cx, cy, tag }: MarkerProps) {
       y={Math.max(0, leftward ? cy - tagHeight / 2 : cy - tagHeight - 4)}
       width={tagWidth}
       height={tagHeight}
-      className="@max-2xl/main:hidden"
+      className="@max-2xl/card:hidden"
     >
       <div className={cn('flex', leftward ? 'justify-end' : 'justify-start')}>
         <span className="rounded-sm bg-card px-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums">{tag}</span>

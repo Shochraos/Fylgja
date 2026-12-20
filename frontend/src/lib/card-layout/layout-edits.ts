@@ -147,6 +147,16 @@ export function addCard(page: ViewPage, layout: CardLayout, type: string, accoun
   return { layout: { cards, narrow: [id, ...layout.narrow] }, announcement: `${cardName(added, account?.label)} added.` };
 }
 
+/** Points Account card `id` at `account`, which no other Account card of the page shows; its place stays. */
+export function changeAccount(layout: CardLayout, id: string, account: CardAccount, nameOf: NameOf = defaultName): LayoutEdit {
+  const card = layout.cards.find((item) => item.id === id);
+  if (card === undefined || card.type !== accountCardType || layout.cards.some((item) => item.account === account.id)) {
+    return unchanged(layout);
+  }
+  const cards = layout.cards.map((item) => (item.id === id ? { ...item, account: account.id } : item));
+  return { layout: { cards, narrow: layout.narrow }, announcement: `${nameOf(card)} changed to ${account.label}.` };
+}
+
 /** Moves card `id` one place up or down the one-column order; the wide grid stays as it is. */
 export function moveNarrow(layout: CardLayout, id: string, direction: 'up' | 'down', nameOf: NameOf = defaultName): LayoutEdit {
   const card = layout.cards.find((item) => item.id === id);
