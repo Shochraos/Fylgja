@@ -159,45 +159,48 @@ export function CardGridBody({ shown, narrow, rendered, edit }: CardGridBodyProp
   );
 
   return (
-    // The negative margin takes back the gap below the last card.
-    <div ref={containerRef} className="relative -mb-6 min-w-0 @xl/main:-mb-8">
-      <div ref={probeRef} aria-hidden="true" className={gridProbeClassName} />
-      {geometry === null ? null : (
-        <CardEditContext value={editingValue}>
-          <GridLayout
-            width={geometry.width}
-            layout={items}
-            gridConfig={gridConfig}
-            dragConfig={dragConfig}
-            resizeConfig={resizeConfig}
-            onLayoutChange={onLayoutChange}
-            onDragStop={onDragStop}
-            onResizeStop={onResizeStop}
-            className={cn(editing ? 'select-none motion-reduce:transition-none' : 'transition-none', !placed && 'invisible')}
-          >
-            {cards.map(({ card, content }) => (
-              <div
-                key={card.id}
-                data-card-id={card.id}
-                // In edit mode nothing clips, so the resize handle can straddle the card's edge.
-                className={cn(
-                  'card-grid-item @container/card',
-                  editing ? 'overflow-visible motion-reduce:transition-none' : 'transition-none',
-                )}
-              >
-                <MeasuredCard id={card.id} onHeight={onHeight}>
-                  <div className="relative">
-                    <div inert={editing}>{content}</div>
-                    {edit === null ? null : (
-                      <CardEditControls card={edit.draft.cards.find((item) => item.id === card.id) ?? card} draft={edit.draft} />
-                    )}
-                  </div>
-                </MeasuredCard>
-              </div>
-            ))}
-          </GridLayout>
-        </CardEditContext>
-      )}
+    // The negative margin takes back the gap below the last card; outside edit mode the outer box clips that gap
+    // (`card-grid-end`), so the page ends where it did before the grid.
+    <div className={cn('flow-root min-w-0', !editing && 'card-grid-end')}>
+      <div ref={containerRef} className="relative -mb-6 min-w-0 @xl/main:-mb-8">
+        <div ref={probeRef} aria-hidden="true" className={gridProbeClassName} />
+        {geometry === null ? null : (
+          <CardEditContext value={editingValue}>
+            <GridLayout
+              width={geometry.width}
+              layout={items}
+              gridConfig={gridConfig}
+              dragConfig={dragConfig}
+              resizeConfig={resizeConfig}
+              onLayoutChange={onLayoutChange}
+              onDragStop={onDragStop}
+              onResizeStop={onResizeStop}
+              className={cn(editing ? 'select-none motion-reduce:transition-none' : 'transition-none', !placed && 'invisible')}
+            >
+              {cards.map(({ card, content }) => (
+                <div
+                  key={card.id}
+                  data-card-id={card.id}
+                  // In edit mode nothing clips, so the resize handle can straddle the card's edge.
+                  className={cn(
+                    'card-grid-item @container/card',
+                    editing ? 'overflow-visible motion-reduce:transition-none' : 'transition-none',
+                  )}
+                >
+                  <MeasuredCard id={card.id} onHeight={onHeight}>
+                    <div className="relative">
+                      <div inert={editing}>{content}</div>
+                      {edit === null ? null : (
+                        <CardEditControls card={edit.draft.cards.find((item) => item.id === card.id) ?? card} draft={edit.draft} />
+                      )}
+                    </div>
+                  </MeasuredCard>
+                </div>
+              ))}
+            </GridLayout>
+          </CardEditContext>
+        )}
+      </div>
     </div>
   );
 }

@@ -140,6 +140,35 @@ test.describe('dashboard', () => {
   });
 });
 
+/**
+ * Whether the page ends `main`'s bottom padding below its lowest card, as it did before the grid: the gap the grid
+ * keeps below each card must not make the page taller.
+ */
+function endsWithMainPadding(page: Page) {
+  return page.evaluate(() => {
+    const element = document.querySelector('main');
+    const bottoms = [...(element?.querySelectorAll('[data-card-id] [data-slot="card"]') ?? [])].map(
+      (card) => card.getBoundingClientRect().bottom + window.scrollY,
+    );
+    if (element === null || bottoms.length === 0) return false;
+    const below = document.documentElement.scrollHeight - Math.max(...bottoms);
+    return Math.abs(below - Number.parseFloat(getComputedStyle(element).paddingBottom)) < 1;
+  });
+}
+
+for (const path of ['/', '/categories', '/forecast']) {
+  test(`${path} ends main's padding below its last card at 390, 820 and 1440 px`, async ({ page }) => {
+    await mockApi(page);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(path);
+    for (const width of [390, 820, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(loadingCards(page)).toHaveCount(0);
+      await expect.poll(() => endsWithMainPadding(page), { message: `at ${width} px` }).toBe(true);
+    }
+  });
+}
+
 test('Forecast shows Month by month above the summary when the layout puts it there', async ({ page }) => {
   const layout: CardLayout = {
     cards: [

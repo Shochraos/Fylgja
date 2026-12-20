@@ -657,6 +657,18 @@
     overflow-clip-margin: 0.25rem;
   }
 
+  /* Each grid item ends one card gap below its card, the last one too. The grid
+     (CardGridBody.tsx) takes that gap back with a negative margin, but its box
+     still reaches past it and made the page taller by the gap less `main`'s
+     bottom padding. The box around it clips there, so it no longer does; the
+     margin keeps the cards' shadows and focus rings, and applies only when
+     both axes clip. Edit mode drops the clip, so the resize handles on the
+     cards' right edges and a card dragged below the others show whole. */
+  .card-grid-end {
+    overflow: clip;
+    overflow-clip-margin: 0.25rem;
+  }
+
   /* Where a dragged or resized card will land in edit mode. The placeholder is a
      grid item, so its box includes the gap below the card (`gap-6`,
      `@xl/main:gap-8`); the mark covers the card's part only. */
