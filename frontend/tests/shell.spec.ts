@@ -205,7 +205,8 @@ test('panel toggle on / writes panelOpen', async ({ page }) => {
   await expect.poll(() => api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['PUT /api/preferences/views/dashboard']);
   const [write] = api.writes;
   expect(write?.headers['content-type']).toBe('application/json');
-  expect(write?.body).toMatchObject({ panelOpen: false, history: '12m', sections: { recentTransactions: true, comingUp: true } });
+  // A save that does not touch the layout keeps `null`, so the page keeps following the default layout.
+  expect(write?.body).toMatchObject({ panelOpen: false, history: '12m', layout: null });
 });
 
 test('user menu links to the three settings tabs and signs out', async ({ page }) => {

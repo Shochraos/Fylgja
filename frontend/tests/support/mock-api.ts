@@ -1,6 +1,7 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import { todayInBerlin } from '../../src/lib/berlin-day';
 import type { HistoryImport } from '../../src/lib/history-import';
+import type { CategoriesViewOptions, DashboardViewOptions, ForecastViewOptions } from '../../src/lib/view-options';
 import {
   type AdminSettingsResponse,
   type AdminUsersResponse,
@@ -80,7 +81,49 @@ const ok = (json: unknown): MockReply => ({ status: 200, json });
 const notFound: MockReply = { status: 404, json: { error: 'notFound' } };
 const signedIn: SignedInResponse = { user: fixtureUser };
 
+/** The default layout of each page, as the API serves it beside the options. */
+export const fixtureDefaultLayouts: {
+  readonly dashboard: NonNullable<DashboardViewOptions['layout']>;
+  readonly categories: NonNullable<CategoriesViewOptions['layout']>;
+  readonly forecast: NonNullable<ForecastViewOptions['layout']>;
+} = {
+  dashboard: {
+    cards: [
+      { id: 'cash-balance', type: 'cashBalance', x: 0, y: 0, w: 10, step: 1 },
+      { id: 'net-worth', type: 'netWorth', x: 0, y: 1, w: 4, step: 1 },
+      { id: 'banks', type: 'banks', x: 4, y: 1, w: 6, step: 1 },
+      { id: 'coming-up', type: 'comingUp', x: 0, y: 2, w: 4, step: 1 },
+      { id: 'recent-transactions', type: 'recentTransactions', x: 0, y: 3, w: 10, step: 0 },
+    ],
+    narrow: ['cash-balance', 'net-worth', 'banks', 'coming-up', 'recent-transactions'],
+  },
+  categories: {
+    cards: [
+      { id: 'spending-charts', type: 'spendingCharts', x: 0, y: 0, w: 10, step: 1 },
+      { id: 'transactions', type: 'transactions', x: 0, y: 1, w: 10, step: 1 },
+    ],
+    narrow: ['spending-charts', 'transactions'],
+  },
+  forecast: {
+    cards: [
+      { id: 'summary', type: 'summary', x: 0, y: 0, w: 10, step: 1 },
+      { id: 'months', type: 'months', x: 0, y: 1, w: 10, step: 1 },
+      { id: 'calendar', type: 'calendar', x: 0, y: 2, w: 10, step: 1 },
+    ],
+    narrow: ['summary', 'months', 'calendar'],
+  },
+};
+
+type DashboardLayout = NonNullable<DashboardViewOptions['layout']>;
+
+/** The default dashboard layout without the cards of `types`, in `cards` and `narrow` alike. */
+export function fixtureDashboardLayoutWithout(...types: DashboardLayout['cards'][number]['type'][]): DashboardLayout {
+  const cards = fixtureDefaultLayouts.dashboard.cards.filter((card) => !types.includes(card.type));
+  return { cards, narrow: cards.map((card) => card.id) };
+}
+
 const dashboardOptions: ViewOptionsResponse = {
+  defaultLayout: fixtureDefaultLayouts.dashboard,
   options: {
     panelOpen: true,
     trendAccounts: null,
@@ -90,13 +133,19 @@ const dashboardOptions: ViewOptionsResponse = {
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
-    sections: { recentTransactions: true, comingUp: true },
+    layout: null,
   },
 };
 
-const categoriesOptions: ViewOptionsResponse = { options: { panelOpen: true, groupSmallShares: true, includePending: false } };
+const categoriesOptions: ViewOptionsResponse = {
+  options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null },
+  defaultLayout: fixtureDefaultLayouts.categories,
+};
 
-const forecastOptions: ViewOptionsResponse = { options: { panelOpen: true, horizon: 12 } };
+const forecastOptions: ViewOptionsResponse = {
+  options: { panelOpen: true, horizon: 12, layout: null },
+  defaultLayout: fixtureDefaultLayouts.forecast,
+};
 
 const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = {
   dashboard: dashboardOptions,

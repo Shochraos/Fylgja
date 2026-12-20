@@ -20,7 +20,7 @@ import { messageFor } from '@/lib/auth-messages';
 import { overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
-import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
+import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 
 // The dashboard. A failed OIDC link lands here signed in as `/?error=<reason>`:
 // the alert stays while the param leaves the URL, so a reload does not show it
@@ -55,15 +55,21 @@ function Dashboard() {
 /** Waits for the page's view options, which decide what the figures count. */
 function DashboardBody() {
   const view = useViewOptions('dashboard');
-  if (view.options !== undefined) return <DashboardContent options={view.options} />;
+  if (view.options !== undefined && view.layout !== undefined) return <DashboardContent options={view.options} layout={view.layout} />;
   if (view.isError) {
     return <ErrorAlert title="Dashboard could not be loaded" message={messageFor(reasonOf(view.error))} onRetry={view.retry} />;
   }
   return <DashboardGridSkeleton />;
 }
 
+interface DashboardContentProps {
+  readonly options: DashboardViewOptions;
+  /** The layout the page shows; Coming up and Recent transactions show only while it holds them. */
+  readonly layout: CardLayout;
+}
+
 /** The cards, or the first-run state while the user sees no item at all. */
-function DashboardContent({ options }: { readonly options: DashboardViewOptions }) {
+function DashboardContent({ options, layout }: DashboardContentProps) {
   const queryClient = useQueryClient();
   const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
   // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
@@ -74,6 +80,7 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
   const [added, setAdded] = useState<string | null>(null);
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const addBank = () => setAdding(true);
+  const shows = (type: string) => layout.cards.some((card) => card.type === type);
 
   return (
     <>
@@ -96,14 +103,12 @@ function DashboardContent({ options }: { readonly options: DashboardViewOptions 
           netWorth={<NetWorthCard options={options} overview={overview.data} />}
           banks={<AccountsCard overview={overview.data} onAddBank={addBank} choice={choice} />}
           upcoming={
-            options.sections.comingUp && ownsBankAccount(overview.data) ? (
+            shows('comingUp') && ownsBankAccount(overview.data) ? (
               <UpcomingCard overview={overview.data} trendAccounts={options.trendAccounts} />
             ) : null
           }
           recent={
-            options.sections.recentTransactions && ownsBankAccount(overview.data) ? (
-              <RecentTransactionsCard overview={overview.data} />
-            ) : null
+            shows('recentTransactions') && ownsBankAccount(overview.data) ? <RecentTransactionsCard overview={overview.data} /> : null
           }
         />
       )}

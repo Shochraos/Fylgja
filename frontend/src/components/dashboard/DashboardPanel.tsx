@@ -17,9 +17,8 @@ import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } fr
 
 // The dashboard's page settings: which accounts the trend sums and what its
 // chart shows, what the net worth counts and how far back its history goes,
-// which sections show, and a reset. Every change saves the whole options
-// object at once (`view-options.ts`); while a reset runs, every control is
-// inactive.
+// and a reset. Every change saves the whole options object at once
+// (`view-options.ts`); while a reset runs, every control is inactive.
 
 type History = DashboardViewOptions['history'];
 type Change = ViewOptionsControl<DashboardViewOptions>['change'];
@@ -85,20 +84,6 @@ export function DashboardPanel() {
           onChange={(on) => change({ subtractCreditCards: on })}
         />
         <HistorySelect history={options.history} change={change} inactive={inactive} />
-      </PagePanelSection>
-      <PagePanelSection title="Sections">
-        <OptionSwitch
-          label="Recent transactions"
-          checked={options.sections.recentTransactions}
-          inactive={inactive}
-          onChange={(on) => change({ sections: { ...options.sections, recentTransactions: on } })}
-        />
-        <OptionSwitch
-          label="Coming up"
-          checked={options.sections.comingUp}
-          inactive={inactive}
-          onChange={(on) => change({ sections: { ...options.sections, comingUp: on } })}
-        />
         <Button type="button" variant="outline" size="sm" className="self-start" aria-disabled={inactive} onClick={view.reset}>
           Reset this page
         </Button>

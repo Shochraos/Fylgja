@@ -19188,6 +19188,68 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "defaultLayout": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cards": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "account": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "step": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "type": {
+                                "type": "string"
+                              },
+                              "w": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "x": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "y": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "type",
+                              "x",
+                              "y",
+                              "w",
+                              "step"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "narrow": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "cards",
+                        "narrow"
+                      ],
+                      "type": "object"
+                    },
                     "options": {
                       "anyOf": [
                         {
@@ -19208,24 +19270,87 @@
                               ],
                               "type": "string"
                             },
+                            "layout": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "cards": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "account": {},
+                                          "id": {
+                                            "pattern": "^[a-z0-9-]{1,40}$",
+                                            "type": "string"
+                                          },
+                                          "step": {
+                                            "maximum": 2,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "cashBalance",
+                                              "netWorth",
+                                              "banks",
+                                              "comingUp",
+                                              "recentTransactions",
+                                              "account"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "w": {
+                                            "maximum": 10,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "x": {
+                                            "maximum": 9,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "y": {
+                                            "maximum": 23,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "type",
+                                          "x",
+                                          "y",
+                                          "w",
+                                          "step"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    },
+                                    "narrow": {
+                                      "items": {
+                                        "pattern": "^[a-z0-9-]{1,40}$",
+                                        "type": "string"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "cards",
+                                    "narrow"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "panelOpen": {
                               "type": "boolean"
-                            },
-                            "sections": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "comingUp": {
-                                  "type": "boolean"
-                                },
-                                "recentTransactions": {
-                                  "type": "boolean"
-                                }
-                              },
-                              "required": [
-                                "recentTransactions",
-                                "comingUp"
-                              ],
-                              "type": "object"
                             },
                             "shadeWeekends": {
                               "type": "boolean"
@@ -19263,7 +19388,7 @@
                             "countInvestments",
                             "subtractCreditCards",
                             "history",
-                            "sections"
+                            "layout"
                           ],
                           "type": "object"
                         },
@@ -19276,6 +19401,81 @@
                             "includePending": {
                               "type": "boolean"
                             },
+                            "layout": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "cards": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "account": {},
+                                          "id": {
+                                            "pattern": "^[a-z0-9-]{1,40}$",
+                                            "type": "string"
+                                          },
+                                          "step": {
+                                            "maximum": 2,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "spendingCharts",
+                                              "transactions"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "w": {
+                                            "maximum": 10,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "x": {
+                                            "maximum": 9,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "y": {
+                                            "maximum": 23,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "type",
+                                          "x",
+                                          "y",
+                                          "w",
+                                          "step"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    },
+                                    "narrow": {
+                                      "items": {
+                                        "pattern": "^[a-z0-9-]{1,40}$",
+                                        "type": "string"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "cards",
+                                    "narrow"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "panelOpen": {
                               "type": "boolean"
                             }
@@ -19283,7 +19483,8 @@
                           "required": [
                             "panelOpen",
                             "groupSmallShares",
-                            "includePending"
+                            "includePending",
+                            "layout"
                           ],
                           "type": "object"
                         },
@@ -19295,13 +19496,90 @@
                               "minimum": 1,
                               "type": "integer"
                             },
+                            "layout": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "cards": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "account": {},
+                                          "id": {
+                                            "pattern": "^[a-z0-9-]{1,40}$",
+                                            "type": "string"
+                                          },
+                                          "step": {
+                                            "maximum": 2,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "summary",
+                                              "months",
+                                              "calendar"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "w": {
+                                            "maximum": 10,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "x": {
+                                            "maximum": 9,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "y": {
+                                            "maximum": 23,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "type",
+                                          "x",
+                                          "y",
+                                          "w",
+                                          "step"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    },
+                                    "narrow": {
+                                      "items": {
+                                        "pattern": "^[a-z0-9-]{1,40}$",
+                                        "type": "string"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "cards",
+                                    "narrow"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "panelOpen": {
                               "type": "boolean"
                             }
                           },
                           "required": [
                             "panelOpen",
-                            "horizon"
+                            "horizon",
+                            "layout"
                           ],
                           "type": "object"
                         }
@@ -19309,13 +19587,14 @@
                     }
                   },
                   "required": [
-                    "options"
+                    "options",
+                    "defaultLayout"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "View options"
+            "description": "View options and the default layout of the page"
           },
           "401": {
             "content": {
@@ -19426,24 +19705,91 @@
                         ],
                         "type": "string"
                       },
+                      "layout": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "account": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "pattern": "^[a-z0-9-]{1,40}$",
+                                      "type": "string"
+                                    },
+                                    "step": {
+                                      "maximum": 2,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "cashBalance",
+                                        "netWorth",
+                                        "banks",
+                                        "comingUp",
+                                        "recentTransactions",
+                                        "account"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "w": {
+                                      "maximum": 10,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "x": {
+                                      "maximum": 9,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "y": {
+                                      "maximum": 23,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "type",
+                                    "x",
+                                    "y",
+                                    "w",
+                                    "step"
+                                  ],
+                                  "type": "object"
+                                },
+                                "maxItems": 24,
+                                "type": "array"
+                              },
+                              "narrow": {
+                                "items": {
+                                  "pattern": "^[a-z0-9-]{1,40}$",
+                                  "type": "string"
+                                },
+                                "maxItems": 24,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "cards",
+                              "narrow"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "panelOpen": {
                         "type": "boolean"
-                      },
-                      "sections": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "comingUp": {
-                            "type": "boolean"
-                          },
-                          "recentTransactions": {
-                            "type": "boolean"
-                          }
-                        },
-                        "required": [
-                          "recentTransactions",
-                          "comingUp"
-                        ],
-                        "type": "object"
                       },
                       "shadeWeekends": {
                         "type": "boolean"
@@ -19480,7 +19826,7 @@
                       "countInvestments",
                       "subtractCreditCards",
                       "history",
-                      "sections"
+                      "layout"
                     ],
                     "type": "object"
                   },
@@ -19493,6 +19839,85 @@
                       "includePending": {
                         "type": "boolean"
                       },
+                      "layout": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "account": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "pattern": "^[a-z0-9-]{1,40}$",
+                                      "type": "string"
+                                    },
+                                    "step": {
+                                      "maximum": 2,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "spendingCharts",
+                                        "transactions"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "w": {
+                                      "maximum": 10,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "x": {
+                                      "maximum": 9,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "y": {
+                                      "maximum": 23,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "type",
+                                    "x",
+                                    "y",
+                                    "w",
+                                    "step"
+                                  ],
+                                  "type": "object"
+                                },
+                                "maxItems": 24,
+                                "type": "array"
+                              },
+                              "narrow": {
+                                "items": {
+                                  "pattern": "^[a-z0-9-]{1,40}$",
+                                  "type": "string"
+                                },
+                                "maxItems": 24,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "cards",
+                              "narrow"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "panelOpen": {
                         "type": "boolean"
                       }
@@ -19500,7 +19925,8 @@
                     "required": [
                       "panelOpen",
                       "groupSmallShares",
-                      "includePending"
+                      "includePending",
+                      "layout"
                     ],
                     "type": "object"
                   },
@@ -19512,13 +19938,94 @@
                         "minimum": 1,
                         "type": "integer"
                       },
+                      "layout": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "account": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "pattern": "^[a-z0-9-]{1,40}$",
+                                      "type": "string"
+                                    },
+                                    "step": {
+                                      "maximum": 2,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "summary",
+                                        "months",
+                                        "calendar"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "w": {
+                                      "maximum": 10,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "x": {
+                                      "maximum": 9,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "y": {
+                                      "maximum": 23,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "type",
+                                    "x",
+                                    "y",
+                                    "w",
+                                    "step"
+                                  ],
+                                  "type": "object"
+                                },
+                                "maxItems": 24,
+                                "type": "array"
+                              },
+                              "narrow": {
+                                "items": {
+                                  "pattern": "^[a-z0-9-]{1,40}$",
+                                  "type": "string"
+                                },
+                                "maxItems": 24,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "cards",
+                              "narrow"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "panelOpen": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "panelOpen",
-                      "horizon"
+                      "horizon",
+                      "layout"
                     ],
                     "type": "object"
                   }
@@ -19555,24 +20062,87 @@
                               ],
                               "type": "string"
                             },
+                            "layout": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "cards": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "account": {},
+                                          "id": {
+                                            "pattern": "^[a-z0-9-]{1,40}$",
+                                            "type": "string"
+                                          },
+                                          "step": {
+                                            "maximum": 2,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "cashBalance",
+                                              "netWorth",
+                                              "banks",
+                                              "comingUp",
+                                              "recentTransactions",
+                                              "account"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "w": {
+                                            "maximum": 10,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "x": {
+                                            "maximum": 9,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "y": {
+                                            "maximum": 23,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "type",
+                                          "x",
+                                          "y",
+                                          "w",
+                                          "step"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    },
+                                    "narrow": {
+                                      "items": {
+                                        "pattern": "^[a-z0-9-]{1,40}$",
+                                        "type": "string"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "cards",
+                                    "narrow"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "panelOpen": {
                               "type": "boolean"
-                            },
-                            "sections": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "comingUp": {
-                                  "type": "boolean"
-                                },
-                                "recentTransactions": {
-                                  "type": "boolean"
-                                }
-                              },
-                              "required": [
-                                "recentTransactions",
-                                "comingUp"
-                              ],
-                              "type": "object"
                             },
                             "shadeWeekends": {
                               "type": "boolean"
@@ -19610,7 +20180,7 @@
                             "countInvestments",
                             "subtractCreditCards",
                             "history",
-                            "sections"
+                            "layout"
                           ],
                           "type": "object"
                         },
@@ -19623,6 +20193,81 @@
                             "includePending": {
                               "type": "boolean"
                             },
+                            "layout": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "cards": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "account": {},
+                                          "id": {
+                                            "pattern": "^[a-z0-9-]{1,40}$",
+                                            "type": "string"
+                                          },
+                                          "step": {
+                                            "maximum": 2,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "spendingCharts",
+                                              "transactions"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "w": {
+                                            "maximum": 10,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "x": {
+                                            "maximum": 9,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "y": {
+                                            "maximum": 23,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "type",
+                                          "x",
+                                          "y",
+                                          "w",
+                                          "step"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    },
+                                    "narrow": {
+                                      "items": {
+                                        "pattern": "^[a-z0-9-]{1,40}$",
+                                        "type": "string"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "cards",
+                                    "narrow"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "panelOpen": {
                               "type": "boolean"
                             }
@@ -19630,7 +20275,8 @@
                           "required": [
                             "panelOpen",
                             "groupSmallShares",
-                            "includePending"
+                            "includePending",
+                            "layout"
                           ],
                           "type": "object"
                         },
@@ -19642,13 +20288,90 @@
                               "minimum": 1,
                               "type": "integer"
                             },
+                            "layout": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "cards": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "account": {},
+                                          "id": {
+                                            "pattern": "^[a-z0-9-]{1,40}$",
+                                            "type": "string"
+                                          },
+                                          "step": {
+                                            "maximum": 2,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "summary",
+                                              "months",
+                                              "calendar"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "w": {
+                                            "maximum": 10,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "x": {
+                                            "maximum": 9,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "y": {
+                                            "maximum": 23,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "type",
+                                          "x",
+                                          "y",
+                                          "w",
+                                          "step"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    },
+                                    "narrow": {
+                                      "items": {
+                                        "pattern": "^[a-z0-9-]{1,40}$",
+                                        "type": "string"
+                                      },
+                                      "maxItems": 24,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "cards",
+                                    "narrow"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "panelOpen": {
                               "type": "boolean"
                             }
                           },
                           "required": [
                             "panelOpen",
-                            "horizon"
+                            "horizon",
+                            "layout"
                           ],
                           "type": "object"
                         }

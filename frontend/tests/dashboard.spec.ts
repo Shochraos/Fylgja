@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { formatAmount, formatRelative } from '../src/lib/format';
+import type { DashboardViewOptions } from '../src/lib/view-options';
 import { bankApi, newLoginId } from './support/bank-api';
 import {
   type BankLogin,
@@ -34,7 +35,7 @@ import {
   type TransactionsResponse,
   type ViewOptionsResponse,
 } from './support/fixtures';
-import { type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import { fixtureDashboardLayoutWithout, fixtureDefaultLayouts, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The dashboard against the mocked API: the page-level states (loading, first
 // run) and how it follows bank runs. The cards' own behaviour is tested per card.
@@ -137,7 +138,7 @@ const signedEuros = (minor: string) => (BigInt(minor) > 0n ? `+${euros(minor)}` 
 const minus = (left: string, right: string) => String(BigInt(left) - BigInt(right));
 const day = (iso: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso));
 
-const dashboardOptions = (changes: Partial<ViewOptionsResponse['options']> = {}): ViewOptionsResponse => ({
+const dashboardOptions = (changes: Partial<DashboardViewOptions> = {}): ViewOptionsResponse => ({
   options: {
     panelOpen: true,
     trendAccounts: null,
@@ -147,9 +148,10 @@ const dashboardOptions = (changes: Partial<ViewOptionsResponse['options']> = {})
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
-    sections: { recentTransactions: true, comingUp: true },
+    layout: null,
     ...changes,
   },
+  defaultLayout: fixtureDefaultLayouts.dashboard,
 });
 
 const hiddenAmountsMe = () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } });
@@ -1253,10 +1255,10 @@ test.describe('recent transactions', () => {
     expect(transactions.reads()).toBe(0);
   });
 
-  test('the recent transactions switch hides the card', async ({ page }) => {
+  test('a stored layout without the card hides it and reads nothing for it', async ({ page }) => {
     const transactions = countedTransactions();
     await mockApi(page, {
-      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ sections: { recentTransactions: false, comingUp: true } })),
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ layout: fixtureDashboardLayoutWithout('recentTransactions') })),
       'GET /api/transactions': transactions.handler,
     });
     await page.goto('/');
@@ -1447,32 +1449,15 @@ test.describe('coming up', () => {
     await expect(failure).toHaveCount(0);
   });
 
-  test('the Coming up switch hides the card and the choice stays after a reload', async ({ page }) => {
-    let stored = dashboardOptions().options;
-    const api = await mockApi(page, {
-      'GET /api/preferences/views/:page': () => ok({ options: stored }),
-      'PUT /api/preferences/views/:page': ({ body }) => {
-        stored = body as ViewOptionsResponse['options'];
-        return ok({ options: stored });
-      },
+  test('a stored layout without Coming up hides the card and keeps Recent transactions', async ({ page }) => {
+    await mockApi(page, {
+      'GET /api/preferences/views/:page': () => ok(dashboardOptions({ layout: fixtureDashboardLayoutWithout('comingUp') })),
     });
     await page.goto('/');
 
-    const settings = page.getByRole('complementary', { name: 'Page settings' });
-    const control = settings.getByRole('switch', { name: 'Coming up', exact: true });
-    await expect(rows(comingUpCard(page))).toHaveCount(5);
-    await expect(control).toBeChecked();
-    await control.click();
-
-    await expect.poll(() => api.writes.length).toBe(1);
-    expect(api.writes[0]?.body).toMatchObject({ sections: { recentTransactions: true, comingUp: false } });
-    await expect(comingUpCard(page)).toHaveCount(0);
     await expect(main(page).getByRole('region', { name: 'Recent transactions' })).toBeVisible();
-
-    await page.reload();
-    await expect(main(page).getByRole('region', { name: 'Recent transactions' })).toBeVisible();
-    await expect(control).not.toBeChecked();
     await expect(comingUpCard(page)).toHaveCount(0);
+    await expect(page.getByRole('complementary', { name: 'Page settings' }).getByRole('switch', { name: 'Coming up' })).toHaveCount(0);
   });
 
   test('a long name stays inside the card on a phone', async ({ page }) => {

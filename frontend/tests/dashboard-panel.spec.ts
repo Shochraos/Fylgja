@@ -13,7 +13,7 @@ import {
   fixtureSharedGroup,
   type OverviewResponse,
 } from './support/fixtures';
-import { type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import { fixtureDashboardLayoutWithout, fixtureDefaultLayouts, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The dashboard's page settings panel against the mocked API: every control
 // saves the whole options object, saves reach the server in click order, a
@@ -30,8 +30,11 @@ const defaults: DashboardViewOptions = {
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
-  sections: { recentTransactions: true, comingUp: true },
+  layout: null,
 };
+
+/** A read answer of the dashboard's options beside its default layout. */
+const answer = (options: DashboardViewOptions) => ok({ options, defaultLayout: fixtureDefaultLayouts.dashboard });
 
 type OverviewItem = OverviewResponse['shared'][number]['items'][number];
 type BankAccount = Extract<OverviewItem, { kind: 'account' }>;
@@ -75,7 +78,7 @@ function storedOptions(initial: DashboardViewOptions) {
   return {
     store,
     handlers: {
-      'GET /api/preferences/views/:page': () => ok({ options: store.options }),
+      'GET /api/preferences/views/:page': () => answer(store.options),
       'PUT /api/preferences/views/:page': ({ body }: MockRequest) => {
         store.options = body as DashboardViewOptions;
         return ok({ options: store.options });
@@ -120,13 +123,40 @@ test('each control saves the whole options object', async ({ page }) => {
     await history(page).click();
     await page.getByRole('option', { name: 'Last 24 months' }).click();
   });
-  await step({ sections: { recentTransactions: false, comingUp: true } }, () => toggle(page, 'Recent transactions').click());
 
   expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(expected.map(() => 'PUT /api/preferences/views/dashboard'));
   expect(bodies(api.writes)).toEqual(expected);
   await expect(history(page)).toHaveText('Last 24 months');
-  await expect(toggle(page, 'Recent transactions')).not.toBeChecked();
+  // The layout decides which cards show; the panel has no section switches.
+  await expect(panel(page).getByRole('region', { name: 'Sections' })).toHaveCount(0);
+  await expect(toggle(page, 'Recent transactions')).toHaveCount(0);
+  await expect(toggle(page, 'Coming up')).toHaveCount(0);
+});
+
+test('a panel switch saves the layout as read: null on a page never edited, a stored layout unchanged', async ({ page }) => {
+  const stored = storedOptions(defaults);
+  const api = await mockApi(page, stored.handlers);
+  await openDashboard(page);
+
+  await toggle(page, 'Shade weekends').click();
+  await page.getByRole('button', { name: 'Toggle page settings' }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(() => api.writes.length).toBe(2);
+  expect(api.writes.map(({ body }) => (body as DashboardViewOptions).layout)).toEqual([null, null]);
+
+  const layout = fixtureDashboardLayoutWithout('recentTransactions');
+  stored.store.options = { ...defaults, panelOpen: false, layout };
+  await page.reload();
+  await expect(page.getByRole('main').getByRole('region', { name: 'Coming up' })).toBeVisible();
+  await page.getByRole('button', { name: 'Toggle page settings' }).click();
+  await expect(toggle(page, 'Shade weekends')).toBeChecked();
   await expect(page.getByRole('main').getByRole('region', { name: 'Recent transactions' })).toHaveCount(0);
+  await toggle(page, 'Shade weekends').click();
+  await expect.poll(() => api.writes.length).toBe(4);
+  expect(bodies(api.writes.slice(2))).toEqual([
+    { ...defaults, layout, panelOpen: true },
+    { ...defaults, layout, shadeWeekends: false },
+  ]);
 });
 
 test('two quick changes reach the server in click order', async ({ page }) => {
@@ -169,7 +199,7 @@ test('a failed save rolls back to the last confirmed options', async ({ page }) 
     'GET /api/preferences/views/:page': async () => {
       reads += 1;
       if (reads > 1) await new Promise(() => {});
-      return ok({ options: defaults });
+      return answer(defaults);
     },
     'PUT /api/preferences/views/:page': async () => {
       calls += 1;
@@ -351,8 +381,7 @@ test('a change while Reset this page runs is ignored, and the panel toggle saves
 test('a reset whose reread fails forgets the old options until a read answers', async ({ page }) => {
   const server = { options: { ...defaults, compareLastMonth: false, history: '24m' } as DashboardViewOptions, failing: false };
   const api = await mockApi(page, {
-    'GET /api/preferences/views/:page': () =>
-      server.failing ? { status: 500, json: { error: 'internalError' } } : ok({ options: server.options }),
+    'GET /api/preferences/views/:page': () => (server.failing ? { status: 500, json: { error: 'internalError' } } : answer(server.options)),
     'PUT /api/preferences/views/:page': ({ body }) => ok({ options: body }),
     'DELETE /api/preferences/views/:page': () => {
       server.options = defaults;
@@ -381,14 +410,16 @@ test('a reset whose reread fails forgets the old options until a read answers', 
 
 test('a panel choice held during a dashboard reset stays on the dashboard', async ({ page }) => {
   const server = { dashboard: { ...defaults, compareLastMonth: false } as DashboardViewOptions, deleted: false };
-  const categoriesOptions = { panelOpen: true, groupSmallShares: true, includePending: false };
+  const categoriesOptions = { panelOpen: true, groupSmallShares: true, includePending: false, layout: null };
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
   const api = await mockApi(page, {
     'GET /api/preferences/views/:page': ({ params }) =>
-      ok({ options: params.page === 'categories' ? categoriesOptions : server.dashboard }),
+      params.page === 'categories'
+        ? ok({ options: categoriesOptions, defaultLayout: fixtureDefaultLayouts.categories })
+        : answer(server.dashboard),
     'DELETE /api/preferences/views/:page': async () => {
       await held;
       server.dashboard = defaults;

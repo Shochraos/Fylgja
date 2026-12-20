@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { forecastMonths } from '../forecast/forecast-types';
+import { layoutSchema, readLayout } from './card-layout';
 import type { ViewPage } from './view-pages';
 
 const maxTrendAccounts = 20;
@@ -13,8 +14,6 @@ const trendAccounts = z
 
 const history = z.enum(['6m', '12m', '24m', 'all']);
 
-const sections = z.strictObject({ recentTransactions: z.boolean(), comingUp: z.boolean() });
-
 const dashboardSchema = z.strictObject({
   panelOpen: z.boolean(),
   trendAccounts,
@@ -24,18 +23,19 @@ const dashboardSchema = z.strictObject({
   countInvestments: z.boolean(),
   subtractCreditCards: z.boolean(),
   history,
-  sections,
+  layout: layoutSchema('dashboard'),
 });
 
 const categoriesSchema = z.strictObject({
   panelOpen: z.boolean(),
   groupSmallShares: z.boolean(),
   includePending: z.boolean(),
+  layout: layoutSchema('categories'),
 });
 
 const horizon = z.number().int().min(forecastMonths.min).max(forecastMonths.max);
 
-const forecastSchema = z.strictObject({ panelOpen: z.boolean(), horizon });
+const forecastSchema = z.strictObject({ panelOpen: z.boolean(), horizon, layout: layoutSchema('forecast') });
 
 export const viewOptionsSchema = z.union([dashboardSchema, categoriesSchema, forecastSchema]);
 
@@ -67,10 +67,10 @@ const defaults: { [P in ViewPage]: () => ViewOptions<P> } = {
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
-    sections: { recentTransactions: true, comingUp: true },
+    layout: null,
   }),
-  categories: () => ({ panelOpen: true, groupSmallShares: true, includePending: false }),
-  forecast: () => ({ panelOpen: true, horizon: forecastMonths.fallback }),
+  categories: () => ({ panelOpen: true, groupSmallShares: true, includePending: false, layout: null }),
+  forecast: () => ({ panelOpen: true, horizon: forecastMonths.fallback, layout: null }),
 };
 
 export function defaultViewOptions<P extends ViewPage>(page: P): ViewOptions<P> {
@@ -99,9 +99,8 @@ function readableOnly(ids: string[] | null, readable: ReadonlySet<string>): stri
   return kept.length === 0 ? null : kept;
 }
 
-function readDashboard(stored: StoredFields, readable: ReadonlySet<string>): DashboardOptions {
+function readDashboard(stored: StoredFields, readable: ReadonlySet<string>, owned: ReadonlySet<string>): DashboardOptions {
   const fallback = defaultViewOptions('dashboard');
-  const storedSections = fieldsOf(stored.sections);
   return {
     panelOpen: fieldOf(z.boolean(), stored, 'panelOpen', fallback.panelOpen),
     trendAccounts: readableOnly(fieldOf(trendAccounts, stored, 'trendAccounts', fallback.trendAccounts), readable),
@@ -111,36 +110,46 @@ function readDashboard(stored: StoredFields, readable: ReadonlySet<string>): Das
     countInvestments: fieldOf(z.boolean(), stored, 'countInvestments', fallback.countInvestments),
     subtractCreditCards: fieldOf(z.boolean(), stored, 'subtractCreditCards', fallback.subtractCreditCards),
     history: fieldOf(history, stored, 'history', fallback.history),
-    sections: {
-      recentTransactions: fieldOf(z.boolean(), storedSections, 'recentTransactions', fallback.sections.recentTransactions),
-      comingUp: fieldOf(z.boolean(), storedSections, 'comingUp', fallback.sections.comingUp),
-    },
+    layout: readLayout('dashboard', stored, owned),
   };
 }
 
-function readCategories(stored: StoredFields): CategoriesOptions {
+function readCategories(stored: StoredFields, _readable: ReadonlySet<string>, owned: ReadonlySet<string>): CategoriesOptions {
   const fallback = defaultViewOptions('categories');
   return {
     panelOpen: fieldOf(z.boolean(), stored, 'panelOpen', fallback.panelOpen),
     groupSmallShares: fieldOf(z.boolean(), stored, 'groupSmallShares', fallback.groupSmallShares),
     includePending: fieldOf(z.boolean(), stored, 'includePending', fallback.includePending),
+    layout: readLayout('categories', stored, owned),
   };
 }
 
-function readForecast(stored: StoredFields): ForecastOptions {
+function readForecast(stored: StoredFields, _readable: ReadonlySet<string>, owned: ReadonlySet<string>): ForecastOptions {
   const fallback = defaultViewOptions('forecast');
   return {
     panelOpen: fieldOf(z.boolean(), stored, 'panelOpen', fallback.panelOpen),
     horizon: fieldOf(horizon, stored, 'horizon', fallback.horizon),
+    layout: readLayout('forecast', stored, owned),
   };
 }
 
-const readers: { [P in ViewPage]: (stored: StoredFields, readable: ReadonlySet<string>) => ViewOptions<P> } = {
+type Reader<P extends ViewPage> = (stored: StoredFields, readable: ReadonlySet<string>, owned: ReadonlySet<string>) => ViewOptions<P>;
+
+const readers: { [P in ViewPage]: Reader<P> } = {
   dashboard: readDashboard,
   categories: readCategories,
   forecast: readForecast,
 };
 
-export function readViewOptions<P extends ViewPage>(page: P, stored: unknown, readable: ReadonlySet<string>): ViewOptions<P> {
-  return readers[page](fieldsOf(stored), readable);
+/**
+ * The options of `page` from what is stored: each field that is missing or no longer parses at its default, trend
+ * accounts limited to `readable`, Account cards to `owned`.
+ */
+export function readViewOptions<P extends ViewPage>(
+  page: P,
+  stored: unknown,
+  readable: ReadonlySet<string>,
+  owned: ReadonlySet<string>,
+): ViewOptions<P> {
+  return readers[page](fieldsOf(stored), readable, owned);
 }

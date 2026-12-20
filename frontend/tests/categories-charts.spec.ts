@@ -14,7 +14,7 @@ import {
   type SpendingTotal,
   type ViewOptionsResponse,
 } from './support/fixtures';
-import { categoryApi, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The Categories page's spending charts against the mocked API on a pinned
 // 18 Nov 2026: the headline and its period, the four views, the chart options,
@@ -67,7 +67,8 @@ const tabPanel = (card: Locator, name: string) => card.getByRole('tabpanel', { n
 const legend = (card: Locator) => tabPanel(card, 'Share').getByRole('listitem');
 
 const categoriesOptions = (changes: Partial<{ groupSmallShares: boolean; includePending: boolean }>): ViewOptionsResponse => ({
-  options: { panelOpen: true, groupSmallShares: true, includePending: false, ...changes },
+  options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null, ...changes },
+  defaultLayout: fixtureDefaultLayouts.categories,
 });
 
 /** The card description that names the period's total: "€1,866.05 spent from 1–18 November". */

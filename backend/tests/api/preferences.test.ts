@@ -40,10 +40,10 @@ const dashboardDefaults = {
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
-  sections: { recentTransactions: true, comingUp: true },
+  layout: null,
 };
 
-const categoriesDefaults = { panelOpen: true, groupSmallShares: true, includePending: false };
+const categoriesDefaults = { panelOpen: true, groupSmallShares: true, includePending: false, layout: null };
 
 const dashboard = {
   panelOpen: false,
@@ -54,14 +54,77 @@ const dashboard = {
   countInvestments: true,
   subtractCreditCards: false,
   history: '24m',
-  sections: { recentTransactions: false, comingUp: true },
+  layout: null,
 };
 
-const categories = { panelOpen: false, groupSmallShares: false, includePending: true };
+const categories = { panelOpen: false, groupSmallShares: false, includePending: true, layout: null };
 
-const forecastDefaults = { panelOpen: true, horizon: 12 };
+const forecastDefaults = { panelOpen: true, horizon: 12, layout: null };
 
-const forecast = { panelOpen: false, horizon: 24 };
+const forecast = { panelOpen: false, horizon: 24, layout: null };
+
+interface Card {
+  readonly id: string;
+  readonly type: string;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly step: number;
+  readonly account?: string;
+}
+
+interface Layout {
+  readonly cards: readonly Card[];
+  readonly narrow: readonly string[];
+}
+
+const dashboardLayout: Layout = {
+  cards: [
+    { id: 'cash-balance', type: 'cashBalance', x: 0, y: 0, w: 10, step: 1 },
+    { id: 'net-worth', type: 'netWorth', x: 0, y: 1, w: 4, step: 1 },
+    { id: 'banks', type: 'banks', x: 4, y: 1, w: 6, step: 1 },
+    { id: 'coming-up', type: 'comingUp', x: 0, y: 2, w: 4, step: 1 },
+    { id: 'recent-transactions', type: 'recentTransactions', x: 0, y: 3, w: 10, step: 0 },
+  ],
+  narrow: ['cash-balance', 'net-worth', 'banks', 'coming-up', 'recent-transactions'],
+};
+
+const categoriesLayout: Layout = {
+  cards: [
+    { id: 'spending-charts', type: 'spendingCharts', x: 0, y: 0, w: 10, step: 1 },
+    { id: 'transactions', type: 'transactions', x: 0, y: 1, w: 10, step: 1 },
+  ],
+  narrow: ['spending-charts', 'transactions'],
+};
+
+const forecastLayout: Layout = {
+  cards: [
+    { id: 'summary', type: 'summary', x: 0, y: 0, w: 10, step: 1 },
+    { id: 'months', type: 'months', x: 0, y: 1, w: 10, step: 1 },
+    { id: 'calendar', type: 'calendar', x: 0, y: 2, w: 10, step: 1 },
+  ],
+  narrow: ['summary', 'months', 'calendar'],
+};
+
+/** The default dashboard layout without the cards of `types`, in `cards` and `narrow` alike. */
+function dashboardWithout(...types: string[]): Layout {
+  const cards = dashboardLayout.cards.filter((card) => !types.includes(card.type));
+  return { cards, narrow: dashboardLayout.narrow.filter((id) => cards.some((card) => card.id === id)) };
+}
+
+/** `layout` with `card` added below its other cards and last in `narrow`. */
+function withCard(layout: Layout, card: Card): Layout {
+  return { cards: [...layout.cards, card], narrow: [...layout.narrow, card.id] };
+}
+
+/** `layout` with the card `id` changed by `change`. */
+function changedCard(layout: Layout, id: string, change: Partial<Card>): Layout {
+  return { ...layout, cards: layout.cards.map((card) => (card.id === id ? { ...card, ...change } : card)) };
+}
+
+function accountCard(id: string, account: string | undefined, y: number): Card {
+  return { id, type: 'account', x: 0, y, w: 5, step: 1, ...(account === undefined ? {} : { account }) };
+}
 
 let now = apiServerStart;
 
@@ -91,10 +154,14 @@ async function shownOnMe(server: ApiServer, cookie: string): Promise<unknown> {
   return ((await response.json()) as { preferences: unknown }).preferences;
 }
 
-async function readOptions(server: ApiServer, page: string, reader: Reader): Promise<unknown> {
+async function readAnswer(server: ApiServer, page: string, reader: Pick<Reader, 'cookie'>): Promise<Record<string, unknown>> {
   const response = await call(server, 'GET', `/api/preferences/views/${page}`, reader.cookie);
   expect(response.status).toBe(200);
-  return ((await response.json()) as { options: unknown }).options;
+  return (await response.json()) as Record<string, unknown>;
+}
+
+async function readOptions(server: ApiServer, page: string, reader: Pick<Reader, 'cookie'>): Promise<unknown> {
+  return (await readAnswer(server, page, reader)).options;
 }
 
 async function putOptions(server: ApiServer, page: string, reader: Reader, options: unknown, stored = options): Promise<void> {
@@ -270,12 +337,12 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(await preferenceRows(server, bob)).toEqual([]);
   });
 
-  test('a fresh user reads the defaults of every view page without a stored row', async () => {
+  test('a fresh user reads the defaults of every view page without a stored row, beside the page default layout', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'views-alice');
-    expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboardDefaults);
-    expect(await readOptions(server, 'categories', alice)).toEqual(categoriesDefaults);
-    expect(await readOptions(server, 'forecast', alice)).toEqual(forecastDefaults);
+    expect(await readAnswer(server, 'dashboard', alice)).toEqual({ options: dashboardDefaults, defaultLayout: dashboardLayout });
+    expect(await readAnswer(server, 'categories', alice)).toEqual({ options: categoriesDefaults, defaultLayout: categoriesLayout });
+    expect(await readAnswer(server, 'forecast', alice)).toEqual({ options: forecastDefaults, defaultLayout: forecastLayout });
     expect(await storedPages(server, alice)).toEqual([]);
   });
 
@@ -307,7 +374,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(await storedPages(server, alice)).toEqual(['categories', 'dashboard', 'forecast']);
   });
 
-  test('PUT accepts each history and refuses an unknown or missing field, a wrong type, an unknown section, a horizon outside 1 to 36 and another page with viewOptionsInvalid', async () => {
+  test('PUT accepts each history and refuses an unknown or missing field, a wrong type, a 1.0 sections field, a horizon outside 1 to 36 and another page with viewOptionsInvalid', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'shape-alice');
     for (const history of ['6m', '12m', '24m', 'all']) await putOptions(server, 'dashboard', alice, { ...dashboard, history });
@@ -321,8 +388,8 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ...Object.keys(categories).map((key): [string, unknown] => ['categories', without(categories, key)]),
       ['dashboard', { ...dashboard, layout: 'wide' }],
       ['dashboard', { ...dashboard, shadeWeekends: 'yes' }],
-      ['dashboard', { ...dashboard, sections: { ...dashboard.sections, footer: true } }],
-      ['dashboard', { ...dashboard, sections: { recentTransactions: true } }],
+      ['dashboard', { ...dashboard, sections: { recentTransactions: true, comingUp: true } }],
+      ['dashboard', { ...dashboard, layout: dashboardLayout, sections: { recentTransactions: true, comingUp: true } }],
       ['dashboard', { ...dashboard, history: '3m' }],
       ['dashboard', { ...dashboard, history: '36m' }],
       ['dashboard', { ...dashboard, trendAccounts: [] }],
@@ -440,19 +507,25 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(await server.app.viewOptions.read(bob.userId, 'dashboard')).toEqual(sent);
   });
 
-  test('GET of the categories page does not query the readable accounts', async () => {
+  test('GET of the categories and forecast pages does not query the readable or owned accounts', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'cheap-alice');
     await putOptions(server, 'categories', alice, categories);
     const readable = server.app.readableAccounts;
-    const currencies = readable.currencies;
+    const { currencies, owned } = readable;
     readable.currencies = async () => {
       throw new Error('readable accounts queried');
     };
+    readable.owned = async () => {
+      throw new Error('owned accounts queried');
+    };
     try {
       expect(await readOptions(server, 'categories', alice)).toEqual(categories);
+      await putOptions(server, 'forecast', alice, forecast);
+      expect(await readOptions(server, 'forecast', alice)).toEqual(forecast);
     } finally {
       readable.currencies = currencies;
+      readable.owned = owned;
     }
   });
 
@@ -466,11 +539,11 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     };
     await read(
       'dashboard',
-      { ...dashboard, history: '36m', sections: { recentTransactions: false, comingUp: 'no' }, footer: true },
+      { ...without(dashboard, 'layout'), history: '36m', sections: { recentTransactions: false, comingUp: 'no' }, footer: true },
       {
         ...dashboard,
         history: '12m',
-        sections: { recentTransactions: false, comingUp: true },
+        layout: dashboardWithout('recentTransactions'),
       },
     );
     expect(await server.sql`select jsonb_typeof(options) as kind from user_view_options where user_id = ${alice.userId}`).toEqual([
@@ -496,15 +569,193 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
         panelOpen: true,
         groupSmallShares: false,
         includePending: false,
+        layout: null,
       },
     );
     await read(
       'categories',
       { panelOpen: false, includePending: true },
-      { panelOpen: false, groupSmallShares: true, includePending: true },
+      { panelOpen: false, groupSmallShares: true, includePending: true, layout: null },
     );
-    await read('forecast', { panelOpen: false, horizon: 37, months: 3 }, { panelOpen: false, horizon: 12 });
-    await read('forecast', { horizon: 36 }, { panelOpen: true, horizon: 36 });
+    await read('forecast', { panelOpen: false, horizon: 37, months: 3 }, { panelOpen: false, horizon: 12, layout: null });
+    await read('forecast', { horizon: 36 }, { panelOpen: true, horizon: 36, layout: null });
+  });
+
+  test('PUT refuses a layout that breaks a generic bound with viewOptionsInvalid and stores nothing', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'bounds-alice');
+    const accounts: string[] = [];
+    for (let index = 0; index < 11; index += 1) accounts.push(await accountIn(server, alice, `bounds-${index}`));
+    const [first = ''] = accounts;
+    const sameAccount = withCard(withCard(dashboardLayout, accountCard('first', first, 4)), accountCard('second', first, 5));
+    const manyCards = Array.from({ length: 25 }, (_, index) => accountCard(`card-${index}`, accounts[index % 11], index));
+    const manyAccounts = accounts.map((account, index) => accountCard(`account-${index}`, account, index));
+    const layouts = (cards: Card[]): Layout => ({ cards, narrow: cards.map((card) => card.id) });
+    const pageOptions: Record<string, object> = { dashboard, categories, forecast };
+    const twice = changedCard(dashboardLayout, 'banks', { id: 'net-worth' });
+    const refused: [string, Layout][] = [
+      ['categories', withCard(categoriesLayout, accountCard('account', first, 2))],
+      ['forecast', withCard(forecastLayout, { id: 'cash-balance', type: 'cashBalance', x: 0, y: 3, w: 10, step: 1 })],
+      ['dashboard', withCard(dashboardLayout, { id: 'net-worth-2', type: 'netWorth', x: 0, y: 4, w: 4, step: 1 })],
+      ['dashboard', sameAccount],
+      ['dashboard', layouts(manyCards)],
+      ['dashboard', layouts(manyAccounts)],
+      ['dashboard', changedCard(dashboardLayout, 'net-worth', { account: first })],
+      ['dashboard', withCard(dashboardLayout, accountCard('account', undefined, 4))],
+      ['dashboard', { ...twice, narrow: twice.cards.map((card) => card.id) }],
+      [
+        'dashboard',
+        {
+          ...changedCard(dashboardLayout, 'cash-balance', { id: 'Bad_ID' }),
+          narrow: ['Bad_ID', ...dashboardLayout.narrow.slice(1)],
+        },
+      ],
+      ['dashboard', { cards: [{ id: 'x'.repeat(41), type: 'banks', x: 0, y: 0, w: 4, step: 1 }], narrow: ['x'.repeat(41)] }],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { x: 10, w: 1 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { x: -1 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { w: 0 })],
+      ['dashboard', changedCard(dashboardLayout, 'cash-balance', { w: 11 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { x: 6, w: 5 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { w: 1.5 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { y: -1 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { y: 24 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { step: 3 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { step: -1 })],
+      ['dashboard', changedCard(dashboardLayout, 'coming-up', { y: 1 })],
+      ['dashboard', changedCard(dashboardLayout, 'banks', { x: 3, w: 7 })],
+      ['dashboard', { ...dashboardLayout, narrow: dashboardLayout.narrow.slice(1) }],
+      ['dashboard', { ...dashboardLayout, narrow: [...dashboardLayout.narrow, 'calendar'] }],
+      ['dashboard', { ...dashboardLayout, narrow: [...dashboardLayout.narrow.slice(1), 'banks'] }],
+      ['dashboard', { cards: dashboardLayout.cards, narrow: [] }],
+    ];
+    const bodies: [string, unknown][] = [
+      ...refused.map(([page, layout]): [string, unknown] => [page, { ...pageOptions[page], layout }]),
+      ['dashboard', { ...dashboard, layout: { cards: [] } }],
+      ['dashboard', { ...dashboard, layout: { cards: [], narrow: [], wide: true } }],
+      ['dashboard', { ...dashboard, layout: { ...dashboardLayout, cards: [{ ...dashboardLayout.cards[0], colour: 'red' }] } }],
+    ];
+    for (const [page, body] of bodies)
+      await expectAnswer(await call(server, 'PUT', `/api/preferences/views/${page}`, alice.cookie, body), 400, 'viewOptionsInvalid');
+    expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test('PUT answers notFound for an Account card on an account the user does not own and stores nothing', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'card-owner-alice');
+    const bob = await seedReader(server.app, server.sql, 'card-owner-bob');
+    const own = await accountIn(server, alice, 'card-owner-own');
+    const foreign = await accountIn(server, bob, 'card-owner-foreign');
+    const viewed = await accountIn(server, bob, 'card-owner-viewed');
+    await grantViewer(server.sql, alice.userId, { accountId: viewed });
+    for (const accounts of [[foreign], [foreign.toUpperCase()], [viewed], [unknownId], [own, foreign]]) {
+      const layout = accounts.reduce(
+        (built, account, index) => withCard(built, accountCard(`account-${index}`, account, 4 + index)),
+        dashboardLayout,
+      );
+      await expectAnswer(
+        await call(server, 'PUT', '/api/preferences/views/dashboard', alice.cookie, { ...dashboard, layout }),
+        404,
+        'notFound',
+      );
+    }
+    expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test('PUT accepts a null, an empty and the default layout, cards side by side in one slot and an owned Account card, and GET reads each back', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'layout-alice');
+    const own = await accountIn(server, alice, 'layout-own');
+    const sideBySide: Layout = {
+      cards: [
+        { id: 'transactions', type: 'transactions', x: 5, y: 0, w: 5, step: 2 },
+        { id: 'spending-charts', type: 'spendingCharts', x: 0, y: 0, w: 5, step: 0 },
+      ],
+      narrow: ['transactions', 'spending-charts'],
+    };
+    const accepted: [string, object, unknown][] = [
+      ['dashboard', dashboard, null],
+      ['dashboard', dashboard, { cards: [], narrow: [] }],
+      ['dashboard', dashboard, dashboardLayout],
+      ['categories', categories, sideBySide],
+      ['forecast', forecast, forecastLayout],
+    ];
+    for (const [page, options, layout] of accepted) {
+      await putOptions(server, page, alice, { ...options, layout });
+      expect(await readOptions(server, page, alice)).toEqual({ ...options, layout });
+    }
+    const card = { id: 'account-1', type: 'account', x: 1, y: 0, w: 9, step: 2 };
+    const sent = { cards: [{ ...card, account: own.toUpperCase() }], narrow: ['account-1'] };
+    const saved = { cards: [{ ...card, account: own }], narrow: ['account-1'] };
+    await putOptions(server, 'dashboard', alice, { ...dashboard, layout: sent }, { ...dashboard, layout: saved });
+    expect(await readOptions(server, 'dashboard', alice)).toEqual({ ...dashboard, layout: saved });
+    await putOptions(server, 'dashboard', alice, { ...dashboard, panelOpen: true, layout: null });
+    expect(await readAnswer(server, 'dashboard', alice)).toEqual({
+      options: { ...dashboard, panelOpen: true, layout: null },
+      defaultLayout: dashboardLayout,
+    });
+  });
+
+  test('GET maps the 1.0 sections only while no layout is stored and serves the page default layout regardless', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'legacy-alice');
+    const legacy = without(dashboard, 'layout');
+    const read = async (stored: unknown, layout: unknown) => {
+      await storeRaw(server, alice, 'dashboard', stored);
+      expect(await readAnswer(server, 'dashboard', alice)).toEqual({ options: { ...dashboard, layout }, defaultLayout: dashboardLayout });
+    };
+    await read({ ...legacy, sections: { recentTransactions: false, comingUp: true } }, dashboardWithout('recentTransactions'));
+    await read({ ...legacy, sections: { recentTransactions: true, comingUp: false } }, dashboardWithout('comingUp'));
+    await read({ ...legacy, sections: { recentTransactions: false, comingUp: false } }, dashboardWithout('comingUp', 'recentTransactions'));
+    await read({ ...legacy, sections: { comingUp: false } }, dashboardWithout('comingUp'));
+    await read({ ...legacy, sections: { recentTransactions: true, comingUp: true } }, null);
+    await read({ ...legacy, sections: {} }, null);
+    await read(legacy, null);
+    await read({ ...legacy, layout: null, sections: { recentTransactions: false, comingUp: false } }, null);
+    await read({ ...legacy, layout: forecastLayout, sections: { recentTransactions: false, comingUp: true } }, { cards: [], narrow: [] });
+    await read({ ...legacy, layout: dashboardLayout, sections: { recentTransactions: false, comingUp: false } }, dashboardLayout);
+  });
+
+  test('GET reads a stored layout that fails the schema as null and drops cards it cannot show, narrow following', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'dropped-alice');
+    const bob = await seedReader(server.app, server.sql, 'dropped-bob');
+    const kept = await accountIn(server, alice, 'dropped-kept');
+    const gone = await accountIn(server, alice, 'dropped-gone');
+    const keptCard = accountCard('kept', kept, 4);
+    const goneCard = accountCard('gone', gone, 5);
+    await putOptions(server, 'dashboard', alice, { ...dashboard, layout: withCard(withCard(dashboardLayout, keptCard), goneCard) });
+    await server.sql`update account_access set role = 'viewer' where account_id = ${gone} and user_id = ${alice.userId}`;
+    expect(await readOptions(server, 'dashboard', alice)).toEqual({ ...dashboard, layout: withCard(dashboardLayout, keptCard) });
+    await server.sql`delete from account_access where account_id = ${kept} and user_id = ${alice.userId}`;
+    await grantViewer(server.sql, bob.userId, { accountId: kept });
+    expect(await readOptions(server, 'dashboard', alice)).toEqual({ ...dashboard, layout: dashboardLayout });
+    const read = async (page: string, options: object, layout: unknown, expected: unknown) => {
+      await storeRaw(server, alice, page, { ...options, layout });
+      expect(await readOptions(server, page, alice)).toEqual({ ...options, layout: expected });
+    };
+    const oldCard = { id: 'old', type: 'depotChart', x: 0, y: 4, w: 10, step: 1 };
+    await read('dashboard', dashboard, withCard(dashboardLayout, oldCard), dashboardLayout);
+    await read(
+      'dashboard',
+      dashboard,
+      { ...withCard(dashboardLayout, oldCard), cards: [...dashboardLayout.cards, { ...oldCard, type: 7 }] },
+      dashboardLayout,
+    );
+    await read('categories', categories, withCard(categoriesLayout, accountCard('account', kept, 2)), categoriesLayout);
+    await read('dashboard', dashboard, { cards: [goneCard], narrow: ['gone'] }, { cards: [], narrow: [] });
+    const broken: unknown[] = [
+      'wide',
+      7,
+      [],
+      { cards: [] },
+      { cards: dashboardLayout.cards, narrow: [] },
+      changedCard(dashboardLayout, 'coming-up', { y: 1 }),
+      changedCard(dashboardLayout, 'coming-up', { step: 3 }),
+      changedCard(dashboardLayout, 'banks', { w: 7 }),
+      withCard(dashboardLayout, { id: 'net-worth-2', type: 'netWorth', x: 0, y: 4, w: 4, step: 1 }),
+      { cards: [null], narrow: [] },
+    ];
+    for (const layout of broken) await read('dashboard', dashboard, layout, null);
   });
 
   test('an unknown page answers notFound on every view route', async () => {
