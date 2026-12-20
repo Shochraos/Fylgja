@@ -75,6 +75,23 @@ test.describe('dashboard', () => {
       .toEqual([true, true, true, true, true, true, true, true]);
   });
 
+  test('each card clips on both axes, so the clip margin keeps its shadow and focus ring', async ({ page }) => {
+    await mockApi(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await dashboardSettled(page);
+
+    const clips = await main(page)
+      .locator('[data-card-id]')
+      .evaluateAll((items) =>
+        items.map((item) => {
+          const style = getComputedStyle(item);
+          return `${style.overflowX} ${style.overflowY} ${style.overflowClipMargin}`;
+        }),
+      );
+    expect(clips).toEqual(Array.from({ length: 5 }, () => 'clip clip 4px'));
+  });
+
   test('at 390 px the cards stand in the one-column order, not in the wide order', async ({ page }) => {
     const { cards } = fixtureDefaultLayouts.dashboard;
     const narrow = ['banks', 'recent-transactions', 'net-worth', 'cash-balance', 'coming-up'];
