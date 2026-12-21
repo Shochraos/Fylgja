@@ -137,7 +137,7 @@ export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartPro
           }}
           link={(props: SankeyLinkProps) => {
             const outer = props.index < middle ? props.index : middle + 1 + (props.index - middle);
-            return <FlowLinkShape {...props} colour={`var(--color-${seriesKey(outer)})`} dashed={nodes[outer]?.kind === 'pending'} />;
+            return <FlowLinkShape {...props} colour={`var(--color-${seriesKey(outer)})`} pending={nodes[outer]?.kind === 'pending'} />;
           }}
         >
           <ChartTooltip
@@ -211,10 +211,14 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
 
 interface FlowLinkShapeProps extends SankeyLinkProps {
   readonly colour: string;
-  readonly dashed: boolean;
+  readonly pending: boolean;
 }
 
-/** A link as a band in the colour of its outer node. */
+/**
+ * A link as a band in the colour of its outer node, at 15 % so a label's muted amount over it keeps 4.5:1
+ * (contrast.spec.ts), with no hover raise: the tooltip names a hovered link. A Pending band is lighter still,
+ * beside its outline-only node (a dashed stroke as wide as the band would cut it into stripes).
+ */
 function FlowLinkShape({
   sourceX,
   sourceY,
@@ -224,7 +228,7 @@ function FlowLinkShape({
   targetControlX,
   linkWidth,
   colour,
-  dashed,
+  pending,
 }: FlowLinkShapeProps) {
   return (
     <path
@@ -232,8 +236,7 @@ function FlowLinkShape({
       fill="none"
       stroke={colour}
       strokeWidth={Math.max(linkWidth, 1)}
-      strokeDasharray={dashed ? '4 3' : undefined}
-      className="opacity-30 transition-opacity duration-150 hover:opacity-50"
+      strokeOpacity={pending ? 0.1 : 0.15}
     />
   );
 }
