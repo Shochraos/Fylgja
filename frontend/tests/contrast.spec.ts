@@ -24,6 +24,9 @@ const overHue = (backdrop: Stack, hue: number, alpha = 1): Stack => [...backdrop
 /** The category hues the checks sample: every 15 degrees. */
 const sampledHues = Array.from({ length: 24 }, (_, index) => index * 15);
 
+/** The opacity of a Flow band (CategoryFlowChart's link `strokeOpacity`), which has no hover raise. */
+const flowBandAlphas = [0.15];
+
 const background: Stack = [layer('background')];
 const card = over(background, 'card');
 const popover = over(background, 'popover');
@@ -64,6 +67,15 @@ function textPairs(): Pair[] {
     ['sidebar-primary-foreground on sidebar-primary', solid('sidebar-primary-foreground'), solid('sidebar-primary')],
   );
   for (const hue of sampledHues) pairs.push([`foreground on hue ${hue} tile`, solid('foreground'), overHue(card, hue, 0.15)]);
+  // A Flow label's amount (muted) over its band: Uncategorized, Other and Pending muted, Saved, From savings, the hues.
+  for (const alpha of flowBandAlphas) {
+    for (const token of ['muted-foreground', 'positive', 'negative']) {
+      pairs.push([`muted-foreground on ${token} flow band at ${alpha}`, solid('muted-foreground'), over(card, token, alpha)]);
+    }
+    for (const hue of sampledHues) {
+      pairs.push([`muted-foreground on hue ${hue} flow band at ${alpha}`, solid('muted-foreground'), overHue(card, hue, alpha)]);
+    }
+  }
   return pairs;
 }
 

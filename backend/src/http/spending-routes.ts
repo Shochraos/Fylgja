@@ -21,14 +21,17 @@ export function createSpendingRoutes(context: AppContext) {
       '/',
       describeRoute({
         summary: 'Show the spending per category and currency of your accounts from one day to another',
-        responses: { 200: describedJson('Spending per category', spendingResponse), ...failureResponses(...queryFailures) },
+        responses: {
+          200: describedJson('Spending per category and the uncategorised inflow', spendingResponse),
+          ...failureResponses(...queryFailures),
+        },
       }),
       signedIn,
       readQuery(spendingQuery),
       async (c) => {
         const { from, to, accounts, pending } = c.req.valid('query');
-        const totals = await reads.period(c.var.user.id, { from, to, accounts, pending, today: accountDay(context.clock()) });
-        return totals === 'notFound' ? fail(c, totals) : c.json(spendingJson(totals), 200);
+        const spending = await reads.period(c.var.user.id, { from, to, accounts, pending, today: accountDay(context.clock()) });
+        return spending === 'notFound' ? fail(c, spending) : c.json(spendingJson(spending), 200);
       },
     )
     .get(

@@ -99,7 +99,8 @@ function spendingWith(change: (totals: SpendingTotal[], request: MockRequest) =>
   return async (request: MockRequest): Promise<MockReply> => {
     const reply = await handler(request);
     if (reply.status !== 200) return reply;
-    return ok({ totals: change([...(reply.json as SpendingResponse).totals], request) } satisfies SpendingResponse);
+    const answer = reply.json as SpendingResponse;
+    return ok({ ...answer, totals: change([...answer.totals], request) } satisfies SpendingResponse);
   };
 }
 
@@ -317,6 +318,7 @@ test.describe('spending charts', () => {
       'GET /api/spending': () =>
         ok({
           totals: [{ currency: 'EUR', categoryId: groceries, pending: false, spentMinor: '-5000', count: 1 }],
+          uncategorizedIncome: [],
         } satisfies SpendingResponse),
     });
     const card = chartsCard(page);
@@ -442,7 +444,7 @@ test.describe('sync coverage', () => {
   test('nothing spent in a period past the last sync is not yet known', async ({ page }) => {
     await openPage(page, {
       'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-16')),
-      'GET /api/spending': () => ok({ totals: [] } satisfies SpendingResponse),
+      'GET /api/spending': () => ok({ totals: [], uncategorizedIncome: [] } satisfies SpendingResponse),
     });
     const card = chartsCard(page);
     await expect(card.getByText(`Bookings after ${dayMonth('2026-11-16')} are not synced yet`, { exact: true })).toBeVisible();
@@ -450,7 +452,7 @@ test.describe('sync coverage', () => {
   });
 
   test('nothing spent in a synced period says so', async ({ page }) => {
-    await openPage(page, { 'GET /api/spending': () => ok({ totals: [] } satisfies SpendingResponse) });
+    await openPage(page, { 'GET /api/spending': () => ok({ totals: [], uncategorizedIncome: [] } satisfies SpendingResponse) });
     const card = chartsCard(page);
     await expect(card.getByText(`Nothing spent from ${rangeOf('2026-11-01', today)}`, { exact: true })).toBeVisible();
     await expect(card.getByText(/Totals cover only those days/)).toHaveCount(0);
