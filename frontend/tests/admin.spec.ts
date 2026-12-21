@@ -1,7 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import {
-  type AdminSettingsResponse,
   type AdminUser,
   fixtureAdminSettings,
   fixtureMe,
@@ -10,7 +9,7 @@ import {
   fixtureUser,
   fixtureUsers,
 } from './support/fixtures';
-import { type MockApi, type MockedApi, type MockReply, mockApi } from './support/mock-api';
+import { adminSettingsApi, type MockApi, type MockedApi, type MockReply, mockApi } from './support/mock-api';
 
 // The admin pages: who reaches them, the instance settings and the user
 // administration, against the mocked API.
@@ -101,40 +100,6 @@ test.describe('access', () => {
   });
 });
 
-// Settings the mock keeps: a save changes what the next read answers, as the server does.
-function settingsMock(
-  initial: Partial<AdminSettingsResponse> = {},
-  answer: () => MockReply | Promise<MockReply> = () => ({ status: 204 }),
-) {
-  let settings: AdminSettingsResponse = { ...fixtureAdminSettings, ...initial };
-  const overrides: Partial<MockApi> = {
-    'GET /api/admin/settings': () => ({ status: 200, json: settings }),
-    'PUT /api/admin/settings': async ({ body }) => {
-      const reply = await answer();
-      if (reply.status !== 204) return reply;
-      const change = body as {
-        registrationOpen?: boolean;
-        productId?: string;
-        oidc?: { issuer: string; clientId: string; label: string; clientSecret?: string } | null;
-      };
-      const oidc =
-        change.oidc === undefined
-          ? settings.oidc
-          : change.oidc === null
-            ? null
-            : { issuer: new URL(change.oidc.issuer).href, clientId: change.oidc.clientId, label: change.oidc.label, clientSecretSet: true };
-      settings = {
-        ...settings,
-        ...(change.registrationOpen === undefined ? {} : { registrationOpen: change.registrationOpen }),
-        ...(change.productId === undefined ? {} : { productId: change.productId }),
-        oidc,
-      };
-      return reply;
-    },
-  };
-  return overrides;
-}
-
 const settingsWrites = (api: MockedApi) => api.writes.filter(({ path }) => path === '/api/admin/settings').map(({ body }) => body);
 
 const card = (page: Page, name: string) => page.getByRole('region', { name });
@@ -148,7 +113,7 @@ const storedOidc = { issuer: 'https://id.example.test/', clientId: 'fylgja', lab
 
 test.describe('instance settings', () => {
   test('saves the FinTS product ID', async ({ page }) => {
-    const api = await mockApi(page, settingsMock());
+    const api = await mockApi(page, adminSettingsApi({ productId: null }).handlers);
     await openInstanceSettings(page);
     const bank = card(page, 'Bank access');
     await bank.getByLabel('FinTS product ID').fill(' FT-Test_123 ');
@@ -159,7 +124,7 @@ test.describe('instance settings', () => {
   });
 
   test('refuses a product ID the bank would not accept without sending it', async ({ page }) => {
-    const api = await mockApi(page, settingsMock());
+    const api = await mockApi(page, adminSettingsApi().handlers);
     await openInstanceSettings(page);
     const bank = card(page, 'Bank access');
     await bank.getByLabel('FinTS product ID').fill('not valid!');
@@ -169,7 +134,7 @@ test.describe('instance settings', () => {
   });
 
   test('switching registration on saves it', async ({ page }) => {
-    const api = await mockApi(page, settingsMock());
+    const api = await mockApi(page, adminSettingsApi().handlers);
     await openInstanceSettings(page);
     const control = page.getByRole('switch', { name: 'Open registration' });
     await control.click();
@@ -186,10 +151,10 @@ test.describe('instance settings', () => {
     });
     await mockApi(
       page,
-      settingsMock({}, async () => {
+      adminSettingsApi({}, async () => {
         await held;
         return { status: 500, json: { error: 'settingsWriteFailed' } };
-      }),
+      }).handlers,
     );
     await openInstanceSettings(page);
     const control = page.getByRole('switch', { name: 'Open registration' });
@@ -201,13 +166,13 @@ test.describe('instance settings', () => {
   });
 
   test('shows the redirect URI to register with the provider', async ({ page }) => {
-    await mockApi(page, settingsMock());
+    await mockApi(page, adminSettingsApi().handlers);
     await openInstanceSettings(page);
     await expect(card(page, 'Single sign-on').getByText('https://finance.example.test/api/auth/oidc/callback')).toBeVisible();
   });
 
   test('the first single sign-on save needs the client secret and sends all four fields', async ({ page }) => {
-    const api = await mockApi(page, settingsMock());
+    const api = await mockApi(page, adminSettingsApi().handlers);
     await openInstanceSettings(page);
     const sso = card(page, 'Single sign-on');
     await sso.getByLabel('Issuer URL').fill('https://id.example.test');
@@ -235,7 +200,7 @@ test.describe('instance settings', () => {
   });
 
   test('a later save keeps the saved secret when the issuer and client ID stay', async ({ page }) => {
-    const api = await mockApi(page, settingsMock({ oidc: storedOidc }));
+    const api = await mockApi(page, adminSettingsApi({ oidc: storedOidc }).handlers);
     await openInstanceSettings(page);
     const sso = card(page, 'Single sign-on');
     await expect(sso.getByLabel('Issuer URL')).toHaveValue(storedOidc.issuer);
@@ -254,7 +219,7 @@ test.describe('instance settings', () => {
     { name: 'a secret the server can no longer open', initial: { ...storedOidc, clientSecretSet: false }, edit: undefined },
   ]) {
     test(`${name} needs the client secret again`, async ({ page }) => {
-      const api = await mockApi(page, settingsMock({ oidc: initial }));
+      const api = await mockApi(page, adminSettingsApi({ oidc: initial }).handlers);
       await openInstanceSettings(page);
       const sso = card(page, 'Single sign-on');
       if (edit !== undefined) await sso.getByLabel(edit.label).fill(edit.value);
@@ -267,7 +232,7 @@ test.describe('instance settings', () => {
   }
 
   test('refuses an issuer that is not an https address', async ({ page }) => {
-    const api = await mockApi(page, settingsMock({ oidc: storedOidc }));
+    const api = await mockApi(page, adminSettingsApi({ oidc: storedOidc }).handlers);
     await openInstanceSettings(page);
     const sso = card(page, 'Single sign-on');
     await sso.getByLabel('Issuer URL').fill('http://id.example.test');
@@ -278,10 +243,7 @@ test.describe('instance settings', () => {
   });
 
   test('says when the provider cannot be read at the issuer', async ({ page }) => {
-    await mockApi(
-      page,
-      settingsMock({ oidc: storedOidc }, () => ({ status: 400, json: { error: 'oidcDiscoveryFailed' } })),
-    );
+    await mockApi(page, adminSettingsApi({ oidc: storedOidc }, () => ({ status: 400, json: { error: 'oidcDiscoveryFailed' } })).handlers);
     await openInstanceSettings(page);
     const sso = card(page, 'Single sign-on');
     await sso.getByLabel('Provider name').fill('Example Login');
@@ -291,7 +253,7 @@ test.describe('instance settings', () => {
   });
 
   test('turning single sign-on off asks first', async ({ page }) => {
-    const api = await mockApi(page, settingsMock({ oidc: storedOidc }));
+    const api = await mockApi(page, adminSettingsApi({ oidc: storedOidc }).handlers);
     await openInstanceSettings(page);
     await card(page, 'Single sign-on').getByRole('button', { name: 'Turn off' }).click();
     const dialog = page.getByRole('alertdialog', { name: 'Turn off single sign-on?' });
@@ -306,7 +268,7 @@ test.describe('instance settings', () => {
   });
 
   test('without a public URL single sign-on shows what is missing instead of the fields', async ({ page }) => {
-    await mockApi(page, settingsMock({ publicUrl: null }));
+    await mockApi(page, adminSettingsApi({ publicUrl: null }).handlers);
     await openInstanceSettings(page);
     const sso = card(page, 'Single sign-on');
     await expect(sso.getByText(messageFor('publicUrlMissing'))).toBeVisible();

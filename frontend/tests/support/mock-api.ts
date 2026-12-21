@@ -616,6 +616,58 @@ export function forecastApi({
   return { handlers, assumptions: () => ({ ...assumptions }), events: sorted };
 }
 
+export interface AdminSettingsApi {
+  /** `GET` and `PUT /api/admin/settings`, for `mockApi`. */
+  readonly handlers: MockApi;
+  /** The settings as the next read answers them. */
+  settings(): AdminSettingsResponse;
+  /** Changes the stored settings the way another admin's save would, without a request of this page. */
+  store(change: Partial<AdminSettingsResponse>): void;
+}
+
+/**
+ * A stateful stand-in for the instance settings: a save changes what the next read answers, as the server does.
+ * `answer` decides each save's reply; only a 204 changes the settings.
+ */
+export function adminSettingsApi(
+  initial: Partial<AdminSettingsResponse> = {},
+  answer: () => MockReply | Promise<MockReply> = () => ({ status: 204 }),
+): AdminSettingsApi {
+  let settings: AdminSettingsResponse = { ...fixtureAdminSettings, ...initial };
+  const handlers: MockApi = {
+    'GET /api/admin/settings': () => ok(settings),
+    'PUT /api/admin/settings': async ({ body }) => {
+      const reply = await answer();
+      if (reply.status !== 204) return reply;
+      const change = body as {
+        registrationOpen?: boolean;
+        productId?: string;
+        oidc?: { issuer: string; clientId: string; label: string; clientSecret?: string } | null;
+      };
+      const oidc =
+        change.oidc === undefined
+          ? settings.oidc
+          : change.oidc === null
+            ? null
+            : { issuer: new URL(change.oidc.issuer).href, clientId: change.oidc.clientId, label: change.oidc.label, clientSecretSet: true };
+      settings = {
+        ...settings,
+        ...(change.registrationOpen === undefined ? {} : { registrationOpen: change.registrationOpen }),
+        ...(change.productId === undefined ? {} : { productId: change.productId }),
+        oidc,
+      };
+      return reply;
+    },
+  };
+  return {
+    handlers,
+    settings: () => ({ ...settings }),
+    store: (change) => {
+      settings = { ...settings, ...change };
+    },
+  };
+}
+
 interface CompiledRoute {
   readonly method: string;
   readonly segments: readonly string[];

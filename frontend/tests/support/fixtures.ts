@@ -63,7 +63,7 @@ export const fixtureMemberMe: MeResponse = { ...fixtureMe, user: { ...fixtureUse
 export const fixtureAdminSettings: AdminSettingsResponse = {
   registrationOpen: false,
   oidc: null,
-  productId: null,
+  productId: 'FYLGJA-TEST',
   publicUrl: 'https://finance.example.test',
 };
 

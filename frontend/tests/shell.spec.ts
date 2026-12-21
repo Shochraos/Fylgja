@@ -2,9 +2,10 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { gridColumns, pageCardType } from '../src/lib/card-layout/card-types';
 import type { CardLayout, ViewPage } from '../src/lib/view-options';
+import { appRoutes } from './support/app-routes';
 import { brandMarkPath } from './support/brand-mark';
 import { fixtureBookingAccounts, fixtureLogin, fixtureLoginLabel, fixtureMe, fixtureUser } from './support/fixtures';
-import { fixtureDefaultLayouts, type MockApi, mockApi } from './support/mock-api';
+import { adminSettingsApi, fixtureDefaultLayouts, type MockApi, mockApi } from './support/mock-api';
 import { type LayoutCard, storedViews } from './support/stored-views';
 
 // The app shell against the mocked API: sidebar, header, page panel and routes
@@ -15,16 +16,7 @@ const phone = { width: 390, height: 900 };
 const tablet = { width: 820, height: 900 };
 const desktop = { width: 1440, height: 900 };
 
-const routes = [
-  { path: '/', title: 'Dashboard' },
-  { path: '/categories', title: 'Categories' },
-  { path: '/forecast', title: 'Forecast' },
-  { path: '/settings/profile', title: 'Settings' },
-  { path: '/settings/site', title: 'Settings' },
-  { path: '/settings/banks', title: 'Settings' },
-  { path: '/admin/instance', title: 'Administration' },
-  { path: '/admin/users', title: 'Administration' },
-] as const;
+const routes = appRoutes;
 
 const signedOut = { status: 401, json: { error: 'signInRequired' } } as const;
 
@@ -356,6 +348,24 @@ test('no CSP violation on every route', async ({ page }) => {
   for (const { path, title } of routes) {
     await open(page, path, title);
     await page.waitForLoadState('networkidle');
+  }
+  expect(violations).toEqual([]);
+});
+
+test('the shell checks hold while the product ID banner shows', async ({ page }) => {
+  const violations: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) violations.push(message.text());
+  });
+  await mockApi(page, adminSettingsApi({ productId: null }).handlers);
+  await page.setViewportSize(phone);
+  for (const { path, title } of routes) {
+    await open(page, path, title);
+    await expect(page.getByRole('status').filter({ hasText: 'Bank sync is not set up yet.' }), path).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('h1'), path).toHaveCount(1);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, path).toBeLessThanOrEqual(0);
   }
   expect(violations).toEqual([]);
 });

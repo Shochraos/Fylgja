@@ -27,9 +27,11 @@ export interface SettingsChange {
   readonly oidc?: OidcInput | null;
 }
 
-export function useAdminSettings() {
+/** The instance settings; `enabled: false` (for anyone who is not an admin) sends no request. */
+export function useAdminSettings({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: adminSettingsQueryKey,
+    enabled,
     queryFn: async () => {
       const response = await api.api.admin.settings.$get();
       if (response.status !== 200) throw await apiError(response);

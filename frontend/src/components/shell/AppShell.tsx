@@ -7,9 +7,10 @@ import { AppearanceSync } from './AppearanceSync';
 import { AppSidebar } from './AppSidebar';
 import { PageFrame } from './PageFrame';
 import { PanelPageFrame } from './PanelPageFrame';
+import { ProductIdBanner } from './ProductIdBanner';
 
 /**
- * The signed-in app's layout: sidebar, header, the route's content and its
+ * The signed-in app's layout: sidebar, the product ID banner for admins, header, the route's content and its
  * right panel, with the account's theme and colour scheme applied. The sidebar starts as a rail between 768 and 1023 px and
  * expanded from 1024 px; the header trigger changes it until the next crossing.
  */
@@ -31,6 +32,7 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
         </a>
         <AppSidebar />
         <SidebarInset>
+          <ProductIdBanner />
           {panel === undefined ? (
             <PageFrame title={title}>{children}</PageFrame>
           ) : (
