@@ -20,7 +20,7 @@ import {
 } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
-import { monthTrend } from '@/lib/month-trend';
+import { chartDays, monthTrend } from '@/lib/month-trend';
 import { AfterPendingLine } from './AfterPendingLine';
 import { BalanceTrendChart } from './BalanceTrendChart';
 import { HeadlineAmount } from './HeadlineAmount';
@@ -141,7 +141,7 @@ function AccountBody({ account, cash, entries, categories, today }: AccountBodyP
             )}
             {label === null || currency === null ? null : (
               <BalanceTrendChart
-                cash={{ ...cash, currency }}
+                cash={{ ...cash, currency, days: chartDays(cash, today) }}
                 today={today}
                 compare={false}
                 shadeWeekends={false}

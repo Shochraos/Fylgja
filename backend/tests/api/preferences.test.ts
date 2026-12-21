@@ -35,7 +35,7 @@ const dashboardDefaults = {
   panelOpen: true,
   trendAccounts: null,
   showProjection: true,
-  compareLastMonth: true,
+  showPreviousMonth: false,
   shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
@@ -49,7 +49,7 @@ const dashboard = {
   panelOpen: false,
   trendAccounts: null,
   showProjection: false,
-  compareLastMonth: true,
+  showPreviousMonth: true,
   shadeWeekends: false,
   countInvestments: true,
   subtractCreditCards: false,
@@ -388,6 +388,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ...Object.keys(categories).map((key): [string, unknown] => ['categories', without(categories, key)]),
       ['dashboard', { ...dashboard, layout: 'wide' }],
       ['dashboard', { ...dashboard, shadeWeekends: 'yes' }],
+      ['dashboard', { ...dashboard, compareLastMonth: true }],
       ['dashboard', { ...dashboard, sections: { recentTransactions: true, comingUp: true } }],
       ['dashboard', { ...dashboard, layout: dashboardLayout, sections: { recentTransactions: true, comingUp: true } }],
       ['dashboard', { ...dashboard, history: '3m' }],
@@ -562,6 +563,8 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       },
     );
     await read('dashboard', { trendAccounts: [own.toUpperCase(), own] }, { ...dashboardDefaults, trendAccounts: [own] });
+    // Fylgja 1.0 saved the comparison as `compareLastMonth`, on by default; the renamed option ignores it.
+    await read('dashboard', { ...without(dashboardDefaults, 'showPreviousMonth'), compareLastMonth: true }, dashboardDefaults);
     await read(
       'categories',
       { panelOpen: true, groupSmallShares: false, showPending: true },

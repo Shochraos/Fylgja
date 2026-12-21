@@ -19392,9 +19392,6 @@
                         {
                           "additionalProperties": false,
                           "properties": {
-                            "compareLastMonth": {
-                              "type": "boolean"
-                            },
                             "countInvestments": {
                               "type": "boolean"
                             },
@@ -19492,6 +19489,9 @@
                             "shadeWeekends": {
                               "type": "boolean"
                             },
+                            "showPreviousMonth": {
+                              "type": "boolean"
+                            },
                             "showProjection": {
                               "type": "boolean"
                             },
@@ -19520,7 +19520,7 @@
                             "panelOpen",
                             "trendAccounts",
                             "showProjection",
-                            "compareLastMonth",
+                            "showPreviousMonth",
                             "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",
@@ -19827,9 +19827,6 @@
                   {
                     "additionalProperties": false,
                     "properties": {
-                      "compareLastMonth": {
-                        "type": "boolean"
-                      },
                       "countInvestments": {
                         "type": "boolean"
                       },
@@ -19931,6 +19928,9 @@
                       "shadeWeekends": {
                         "type": "boolean"
                       },
+                      "showPreviousMonth": {
+                        "type": "boolean"
+                      },
                       "showProjection": {
                         "type": "boolean"
                       },
@@ -19958,7 +19958,7 @@
                       "panelOpen",
                       "trendAccounts",
                       "showProjection",
-                      "compareLastMonth",
+                      "showPreviousMonth",
                       "shadeWeekends",
                       "countInvestments",
                       "subtractCreditCards",
@@ -20184,9 +20184,6 @@
                         {
                           "additionalProperties": false,
                           "properties": {
-                            "compareLastMonth": {
-                              "type": "boolean"
-                            },
                             "countInvestments": {
                               "type": "boolean"
                             },
@@ -20284,6 +20281,9 @@
                             "shadeWeekends": {
                               "type": "boolean"
                             },
+                            "showPreviousMonth": {
+                              "type": "boolean"
+                            },
                             "showProjection": {
                               "type": "boolean"
                             },
@@ -20312,7 +20312,7 @@
                             "panelOpen",
                             "trendAccounts",
                             "showProjection",
-                            "compareLastMonth",
+                            "showPreviousMonth",
                             "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",

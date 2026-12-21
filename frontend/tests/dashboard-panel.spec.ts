@@ -25,7 +25,7 @@ const defaults: DashboardViewOptions = {
   panelOpen: true,
   trendAccounts: null,
   showProjection: true,
-  compareLastMonth: true,
+  showPreviousMonth: false,
   shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
@@ -115,7 +115,7 @@ test('each control saves the whole options object', async ({ page }) => {
   }
 
   await step({ trendAccounts: [everyday.id, savings.id, joint.id] }, () => account(page, savings.displayName).click());
-  await step({ compareLastMonth: false }, () => toggle(page, 'Compare with last month').click());
+  await step({ showPreviousMonth: true }, () => toggle(page, 'Compare with last month').click());
   await step({ shadeWeekends: false }, () => toggle(page, 'Shade weekends').click());
   await step({ countInvestments: false }, () => toggle(page, 'Count investments').click());
   await step({ subtractCreditCards: false }, () => toggle(page, 'Subtract credit cards').click());
@@ -181,13 +181,13 @@ test('two quick changes reach the server in click order', async ({ page }) => {
   await expect.poll(() => answered, { timeout: 5000 }).toBe(2);
 
   expect(bodies(api.writes)).toEqual([
-    { ...defaults, compareLastMonth: false },
-    { ...defaults, compareLastMonth: false, shadeWeekends: false },
+    { ...defaults, showPreviousMonth: true },
+    { ...defaults, showPreviousMonth: true, shadeWeekends: false },
   ]);
   expect(answeredOnArrival).toEqual([0, 1]);
   // Let the page handle the last answer, then read its state once.
   await page.waitForTimeout(300);
-  expect(await toggle(page, 'Compare with last month').getAttribute('aria-checked')).toBe('false');
+  expect(await toggle(page, 'Compare with last month').getAttribute('aria-checked')).toBe('true');
   expect(await toggle(page, 'Shade weekends').getAttribute('aria-checked')).toBe('false');
 });
 
@@ -214,7 +214,7 @@ test('a failed save rolls back to the last confirmed options', async ({ page }) 
   await expect(toggle(page, 'Shade weekends')).not.toBeChecked();
   await expect.poll(() => calls, { timeout: 5000 }).toBe(2);
 
-  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
   await expect(toggle(page, 'Shade weekends')).toBeChecked();
 });
 
@@ -306,7 +306,7 @@ test('the last checked account cannot be unchecked', async ({ page }) => {
 });
 
 test('Reset this page sends DELETE and shows the defaults', async ({ page }) => {
-  const stored = storedOptions({ ...defaults, trendAccounts: [savings.id], compareLastMonth: false, history: '24m' });
+  const stored = storedOptions({ ...defaults, trendAccounts: [savings.id], showPreviousMonth: true, history: '24m' });
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -327,7 +327,7 @@ test('Reset this page sends DELETE and shows the defaults', async ({ page }) => 
   await expect(resetButton(page)).toHaveAttribute('aria-disabled', 'true');
   release();
 
-  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
   await expect(history(page)).toHaveText('Last 12 months');
   await expect(account(page, everyday.displayName)).toBeChecked();
   await expect(account(page, joint.displayName)).toBeChecked();
@@ -337,7 +337,7 @@ test('Reset this page sends DELETE and shows the defaults', async ({ page }) => 
 });
 
 test('a change while Reset this page runs is ignored, and the panel toggle saves after it', async ({ page }) => {
-  const stored = storedOptions({ ...defaults, trendAccounts: [savings.id], compareLastMonth: false, shadeWeekends: false, history: '24m' });
+  const stored = storedOptions({ ...defaults, trendAccounts: [savings.id], showPreviousMonth: true, shadeWeekends: false, history: '24m' });
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -379,7 +379,7 @@ test('a change while Reset this page runs is ignored, and the panel toggle saves
 });
 
 test('a reset whose reread fails forgets the old options until a read answers', async ({ page }) => {
-  const server = { options: { ...defaults, compareLastMonth: false, history: '24m' } as DashboardViewOptions, failing: false };
+  const server = { options: { ...defaults, showPreviousMonth: true, history: '24m' } as DashboardViewOptions, failing: false };
   const api = await mockApi(page, {
     'GET /api/preferences/views/:page': () => (server.failing ? { status: 500, json: { error: 'internalError' } } : answer(server.options)),
     'PUT /api/preferences/views/:page': ({ body }) => ok({ options: body }),
@@ -390,7 +390,7 @@ test('a reset whose reread fails forgets the old options until a read answers', 
     },
   });
   await openDashboard(page);
-  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
+  await expect(toggle(page, 'Compare with last month')).toBeChecked();
 
   await resetButton(page).click();
   // The reread fails (after its retries): the panel offers no old options to change.
@@ -403,13 +403,13 @@ test('a reset whose reread fails forgets the old options until a read answers', 
 
   server.failing = false;
   await failure.getByRole('button', { name: 'Try again' }).click();
-  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
   await expect(history(page)).toHaveText('Last 12 months');
   expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/preferences/views/dashboard']);
 });
 
 test('a panel choice held during a dashboard reset stays on the dashboard', async ({ page }) => {
-  const server = { dashboard: { ...defaults, compareLastMonth: false } as DashboardViewOptions, deleted: false };
+  const server = { dashboard: { ...defaults, showPreviousMonth: true } as DashboardViewOptions, deleted: false };
   const categoriesOptions = { panelOpen: true, groupSmallShares: true, includePending: false, layout: null };
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
@@ -432,7 +432,7 @@ test('a panel choice held during a dashboard reset stays on the dashboard', asyn
   await page.goto('/categories');
   await expect(panel(page)).toBeVisible();
   await views.getByRole('link', { name: 'Dashboard' }).click();
-  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
+  await expect(toggle(page, 'Compare with last month')).toBeChecked();
 
   await resetButton(page).click();
   await expect(resetButton(page)).toHaveAttribute('aria-disabled', 'true');
@@ -446,7 +446,7 @@ test('a panel choice held during a dashboard reset stays on the dashboard', asyn
   await expect.poll(() => server.deleted).toBe(true);
 
   await views.getByRole('link', { name: 'Dashboard' }).click();
-  await expect(toggle(page, 'Compare with last month')).toBeChecked();
+  await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
   expect(api.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/preferences/views/dashboard']);
 });
 

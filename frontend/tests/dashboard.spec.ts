@@ -123,8 +123,8 @@ test('two option changes before the page renders again keep both', async ({ page
   }, second);
 
   await expect.poll(() => mocked.writes.length).toBe(2);
-  expect(mocked.writes.at(-1)?.body).toMatchObject({ compareLastMonth: false, shadeWeekends: false });
-  await expect(compare).not.toBeChecked();
+  expect(mocked.writes.at(-1)?.body).toMatchObject({ showPreviousMonth: true, shadeWeekends: false });
+  await expect(compare).toBeChecked();
   await expect(weekends).not.toBeChecked();
 });
 
@@ -143,7 +143,7 @@ const dashboardOptions = (changes: Partial<DashboardViewOptions> = {}): ViewOpti
     panelOpen: true,
     trendAccounts: null,
     showProjection: true,
-    compareLastMonth: true,
+    showPreviousMonth: false,
     shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
@@ -373,7 +373,8 @@ test.describe('month trend', () => {
     await page.goto('/');
 
     const card = trendCard(page);
-    await expect(card.getByText(`Synced through ${day('2026-12-10')}.`)).toBeVisible();
+    // A sync on 10 December reads through the 9th; its balance is observed on the 10th.
+    await expect(card.getByText(`Synced through ${day('2026-12-09')}.`)).toBeVisible();
     await expect(card.getByText(`as of ${day('2026-12-10')}`)).toBeVisible();
     await expect(
       card.getByText(euros(fixtureCashBalance('2026-12', '2026-12-10').current?.amountMinor ?? ''), { exact: true }),
@@ -446,8 +447,121 @@ test.describe('month trend', () => {
     await expect(card.getByText(`Today ${euros(todayBalance)}`, { exact: true })).toBeHidden();
   });
 
+  test("today's column holds the headline balance, where the balance line, the Today marker and the projection meet", async ({ page }) => {
+    // The fixture answers as the server does: reads end yesterday, so today's day is `null` and only `current` has it.
+    expect(fixtureCashBalance('2026-12', today).days.find((entry) => entry.day === today)?.amountMinor).toBeNull();
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance().handler, ...forecastReads().handlers });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    const todayCell = card.locator('li[aria-current="date"]');
+    await expect(card.locator('circle[data-marker="today"]')).toBeAttached();
+    await expect(card.getByText(`Today ${euros(todayBalance)}`, { exact: true })).toBeVisible();
+    const [balanceEnd, dashed, cell] = await Promise.all([
+      card.locator('[data-series="balance"]').evaluateAll((parts) => Math.max(...parts.map((part) => part.getBoundingClientRect().right))),
+      card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first().boundingBox(),
+      todayCell.boundingBox(),
+    ]);
+    if (dashed === null || cell === null) throw new Error('The chart or the ruler is not laid out.');
+    // The balance runs through the end of today's column, and the projection starts at its start.
+    expect(Math.abs(balanceEnd - (cell.x + cell.width))).toBeLessThanOrEqual(2);
+    expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
+
+    const plot = await chart(card).boundingBox();
+    if (plot === null) throw new Error('The chart is not laid out.');
+    await page.mouse.move(cell.x + cell.width / 4, plot.y + plot.height / 3);
+    const tooltip = card.locator('.recharts-tooltip-wrapper');
+    await expect(tooltip).toContainText(day(today));
+    await expect(tooltip).toContainText(`Balance${euros(todayBalance)}`);
+  });
+
+  test('synced through an earlier day, the chart leaves the unknown days empty and still starts the projection today', async ({ page }) => {
+    const cash = fixtureCashBalance('2026-12', '2026-12-10');
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance(() => ({ ...cash })).handler, ...forecastReads().handlers });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    const current = cash.current?.amountMinor ?? '';
+    await expect(card.getByText(`Synced through ${day('2026-12-09')}.`)).toBeVisible();
+    await expect(card.getByText(`Today ${euros(current)}`, { exact: true })).toBeVisible();
+    const [dashed, cell, plot] = await Promise.all([
+      card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first().boundingBox(),
+      card.locator('li[aria-current="date"]').boundingBox(),
+      chart(card).boundingBox(),
+    ]);
+    if (dashed === null || cell === null || plot === null) throw new Error('The chart or the ruler is not laid out.');
+    expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
+
+    // 9 December is the last read day; 12 December lies between it and today (the 15th), so its balance is unknown.
+    const column = (daysBeforeToday: number) => cell.x - daysBeforeToday * cell.width + cell.width / 4;
+    const tooltip = card.locator('.recharts-tooltip-wrapper');
+    await page.mouse.move(column(6), plot.y + plot.height / 3);
+    await expect(tooltip).toContainText(day('2026-12-09'));
+    await expect(tooltip).toContainText('Balance');
+    await page.mouse.move(column(3), plot.y + plot.height / 3);
+    await expect(tooltip).not.toContainText(day('2026-12-09'));
+    await expect(tooltip).not.toContainText('Balance');
+  });
+
+  test("on the 1st, before any read day of the month, today's column still draws the headline balance", async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-01T10:00:00Z'));
+    const cash = fixtureCashBalance('2026-12', '2026-12-01');
+    expect(cash.days.every((entry) => entry.amountMinor === null)).toBe(true);
+    await mockApi(page, {
+      'GET /api/cash-balance': cashBalance((month) => fixtureCashBalance(month, '2026-12-01')).handler,
+      ...forecastReads(
+        (month) => fixtureForecastDays(month, '2026-12-01'),
+        () => fixtureForecastUpcoming('2026-12-01'),
+      ).handlers,
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    const current = cash.current?.amountMinor ?? '';
+    await expect(card.getByText(/^No balance for/)).toHaveCount(0);
+    await expect(card.getByText(/^Synced through/)).toHaveCount(0);
+    await expect(card.getByText(euros(current), { exact: true })).toBeVisible();
+    await expect(card.getByText(`Today ${euros(current)}`, { exact: true })).toBeVisible();
+    const [dashed, cell] = await Promise.all([
+      card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first().boundingBox(),
+      card.locator('li[aria-current="date"]').boundingBox(),
+    ]);
+    if (dashed === null || cell === null) throw new Error('The chart or the ruler is not laid out.');
+    expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
+  });
+
+  test('a month whose last read ended before the month before did still says it is not synced', async ({ page }) => {
+    // Read through 19 November: December has no read day and November does not end on a read day.
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance((month) => fixtureCashBalance(month, '2026-11-20')).handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.getByText('No balance for December 2026 yet.')).toBeVisible();
+    await expect(chart(card)).toHaveCount(0);
+  });
+
+  test('the comparison with last month is off by default, and its switch shows it and saves it', async ({ page }) => {
+    const mocked = await mockApi(page, { 'GET /api/cash-balance': cashBalance().handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.locator('[data-series="balance"]').first()).toBeAttached();
+    await expect(card.locator('[data-series="previous"]')).toHaveCount(0);
+    await expect(card.getByText('November', { exact: true })).toHaveCount(0);
+
+    const settings = page.getByRole('complementary', { name: 'Page settings' });
+    const compare = settings.getByRole('switch', { name: 'Compare with last month', exact: true });
+    await expect(compare).not.toBeChecked();
+    await compare.click();
+    await expect(card.locator('[data-series="previous"]').first()).toBeAttached();
+    await expect.poll(() => mocked.writes.map(({ body }) => (body as { showPreviousMonth?: boolean }).showPreviousMonth)).toEqual([true]);
+  });
+
   test('compare and weekend switches change the chart', async ({ page }) => {
-    let options = dashboardOptions();
+    let options = dashboardOptions({ showPreviousMonth: true });
     await mockApi(page, {
       'GET /api/cash-balance': cashBalance().handler,
       'GET /api/preferences/views/:page': () => ok(options),
@@ -460,7 +574,7 @@ test.describe('month trend', () => {
     await expect(card.locator('[data-marker="weekend"]').first()).toBeAttached();
     await expect(card.locator('[data-marker="today"]').first()).toBeAttached();
 
-    options = dashboardOptions({ compareLastMonth: false, shadeWeekends: false });
+    options = dashboardOptions({ showPreviousMonth: false, shadeWeekends: false });
     await page.reload();
     await expect(card.locator('[data-series="balance"]').first()).toBeAttached();
     await expect(card.locator('[data-series="previous"]')).toHaveCount(0);
@@ -489,15 +603,14 @@ test.describe('month trend', () => {
     await expect(card.getByText(`Low ${euros(projectedLow.amountMinor)}`, { exact: true })).toBeVisible();
     await expect(card.getByText(`Salary +${salary}`, { exact: true })).toBeVisible();
 
-    // The dashed line starts in today's column and ends at the month end.
+    // The dashed line starts at the left edge of today's column and ends at the month end.
     const [line, todayCell, lastCell] = await Promise.all([
       dashed.boundingBox(),
       card.locator('li[aria-current="date"]').boundingBox(),
       card.locator('li').last().boundingBox(),
     ]);
     if (line === null || todayCell === null || lastCell === null) throw new Error('The projection or the ruler is not laid out.');
-    expect(line.x).toBeGreaterThanOrEqual(todayCell.x - 1);
-    expect(line.x).toBeLessThanOrEqual(todayCell.x + todayCell.width);
+    expect(Math.abs(line.x - todayCell.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(line.x + line.width - (lastCell.x + lastCell.width))).toBeLessThanOrEqual(2);
     expect(new Set(forecast.requests)).toEqual(new Set([`days 2026-12 ${defaultTrendAccounts}`, `upcoming ${defaultTrendAccounts}`]));
   });
@@ -534,7 +647,7 @@ test.describe('month trend', () => {
     await control.click();
 
     await expect.poll(() => mocked.writes.map(({ method, path }) => `${method} ${path}`)).toEqual(['PUT /api/preferences/views/dashboard']);
-    expect(mocked.writes[0]?.body).toMatchObject({ showProjection: false, compareLastMonth: true });
+    expect(mocked.writes[0]?.body).toMatchObject({ showProjection: false, showPreviousMonth: false });
     await expect(control).not.toBeChecked();
     await expect(card.locator('dt')).toHaveText(['Since 1 Dec', `Versus ${day('2026-11-15')}`]);
     await expect(projection(card)).toHaveCount(0);

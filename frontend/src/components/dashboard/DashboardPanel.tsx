@@ -61,9 +61,9 @@ export function DashboardPanel() {
         />
         <OptionSwitch
           label="Compare with last month"
-          checked={options.compareLastMonth}
+          checked={options.showPreviousMonth}
           inactive={inactive}
-          onChange={(on) => change({ compareLastMonth: on })}
+          onChange={(on) => change({ showPreviousMonth: on })}
         />
         <OptionSwitch
           label="Shade weekends"
