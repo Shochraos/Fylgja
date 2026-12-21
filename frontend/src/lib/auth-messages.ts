@@ -56,7 +56,7 @@ const messages: Partial<Record<ApiReason, string>> = {
   manualLimitReached: 'You can have up to 20 manual banks and 50 manual accounts, each with up to 2000 balances.',
   categoryNameInvalid: 'Use a name of 1 to 100 characters, without tabs or line breaks.',
   categoryNameTaken: 'You already have a category with this name.',
-  colourInvalid: 'Choose one of the ten colours.',
+  colourInvalid: 'Choose a hue from 0 to 359.',
   categoryBuiltIn: 'Transfer cannot be changed.',
   categoryLimitReached: 'You already have 100 categories. Delete one to add another.',
   eventLimitReached: 'You can plan up to 200 events. Delete one to add another.',

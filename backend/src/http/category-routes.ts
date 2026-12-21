@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
-import { parseCategoryName, parseColour } from '../categories/category-rules';
+import { parseCategoryName, parseHue } from '../categories/category-rules';
 import type { CategoryChange } from '../storage/postgres-categories';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
@@ -28,15 +28,15 @@ type ChangeReason = (typeof nameFailures)[number];
 
 interface CategoryFields {
   readonly name?: unknown;
-  readonly colour?: unknown;
+  readonly hue?: unknown;
 }
 
 function parsedChange(body: CategoryFields): { readonly change: CategoryChange } | { readonly reason: ChangeReason } {
   const name = body.name === undefined ? undefined : parseCategoryName(body.name);
   if (name !== undefined && 'reason' in name) return name;
-  const colour = body.colour === undefined ? undefined : parseColour(body.colour);
-  if (colour === 'colourInvalid') return { reason: colour };
-  return { change: { ...(name === undefined ? {} : { name: name.name }), ...(colour === undefined ? {} : { colour }) } };
+  const hue = body.hue === undefined ? undefined : parseHue(body.hue);
+  if (hue === 'colourInvalid') return { reason: hue };
+  return { change: { ...(name === undefined ? {} : { name: name.name }), ...(hue === undefined ? {} : { hue }) } };
 }
 
 export function createCategoryRoutes(context: AppContext) {
@@ -53,7 +53,7 @@ export function createCategoryRoutes(context: AppContext) {
       signedIn,
       async (c) => {
         const categories = await context.categories.list(c.var.user.id);
-        return c.json({ categories: categories.map(({ id, name, colour, builtIn }) => ({ id, name, colour, builtIn })) }, 200);
+        return c.json({ categories: categories.map(({ id, name, hue, builtIn }) => ({ id, name, hue, builtIn })) }, 200);
       },
     )
     .post(
@@ -71,9 +71,9 @@ export function createCategoryRoutes(context: AppContext) {
         const body = c.req.valid('json');
         const name = parseCategoryName(body.name);
         if ('reason' in name) return fail(c, name.reason);
-        const colour = parseColour(body.colour);
-        if (colour === 'colourInvalid') return fail(c, colour);
-        const created = await context.categories.create(c.var.user.id, { name: name.name, colour });
+        const hue = parseHue(body.hue);
+        if (hue === 'colourInvalid') return fail(c, hue);
+        const created = await context.categories.create(c.var.user.id, { name: name.name, hue });
         return typeof created === 'string' ? fail(c, created) : c.json({ id: created.id }, 201);
       },
     )
@@ -97,7 +97,7 @@ export function createCategoryRoutes(context: AppContext) {
     .patch(
       '/:id',
       describeRoute({
-        summary: 'Rename or recolour one of your categories',
+        summary: 'Rename one of your categories or change its hue',
         requestBody: requiredJsonBody,
         responses: { 204: { description: 'Category changed' }, ...failureResponses(...changeFailures) },
       }),

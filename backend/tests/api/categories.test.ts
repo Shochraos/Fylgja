@@ -15,7 +15,7 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 interface Category {
   readonly id: string;
   readonly name: string;
-  readonly colour: number;
+  readonly hue: number;
   readonly builtIn: string | null;
 }
 
@@ -52,11 +52,11 @@ async function listed(server: ApiServer, reader: Reader): Promise<Category[]> {
 }
 
 function shape(categories: readonly Category[]): Omit<Category, 'id'>[] {
-  return categories.map(({ name, colour, builtIn }) => ({ name, colour, builtIn }));
+  return categories.map(({ name, hue, builtIn }) => ({ name, hue, builtIn }));
 }
 
-async function created(server: ApiServer, reader: Reader, name: string, colour = 1): Promise<string> {
-  const response = await call(server, 'POST', '/api/categories', reader.cookie, { name, colour });
+async function created(server: ApiServer, reader: Reader, name: string, hue = 225): Promise<string> {
+  const response = await call(server, 'POST', '/api/categories', reader.cookie, { name, hue });
   expect(response.status).toBe(201);
   return ((await response.json()) as { id: string }).id;
 }
@@ -115,7 +115,7 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     ]);
     const requests: [Method, string, unknown][] = [
       ['GET', '/api/categories', undefined],
-      ['POST', '/api/categories', { name: 'Food', colour: 1 }],
+      ['POST', '/api/categories', { name: 'Food', hue: 225 }],
       ['PATCH', `/api/categories/${missing}`, { name: 'Food' }],
       ['DELETE', `/api/categories/${missing}`, undefined],
       ['PUT', '/api/categories/assignments', { bookings: ['x'], categoryId: null }],
@@ -128,62 +128,62 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'new-alice');
     const bob = await seedReader(server.app, server.sql, 'new-bob');
-    const transfer = { name: 'Transfer', colour: 10, builtIn: 'transfer' };
+    const transfer = { name: 'Transfer', hue: 110, builtIn: 'transfer' };
     expect(shape(await listed(server, alice))).toEqual([transfer]);
     expect(shape(await listed(server, alice))).toEqual([transfer]);
     expect(await categoryCount(server.sql, alice.userId)).toBe(1);
-    await created(server, bob, 'Food', 4);
+    await created(server, bob, 'Food', 42);
     expect(
-      await server.sql`select name, colour, built_in from categories where user_id = ${bob.userId} order by built_in nulls first`,
+      await server.sql`select name, hue, built_in from categories where user_id = ${bob.userId} order by built_in nulls first`,
     ).toEqual([
-      { name: 'Food', colour: 4, built_in: null },
-      { name: 'Transfer', colour: 10, built_in: 'transfer' },
+      { name: 'Food', hue: 42, built_in: null },
+      { name: 'Transfer', hue: 110, built_in: 'transfer' },
     ]);
   });
 
-  test('creates, renames, recolours and deletes a category, listed after Transfer by name ignoring case', async () => {
+  test('creates, renames, changes the hue of and deletes a category, listed after Transfer by name ignoring case', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'crud-alice');
     const transfer = await transferOf(server, alice);
-    const banana = await created(server, alice, 'banana', 2);
-    const apple = await created(server, alice, '  Apple ', 3);
-    const cherry = await created(server, alice, 'cherry', 1);
+    const banana = await created(server, alice, 'banana', 140);
+    const apple = await created(server, alice, '  Apple ', 82);
+    const cherry = await created(server, alice, 'cherry', 225);
     expect(await listed(server, alice)).toEqual([
-      { id: transfer, name: 'Transfer', colour: 10, builtIn: 'transfer' },
-      { id: apple, name: 'Apple', colour: 3, builtIn: null },
-      { id: banana, name: 'banana', colour: 2, builtIn: null },
-      { id: cherry, name: 'cherry', colour: 1, builtIn: null },
+      { id: transfer, name: 'Transfer', hue: 110, builtIn: 'transfer' },
+      { id: apple, name: 'Apple', hue: 82, builtIn: null },
+      { id: banana, name: 'banana', hue: 140, builtIn: null },
+      { id: cherry, name: 'cherry', hue: 225, builtIn: null },
     ]);
     await expectAnswer(await call(server, 'PATCH', `/api/categories/${apple}`, alice.cookie, { name: 'Groceries' }), 204);
-    await expectAnswer(await call(server, 'PATCH', `/api/categories/${banana}`, alice.cookie, { colour: 7 }), 204);
-    await expectAnswer(await call(server, 'PATCH', `/api/categories/${cherry}`, alice.cookie, { name: 'Rent', colour: 8 }), 204);
+    await expectAnswer(await call(server, 'PATCH', `/api/categories/${banana}`, alice.cookie, { hue: 10 }), 204);
+    await expectAnswer(await call(server, 'PATCH', `/api/categories/${cherry}`, alice.cookie, { name: 'Rent', hue: 290 }), 204);
     await expectAnswer(await call(server, 'PATCH', `/api/categories/${banana}`, alice.cookie, { name: 'BANANA' }), 204);
     expect(await listed(server, alice)).toEqual([
-      { id: transfer, name: 'Transfer', colour: 10, builtIn: 'transfer' },
-      { id: banana, name: 'BANANA', colour: 7, builtIn: null },
-      { id: apple, name: 'Groceries', colour: 3, builtIn: null },
-      { id: cherry, name: 'Rent', colour: 8, builtIn: null },
+      { id: transfer, name: 'Transfer', hue: 110, builtIn: 'transfer' },
+      { id: banana, name: 'BANANA', hue: 10, builtIn: null },
+      { id: apple, name: 'Groceries', hue: 82, builtIn: null },
+      { id: cherry, name: 'Rent', hue: 290, builtIn: null },
     ]);
     await expectAnswer(await call(server, 'DELETE', `/api/categories/${apple}`, alice.cookie), 204);
     await expectAnswer(await call(server, 'DELETE', `/api/categories/${apple}`, alice.cookie), 404, 'notFound');
     expect((await listed(server, alice)).map((category) => category.id)).toEqual([transfer, banana, cherry]);
   });
 
-  test('a name is a trimmed display label of at most 100 characters, Transfer and Uncategorized are taken in any case, and a colour is a slot from 1 to 10', async () => {
+  test('a name is a trimmed display label of at most 100 characters, Transfer and Uncategorized are taken in any case, and a hue is a whole number from 0 to 359', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'names-alice');
     const bob = await seedReader(server.app, server.sql, 'names-bob');
     const food = await created(server, alice, 'Food');
     for (const name of ['', '   ', 'x'.repeat(101), 'tab\there', 'bell\u0007', 7, null, undefined])
-      await expectAnswer(await call(server, 'POST', '/api/categories', alice.cookie, { name, colour: 1 }), 400, 'categoryNameInvalid');
+      await expectAnswer(await call(server, 'POST', '/api/categories', alice.cookie, { name, hue: 225 }), 400, 'categoryNameInvalid');
     for (const name of ['food', 'transfer', 'Transfer', ' TRANSFER ', 'Uncategorized', 'uncategorized', 'UNCATEGORIZED'])
-      await expectAnswer(await call(server, 'POST', '/api/categories', alice.cookie, { name, colour: 1 }), 409, 'categoryNameTaken');
-    for (const colour of [0, 11, -1, 1.5, '3', null, undefined])
-      await expectAnswer(await call(server, 'POST', '/api/categories', alice.cookie, { name: 'Rent', colour }), 400, 'colourInvalid');
-    const longest = await created(server, alice, 'a'.repeat(100), 1);
-    const plural = await created(server, alice, 'Transfers', 5);
-    const reason = await created(server, alice, 'categoryNameTaken', 10);
-    const bobsFood = await created(server, bob, 'food', 2);
+      await expectAnswer(await call(server, 'POST', '/api/categories', alice.cookie, { name, hue: 225 }), 409, 'categoryNameTaken');
+    for (const hue of [-1, 360, 1.5, '5', null, undefined])
+      await expectAnswer(await call(server, 'POST', '/api/categories', alice.cookie, { name: 'Rent', hue }), 400, 'colourInvalid');
+    const longest = await created(server, alice, 'a'.repeat(100), 0);
+    const plural = await created(server, alice, 'Transfers', 359);
+    const reason = await created(server, alice, 'categoryNameTaken', 110);
+    const bobsFood = await created(server, bob, 'food', 140);
     const rent = await created(server, alice, 'Rent');
     await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { name: 'FOOD' }), 409, 'categoryNameTaken');
     await expectAnswer(
@@ -193,35 +193,36 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     );
     await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { name: '' }), 400, 'categoryNameInvalid');
     await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { name: null }), 400, 'categoryNameInvalid');
-    await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { colour: 11 }), 400, 'colourInvalid');
+    for (const hue of [-1, 360, 1.5, '5', null])
+      await expectAnswer(await call(server, 'PATCH', `/api/categories/${rent}`, alice.cookie, { hue }), 400, 'colourInvalid');
     await expectAnswer(await call(server, 'PATCH', `/api/categories/${food}`, alice.cookie, { name: 'Food' }), 204);
     expect((await listed(server, alice)).slice(1)).toEqual([
-      { id: longest, name: 'a'.repeat(100), colour: 1, builtIn: null },
-      { id: reason, name: 'categoryNameTaken', colour: 10, builtIn: null },
-      { id: food, name: 'Food', colour: 1, builtIn: null },
-      { id: rent, name: 'Rent', colour: 1, builtIn: null },
-      { id: plural, name: 'Transfers', colour: 5, builtIn: null },
+      { id: longest, name: 'a'.repeat(100), hue: 0, builtIn: null },
+      { id: reason, name: 'categoryNameTaken', hue: 110, builtIn: null },
+      { id: food, name: 'Food', hue: 225, builtIn: null },
+      { id: rent, name: 'Rent', hue: 225, builtIn: null },
+      { id: plural, name: 'Transfers', hue: 359, builtIn: null },
     ]);
-    expect((await listed(server, bob)).slice(1)).toEqual([{ id: bobsFood, name: 'food', colour: 2, builtIn: null }]);
+    expect((await listed(server, bob)).slice(1)).toEqual([{ id: bobsFood, name: 'food', hue: 140, builtIn: null }]);
   });
 
-  test('refuses a body that is not a category or a change of nothing with invalidRequest', async () => {
+  test('refuses a body that is not a category, a change of nothing or the old colour key with invalidRequest', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'bodies-alice');
     const food = await created(server, alice, 'Food');
-    for (const body of [[], 'Food', { name: 'Rent', colour: 1, extra: true }])
+    for (const body of [[], 'Food', { name: 'Rent', hue: 225, extra: true }, { name: 'Rent', colour: 3 }])
       await expectAnswer(await call(server, 'POST', '/api/categories', alice.cookie, body), 400, 'invalidRequest');
-    for (const body of [{}, { builtIn: null }, []])
+    for (const body of [{}, { builtIn: null }, [], { colour: 3 }])
       await expectAnswer(await call(server, 'PATCH', `/api/categories/${food}`, alice.cookie, body), 400, 'invalidRequest');
   });
 
-  test('Transfer cannot be renamed, recoloured or deleted', async () => {
+  test('Transfer cannot be renamed, given another hue or deleted', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'builtin-alice');
     const before = await listed(server, alice);
     const transfer = await transferOf(server, alice);
     await expectAnswer(await call(server, 'PATCH', `/api/categories/${transfer}`, alice.cookie, { name: 'Moves' }), 409, 'categoryBuiltIn');
-    await expectAnswer(await call(server, 'PATCH', `/api/categories/${transfer}`, alice.cookie, { colour: 1 }), 409, 'categoryBuiltIn');
+    await expectAnswer(await call(server, 'PATCH', `/api/categories/${transfer}`, alice.cookie, { hue: 225 }), 409, 'categoryBuiltIn');
     await expectAnswer(await call(server, 'DELETE', `/api/categories/${transfer}`, alice.cookie), 409, 'categoryBuiltIn');
     expect(await listed(server, alice)).toEqual(before);
   });
@@ -230,9 +231,9 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'limit-alice');
     for (let index = 0; index < 100; index += 1)
-      expect(await server.app.categories.create(alice.userId, { name: `c${index}`, colour: 1 })).toMatchObject({ id: expect.any(String) });
+      expect(await server.app.categories.create(alice.userId, { name: `c${index}`, hue: 225 })).toMatchObject({ id: expect.any(String) });
     await expectAnswer(
-      await call(server, 'POST', '/api/categories', alice.cookie, { name: 'One more', colour: 1 }),
+      await call(server, 'POST', '/api/categories', alice.cookie, { name: 'One more', hue: 225 }),
       409,
       'categoryLimitReached',
     );
@@ -254,8 +255,8 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     for (const categoryId of [food, alicesTransfer, missing])
       await expectAnswer(await assign(server, bob, [bobBooking], categoryId), 404, 'notFound');
     expect(shape(await listed(server, alice))).toEqual([
-      { name: 'Transfer', colour: 10, builtIn: 'transfer' },
-      { name: 'Food', colour: 1, builtIn: null },
+      { name: 'Transfer', hue: 110, builtIn: 'transfer' },
+      { name: 'Food', hue: 225, builtIn: null },
     ]);
     expect(await assignments(server.sql, bob.userId)).toEqual([]);
   });
@@ -338,8 +339,8 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     expect(await assignments(server.sql, alice.userId)).toEqual(rowsFor(ids.slice(2), rent));
     expect(await categoryOf(server, alice, accountId)).toEqual({ [ids[0] ?? '']: null, [ids[1] ?? '']: null, [ids[2] ?? '']: rent });
     expect(shape(await listed(server, alice))).toEqual([
-      { name: 'Transfer', colour: 10, builtIn: 'transfer' },
-      { name: 'Rent', colour: 1, builtIn: null },
+      { name: 'Transfer', hue: 110, builtIn: 'transfer' },
+      { name: 'Rent', hue: 225, builtIn: null },
     ]);
   });
 
@@ -352,8 +353,8 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     await expectAnswer(await call(server, 'DELETE', `/api/accounts/${alice.held.accountId}`, alice.cookie), 204);
     expect(await assignments(server.sql, alice.userId)).toEqual([]);
     expect(shape(await listed(server, alice))).toEqual([
-      { name: 'Transfer', colour: 10, builtIn: 'transfer' },
-      { name: 'Food', colour: 1, builtIn: null },
+      { name: 'Transfer', hue: 110, builtIn: 'transfer' },
+      { name: 'Food', hue: 225, builtIn: null },
     ]);
   });
 

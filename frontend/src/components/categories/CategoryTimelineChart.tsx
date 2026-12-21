@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Bar, BarChart, type BarShapeProps, CartesianGrid, Rectangle, XAxis, YAxis } from 'recharts';
 import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import type { Category, MonthlySpending } from '@/lib/category-reads';
@@ -16,7 +17,7 @@ import { seriesKey, sliceConfig, slicePaint, sliceSwatch } from './slice-style';
 // never reads as spending little or nothing. Coordinates are whole minor units;
 // amounts shown are formatted from the minor units, or masked.
 
-type Series = Pick<Slice, 'key' | 'label' | 'kind' | 'colour'>;
+type Series = Pick<Slice, 'key' | 'label' | 'kind' | 'hue'>;
 
 interface MonthColumn {
   readonly month: string;
@@ -47,7 +48,7 @@ export function timelineOf(monthly: MonthlySpending, options: TimelineOptions): 
     const minor = new Map<string, bigint>();
     for (const slice of slices) {
       const joined = slice.categoryId !== null && grouped.has(slice.categoryId);
-      const drawn: Series = joined ? { key: 'other', label: 'Other', kind: 'other', colour: null } : slice;
+      const drawn: Series = joined ? { key: 'other', label: 'Other', kind: 'other', hue: null } : slice;
       minor.set(drawn.key, (minor.get(drawn.key) ?? 0n) + slice.minor);
       const known = series.get(drawn.key) ?? { ...pick(drawn), sum: 0n };
       known.sum += slice.minor;
@@ -61,8 +62,8 @@ export function timelineOf(monthly: MonthlySpending, options: TimelineOptions): 
   return { series: ordered.map(pick), columns };
 }
 
-function pick({ key, label, kind, colour }: Series): Series {
-  return { key, label, kind, colour };
+function pick({ key, label, kind, hue }: Series): Series {
+  return { key, label, kind, hue };
 }
 
 interface CategoryTimelineChartProps {
@@ -222,7 +223,13 @@ function Segment({ x, y, width, height, payload, paint }: SegmentProps) {
 }
 
 function SeriesDot({ series }: { readonly series: Series }) {
-  return <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', sliceSwatch(series))} />;
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('size-2 shrink-0 rounded-full', sliceSwatch(series))}
+      style={{ '--category-hue': series.hue ?? undefined } as CSSProperties}
+    />
+  );
 }
 
 interface MonthTickProps {

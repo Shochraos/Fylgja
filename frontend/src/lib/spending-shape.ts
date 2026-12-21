@@ -19,8 +19,8 @@ export interface Slice {
   readonly label: string;
   /** The category of a `category` slice; `null` for the others. */
   readonly categoryId: string | null;
-  /** The category's colour slot; `null` for Uncategorized, Other and Pending (`muted-foreground`). */
-  readonly colour: number | null;
+  /** The category's hue, 0 to 359; `null` for Uncategorized, Other and Pending (`muted-foreground`). */
+  readonly hue: number | null;
   readonly kind: 'category' | 'uncategorized' | 'other' | 'pending';
   /** The net outflow in minor units; negative only in `income`. */
   readonly minor: bigint;
@@ -66,7 +66,7 @@ interface Part {
   readonly key: string;
   readonly label: string;
   readonly categoryId: string | null;
-  readonly colour: number | null;
+  readonly hue: number | null;
   readonly kind: Slice['kind'];
   minor: bigint;
   count: number;
@@ -76,7 +76,7 @@ const uncategorizedPart = (): Part => ({
   key: 'uncategorized',
   label: 'Uncategorized',
   categoryId: null,
-  colour: null,
+  hue: null,
   kind: 'uncategorized',
   minor: 0n,
   count: 0,
@@ -85,7 +85,7 @@ const uncategorizedPart = (): Part => ({
 export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOptions): SpendingShape {
   const named = new Map(options.categories.filter(({ builtIn }) => builtIn === null).map((category) => [category.id, category]));
   const parts = new Map<string, Part>();
-  const pending: Part = { key: 'pending', label: 'Pending', categoryId: null, colour: null, kind: 'pending', minor: 0n, count: 0 };
+  const pending: Part = { key: 'pending', label: 'Pending', categoryId: null, hue: null, kind: 'pending', minor: 0n, count: 0 };
 
   for (const total of totals) {
     if (total.currency !== options.currency) continue;
@@ -104,7 +104,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
       parts.get(key) ??
       (category === undefined
         ? uncategorizedPart()
-        : { key, label: category.name, categoryId: category.id, colour: category.colour, kind: 'category' as const, minor: 0n, count: 0 });
+        : { key, label: category.name, categoryId: category.id, hue: category.hue, kind: 'category' as const, minor: 0n, count: 0 });
     part.minor += minor;
     part.count += total.count;
     parts.set(key, part);
@@ -126,7 +126,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
             key: 'other',
             label: 'Other',
             categoryId: null,
-            colour: null,
+            hue: null,
             kind: 'other',
             minor: grouped.reduce((sum, { minor }) => sum + minor, 0n),
             count: grouped.reduce((sum, { count }) => sum + count, 0),
@@ -138,7 +138,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
     key: part.key,
     label: part.label,
     categoryId: part.categoryId,
-    colour: part.colour,
+    hue: part.hue,
     kind: part.kind,
     minor: part.minor,
     share,

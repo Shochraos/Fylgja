@@ -1,5 +1,5 @@
 import { CircleDashedIcon, EllipsisIcon, LockIcon, PencilIcon, Trash2Icon } from 'lucide-react';
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { type CSSProperties, type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { RowMenuAction } from '@/components/settings/banks/RowMenuAction';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -9,18 +9,16 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { categorySwatch } from '@/lib/category-colours';
 import type { Category } from '@/lib/category-reads';
 import { useUpdateCategory } from '@/lib/category-writes';
-import { cn } from '@/lib/utils';
 import { nameReasons } from './CategoryCreateForm';
-import { ColorSwatchGroup } from './ColorSwatchGroup';
+import { HuePicker } from './HuePicker';
 
 // One own category in the manager (mockup `CategoryRow`): its colour dot,
 // name and this month's figures with a menu of Rename, Change colour and
-// Delete, or, while edited, an inline form with name, colour, Save and Cancel.
+// Delete, or, while edited, an inline form with name, hue, Save and Cancel.
 
-/** What the edit form starts on: the name field (Rename) or the colour (Change colour). */
+/** What the edit form starts on: the name field (Rename) or the hue scale (Change colour). */
 export type EditStart = 'name' | 'colour';
 
 type MenuChoice = EditStart | 'delete';
@@ -31,7 +29,7 @@ interface CategoryRowProps {
   readonly figures: string | undefined;
   /** The form's start while the row is edited; `null` shows the row. */
   readonly editing: EditStart | null;
-  /** The colours the other categories use. */
+  /** The hues the other own categories use. */
   readonly used: ReadonlySet<number>;
   /** The row's menu button takes the focus once (after its form closed). */
   readonly refocus: boolean;
@@ -56,7 +54,11 @@ export function CategoryRow(props: CategoryRowProps) {
     <Item asChild size="dense">
       <li>
         <ItemMedia>
-          <span aria-hidden="true" className={cn('size-2.5 rounded-full', categorySwatch(category.colour))} />
+          <span
+            aria-hidden="true"
+            className="size-2.5 rounded-full bg-category"
+            style={{ '--category-hue': category.hue } as CSSProperties}
+          />
         </ItemMedia>
         <ItemContent>
           <ItemTitle>{category.name}</ItemTitle>
@@ -119,7 +121,7 @@ function CategoryEditForm({ category, used, start, onEditDone }: CategoryRowProp
   const colourId = useId();
   const errorId = useId();
   const [name, setName] = useState(category.name);
-  const [colour, setColour] = useState(category.colour);
+  const [hue, setHue] = useState(category.hue);
   const [refusal, setRefusal] = useState<string | null>(null);
   const message = refusal === null ? null : messageFor(refusal);
   const nameRefused = refusal !== null && nameReasons.has(refusal);
@@ -139,7 +141,7 @@ function CategoryEditForm({ category, used, start, onEditDone }: CategoryRowProp
     }
     const change = {
       ...(trimmed === category.name ? {} : { name: trimmed }),
-      ...(colour === category.colour ? {} : { colour }),
+      ...(hue === category.hue ? {} : { hue }),
     };
     if (Object.keys(change).length === 0) return onEditDone();
     setRefusal(null);
@@ -165,13 +167,7 @@ function CategoryEditForm({ category, used, start, onEditDone }: CategoryRowProp
         </Field>
         <Field>
           <FieldTitle id={colourId}>Colour</FieldTitle>
-          <ColorSwatchGroup
-            aria-labelledby={colourId}
-            value={colour}
-            onValueChange={setColour}
-            used={used}
-            focusOnMount={start === 'colour'}
-          />
+          <HuePicker aria-labelledby={colourId} value={hue} onValueChange={setHue} used={used} focusOnMount={start === 'colour'} />
         </Field>
         {message !== null && !nameRefused ? <FieldError>{message}</FieldError> : null}
         <div className="flex justify-end gap-2">

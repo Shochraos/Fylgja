@@ -9,15 +9,20 @@ import { mockApi } from './support/mock-api';
 const schemes = ['mono', 'kanagawa', 'catppuccin', 'nord', 'gruvbox', 'rose-pine', 'petrol'] as const;
 const variants = ['light', 'dark'] as const;
 
-/** One paint layer: a token at an opacity. A stack paints bottom to top. */
+/** One paint layer: a token, or with `hue` a category's colour (`bg-category`), at an opacity. A stack paints bottom to top. */
 interface Layer {
   readonly token: string;
   readonly alpha: number;
+  readonly hue?: number;
 }
 type Stack = readonly Layer[];
 
 const layer = (token: string, alpha = 1): Layer => ({ token, alpha });
 const over = (backdrop: Stack, token: string, alpha = 1): Stack => [...backdrop, layer(token, alpha)];
+const overHue = (backdrop: Stack, hue: number, alpha = 1): Stack => [...backdrop, { token: 'category', alpha, hue }];
+
+/** The category hues the checks sample: every 15 degrees. */
+const sampledHues = Array.from({ length: 24 }, (_, index) => index * 15);
 
 const background: Stack = [layer('background')];
 const card = over(background, 'card');
@@ -58,9 +63,7 @@ function textPairs(): Pair[] {
     ['sidebar-accent-foreground on sidebar-accent', solid('sidebar-accent-foreground'), over(sidebar, 'sidebar-accent')],
     ['sidebar-primary-foreground on sidebar-primary', solid('sidebar-primary-foreground'), solid('sidebar-primary')],
   );
-  for (let index = 1; index <= 10; index += 1) {
-    pairs.push([`foreground on category-${index} tile`, solid('foreground'), over(card, `category-${index}`, 0.15)]);
-  }
+  for (const hue of sampledHues) pairs.push([`foreground on hue ${hue} tile`, solid('foreground'), overHue(card, hue, 0.15)]);
   return pairs;
 }
 
@@ -71,7 +74,7 @@ const shapePairs: Pair[] = [
   ['sidebar-primary on sidebar-accent (active icon)', solid('sidebar-primary'), over(sidebar, 'sidebar-accent')],
 ];
 
-/** Tokens every scheme shares: the state colours and the category palette. */
+/** Colour tokens every scheme shares: the state colours. */
 const sharedTokens = [
   'destructive',
   'destructive-foreground',
@@ -82,8 +85,10 @@ const sharedTokens = [
   'warning',
   'warning-foreground',
   'warning-subtle',
-  ...Array.from({ length: 10 }, (_, index) => `category-${index + 1}`),
 ];
+
+/** The category tone, also shared by every scheme: numbers, compared as written. */
+const categoryTokens = ['category-l', 'category-l-swing', 'category-c'];
 
 /** Tokens that tell one scheme from another. */
 const ownTokens = ['background', 'primary', 'sidebar'];
@@ -95,12 +100,23 @@ async function paint(page: Page, stacks: readonly Stack[]): Promise<Rgb[]> {
   return page.evaluate((input) => {
     const probe = document.createElement('span');
     document.body.append(probe);
+    // A category's colour as the app draws it: `bg-category` with the hue in `--category-hue`.
+    const tile = document.createElement('span');
+    tile.className = 'bg-category';
+    document.body.append(tile);
     const canvas = document.createElement('canvas');
     canvas.width = 1;
     canvas.height = 1;
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (context === null) throw new Error('No 2D canvas.');
     const resolved = new Map<string, string>();
+    const hueColour = (hue: number): string => {
+      tile.style.setProperty('--category-hue', String(hue));
+      const colour = getComputedStyle(tile).backgroundColor;
+      // An unresolved colour (no tone tokens, no utility) would paint nothing and pass every check.
+      if (colour === 'rgba(0, 0, 0, 0)') throw new Error(`Hue ${hue} draws no colour.`);
+      return colour;
+    };
     const colourOf = (token: string): string => {
       const known = resolved.get(token);
       if (known !== undefined) return known;
@@ -115,15 +131,16 @@ async function paint(page: Page, stacks: readonly Stack[]): Promise<Rgb[]> {
       context.globalAlpha = 1;
       context.fillStyle = '#ffffff';
       context.fillRect(0, 0, 1, 1);
-      for (const { token, alpha } of stack) {
+      for (const { token, alpha, hue } of stack) {
         context.globalAlpha = alpha;
-        context.fillStyle = colourOf(token);
+        context.fillStyle = hue === undefined ? colourOf(token) : hueColour(hue);
         context.fillRect(0, 0, 1, 1);
       }
       const [red = 0, green = 0, blue = 0] = context.getImageData(0, 0, 1, 1).data;
       return [red, green, blue] as [number, number, number];
     });
     probe.remove();
+    tile.remove();
     return result;
   }, stacks);
 }
@@ -186,13 +203,34 @@ test('every scheme defines its own light and dark tokens', async ({ page }) => {
   }
 });
 
+/** The category tone tokens as written, and the sampled hues as painted. */
+async function categoryTone(page: Page) {
+  const tokens = await page.evaluate(
+    (names) => names.map((name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim()),
+    categoryTokens,
+  );
+  return {
+    tokens,
+    hues: await paint(
+      page,
+      sampledHues.map((hue) => overHue([], hue)),
+    ),
+  };
+}
+
 test('state and category colours are the same in every scheme', async ({ page }) => {
   for (const variant of variants) {
     await showScheme(page, 'mono', variant);
     const mono = await tokenColours(page, sharedTokens);
+    const monoTone = await categoryTone(page);
+    expect(
+      monoTone.tokens.every((value) => value !== ''),
+      `${variant} defines the category tone`,
+    ).toBe(true);
     for (const scheme of schemes) {
       await showScheme(page, scheme, variant);
       expect(await tokenColours(page, sharedTokens), `${scheme} ${variant}`).toEqual(mono);
+      expect(await categoryTone(page), `${scheme} ${variant}`).toEqual(monoTone);
     }
   }
 });

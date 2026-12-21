@@ -51,7 +51,7 @@ async function jointAccount(harness: BankHarness): Promise<Joint> {
     [alice.id, bookings],
     [carol.id, bookings.slice(0, 1)],
   ] as const) {
-    const created = await categories.create(userId, { name: 'Food', colour: 1 });
+    const created = await categories.create(userId, { name: 'Food', hue: 225 });
     if (typeof created === 'string') throw new Error(created);
     if ((await categories.assign(userId, assigned, created.id)) !== 'done') throw new Error('no assignment');
   }
@@ -239,7 +239,7 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
       const dave = await member(harness, 'dave');
       await sql`insert into account_access (account_id, user_id, role, granted_by) values (${held.accountId}, ${dave.id}, 'owner', ${alice.id})`;
       const categories = new PostgresCategories(app.db);
-      const food = await categories.create(dave.id, { name: 'Food', colour: 1 });
+      const food = await categories.create(dave.id, { name: 'Food', hue: 225 });
       if (typeof food === 'string') throw new Error(food);
       expect(await categories.assign(dave.id, bookings, food.id)).toBe('done');
       const before = await accountState(harness, held.accountId);

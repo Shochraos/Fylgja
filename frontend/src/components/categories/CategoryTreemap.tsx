@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { seriesKey, sliceConfig } from './slice-style';
 
 // Map: the period's slices as tiles whose area follows the amount. A tile is
-// a tint of its token with an outline in it (Other dashed, Pending an outline
+// a tint of its colour (a category's hue, or `muted-foreground`) with an outline in it (Other dashed, Pending an outline
 // only), its name and, where it fits, its share and amount. Tile sizes are
 // whole minor units; amounts shown are formatted from the minor units, or masked.
 

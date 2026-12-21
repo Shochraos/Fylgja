@@ -1,7 +1,6 @@
 import { PlusIcon, RepeatIcon } from 'lucide-react';
-import { useState } from 'react';
+import { type CSSProperties, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { categorySwatch } from '@/lib/category-colours';
 import type { Category } from '@/lib/category-reads';
 import { cn } from '@/lib/utils';
 import { CategoryCombobox } from './CategoryCombobox';
@@ -16,7 +15,7 @@ export function CategoryMark({ category }: { readonly category: Category }) {
       {category.builtIn === 'transfer' ? (
         <RepeatIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
       ) : (
-        <span className={cn('size-2 rounded-full', categorySwatch(category.colour))} />
+        <span className="size-2 rounded-full bg-category" style={{ '--category-hue': category.hue } as CSSProperties} />
       )}
     </span>
   );

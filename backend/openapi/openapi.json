@@ -9113,9 +9113,9 @@
                               }
                             ]
                           },
-                          "colour": {
-                            "maximum": 9007199254740991,
-                            "minimum": -9007199254740991,
+                          "hue": {
+                            "maximum": 359,
+                            "minimum": 0,
                             "type": "integer"
                           },
                           "id": {
@@ -9128,7 +9128,7 @@
                         "required": [
                           "id",
                           "name",
-                          "colour",
+                          "hue",
                           "builtIn"
                         ],
                         "type": "object"
@@ -9200,7 +9200,7 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "colour": {},
+                  "hue": {},
                   "name": {}
                 },
                 "type": "object"
@@ -9616,7 +9616,7 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "colour": {},
+                  "hue": {},
                   "name": {}
                 },
                 "type": "object"
@@ -9744,7 +9744,7 @@
             "description": "categoryNameTaken, categoryBuiltIn"
           }
         },
-        "summary": "Rename or recolour one of your categories"
+        "summary": "Rename one of your categories or change its hue"
       }
     },
     "/api/depots/{id}": {

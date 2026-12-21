@@ -31,7 +31,7 @@ interface Pair {
 }
 
 async function created(categories: PostgresCategories, userId: string, name: string): Promise<string> {
-  const result = await categories.create(userId, { name, colour: 1 });
+  const result = await categories.create(userId, { name, hue: 225 });
   if (typeof result === 'string') throw new Error(result);
   return result.id;
 }
@@ -97,8 +97,8 @@ describe.skipIf(!databaseAvailable)('category locks', () => {
     const results = await raceWhileHeld(
       race,
       (holder) => holder`select id from users where id = ${alice.userId} for update`,
-      (db) => new PostgresCategories(db).create(alice.userId, { name: 'Left', colour: 1 }),
-      (db) => new PostgresCategories(db).create(alice.userId, { name: 'Right', colour: 2 }),
+      (db) => new PostgresCategories(db).create(alice.userId, { name: 'Left', hue: 225 }),
+      (db) => new PostgresCategories(db).create(alice.userId, { name: 'Right', hue: 140 }),
       'commit',
       waitsOn(server.sql, [
         'select users for no key update (transactionid) behind the holder',
