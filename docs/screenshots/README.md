@@ -1,0 +1,61 @@
+# Screenshots
+
+Every page of the web app with example data, in the light variant of the default colour scheme. All names, banks and amounts are invented. [Development](../development.md#screenshots) describes how to redraw the pictures after a change.
+
+## Dashboard
+
+![The dashboard: cash balance with its projection, net worth, banks and accounts, coming payments and recent transactions](dashboard.png)
+
+On a phone:
+
+<img src="dashboard-phone.png" alt="The first screen of the dashboard on a phone" width="390">
+
+## Categories
+
+![The Categories page: spending by category as a donut chart, the transactions table and the category manager](categories.png)
+
+## Forecast
+
+![The Forecast page: projected net worth, month tiles, the calendar of one month and the assumptions](forecast.png)
+
+## Settings
+
+### Profile
+
+![The Profile tab: photo, name, language and region, first day of the week and password](settings-profile.png)
+
+### Site settings
+
+![The Site settings tab: theme, colour scheme, display options and the CSV export](settings-site.png)
+
+### Banks and sync
+
+![The Banks and sync tab: an ING login with its sync state and a manual bank](settings-banks.png)
+
+## Administration
+
+### Instance settings
+
+![The Instance settings tab: FinTS product ID, registration and single sign-on](admin-instance.png)
+
+### Users
+
+![The Users tab: every user with their state](admin-users.png)
+
+## Setup and sign-in
+
+### First-run setup
+
+![The setup page, which creates the first admin](setup.png)
+
+### Sign-in
+
+![The sign-in page](sign-in.png)
+
+### Registration
+
+![The registration page](register.png)
+
+### Change password
+
+![The page that asks for a new password after an admin reset it](change-password.png)

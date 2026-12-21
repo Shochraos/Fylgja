@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome ci . && oxlint",
     "test:e2e": "bun run --no-env-file build && playwright test",
+    "screenshots": "bun run --no-env-file build && playwright test --config playwright.screenshots.config.ts",
     "format": "biome format --write ."
   },
   "dependencies": {
