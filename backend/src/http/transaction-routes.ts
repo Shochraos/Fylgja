@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
 import { accountDay } from '../banking/fints/checks';
-import { monthOf } from '../dates/calendar-month';
 import { recentEntryJson } from '../read-api/read-json';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
@@ -30,8 +29,8 @@ export function createTransactionRoutes(context: AppContext) {
     async (c) => {
       const { from, to, accounts, search, ...query } = c.req.valid('query');
       const period = from === undefined || to === undefined ? undefined : { from, to };
-      const month = monthOf(accountDay(context.clock()));
-      const page = await context.transactionReads.page(c.var.user.id, { ...query, accounts, search, period, month });
+      const today = accountDay(context.clock());
+      const page = await context.transactionReads.page(c.var.user.id, { ...query, accounts, search, period, today });
       if (page === 'notFound') return fail(c, page);
       return c.json({ transactions: page.entries.map(recentEntryJson), uncategorized: page.uncategorized, counts: page.counts }, 200);
     },

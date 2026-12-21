@@ -1,7 +1,8 @@
 import { and, eq, gte, inArray, isNull, lte, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
-import { daysOfMonth } from '../dates/calendar-month';
+import { daysOfMonth, monthOf } from '../dates/calendar-month';
 import type { Database, Transaction } from './database';
 import { accountDisplayName } from './item-display-name';
+import { pendingEntryDay } from './pending-entry-day';
 import { chosenAccounts, ownedAccounts } from './postgres-spending-reads';
 import { accountAccess, accounts, bookingCategories, bookings, pendingBookings } from './schema';
 
@@ -37,7 +38,7 @@ export type TransactionSort = 'newest' | 'oldest';
 export interface PageQuery {
   readonly limit: number;
   readonly page: number;
-  readonly month: string;
+  readonly today: string;
   readonly period: { readonly from: string; readonly to: string } | undefined;
   readonly accounts: readonly string[] | undefined;
   readonly search: string | undefined;
@@ -88,7 +89,7 @@ function categoryOf(userId: string) {
   return and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId));
 }
 
-function entriesOf(userId: string, ids: readonly string[]): SQL {
+function entriesOf(userId: string, ids: readonly string[], today: string): SQL {
   return sql`
     select 0 as kind, ${bookings.accountId} as account_id, ${accountDisplayName()} as account_name, ${bookings.id} as id,
       null::integer as position, ${bookings.bookingDate} as booking_date, ${bookings.valueDate} as value_date,
@@ -101,7 +102,7 @@ function entriesOf(userId: string, ids: readonly string[]): SQL {
     union all
     select 1, ${pendingBookings.accountId}, ${accountDisplayName()}, null::text, ${pendingBookings.position},
       ${pendingBookings.bookingDate}, ${pendingBookings.valueDate}, ${pendingBookings.amountMinor}, ${pendingBookings.currency},
-      ${pendingBookings.description}, null::uuid, coalesce(${pendingBookings.bookingDate}, ${pendingBookings.valueDate})
+      ${pendingBookings.description}, null::uuid, ${pendingEntryDay(today)}
     from ${pendingBookings}
     inner join ${accounts} on ${eq(accounts.id, pendingBookings.accountId)}
     where ${inArray(pendingBookings.accountId, [...ids])}`;
@@ -163,7 +164,7 @@ async function pageOf(tx: Transaction, userId: string, ids: readonly string[], q
       entries.position, entries.booking_date::text as "bookingDate", entries.value_date::text as "valueDate",
       entries.amount_minor::text as "amountMinor", entries.currency::text as currency, entries.description,
       entries.category_id::text as "categoryId"
-    from (${entriesOf(userId, ids)}) as entries
+    from (${entriesOf(userId, ids, query.today)}) as entries
     where ${matching(query)} and ${filters[query.filter]}
     order by ${orders[query.sort]}
     limit ${query.limit} offset ${(query.page - 1) * query.limit}`)) as unknown as readonly EntryRow[];
@@ -174,7 +175,7 @@ async function countsOf(tx: Transaction, userId: string, ids: readonly string[],
   const [row] = (await tx.execute(sql`
     select count(*)::int as total, (count(*) filter (where ${uncategorizedEntry}))::int as uncategorized,
       (count(*) filter (where ${pendingEntry}))::int as pending
-    from (${entriesOf(userId, ids)}) as entries
+    from (${entriesOf(userId, ids, query.today)}) as entries
     where ${matching(query)}`)) as unknown as readonly CountRow[];
   return { all: row?.total ?? 0, uncategorized: row?.uncategorized ?? 0, pending: row?.pending ?? 0 };
 }
@@ -205,7 +206,7 @@ export class PostgresTransactionReads {
   async #page(tx: Transaction, userId: string, query: PageQuery): Promise<TransactionPage | 'notFound'> {
     const ids = chosenAccounts(await ownedAccounts(tx, userId), query.accounts);
     if (ids === 'notFound') return 'notFound';
-    const uncategorized = await uncategorizedIn(tx, userId, query.month);
+    const uncategorized = await uncategorizedIn(tx, userId, monthOf(query.today));
     if (ids.length === 0) return { entries: [], uncategorized, counts: { all: 0, uncategorized: 0, pending: 0 } };
     return { entries: await pageOf(tx, userId, ids, query), uncategorized, counts: await countsOf(tx, userId, ids, query) };
   }

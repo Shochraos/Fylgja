@@ -9,6 +9,7 @@ export interface MonthlyQuery {
   readonly to: string;
   readonly accounts: readonly string[] | undefined;
   readonly pending: boolean;
+  readonly today: string;
 }
 
 export interface MonthSpending {

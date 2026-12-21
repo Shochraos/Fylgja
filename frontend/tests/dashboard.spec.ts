@@ -1132,7 +1132,7 @@ test.describe('recent transactions', () => {
 
     const rows = recentCard(page).getByRole('listitem');
     await expect(rows).toHaveCount(5);
-    // The answer's order: the pending entry dated by its value date stands before the booking of the same day.
+    // The answer's order: both pending entries count on today, so they stand before every booking.
     await expect(rows.locator('[data-slot="item-title"]')).toHaveText([
       'Testshop Online',
       'No description',
