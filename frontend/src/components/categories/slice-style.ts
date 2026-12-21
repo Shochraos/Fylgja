@@ -1,12 +1,12 @@
 import type { ChartConfig } from '@/components/ui/chart';
-import { categoryColour, categorySwatch } from '@/lib/category-colours';
+import { categoryColour } from '@/lib/category-colours';
 import type { Slice } from '@/lib/spending-shape';
 
-// How a spending slice is drawn in every chart: a category in its `category-N`
-// token; Uncategorized quiet in `muted-foreground`; Other in `muted-foreground`
+// How a spending slice is drawn in every chart: a category in its hue's
+// colour; Uncategorized quiet in `muted-foreground`; Other in `muted-foreground`
 // with a dashed outline; Pending as an outline only (ruling 9).
 
-type Drawn = Pick<Slice, 'kind' | 'colour'>;
+type Drawn = Pick<Slice, 'kind' | 'hue'>;
 
 /** The slice's series key in a chart's config: `s0`, `s1`, … (category IDs are not safe data keys). */
 export function seriesKey(index: number): string {
@@ -18,7 +18,7 @@ export function sliceConfig(slices: readonly (Drawn & { readonly label: string }
   return Object.fromEntries(
     slices.map((slice, index) => [
       seriesKey(index),
-      { label: slice.label, color: slice.colour === null ? 'var(--muted-foreground)' : categoryColour(slice.colour) },
+      { label: slice.label, color: slice.hue === null ? 'var(--muted-foreground)' : categoryColour(slice.hue) },
     ]),
   );
 }
@@ -44,7 +44,7 @@ const swatches = {
   pending: 'border border-muted-foreground',
 } as const;
 
-/** The classes of a slice's legend dot or ranking bar. */
+/** The classes of a slice's legend dot or ranking bar; a category's takes its hue from `--category-hue` in its `style`. */
 export function sliceSwatch(slice: Drawn): string {
-  return slice.kind === 'category' ? categorySwatch(slice.colour ?? 0) : swatches[slice.kind];
+  return slice.kind === 'category' ? 'bg-category' : swatches[slice.kind];
 }

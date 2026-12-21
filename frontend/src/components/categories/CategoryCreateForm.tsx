@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useRef, useState } from 'react';
+import { type CSSProperties, type FormEvent, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -6,15 +6,15 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { categorySwatch, lowestFreeSlot } from '@/lib/category-colours';
+import { freeHue, hueText } from '@/lib/category-colours';
 import type { Category } from '@/lib/category-reads';
 import { useCreateCategory } from '@/lib/category-writes';
-import { cn } from '@/lib/utils';
-import { ColorSwatchGroup } from './ColorSwatchGroup';
+import { HuePicker } from './HuePicker';
 
 // The manager's create row (mockup `CategoryCreateForm`): a colour button that
-// opens the swatches, the name and Add. Until the user picks a colour, the new
-// category takes the lowest colour no category uses (ruling 15).
+// opens the hue picker, the name and Add. Until the user picks a hue, the new
+// category takes the one furthest from the hues of the own categories
+// (`freeHue`); the built-in Transfer is drawn with its icon and does not count.
 
 /** The reasons that concern the name the user typed. */
 export const nameReasons: ReadonlySet<string> = new Set(['categoryNameInvalid', 'categoryNameTaken']);
@@ -28,8 +28,8 @@ export function CategoryCreateForm({ categories }: { readonly categories: readon
   const [chosen, setChosen] = useState<number | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
-  const colour = chosen ?? lowestFreeSlot(categories);
-  const used = new Set(categories.map((category) => category.colour));
+  const ownHues = categories.filter(({ builtIn }) => builtIn === null).map(({ hue }) => hue);
+  const hue = chosen ?? freeHue(ownHues);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -41,7 +41,7 @@ export function CategoryCreateForm({ categories }: { readonly categories: readon
     }
     setRefusal(null);
     create.mutate(
-      { name: trimmed, colour },
+      { name: trimmed, hue },
       {
         onSuccess: () => {
           setName('');
@@ -58,16 +58,16 @@ export function CategoryCreateForm({ categories }: { readonly categories: readon
       <div className="flex items-center gap-2">
         <Popover open={picking} onOpenChange={setPicking}>
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" aria-label={`Colour for the new category: Colour ${colour}`}>
-              <span aria-hidden="true" className={cn('size-3.5 rounded-full', categorySwatch(colour))} />
+            <Button type="button" variant="outline" size="icon" aria-label={`Colour for the new category: ${hueText(hue)}`}>
+              <span aria-hidden="true" className="size-3.5 rounded-full bg-category" style={{ '--category-hue': hue } as CSSProperties} />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto">
-            <ColorSwatchGroup
+          <PopoverContent align="start" className="w-72">
+            <HuePicker
               aria-label="Colour"
-              value={colour}
+              value={hue}
               onValueChange={setChosen}
-              used={used}
+              used={new Set(ownHues)}
               onPointerPick={() => setPicking(false)}
             />
           </PopoverContent>

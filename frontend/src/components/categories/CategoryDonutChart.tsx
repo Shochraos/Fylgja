@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Cell, Pie, PieChart } from 'recharts';
 import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import { useLocale } from '@/lib/locale';
@@ -93,7 +94,11 @@ export function CategoryDonutChart({ shape, period, sizeClassName }: CategoryDon
       <ul className="w-full min-w-0 flex-1 gap-x-10 text-sm @2xl/card:max-w-md @5xl/card:max-w-none @5xl/card:columns-2">
         {slices.map((slice) => (
           <li key={slice.key} className="flex break-inside-avoid items-center gap-2.5 py-1.5">
-            <span aria-hidden="true" className={cn('size-2.5 shrink-0 rounded-full', sliceSwatch(slice))} />
+            <span
+              aria-hidden="true"
+              className={cn('size-2.5 shrink-0 rounded-full', sliceSwatch(slice))}
+              style={{ '--category-hue': slice.hue ?? undefined } as CSSProperties}
+            />
             <span className="min-w-0 flex-1 truncate">{slice.label}</span>
             <span className="text-muted-foreground tabular-nums">{shareText(slice.share, locale)}</span>
             <span className="min-w-20 text-right font-medium tabular-nums">{shown(slice.minor.toString(), currency)}</span>

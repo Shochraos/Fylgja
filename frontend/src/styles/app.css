@@ -25,17 +25,11 @@
   --warning-foreground: oklch(0.36 0.075 70);
   --warning-subtle: oklch(0.955 0.045 88);
 
-  /* Category palette: the same in every colour scheme */
-  --category-1: oklch(0.55 0.09 225);
-  --category-2: oklch(0.63 0.11 140);
-  --category-3: oklch(0.74 0.13 82);
-  --category-4: oklch(0.63 0.14 42);
-  --category-5: oklch(0.52 0.12 330);
-  --category-6: oklch(0.68 0.09 185);
-  --category-7: oklch(0.68 0.13 10);
-  --category-8: oklch(0.58 0.1 290);
-  --category-9: oklch(0.58 0.035 240);
-  --category-10: oklch(0.68 0.1 110);
+  /* Category tone: the same in every colour scheme. A category draws oklch(L C h) with its hue h
+     (`--category-hue`), L = l + swing × cos(h − 85°) and C = c: yellows lightest, blues and purples darkest. */
+  --category-l: 0.63;
+  --category-l-swing: 0.09;
+  --category-c: 0.12;
 }
 
 .dark {
@@ -50,17 +44,10 @@
   --warning-foreground: oklch(0.9 0.09 88);
   --warning-subtle: oklch(0.31 0.045 82);
 
-  /* Category palette: the same in every colour scheme */
-  --category-1: oklch(0.68 0.1 225);
-  --category-2: oklch(0.74 0.12 142);
-  --category-3: oklch(0.82 0.12 85);
-  --category-4: oklch(0.72 0.13 45);
-  --category-5: oklch(0.68 0.13 330);
-  --category-6: oklch(0.78 0.09 185);
-  --category-7: oklch(0.76 0.12 10);
-  --category-8: oklch(0.72 0.11 290);
-  --category-9: oklch(0.7 0.04 240);
-  --category-10: oklch(0.78 0.1 110);
+  /* Category tone: the same in every colour scheme */
+  --category-l: 0.74;
+  --category-l-swing: 0.04;
+  --category-c: 0.11;
 }
 
 /* Colour schemes: one light and one dark block each. The scheme is the data-scheme attribute on <html>. */
@@ -583,16 +570,47 @@
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-subtle: var(--warning-subtle);
   --color-destructive-subtle: var(--destructive-subtle);
-  --color-category-1: var(--category-1);
-  --color-category-2: var(--category-2);
-  --color-category-3: var(--category-3);
-  --color-category-4: var(--category-4);
-  --color-category-5: var(--category-5);
-  --color-category-6: var(--category-6);
-  --color-category-7: var(--category-7);
-  --color-category-8: var(--category-8);
-  --color-category-9: var(--category-9);
-  --color-category-10: var(--category-10);
+}
+
+/* A category's colour: its hue from `--category-hue` (set in the element's `style`) in the mode's tone.
+   `categoryColour` in lib/category-colours.ts writes the same value for chart series. */
+@utility bg-category {
+  background-color: oklch(
+    calc(var(--category-l) + var(--category-l-swing) * cos((var(--category-hue) - 85) * 1deg)) var(--category-c)
+      var(--category-hue)
+  );
+}
+
+/* The hue picker's scale: the mode's category tone around the hue circle, 0 to 360 in 15° stops. */
+@utility hue-scale {
+  background-image: linear-gradient(
+    to right,
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(-85deg)) var(--category-c) 0),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(-70deg)) var(--category-c) 15),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(-55deg)) var(--category-c) 30),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(-40deg)) var(--category-c) 45),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(-25deg)) var(--category-c) 60),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(-10deg)) var(--category-c) 75),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(5deg)) var(--category-c) 90),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(20deg)) var(--category-c) 105),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(35deg)) var(--category-c) 120),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(50deg)) var(--category-c) 135),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(65deg)) var(--category-c) 150),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(80deg)) var(--category-c) 165),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(95deg)) var(--category-c) 180),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(110deg)) var(--category-c) 195),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(125deg)) var(--category-c) 210),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(140deg)) var(--category-c) 225),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(155deg)) var(--category-c) 240),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(170deg)) var(--category-c) 255),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(185deg)) var(--category-c) 270),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(200deg)) var(--category-c) 285),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(215deg)) var(--category-c) 300),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(230deg)) var(--category-c) 315),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(245deg)) var(--category-c) 330),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(260deg)) var(--category-c) 345),
+    oklch(calc(var(--category-l) + var(--category-l-swing) * cos(275deg)) var(--category-c) 360)
+  );
 }
 
 @layer base {

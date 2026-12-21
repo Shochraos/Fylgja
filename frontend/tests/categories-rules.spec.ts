@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
-import { categorySwatch, lowestFreeSlot } from '../src/lib/category-colours';
 import { transactionsPageQuery } from '../src/lib/category-reads';
 import { coverage, monthCoverage, type OverviewAccount } from '../src/lib/spending-coverage';
 import { coverageText, dayText, rangeText } from '../src/lib/spending-labels';
@@ -9,8 +8,8 @@ import { chooseCurrency, type ShapeOptions, type SpendingTotal, shapeSpending, s
 import { type CategoriesResponse, fixtureCodeGroup } from './support/fixtures';
 
 // The Categories page's rules without a page: periods, sync coverage, the
-// shaping of spending totals into chart slices, colour slots, the table's
-// query and the category reasons.
+// shaping of spending totals into chart slices, the table's query and the
+// category reasons. The hue rules are in category-hue.spec.ts.
 
 test.describe('periods', () => {
   const month = (value: string): PeriodChoice => ({ kind: 'month', month: value });
@@ -190,11 +189,11 @@ test.describe('coverage', () => {
 
 test.describe('shaping', () => {
   const categories: CategoriesResponse['categories'] = [
-    { id: 'transfer', name: 'Transfer', colour: 10, builtIn: 'transfer' },
-    { id: 'groceries', name: 'Groceries', colour: 2, builtIn: null },
-    { id: 'housing', name: 'Housing', colour: 3, builtIn: null },
-    { id: 'books', name: 'Books', colour: 4, builtIn: null },
-    { id: 'income', name: 'Side income', colour: 5, builtIn: null },
+    { id: 'transfer', name: 'Transfer', hue: 110, builtIn: 'transfer' },
+    { id: 'groceries', name: 'Groceries', hue: 140, builtIn: null },
+    { id: 'housing', name: 'Housing', hue: 82, builtIn: null },
+    { id: 'books', name: 'Books', hue: 42, builtIn: null },
+    { id: 'income', name: 'Side income', hue: 330, builtIn: null },
   ];
   const total = (categoryId: string | null, spentMinor: string, change: Partial<SpendingTotal> = {}): SpendingTotal => ({
     currency: 'EUR',
@@ -223,7 +222,7 @@ test.describe('shaping', () => {
       ['housing', 4000n, 4000],
     ]);
     expect(shaped.income).toEqual([
-      { key: 'income', label: 'Side income', categoryId: 'income', colour: 5, kind: 'category', minor: -50000n, share: 0, count: 2 },
+      { key: 'income', label: 'Side income', categoryId: 'income', hue: 330, kind: 'category', minor: -50000n, share: 0, count: 2 },
     ]);
   });
 
@@ -233,18 +232,18 @@ test.describe('shaping', () => {
     const grouped = shapeSpending(totals, options({ groupSmallShares: true }));
     expect(grouped.totalMinor).toBe(10000n);
     expect(grouped.slices).toEqual([
-      { key: 'groceries', label: 'Groceries', categoryId: 'groceries', colour: 2, kind: 'category', minor: 6000n, share: 6000, count: 3 },
+      { key: 'groceries', label: 'Groceries', categoryId: 'groceries', hue: 140, kind: 'category', minor: 6000n, share: 6000, count: 3 },
       {
         key: 'uncategorized',
         label: 'Uncategorized',
         categoryId: null,
-        colour: null,
+        hue: null,
         kind: 'uncategorized',
         minor: 3710n,
         share: 3710,
         count: 4,
       },
-      { key: 'other', label: 'Other', categoryId: null, colour: null, kind: 'other', minor: 290n, share: 290, count: 5 },
+      { key: 'other', label: 'Other', categoryId: null, hue: null, kind: 'other', minor: 290n, share: 290, count: 5 },
     ]);
     expect(grouped.grouped).toEqual(['books']);
     // Exactly 3 % stays its own slice.
@@ -263,7 +262,7 @@ test.describe('shaping', () => {
       key: 'pending',
       label: 'Pending',
       categoryId: null,
-      colour: null,
+      hue: null,
       kind: 'pending',
       minor: 2500n,
       share: 2500,
@@ -313,13 +312,6 @@ test.describe('labels', () => {
 });
 
 test.describe('the rest', () => {
-  test('lowest free colour slot, slot 1 when all are taken', () => {
-    const taken = (slots: number[]) => slots.map((colour) => ({ colour }));
-    expect(lowestFreeSlot(taken([10, 1, 2, 4]))).toBe(3);
-    expect(lowestFreeSlot(taken([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))).toBe(1);
-    expect(categorySwatch(3)).toBe('bg-category-3');
-  });
-
   test('the table query leaves out a blank search and all accounts', () => {
     const params = {
       from: '2026-11-01',
@@ -349,7 +341,7 @@ test.describe('the rest', () => {
   test('category reasons have their own messages', () => {
     expect(messageFor('categoryNameInvalid')).toBe('Use a name of 1 to 100 characters, without tabs or line breaks.');
     expect(messageFor('categoryNameTaken')).toBe('You already have a category with this name.');
-    expect(messageFor('colourInvalid')).toBe('Choose one of the ten colours.');
+    expect(messageFor('colourInvalid')).toBe('Choose a hue from 0 to 359.');
     expect(messageFor('categoryBuiltIn')).toBe('Transfer cannot be changed.');
     expect(messageFor('categoryLimitReached')).toBe('You already have 100 categories. Delete one to add another.');
   });

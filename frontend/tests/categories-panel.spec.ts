@@ -13,8 +13,8 @@ import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, type 
 
 // The Categories page's right panel against the stateful category mock on a
 // pinned 18 Nov 2026: the category list with this month's figures, the
-// built-ins, create, rename, recolour and delete with their reasons, and the
-// two chart options.
+// built-ins, create, rename, a new hue and delete with their reasons, and the
+// two chart options. The hue picker's own cases are in category-hue.spec.ts.
 
 const today = '2026-11-18';
 const now = new Date('2026-11-18T10:00:00+01:00');
@@ -78,7 +78,7 @@ test.describe('category manager', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test('lists the own categories by name with this month’s figures, and the built-ins apart', async ({ page }) => {
-    const pets = { id: '0c000000-0000-4000-8000-0000000000aa', name: 'Pets', colour: 7, builtIn: null };
+    const pets = { id: '0c000000-0000-4000-8000-0000000000aa', name: 'Pets', hue: 10, builtIn: null };
     await openPage(page, categoryApi({ today, categories: [...fixtureCategories.categories, pets] }).handlers);
 
     const rows = ownList(page).getByRole('listitem');
@@ -113,28 +113,27 @@ test.describe('category manager', () => {
     await expect(manager(page)).not.toContainText('€');
   });
 
-  test('a new category takes its name and the chosen colour', async ({ page }) => {
+  test('a new category takes its name and the chosen hue', async ({ page }) => {
     const { writes } = await openPage(page);
 
     const swatch = manager(page).getByRole('button', { name: /^Colour for the new category/ });
-    // Its name carries the colour the new category takes.
-    await expect(swatch).toHaveAccessibleName('Colour for the new category: Colour 1');
+    // Its name carries the hue the new category takes: the one furthest from the own categories' hues.
+    await expect(swatch).toHaveAccessibleName('Colour for the new category: Indigo, 257 degrees');
     await swatch.click();
-    const colours = page.getByRole('radiogroup', { name: 'Colour' });
-    await expect(colours.getByRole('radio')).toHaveCount(10);
-    for (let slot = 1; slot <= 10; slot += 1)
-      await expect(colours.getByRole('radio', { name: new RegExp(`^Colour ${slot}(,|$)`) })).toHaveCount(1);
-    // The lowest colour no category uses is chosen until another one is.
-    await expect(colours.getByRole('radio', { name: /^Colour 1(,|$)/ })).toHaveAttribute('aria-checked', 'true');
-    await colours.getByRole('radio', { name: /^Colour 7(,|$)/ }).click();
+    const colours = page.getByRole('group', { name: 'Colour', exact: true });
+    await expect(colours.getByRole('slider', { name: 'Hue' })).toHaveAttribute('aria-valuenow', '257');
+    const presets = colours.getByRole('radiogroup', { name: 'Preset colours' });
+    await expect(presets.getByRole('radio')).toHaveCount(10);
+    await expect(presets.getByRole('radio', { checked: true })).toHaveCount(0);
+    await presets.getByRole('radio', { name: 'Pink, 10 degrees', exact: true }).click();
     await expect(colours).toHaveCount(0);
     await expect(swatch).toBeFocused();
-    await expect(swatch).toHaveAccessibleName('Colour for the new category: Colour 7');
+    await expect(swatch).toHaveAccessibleName('Colour for the new category: Pink, 10 degrees');
 
     await nameInput(page).fill('Pets');
     await manager(page).getByRole('button', { name: 'Add', exact: true }).click();
     await expect(rowOf(ownList(page), 'Pets')).toBeVisible();
-    expect(categoryWrites(writes)).toEqual([{ method: 'POST', path: '/api/categories', body: { name: 'Pets', colour: 7 } }]);
+    expect(categoryWrites(writes)).toEqual([{ method: 'POST', path: '/api/categories', body: { name: 'Pets', hue: 10 } }]);
     await expect(nameInput(page)).toHaveValue('');
     await expect(nameInput(page)).toBeFocused();
   });
@@ -151,7 +150,7 @@ test.describe('category manager', () => {
     await nameInput(page).fill('groceries');
     await nameInput(page).press('Enter');
     await expect(createError(page)).toHaveText('You already have a category with this name.');
-    expect(categoryWrites(writes)).toEqual([{ method: 'POST', path: '/api/categories', body: { name: 'groceries', colour: 1 } }]);
+    expect(categoryWrites(writes)).toEqual([{ method: 'POST', path: '/api/categories', body: { name: 'groceries', hue: 257 } }]);
     await expect(ownList(page).getByRole('listitem')).toHaveCount(5);
   });
 
@@ -189,25 +188,24 @@ test.describe('category manager', () => {
     ]);
   });
 
-  test('Change colour saves the new colour, and Cancel saves nothing', async ({ page }) => {
+  test('Change colour saves the new hue, and Cancel saves nothing', async ({ page }) => {
     const { writes } = await openPage(page);
 
     await fromMenu(page, 'Transport', 'Change colour');
-    const colours = manager(page).getByRole('radiogroup', { name: 'Colour' });
-    const current = colours.getByRole('radio', { name: /^Colour 5(,|$)/ });
-    await expect(current).toHaveAttribute('aria-checked', 'true');
-    await expect(current).toBeFocused();
+    const colours = manager(page).getByRole('group', { name: 'Colour', exact: true });
+    await expect(colours.getByRole('slider', { name: 'Hue' })).toBeFocused();
+    await expect(colours.getByRole('radio', { name: 'Magenta, 330 degrees', exact: true })).toHaveAttribute('aria-checked', 'true');
     await manager(page).getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(colours).toHaveCount(0);
     await expect(actions(page, 'Transport')).toBeFocused();
     expect(categoryWrites(writes)).toEqual([]);
 
     await fromMenu(page, 'Transport', 'Change colour');
-    await colours.getByRole('radio', { name: /^Colour 8(,|$)/ }).click();
+    await colours.getByRole('radio', { name: 'Purple, 290 degrees', exact: true }).click();
     await manager(page).getByRole('button', { name: 'Save', exact: true }).click();
     await expect(colours).toHaveCount(0);
-    expect(categoryWrites(writes)).toEqual([{ method: 'PATCH', path: `/api/categories/${categoryId('Transport')}`, body: { colour: 8 } }]);
-    await expect(rowOf(ownList(page), 'Transport').locator('.bg-category-8')).toHaveCount(1);
+    expect(categoryWrites(writes)).toEqual([{ method: 'PATCH', path: `/api/categories/${categoryId('Transport')}`, body: { hue: 290 } }]);
+    await expect(rowOf(ownList(page), 'Transport').locator('.bg-category')).toHaveAttribute('style', /--category-hue:\s*290\b/);
   });
 
   test('Delete asks first, deletes once and moves the focus to the heading', async ({ page }) => {

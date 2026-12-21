@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { reasonOf } from './api-errors';
 import { messageFor } from './auth-messages';
-import { lowestFreeSlot } from './category-colours';
+import { freeHue } from './category-colours';
 import type { Category } from './category-reads';
 import { type Assignment, type AssignmentOutcome, useAssignCategory, useCreateCategory } from './category-writes';
 import { isSessionReason } from './session';
@@ -14,8 +14,8 @@ import { showToast } from './toast';
 // card). A later assignment replaces the toast and its Undo (ruling 14), and
 // the toast of an earlier one that answers late is dropped. Undo hands the
 // focus to the caller with the restored rows, since the closing toast takes it
-// along. Creating from the search text adds the category in the lowest free
-// colour slot (ruling 15), then assigns it.
+// along. Creating from the search text adds the category in the hue furthest
+// from the own categories' hues (`freeHue`), then assigns it.
 
 /** A booked row as it was before the assignment. */
 export interface AssignedRow {
@@ -112,11 +112,11 @@ export function useCategoryAssignment(categories: readonly Category[], returnFoc
   /** Adds the category `name`, then moves `rows` into it. */
   function create(rows: readonly AssignedRow[], name: string): Promise<AssignmentOutcome | null> {
     const ticket = ++latest.current;
-    const colour = lowestFreeSlot(categories);
+    const hue = freeHue(categories.filter(({ builtIn }) => builtIn === null).map((category) => category.hue));
     return tracked(async () => {
       let id: string;
       try {
-        ({ id } = await creation.mutateAsync({ name, colour }));
+        ({ id } = await creation.mutateAsync({ name, hue }));
       } catch (error) {
         const reason = reasonOf(error);
         if (!isSessionReason(reason) && ticket === latest.current)

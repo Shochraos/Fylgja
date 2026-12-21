@@ -6,7 +6,7 @@ import { categoriesQueryKey, forecastQueryKey, transactionsQueryKey } from './da
 import { isSessionReason } from './session';
 
 // The category writes and what each reads again (spec, Data): create, rename
-// and recolour change the categories; delete also returns bookings to
+// and a new hue change the categories; delete also returns bookings to
 // Uncategorized, and an assignment moves bookings, so both change spending and
 // the transactions, the dashboard's recent list and uncategorised count
 // included, and the forecast, whose transfers and income follow the
@@ -29,8 +29,8 @@ const movedRoots: readonly Root[] = [spendingQueryKey, transactionsQueryKey, for
 
 export interface NewCategory {
   readonly name: string;
-  /** Colour slot 1 to 10. */
-  readonly colour: number;
+  /** Hue, 0 to 359. */
+  readonly hue: number;
 }
 
 /** Adds a category; answers its ID. */
@@ -38,7 +38,7 @@ export function useCreateCategory() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (category: NewCategory): Promise<{ readonly id: string }> => {
-      const response = await api.api.categories.$post({ json: { name: category.name, colour: category.colour } });
+      const response = await api.api.categories.$post({ json: { name: category.name, hue: category.hue } });
       if (response.status !== 201) throw await apiError(response);
       return await response.json();
     },
@@ -49,10 +49,10 @@ export function useCreateCategory() {
 export interface CategoryChange {
   readonly id: string;
   readonly name?: string;
-  readonly colour?: number;
+  readonly hue?: number;
 }
 
-/** Renames or recolours a category; only the fields given change. */
+/** Renames a category or changes its hue; only the fields given change. */
 export function useUpdateCategory() {
   const queryClient = useQueryClient();
   return useMutation({

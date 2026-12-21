@@ -319,28 +319,33 @@ export function categoryApi({
     const taken = categories.some(({ id, name: other }) => id !== self && other.toLowerCase() === name.toLowerCase());
     return taken ? 'categoryNameTaken' : undefined;
   };
-  const colourValid = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10;
+  /** `parseHue`: a whole number from 0 to 359, else `colourInvalid`. */
+  const hueValid = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 359;
   const objectBody = (body: unknown): Record<string, unknown> =>
     typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+  /** The strict body schemas: a key other than `name` and `hue`, such as 1.0's `colour`, is `invalidRequest`. */
+  const unknownKey = (body: Record<string, unknown>) => Object.keys(body).some((key) => key !== 'name' && key !== 'hue');
 
   const handlers: MockApi = {
     'GET /api/categories': () => ok({ categories: sorted() } satisfies CategoriesResponse),
     'POST /api/categories': ({ body }) => {
-      const { name, colour } = objectBody(body);
-      const reason = nameReason(name) ?? (colourValid(colour) ? undefined : 'colourInvalid');
+      const fields = objectBody(body);
+      if (unknownKey(fields)) return invalidRequest;
+      const { name, hue } = fields;
+      const reason = nameReason(name) ?? (hueValid(hue) ? undefined : 'colourInvalid');
       if (reason !== undefined) return refusal(reason);
       if (categories.filter(({ builtIn }) => builtIn === null).length >= 100) return refusal('categoryLimitReached');
       created += 1;
       const id = `0c000000-0000-4000-8000-${String(created).padStart(12, '0')}`;
-      categories.push({ id, name: String(name).trim(), colour: Number(colour), builtIn: null });
+      categories.push({ id, name: String(name).trim(), hue: Number(hue), builtIn: null });
       return { status: 201, json: { id } };
     },
     'PATCH /api/categories/:id': ({ params, body }) => {
       const change = objectBody(body);
-      if (change.name === undefined && change.colour === undefined) return invalidRequest;
+      if (unknownKey(change) || (change.name === undefined && change.hue === undefined)) return invalidRequest;
       const reason =
         (change.name === undefined ? undefined : nameReason(change.name, params.id)) ??
-        (change.colour === undefined || colourValid(change.colour) ? undefined : 'colourInvalid');
+        (change.hue === undefined || hueValid(change.hue) ? undefined : 'colourInvalid');
       if (reason !== undefined) return refusal(reason);
       const category = categories.find(({ id }) => id === params.id);
       if (category === undefined) return notFound;
@@ -350,7 +355,7 @@ export function categoryApi({
           ? {
               ...item,
               ...(change.name === undefined ? {} : { name: String(change.name).trim() }),
-              ...(change.colour === undefined ? {} : { colour: Number(change.colour) }),
+              ...(change.hue === undefined ? {} : { hue: Number(change.hue) }),
             }
           : item,
       );

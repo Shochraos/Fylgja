@@ -68,7 +68,7 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
           <span className="col-span-2 h-2 overflow-hidden rounded-full bg-muted @2xl/card:order-2 @2xl/card:col-span-5">
             <span
               className={cn('block h-full w-(--bar) rounded-full', sliceSwatch(slice))}
-              style={{ '--bar': barWidth(slice.minor, largest?.minor ?? 0n) } as CSSProperties}
+              style={{ '--bar': barWidth(slice.minor, largest?.minor ?? 0n), '--category-hue': slice.hue ?? undefined } as CSSProperties}
             />
           </span>
           <span className="col-span-2 text-xs tabular-nums @2xl/card:order-4 @2xl/card:col-span-2 @2xl/card:text-right">

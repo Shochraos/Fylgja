@@ -97,7 +97,8 @@ function ManagerBody({ categories }: { readonly categories: readonly Category[] 
     .filter((category) => category.builtIn === null)
     .sort((a, b) => a.name.localeCompare(b.name, locale, { sensitivity: 'base' }));
   const transfer = categories.find((category) => category.builtIn === 'transfer');
-  const coloursOf = (others: readonly Category[]) => new Set(others.map(({ colour }) => colour));
+  // Transfer is drawn with its icon, never its colour: only the own categories' hues are in use.
+  const huesOf = (others: readonly Category[]) => new Set(others.map(({ hue }) => hue));
 
   return (
     <>
@@ -110,7 +111,7 @@ function ManagerBody({ categories }: { readonly categories: readonly Category[] 
               category={category}
               figures={figures(category.id)}
               editing={edit?.id === category.id ? edit.start : null}
-              used={coloursOf(categories.filter(({ id }) => id !== category.id))}
+              used={huesOf(own.filter(({ id }) => id !== category.id))}
               refocus={refocus === category.id}
               onEdit={(start) => setEdit({ id: category.id, start })}
               onEditDone={() => {
