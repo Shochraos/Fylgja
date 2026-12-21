@@ -225,7 +225,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
         totals: json.netWorth.totals.map(({ currency, total, afterPending }) => [
           currency,
           total?.amountMinor,
-          afterPending?.amountMinor ?? null,
+          afterPending === undefined ? 'absent' : (afterPending?.amountMinor ?? null),
         ]),
       };
     };
