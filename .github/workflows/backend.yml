@@ -168,6 +168,7 @@ jobs:
           test "$(docker compose exec -T app sh -c 'id -u; id -g' | paste -sd :)" = 99:100
           test "$(docker compose exec -T postgres sh -c 'id -u; id -g' | paste -sd :)" = 99:100
           test "$(docker compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100
+          test -d user-postgres/18
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail
@@ -348,6 +349,7 @@ jobs:
           test "$(podman compose exec -T app sh -c 'id -u; id -g' | paste -sd :)" = 99:100
           test "$(podman compose exec -T postgres sh -c 'id -u; id -g' | paste -sd :)" = 99:100
           test "$(podman compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100
+          test -d user-postgres/18
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail

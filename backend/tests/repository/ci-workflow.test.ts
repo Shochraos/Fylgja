@@ -234,7 +234,9 @@ describe.each(containerJobs)('the %s job', (name) => {
     });
     expect(start.trimEnd()).toEndWith(`EOF\n${name} compose up --detach`);
     expect(runOf(name, steps[1] ?? '')).toContain('http://127.0.0.1:8080/api/health');
-    expect(runOf(name, steps[2] ?? '')).toContain(`test "$(${name} compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100`);
+    expect(runOf(name, steps[2] ?? '')).toContain(
+      `test "$(${name} compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100\ntest -d user-postgres/18`,
+    );
   });
 
   test('starts its own PostgreSQL server from the pinned image with the password passed through the environment', () => {
