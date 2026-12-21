@@ -17,7 +17,7 @@ import { useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 import { PlannedEventDialog, type PlannedEventTarget } from './PlannedEventDialog';
 
-// The panel's planned events (mockup `PlannedEventList`): an add button
+// The panel's planned events: an add button
 // beside the title and one row per event in the server's order, which opens
 // it for editing. A yearly row shows its next day, a once row its own day. A dialog whose row is gone (a deleted event) returns the
 // focus to the section's heading.

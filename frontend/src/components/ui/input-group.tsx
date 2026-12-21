@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): the group looks like `Input` (`h-9`,
+// Inventory changes (docs/frontend.md): the group looks like `Input` (`h-9`,
 // `rounded-md`, `bg-card` fill, `shadow-xs`, focus as `border-ring ring-3 ring-ring/35`,
 // 44 px under `pointer: coarse`); the control keeps `Input`'s 16px text below `md`.
 

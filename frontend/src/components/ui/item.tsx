@@ -5,10 +5,10 @@ import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 
 // Lint change: the group is a real list (`ul`) instead of a `div` with `role="list"`.
-// Mockup changes: `ItemMedia` stays centred in the row like `ItemActions`, also beside a description
-// (the mockup's `Item` rows centre both; stock shadcn pins it to the top); the default row has the
-// mockup's `gap-3 px-3 py-3` and a border only in the outline variant, and descriptions are `text-xs`.
-// Added size `dense`: the mockup's `Item data-size="sm"` padding (`gap-2.5 px-2 py-2`) for the panel's category rows.
+// Inventory changes: `ItemMedia` stays centred in the row like `ItemActions`, also beside a description
+// (stock shadcn pins it to the top); the default row has `gap-3 px-3 py-3` and a border only in the
+// outline variant, and descriptions are `text-xs`.
+// Added size `dense`: `gap-2.5 px-2 py-2` for the panel's category rows.
 function ItemGroup({ className, ...props }: React.ComponentProps<'ul'>) {
   return (
     <ul

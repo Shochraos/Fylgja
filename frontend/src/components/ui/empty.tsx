@@ -1,8 +1,8 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
-// Inventory change: the plain icon, not the tinted tile; the mockup's dashed
-// border, padding and title size.
+// Inventory change: the plain icon, not the tinted tile; a dashed
+// border, and the app's padding and title size.
 
 function Empty({ className, ...props }: React.ComponentProps<'div'>) {
   return (

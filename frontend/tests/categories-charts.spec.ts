@@ -114,7 +114,7 @@ test.describe('spending charts', () => {
 
     await expect(card.getByRole('heading', { name: 'Where the money went' })).toBeVisible();
     await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
-    // The donut names the total once more in its centre, as the mockup does.
+    // The donut names the total once more in its centre.
     await expect(tabPanel(card, 'Share').getByText(euros(novemberSpent), { exact: true })).toBeVisible();
     // The button names the month short; the options name it in full.
     const shortMonth = new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(

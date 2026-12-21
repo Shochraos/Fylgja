@@ -2,7 +2,7 @@ import { Slider as SliderPrimitive } from 'radix-ui';
 import { type ComponentProps, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): the mockup's sizes and tokens, a 6 px `muted` track and a 16 px
+// Inventory changes (docs/frontend.md): a 6 px `muted` track and a 16 px
 // thumb filled with `card` and ringed in `primary` with a small shadow (stock: a 4 px track and a 12 px thumb
 // filled with a raw white); the thumb's touch area grows to 16 px around it. Added `thumbProps`, passed to every
 // thumb, because the thumb carries the slider role and so its name and `aria-valuetext`; a `className` in it

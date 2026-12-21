@@ -11,7 +11,7 @@ import type { Category } from '@/lib/category-reads';
 import { useCreateCategory } from '@/lib/category-writes';
 import { HuePicker } from './HuePicker';
 
-// The manager's create row (mockup `CategoryCreateForm`): a colour button that
+// The manager's create row: a colour button that
 // opens the hue picker, the name and Add. Until the user picks a hue, the new
 // category takes the one furthest from the hues of the own categories
 // (`freeHue`); the built-in Transfer is drawn with its icon and does not count.

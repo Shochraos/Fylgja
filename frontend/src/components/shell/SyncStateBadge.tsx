@@ -8,7 +8,7 @@ interface SyncStateBadgeProps {
   readonly label: string;
 }
 
-/** A login's sync state as the mockup's badge: text always, an icon where it needs attention. */
+/** A login's sync state as a badge: text always, an icon where it needs attention. */
 export function SyncStateBadge({ state, label }: SyncStateBadgeProps) {
   switch (state) {
     case 'synced':

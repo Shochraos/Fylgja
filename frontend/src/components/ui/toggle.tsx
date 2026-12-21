@@ -3,7 +3,7 @@ import { Toggle as TogglePrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): the mockup's metrics (`h-9`, `px-3`,
+// Inventory changes (docs/frontend.md): the metrics of the other controls (`h-9`, `px-3`,
 // `rounded-md`), muted text that turns `foreground` on hover, the pressed item on
 // `bg-accent`, the outline variant on a `bg-card` fill, a 44 px touch target, and
 // the global focus outline drawn inside the edge (offset -2px) instead of a ring,

@@ -4,7 +4,7 @@ import * as React from 'react';
 import { toggleVariants } from '@/components/ui/toggle';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): `rounded-md` like the other controls, and
+// Inventory changes (docs/frontend.md): `rounded-md` like the other controls, and
 // the gap set from `data-spacing` (0, 1 or 2) instead of an inline `--gap` style.
 // With `spacing={0}` and `variant="outline"` the items join into one bordered group.
 

@@ -22,9 +22,9 @@
       {
         "allow": ["layout"],
         "contracts": [
-          // The account menu trigger is a round icon button around the avatar (mockup `UserMenuTrigger`).
+          // The account menu trigger is a round icon button around the avatar.
           { "pattern": "^Button$", "allow": ["layout", "rounded-full"] },
-          // The category combobox runs to its popover's edges (mockup `CategoryCombobox`): its search row and list carry their own padding.
+          // The category combobox runs to its popover's edges: its search row and list carry their own padding.
           { "pattern": "^PopoverContent$", "allow": ["layout", "p-0"] }
         ]
       }

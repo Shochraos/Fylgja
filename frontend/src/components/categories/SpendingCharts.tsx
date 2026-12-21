@@ -92,7 +92,7 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
           categories: categories.data.categories,
         });
   const period = `from ${rangeText(range.from, range.labelTo, locale, today)}`;
-  // The mockup names the total once, in the description: “€2,822.92 spent from 1–18 November”. A period with
+  // The card names the total once, in its description: “€2,822.92 spent from 1–18 November”. A period with
   // only income keeps its charts (Ranking lists the income), so the description says nothing was spent; only
   // for a covered period, as the empty state does.
   const spent =

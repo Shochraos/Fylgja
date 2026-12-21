@@ -4,7 +4,7 @@ import { Avatar as AvatarPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes: initials on `bg-secondary` in `text-xs font-semibold`, as the mockup draws them;
+// Inventory changes: initials on `bg-secondary` in `text-xs font-semibold`;
 // an `xl` size (56 px, initials in `text-base`) for the profile form's avatar.
 
 function Avatar({

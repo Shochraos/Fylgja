@@ -3,12 +3,12 @@ import { CheckIcon, SearchIcon } from 'lucide-react';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes against the stock radix-nova command: the input is the
-// mockup's flat search row with a bottom border instead of an `InputGroup`
+// Inventory changes against the stock radix-nova command: the input is a
+// flat search row with a bottom border instead of an `InputGroup`
 // (16 px text below md so phones do not zoom, 44 px under `pointer: coarse`);
 // items take the menus' `accent` highlight, `rounded-md` and the 44 px touch
-// height, with a leading icon in `muted-foreground`; the empty text is the
-// mockup's `px-2 py-3` muted line. `CommandDialog` and `CommandShortcut` are
+// height, with a leading icon in `muted-foreground`; the empty text is a
+// muted line with `px-2 py-3`. `CommandDialog` and `CommandShortcut` are
 // left out (no command palette in this app).
 
 function Command({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {

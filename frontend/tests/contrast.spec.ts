@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { mockApi } from './support/mock-api';
 
-// The contrast rules of docs/mockup/README.md ("Colour schemes") for every
+// The contrast rules of docs/frontend.md ("Colour schemes") for every
 // scheme in light and dark, measured on the built stylesheet. The browser
 // resolves each token and composites the layers on a canvas, the way it paints
 // them; the test turns the sRGB bytes into WCAG contrast ratios.

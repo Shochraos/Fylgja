@@ -2,7 +2,7 @@ import { RadioGroup as RadioGroupPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory change (docs/mockup/README.md): the unchecked border uses `muted-foreground`, not
+// Inventory change (docs/frontend.md): the unchecked border uses `muted-foreground`, not
 // `input`, so it stays visible on a card; the label-focus classes are gone, so the item's own
 // focus ring always shows.
 
