@@ -124,7 +124,7 @@ export async function granted(
 }
 
 export async function categoryOf(categories: PostgresCategories, userId: string): Promise<string> {
-  const result = await categories.create(userId, { name: 'Food', colour: 1 });
+  const result = await categories.create(userId, { name: 'Food', hue: 225 });
   if (typeof result === 'string') throw new Error(result);
   return result.id;
 }

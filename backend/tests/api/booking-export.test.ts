@@ -46,7 +46,7 @@ async function named(sql: SQL, reader: Reader, key: string, displayName: string)
 }
 
 async function category(server: ApiServer, reader: Reader, name: string): Promise<string> {
-  const response = await server.post('/api/categories', { name, colour: 1 }, reader.cookie);
+  const response = await server.post('/api/categories', { name, hue: 225 }, reader.cookie);
   expect(response.status).toBe(201);
   return ((await response.json()) as { id: string }).id;
 }

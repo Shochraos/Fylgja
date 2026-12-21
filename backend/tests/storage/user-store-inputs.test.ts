@@ -25,7 +25,7 @@ describe.skipIf(!databaseAvailable)('user store inputs no route sends', () => {
     const categories = new PostgresCategories(server.app.db);
     const alice = await seedReader(server.app, server.sql, 'uuid-alice');
     const [booking = ''] = await seedBookings(server.sql, alice.held.accountId, [{ bookingDate: '2026-01-05', amountMinor: -100n }]);
-    const food = await categories.create(alice.userId, { name: 'Food', colour: 1 });
+    const food = await categories.create(alice.userId, { name: 'Food', hue: 225 });
     if (typeof food === 'string') throw new Error(food);
     expect(await categories.list('not-a-uuid')).toEqual([]);
     expect(await categories.list(missing)).toEqual([]);
@@ -46,12 +46,12 @@ describe.skipIf(!databaseAvailable)('user store inputs no route sends', () => {
     const server = shared();
     const categories = new PostgresCategories(server.app.db);
     const userId = await seedBareUser(server.sql, 'empty-alice');
-    const rent = await categories.create(userId, { name: 'Rent', colour: 4 });
+    const rent = await categories.create(userId, { name: 'Rent', hue: 42 });
     if (typeof rent === 'string') throw new Error(rent);
     expect(await categories.assign(userId, [], rent.id)).toBe('notFound');
     expect(await categories.assign(userId, [], null)).toBe('notFound');
     expect(await categories.update(userId, rent.id, {})).toBe('done');
-    expect(await server.sql`select name, colour from categories where id = ${rent.id}`).toEqual([{ name: 'Rent', colour: 4 }]);
+    expect(await server.sql`select name, hue from categories where id = ${rent.id}`).toEqual([{ name: 'Rent', hue: 42 }]);
     expect(await server.sql`select count(*)::int as n from booking_categories where user_id = ${userId}`).toEqual([{ n: 0 }]);
   });
 
