@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
+import { accountDay } from '../banking/fints/checks';
 import { monthlySpendingJson, spendingJson } from '../read-api/spending-json';
 import { SpendingReads } from '../read-api/spending-reads';
 import type { ApiEnv } from './api-env';
@@ -26,7 +27,7 @@ export function createSpendingRoutes(context: AppContext) {
       readQuery(spendingQuery),
       async (c) => {
         const { from, to, accounts, pending } = c.req.valid('query');
-        const totals = await reads.period(c.var.user.id, { from, to, accounts, pending });
+        const totals = await reads.period(c.var.user.id, { from, to, accounts, pending, today: accountDay(context.clock()) });
         return totals === 'notFound' ? fail(c, totals) : c.json(spendingJson(totals), 200);
       },
     )
@@ -40,7 +41,7 @@ export function createSpendingRoutes(context: AppContext) {
       readQuery(monthlySpendingQuery),
       async (c) => {
         const { from, to, accounts, pending } = c.req.valid('query');
-        const months = await reads.monthly(c.var.user.id, { from, to, accounts, pending });
+        const months = await reads.monthly(c.var.user.id, { from, to, accounts, pending, today: accountDay(context.clock()) });
         return months === 'notFound' ? fail(c, months) : c.json(monthlySpendingJson(months), 200);
       },
     );

@@ -138,28 +138,42 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     });
   });
 
-  test('a pending entry without a booking date sorts by its value date', async () => {
+  test('every pending entry counts on today in Berlin, whatever its bank date, and keeps that date', async () => {
     const server = shared();
-    const alice = await seedOwner(server, 'alice-value-day');
-    const main = await ownedAccount(server.sql, alice, 'alice-value-day-main');
+    const alice = await seedOwner(server, 'alice-today');
+    const main = await ownedAccount(server.sql, alice, 'alice-today-main');
     const ids = await seedBookings(server.sql, main.id, [
       { bookingDate: '2026-12-10', amountMinor: -100n },
-      { bookingDate: '2026-12-12', amountMinor: -200n },
+      { bookingDate: '2026-12-14', amountMinor: -200n },
     ]);
     await seedPending(server.sql, main.id, [
-      { position: 1, bookingDate: null, valueDate: '2026-12-11', amountMinor: -30n },
-      { position: 2, bookingDate: '2026-12-09', valueDate: '2026-12-13', amountMinor: -40n },
+      { position: 1, bookingDate: null, valueDate: '2026-11-28', amountMinor: -30n },
+      { position: 2, bookingDate: '2027-01-04', valueDate: '2027-01-04', amountMinor: -40n },
+      { position: 3, bookingDate: '2026-12-02', valueDate: null, amountMinor: -50n },
     ]);
-    expect(await answer(server, alice)).toEqual({
+    const december = {
       transactions: [
-        booked(main, ids[1], '2026-12-12', '-200', 1),
-        pending(main, 1, null, '2026-12-11', '-30'),
+        pending(main, 1, null, '2026-11-28', '-30'),
+        pending(main, 2, '2027-01-04', '2027-01-04', '-40'),
+        pending(main, 3, '2026-12-02', null, '-50'),
+        booked(main, ids[1], '2026-12-14', '-200', 1),
         booked(main, ids[0], '2026-12-10', '-100', 0),
-        pending(main, 2, '2026-12-09', '2026-12-13', '-40'),
       ],
       uncategorized: 2,
-      counts: { all: 4, uncategorized: 2, pending: 2 },
+      counts: { all: 5, uncategorized: 2, pending: 3 },
+    };
+    expect(await answer(server, alice)).toEqual(december);
+    expect(await answer(server, alice, '?from=2026-12-01&to=2026-12-31')).toEqual(december);
+    expect(await answer(server, alice, '?from=2026-12-15&to=2026-12-15')).toEqual({
+      transactions: december.transactions.slice(0, 3),
+      uncategorized: 2,
+      counts: { all: 3, uncategorized: 0, pending: 3 },
     });
+    expect((await answer(server, alice, '?sort=oldest')).transactions).toEqual([...december.transactions].reverse());
+    for (const period of ['?from=2026-11-01&to=2026-11-30', '?from=2027-01-01&to=2027-01-31', '?from=2026-12-01&to=2026-12-14'])
+      expect((await answer(server, alice, `${period}&filter=pending`)).transactions).toEqual([]);
+    expect((await answer(server, alice, '?from=2026-11-01&to=2026-11-30')).counts).toEqual({ all: 0, uncategorized: 0, pending: 0 });
+    expect((await answer(server, alice, '?from=2027-01-01&to=2027-01-31')).counts).toEqual({ all: 0, uncategorized: 0, pending: 0 });
   });
 
   test('ties keep the bookings route order', async () => {
@@ -307,11 +321,12 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
     expect(await answer(server, alice, '?from=2026-12-01&to=2026-12-31')).toEqual({
       transactions: [
         pending(main, 1, null, '2026-12-20', '-5'),
+        pending(main, 2, '2026-11-29', '2026-12-02', '-6'),
         booked(main, ids[2], '2026-12-10', '-3', 2),
         booked(main, ids[1], '2026-12-01', '-2', 1),
       ],
       uncategorized: 2,
-      counts: { all: 3, uncategorized: 2, pending: 1 },
+      counts: { all: 4, uncategorized: 2, pending: 2 },
     });
   });
 
@@ -393,7 +408,7 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
       counts,
     });
     expect(await answer(server, alice, `${december}&filter=pending`)).toEqual({
-      transactions: [pending(main, 2, '2026-12-05', null, '-6'), pending(main, 1, '2026-12-04', null, '-5')],
+      transactions: [pending(main, 1, '2026-12-04', null, '-5'), pending(main, 2, '2026-12-05', null, '-6')],
       uncategorized: 2,
       counts,
     });

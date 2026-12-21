@@ -308,24 +308,25 @@ test.describe('transactions table', () => {
     await expect(pending.locator('td').nth(3)).toHaveText('');
   });
 
-  test('a pending entry dated after today stays in the current month', async ({ page }) => {
+  test('a pending entry the bank dates next month shows under Pending in the current month', async ({ page }) => {
     const queries: Record<string, string>[] = [];
     const future: PendingEntry = {
       kind: 'pending',
       account: { id: everydayId, displayName: 'Alpha Everyday Account' },
       position: 3,
-      bookingDate: '2026-11-25',
-      valueDate: '2026-11-25',
+      bookingDate: '2026-12-04',
+      valueDate: '2026-12-04',
       amountMinor: '-1999',
       currency: 'EUR',
       description: 'Testabo Renewal',
     };
     await openPage(page, {
-      // As the server: the entry is in any read whose period reaches its day.
+      // As the server: a pending entry counts on today, so it is in every read whose period holds today.
       'GET /api/transactions': recordedTransactions(queries, (reply, request) => {
         const answer = reply.json as TransactionsResponse;
-        if ((request.query.to ?? '') < entryDay(future) || request.query.page !== '1' || request.query.filter === 'uncategorized')
-          return reply;
+        const day = entryDay(future, today);
+        const { from = '', to = '' } = request.query;
+        if (from > day || to < day || request.query.page !== '1' || request.query.filter === 'uncategorized') return reply;
         return ok({
           ...answer,
           transactions: [future, ...answer.transactions].slice(0, Number(request.query.limit)),
@@ -337,8 +338,11 @@ test.describe('transactions table', () => {
     const row = rowOf(page, 'Testabo Renewal');
     await expect(row).toBeVisible();
     await expect(row.getByText('Pending', { exact: true })).toBeVisible();
-    await expect(row).toContainText(formatDay('2026-11-25', locale, today));
-    expect(lastQuery(queries)?.to).toBe('2026-11-30');
+    await expect(row).toContainText(formatDay('2026-12-04', locale, today));
+    expect(lastQuery(queries)).toMatchObject({ from: '2026-11-01', to: '2026-11-30' });
+    const filters = card(page).getByRole('radiogroup', { name: 'Show' });
+    await filters.getByRole('radio', { name: `Pending ${counts.pending + 1}` }).click();
+    await expect(rowOf(page, 'Testabo Renewal')).toBeVisible();
   });
 
   test('below 42rem the date and the category move into the description cell', async ({ page }) => {

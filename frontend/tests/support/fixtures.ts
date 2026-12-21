@@ -1058,9 +1058,9 @@ const firstCoveredDay = [...fixtureOverview.banks, ...fixtureOverview.shared]
   )
   .sort()[0];
 
-/** An entry's day: its booking date, else (pending) its value date. */
-export function entryDay(entry: TransactionEntry): string {
-  return entry.bookingDate ?? entry.valueDate ?? '';
+/** The day the server lists an entry on: a booked entry's booking date, and `today` for every pending entry. */
+export function entryDay(entry: TransactionEntry, today: string): string {
+  return entry.kind === 'pending' ? today : entry.bookingDate;
 }
 
 /**
@@ -1074,7 +1074,7 @@ export function fixtureEntries(range: { readonly from: string; readonly to: stri
   const booked = monthsBetween(range.from.slice(0, 7), range.to.slice(0, 7))
     .flatMap((month) => bookingsOf(month, today))
     .filter((entry) => firstCoveredDay === undefined || entry.bookingDate >= firstCoveredDay);
-  return [...booked, ...pendingOf(today)].filter((entry) => entryDay(entry) >= range.from && entryDay(entry) <= range.to);
+  return [...booked, ...pendingOf(today)].filter((entry) => entryDay(entry, today) >= range.from && entryDay(entry, today) <= range.to);
 }
 
 /**

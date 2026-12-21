@@ -248,17 +248,19 @@ function accountReply(chosen: readonly string[] | undefined | 'invalid' | 'notFo
   return undefined;
 }
 
-/** `newest`: by day, pending first on a day, pending by account and position, booked by descending ID. */
-function newestFirst(a: TransactionEntry, b: TransactionEntry): number {
-  const dayA = entryDay(a);
-  const dayB = entryDay(b);
-  if (dayA !== dayB) return dayA > dayB ? -1 : 1;
-  if (a.kind !== b.kind) return a.kind === 'pending' ? -1 : 1;
-  if (a.kind === 'pending' && b.kind === 'pending')
-    return a.account.id === b.account.id ? a.position - b.position : a.account.id < b.account.id ? -1 : 1;
-  if (a.kind === 'booked' && b.kind === 'booked') return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
-  return 0;
-}
+/** `newest`: by day (pending on `today`), pending first on a day, pending by account and position, booked by descending ID. */
+const newestFirst =
+  (today: string) =>
+  (a: TransactionEntry, b: TransactionEntry): number => {
+    const dayA = entryDay(a, today);
+    const dayB = entryDay(b, today);
+    if (dayA !== dayB) return dayA > dayB ? -1 : 1;
+    if (a.kind !== b.kind) return a.kind === 'pending' ? -1 : 1;
+    if (a.kind === 'pending' && b.kind === 'pending')
+      return a.account.id === b.account.id ? a.position - b.position : a.account.id < b.account.id ? -1 : 1;
+    if (a.kind === 'booked' && b.kind === 'booked') return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+    return 0;
+  };
 
 const reservedNames = new Set(['transfer', 'uncategorized']);
 
@@ -411,7 +413,7 @@ export function categoryApi({
               ? entry.kind === 'booked' && entry.categoryId === null
               : true,
         )
-        .sort(newestFirst);
+        .sort(newestFirst(today));
       if (sort === 'oldest') listed.reverse();
       const size = Number(limit);
       const start = (Number(page) - 1) * size;

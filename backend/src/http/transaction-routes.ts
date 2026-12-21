@@ -30,8 +30,15 @@ export function createTransactionRoutes(context: AppContext) {
     async (c) => {
       const { from, to, accounts, search, ...query } = c.req.valid('query');
       const period = from === undefined || to === undefined ? undefined : { from, to };
-      const month = monthOf(accountDay(context.clock()));
-      const page = await context.transactionReads.page(c.var.user.id, { ...query, accounts, search, period, month });
+      const today = accountDay(context.clock());
+      const page = await context.transactionReads.page(c.var.user.id, {
+        ...query,
+        accounts,
+        search,
+        period,
+        today,
+        month: monthOf(today),
+      });
       if (page === 'notFound') return fail(c, page);
       return c.json({ transactions: page.entries.map(recentEntryJson), uncategorized: page.uncategorized, counts: page.counts }, 200);
     },

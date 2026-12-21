@@ -1,6 +1,7 @@
 import { and, asc, eq, gte, inArray, lte, type SQLWrapper, sql } from 'drizzle-orm';
 import type { SpendingRow } from '../categories/spending';
 import type { Database, Transaction } from './database';
+import { pendingEntryDay } from './pending-entry-day';
 import { accountAccess, bookingCategories, bookings, categories, pendingBookings } from './schema';
 
 export interface MonthSpendingRow extends SpendingRow {
@@ -12,6 +13,7 @@ export interface SpendingQuery {
   readonly to: string;
   readonly accounts: readonly string[] | undefined;
   readonly pending: boolean;
+  readonly today: string;
 }
 
 interface SummedRow {
@@ -77,14 +79,13 @@ async function bookedRows(tx: Transaction, userId: string, ids: readonly string[
 }
 
 async function pendingRows(tx: Transaction, ids: readonly string[], query: SpendingQuery): Promise<MonthSpendingRow[]> {
-  const day = sql`coalesce(${pendingBookings.bookingDate}, ${pendingBookings.valueDate})`;
-  const month = monthOf(day);
+  const day = pendingEntryDay(query.today);
   const rows = await tx
-    .select({ month, currency: pendingBookings.currency, ...sums(pendingBookings.amountMinor) })
+    .select({ month: monthOf(day), currency: pendingBookings.currency, ...sums(pendingBookings.amountMinor) })
     .from(pendingBookings)
     .where(and(inArray(pendingBookings.accountId, [...ids]), gte(day, query.from), lte(day, query.to)))
-    .groupBy(month, pendingBookings.currency)
-    .orderBy(asc(month), asc(pendingBookings.currency));
+    .groupBy(pendingBookings.currency)
+    .orderBy(asc(pendingBookings.currency));
   return rows.map((row) => ({
     month: row.month,
     currency: row.currency,
