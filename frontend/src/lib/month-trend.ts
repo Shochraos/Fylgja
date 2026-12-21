@@ -107,7 +107,9 @@ function currentMonth(cash: CashBalance, last: KnownDay, previousEnd: string | n
   const sameDay = cash.previousDays[Math.min(Number(headlineDay.slice(8)), cash.previousDays.length) - 1];
   const versusAmount = sameDay === undefined ? null : difference(headline.amountMinor, sameDay.amountMinor);
   const syncedThrough = last.day < dayBefore(today) ? last.day : null;
-  const state = syncedThrough !== null ? 'syncedThrough' : isUnchanged(cash.days, last.day, previousEnd) ? 'unchanged' : 'normal';
+  // Today's column draws the headline, so a month is unchanged only when the headline also equals the last read day.
+  const unchanged = isUnchanged(cash.days, last.day, previousEnd) && headline.amountMinor === last.amountMinor;
+  const state = syncedThrough !== null ? 'syncedThrough' : unchanged ? 'unchanged' : 'normal';
   return {
     ...noFigures,
     state,
@@ -135,10 +137,13 @@ export function chartDays(cash: CashBalance, today: string): CashBalance['days']
 /** The trend of the month `cash` answers, seen on `today` (Europe/Berlin, `YYYY-MM-DD`). */
 export function monthTrend(cash: CashBalance, today: string): MonthTrend {
   if (cash.currency === null) return { ...noFigures, state: 'noAccounts' };
-  const last = cash.days.filter(isKnown).at(-1);
+  const isCurrent = cash.month === today.slice(0, 7);
+  // Reads end yesterday, so on the 1st the current month has no read day yet: its balance follows on from the month before.
+  const last =
+    cash.days.filter(isKnown).at(-1) ?? (isCurrent && cash.current !== null ? cash.previousDays.filter(isKnown).at(-1) : undefined);
   if (last === undefined) return { ...noFigures, state: 'notSynced' };
   const previousEnd = cash.previousDays.at(-1)?.amountMinor ?? null;
-  return cash.month === today.slice(0, 7) ? currentMonth(cash, last, previousEnd, today) : pastMonth(cash, last, previousEnd);
+  return isCurrent ? currentMonth(cash, last, previousEnd, today) : pastMonth(cash, last, previousEnd);
 }
 
 /**

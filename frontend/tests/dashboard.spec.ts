@@ -501,7 +501,36 @@ test.describe('month trend', () => {
     await expect(tooltip).toContainText(day('2026-12-09'));
     await expect(tooltip).toContainText('Balance');
     await page.mouse.move(column(3), plot.y + plot.height / 3);
+    await expect(tooltip).not.toContainText(day('2026-12-09'));
     await expect(tooltip).not.toContainText('Balance');
+  });
+
+  test("on the 1st, before any read day of the month, today's column still draws the headline balance", async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-01T10:00:00Z'));
+    const cash = fixtureCashBalance('2026-12', '2026-12-01');
+    expect(cash.days.every((entry) => entry.amountMinor === null)).toBe(true);
+    await mockApi(page, {
+      'GET /api/cash-balance': cashBalance((month) => fixtureCashBalance(month, '2026-12-01')).handler,
+      ...forecastReads(
+        (month) => fixtureForecastDays(month, '2026-12-01'),
+        () => fixtureForecastUpcoming('2026-12-01'),
+      ).handlers,
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    const current = cash.current?.amountMinor ?? '';
+    await expect(card.getByText(/^No balance for/)).toHaveCount(0);
+    await expect(card.getByText(/^Synced through/)).toHaveCount(0);
+    await expect(card.getByText(euros(current), { exact: true })).toBeVisible();
+    await expect(card.getByText(`Today ${euros(current)}`, { exact: true })).toBeVisible();
+    const [dashed, cell] = await Promise.all([
+      card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first().boundingBox(),
+      card.locator('li[aria-current="date"]').boundingBox(),
+    ]);
+    if (dashed === null || cell === null) throw new Error('The chart or the ruler is not laid out.');
+    expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
   });
 
   test('the comparison with last month is off by default, and its switch shows it and saves it', async ({ page }) => {
