@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useMediaQuery } from '@/hooks/use-media-query';
@@ -19,6 +19,9 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
   const [expanded, setExpanded] = useState(wide);
   useEffect(() => setExpanded(wide), [wide]);
   const { title, panel } = useRouteMeta();
+  // The title of a page without a panel, focused when the banner's link goes away with the focus on it.
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  const focusTitle = useCallback(() => heading.current?.focus(), []);
 
   return (
     <TooltipProvider>
@@ -32,9 +35,11 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
         </a>
         <AppSidebar />
         <SidebarInset>
-          <ProductIdBanner />
+          <ProductIdBanner focusTitle={focusTitle} />
           {panel === undefined ? (
-            <PageFrame title={title}>{children}</PageFrame>
+            <PageFrame title={title} titleRef={heading}>
+              {children}
+            </PageFrame>
           ) : (
             <PanelPageFrame title={title} panel={panel}>
               {children}

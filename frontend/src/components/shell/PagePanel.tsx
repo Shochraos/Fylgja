@@ -23,12 +23,13 @@ export function PagePanel({ docked, shown, sheetOpen, onSheetOpenChange, childre
   if (docked) {
     if (!shown) return null;
     // In the page row beside `main`, it sticks under the header, also when something above the header
-    // (the product ID banner) has scrolled away, and scrolls on its own.
+    // (the product ID banner) has scrolled away, and scrolls on its own. `z-20` keeps a card dragged past the
+    // grid in layout edit mode under it, and it stays under the `z-30` header.
     return (
       <aside
         id={panelId}
         aria-label="Page settings"
-        className="sticky top-14 h-below-header w-80 shrink-0 self-start overflow-y-auto border-l bg-background"
+        className="sticky top-14 z-20 h-below-header w-80 shrink-0 self-start overflow-y-auto border-l bg-background"
       >
         {children}
       </aside>
