@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { categoryColour, freeHue, hueName, maxHue, presetHues } from '../src/lib/category-colours';
+import { freeHue, hueName, maxHue, presetHues } from '../src/lib/category-colours';
 import { type CategoriesResponse, fixtureCategories } from './support/fixtures';
 import { categoryApi, type MockRequest, mockApi } from './support/mock-api';
 
@@ -141,14 +141,6 @@ test.describe('the hue rules', () => {
     ];
     expect(names.map(([hue]) => [hue, hueName(hue)])).toEqual(names);
   });
-
-  test('the quick picks are the ten former colour slots in order, and a chart colour inlines its hue', () => {
-    expect(presetHues).toEqual([225, 140, 82, 42, 330, 185, 10, 290, 240, 110]);
-    expect(maxHue).toBe(359);
-    expect(categoryColour(42)).toBe(
-      'oklch(calc(var(--category-l) + var(--category-l-swing) * cos((42 - 85) * 1deg)) var(--category-c) 42)',
-    );
-  });
 });
 
 test.describe('hue picker', () => {
@@ -273,23 +265,21 @@ test.describe('hue picker', () => {
     await expect(ticks(page)).toHaveCount(4);
   });
 
-  for (const [title, categories, hue, name] of [
-    ['no own category', [transfer], 225, 'Blue, 225 degrees'],
-    ['one own category at 100', [transfer, own('Pets', 100, 1)], 280, 'Purple, 280 degrees'],
-    ['own categories at 0 and 90', [transfer, own('Pets', 0, 1), own('Rent', 90, 2)], 225, 'Blue, 225 degrees'],
-  ] as const) {
-    test(`a new category starts on the free hue with ${title}`, async ({ page }) => {
-      await openPage(page, categories);
-      await expect(createTrigger(page)).toHaveAccessibleName(`Colour for the new category: ${name}`);
-      await createTrigger(page).click();
-      await expect(thumb(page)).toHaveAttribute('aria-valuenow', String(hue));
-      await expect(thumb(page)).toHaveAttribute('aria-valuetext', name);
-    });
-  }
+  // The rule itself is in 'the free hue is the middle of the widest gap'; this is its wiring.
+  test('a new category starts on the free hue, Transfer not counted', async ({ page }) => {
+    await openPage(page, [transfer, own('Pets', 100, 1)]);
+    await expect(createTrigger(page)).toHaveAccessibleName('Colour for the new category: Purple, 280 degrees');
+    await createTrigger(page).click();
+    await expect(thumb(page)).toHaveAttribute('aria-valuenow', '280');
+    await expect(thumb(page)).toHaveAttribute('aria-valuetext', 'Purple, 280 degrees');
+  });
 
-  test('the swatch draws a real colour for every hue, in light and in dark', async ({ page }) => {
+  test('the swatch, the scale and the charts draw real colours, in light and in dark', async ({ page }) => {
     // The fixture user follows the system theme, so the emulated colour scheme switches the page.
     await openPage(page);
+    const charts = page.getByRole('main').getByRole('region', { name: 'Where the money went' });
+    const share = charts.getByRole('tabpanel', { name: 'Share' });
+    await expect(share.getByRole('listitem').filter({ hasText: 'Groceries' })).toBeVisible();
     await createTrigger(page).click();
     const seen: Record<string, string> = {};
     const colourAt = async (key: string, hue: number) => {
@@ -320,8 +310,32 @@ test.describe('hue picker', () => {
         expect(colour, `${theme} ${hue}`).not.toBe(muted);
       }
       expect(seen[`${theme} 0`]).not.toBe(seen[`${theme} 180`]);
+
+      // The scale's gradient resolves: one bad stop would void it and leave the track's plain `bg-muted`.
+      const scale = await picker(page)
+        .locator('[data-slot=slider-track]')
+        .evaluate((element) => getComputedStyle(element).backgroundImage);
+      expect(scale, `${theme} scale`).toMatch(/^linear-gradient\(/);
+
+      // A chart series (`categoryColour` through the chart's `--color-<key>`) paints a category as its dot
+      // (`bg-category`) does: the donut sector of Groceries against Groceries' dot in the manager.
+      const index = await share
+        .getByRole('listitem')
+        .evaluateAll((items) => items.findIndex((item) => item.textContent?.includes('Groceries')));
+      expect(index, 'Groceries in the legend').toBeGreaterThanOrEqual(0);
+      const sector = await share
+        .locator('.recharts-pie-sector path')
+        .nth(index)
+        .evaluate((element) => getComputedStyle(element).fill);
+      const dot = await rowOf(page, 'Groceries')
+        .locator('.bg-category')
+        .evaluate((element) => getComputedStyle(element).backgroundColor);
+      expect(sector, `${theme} Groceries sector`).not.toBe('rgba(0, 0, 0, 0)');
+      expect(sector, `${theme} Groceries sector`).toBe(dot);
+      seen[`${theme} sector`] = sector;
     }
     expect(seen['light 180']).not.toBe(seen['dark 180']);
+    expect(seen['light sector']).not.toBe(seen['dark sector']);
   });
 
   test('the picker injects no style element and breaks no CSP rule', async ({ page }) => {

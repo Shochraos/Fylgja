@@ -9,7 +9,9 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Design tokens and the seven colour schemes, copied verbatim from docs/mockup/index.html. */
+/* Design tokens and the seven colour schemes, copied verbatim from docs/mockup/index.html, except the category
+   colours: the mockup's ten slots are replaced by the hue model (`--category-l`, `--category-l-swing`,
+   `--category-c` and a per-element `--category-hue`; `bg-category` below). */
 
 :root {
   --radius: 0.5rem;

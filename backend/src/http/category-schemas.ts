@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { builtInCategories, maxAssignedBookings } from '../categories/category-rules';
+import { builtInCategories, maxAssignedBookings, maxHue } from '../categories/category-rules';
 
 export const categoryBody = z.strictObject({ name: z.unknown().optional(), hue: z.unknown().optional() });
 
@@ -11,7 +11,9 @@ export const assignmentBody = z.strictObject({
 });
 
 export const categoriesResponse = z.object({
-  categories: z.array(z.object({ id: z.string(), name: z.string(), hue: z.number().int(), builtIn: z.enum(builtInCategories).nullable() })),
+  categories: z.array(
+    z.object({ id: z.string(), name: z.string(), hue: z.number().int().min(0).max(maxHue), builtIn: z.enum(builtInCategories).nullable() }),
+  ),
 });
 
 export const createdCategoryResponse = z.object({ id: z.string() });
