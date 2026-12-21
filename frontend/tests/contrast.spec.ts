@@ -67,7 +67,7 @@ function textPairs(): Pair[] {
     ['sidebar-primary-foreground on sidebar-primary', solid('sidebar-primary-foreground'), solid('sidebar-primary')],
   );
   for (const hue of sampledHues) pairs.push([`foreground on hue ${hue} tile`, solid('foreground'), overHue(card, hue, 0.15)]);
-  // A Flow label's amount (muted) over its band: Uncategorized, Other, Pending and Total muted, Saved, From savings, the hues.
+  // A Flow label's amount (muted) over its band: Uncategorized, Other and Pending muted, Saved, From savings, the hues.
   for (const alpha of flowBandAlphas) {
     for (const token of ['muted-foreground', 'positive', 'negative']) {
       pairs.push([`muted-foreground on ${token} flow band at ${alpha}`, solid('muted-foreground'), over(card, token, alpha)]);
