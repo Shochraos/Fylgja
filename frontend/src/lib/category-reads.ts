@@ -15,6 +15,7 @@ export { spendingQueryKey, useCategories } from './dashboard-reads';
 export type Category = Categories['categories'][number];
 export type Spending = InferResponseType<Api['api']['spending']['$get'], 200>;
 export type SpendingTotal = Spending['totals'][number];
+export type UncategorizedIncome = Spending['uncategorizedIncome'][number];
 export type MonthlySpending = InferResponseType<Api['api']['spending']['monthly']['$get'], 200>;
 export type TransactionsPage = InferResponseType<Api['api']['transactions']['$get'], 200>;
 export type TransactionEntry = TransactionsPage['transactions'][number];

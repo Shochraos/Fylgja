@@ -1,4 +1,11 @@
-import { ChartColumnStackedIcon, ChartNoAxesColumnIcon, ChartPieIcon, LayoutPanelLeftIcon, ReceiptTextIcon } from 'lucide-react';
+import {
+  ChartColumnStackedIcon,
+  ChartNoAxesColumnIcon,
+  ChartPieIcon,
+  DiagramSankeyIcon,
+  LayoutPanelLeftIcon,
+  ReceiptTextIcon,
+} from 'lucide-react';
 import { useId, useState } from 'react';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
@@ -7,18 +14,20 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { type Category, useCategories, useMonthlySpending, useSpending } from '@/lib/category-reads';
+import { type Category, type UncategorizedIncome, useCategories, useMonthlySpending, useSpending } from '@/lib/category-reads';
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
 import { useShownAmount } from '@/lib/shown-amount';
 import { type Coverage, coverage, monthCoverage, type OverviewAccount } from '@/lib/spending-coverage';
+import { shapeFlow } from '@/lib/spending-flow';
 import { rangeText } from '@/lib/spending-labels';
 import { overTimeMonths, type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
 import { chooseCurrency, type SpendingShape, shapeSpending, spendingCurrencies } from '@/lib/spending-shape';
 import type { CategoriesViewOptions } from '@/lib/view-options';
 import { CategoryDonutChart } from './CategoryDonutChart';
 import { EmptyBlock, NoOwnAccounts, NotSyncedYet } from './CategoryEmpty';
+import { CategoryFlowChart } from './CategoryFlowChart';
 import { CategoryRankingChart, comparisonOf } from './CategoryRankingChart';
 import { CategoryTimelineChart, timelineOf } from './CategoryTimelineChart';
 import { CategoryTreemap } from './CategoryTreemap';
@@ -26,20 +35,21 @@ import { CoverageNote } from './CoverageNote';
 import { PeriodSelect } from './PeriodSelect';
 
 // The Categories page's spending card: what the owned accounts spent in the
-// chosen period, in one currency, as Share, Ranking, Over time and Map. The
+// chosen period, in one currency, as Share, Ranking, Over time, Map and Flow. The
 // period belongs to the page, which the transactions table reads too; it, the
 // view and the currency reset per visit (ruling 5); grouping and pending come
 // from the page's stored view options. Charts cover every owned account,
 // whatever the transactions table shows (ruling 4). The size step sets the
 // charts' height.
 
-type View = 'share' | 'ranking' | 'time' | 'map';
+type View = 'share' | 'ranking' | 'time' | 'map' | 'flow';
 
 const views: readonly { readonly value: View; readonly label: string; readonly icon: typeof ChartPieIcon }[] = [
   { value: 'share', label: 'Share', icon: ChartPieIcon },
   { value: 'ranking', label: 'Ranking', icon: ChartNoAxesColumnIcon },
   { value: 'time', label: 'Over time', icon: ChartColumnStackedIcon },
   { value: 'map', label: 'Map', icon: LayoutPanelLeftIcon },
+  { value: 'flow', label: 'Flow', icon: DiagramSankeyIcon },
 ];
 
 const failureTitle = 'Spending could not be loaded';
@@ -130,6 +140,7 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
           ) : totals !== undefined && categories.data !== undefined ? (
             <Spending
               shape={shape}
+              income={spending.data?.uncategorizedIncome ?? []}
               period={period}
               categories={categories.data.categories}
               options={options}
@@ -169,6 +180,8 @@ function Loading() {
 interface SpendingProps {
   /** The period's figures in one currency; `null` when there is no currency to show. */
   readonly shape: SpendingShape | null;
+  /** The period's uncategorised inflow, which Flow adds to the income. */
+  readonly income: readonly UncategorizedIncome[];
   /** “from 1 to 18 November”. */
   readonly period: string;
   readonly categories: readonly Category[];
@@ -182,9 +195,9 @@ interface SpendingProps {
 
 /**
  * The period's figures in one currency, or why there are none. A period with income but no spending keeps
- * the views: Ranking lists the income, the others say nothing was spent.
+ * the views: Ranking lists the income, Flow draws it as saved, the others say nothing was spent.
  */
-function Spending({ shape, period, categories, options, range, accounts, today, step }: SpendingProps) {
+function Spending({ shape, income, period, categories, options, range, accounts, today, step }: SpendingProps) {
   const [view, setView] = useState<View>('share');
   const covered = coverage(accounts, range, today);
 
@@ -237,6 +250,13 @@ function Spending({ shape, period, categories, options, range, accounts, today, 
           ) : (
             nothing
           )}
+        </TabsContent>
+        <TabsContent value="flow">
+          <CategoryFlowChart
+            flow={shapeFlow(shape, income, { includePending: options.includePending, groupSmallShares: options.groupSmallShares })}
+            currency={shape.currency}
+            step={step}
+          />
         </TabsContent>
       </Tabs>
     </div>
