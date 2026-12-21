@@ -42,12 +42,14 @@ function emptySplit(): Record<Bucket, bigint | null> {
 function currencyTotal(currency: string, items: readonly ItemFigure[]): CurrencyTotal {
   const split = emptySplit();
   let totalMinor = 0n;
+  let pendingMinor: bigint | null = null;
   for (const item of items) {
     const amount = item.amountMinor ?? 0n;
     split[item.bucket] = (split[item.bucket] ?? 0n) + amount;
     totalMinor += amount;
+    if (item.pendingMinor !== null) pendingMinor = (pendingMinor ?? 0n) + item.pendingMinor;
   }
-  return { currency, totalMinor, split };
+  return { currency, totalMinor, afterPendingMinor: pendingMinor === null ? null : totalMinor + pendingMinor, split };
 }
 
 export function netWorth(items: readonly ItemFigure[], options: NetWorthOptions): NetWorthResult {

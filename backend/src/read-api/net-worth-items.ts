@@ -72,19 +72,24 @@ function itemFacts(item: NetWorthItem): AccountFigures | DepotFigures | ManualFi
   return item.kind === 'depot' ? item.depot : item.manual;
 }
 
-function figure(item: NetWorthItem, amountMinor: bigint | null): ItemFigure {
+/** The account's current balance once its pending entries are booked; null without a balance or pending entries. */
+export function afterPendingOf(account: AccountFigures): bigint | null {
+  return account.current === null || account.pendingMinor === null ? null : account.current.amountMinor + account.pendingMinor;
+}
+
+function figure(item: NetWorthItem, amountMinor: bigint | null, pendingMinor: bigint | null): ItemFigure {
   const facts = itemFacts(item);
-  return { id: facts.id, owned: facts.role === 'owner', ...placement(item), amountMinor };
+  return { id: facts.id, owned: facts.role === 'owner', ...placement(item), amountMinor, pendingMinor };
 }
 
 export function figureNow(item: NetWorthItem): ItemFigure {
-  return figure(item, currentAmount(item));
+  return figure(item, currentAmount(item), item.kind === 'account' ? item.account.pendingMinor : null);
 }
 
 export function figureAt(item: NetWorthItem, day: string): ItemFigure {
-  return figure(item, amountAt(item, day));
+  return figure(item, amountAt(item, day), null);
 }
 
 export function figureSince(item: NetWorthItem, day: string): ItemFigure {
-  return figure(item, currentSince(item, day));
+  return figure(item, currentSince(item, day), null);
 }

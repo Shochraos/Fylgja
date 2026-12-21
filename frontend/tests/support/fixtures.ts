@@ -294,6 +294,7 @@ export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): Overview
         currency: 'EUR',
         counted: true,
         balance: { ...eur('128450'), observedAt: lastObserved },
+        afterPending: null,
         monthChange: eur('-41210'),
         through: '2026-12-13',
         coveredFrom: '2026-09-16',
@@ -310,6 +311,7 @@ export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): Overview
         currency: 'EUR',
         counted: true,
         balance: { ...eur('1250000'), observedAt: lastObserved },
+        afterPending: null,
         monthChange: eur('25000'),
         through: '2026-12-13',
         coveredFrom: '2026-09-16',
@@ -352,6 +354,7 @@ export const fixtureCodeGroup: OverviewBankGroup = {
       currency: 'EUR',
       counted: true,
       balance: { ...eur('342000'), observedAt: '2026-12-13T05:09:30.000Z' },
+      afterPending: null,
       monthChange: eur('-8000'),
       through: '2026-12-12',
       coveredFrom: '2026-09-15',
@@ -409,6 +412,7 @@ export const fixtureSharedGroup: OverviewResponse['shared'][number] = {
       currency: 'EUR',
       counted: false,
       balance: { ...eur('91000'), observedAt: '2026-12-13T05:09:30.000Z' },
+      afterPending: null,
       monthChange: eur('4000'),
       through: '2026-12-12',
       coveredFrom: '2026-09-15',
@@ -428,6 +432,7 @@ export const fixtureOverview: OverviewResponse = {
       {
         currency: 'EUR',
         total: eur('6495535'),
+        afterPending: null,
         changeSinceMonthEnd: eur('19715'),
         split: {
           cash: eur('470450'),
@@ -501,7 +506,7 @@ export function fixtureCashBalance(month: string, today: string = todayInBerlin(
     currency: 'EUR',
     days: balanceDays(month, today),
     previousDays: balanceDays(monthBefore(month), today),
-    current: { amountMinor: trendAccountsTotal.toString(), observedAt: `${today}T05:00:30.000Z` },
+    current: { amountMinor: trendAccountsTotal.toString(), observedAt: `${today}T05:00:30.000Z`, afterPendingMinor: null },
   };
 }
 
@@ -519,7 +524,7 @@ export function fixtureFlatCashBalance(month: string, amountMinor: string): Cash
     currency: 'EUR',
     days: flat(daysOf(month)),
     previousDays: flat(daysOf(monthBefore(month))),
-    current: { amountMinor, observedAt: lastObserved },
+    current: { amountMinor, observedAt: lastObserved, afterPendingMinor: null },
   };
 }
 

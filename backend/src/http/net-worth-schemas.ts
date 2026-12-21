@@ -54,6 +54,7 @@ const accountItem = z.object({
   sharedBy,
   counted: z.boolean(),
   balance: z.object({ amountMinor, currency: z.string(), observedAt: timestamp }).nullable(),
+  afterPending: amount.nullable(),
   monthChange: amount.nullable(),
   through: calendarDate.nullable(),
   coveredFrom: calendarDate.nullable(),
@@ -123,7 +124,9 @@ export const overviewResponse = z.object({
   shared: z.array(z.object({ sharedBy, items: sharedItems })),
   manual: z.array(manualGroup),
   netWorth: z.object({
-    totals: z.array(z.object({ currency: z.string(), total: amount, changeSinceMonthEnd: amount.nullable(), split })),
+    totals: z.array(
+      z.object({ currency: z.string(), total: amount, afterPending: amount.nullable(), changeSinceMonthEnd: amount.nullable(), split }),
+    ),
     missing: z.array(z.string()),
     changeMissing: z.array(z.string()),
   }),
@@ -142,5 +145,5 @@ export const cashBalanceResponse = z.object({
   currency: z.string().nullable(),
   days: z.array(cashDay),
   previousDays: z.array(cashDay),
-  current: z.object({ amountMinor, observedAt: timestamp }).nullable(),
+  current: z.object({ amountMinor, observedAt: timestamp, afterPendingMinor: amountMinor.nullable() }).nullable(),
 });

@@ -703,6 +703,7 @@ test.describe('net worth', () => {
               {
                 currency: 'USD',
                 total: { amountMinor: '250000', currency: 'USD' },
+                afterPending: null,
                 changeSinceMonthEnd: null,
                 split: {
                   cash: { amountMinor: '250000', currency: 'USD' },

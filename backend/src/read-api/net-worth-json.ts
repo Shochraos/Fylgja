@@ -10,7 +10,7 @@ function optionalAmount(minor: bigint | null, currency: string): AmountJson | nu
   return minor === null ? null : amountJson(minor, currency);
 }
 
-function accountEntryJson({ account, counted, monthChange }: AccountEntry) {
+function accountEntryJson({ account, counted, afterPending, monthChange }: AccountEntry) {
   return {
     kind: 'account' as const,
     id: account.id,
@@ -25,6 +25,7 @@ function accountEntryJson({ account, counted, monthChange }: AccountEntry) {
       account.current === null
         ? null
         : { ...amountJson(account.current.amountMinor, account.currency), observedAt: account.current.observedAt.toISOString() },
+    afterPending: optionalAmount(afterPending, account.currency),
     monthChange: optionalAmount(monthChange, account.currency),
     through: account.through,
     coveredFrom: account.coveredFrom,
@@ -117,9 +118,10 @@ export function overviewJson({ banks, shared, manual, netWorth, change }: Overvi
     shared: shared.map(sharedJson),
     manual: manual.map(manualJson),
     netWorth: {
-      totals: netWorth.totals.map(({ currency, totalMinor, split }) => ({
+      totals: netWorth.totals.map(({ currency, totalMinor, afterPendingMinor, split }) => ({
         currency,
         total: amountJson(totalMinor, currency),
+        afterPending: optionalAmount(afterPendingMinor, currency),
         changeSinceMonthEnd: optionalAmount(changes.get(currency) ?? null, currency),
         split: splitJson(split, currency),
       })),
@@ -151,6 +153,13 @@ export function cashBalanceJson({ month, currency, days, previousDays, current }
     currency,
     days: days.map(cashDayJson),
     previousDays: previousDays.map(cashDayJson),
-    current: current === null ? null : { amountMinor: current.amountMinor.toString(), observedAt: current.observedAt.toISOString() },
+    current:
+      current === null
+        ? null
+        : {
+            amountMinor: current.amountMinor.toString(),
+            observedAt: current.observedAt.toISOString(),
+            afterPendingMinor: current.afterPendingMinor === null ? null : current.afterPendingMinor.toString(),
+          },
   };
 }

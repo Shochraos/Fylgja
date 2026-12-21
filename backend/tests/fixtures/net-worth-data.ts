@@ -107,6 +107,14 @@ export async function seedBankRead(sql: SQL, accountId: string, read: BankRead):
   return runId;
 }
 
+/** Stores `amounts` as the pending entries of the bank read `runId`, dated the day after the fixture's reads. */
+export async function seedPending(sql: SQL, accountId: string, runId: string, amounts: readonly bigint[]): Promise<void> {
+  for (const [index, amount] of amounts.entries())
+    await sql`
+      insert into pending_bookings (account_id, sync_run_id, position, booking_date, value_date, amount_minor, currency, description)
+      values (${accountId}, ${runId}, ${index + 1}, '2026-02-09', null, ${amount.toString()}, 'EUR', 'pending')`;
+}
+
 export function seedDepotStatement(
   sql: SQL,
   depotId: string,

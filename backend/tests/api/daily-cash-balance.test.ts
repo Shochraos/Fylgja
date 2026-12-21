@@ -24,7 +24,7 @@ interface CashJson {
   readonly currency: string | null;
   readonly days: { day: string; amountMinor: string | null }[];
   readonly previousDays: { day: string; amountMinor: string | null }[];
-  readonly current: { amountMinor: string; observedAt: string } | null;
+  readonly current: { amountMinor: string; observedAt: string; afterPendingMinor: string | null } | null;
 }
 
 async function cash(server: ApiServer, cookie: string, query = ''): Promise<CashJson> {
@@ -68,7 +68,7 @@ describe.skipIf(!databaseAvailable)('daily cash balance', () => {
       currency: 'EUR',
       days: daysOfMonth('2026-02').map((day) => ({ day, amountMinor: day < '2026-02-03' ? '8000' : day <= '2026-02-08' ? '10000' : null })),
       previousDays: daysOfMonth('2026-01').map((day) => ({ day, amountMinor: day < '2026-01-15' ? '8500' : '8000' })),
-      current: { amountMinor: '10001', observedAt: heldAt },
+      current: { amountMinor: '10001', observedAt: heldAt, afterPendingMinor: null },
     });
     const carol = await heldReader(server, 'k-carol');
     expect(await cash(server, carol.cookie, '?month=2025-12')).toEqual({
@@ -133,7 +133,7 @@ describe.skipIf(!databaseAvailable)('daily cash balance', () => {
     });
     const pair = `${checking},${alice.held.accountId}`;
     const summed = await cash(server, alice.cookie, `?month=2026-01&accounts=${pair}`);
-    expect(summed.current).toEqual({ amountMinor: '110001', observedAt: '2026-01-31T12:00:00.000Z' });
+    expect(summed.current).toEqual({ amountMinor: '110001', observedAt: '2026-01-31T12:00:00.000Z', afterPendingMinor: '109501' });
     const days = dayMap(summed);
     expect([days['2025-12-31'], days['2026-01-04'], days['2026-01-05'], days['2026-01-31']]).toEqual([null, '110734', '109500', '109500']);
     expect(await cash(server, alice.cookie, `?month=2026-01&accounts=${pair},${checking}`)).toEqual(summed);

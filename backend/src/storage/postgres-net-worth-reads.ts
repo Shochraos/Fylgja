@@ -22,6 +22,7 @@ import {
   depotHoldings,
   depotStatements,
   depots,
+  pendingBookings,
   syncRuns,
   syncState,
 } from './schema';
@@ -40,6 +41,8 @@ export interface AccountFigures {
   readonly coveredFrom: string | null;
   readonly synced: boolean;
   readonly current: { readonly amountMinor: bigint; readonly observedAt: Date } | null;
+  /** The sum of the account's stored pending entries, whatever their dates; null when it has none. */
+  readonly pendingMinor: bigint | null;
   readonly lastCompleteSync: Date | null;
   readonly history: AccountHistory | null;
 }
@@ -175,12 +178,14 @@ export async function accountFiguresIn(tx: Transaction, userId: string, since: s
   const ids = rows.map((row) => row.id);
   const summaries = summarize(await bankReads(tx, ids));
   const current = await currentBalances(tx, ids);
+  const pending = await pendingSums(tx, ids);
   const sums = await dailySums(tx, ids, since);
   return rows.map(withSharedBy).map((row) => ({
     ...row,
     through: row.through ?? null,
     coveredFrom: coveredFromOf(summaries.get(row.id), row.through ?? null),
     current: current.get(row.id) ?? null,
+    pendingMinor: pending.get(row.id) ?? null,
     lastCompleteSync: summaries.get(row.id)?.lastCompleteSync ?? null,
     history: historyOf(summaries.get(row.id), sums.get(row.id), since),
   }));
@@ -269,6 +274,15 @@ async function currentBalances(tx: Transaction, ids: readonly string[]): Promise
     .where(inArray(balanceSnapshots.accountId, [...ids]))
     .orderBy(balanceSnapshots.accountId, desc(balanceSnapshots.id));
   return new Map(rows.map(({ accountId, ...balance }) => [accountId, balance]));
+}
+
+async function pendingSums(tx: Transaction, ids: readonly string[]): Promise<Map<string, bigint>> {
+  const rows = await tx
+    .select({ accountId: pendingBookings.accountId, total: sql<string>`sum(${pendingBookings.amountMinor})::text` })
+    .from(pendingBookings)
+    .where(inArray(pendingBookings.accountId, [...ids]))
+    .groupBy(pendingBookings.accountId);
+  return new Map(rows.map(({ accountId, total }) => [accountId, BigInt(total)]));
 }
 
 async function dailySums(tx: Transaction, ids: readonly string[], since: string): Promise<Map<string, DailySum[]>> {
