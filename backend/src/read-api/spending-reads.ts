@@ -1,4 +1,4 @@
-import { type SpendingTotal, spendingTotals } from '../categories/spending';
+import { type SpendingTotal, spendingTotals, type UncategorizedIncome, uncategorizedIncome } from '../categories/spending';
 import { addDays, lastDayOfPreviousMonth, monthRange } from '../dates/calendar-month';
 import type { MonthSpendingRow, PostgresSpendingReads, SpendingQuery } from '../storage/postgres-spending-reads';
 
@@ -10,6 +10,11 @@ export interface MonthlyQuery {
   readonly accounts: readonly string[] | undefined;
   readonly pending: boolean;
   readonly today: string;
+}
+
+export interface PeriodSpending {
+  readonly totals: readonly SpendingTotal[];
+  readonly uncategorizedIncome: readonly UncategorizedIncome[];
 }
 
 export interface MonthSpending {
@@ -38,10 +43,10 @@ export class SpendingReads {
     this.#store = store;
   }
 
-  async period(userId: string, query: SpendingQuery): Promise<readonly SpendingTotal[] | 'notFound'> {
+  async period(userId: string, query: SpendingQuery): Promise<PeriodSpending | 'notFound'> {
     const rows = await this.#store.monthlyRows(userId, query);
     if (rows === 'notFound') return rows;
-    return spendingTotals(rows);
+    return { totals: spendingTotals(rows), uncategorizedIncome: uncategorizedIncome(rows) };
   }
 
   async monthly(userId: string, query: MonthlyQuery): Promise<readonly MonthSpending[] | 'notFound'> {

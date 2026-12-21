@@ -29,6 +29,7 @@ import {
   fixturePreferences,
   fixtureSpendingTotals,
   fixtureTransactions,
+  fixtureUncategorizedIncome,
   fixtureUser,
   fixtureUsers,
   type ManualListingResponse,
@@ -438,6 +439,7 @@ export function categoryApi({
       const counted = entries(period).filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
       return ok({
         totals: fixtureSpendingTotals(counted, { pending: pending === 'true', transferId: transferId() }),
+        uncategorizedIncome: fixtureUncategorizedIncome(counted, { pending: pending === 'true' }),
       } satisfies SpendingResponse);
     },
     'GET /api/spending/monthly': ({ query }) => {

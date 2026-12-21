@@ -837,6 +837,7 @@ export type BookedEntry = Extract<TransactionEntry, { kind: 'booked' }>;
 export type PendingEntry = Extract<TransactionEntry, { kind: 'pending' }>;
 export type SpendingResponse = InferResponseType<Api['api']['spending']['$get'], 200>;
 export type SpendingTotal = SpendingResponse['totals'][number];
+export type UncategorizedIncome = SpendingResponse['uncategorizedIncome'][number];
 export type MonthlySpendingResponse = InferResponseType<Api['api']['spending']['monthly']['$get'], 200>;
 
 const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' };
@@ -1106,4 +1107,33 @@ export function fixtureSpendingTotals(
     });
   }
   return [...totals.values()].filter(({ spentMinor }) => spentMinor !== '0');
+}
+
+/**
+ * What `GET /api/spending` answers as `uncategorizedIncome` for these entries, as the server sums it: per currency and
+ * kind, the incoming uncategorised bookings and, with `pending`, the incoming pending entries; zero sums left out;
+ * sorted by currency, booked before pending.
+ */
+export function fixtureUncategorizedIncome(
+  entries: readonly TransactionEntry[],
+  { pending }: { readonly pending: boolean },
+): UncategorizedIncome[] {
+  const sums = new Map<string, UncategorizedIncome>();
+  for (const entry of entries) {
+    const amount = BigInt(entry.amountMinor);
+    if (entry.kind === 'pending' ? !pending : entry.categoryId !== null) continue;
+    if (amount <= 0n) continue;
+    const key = `${entry.currency}/${entry.kind}`;
+    const before = sums.get(key);
+    const income = (before === undefined ? 0n : BigInt(before.incomeMinor)) + amount;
+    sums.set(key, {
+      currency: entry.currency,
+      pending: entry.kind === 'pending',
+      incomeMinor: income.toString(),
+      count: (before?.count ?? 0) + 1,
+    });
+  }
+  return [...sums.values()].sort((left, right) =>
+    left.currency < right.currency ? -1 : left.currency > right.currency ? 1 : Number(left.pending) - Number(right.pending),
+  );
 }

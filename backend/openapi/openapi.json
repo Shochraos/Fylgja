@@ -21372,16 +21372,47 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "uncategorizedIncome": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "count": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "incomeMinor": {
+                            "pattern": "^[1-9][0-9]*$",
+                            "type": "string"
+                          },
+                          "pending": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "currency",
+                          "pending",
+                          "incomeMinor",
+                          "count"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
                   },
                   "required": [
-                    "totals"
+                    "totals",
+                    "uncategorizedIncome"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "Spending per category"
+            "description": "Spending per category and the uncategorised inflow"
           },
           "400": {
             "content": {

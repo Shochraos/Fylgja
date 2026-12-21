@@ -23,6 +23,7 @@ interface SummedRow {
   readonly outgoing: string;
   readonly netCount: number;
   readonly outgoingCount: number;
+  readonly incomingCount: number;
 }
 
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -37,11 +38,12 @@ function sums(amount: typeof bookings.amountMinor | typeof pendingBookings.amoun
     outgoing: sql<string>`coalesce(sum(${amount}) filter (where ${amount} < 0), 0)::text`,
     netCount: sql<number>`count(*)::int`,
     outgoingCount: sql<number>`(count(*) filter (where ${amount} < 0))::int`,
+    incomingCount: sql<number>`(count(*) filter (where ${amount} > 0))::int`,
   };
 }
 
-function amounts({ net, outgoing, netCount, outgoingCount }: SummedRow) {
-  return { netMinor: BigInt(net), outgoingMinor: BigInt(outgoing), netCount, outgoingCount };
+function amounts({ net, outgoing, netCount, outgoingCount, incomingCount }: SummedRow) {
+  return { netMinor: BigInt(net), outgoingMinor: BigInt(outgoing), netCount, outgoingCount, incomingCount };
 }
 
 export function chosenAccounts(owned: readonly string[], ids: readonly string[] | undefined): readonly string[] | 'notFound' {
