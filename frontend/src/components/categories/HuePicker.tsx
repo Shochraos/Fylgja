@@ -71,10 +71,11 @@ export function HuePicker({ value, onValueChange, used, focusOnMount = false, on
               'aria-label': 'Hue',
               'aria-valuetext': hueText(value),
               // One pixel wide, so Radix keeps the thumb's centre where the pointer maps the value: a
-              // drag back to where it started gives the hue it started with. The dot and the 44 px touch
-              // area around it stand outside that pixel.
+              // drag back to where it started gives the hue it started with. The dot and the touch area
+              // around it stand outside that pixel; under a coarse pointer the area is 48 px, so it stays
+              // at least 44 px where Firefox snaps the sub-pixel thumb to whole pixels.
               className:
-                'group/thumb relative block h-5 w-px outline-hidden select-none after:absolute after:top-1/2 after:left-1/2 after:size-8 after:-translate-1/2 pointer-coarse:after:size-11',
+                'group/thumb relative block h-5 w-px outline-hidden select-none after:absolute after:top-1/2 after:left-1/2 after:size-8 after:-translate-1/2 pointer-coarse:after:size-12',
               children: (
                 <span className="pointer-events-none absolute top-1/2 left-1/2 size-5 -translate-1/2 rounded-full border-2 border-card bg-category shadow-sm ring-ring/50 transition-shadow duration-150 group-hover/thumb:ring-3 group-focus-visible/thumb:ring-3 group-active/thumb:ring-3" />
               ),
