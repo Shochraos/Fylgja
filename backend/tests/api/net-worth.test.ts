@@ -16,6 +16,7 @@ import {
   seedLogin,
   seedManualAccount,
   seedManualBank,
+  seedPending,
   sortedIds,
 } from '../fixtures/net-worth-data';
 import { grantViewer, seedAccount, seedBookings, seedClosingRun } from '../fixtures/read-api-data';
@@ -32,6 +33,7 @@ interface ItemJson {
   readonly sharedBy: { username: string; displayName: string } | null;
   readonly counted: boolean;
   readonly monthChange: Amount;
+  readonly afterPending?: Amount;
 }
 
 interface GroupJson {
@@ -48,7 +50,7 @@ interface OverviewJson {
   readonly shared: { sharedBy: { username: string; displayName: string } | null; items: ItemJson[] }[];
   readonly manual: { bank: { id: string; name: string } | null; lastEntryDay: string | null; subtotals: unknown[]; items: ItemJson[] }[];
   readonly netWorth: {
-    totals: { currency: string; total: Amount; changeSinceMonthEnd: Amount; split: Record<string, Amount> }[];
+    totals: { currency: string; total: Amount; afterPending: Amount; changeSinceMonthEnd: Amount; split: Record<string, Amount> }[];
     missing: string[];
     changeMissing: string[];
   };
@@ -132,6 +134,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
       sharedBy: null,
       counted,
       balance: { amountMinor: '100000', currency: 'EUR', observedAt: '2026-01-31T12:00:00.000Z' },
+      afterPending: eur('99500'),
       monthChange: eur('500'),
       through: '2026-01-31',
       coveredFrom: '2026-01-01',
@@ -180,6 +183,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
           {
             currency: 'EUR',
             total: eur('600000'),
+            afterPending: eur('599500'),
             changeSinceMonthEnd: eur('500'),
             split: { cash: null, savings: null, investments: eur('500000'), liabilities: null, other: eur('100000') },
           },
@@ -187,6 +191,59 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
         missing: [],
         changeMissing: [],
       },
+    });
+  });
+
+  test('the overview adds every pending entry to its account balance and only counted accounts to the totals after pending', async () => {
+    const server = shared();
+    const { sql } = server;
+    const alice = await heldReader(server, 'p-alice');
+    const bob = await heldReader(server, 'p-bob');
+    const read = (current: bigint) => ({
+      from: '2026-01-01',
+      to: '2026-02-08',
+      closingMinor: current,
+      currentMinor: current,
+      finishedAt: heldAt,
+    });
+    const card = await seedBankAccount(sql, alice.userId, { loginId: alice.held.loginId, key: 'p-card', kind: 'creditCard' });
+    await seedPending(sql, card, await seedBankRead(sql, card, read(-300n)), [-2000n]);
+    const savings = await seedBankAccount(sql, alice.userId, { loginId: alice.held.loginId, key: 'p-savings', kind: 'savings' });
+    await seedPending(sql, savings, await seedBankRead(sql, savings, read(2000n)), [700n, -700n]);
+    const quiet = await seedBankAccount(sql, alice.userId, { loginId: alice.held.loginId, key: 'p-quiet', kind: 'checking' });
+    await seedBankRead(sql, quiet, read(5000n));
+    await grantViewer(sql, alice.userId, { accountId: bob.held.accountId });
+    const facts = async (query: string) => {
+      const json = await overview(server, alice.cookie, query);
+      const items = [...json.banks, ...json.shared].flatMap((group) => group.items);
+      return {
+        items: Object.fromEntries(
+          items
+            .filter((item) => item.kind === 'account')
+            .map((item) => [item.id, item.afterPending === undefined ? 'absent' : item.afterPending]),
+        ),
+        totals: json.netWorth.totals.map(({ currency, total, afterPending }) => [
+          currency,
+          total?.amountMinor,
+          afterPending === undefined ? 'absent' : (afterPending?.amountMinor ?? null),
+        ]),
+      };
+    };
+    const items = {
+      [alice.held.accountId]: eur('99500'),
+      [card]: eur('-2300'),
+      [savings]: eur('2000'),
+      [quiet]: null,
+      [bob.held.accountId]: eur('99500'),
+    };
+    expect(await facts('')).toEqual({ items, totals: [['EUR', '606700', '604200']] });
+    expect(await facts('?liabilities=false')).toEqual({ items, totals: [['EUR', '607000', '606500']] });
+    await sql`delete from pending_bookings where account_id in (${alice.held.accountId}, ${card})`;
+    expect((await facts('?liabilities=false')).totals).toEqual([['EUR', '607000', '607000']]);
+    await sql`delete from pending_bookings where account_id = ${savings}`;
+    expect(await facts('')).toEqual({
+      items: { ...items, [alice.held.accountId]: null, [card]: null, [savings]: null },
+      totals: [['EUR', '606700', null]],
     });
   });
 
@@ -256,6 +313,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
         {
           currency: 'EUR',
           total: eur('624000'),
+          afterPending: eur('623500'),
           changeSinceMonthEnd: eur('1500'),
           split: { cash: eur('3000'), savings: null, investments: eur('521000'), liabilities: null, other: eur('100000') },
         },
@@ -375,6 +433,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
       sharedBy: null,
       counted: true,
       balance: { amountMinor: amount, currency: 'EUR', observedAt: heldAt },
+      afterPending: null,
       monthChange: eur('0'),
       through: null,
       coveredFrom: null,
@@ -464,6 +523,7 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
       {
         currency: 'EUR',
         total: eur('26200'),
+        afterPending: null,
         changeSinceMonthEnd: eur('0'),
         split: { cash: eur('1100'), savings: eur('100'), investments: eur('5500'), liabilities: eur('-500'), other: eur('20000') },
       },
@@ -525,11 +585,18 @@ describe.skipIf(!databaseAvailable)('net worth overview', () => {
     });
     expect(json.netWorth).toEqual({
       totals: [
-        { currency: 'CHF', total: { amountMinor: '40', currency: 'CHF' }, changeSinceMonthEnd: null, split: split('CHF', '40', null) },
-        { currency: 'EUR', total: eur('1200'), changeSinceMonthEnd: eur('250'), split: split('EUR', '1000', '200') },
+        {
+          currency: 'CHF',
+          total: { amountMinor: '40', currency: 'CHF' },
+          afterPending: null,
+          changeSinceMonthEnd: null,
+          split: split('CHF', '40', null),
+        },
+        { currency: 'EUR', total: eur('1200'), afterPending: null, changeSinceMonthEnd: eur('250'), split: split('EUR', '1000', '200') },
         {
           currency: 'USD',
           total: { amountMinor: '500', currency: 'USD' },
+          afterPending: null,
           changeSinceMonthEnd: { amountMinor: '-3', currency: 'USD' },
           split: split('USD', null, '500'),
         },

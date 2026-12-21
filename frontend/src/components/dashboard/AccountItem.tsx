@@ -26,6 +26,8 @@ interface ItemFacts {
   /** "Checking · ••3000" */
   readonly kind: string;
   readonly balance: Amount | null;
+  /** A bank account's balance once its pending entries are booked; null when nothing is pending. */
+  readonly afterPending: Amount | null;
   /** The Berlin day the balance is from. */
   readonly day: string | null;
   /** The month change, or the gain of holdings. */
@@ -55,6 +57,7 @@ function factsOf(item: OverviewItem): ItemFacts {
         icon: (item.accountKind === null ? undefined : accountIcons[item.accountKind]) ?? WalletIcon,
         kind: `${item.accountKind === null ? 'Account' : listedKindLabel(item.accountKind)} · ${maskedNumber(item.iban)}`,
         balance: item.balance,
+        afterPending: item.afterPending,
         day: item.balance === null ? null : todayInBerlin(new Date(item.balance.observedAt)),
         figure: monthFigure(item.monthChange),
       };
@@ -63,6 +66,7 @@ function factsOf(item: OverviewItem): ItemFacts {
         icon: ChartLineIcon,
         kind: `${listedKindLabel('depot')} · ${maskedNumber(item.depotNumber)}`,
         balance: item.value,
+        afterPending: null,
         day: item.value?.statementDate ?? null,
         figure: gainFigure(item.gain),
       };
@@ -71,6 +75,7 @@ function factsOf(item: OverviewItem): ItemFacts {
         icon: accountIcons[item.accountKind] ?? WalletIcon,
         kind: manualKindLabel(item.accountKind),
         balance: item.balance,
+        afterPending: null,
         day: item.balance?.day ?? null,
         figure: item.accountKind === 'securities' && item.gain !== null ? gainFigure(item.gain) : monthFigure(item.monthChange),
       };
@@ -83,7 +88,7 @@ export function AccountItem({ item }: { readonly item: OverviewItem }) {
   const shown = useShownAmount();
   const signed = useShownChange();
   const today = todayInBerlin();
-  const { icon: Icon, kind, balance, day, figure } = factsOf(item);
+  const { icon: Icon, kind, balance, afterPending, day, figure } = factsOf(item);
 
   return (
     <li aria-labelledby={titleId}>
@@ -106,7 +111,20 @@ export function AccountItem({ item }: { readonly item: OverviewItem }) {
         </ItemContent>
         <ItemActions>
           <div className="flex flex-col items-end gap-0.5">
-            {balance === null ? null : <span className="font-medium tabular-nums">{shown(balance.amountMinor, balance.currency)}</span>}
+            {balance === null ? null : (
+              // The figure after pending wraps below the balance when the row is narrow.
+              <span className="flex flex-wrap justify-end gap-x-1.5 tabular-nums">
+                <span className="font-medium">{shown(balance.amountMinor, balance.currency)}</span>
+                {afterPending === null ? null : (
+                  <>
+                    <span aria-hidden="true" className="text-muted-foreground">
+                      ({shown(afterPending.amountMinor, afterPending.currency)})
+                    </span>
+                    <span className="sr-only">, {shown(afterPending.amountMinor, afterPending.currency)} after pending</span>
+                  </>
+                )}
+              </span>
+            )}
             {figure === null ? null : (
               <span className={cn('text-xs tabular-nums', changeTone(figure.amount.amountMinor) ?? 'text-muted-foreground')}>
                 {signed(figure.amount.amountMinor, figure.amount.currency)} {figure.label}

@@ -12,7 +12,12 @@ export interface CashBalance {
   readonly currency: string | null;
   readonly days: readonly CashDay[];
   readonly previousDays: readonly CashDay[];
-  readonly current: { readonly amountMinor: bigint; readonly observedAt: Date } | null;
+  readonly current: {
+    readonly amountMinor: bigint;
+    readonly observedAt: Date;
+    /** The sum once the pending entries of the accounts are booked; null when none of them has any. */
+    readonly afterPendingMinor: bigint | null;
+  } | null;
 }
 
 export function cashBalanceSince(month: string): string {
@@ -32,13 +37,16 @@ function chosenAccounts(accounts: readonly AccountFigures[], ids: readonly strin
 
 function currentSum(accounts: readonly AccountFigures[]): CashBalance['current'] {
   let amountMinor = 0n;
+  let pendingMinor: bigint | null = null;
   let observedAt: Date | null = null;
-  for (const { current } of accounts) {
+  for (const { current, pendingMinor: pending } of accounts) {
     if (current === null) return null;
     amountMinor += current.amountMinor;
+    if (pending !== null) pendingMinor = (pendingMinor ?? 0n) + pending;
     if (observedAt === null || current.observedAt < observedAt) observedAt = current.observedAt;
   }
-  return observedAt === null ? null : { amountMinor, observedAt };
+  if (observedAt === null) return null;
+  return { amountMinor, observedAt, afterPendingMinor: pendingMinor === null ? null : amountMinor + pendingMinor };
 }
 
 function cashDays(accounts: readonly AccountFigures[], month: string): CashDay[] {

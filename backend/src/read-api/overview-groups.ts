@@ -9,6 +9,7 @@ import type { BankLoginJson } from './bank-login-reads';
 import { type ManualGroup, type ManualOverviewEntry, manualEntryOf, manualGroups } from './manual-groups';
 import {
   type AccountItem,
+  afterPendingOf,
   amountAt,
   currentAmount,
   currentSince,
@@ -26,6 +27,7 @@ export interface AccountEntry {
   readonly kind: 'account';
   readonly account: AccountFigures;
   readonly counted: boolean;
+  readonly afterPending: bigint | null;
   readonly monthChange: bigint | null;
 }
 
@@ -91,7 +93,8 @@ function depotValue(item: DepotItem): DepotEntry['value'] {
 function entryOf(item: BankItem, monthEnd: string, options: NetWorthOptions): BankEntry {
   const counted = isCounted(figureNow(item), options);
   const monthChange = difference(currentSince(item, monthEnd), amountAt(item, monthEnd));
-  if (item.kind === 'account') return { kind: 'account', account: item.account, counted, monthChange };
+  if (item.kind === 'account')
+    return { kind: 'account', account: item.account, counted, afterPending: afterPendingOf(item.account), monthChange };
   const value = depotValue(item);
   const paid = item.depot.latest === null ? null : paidIn(item.depot.latest, depotValueCurrency);
   return {

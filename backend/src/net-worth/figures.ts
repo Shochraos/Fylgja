@@ -51,11 +51,15 @@ export interface ItemFigure {
   readonly owned: boolean;
   readonly currency: string;
   readonly amountMinor: bigint | null;
+  /** The sum of the item's pending entries now; null at a past day and for an item without pending entries. */
+  readonly pendingMinor: bigint | null;
 }
 
 export interface CurrencyTotal {
   readonly currency: string;
   readonly totalMinor: bigint;
+  /** The total plus the pending entries of its items; null when none of them has any. */
+  readonly afterPendingMinor: bigint | null;
   readonly split: Readonly<Record<Bucket, bigint | null>>;
 }
 
