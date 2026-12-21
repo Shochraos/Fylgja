@@ -90,10 +90,8 @@ test.describe('periods', () => {
     });
   });
 
-  test('a pending entry dated later this month lies inside the current month read', () => {
-    const { from, to } = periodRange(month('2026-11'), '2026-11-18');
-    const pendingDay = '2026-11-25';
-    expect(pendingDay >= from && pendingDay <= to).toBe(true);
+  test('the current month reads to its natural end, not to today', () => {
+    expect(periodRange(month('2026-11'), '2026-11-18')).toMatchObject({ from: '2026-11-01', to: '2026-11-30' });
   });
 
   test('the month list, the over-time months and the readable range', () => {

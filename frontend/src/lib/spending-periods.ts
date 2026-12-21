@@ -1,7 +1,7 @@
 // The spending charts' periods in Berlin days (`YYYY-MM-DD`, `todayInBerlin`).
 // Every read asks for the period's natural end (the last day of the month or
-// year), so a pending entry dated later this month still counts; the label
-// and the comparison end at today (spec, period table; ruling 20).
+// year); the label and the comparison end at today (spec, period table;
+// ruling 20). The server counts every pending entry on today, whatever its date.
 
 export type PeriodChoice =
   | { readonly kind: 'month'; readonly month: string }

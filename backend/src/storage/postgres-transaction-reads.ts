@@ -1,5 +1,5 @@
 import { and, eq, gte, inArray, isNull, lte, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
-import { daysOfMonth } from '../dates/calendar-month';
+import { daysOfMonth, monthOf } from '../dates/calendar-month';
 import type { Database, Transaction } from './database';
 import { accountDisplayName } from './item-display-name';
 import { pendingEntryDay } from './pending-entry-day';
@@ -39,7 +39,6 @@ export interface PageQuery {
   readonly limit: number;
   readonly page: number;
   readonly today: string;
-  readonly month: string;
   readonly period: { readonly from: string; readonly to: string } | undefined;
   readonly accounts: readonly string[] | undefined;
   readonly search: string | undefined;
@@ -207,7 +206,7 @@ export class PostgresTransactionReads {
   async #page(tx: Transaction, userId: string, query: PageQuery): Promise<TransactionPage | 'notFound'> {
     const ids = chosenAccounts(await ownedAccounts(tx, userId), query.accounts);
     if (ids === 'notFound') return 'notFound';
-    const uncategorized = await uncategorizedIn(tx, userId, query.month);
+    const uncategorized = await uncategorizedIn(tx, userId, monthOf(query.today));
     if (ids.length === 0) return { entries: [], uncategorized, counts: { all: 0, uncategorized: 0, pending: 0 } };
     return { entries: await pageOf(tx, userId, ids, query), uncategorized, counts: await countsOf(tx, userId, ids, query) };
   }

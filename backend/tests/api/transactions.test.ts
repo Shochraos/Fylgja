@@ -145,6 +145,7 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     const ids = await seedBookings(server.sql, main.id, [
       { bookingDate: '2026-12-10', amountMinor: -100n },
       { bookingDate: '2026-12-14', amountMinor: -200n },
+      { bookingDate: '2026-12-15', amountMinor: -300n },
     ]);
     await seedPending(server.sql, main.id, [
       { position: 1, bookingDate: null, valueDate: '2026-11-28', amountMinor: -30n },
@@ -156,18 +157,20 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
         pending(main, 1, null, '2026-11-28', '-30'),
         pending(main, 2, '2027-01-04', '2027-01-04', '-40'),
         pending(main, 3, '2026-12-02', null, '-50'),
+        // A booking on today itself follows the pending entries of that day.
+        booked(main, ids[2], '2026-12-15', '-300', 2),
         booked(main, ids[1], '2026-12-14', '-200', 1),
         booked(main, ids[0], '2026-12-10', '-100', 0),
       ],
-      uncategorized: 2,
-      counts: { all: 5, uncategorized: 2, pending: 3 },
+      uncategorized: 3,
+      counts: { all: 6, uncategorized: 3, pending: 3 },
     };
     expect(await answer(server, alice)).toEqual(december);
     expect(await answer(server, alice, '?from=2026-12-01&to=2026-12-31')).toEqual(december);
     expect(await answer(server, alice, '?from=2026-12-15&to=2026-12-15')).toEqual({
-      transactions: december.transactions.slice(0, 3),
-      uncategorized: 2,
-      counts: { all: 3, uncategorized: 0, pending: 3 },
+      transactions: december.transactions.slice(0, 4),
+      uncategorized: 3,
+      counts: { all: 4, uncategorized: 1, pending: 3 },
     });
     expect((await answer(server, alice, '?sort=oldest')).transactions).toEqual([...december.transactions].reverse());
     for (const period of ['?from=2026-11-01&to=2026-11-30', '?from=2027-01-01&to=2027-01-31', '?from=2026-12-01&to=2026-12-14'])
