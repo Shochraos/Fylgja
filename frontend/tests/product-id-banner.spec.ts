@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { appRoutes } from './support/app-routes';
-import { fixtureMemberMe, fixtureUser } from './support/fixtures';
-import { adminSettingsApi, type MockApi, mockApi } from './support/mock-api';
+import { fixtureAdminSettings, fixtureMemberMe, fixtureUser } from './support/fixtures';
+import { adminSettingsApi, type MockApi, type MockReply, mockApi } from './support/mock-api';
 
 // The shell's warning to admins while the instance has no FinTS product ID,
 // against the mocked API: who sees it, where its link goes, how a save and a
@@ -16,6 +16,9 @@ const banner = (page: Page) => page.getByRole('status').filter({ hasText: 'Bank 
 const settingsLink = (page: Page) => page.getByRole('link', { name: 'Instance settings', exact: true });
 const views = (page: Page) => page.getByRole('navigation', { name: 'Views' });
 const accountMenu = (page: Page) => page.getByRole('button', { name: `Account menu for ${fixtureUser.displayName}` });
+/** The banner's status region where the shell mounts it, found also while it is empty. */
+const region = (page: Page) => page.locator('[data-slot="sidebar-inset"] > :first-child [role="status"]');
+const dockedPanel = (page: Page) => page.getByRole('complementary', { name: 'Page settings' });
 const asMember: Partial<MockApi> = { 'GET /api/auth/me': () => ({ status: 200, json: fixtureMemberMe }) };
 
 async function open(page: Page, path: string, title: string) {
@@ -29,6 +32,17 @@ async function headerTop(page: Page): Promise<number> {
     .locator('header')
     .first()
     .evaluate((header) => Math.round(header.getBoundingClientRect().top + window.scrollY));
+}
+
+/** The top and bottom of an element in the viewport, rounded to whole pixels. */
+async function edges(page: Page, selector: string): Promise<{ top: number; bottom: number }> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return { top: Math.round(top), bottom: Math.round(bottom) };
+    });
 }
 
 /** Counts the page's reads of the instance settings. */
@@ -106,6 +120,32 @@ test.describe('an admin on an instance without a product ID', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
+  test('the docked panel starts under the header and stays there when the banner scrolls away', async ({ page }) => {
+    await mockApi(page, adminSettingsApi({ productId: null }).handlers);
+    await page.setViewportSize({ width: 1440, height: 600 });
+    await open(page, '/', 'Dashboard');
+    await expect(banner(page)).toHaveText(text);
+    await expect(dockedPanel(page)).toBeVisible();
+    const header = await edges(page, 'header');
+    expect(header.top).toBeGreaterThan(0);
+    expect((await edges(page, 'aside#page-panel')).top).toBeGreaterThanOrEqual(header.bottom);
+
+    await page.evaluate(() => window.scrollTo(0, 400));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(400);
+    await expect(banner(page)).not.toBeInViewport();
+    expect(await edges(page, 'header')).toEqual({ top: 0, bottom: 56 });
+    expect(await edges(page, 'aside#page-panel')).toEqual({ top: 56, bottom: 600 });
+
+    // Taller than the viewport, the panel scrolls on its own and leaves the page where it is.
+    const scrolled = await dockedPanel(page).evaluate((aside) => {
+      aside.scrollTop = 120;
+      return { overflow: aside.scrollHeight - aside.clientHeight, scrollTop: aside.scrollTop };
+    });
+    expect(scrolled.overflow).toBeGreaterThan(0);
+    expect(scrolled.scrollTop).toBe(120);
+    expect(await page.evaluate(() => window.scrollY)).toBe(400);
+  });
+
   test('sits above the header and keeps one unchanged status across page changes', async ({ page }) => {
     await mockApi(page, adminSettingsApi({ productId: null }).handlers);
     await page.setViewportSize(desktop);
@@ -143,7 +183,7 @@ test('a member never sees the banner and never reads the instance settings', asy
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 }), path).toBeVisible();
     await page.waitForLoadState('networkidle');
-    await expect(banner(page), path).toHaveCount(0);
+    await expect(region(page), path).toHaveCount(0);
   }
   expect(reads.count()).toBe(0);
 });
@@ -154,24 +194,36 @@ test('an admin on an instance with a product ID sees no banner', async ({ page }
   await open(page, '/', 'Dashboard');
   expect((await read).status()).toBe(200);
   await expect(banner(page)).toHaveCount(0);
+  await expect(region(page)).toHaveText('');
   expect(await headerTop(page)).toBe(0);
 });
 
-test('nothing shows and no room is kept while the settings read waits', async ({ page }) => {
+test('while the settings read waits, an empty status region keeps no room, then receives the text', async ({ page }) => {
   let requested: () => void = () => {};
   const asked = new Promise<void>((resolve) => {
     requested = resolve;
   });
+  let answer: (reply: MockReply) => void = () => {};
+  const held = new Promise<MockReply>((resolve) => {
+    answer = resolve;
+  });
   await mockApi(page, {
     'GET /api/admin/settings': () => {
       requested();
-      return new Promise(() => {});
+      return held;
     },
   });
   await open(page, '/', 'Dashboard');
   await asked;
-  await expect(banner(page)).toHaveCount(0);
+  await expect(region(page)).toHaveCount(1);
+  await expect(region(page)).toHaveText('');
   expect(await headerTop(page)).toBe(0);
+  await region(page).evaluate((element) => element.setAttribute('data-test-mark', 'mounted'));
+
+  answer({ status: 200, json: { ...fixtureAdminSettings, productId: null } });
+  await expect(banner(page)).toHaveText(text);
+  await expect(banner(page)).toHaveAttribute('data-test-mark', 'mounted');
+  expect(await headerTop(page)).toBeGreaterThan(0);
 });
 
 test('nothing shows when the settings read fails', async ({ page }) => {
@@ -181,4 +233,19 @@ test('nothing shows when the settings read fails', async ({ page }) => {
   expect((await read).status()).toBe(500);
   await expect(banner(page)).toHaveCount(0);
   expect(await headerTop(page)).toBe(0);
+});
+
+test.describe('under a coarse pointer', () => {
+  test.use({ viewport: phone, hasTouch: true });
+
+  test('the link is a touch target of at least 44 px and stays on screen', async ({ page }) => {
+    await mockApi(page, adminSettingsApi({ productId: null }).handlers);
+    await open(page, '/', 'Dashboard');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await expect(settingsLink(page)).toBeInViewport({ ratio: 1 });
+    const box = await settingsLink(page).boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
 });

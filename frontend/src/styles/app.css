@@ -574,6 +574,11 @@
   --color-destructive-subtle: var(--destructive-subtle);
 }
 
+/* The viewport's height below the 56 px (`h-14`) sticky page header: the docked page panel's height. */
+@utility h-below-header {
+  height: calc(100svh - --spacing(14));
+}
+
 /* A category's colour: its hue from `--category-hue` (set in the element's `style`) in the mode's tone.
    `categoryColour` in lib/category-colours.ts writes the same value for chart series. */
 @utility bg-category {
