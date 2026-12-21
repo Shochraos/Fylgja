@@ -15,6 +15,7 @@ import { type CashBalance, type Overview, useCashBalance } from '@/lib/dashboard
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import {
+  chartDays,
   chartProjection,
   type MonthTrend,
   monthTrend,
@@ -79,7 +80,7 @@ export function MonthTrendCard({ options, overview, step, upcomingLimit }: Month
           {charted ? (
             <TrendLegend
               projected={projection?.state === 'ready'}
-              previous={options.compareLastMonth ? monthName(shiftMonth(month, -1), locale) : null}
+              previous={options.showPreviousMonth ? monthName(shiftMonth(month, -1), locale) : null}
             />
           ) : null}
         </div>
@@ -154,6 +155,7 @@ function TrendBody({ cash, trend, today, options, overview, projection, step }: 
   }
 
   const day = (iso: string) => formatDay(iso, locale, today);
+  const drawn = { ...cash, currency, days: chartDays(cash, today) };
   const first = `${cash.month}-01`;
   const monthEnd = cash.days.at(-1)?.day ?? first;
   const { amountMinor, asOf } = trend.headline;
@@ -190,13 +192,13 @@ function TrendBody({ cash, trend, today, options, overview, projection, step }: 
         <p className="text-sm text-muted-foreground">The balance did not change in {name}.</p>
       ) : null}
       <BalanceTrendChart
-        cash={{ ...cash, currency }}
+        cash={drawn}
         today={isCurrent ? today : null}
-        compare={options.compareLastMonth}
+        compare={options.showPreviousMonth}
         shadeWeekends={options.shadeWeekends}
         previousLabel={monthName(shiftMonth(cash.month, -1), locale)}
         label={label}
-        projection={isCurrent && projection?.state === 'ready' ? chartProjection(cash, projection, today) : null}
+        projection={isCurrent && projection?.state === 'ready' ? chartProjection(drawn, projection, today) : null}
         heightClassName={step <= 0 ? 'h-40' : step === 1 ? 'h-48 @2xl/card:h-60' : 'h-64 @2xl/card:h-80'}
       />
     </>

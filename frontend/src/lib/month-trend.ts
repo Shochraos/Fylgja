@@ -119,6 +119,19 @@ function currentMonth(cash: CashBalance, last: KnownDay, previousEnd: string | n
   };
 }
 
+/**
+ * The days the chart draws: `cash.days` with today's balance taken from `current`, as the headline does. Reads end
+ * yesterday, so `GET /api/cash-balance` has no figure for today; the days between the last read and today stay
+ * unknown. Past months have no today and come back unchanged.
+ */
+export function chartDays(cash: CashBalance, today: string): CashBalance['days'] {
+  const { current } = cash;
+  if (current === null) return cash.days;
+  return cash.days.map((entry) =>
+    entry.day === today && entry.amountMinor === null ? { day: today, amountMinor: current.amountMinor } : entry,
+  );
+}
+
 /** The trend of the month `cash` answers, seen on `today` (Europe/Berlin, `YYYY-MM-DD`). */
 export function monthTrend(cash: CashBalance, today: string): MonthTrend {
   if (cash.currency === null) return { ...noFigures, state: 'noAccounts' };

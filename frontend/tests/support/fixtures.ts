@@ -491,12 +491,13 @@ function balanceOn(day: string, today: string): string {
 }
 
 function balanceDays(month: string, today: string): CashBalanceResponse['days'] {
-  return daysOf(month).map((day) => ({ day, amountMinor: day <= today ? balanceOn(day, today) : null }));
+  return daysOf(month).map((day) => ({ day, amountMinor: day < today ? balanceOn(day, today) : null }));
 }
 
 /**
- * The default trend accounts' cash balance for `month` (`YYYY-MM`): every day
- * through `today` known, later days `null`. Today's balance is the sum of their
+ * The default trend accounts' cash balance for `month` (`YYYY-MM`) as a sync on
+ * `today` leaves it: every day before `today` known, today and later days `null`,
+ * because reads end yesterday. `current` is today's balance, the sum of their
  * balances in the overview, and each day follows on from the day before across
  * month ends, so the month before differs from this one.
  */
