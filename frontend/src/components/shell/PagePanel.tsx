@@ -22,18 +22,17 @@ interface PagePanelProps {
 export function PagePanel({ docked, shown, sheetOpen, onSheetOpenChange, children }: PagePanelProps) {
   if (docked) {
     if (!shown) return null;
-    // The spacer keeps `main` clear of the fixed panel, which scrolls on its own under the header.
+    // In the page row beside `main`, it sticks under the header, also when something above the header
+    // (the product ID banner) has scrolled away, and scrolls on its own. `z-20` keeps a card dragged past the
+    // grid in layout edit mode under it, and it stays under the `z-30` header.
     return (
-      <>
-        <div aria-hidden="true" className="w-80 shrink-0" />
-        <aside
-          id={panelId}
-          aria-label="Page settings"
-          className="fixed top-14 right-0 bottom-0 z-20 w-80 overflow-y-auto border-l bg-background"
-        >
-          {children}
-        </aside>
-      </>
+      <aside
+        id={panelId}
+        aria-label="Page settings"
+        className="sticky top-14 z-20 h-below-header w-80 shrink-0 self-start overflow-y-auto border-l bg-background"
+      >
+        {children}
+      </aside>
     );
   }
   return (
