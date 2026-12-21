@@ -138,11 +138,13 @@ export function chartDays(cash: CashBalance, today: string): CashBalance['days']
 export function monthTrend(cash: CashBalance, today: string): MonthTrend {
   if (cash.currency === null) return { ...noFigures, state: 'noAccounts' };
   const isCurrent = cash.month === today.slice(0, 7);
-  // Reads end yesterday, so on the 1st the current month has no read day yet: its balance follows on from the month before.
-  const last =
-    cash.days.filter(isKnown).at(-1) ?? (isCurrent && cash.current !== null ? cash.previousDays.filter(isKnown).at(-1) : undefined);
+  const previousLast = cash.previousDays.at(-1);
+  const previousEnd = previousLast?.amountMinor ?? null;
+  // Reads end yesterday, so on the 1st the current month has no read day yet: when the month before was read to its
+  // end, the balance follows on from that day. An older read leaves the month not synced.
+  const followsOn = isCurrent && cash.current !== null && previousLast !== undefined && isKnown(previousLast) ? previousLast : undefined;
+  const last = cash.days.filter(isKnown).at(-1) ?? followsOn;
   if (last === undefined) return { ...noFigures, state: 'notSynced' };
-  const previousEnd = cash.previousDays.at(-1)?.amountMinor ?? null;
   return isCurrent ? currentMonth(cash, last, previousEnd, today) : pastMonth(cash, last, previousEnd);
 }
 

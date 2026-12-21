@@ -533,6 +533,16 @@ test.describe('month trend', () => {
     expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
   });
 
+  test('a month whose last read ended before the month before did still says it is not synced', async ({ page }) => {
+    // Read through 19 November: December has no read day and November does not end on a read day.
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance((month) => fixtureCashBalance(month, '2026-11-20')).handler });
+    await page.goto('/');
+
+    const card = trendCard(page);
+    await expect(card.getByText('No balance for December 2026 yet.')).toBeVisible();
+    await expect(chart(card)).toHaveCount(0);
+  });
+
   test('the comparison with last month is off by default, and its switch shows it and saves it', async ({ page }) => {
     const mocked = await mockApi(page, { 'GET /api/cash-balance': cashBalance().handler });
     await page.goto('/');
