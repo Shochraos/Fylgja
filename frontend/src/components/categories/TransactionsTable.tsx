@@ -21,7 +21,7 @@ export function entryKey(entry: TransactionEntry): string {
   return entry.kind === 'booked' ? entry.id : `pending-${entry.account.id}-${entry.position}`;
 }
 
-/** The day an entry belongs to: a pending entry without a booking date takes its value date. */
+/** The date a row shows: a pending entry without a booking date shows its value date. */
 function dayOf(entry: TransactionEntry): string | null {
   return entry.bookingDate ?? entry.valueDate;
 }

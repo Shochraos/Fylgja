@@ -855,8 +855,8 @@ const transferBookingId = '2ad1e2f3-4a5b-4c6d-9e8f-9a0b1c2d3e45';
 const rentBookingId = '3be2f3a4-5b6c-4d7e-8f9a-0b1c2d3e4f56';
 
 /**
- * Two pending entries, then three booked ones, newest first; the second pending entry has only a value date and
- * shares its day with the first booked one, ahead of it. Seven bookings this month still lack a category. The
+ * Two pending entries, then three booked ones, newest first; the server counts both pending entries on today, so
+ * they stand before every booking, and the second has only a value date. Seven bookings this month still lack a category. The
  * dashboard's recent list on 14 Dec 2026: the booked entries are lines of `fixtureMonthlyBookings` in December 2026
  * with the same IDs, and the pending entries are `fixtureEntries`' pending entries on that day.
  */
