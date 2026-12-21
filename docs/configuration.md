@@ -32,8 +32,8 @@ You can also edit the file by hand. The server reads it only when it starts, so 
 
 At every start the server checks the whole file. Any problem stops it with exit code 2 and one of these messages, which never show a value from the file:
 
-- `Could not read config.yaml. It must be a regular UTF-8 file of at most 64 KiB that the app can read.`
-- `Could not create config.yaml. The app needs write access to its directory.` The directory must be writable by the container user `bun`; the `config` volume is.
+- `Could not read config.yaml. It must be a regular UTF-8 file of at most 64 KiB that the app can read.` This also appears when you [run the container as another user](deployment.md#run-as-another-user) but keep the `config` volume, which only the image's default user `bun` can open.
+- `Could not create config.yaml. The app needs write access to its directory.` The directory must be writable by the user the container runs as; the `config` volume is for the default user `bun`.
 - `config.yaml is not valid YAML with settings at the top level.`
 - `config.yaml contains a setting the app does not know. Remove it.` The message does not name the setting.
 - `config.yaml has a version this app does not support.` An empty `version:` counts as an unsupported version.

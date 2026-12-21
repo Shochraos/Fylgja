@@ -132,6 +132,42 @@ jobs:
           test -n "$session"
           accounts="$(curl -fsS -H "Cookie: fylgja_session=$session" http://127.0.0.1:8080/api/accounts)"
           jq -e '.items == []' <<<"$accounts"
+      - name: Start both containers as another user
+        run: |
+          set -euo pipefail
+          docker compose down --volumes
+          mkdir user-config user-postgres
+          sudo chown 99:100 user-config user-postgres
+          cat > compose.override.yaml <<'EOF'
+          services:
+            app:
+              user: '99:100'
+              volumes:
+                - ./user-config:/config
+            postgres:
+              user: '99:100'
+              volumes:
+                - ./user-postgres:/var/lib/postgresql
+          EOF
+          docker compose up --detach
+      - name: Wait for the API server as another user
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/api/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose logs
+          exit 1
+      - name: See both containers run as the other user
+        run: |
+          set -euo pipefail
+          trap 'docker compose logs' ERR
+          test "$(docker compose exec -T app sh -c 'id -u; id -g' | paste -sd :)" = 99:100
+          test "$(docker compose exec -T postgres sh -c 'id -u; id -g' | paste -sd :)" = 99:100
+          test "$(docker compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail
@@ -276,6 +312,42 @@ jobs:
           test -n "$session"
           accounts="$(curl -fsS -H "Cookie: fylgja_session=$session" http://127.0.0.1:8080/api/accounts)"
           jq -e '.items == []' <<<"$accounts"
+      - name: Start both containers as another user
+        run: |
+          set -euo pipefail
+          podman compose down --volumes
+          mkdir user-config user-postgres
+          podman unshare chown 99:100 user-config user-postgres
+          cat > compose.override.yaml <<'EOF'
+          services:
+            app:
+              user: '99:100'
+              volumes:
+                - ./user-config:/config
+            postgres:
+              user: '99:100'
+              volumes:
+                - ./user-postgres:/var/lib/postgresql
+          EOF
+          podman compose up --detach
+      - name: Wait for the API server as another user
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/api/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          podman compose logs
+          exit 1
+      - name: See both containers run as the other user
+        run: |
+          set -euo pipefail
+          trap 'podman compose logs' ERR
+          test "$(podman compose exec -T app sh -c 'id -u; id -g' | paste -sd :)" = 99:100
+          test "$(podman compose exec -T postgres sh -c 'id -u; id -g' | paste -sd :)" = 99:100
+          test "$(podman compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail

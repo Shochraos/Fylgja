@@ -208,6 +208,35 @@ describe.each(containerJobs)('the %s job', (name) => {
     }
   });
 
+  test('runs both containers as another user on folders that belong to it, right after the checks as the image users', () => {
+    const steps = [
+      'Start both containers as another user',
+      'Wait for the API server as another user',
+      'See both containers run as the other user',
+    ];
+    const names = stepsOf(name).map((step) => step.name);
+    const start = runOf(name, steps[0] ?? '');
+    const chown = name === 'docker' ? 'sudo chown' : 'podman unshare chown';
+    expect(
+      names.slice(names.indexOf('Set up the first admin and see no accounts') + 1, names.indexOf('Start an own PostgreSQL server')),
+    ).toEqual(steps);
+    expect(start.split('\n').slice(0, 4)).toEqual([
+      'set -euo pipefail',
+      `${name} compose down --volumes`,
+      'mkdir user-config user-postgres',
+      `${chown} 99:100 user-config user-postgres`,
+    ]);
+    expect(Bun.YAML.parse(start.slice(start.indexOf('services:'), start.indexOf('\nEOF')))).toEqual({
+      services: {
+        app: { user: '99:100', volumes: ['./user-config:/config'] },
+        postgres: { user: '99:100', volumes: ['./user-postgres:/var/lib/postgresql'] },
+      },
+    });
+    expect(start.trimEnd()).toEndWith(`EOF\n${name} compose up --detach`);
+    expect(runOf(name, steps[1] ?? '')).toContain('http://127.0.0.1:8080/api/health');
+    expect(runOf(name, steps[2] ?? '')).toContain(`test "$(${name} compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100`);
+  });
+
   test('starts its own PostgreSQL server from the pinned image with the password passed through the environment', () => {
     const lines = linesOf(name, 'Start an own PostgreSQL server');
     expect(composeImage).toMatch(pinnedPostgres);
