@@ -44,8 +44,9 @@ export function ProductIdBanner({ focusTitle }: { readonly focusTitle: () => voi
         {shown && !onInstancePage ? (
           <Link
             to="/admin/instance"
-            onClick={() => {
-              followed.current = true;
+            onClick={(event) => {
+              // A modified click opens a new tab and leaves this page where it is.
+              followed.current = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
             }}
             className="rounded-sm font-medium underline underline-offset-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
           >
