@@ -75,11 +75,14 @@ test.describe('an admin on an instance without a product ID', () => {
     }
   });
 
-  test('the link opens the instance settings, where the banner stays without it', async ({ page }) => {
+  test('the link opens the instance settings, where the banner stays without it and the focus is on the title', async ({ page }) => {
     await mockApi(page, adminSettingsApi({ productId: null }).handlers);
     await open(page, '/', 'Dashboard');
-    await settingsLink(page).click();
+    await settingsLink(page).focus();
+    await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/admin\/instance$/);
+    // The link goes away with the focus on it, so the page title takes the focus.
+    await expect(page.getByRole('heading', { level: 1, name: 'Administration' })).toBeFocused();
     await expect(page.getByRole('heading', { name: 'Bank access' })).toBeVisible();
     await expect(banner(page)).toHaveText(text);
     await expect(settingsLink(page)).toHaveCount(0);
