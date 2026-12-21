@@ -27,6 +27,7 @@ import { useShownChange } from '@/lib/shown-amount';
 import type { BankLogin } from '@/lib/sync-state';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
+import { AfterPendingLine } from './AfterPendingLine';
 import { BalanceTrendChart } from './BalanceTrendChart';
 import { changeTone } from './change-tone';
 import { HeadlineAmount } from './HeadlineAmount';
@@ -164,6 +165,10 @@ function TrendBody({ cash, trend, today, options, overview, projection, step }: 
           <p className="mt-2 text-sm text-muted-foreground">
             {asOf !== null ? `as of ${day(asOf)}` : isCurrent ? `Today, ${day(today)}` : `Month end, ${day(monthEnd)}`}
           </p>
+          {/* The headline of the current month is `current`; a past month has no pending figure. */}
+          {isCurrent && cash.current?.afterPendingMinor != null ? (
+            <AfterPendingLine amountMinor={cash.current.afterPendingMinor} currency={currency} />
+          ) : null}
         </div>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/card:grid-cols-4 @5xl/card:gap-x-8 @5xl/card:whitespace-nowrap">
           {isCurrent ? (

@@ -21,6 +21,7 @@ import {
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
 import { monthTrend } from '@/lib/month-trend';
+import { AfterPendingLine } from './AfterPendingLine';
 import { BalanceTrendChart } from './BalanceTrendChart';
 import { HeadlineAmount } from './HeadlineAmount';
 import { TransactionEntries } from './TransactionEntries';
@@ -117,7 +118,7 @@ function AccountBody({ account, cash, entries, categories, today }: AccountBodyP
   const locale = useLocale();
   const trend = monthTrend(cash, today);
   const label = useTrendFinding(account.label, cash, trend, today);
-  const { balance } = account.account;
+  const { balance, afterPending } = account.account;
   const balanceDay = balance === null ? null : todayInBerlin(new Date(balance.observedAt));
   const day = (iso: string) => formatDay(iso, locale, today);
   const { currency } = cash;
@@ -133,6 +134,9 @@ function AccountBody({ account, cash, entries, categories, today }: AccountBodyP
                 <p className="mt-2 text-sm text-muted-foreground">
                   {balanceDay !== null && balanceDay < today ? `as of ${day(balanceDay)}` : `Today, ${day(today)}`}
                 </p>
+                {afterPending === null ? null : (
+                  <AfterPendingLine amountMinor={afterPending.amountMinor} currency={afterPending.currency} />
+                )}
               </div>
             )}
             {label === null || currency === null ? null : (

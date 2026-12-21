@@ -13,6 +13,7 @@ import { allocationShares, depotPaidIn, historyBars, itemNames, type NetWorthTot
 import { useShownAmount, useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
+import { AfterPendingLine } from './AfterPendingLine';
 import { AllocationBar, assetBuckets } from './AllocationBar';
 import { changeTone } from './change-tone';
 import { HeadlineAmount } from './HeadlineAmount';
@@ -105,6 +106,7 @@ function Headline({ total, since }: { readonly total: NetWorthTotal; readonly si
           <span className="text-muted-foreground">since {since}</span>
         </p>
       )}
+      {total.afterPending === null ? null : <AfterPendingLine amountMinor={total.afterPending.amountMinor} currency={total.currency} />}
     </>
   );
 }
