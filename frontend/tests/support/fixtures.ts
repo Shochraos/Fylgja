@@ -976,6 +976,7 @@ export const fixtureTransactions: TransactionsResponse = {
       currency: 'EUR',
       description: 'Testmarkt Filiale 12',
       categoryId: groceriesCategoryId,
+      goal: null,
     },
     {
       kind: 'booked',
@@ -987,6 +988,7 @@ export const fixtureTransactions: TransactionsResponse = {
       currency: 'EUR',
       description: 'Transfer from Alpha Savings Account',
       categoryId: transferCategoryId,
+      goal: null,
     },
     {
       kind: 'booked',
@@ -998,6 +1000,7 @@ export const fixtureTransactions: TransactionsResponse = {
       currency: 'EUR',
       description: 'Rent December',
       categoryId: null,
+      goal: null,
     },
   ],
 };
@@ -1100,6 +1103,7 @@ function bookingsOf(month: string, today: string): BookedEntry[] {
       currency: 'EUR',
       description: line.description.replace('<Month>', name),
       categoryId: line.categoryId,
+      goal: null,
     };
   });
 }

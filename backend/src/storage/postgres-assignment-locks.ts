@@ -2,13 +2,9 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Transaction } from './database';
 import { accounts, bookingCategories, bookings } from './schema';
 
-function assignmentScope(userId: string, categoryId: string | null) {
-  const user = eq(bookingCategories.userId, userId);
-  return categoryId === null ? user : and(user, eq(bookingCategories.categoryId, categoryId));
-}
-
-export async function lockUserAssignments(tx: Transaction, userId: string, categoryId: string | null): Promise<void> {
-  const scope = assignmentScope(userId, categoryId);
+/** Locks the user's assignments to one category, their accounts and bookings first. */
+export async function lockCategoryAssignments(tx: Transaction, userId: string, categoryId: string): Promise<void> {
+  const scope = and(eq(bookingCategories.userId, userId), eq(bookingCategories.categoryId, categoryId));
   const assigned = tx.select({ id: bookingCategories.bookingId }).from(bookingCategories).where(scope);
   const assignedAccounts = tx.select({ id: bookings.accountId }).from(bookings).where(inArray(bookings.id, assigned));
   await tx

@@ -16,7 +16,7 @@ const displaySwitches: ReadonlyArray<{ readonly key: DisplaySwitch; readonly lab
   {
     key: 'hideAmounts',
     label: 'Hide amounts',
-    description: 'Show •••• instead of amounts on the Dashboard, Categories and Forecast pages',
+    description: 'Show •••• instead of amounts on the Dashboard, Categories, Forecast and Goals pages',
   },
   { key: 'compactTables', label: 'Compact tables', description: 'Show more transactions per screen' },
 ];

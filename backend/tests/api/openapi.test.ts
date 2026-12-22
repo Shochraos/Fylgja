@@ -61,6 +61,7 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/forecast': ['months', 'accounts', 'investments', 'liabilities'],
   'GET /api/forecast/days': ['month', 'accounts'],
   'GET /api/forecast/upcoming': ['limit', 'accounts'],
+  'GET /api/goals/:id/bookings': ['limit', 'page'],
 };
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];
@@ -173,6 +174,9 @@ test('every JSON request body is required with its schema and every body-less wr
       'POST /api/forecast/events',
       'PATCH /api/forecast/events/:id',
       'PUT /api/forecast/assumptions',
+      'POST /api/goals',
+      'PATCH /api/goals/:id',
+      'PUT /api/goals/tags',
     ].sort(),
   );
 });

@@ -151,6 +151,7 @@ test('keyboard reaches every header and sidebar control in order at 1440', async
     views(page).getByRole('link', { name: 'Dashboard' }),
     views(page).getByRole('link', { name: 'Categories' }),
     views(page).getByRole('link', { name: 'Forecast' }),
+    views(page).getByRole('link', { name: 'Goals' }),
     page.getByRole('link', { name: 'Settings', exact: true }),
     navigationToggle(page),
     syncButton(page),

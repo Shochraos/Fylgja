@@ -92,7 +92,7 @@ export function CategoryDonutChart({ shape, period, step }: CategoryDonutChartPr
           </PieChart>
         </ChartContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          {/* A six-digit total fits inside the ring at every size. */}
+          {/* A six-digit total in euros fits inside the ring at every size; a currency with a longer symbol needs more room. */}
           <span className={cn('font-semibold tracking-tight tabular-nums', step <= 0 ? 'text-sm' : 'text-xl')}>{total}</span>
           <span className="text-xs text-muted-foreground">spent</span>
         </div>

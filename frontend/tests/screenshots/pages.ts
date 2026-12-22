@@ -3,6 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import {
   fixtureCashBalance,
   fixtureCodeGroup,
+  fixtureEntries,
   fixtureForecastDays,
   fixtureForecastUpcoming,
   fixtureLoginGroup,
@@ -11,7 +12,9 @@ import {
   fixtureUser,
   type OverviewResponse,
 } from '../support/fixtures';
-import { categoryApi, forecastApi, type MockApi, type MockReply, mockApi } from '../support/mock-api';
+import { fixtureGoals } from '../support/goal-api';
+import { type GoalTagFixture, taggingApi } from '../support/goal-tagging-api';
+import { forecastApi, type MockApi, type MockReply, mockApi } from '../support/mock-api';
 
 // Draws the pictures in docs/screenshots: every page against the mocked API on
 // a fixed day, so a run changes a picture only when the page changed.
@@ -50,11 +53,21 @@ const syncedOverview: OverviewResponse = {
   ],
 };
 
+/** The interest on the savings account, tagged to the goal on it, so the transactions table shows a goal. */
+const bicycle = fixtureGoals.find(({ name }) => name === 'Bicycle');
+const interestTag: Record<string, GoalTagFixture> = Object.fromEntries(
+  fixtureEntries({ from: `${thisMonth}-01`, to: `${thisMonth}-31` }, today).flatMap((entry) =>
+    entry.kind === 'booked' && entry.description === 'Interest Alpha Savings Account' && bicycle !== undefined
+      ? [[entry.id, { id: bicycle.id, source: 'user' as const }]]
+      : [],
+  ),
+);
+
 /** The reads whose default answers follow the real date, held to the fixed day, and the synced overview. */
 const onFixedDay: MockApi = {
   'GET /api/overview': () => ok(syncedOverview),
-  ...categoryApi({ today }).handlers,
   ...forecastApi({ today }).handlers,
+  ...taggingApi({ today, goals: fixtureGoals, tags: interestTag }).handlers,
   'GET /api/cash-balance': ({ query }) => ok(fixtureCashBalance(query.month ?? thisMonth, today)),
   'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? thisMonth, today)),
   'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming(today)),
@@ -95,6 +108,7 @@ const pages: readonly PageShot[] = [
   { file: 'dashboard', path: '/', title: 'Dashboard' },
   { file: 'categories', path: '/categories', title: 'Categories' },
   { file: 'forecast', path: '/forecast', title: 'Forecast' },
+  { file: 'goals', path: '/goals', title: 'Goals' },
   { file: 'settings-profile', path: '/settings/profile', title: 'Settings' },
   { file: 'settings-site', path: '/settings/site', title: 'Settings' },
   { file: 'settings-banks', path: '/settings/banks', title: 'Settings' },

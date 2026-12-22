@@ -568,6 +568,58 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
     });
   });
 
+  test.each([
+    ['initial', 'sync', 'complete', 1],
+    ['initial, one account unknown to the bank', 'sync', 'partial', 1],
+    ['interrupted', 'sync', 'failed', 0],
+    ['rejected', 'sync', 'authHalted', 0],
+    ['initial', 'listing', 'complete', 0],
+  ] as const)(
+    'a run (%s, %s) that ends %s calls the after-sync hook %d times, unfinished and with nothing held',
+    async (bank, kind, result, calls) => {
+      await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
+        const loginId = await seedLogin();
+        await trackAccount(loginId);
+        if (result === 'partial') await trackAccount(loginId, fakeExtraAccounts.listed);
+        const seen: unknown[] = [];
+        const afterSync = async (id: string) => {
+          const [held] = await sql`
+          select (select count(*)::int from pg_stat_activity where datname = current_database() and state like 'idle in transaction%') as open,
+            (select count(*)::int from pg_locks where locktype = 'advisory'
+              and database = (select oid from pg_database where datname = current_database())) as advisory`;
+          seen.push({ id, finished: (await loginRow(sql, loginId))?.finished, ...held });
+        };
+        const [scenario = 'initial'] = bank.split(',') as [Scenario];
+        expect((await runLoginJob(deps(countingBank(scenario), { afterSync }), loginId, kind)).result).toBe(result);
+        expect(seen).toEqual(Array.from({ length: calls }, () => ({ id: loginId, finished: false, open: 0, advisory: 0 })));
+      });
+    },
+  );
+
+  test('a throwing after-sync hook leaves the result, the stored run and the debug block as they are without it', async () => {
+    const run = async (hook: Partial<LoginJobDeps>) => {
+      let observed: unknown;
+      await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
+        const loginId = await seedLogin();
+        await trackAccount(loginId);
+        const blocks: string[] = [];
+        const debug = (block: string) => void blocks.push(block.replaceAll(loginId, 'login'));
+        const summary = await runLoginJob(deps(countingBank('initial'), { ...hook, debug }), loginId, 'sync');
+        observed = { summary, row: await loginRow(sql, loginId), blocks };
+      });
+      return observed;
+    };
+    let called = 0;
+    const afterSync = () => {
+      called += 1;
+      return Promise.reject(new Error('tagging failed'));
+    };
+    const plain = await run({});
+    expect(plain).toMatchObject({ summary: { result: 'complete' }, row: { last_run_result: 'complete' }, blocks: [expect.any(String)] });
+    expect(await run({ afterSync })).toEqual(plain);
+    expect(called).toBe(1);
+  });
+
   test('no log line or stored text other than credentials_ciphertext holds the login name or PIN', async () => {
     await withJobs(async ({ sql, deps, seedLogin, trackAccount, trackDepot }) => {
       const written: string[] = [];

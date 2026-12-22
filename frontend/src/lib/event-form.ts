@@ -47,7 +47,8 @@ export function eventDraftOf(event: PlannedEvent, locale: string): EventDraft {
   };
 }
 
-function nameError(name: string): string | undefined {
+/** What to tell the user about a name the API refuses, or `undefined`. */
+export function nameError(name: string): string | undefined {
   const trimmed = name.trim();
   const length = [...trimmed].length;
   return length === 0 || length > maxNameLength || controlCharacter.test(trimmed) ? messageFor('nameInvalid') : undefined;

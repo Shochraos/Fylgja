@@ -12,6 +12,7 @@ import { createDepotReadRoutes } from './depot-read-routes';
 import { createExportRoutes } from './export-routes';
 import { createForecastReadRoutes } from './forecast-routes';
 import { createForecastSettingsRoutes } from './forecast-settings-routes';
+import { createGoalRoutes } from './goal-routes';
 import { createHealthRoutes } from './health-routes';
 import { createManualAccountRoutes } from './manual-account-routes';
 import { createManualBankRoutes } from './manual-bank-routes';
@@ -59,7 +60,8 @@ export function createApi(context: AppContext) {
     .route('/preferences', createPreferenceRoutes(context))
     .route('/export', createExportRoutes(context))
     .route('/forecast', createForecastReadRoutes(context))
-    .route('/forecast', createForecastSettingsRoutes(context));
+    .route('/forecast', createForecastSettingsRoutes(context))
+    .route('/goals', createGoalRoutes(context));
 }
 
 export type AppType = ReturnType<typeof createApi>;

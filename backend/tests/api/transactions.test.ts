@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import { newSessionToken } from '../../src/auth/session-token';
 import type { ApiServer } from '../fixtures/api-server';
+import { created as createdGoal, fund, tag } from '../fixtures/goal-data';
 import { body, expectFailure, grantViewer, type Reader, seedAccount, seedBookings, seedReader, seedRun } from '../fixtures/read-api-data';
 import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
@@ -84,6 +85,7 @@ function booked(
   amountMinor: string,
   index: number,
   categoryId: string | null = null,
+  goal: { id: string; source: string } | null = null,
 ) {
   return {
     kind: 'booked',
@@ -95,6 +97,7 @@ function booked(
     currency: 'EUR',
     description: `text ${index}`,
     categoryId,
+    goal,
   };
 }
 
@@ -224,7 +227,7 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     });
   });
 
-  test("categoryId is the caller's own category", async () => {
+  test("categoryId and goal are the caller's own", async () => {
     const server = shared();
     const alice = await seedOwner(server, 'alice-category');
     const bob = await seedOwner(server, 'bob-category');
@@ -233,8 +236,10 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     await coOwn(server.sql, joint.id, bob);
     const food = await created(server, alice.userId, 'Food');
     await assigned(server, alice.userId, [id], food);
+    const goal = await createdGoal(server, alice, fund);
+    await tag(server.sql, alice, goal, id, 'rule');
     expect(await answer(server, alice)).toEqual({
-      transactions: [booked(joint, id, '2026-12-03', '-300', 0, food)],
+      transactions: [booked(joint, id, '2026-12-03', '-300', 0, food, { id: goal, source: 'rule' })],
       uncategorized: 0,
       counts: { all: 1, uncategorized: 0, pending: 0 },
     });

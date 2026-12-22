@@ -24,6 +24,7 @@ import { readKinds } from '../banking/read-kind';
 import { runKinds } from '../banking/run-kind';
 import { builtInCategories, maxHue } from '../categories/category-rules';
 import { eventRepeats, spendingBases } from '../forecast/forecast-types';
+import { goalKinds, maxGoalAmount, tagSources } from '../goals/goal-kinds';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
 import { colourSchemes, locales, startPages, themes, weekStarts } from '../preferences/preference-values';
@@ -615,4 +616,84 @@ export const forecastAssumptions = pgTable(
     cashWarningMinor: bigint('cash_warning_minor', { mode: 'bigint' }),
   },
   (table) => [check('forecast_assumptions_spending_basis_check', sql`${table.spendingBasis} in (${quotedList(spendingBases)})`)],
+);
+
+const maxGoal = sql.raw(String(maxGoalAmount));
+
+export const savingsGoals = pgTable(
+  'savings_goals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    targetMinor: bigint('target_minor', { mode: 'bigint' }).notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+    targetDay: day('target_day'),
+    kind: text('kind', { enum: goalKinds }).notNull(),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    manualAccountId: uuid('manual_account_id').references(() => manualAccounts.id, { onDelete: 'set null' }),
+    startingMinor: bigint('starting_minor', { mode: 'bigint' }).notNull(),
+    createdDay: day('created_day').notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+    archivedAt: timestamptz('archived_at'),
+  },
+  (table) => [
+    check('savings_goals_target_check', sql`${table.targetMinor} between 1 and ${maxGoal}`),
+    check('savings_goals_starting_check', sql`${table.startingMinor} between 0 and ${maxGoal}`),
+    check(
+      'savings_goals_kind_check',
+      sql`(${table.kind} = 'balance' and ${table.startingMinor} = 0 and (${table.accountId} is null or ${table.manualAccountId} is null)) or (${table.kind} = 'account' and ${table.manualAccountId} is null) or (${table.kind} = 'elsewhere' and ${table.accountId} is null and ${table.manualAccountId} is null)`,
+    ),
+    unique('savings_goals_id_user_unique').on(table.id, table.userId),
+    index('savings_goals_user_id_idx').on(table.userId),
+  ],
+);
+
+export const goalBookings = pgTable(
+  'goal_bookings',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bookingId: text('booking_id')
+      .notNull()
+      .references(() => bookings.id, { onDelete: 'cascade' }),
+    goalId: uuid('goal_id').notNull(),
+    source: text('source', { enum: tagSources }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.bookingId] }),
+    foreignKey({
+      name: 'goal_bookings_goal_fk',
+      columns: [table.goalId, table.userId],
+      foreignColumns: [savingsGoals.id, savingsGoals.userId],
+    }).onDelete('cascade'),
+    check('goal_bookings_source_check', sql`${table.source} in (${quotedList(tagSources)})`),
+    index('goal_bookings_goal_id_idx').on(table.goalId),
+    index('goal_bookings_booking_id_idx').on(table.bookingId),
+  ],
+);
+
+export const goalRejections = pgTable(
+  'goal_rejections',
+  {
+    goalId: uuid('goal_id').notNull(),
+    bookingId: text('booking_id')
+      .notNull()
+      .references(() => bookings.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.goalId, table.bookingId] }),
+    foreignKey({
+      name: 'goal_rejections_goal_fk',
+      columns: [table.goalId, table.userId],
+      foreignColumns: [savingsGoals.id, savingsGoals.userId],
+    }).onDelete('cascade'),
+    index('goal_rejections_booking_id_idx').on(table.bookingId),
+  ],
 );

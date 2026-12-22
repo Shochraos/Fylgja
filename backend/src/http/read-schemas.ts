@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { accountKinds } from '../banking/account-kind';
 import { readKinds } from '../banking/read-kind';
+import { tagSources } from '../goals/goal-kinds';
 
 const amountMinor = z.string().regex(/^-?(0|[1-9][0-9]*)$/);
 
@@ -88,6 +89,7 @@ const recentBooked = z.object({
   currency: z.string(),
   description: z.string().nullable(),
   categoryId: z.string().nullable(),
+  goal: z.object({ id: z.string(), source: z.enum(tagSources) }).nullable(),
 });
 
 const recentPending = z.object({

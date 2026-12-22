@@ -46,6 +46,7 @@ import {
   type TransactionsResponse,
   type ViewOptionsResponse,
 } from './fixtures';
+import { goalApi } from './goal-api';
 
 // Answers every `/api/**` request of a page from handlers keyed by
 // `METHOD /api/path` (`:name` matches one path segment). Tests pass overrides
@@ -162,7 +163,7 @@ const viewOptions: Readonly<Record<string, ViewOptionsResponse>> = {
  * month is asked.
  * Every auth and admin write succeeds, and an account import stores nothing new. The categories, transactions and
  * spending routes come from a fresh `categoryApi()` per `mockApi` call, the forecast, its assumptions and its planned
- * events from a fresh `forecastApi()`.
+ * events from a fresh `forecastApi()`, and the goal routes from a fresh `goalApi()` without goals.
  */
 export const defaultMockApi: MockApi = {
   'GET /api/setup': () => ok({ needed: false } satisfies SetupResponse),
@@ -715,7 +716,7 @@ function requestBody(route: Route): unknown {
 
 /** Installs the API mock on `page`; `overrides` replace or add handlers by key. */
 export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Promise<MockedApi> {
-  const merged: MockApi = { ...defaultMockApi, ...categoryApi().handlers, ...forecastApi().handlers };
+  const merged: MockApi = { ...defaultMockApi, ...categoryApi().handlers, ...forecastApi().handlers, ...goalApi({ goals: [] }).handlers };
   for (const [key, handler] of Object.entries(overrides)) if (handler !== undefined) merged[key] = handler;
   const routes = compile(merged);
   const writes: MockRequest[] = [];

@@ -1,10 +1,10 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Transaction } from './database';
-import { removeUserAssignmentsOnAccount } from './postgres-account-assignments';
+import { removeOwnerDataOnAccount } from './postgres-owner-data';
 import { accountAccess, accounts, syncRuns } from './schema';
 
 export async function removeOwnerAccess(tx: Transaction, userId: string, accountId: string): Promise<void> {
-  await removeUserAssignmentsOnAccount(tx, userId, accountId);
+  await removeOwnerDataOnAccount(tx, userId, accountId);
   await tx.delete(accountAccess).where(and(eq(accountAccess.accountId, accountId), eq(accountAccess.userId, userId)));
 }
 

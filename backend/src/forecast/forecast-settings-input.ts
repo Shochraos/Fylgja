@@ -35,10 +35,11 @@ const fieldReasons: Readonly<Record<string, ForecastInputReason>> = {
   cashWarningMinor: 'amountInvalid',
 };
 
+/** The pattern aborts: a later check would still run after a failed one, and BigInt throws on text that is no number. */
 function boundedAmount(min: bigint) {
   return z
     .string()
-    .regex(canonicalInteger)
+    .regex(canonicalInteger, { abort: true })
     .refine((text) => BigInt(text) >= min && BigInt(text) <= maxForecastAmount)
     .transform((text) => BigInt(text));
 }

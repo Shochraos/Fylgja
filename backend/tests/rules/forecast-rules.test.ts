@@ -5,7 +5,8 @@ import { isqrt, rangeHalfWidth } from '../../src/forecast/forecast-range';
 import type { CashAccount, ForecastInput, HistoryBooking, MonthCategorySum, PlannedEvent } from '../../src/forecast/forecast-types';
 import { historyMonths } from '../../src/forecast/history-months';
 import { expandEvents } from '../../src/forecast/planned-events';
-import { detectRecurring, normalisedIdentity, scheduleRecurring } from '../../src/forecast/recurring-payments';
+import { detectRecurring, scheduleRecurring } from '../../src/forecast/recurring-payments';
+import { normalisedIdentity } from '../../src/payments/payment-key';
 
 const today = '2026-12-17';
 
@@ -91,6 +92,17 @@ describe('recurring detection', () => {
     expect(normalisedIdentity('Miete 09/2026 Whg 3')).toBe('miete whg');
     const described = ['09', '10', '11'].map((month) => booking(`2026-${month}-03`, -90000n, { description: `Miete ${month}/2026 Whg 3` }));
     expect(detectRecurring(described, today).map((entry) => entry.name)).toEqual(['Miete 11/2026 Whg 3']);
+  });
+
+  test('an entry keeps its id: a hash of its account, direction and normalised counterparty, else description', () => {
+    const idOf = (amountMinor: bigint, texts: Parameters<typeof booking>[2]) =>
+      detectRecurring(
+        ['2026-09-05', '2026-10-05', '2026-11-05'].map((day) => booking(day, amountMinor, texts)),
+        today,
+      ).map(({ id }) => id);
+    expect(idOf(-115000n, { counterparty: 'Hausverwaltung  LINDNER 7', description: 'Miete' })).toEqual(['06bd275e9c7ac1b2']);
+    expect(idOf(90000n, { description: 'Miete 09/2026 Whg 3' })).toEqual(['896a4727197055b1']);
+    expect(idOf(-100n, { counterparty: 'Ä'.repeat(70), accountId: 'joint' })).toEqual(['f12120dc3c56ac35']);
   });
 
   test('keeps a run a transfer when only an older occurrence is in the Transfer category', () => {

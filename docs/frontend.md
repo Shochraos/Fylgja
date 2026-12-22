@@ -9,6 +9,7 @@ This guide holds the design rules of the web app: the shell, the breakpoints, ho
 | `/` | Dashboard | Layout, trend and net worth options |
 | `/categories` | Categories | Layout, category manager, chart options |
 | `/forecast` | Forecast | Layout, horizon, spending basis, assumptions, planned events |
+| `/goals` | Goals | none |
 | `/settings/profile`, `/settings/site`, `/settings/banks` | Settings, one tab each. `/settings` redirects to `/settings/profile`. | none |
 | `/admin/instance`, `/admin/users` | Administration, one tab each, for admins only. `/admin` redirects to `/admin/instance`. | none |
 | `/setup`, `/sign-in`, `/register`, `/change-password` | One centred card under the brand mark, outside the shell | none |
@@ -29,7 +30,7 @@ SidebarProvider
       └─ PagePanel (320px)                   the page's settings, if it has any
 ```
 
-- The left sidebar holds the three pages under Views, the sync summary and Settings, and nothing else. The account menu in the header opens each Settings tab, Administration for admins, and Sign out.
+- The left sidebar holds the four pages under Views, the sync summary and Settings, and nothing else. The account menu in the header opens each Settings tab, Administration for admins, and Sign out.
 - Settings and Administration use `Tabs` for the look, but each tab is a link to its route and the active tab follows the URL.
 - A route sets its title and its panel as `staticData` (`lib/route-meta.ts`). A route without a panel has no toggle in the header.
 - `main` is a named container (`@container/main`), and so is every card on the card grid (`@container/card`). Content follows the width of its container, because the two sidebars and the user's own card widths change that width independently of the viewport. Use the `@…/main:` and `@…/card:` variants for content. Viewport variants there break the layout whenever a sidebar opens or a card gets narrower.
@@ -51,7 +52,7 @@ The width of `main` controls the page:
 | --- | --- |
 | from 36rem (`@xl`) | Wider gaps between cards. Settings fields stand in two columns and tab lists shrink to their content. |
 | from 42rem (`@2xl`) | The bar of the layout's edit mode fits on one line. The colour schemes stand three in a row. |
-| from 48rem (`@3xl`) | The card grid has ten columns. Below that, the cards stand in one column in the layout's own order for narrow screens. |
+| from 48rem (`@3xl`) | The card grid has ten columns. Below that, the cards stand in one column in the layout's own order for narrow screens. Goal cards stand in two columns instead of one. |
 
 The width of a card controls what the card shows:
 
@@ -59,7 +60,7 @@ The width of a card controls what the card shows:
 | --- | --- |
 | below 42rem (`@max-2xl`) | Space savers: the day ruler labels only days 1, 5, 10 and so on, the month trend shows only today's dot without its tags, the chart tabs lose their icons, the Flow chart names its nodes without amounts, and the account switcher takes the full width with its counter for screen readers only. |
 | from 36rem (`@xl`) | Stat lists have four columns instead of two. Month tiles stand three in a row instead of two. |
-| from 42rem (`@2xl`) | The transactions table shows its Date and Category columns. Below that, the date stands in the description cell and the category picker under it. The donut and its legend stand side by side, a ranking row fits on one line, and charts get taller. |
+| from 42rem (`@2xl`) | The transactions table shows its Date, Category and Goal columns. Below that, the date stands in the description cell and the category and goal pickers under it. The donut and its legend stand side by side, a ranking row fits on one line, and charts get taller. |
 | from 48rem (`@3xl`) | Month tiles stand four in a row. Calendar days show the names of their entries instead of dots, and their balance or projected cash. The forecast's x axis shows month abbreviations instead of initials. |
 | from 64rem (`@5xl`) | The headline amount and its stat list share one row. Calendar chips show amounts, and the list of entries under the calendar goes. Month tiles stand six in a row. |
 
@@ -74,7 +75,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `sidebar` | Left navigation and its trigger in the header | 56px icon rail. Labels stay for screen readers on the rail. Focus outlines use `sidebar-ring`. No state cookie. The inset is a `div`, because the app's `main` sits inside it. |
 | `button` | All actions | Scales to 0.96 while pressed, over 150ms. 44px touch size. The global focus outline instead of a ring. A busy button takes `aria-disabled` instead of `disabled`, so it keeps the focus. |
 | `card` | Every content block | Denser: `gap-4 py-5`, `px-5` on the parts, `shadow-xs`. |
-| `badge` | Sync state, Pending, Manual, Not counted | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
+| `badge` | Sync state, Pending, Manual, Not counted, goal status, Automatic | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
 | `alert` | Approval notice, load and sync errors | Added variant `warning`; `destructive` gets a `bg-destructive-subtle` fill. In both, the description is `text-foreground`, not muted. |
 | `tabs` | Chart type, settings and admin sections | 44px touch size. The active trigger is `bg-card` in light and `bg-accent` in dark. The global focus outline instead of a ring. |
 | `toggle`, `toggle-group` | Transaction filter, forecast horizon, calendar entries | `rounded-md` like the other controls. The pressed item is `bg-accent`. The focus outline sits inside the edge, because a joined group clips it. |
@@ -99,7 +100,7 @@ Before you add a component or a library, check that it does not inject a `<style
 
 | Component | Notes |
 | --- | --- |
-| `PagePanel`, `PagePanelSection`, `PagePanelTrigger` | A docked `aside` from 1280px, a sheet below that. Each page fills it (`DashboardPanel`, `CategoriesPanel`, `ForecastPanel`), and the first section starts the layout's edit mode. |
+| `PagePanel`, `PagePanelSection`, `PagePanelTrigger` | A docked `aside` from 1280px, a sheet below that. The pages that have one fill it (`DashboardPanel`, `CategoriesPanel`, `ForecastPanel`), and the first section starts the layout's edit mode. |
 | `CardGrid` and the parts in `components/layout/` | The cards of the Dashboard, Categories and Forecast pages, which the user can move, resize, hide and add. [Architecture](architecture.md#web-app) describes how it works. |
 | `AccountCard`, `DepotCard`, `CategoryCard`, `MonthSpendingCard`, `ToSortCard`, `NetWorthForecastCard` | The dashboard's cards that only Add card offers. A figure that another page or card shows too comes from the same code there and here, so the two never disagree. The first three show one item each, which the user picks when adding the card and changes from its menu. |
 | `SyncStatusMenu`, `SyncSummary`, `SyncStateBadge`, `SyncDot` | The same sync state in the header, the sidebar, the dashboard and Settings. |
@@ -107,10 +108,13 @@ Before you add a component or a library, check that it does not inject a `<style
 | `NetWorthHistoryChart`, `AllocationBar` | A month end that leaves out items without a balance draws as a dashed outline, so a partial sum never reads as a drop. The allocation bar covers assets only; credit cards are a separate row. |
 | `SpendingCharts` | One set of figures in five views: Share, Ranking, Over time, Map and Flow. A category has the same colour in all of them. |
 | `CategoryPicker`, `CategoryCombobox` | A row's category as a dot and a name, or a dashed "Add category". Without a match, the list offers to create the category. "Remove category" is a button under the list, not an option in it. |
+| `GoalPicker`, `GoalCombobox`, `SelectionGoalActions` | The savings goal of a row in the transactions table: its name with the goal icon, or a dashed icon button. It shows only while the user has an active goal that takes bookings, and only on rows that such a goal takes or that have a goal. A row on an archived goal offers only "Remove from goal". A pick shows at once and goes back with a toast when the write fails. The selection bar offers the goals that take every ticked row. |
 | `CategoryManager`, `HuePicker` | One row is edited at a time. The built-in Uncategorized and Transfer are listed apart, with a lock instead of a menu. |
 | `NetWorthForecastChart` | Solid for past net worth and dashed for the forecast, with a band for the likely range and a dot in each month with a planned event. |
 | `ForecastMonthTile` | A button with `aria-pressed`. The tiles are not a `ToggleGroup`, because they are large and wrap. |
 | `ForecastCalendar` | Our own grid, not the shadcn `Calendar`: that one picks a date, this one shows what happens on each day. Entries up to today are filled and later ones have an outline: dashed on a chip, solid on a dot, where dashes are not legible. A dot's shape gives the kind of its entry, except that income and a recurring payment are both round, and the legend shows the marks of the current width. A day has room for three chips, or two and the count of the others, and for six dots, or three and the count. Each day of the month is a button over its whole cell. It opens `ForecastDayDialog` with every transaction and planned event of the day, whatever the switch between Recurring and All shows. |
+| `GoalCard`, `GoalBar` | A savings goal. The badge names its status: On track and Reached are `success`, Behind and Overdue `warning`, Unavailable `outline`, and an open goal has none. The bar has the same colour in every state, is full from 100 percent on and empty below zero, and stays empty while amounts are hidden, when the percentage goes too. |
+| `GoalBookingsDialog` | The bookings tagged to a goal, ten a page. Amounts show as they count towards the goal, so money that left an account carries a plus on a goal kept elsewhere. When Confirm or Remove takes its own button away, the focus moves to Remove of the same row, else of the row that took its place, else to the title. An archived goal only lists its bookings. |
 | `ThemeToggle` | Saves the opposite of what the page shows, so it always leaves "Same as device". |
 | `SchemePreview` | A small picture of the app in one colour scheme, drawn from tokens inside its own `data-scheme`. |
 
@@ -230,7 +234,7 @@ The typeface is IBM Plex Sans in 400, 500 and 600, served by the app itself. Use
 | --- | --- |
 | Headline amount | `text-3xl font-semibold tracking-tight tabular-nums`, with the decimals smaller in `text-muted-foreground` |
 | Page title (`h1`) | `text-xl font-semibold tracking-tight` |
-| Total in the donut | `text-xl font-semibold tracking-tight tabular-nums`, `text-sm` in the smallest donut, so that a six-digit total fits inside the ring |
+| Total in the donut | `text-xl font-semibold tracking-tight tabular-nums`, `text-sm` in the smallest donut, so that a six-digit total in euros fits inside the ring; a currency with a longer symbol needs more room |
 | Dialog title | `text-lg font-semibold` |
 | Card title, panel heading (`h2`) | `text-base font-semibold` |
 | Body, controls, table cells | `text-sm` |
@@ -241,7 +245,7 @@ Every number that can change or stands in a column uses `tabular-nums`. Icons co
 ## Formatting rules
 
 - Amounts use `Intl.NumberFormat` with the user's locale and the account's currency (`lib/format.ts`, and `lib/compact-amount.ts` for ranges and chart axes). An amount shown to the user is formatted from its minor units and never passes through a float; only chart coordinates and axis labels are numbers.
-- On the Dashboard, Categories and Forecast pages, format amounts with `useShownAmount` or `useShownChange` (`lib/shown-amount.ts`), or as a headline with `HeadlineAmount`. All three show `••••` while the user hides amounts. Fields the user types an amount into keep showing it.
+- On the Dashboard, Categories, Forecast and Goals pages, format amounts with `useShownAmount` or `useShownChange` (`lib/shown-amount.ts`), or as a headline with `HeadlineAmount`. All three show `••••` while the user hides amounts. Fields the user types an amount into keep showing it.
 - Negative amounts carry a true minus (`−`, U+2212). Income and rising changes carry a plus.
 - The headline changes on the cards also have an arrow icon, which stays while amounts are hidden.
 - Account and depot numbers show only their last four characters (`••4821`). The one place with a full IBAN is Choose accounts, where the user has to tell accounts apart.

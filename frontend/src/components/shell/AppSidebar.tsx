@@ -1,5 +1,5 @@
 import { Link, type LinkProps } from '@tanstack/react-router';
-import { CalendarRangeIcon, LayoutDashboardIcon, type LucideIcon, SettingsIcon, TagsIcon } from 'lucide-react';
+import { CalendarRangeIcon, LayoutDashboardIcon, type LucideIcon, SettingsIcon, TagsIcon, TargetIcon } from 'lucide-react';
 import { BrandMark } from '@/components/brand/BrandMark';
 import {
   Sidebar,
@@ -25,11 +25,12 @@ const views: readonly NavEntry[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboardIcon },
   { to: '/categories', label: 'Categories', icon: TagsIcon },
   { to: '/forecast', label: 'Forecast', icon: CalendarRangeIcon },
+  { to: '/goals', label: 'Goals', icon: TargetIcon },
 ];
 
 const settings: NavEntry = { to: '/settings', label: 'Settings', icon: SettingsIcon };
 
-/** The left navigation: the three views, the bank sync summary and Settings, nothing else. */
+/** The left navigation: the views, the bank sync summary and Settings, nothing else. */
 export function AppSidebar() {
   const { state, isMobile } = useSidebar();
   const rail = state === 'collapsed' && !isMobile;

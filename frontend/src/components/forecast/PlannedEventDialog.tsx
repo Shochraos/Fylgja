@@ -1,6 +1,8 @@
 import { Trash2Icon } from 'lucide-react';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { type FormEvent, useId, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { ChoiceField } from '@/components/forms/ChoiceField';
+import { LabelledField } from '@/components/forms/LabelledField';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -13,10 +15,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Field, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field';
+import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
 import { earliestEntryDay } from '@/lib/berlin-day';
@@ -102,17 +103,17 @@ function EventForm({ target, onDone }: { readonly target: PlannedEventTarget; re
       </DialogHeader>
       {failed === null ? null : <FailureAlert message={eventFailureMessage(reasonOf(failed))} />}
       <FieldGroup>
-        <TextField id={`${id}-name`} label="Name" error={errors.name}>
+        <LabelledField id={`${id}-name`} label="Name" error={errors.name}>
           {(props) => (
             <Input {...props} type="text" autoComplete="off" value={draft.name} onChange={(e) => edit({ name: e.target.value })} />
           )}
-        </TextField>
-        <TextField id={`${id}-day`} label="Date" error={errors.day}>
+        </LabelledField>
+        <LabelledField id={`${id}-day`} label="Date" error={errors.day}>
           {(props) => (
             <Input {...props} type="date" min={earliestEntryDay} value={draft.day} onChange={(e) => edit({ day: e.target.value })} />
           )}
-        </TextField>
-        <TextField id={`${id}-amount`} label="Amount" error={errors.amount}>
+        </LabelledField>
+        <LabelledField id={`${id}-amount`} label="Amount" error={errors.amount}>
           {(props) => (
             <InputGroup>
               <InputGroupInput
@@ -126,7 +127,7 @@ function EventForm({ target, onDone }: { readonly target: PlannedEventTarget; re
               <InputGroupAddon align="inline-end">{currencySymbol(currency, locale)}</InputGroupAddon>
             </InputGroup>
           )}
-        </TextField>
+        </LabelledField>
         <ChoiceField
           id={`${id}-direction`}
           legend="Direction"
@@ -155,73 +156,6 @@ function EventForm({ target, onDone }: { readonly target: PlannedEventTarget; re
         </Button>
       </DialogFooter>
     </form>
-  );
-}
-
-interface ControlProps {
-  readonly id: string;
-  readonly 'aria-invalid': true | undefined;
-  readonly 'aria-describedby': string | undefined;
-}
-
-interface TextFieldProps {
-  readonly id: string;
-  readonly label: string;
-  readonly error: string | undefined;
-  readonly children: (props: ControlProps) => ReactNode;
-}
-
-/** A labelled control with its problem under it. */
-function TextField({ id, label, error, children }: TextFieldProps) {
-  const errorId = `${id}-error`;
-  return (
-    <Field data-invalid={error !== undefined || undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      {children({
-        id,
-        'aria-invalid': error === undefined ? undefined : true,
-        'aria-describedby': error === undefined ? undefined : errorId,
-      })}
-      {error === undefined ? null : <FieldError id={errorId}>{error}</FieldError>}
-    </Field>
-  );
-}
-
-interface ChoiceFieldProps<V extends string> {
-  readonly id: string;
-  readonly legend: string;
-  readonly labels: Readonly<Record<V, string>>;
-  readonly value: V;
-  readonly onChange: (value: V) => void;
-}
-
-/** Two or more choice cards side by side under a legend. */
-function ChoiceField<V extends string>({ id, legend, labels, value, onChange }: ChoiceFieldProps<V>) {
-  const legendId = `${id}-legend`;
-  const values = Object.keys(labels) as V[];
-  return (
-    <FieldSet>
-      <FieldLegend id={legendId} variant="label">
-        {legend}
-      </FieldLegend>
-      <RadioGroup
-        aria-labelledby={legendId}
-        value={value}
-        onValueChange={(next) => {
-          if (Object.hasOwn(labels, next)) onChange(next as V);
-        }}
-        className="grid-cols-2"
-      >
-        {values.map((choice) => (
-          <FieldLabel key={choice} htmlFor={`${id}-${choice}`}>
-            <Field orientation="horizontal">
-              <RadioGroupItem value={choice} id={`${id}-${choice}`} />
-              <FieldTitle>{labels[choice]}</FieldTitle>
-            </Field>
-          </FieldLabel>
-        ))}
-      </RadioGroup>
-    </FieldSet>
   );
 }
 

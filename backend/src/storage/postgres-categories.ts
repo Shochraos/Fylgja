@@ -2,10 +2,11 @@ import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import { type BuiltInCategory, maxCategoriesPerUser, transferCategory } from '../categories/category-rules';
 import type { Database, Transaction } from './database';
-import { lockUserAssignments } from './postgres-assignment-locks';
+import { lockCategoryAssignments } from './postgres-assignment-locks';
+import { lockBookingOwnership, lockOwnedBookings } from './postgres-booking-locks';
 import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';
-import { accountAccess, accounts, bookingCategories, bookings, categories, users } from './schema';
+import { bookingCategories, categories, users } from './schema';
 import { isUuid } from './uuid-text';
 
 export interface CategoryRecord {
@@ -81,46 +82,6 @@ async function ownCategoryCount(tx: Transaction, userId: string): Promise<number
     .from(categories)
     .where(and(eq(categories.userId, userId), isNull(categories.builtIn)));
   return row?.n ?? 0;
-}
-
-async function lockOwnedBookings(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<number> {
-  const rows = await tx
-    .select({ id: bookings.id })
-    .from(bookings)
-    .innerJoin(
-      accountAccess,
-      and(eq(accountAccess.accountId, bookings.accountId), eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner')),
-    )
-    .where(inArray(bookings.id, [...bookingIds]))
-    .orderBy(asc(bookings.id))
-    .for('key share', { of: bookings });
-  return rows.length;
-}
-
-async function lockBookingAccounts(tx: Transaction, bookingIds: readonly string[]): Promise<void> {
-  const bookingAccounts = tx
-    .select({ id: bookings.accountId })
-    .from(bookings)
-    .where(inArray(bookings.id, [...bookingIds]));
-  await tx
-    .select({ id: accounts.id })
-    .from(accounts)
-    .where(inArray(accounts.id, bookingAccounts))
-    .orderBy(asc(accounts.id))
-    .for('key share');
-}
-
-async function lockOwnerRows(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
-  const bookingAccounts = tx
-    .select({ id: bookings.accountId })
-    .from(bookings)
-    .where(inArray(bookings.id, [...bookingIds]));
-  await tx
-    .select({ id: accountAccess.accountId })
-    .from(accountAccess)
-    .where(and(eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner'), inArray(accountAccess.accountId, bookingAccounts)))
-    .orderBy(asc(accountAccess.accountId))
-    .for('share');
 }
 
 async function lockAssignments(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
@@ -204,7 +165,7 @@ export class PostgresCategories {
       if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
       const category = await lockOwnedCategory(tx, userId, id, 'update');
       if (category.kind !== 'owned') return category.kind;
-      await lockUserAssignments(tx, userId, id);
+      await lockCategoryAssignments(tx, userId, id);
       await tx.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, userId)));
       return 'done';
     }, readCommitted);
@@ -218,9 +179,8 @@ export class PostgresCategories {
       return await this.#db.transaction(async (tx) => {
         if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
         if (categoryId !== null && !(await lockCategory(tx, userId, categoryId))) return 'notFound';
-        await lockBookingAccounts(tx, ids);
-        await lockOwnerRows(tx, userId, ids);
-        if ((await lockOwnedBookings(tx, userId, ids)) !== ids.length) return 'notFound';
+        await lockBookingOwnership(tx, userId, ids);
+        if ((await lockOwnedBookings(tx, userId, ids)).length !== ids.length) return 'notFound';
         await lockAssignments(tx, userId, ids);
         if (categoryId === null) {
           await tx.delete(bookingCategories).where(and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, ids)));

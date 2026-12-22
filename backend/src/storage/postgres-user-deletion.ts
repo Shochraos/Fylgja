@@ -1,11 +1,11 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Transaction } from './database';
 import { type LockedOwnership, lockAccountOwnership } from './postgres-account-owner-locks';
-import { lockUserAssignments } from './postgres-assignment-locks';
 import { deleteAccounts, deleteLockedLogins, lockLoginsForDeletion } from './postgres-login-deletion';
 import { ownerRows } from './postgres-manual-owner';
+import { removeAllBookingDataOf } from './postgres-owner-data';
 import { requireReadCommitted } from './read-committed';
-import { accountAccess, bankLogins, bookingCategories, manualAccountAccess, manualAccounts, users } from './schema';
+import { accountAccess, bankLogins, manualAccountAccess, manualAccounts, users } from './schema';
 import { tryAccountLock } from './sync-locks';
 
 async function heldLoginIds(tx: Transaction, userId: string): Promise<string[]> {
@@ -57,8 +57,7 @@ export async function deleteUserWithData(tx: Transaction, requestedId: string): 
   if (sole === 'syncRunning') return 'syncRunning';
   await deleteLockedLogins(tx, logins, ownership);
   await deleteAccounts(tx, sole);
-  await lockUserAssignments(tx, userId, null);
-  await tx.delete(bookingCategories).where(eq(bookingCategories.userId, userId));
+  await removeAllBookingDataOf(tx, userId);
   await deleteOwnedManualAccounts(tx, userId);
   await tx.delete(users).where(eq(users.id, userId));
   return 'done';
