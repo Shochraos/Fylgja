@@ -391,6 +391,17 @@ test.describe('Category', () => {
     await expect(card.getByText('€20.00', { exact: true })).toBeVisible();
     await expect(card.getByText('spent from 1–14 December', { exact: true })).toBeVisible();
     await expect(card.locator('svg [data-segment]')).toHaveCount(1);
+
+    // A month with refunds only takes the currency of the six months' spending, and without any the largest amount.
+    const refunds = [total('-500', 'CHF'), total('-90000')];
+    totals = { '2026-10': [total('10000')], '2026-11': [total('10000')], '2026-12': refunds };
+    await page.reload();
+    await expect(card.getByText('+€900.00', { exact: true })).toBeVisible();
+    await expect(card.locator('svg [data-segment]')).toHaveCount(2);
+    totals = { '2026-12': refunds };
+    await page.reload();
+    await expect(card.getByText('+€900.00', { exact: true })).toBeVisible();
+    await expect(chart(page)).toHaveCount(0);
   });
 
   test('nothing spent is confirmed only for a synced month', async ({ page }) => {

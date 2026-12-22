@@ -166,17 +166,27 @@ export function spendingCurrencies(totals: readonly SpendingTotal[]): string[] {
   return [...new Set(totals.map(({ currency }) => currency))].sort();
 }
 
-/** The currency with the largest spending (positive totals summed); ties alphabetical; `null` without totals. */
-export function chooseCurrency(totals: readonly SpendingTotal[]): string | null {
+/** The currency in which the `amount` of `totals` adds up to the most; ties alphabetical; `null` without totals. */
+function largestCurrency(totals: readonly SpendingTotal[], amount: (minor: bigint) => bigint): string | null {
   const sums = new Map<string, bigint>();
-  for (const { currency, spentMinor } of totals) {
-    const minor = BigInt(spentMinor);
-    sums.set(currency, (sums.get(currency) ?? 0n) + (minor > 0n ? minor : 0n));
-  }
+  for (const { currency, spentMinor } of totals) sums.set(currency, (sums.get(currency) ?? 0n) + amount(BigInt(spentMinor)));
   let chosen: string | null = null;
   for (const currency of spendingCurrencies(totals)) {
-    const sum = sums.get(currency) ?? 0n;
-    if (chosen === null || sum > (sums.get(chosen) ?? 0n)) chosen = currency;
+    if (chosen === null || (sums.get(currency) ?? 0n) > (sums.get(chosen) ?? 0n)) chosen = currency;
   }
   return chosen;
+}
+
+/** The currency with the largest spending (positive totals summed); ties alphabetical; `null` without totals. */
+export function chooseCurrency(totals: readonly SpendingTotal[]): string | null {
+  return largestCurrency(totals, (minor) => (minor > 0n ? minor : 0n));
+}
+
+/**
+ * The currency for a month beside the longer time it belongs to: the one with the largest spending in the month, else in
+ * all of `totals`; without spending in either, the one with the largest amount in `totals`, whatever its sign.
+ */
+export function chooseMonthCurrency(month: readonly SpendingTotal[], totals: readonly SpendingTotal[]): string | null {
+  const spentIn = [month, totals].find((some) => some.some(({ spentMinor }) => BigInt(spentMinor) > 0n));
+  return spentIn === undefined ? largestCurrency(totals, (minor) => (minor < 0n ? -minor : minor)) : chooseCurrency(spentIn);
 }

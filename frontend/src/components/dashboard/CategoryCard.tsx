@@ -19,7 +19,8 @@ import { type BankAccount, ownedBankAccounts } from '@/lib/owned-bank-accounts';
 import { coverage, monthCoverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import { overTimeMonths, type PeriodRange, periodRange } from '@/lib/spending-periods';
-import { chooseCurrency, shapeSpending } from '@/lib/spending-shape';
+import { chooseMonthCurrency, shapeSpending } from '@/lib/spending-shape';
+import { cn } from '@/lib/utils';
 import { HeadlineAmount } from './HeadlineAmount';
 
 // The dashboard's Category card: what one of the user's own categories cost
@@ -45,6 +46,7 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
   const reads = [monthly, categories];
   const failed = reads.find((read) => read.isError);
   const title = category?.name ?? 'Category';
+  const heightClassName = step <= 0 ? 'h-40' : step === 1 ? 'h-52' : 'h-72';
 
   return (
     <section aria-labelledby={headingId}>
@@ -73,7 +75,7 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
               range={range}
               accounts={ownedBankAccounts(overview)}
               today={today}
-              heightClassName={step <= 0 ? 'h-40' : step === 1 ? 'h-52' : 'h-72'}
+              heightClassName={heightClassName}
             />
           ) : failed !== undefined ? (
             <ErrorAlert
@@ -86,7 +88,7 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
           ) : (
             <div role="status" aria-busy="true" aria-label={`${title}, loading`} className="flex flex-col gap-4">
               <Skeleton className="h-8 w-40" />
-              <Skeleton className={step <= 0 ? 'h-40 w-full' : step === 1 ? 'h-52 w-full' : 'h-72 w-full'} />
+              <Skeleton className={cn('w-full', heightClassName)} />
             </div>
           )}
         </CardContent>
@@ -107,7 +109,7 @@ interface CategoryFiguresProps {
 
 /**
  * This month's figure and the six months, in the currency the category cost most in this month, or in the six months
- * when it has nothing this month. Without spending in any of them there is no chart.
+ * when it cost nothing this month. Without spending in any of them there is no chart.
  */
 function CategoryFigures({ category, monthly, range, accounts, today, heightClassName }: CategoryFiguresProps) {
   const locale = useLocale();
@@ -116,7 +118,10 @@ function CategoryFigures({ category, monthly, range, accounts, today, heightClas
     totals: totals.filter(({ categoryId }) => categoryId === category.id),
   }));
   const thisMonth = months.at(-1)?.totals ?? [];
-  const currency = chooseCurrency(thisMonth) ?? chooseCurrency(months.flatMap(({ totals }) => totals));
+  const currency = chooseMonthCurrency(
+    thisMonth,
+    months.flatMap(({ totals }) => totals),
+  );
   const covered = coverage(accounts, range, today);
   const period = `from ${rangeText(range.from, range.labelTo, locale, today)}`;
   const nothing =
