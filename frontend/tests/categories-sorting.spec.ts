@@ -151,7 +151,7 @@ test.describe('automatic categories in the transactions table', () => {
 
     failing = true;
     await pressWith(page, confirm(page, 'Bookshop Example'), 'Enter');
-    await expectToast(page, `Nothing was moved. ${messageFor('internalError')}`);
+    await expectToast(page, `Nothing was confirmed. ${messageFor('internalError')}`);
     await expect(undo(page)).toHaveCount(0);
     await expect(badge(page, 'Bookshop Example')).toBeVisible();
     await expect(confirm(page, 'Bookshop Example')).not.toHaveAttribute('aria-disabled');
@@ -315,7 +315,7 @@ test.describe('automatic categories in the transactions table', () => {
     await expect(button).toHaveCount(0);
     for (const text of ['Rent November', 'Bookshop Example', 'Testkleidung Shop']) await rowOf(page, text).getByRole('checkbox').check();
     await button.click();
-    await expectToast(page, `2 of 3 moved. ${messageFor('internalError')}`);
+    await expectToast(page, `2 of 3 confirmed. ${messageFor('internalError')}`);
     await expect(undo(page)).toHaveCount(0);
     await expect(bar.getByText('5 selected', { exact: true })).toBeVisible();
     expect(assigned(writes)).toEqual([
