@@ -25,13 +25,20 @@ export function ownGoal(userId: string, goalId: string) {
   return and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId));
 }
 
-export async function lockUser(tx: Transaction, userId: string, strength: 'key share' | 'no key update'): Promise<boolean> {
-  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for(strength);
+/** Runs the goal writes of one user one after another, so that a share change or a removal waits for one of them at most. */
+export async function lockUser(tx: Transaction, userId: string): Promise<boolean> {
+  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
   return user !== undefined;
 }
 
+/** Locks nothing when the user does not own the account. */
 async function lockBankAccount(tx: Transaction, userId: string, id: string): Promise<ChosenAccount | undefined> {
-  const [account] = await tx.select({ currency: accounts.currency }).from(accounts).where(eq(accounts.id, id)).for('key share');
+  const [account] = await tx
+    .select({ currency: accounts.currency })
+    .from(accounts)
+    .innerJoin(accountAccess, and(eq(accountAccess.accountId, accounts.id), ownerOf(userId)))
+    .where(eq(accounts.id, id))
+    .for('key share', { of: accounts });
   if (account === undefined) return undefined;
   const [owner] = await tx
     .select({ id: accountAccess.accountId })

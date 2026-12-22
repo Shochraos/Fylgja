@@ -84,7 +84,7 @@ export class PostgresGoalRule {
     const goalId = rawGoalId === null ? null : rawGoalId.toLowerCase();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      if (!(await lockUser(tx, userId, 'no key update'))) return 'userMissing';
+      if (!(await lockUser(tx, userId))) return 'userMissing';
       const tagged = tx.select({ id: goalBookings.bookingId }).from(goalBookings).where(eq(goalBookings.userId, userId));
       await lockBookingOwnership(tx, userId, tagged);
       const goals = await lockGoals(tx, userId);

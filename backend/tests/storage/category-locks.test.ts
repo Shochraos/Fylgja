@@ -164,7 +164,7 @@ describe.skipIf(!databaseAvailable)('category locks', () => {
       'commit',
       waitsOn(server.sql, [
         'delete bookings (transactionid) behind the holder',
-        'select users for key share (transactionid) behind a waiter',
+        'select users for no key update (transactionid) behind a waiter',
       ]),
     );
     expect(outcomes(results)).toEqual(['done', 'notFound']);
@@ -184,7 +184,7 @@ describe.skipIf(!databaseAvailable)('category locks', () => {
       'commit',
       waitsOn(server.sql, [
         'select booking_categories for update (transactionid) behind the holder',
-        'select users for key share (transactionid) behind a waiter',
+        'select users for no key update (transactionid) behind a waiter',
       ]),
     );
     expect(outcomes(results)).toEqual(['done', 'notFound']);
@@ -234,6 +234,27 @@ describe.skipIf(!databaseAvailable)('category locks', () => {
     );
     expect(outcomes(results)).toEqual(['done', 'notFound']);
     expect(await assignments(server.sql, alice.userId)).toEqual([]);
+  });
+
+  test('of two assignments of one user the later waits before it locks the account', async () => {
+    const fixture = await pair('twice');
+    const { server, race, categories, alice } = fixture;
+    const [booking = ''] = await seedBookings(server.sql, alice.held.accountId, days);
+    const [food, rent] = [await created(categories, alice.userId, 'Food'), await created(categories, alice.userId, 'Rent')];
+    expect(await categories.assign(alice.userId, [booking], food)).toBe('done');
+    const results = await raceWhileHeld(
+      race,
+      holdRow(alice.userId, booking),
+      (db) => new PostgresCategories(db).assign(alice.userId, [booking], null),
+      (db) => new PostgresCategories(db).assign(alice.userId, [booking], rent),
+      'commit',
+      waitsOn(server.sql, [
+        'select booking_categories for update (transactionid) behind the holder',
+        'select users for no key update (transactionid) behind a waiter',
+      ]),
+    );
+    expect(outcomes(results)).toEqual(['done', 'done']);
+    expect(await assignments(server.sql, alice.userId)).toEqual([{ booking_id: booking, category_id: rent }]);
   });
 
   test('removing a category racing removeAccount over its assigned bookings does not deadlock', async () => {

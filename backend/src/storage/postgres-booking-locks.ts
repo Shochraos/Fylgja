@@ -8,7 +8,7 @@ export function ownerOf(userId: string) {
 
 /**
  * Locks the accounts of the bookings, given by ID or as a query for their IDs, and then the user's owner rows on them, so
- * that neither an account nor its owner goes.
+ * that neither an account nor its owner goes. Accounts that the user does not own stay unlocked.
  */
 export async function lockBookingOwnership(tx: Transaction, userId: string, bookingIds: readonly string[] | SQLWrapper): Promise<void> {
   const bookingAccounts = tx
@@ -18,9 +18,10 @@ export async function lockBookingOwnership(tx: Transaction, userId: string, book
   await tx
     .select({ id: accounts.id })
     .from(accounts)
+    .innerJoin(accountAccess, and(eq(accountAccess.accountId, accounts.id), ownerOf(userId)))
     .where(inArray(accounts.id, bookingAccounts))
     .orderBy(asc(accounts.id))
-    .for('key share');
+    .for('key share', { of: accounts });
   await tx
     .select({ id: accountAccess.accountId })
     .from(accountAccess)

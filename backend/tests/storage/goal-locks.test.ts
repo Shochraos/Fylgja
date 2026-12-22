@@ -194,7 +194,7 @@ describe.skipIf(!databaseAvailable)('goal locks under a repeatable read default'
         'commit',
         waitsOn(race.sql, [
           'select goal_bookings for update (transactionid) behind the holder',
-          'select savings_goals for key share (transactionid) behind a waiter',
+          'select users for no key update (transactionid) behind a waiter',
         ]),
       );
       expect(outcomes(results)).toEqual(['done', 'notFound']);
@@ -215,7 +215,7 @@ describe.skipIf(!databaseAvailable)('goal locks under a repeatable read default'
         'commit',
         waitsOn(race.sql, [
           'select goal_bookings for update (transactionid) behind the holder',
-          'select savings_goals for update (transactionid) behind a waiter',
+          'select users for no key update (transactionid) behind a waiter',
         ]),
       );
       expect(outcomes(results)).toEqual(['done', 'done']);
@@ -235,13 +235,34 @@ describe.skipIf(!databaseAvailable)('goal locks under a repeatable read default'
         (db) => new PostgresGoalTags(db).tag(alice.userId, [booking], later),
         'commit',
         waitsOn(race.sql, [
-          'select bookings (transactionid) behind the holder',
+          'select bookings for key share (transactionid) behind the holder',
           'select users for no key update (transactionid) behind a waiter',
         ]),
       );
       expect(outcomes(results)).toEqual(['done', 'done']);
       expect(await tagsOf(race, alice.userId)).toEqual([{ booking_id: booking, goal_id: later }]);
       expect(await race.sql`select goal_id from goal_rejections where user_id = ${alice.userId}`).toEqual([{ goal_id: earlier }]);
+    });
+  });
+
+  test('of two changes of one goal the later waits before it locks the account', async () => {
+    await withRace('change-twice', async (race, alice) => {
+      const { accountId } = alice.held;
+      const goal = await seedGoal(race, alice.userId, onAccount(accountId));
+      const change = (name: string) => (db: Database) => new PostgresGoals(db).change(alice.userId, goal, { accountId, name }, now);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from savings_goals where id = ${goal} for update`,
+        change('Earlier'),
+        change('Later'),
+        'commit',
+        waitsOn(race.sql, [
+          'select savings_goals for no key update (transactionid) behind the holder',
+          'select users for no key update (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', 'done']);
+      expect(await race.sql`select name from savings_goals where id = ${goal}`).toEqual([{ name: 'Later' }]);
     });
   });
 
