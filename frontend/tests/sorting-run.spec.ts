@@ -244,6 +244,53 @@ test.describe('beside the docked panel', () => {
     await expect(sortButton(page)).not.toHaveAttribute('aria-disabled');
   });
 
+  test('a run that the server forgot is told as one that failed, not with the figures of the run before', async ({ page }) => {
+    const { api, writes } = await openPage(page, { state: { ranAt: '2026-11-17T09:00:00.000Z', set: 214, suggested: 31 } });
+    await askForRun(page, writes);
+    await expect(busyButton(page)).toBeVisible();
+    api.restart();
+    await expectToast(page, 'Bookings could not be sorted');
+    await expect(sortButton(page)).toBeVisible();
+  });
+
+  test('a run that ended between two reads refreshes the table, and the first read of a visit refreshes nothing', async ({ page }) => {
+    let syncing = true;
+    let runEnds = false;
+    let listReads = 0;
+    let listed: () => void = () => {};
+    const { api } = await openPage(page, { state: { ranAt: '2026-11-17T09:00:00.000Z' } }, ({ handlers, endRun }) => ({
+      'GET /api/bank-logins': () => ({ status: 200, json: { logins: [fixtureLogin(syncing ? 'syncing' : 'synced')] } }),
+      'GET /api/transactions': async (request) => {
+        listReads += 1;
+        const reply = await handlers['GET /api/transactions']?.(request);
+        listed();
+        return reply ?? internalError;
+      },
+      'GET /api/categories/sorting': async (request) => {
+        if (runEnds) {
+          runEnds = false;
+          await afterSync;
+          endRun(rentSet);
+        }
+        return handlers['GET /api/categories/sorting']?.(request) ?? internalError;
+      },
+    }));
+    await expect(sortButton(page)).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(listReads).toBe(1);
+
+    const afterSync = new Promise<void>((resolve) => {
+      listed = resolve;
+    });
+    api.startSyncRun();
+    runEnds = true;
+    syncing = false;
+    await expect(rent(page).getByText('Automatic', { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(500);
+    expect(listReads).toBe(3);
+    expect(await toast(page).count()).toBe(0);
+  });
+
   test('a run that outlives its sync refreshes the table without a toast', async ({ page }) => {
     let syncing = true;
     const { api } = await openPage(page, {}, () => ({
@@ -267,8 +314,10 @@ test.describe('beside the docked panel', () => {
     await askForRun(page, writes);
     await expect(busyButton(page)).toBeVisible();
     const read = page.waitForResponse((response) => response.url().endsWith('/api/categories/sorting'));
-    api.endRun({ counts: { set: 5, suggested: 0 } });
+    api.endRun({ ...rentSet, counts: { set: 5, suggested: 0 } });
     await read;
+    // What the first one sorted shows while the second one goes.
+    await expect(rent(page).getByText('Automatic', { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(busyButton(page)).toBeVisible();
     expect(await toast(page).count()).toBe(0);
     api.endRun({ counts: { set: 0, suggested: 31 } });
@@ -276,16 +325,26 @@ test.describe('beside the docked panel', () => {
   });
 
   test('leaving the page drops the toast, and coming back shows the current state', async ({ page }) => {
-    const { api, writes } = await openPage(page);
+    let listReads = 0;
+    const { api, writes } = await openPage(page, {}, ({ handlers }) => ({
+      'GET /api/transactions': (request) => {
+        listReads += 1;
+        return handlers['GET /api/transactions']?.(request) ?? internalError;
+      },
+    }));
     await askForRun(page, writes);
     await expect(busyButton(page)).toBeVisible();
     const views = page.getByRole('navigation', { name: 'Views' });
     await views.getByRole('link', { name: 'Goals' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Goals');
     api.endRun(rentSet);
+    listReads = 0;
     await views.getByRole('link', { name: 'Categories' }).click();
     await expect(rent(page).getByText('Automatic', { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(sortButton(page)).toBeVisible();
+    // The page has read the bookings on its way in; its first read of the state asks for them no second time.
+    await page.waitForTimeout(500);
+    expect(listReads).toBe(1);
     expect(await toast(page).count()).toBe(0);
   });
 });

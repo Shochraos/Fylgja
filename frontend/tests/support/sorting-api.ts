@@ -23,8 +23,13 @@ export interface SortingApi {
   readonly categories: CategoryApi;
   /** Starts a run as a sync does, without a request of the page. */
   startSyncRun(): void;
-  /** Ends the oldest open run with what it sorted, or with `'failed'`. Throws while no run is open: wait for its request first. */
+  /**
+   * Ends the oldest open run with what it sorted, or with `'failed'`. While the switch is off, a sync's run stores nothing and
+   * one for older bookings no suggestions. Throws while no run is open: wait for its request first.
+   */
   endRun(result: RunResult | 'failed'): void;
+  /** Forgets the open runs and that the last one failed, as a server does that starts again. */
+  restart(): void;
 }
 
 const sizeOf = (bookings: object = {}) => Object.keys(bookings).length;
@@ -45,6 +50,7 @@ export function sortingApi({ today, sorted = {}, state: initial = {} }: SortingA
     ...initial,
   };
   const open: ('sync' | 'older')[] = [];
+  let storedRuns = 0;
 
   const handlers: MockApi = {
     ...categories.handlers,
@@ -68,14 +74,23 @@ export function sortingApi({ today, sorted = {}, state: initial = {} }: SortingA
     categories,
     startSyncRun: () => void open.push('sync'),
     endRun: (result) => {
-      if (open.shift() === undefined) throw new Error('No sorting run is open.');
+      const kind = open.shift();
+      if (kind === undefined) throw new Error('No sorting run is open.');
       if (result === 'failed') {
         state = { ...state, failed: true };
         return;
       }
-      categories.sort(result);
-      const counts = result.counts ?? { set: sizeOf(result.set), suggested: sizeOf(result.suggested) };
-      state = { ...state, ...counts, failed: false, ranAt: `${today}T09:00:00.000Z` };
+      state = { ...state, failed: false };
+      if (kind === 'sync' && !state.enabled) return;
+      const { set = {}, suggested = {}, counts = { set: sizeOf(set), suggested: sizeOf(suggested) } } = result;
+      categories.sort({ set, suggested: state.enabled ? suggested : {} });
+      storedRuns += 1;
+      const ranAt = new Date(Date.parse(`${today}T09:00:00.000Z`) + storedRuns * 1_000).toISOString();
+      state = { ...state, set: counts.set, suggested: state.enabled ? counts.suggested : 0, ranAt };
+    },
+    restart: () => {
+      open.length = 0;
+      state = { ...state, failed: false };
     },
   };
 }

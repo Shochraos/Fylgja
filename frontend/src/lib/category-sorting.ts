@@ -79,6 +79,7 @@ export function useSortOlderBookings() {
       const status: number = response.status;
       if (status !== 202) throw await apiError(response);
     },
+    onMutate: (): RunContext => ({ ranAt: queryClient.getQueryData<CategorySorting>(categorySortingQueryKey)?.ranAt ?? null }),
     onSuccess: () => {
       // The run counts as going until a read that started after the request says otherwise.
       void queryClient.cancelQueries({ queryKey: categorySortingQueryKey });
@@ -89,7 +90,12 @@ export function useSortOlderBookings() {
   return { ask: () => request.mutate(), asking: useIsMutating({ mutationKey: runRequestKey }) > 0 };
 }
 
-export interface RunRequest {
+interface RunContext {
+  /** When the last stored run had ended before the request; `null` when there was none. */
+  readonly ranAt: string | null;
+}
+
+export interface RunRequest extends RunContext {
   /** Rises with every request. */
   readonly id: number;
   readonly status: 'idle' | 'pending' | 'success' | 'error';
@@ -100,6 +106,11 @@ export interface RunRequest {
 export function useNewestRunRequest(): RunRequest | undefined {
   return useMutationState({
     filters: { mutationKey: runRequestKey },
-    select: ({ mutationId, state }): RunRequest => ({ id: mutationId, status: state.status, error: state.error }),
+    select: ({ mutationId, state }): RunRequest => ({
+      id: mutationId,
+      status: state.status,
+      error: state.error,
+      ranAt: (state.context as RunContext | undefined)?.ranAt ?? null,
+    }),
   }).at(-1);
 }
