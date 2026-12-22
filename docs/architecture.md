@@ -80,8 +80,11 @@ Writes that lock rows of several tables take their blocking locks in one order, 
 
 Rules within that order:
 
-- Category assignment and goal tagging lock the caller's owner rows `for share`. A share change or a revoke locks the access row of the user it concerns `for update`, and the removal of an account locks all access rows of that account `for update`.
-- User deletions are serialized by the admin-row lock in `postgres-user-admin.ts`, their only caller.
+- Category assignment and goal tagging lock the caller's owner rows `for share`. Before that they lock the accounts through a join on those rows, as the goal writes do, so a request on an account the caller does not own locks nothing of it.
+- Category assignments and all goal writes take the caller's `users` row `for no key update` first, so those of one user run one after another, and a share change or a removal waits for one of them at most.
+- A share change or a revoke locks the access row of the user it concerns `for update`, and the removal of an account locks all access rows of that account `for update`.
+- `postgres-user-admin.ts` locks the admins and the user it changes. A change of admin rights or of the disabled state takes `for no key update`, which does not wait for the open writes of these users.
+- A user deletion first disables the user in a transaction of its own, which ends their sessions. It then takes the same rows `for update`, and that lock serializes the deletions. This module is the only caller of `postgres-user-deletion.ts`.
 - `postgres-booking-locks.ts` holds the locks an assignment and a goal tag take on the bookings, their accounts and the user's owner rows on them. `postgres-assignment-locks.ts` locks a category's assignments with their accounts and bookings.
 - `postgres-account-owner-locks.ts` locks accounts and then their access rows once, in id order, for removal and deletion.
 
@@ -96,8 +99,8 @@ Exceptions:
 
 **Savings goals** (`postgres-goal-locks.ts`) take their locks in this order:
 
-1. The user's `users` row: `for no key update` in a create, which counts against the limit of 50, in a tag write and in a rule run, else `for key share`
-2. The bank accounts by id, and then the user's owner rows on them, or the manual account
+1. The user's `users` row `for no key update`, under which a create also counts against the limit of 50
+2. The bank accounts by id that the user owns, and then the user's owner rows on them, or the manual account
 3. The goals by id
 4. The bookings by id
 5. Their tags by booking id
@@ -187,11 +190,12 @@ The share change, the revoke and `postgres-account-detach.ts` call `postgres-own
 | `postgres-spending-reads.ts` | Spending rows per month for the accounts a user owns. |
 | `postgres-transaction-reads.ts` | One page of the booked and pending entries of the accounts a user owns, chosen as `postgres-spending-reads.ts` chooses them. One SQL `union all` filters, orders and pages them, with the count per filter and the month's uncategorised count. |
 | `pending-entry-day.ts` | Places every pending entry on today for both reads, whatever date the bank gave it. |
+| `pending-entry-account.ts` | Leaves the pending entries of an account that no bank login syncs out of both reads and of the net worth reads, because no sync replaces them any more. |
 | `postgres-booking-export.ts` | The booked bookings of the accounts a user owns or co-owns, with that user's own category names. |
 
 ### Net worth and forecast reads
 
-- **`postgres-net-worth-reads.ts`** loads the figures for net worth per user, accounts (with the sum of their stored pending entries) and depots each in one transaction. `accountFiguresIn` and `depotFiguresIn` load the same inside a caller's transaction, and `accountHistoryIn` one account's day-balance history over its whole coverage.
+- **`postgres-net-worth-reads.ts`** loads the figures for net worth per user, accounts (with the sum of their pending entries) and depots each in one transaction. `accountFiguresIn` and `depotFiguresIn` load the same inside a caller's transaction, and `accountHistoryIn` one account's day-balance history over its whole coverage.
 - **`postgres-forecast-reads.ts`** is the one read that loads net worth, manual and spending data together, one forecast snapshot per response:
   - the account, depot and manual figures;
   - the booked sums per account, month, currency and category, and the booked bookings with their counterparty. Both cover the accounts the user owns and a login syncs, and are flagged by the user's own Transfer category;
@@ -228,8 +232,8 @@ Each user's settings live in tables that cascade from `users`:
 | `postgres-goal-rule.ts` | Runs the goal rule for one user in one transaction, and names the owners of the accounts on a bank login. |
 | `postgres-goal-reads.ts` | Loads a user's goals, their tagged bookings on accounts the user still owns and the account and manual figures, or one page of the bookings of a goal, each in one read-only repeatable-read transaction. |
 
-- **A tag write** locks the user's `users` row `for no key update`, so the tag writes of one user run one after another. Beside the goal that takes the bookings, it locks every goal they leave, because a rejection refers to that goal.
-- **A rule run** takes the same user lock, and locks the accounts of the user's tagged bookings with the owner rows and all of the user's goals. It then reads the hand-made tags. Only when a goal knows a payment does it also read the rejections and the untagged bookings on the accounts of the known payments, from their first hand-made tag on. It inserts the rule's tags 1,000 per statement.
+- **A tag write** locks, beside the goal that takes the bookings, every goal they leave, because a rejection refers to that goal.
+- **A rule run** locks the accounts of the user's tagged bookings with the owner rows and all of the user's goals. It then reads the hand-made tags. Only when a goal knows a payment does it also read the untagged bookings on the accounts of the known payments, from their first hand-made tag on, and then the rejections of the goals and bookings that match. It inserts the rule's tags 1,000 per statement.
 
 ### Manual accounts
 
@@ -280,6 +284,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `booked-entries.ts` | A month's booked entries up to today with their kinds, and its planned events of those days. |
 | `month-days.ts` | A month's days from the booked balances, today's cash and the projection, with the cash before the month and the lowest day. |
 | `day-entry-order.ts` | The order of one day's entries. |
+| `append-to-group.ts` | Grouping in time proportional to the entries, for the three modules that group bookings or days. |
 | `lowest-cash.ts` | The earliest day with the lowest known cash. |
 | `planned-events.ts` | The days of planned events. |
 | `day-spread.ts` | A monthly amount spread over the days. |
@@ -533,7 +538,7 @@ Setup, sign-in and registration pass `hashing-guard.ts` after their body checks:
 | `lib/api.ts` | The typed `hc<AppType>` client. |
 | `lib/api-errors.ts` | Reads a failure's reason code. |
 | `lib/auth-messages.ts` | The user text for an API failure. A few forms replace it for single reasons. |
-| `lib/session.ts` | The session, setup and sign-in queries and writes, and the move to sign-in or the password change on `signInRequired` or `passwordChangeRequired`. |
+| `lib/session.ts` | The session, setup and sign-in queries and writes, the move to sign-in or the password change on `signInRequired` or `passwordChangeRequired`, and the reload of a page that was loaded for another user. |
 | `lib/safe-redirect.ts` | The `?redirect=` check. |
 
 The frontend takes backend types only by `import type`: `AppType` from `backend/src/http/api`, `ApiReason` from `backend/src/http/api-reasons` and the card layout types from `backend/src/preferences/card-layout`.

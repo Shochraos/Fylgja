@@ -247,6 +247,7 @@ Numbers that can change or stand in a column use `tabular-nums`. Icons come from
 
 - Amounts use `Intl.NumberFormat` with the user's locale and the account's currency (`lib/format.ts`, and `lib/compact-amount.ts` for ranges and chart axes). An amount shown to the user is formatted from its minor units and never passes through a float; only chart coordinates and axis labels are numbers.
 - On the Dashboard, Categories, Forecast and Goals pages, format amounts with `useShownAmount` or `useShownChange` (`lib/shown-amount.ts`), or as a headline with `HeadlineAmount`. All three show `••••` while the user hides amounts. Fields the user types an amount into keep showing it, and so does the newest balance that Update balances names beside its fields.
+- While amounts are hidden, do not choose a word from a hidden number: the Depot card says "units" for every holding, because "unit" stands for exactly one.
 - Negative amounts carry a true minus (`−`, U+2212). Income and rising changes carry a plus.
 - The headline changes on the cards also have an arrow icon, which stays while amounts are hidden.
 - Account and depot numbers show only their last four characters (`••4821`). The one place with full IBANs and depot numbers is Choose accounts, where the user has to tell accounts apart.

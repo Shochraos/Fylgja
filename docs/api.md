@@ -516,7 +516,7 @@ The items:
 | --- | --- |
 | Every item | `role` and `sharedBy` as in `GET /api/accounts`. |
 | Account and depot | `lastCompleteSync`, `null` before the first one. |
-| Account | `balance`, the booked balance the bank gave at its last read (it includes that day's bookings), with `observedAt`; `afterPending`, that balance plus every pending entry stored at its last read whatever the entry's date (`null` when it has none); `monthChange` since the end of last month; `through`; `coveredFrom`, the first day of the fully read range that ends at `through` (`null` before its first read); `synced` as in `GET /api/accounts`. |
+| Account | `balance`, the booked balance the bank gave at its last read (it includes that day's bookings), with `observedAt`; `afterPending`, that balance plus every pending entry stored at its last read whatever the entry's date (`null` when it has none or no bank login syncs the account); `monthChange` since the end of last month; `through`; `coveredFrom`, the first day of the fully read range that ends at `through` (`null` before its first read); `synced` as in `GET /api/accounts`. |
 | Depot | `value` with `statementDate`, `paidIn`, `gain` and `monthChange`. |
 | Manual account | `accountKind`; `balance` from its newest entry with that entry's `day`; `paidIn` and `gain` for `securities` only; `monthChange`, which counts an unchanged balance as zero. |
 
@@ -554,7 +554,7 @@ The summed end-of-day balance of the chosen accounts.
 - **Answer:** `{ "month", "currency", "days", "previousDays", "current" }`.
   - `days` has each day of `month`, and `previousDays` each day of the month before. A day is `null` when any chosen account has no balance for it.
   - `current` is the sum of the current balances with the oldest `observedAt`, or `null` when any chosen account has no current balance.
-  - `afterPendingMinor` of `current` adds the stored pending entries of those accounts, and is `null` when none of them has any. `days` and `previousDays` never include pending entries.
+  - `afterPendingMinor` of `current` adds the pending entries of those accounts that a bank login syncs, and is `null` when none of them has any. `days` and `previousDays` never include pending entries.
   - With no account chosen, `currency`, `current` and every day are `null`.
 - **Refusals:** `notFound` for an account ID you cannot read. Accounts in more than one currency answer `invalidRequest`.
 
@@ -583,6 +583,7 @@ Lists the booked and pending entries of the accounts you own or co-own, one page
   - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that you have not put into a category, whatever the other parameters are.
 - **Rules:**
   - A booked entry's day is its booking date. A pending entry counts on today in Europe/Berlin, whatever its booking or value date, and the answer keeps both dates as the bank gave them. A period that does not hold today therefore lists no pending entry.
+  - The pending entries of a [detached account](#joint-accounts-and-their-bank-login) are left out.
   - The order is by day. On the same day, pending entries come first for `newest`. Further ties list booked entries by descending booking ID and pending entries by account ID, then position. `oldest` is the exact reverse of `newest`.
 - **Refusals:** `notFound` for an account ID you do not own.
 
@@ -660,7 +661,7 @@ What your own accounts spent per category in a period, placed by booking date.
   - Transfer is left out everywhere, and so is a sum of zero. Categorised inflows stay in their category's net.
   - Totals are per currency and never converted.
   - With `pending=true`, outgoing pending entries are added as Uncategorized totals with `"pending": true`, and incoming ones to `uncategorizedIncome` with `"pending": true`.
-  - A pending entry counts on today in Europe/Berlin, whatever its booking or value date, so only a period or month that holds today includes pending entries.
+  - A pending entry counts on today in Europe/Berlin, whatever its booking or value date, so only a period or month that holds today includes pending entries. Those of a [detached account](#joint-accounts-and-their-bank-login) are left out.
 - **Refusals:** `notFound` for an account ID you do not own.
 
 #### `GET /api/spending/monthly`
@@ -1127,7 +1128,8 @@ Shows the settings in [`config.yaml`](configuration.md).
 
 - **Request:** no body.
 - **Answer:** `204`.
-- **Refusals:** `notFound`, `selfAction`, `lastAdmin`; `syncRunning` while a run or another change uses one of the user's bank logins or an account the deletion would remove.
+- **Rules:** the server disables the user first, which ends their sessions, and then deletes them.
+- **Refusals:** `notFound`, `selfAction`, `lastAdmin`; `syncRunning` while a run or another change uses one of the user's bank logins or an account the deletion would remove. The user can then already be disabled. Repeat the deletion, or enable them again.
 
 ## Sharing
 
@@ -1173,6 +1175,7 @@ When a co-owner is demoted to viewer or revoked, their categories and goal tags 
 | Its last owner removes it, deletes its bank login or is deleted | It is deleted with its history; viewers do not keep it. |
 
 - **A detached account** keeps its bookings, balances, checkpoint and its co-owners' categories, goals and goal tags. No bank login syncs it, no run reads it and its `synced` is `false`. An unfinished run of it is closed as interrupted.
+- **Its pending entries** no longer count or show, because no sync replaces them any more. Only `GET /api/accounts/:id/pending` still answers those of the last read.
 - **Deleting a user** also deletes every detached account that user was the last owner of.
 - **Depots and manual accounts** have one owner, so deleting them, their bank login or their owner deletes them for their viewers too.
 - **A share whose sharer was deleted** stays, with `sharedBy: null`.
