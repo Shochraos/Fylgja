@@ -607,7 +607,7 @@ The frontend takes backend types only by `import type`: `AppType` from `backend/
 | Page | Components | Reads, writes and rules in `lib/` |
 | --- | --- | --- |
 | Dashboard | `components/dashboard/` | `dashboard-reads.ts`, `view-options.ts` |
-| Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (the assignment toasts and their Undo), `goal-tagging.ts`, `spending-flow.ts` |
+| Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (assigning, confirming and Undo with their toasts), `category-sorting.ts` (the switch and the runs of automatic categories), `goal-tagging.ts`, `spending-flow.ts` |
 | Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `day-transactions.ts`, and `dashboard-reads.ts` for the calendar's days; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `forecast-tile-line.ts`, `forecast-entry-keys.ts`, `forecast-currency.ts`, `forecast-amount-input.ts`, `return-input.ts`, `event-form.ts` and `event-occurrence.ts` |
 | Goals | `components/goals/` | `goal-reads.ts`, `goal-writes.ts`; without I/O `goal-accounts.ts`, `goal-form.ts` and `goal-figures.ts` |
 | Settings | `components/settings/` | See [Settings and administration](#settings-and-administration) |
@@ -670,7 +670,7 @@ These cards of `components/dashboard/` show data that another page or card shows
 | Account (`AccountCard.tsx`) | One owned bank account with the overview's balance (and its balance after pending while something is pending), and this month's balance line and newest entries from the dashboard's cash-balance and transactions reads for that account. |
 | Depot (`DepotCard.tsx`) | One depot of the overview, shared ones included (`lib/depot-card-depots.ts`), with the overview's value and the holdings of its newest statement. `lib/decimal-text.ts` formats their quantities from the decimal strings. |
 | Category (`CategoryCard.tsx`) | One of the user's own categories: this month's figure and the last six months, both from one `GET /api/spending/monthly`, with the Categories page's rules (`lib/spending-shape.ts`, `lib/spending-coverage.ts`) and its Over time chart for that category alone. |
-| To sort (`ToSortCard.tsx`) | Counts this month's bookings without a category from the transactions read, lists the newest five at its large size, and links to `/categories?filter=uncategorized`. |
+| To sort (`ToSortCard.tsx`) | Counts this month's bookings without a category from the transactions read, lists the newest five at its large size, each with its suggested category to accept, and links to `/categories?filter=uncategorized`. |
 | Spending this month (`MonthSpendingCard.tsx`) | Share and Ranking for the current month with the Categories page's stored options. It shares `hooks/use-period-spending.ts` (the period's figures), the donut, `SpendingRanking.tsx` (the ranking with its comparison read) and `NoSpending.tsx` with that page's `SpendingCharts.tsx`. |
 | Net worth forecast (`NetWorthForecastCard.tsx`) | The forecast at the Forecast page's stored horizon for the dashboard's trend accounts and counted buckets. It shares `ForecastChange.tsx`, `ForecastWithHistory.tsx` (the chart with its history read) and `NoForecast.tsx` with that page, and sends no forecast read for accounts the forecast refuses. |
 
@@ -679,8 +679,9 @@ The last two read the other page's options themselves, so the dashboard does not
 ### Categories page
 
 - **Spending charts:** Share, Ranking, Over time, Map and Flow, and the transactions table, read one period held by the route. The income, Total, spending and Saved or From savings nodes of Flow come from `lib/spending-flow.ts`.
-- **Transactions table:** it has the category picker and the bulk bar. It waits for the savings goals of its rows (`lib/goal-tagging.ts`), whose controls come from `components/goals/`.
-- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change hue and delete, with this month's figures per category) and the two chart options saved through `lib/view-options.ts`.
+- **Transactions table:** `CategoryCell` shows a row's category, its suggestion and Confirm for an automatic one, and the bulk bar acts on the ticked rows. Undo sends the `source` of each automatic category, so it comes back as automatic. The table waits for the savings goals of its rows (`lib/goal-tagging.ts`), whose controls come from `components/goals/`.
+- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change hue and delete, with this month's figures per category), the automatic categories and the two chart options saved through `lib/view-options.ts`.
+- **Sorting runs:** `hooks/use-sorting-run.ts` follows them on the page, because the panel can close while a run goes. While one goes, `lib/category-sorting.ts` reads the state again every second. At the end the page reads the transactions, the spending and the forecast again. Only a run that was asked for on this visit shows its result as a toast.
 - **`/categories?filter=uncategorized`:** the route takes the parameter off the URL and starts the transactions table over with that filter in the current month. `hooks/use-arrival.ts` focuses its heading and keeps it in view while the cards above load, until the user acts.
 
 ### Forecast page
@@ -728,7 +729,7 @@ The board shows the active and the archived goals with their cards. Dialogs add,
 
 ### Focus
 
-`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board.
+`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away.
 
 ### Colours
 
