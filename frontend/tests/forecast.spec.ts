@@ -45,7 +45,7 @@ function storedForecastOptions(initial: ForecastViewOptions) {
 }
 
 test('the panel toggle saves panelOpen in the forecast options, and a reload keeps the panel closed', async ({ page }) => {
-  const stored = storedForecastOptions({ panelOpen: true, horizon: 12, layout: null });
+  const stored = storedForecastOptions({ panelOpen: true, horizon: 12, calendarEntries: 'recurring', layout: null });
   const api = await mockApi(page, stored.handlers);
   await page.goto('/forecast');
   await expect(panel(page)).toBeVisible();
@@ -55,7 +55,12 @@ test('the panel toggle saves panelOpen in the forecast options, and a reload kee
   await expect(panel(page)).toHaveCount(0);
   await expect
     .poll(() => api.writes.map(({ method, path, body }) => ({ request: `${method} ${path}`, body })))
-    .toEqual([{ request: 'PUT /api/preferences/views/forecast', body: { panelOpen: false, horizon: 12, layout: null } }]);
+    .toEqual([
+      {
+        request: 'PUT /api/preferences/views/forecast',
+        body: { panelOpen: false, horizon: 12, calendarEntries: 'recurring', layout: null },
+      },
+    ]);
 
   const readsBefore = stored.store.reads;
   await page.reload();
@@ -180,7 +185,12 @@ test.describe('summary', () => {
     await horizon(page).getByRole('radio', { name: '24 months' }).click();
     await expect
       .poll(() => api.writes.map(({ method, path, body }) => ({ request: `${method} ${path}`, body })))
-      .toEqual([{ request: 'PUT /api/preferences/views/forecast', body: { panelOpen: true, horizon: 24, layout: null } }]);
+      .toEqual([
+        {
+          request: 'PUT /api/preferences/views/forecast',
+          body: { panelOpen: true, horizon: 24, calendarEntries: 'recurring', layout: null },
+        },
+      ]);
     await expect
       .poll(() => reads)
       .toContainEqual({ months: '24', accounts: defaultTrendAccounts, investments: 'true', liabilities: 'true' });
@@ -307,11 +317,12 @@ const dayMonth = (day: string) => intlDay(day, { day: 'numeric', month: 'long' }
 const monthName = (month: string) => intlDay(`${month}-01`, { month: 'long' });
 
 /** The legend's label of each entry kind. */
-const kindLabels: Record<ForecastEntry['kind'], string> = {
+const kindLabels: Record<ReadyDay['entries'][number]['kind'], string> = {
   income: 'Income',
   payment: 'Recurring payment',
   transfer: 'Transfer to your own account',
   planned: 'Planned event',
+  other: 'Other booking',
 };
 
 /** A projected day's screen-reader sentence: each entry with its kind. */
@@ -442,7 +453,7 @@ test.describe('month grid and calendar', () => {
     ).toBeVisible();
 
     const lowestDay = answer.days.find(({ day }) => day === lowest.day);
-    const otherDay = answer.days.find(({ day, cashMinor }) => cashMinor !== null && day !== lowest.day);
+    const otherDay = answer.days.find(({ day, booked }) => !booked && day !== lowest.day);
     if (lowestDay === undefined || otherDay === undefined) throw new Error('The fixture month has projected days.');
     const lowCell = dayCell(page, daySentence(lowestDay, true));
     await expect(lowCell).toHaveCount(1);
@@ -477,7 +488,8 @@ test.describe('month grid and calendar', () => {
     await page.goto('/forecast');
 
     const kinds = kindLabels;
-    const listed = answer.days.flatMap(({ day, cashMinor, entries }) =>
+    const projected = answer.days.filter(({ booked }) => !booked);
+    const listed = projected.flatMap(({ day, cashMinor, entries }) =>
       entries.map((entry) => ({ entry, cashMinor: cashMinor ?? '0', day })),
     );
     expect(listed.map(({ entry }) => entry.kind)).toEqual(['payment', 'transfer', 'planned', 'income']);
@@ -505,14 +517,14 @@ test.describe('month grid and calendar', () => {
       await expect(grid.getByText(signedEuros(entry.amountMinor), { exact: true })).toBeVisible();
     }
     // The chips are hidden from screen readers, so each day's sentence names every entry's kind.
-    for (const day of answer.days.filter(({ entries }) => entries.length > 0)) {
+    for (const day of projected.filter(({ entries }) => entries.length > 0)) {
       await expect(dayCell(page, daySentence(day, day.day === answer.lowest?.day))).toHaveCount(1);
     }
     await expect(grid.getByText(/: Salary, Income \+/)).toHaveCount(1);
   });
 
   test('a smaller horizon that drops the chosen month returns the calendar to the current month', async ({ page }) => {
-    const stored = storedForecastOptions({ panelOpen: true, horizon: 24, layout: null });
+    const stored = storedForecastOptions({ panelOpen: true, horizon: 24, calendarEntries: 'recurring', layout: null });
     const days = daysApi();
     await mockApi(page, { ...forecastApi({ today }).handlers, ...days.handlers, ...stored.handlers });
     await page.goto('/forecast');
@@ -544,7 +556,7 @@ test.describe('month grid and calendar', () => {
     const answer = readyDays(month);
     const { lowest } = answer;
     const projected = answer.days.find(
-      ({ cashMinor, entries }) => cashMinor !== null && entries.length === 0 && cashMinor !== lowest?.amountMinor,
+      ({ booked, cashMinor, entries }) => !booked && entries.length === 0 && cashMinor !== lowest?.amountMinor,
     );
     if (lowest === null || projected === undefined) throw new Error('The fixture month has projected days.');
     await mockApi(page, {

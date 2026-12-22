@@ -47,6 +47,7 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, step }: F
   const next = forecast.months[index + 1]?.month;
   const title = formatMonth(month, locale, 'long');
   const ready = days.data?.status === 'ready' ? days.data : undefined;
+  const projected = ready?.days.filter((day) => !day.booked) ?? [];
 
   return (
     <section aria-labelledby={headingId}>
@@ -95,10 +96,10 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, step }: F
               <div className="flex flex-col gap-4">
                 <Legend />
                 <MonthDays month={month} days={ready} headingId={headingId} />
-                <ForecastAgenda month={month} days={ready.days} currency={ready.currency} alone={false} />
+                <ForecastAgenda month={month} days={projected} currency={ready.currency} alone={false} />
               </div>
             ) : (
-              <ForecastAgenda month={month} days={ready.days} currency={ready.currency} alone />
+              <ForecastAgenda month={month} days={projected} currency={ready.currency} alone />
             )
           ) : days.data?.status === 'notEnoughHistory' ? (
             <p className="text-sm text-muted-foreground">Not enough history yet</p>
@@ -165,7 +166,7 @@ interface MonthDaysProps {
 function MonthDays({ month, days, headingId }: MonthDaysProps) {
   const locale = useLocale();
   const weeks = calendarWeeks(month);
-  const byDay = new Map(days.days.map((day) => [day.day, day]));
+  const projected = new Map(days.days.filter((day) => !day.booked).map((day) => [day.day, day]));
 
   return (
     <div>
@@ -176,7 +177,7 @@ function MonthDays({ month, days, headingId }: MonthDaysProps) {
       </ol>
       <ol aria-labelledby={headingId} className="grid grid-cols-7 gap-px border-y bg-border">
         {weeks.flat().map(({ day, inMonth }) => {
-          const figures = byDay.get(day);
+          const figures = projected.get(day);
           return inMonth ? (
             <ForecastDay
               key={day}

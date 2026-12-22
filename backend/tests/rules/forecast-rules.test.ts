@@ -19,6 +19,7 @@ function booking(
   texts: { counterparty?: string; description?: string; transfer?: boolean; accountId?: string } = {},
 ): HistoryBooking {
   return {
+    id: `${texts.accountId ?? 'cash'} ${bookingDate} ${amountMinor}`,
     accountId: texts.accountId ?? 'cash',
     bookingDate,
     amountMinor,

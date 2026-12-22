@@ -110,7 +110,7 @@ test('the slider and the toggle show one horizon, and a slider step or drag save
   const reads = summaryReads(page);
   const api = await mockApi(page, {
     ...forecastApi({ today }).handlers,
-    ...storedForecastOptions({ panelOpen: true, horizon: 5, layout: null }),
+    ...storedForecastOptions({ panelOpen: true, horizon: 5, calendarEntries: 'recurring', layout: null }),
   });
   await page.goto('/forecast');
 

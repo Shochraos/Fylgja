@@ -67,6 +67,9 @@ const entry = z.object({
   sourceId: z.string(),
 });
 
+/** `other` is a booking outside every monthly entry; only booked days have it. */
+const dayEntry = entry.extend({ kind: z.enum([...entry.shape.kind.options, 'other']) });
+
 const basis = z.object({
   basis: z.enum(spendingBases),
   available: z.boolean(),
@@ -104,6 +107,7 @@ const readyForecast = z.object({
   status: z.literal('ready'),
   currency: z.string(),
   today: calendarDate,
+  firstMonth: z.string(),
   start: z.object({ netWorthMinor: amountMinor, cashMinor: amountMinor, investmentsMinor: amountMinor }),
   missing: z.array(z.string()),
   bases: z.array(basis),
@@ -134,7 +138,8 @@ export const daysResponse = z.discriminatedUnion('status', [
     status: z.literal('ready'),
     currency: z.string(),
     month: z.string(),
-    days: z.array(z.object({ day: calendarDate, cashMinor: amountMinor.nullable(), entries: z.array(entry) })),
+    startMinor: amountMinor.nullable(),
+    days: z.array(z.object({ day: calendarDate, booked: z.boolean(), cashMinor: amountMinor.nullable(), entries: z.array(dayEntry) })),
     lowest: dayAmount.nullable(),
   }),
 ]);

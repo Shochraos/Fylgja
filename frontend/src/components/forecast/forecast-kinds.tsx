@@ -1,8 +1,8 @@
-import { ArrowDownLeftIcon, ArrowRightLeftIcon, FlagIcon, type LucideIcon, RepeatIcon } from 'lucide-react';
+import { ArrowDownLeftIcon, ArrowRightLeftIcon, FlagIcon, type LucideIcon, ReceiptTextIcon, RepeatIcon } from 'lucide-react';
 import type { ForecastDays } from '@/lib/dashboard-reads';
 import { cn } from '@/lib/utils';
 
-// How the forecast calendar marks the kind of a scheduled entry: a label, an
+// How the forecast calendar marks the kind of an entry: a label, an
 // icon, and the tones of its chip and its dot. The icon keeps the kinds apart
 // without colour.
 
@@ -44,9 +44,16 @@ export const entryKinds: Readonly<Record<EntryKind, KindLook>> = {
     tone: 'text-muted-foreground',
   },
   planned: { label: 'Planned event', Icon: FlagIcon, chip: 'bg-chart-5/15 text-foreground', dot: 'bg-chart-5', tone: 'text-chart-5' },
+  other: {
+    label: 'Other booking',
+    Icon: ReceiptTextIcon,
+    chip: 'bg-muted text-muted-foreground',
+    dot: 'bg-muted-foreground/50',
+    tone: 'text-muted-foreground',
+  },
 };
 
-/** The legend's order. */
+/** The legend's order; it leaves out `other`, which only booked days have. */
 export const kindOrder: readonly EntryKind[] = ['income', 'payment', 'transfer', 'planned'];
 
 interface KindIconProps {

@@ -32,7 +32,8 @@ export function createForecastReadRoutes(context: AppContext) {
     .get(
       '/days',
       describeRoute({
-        summary: 'Forecast the daily cash of one month, from the current month up to 36 months ahead',
+        summary:
+          'List the daily cash and entries of one month, booked up to today and forecast after it, from the first covered month up to 36 months ahead',
         responses: { 200: describedJson('Forecast days', daysResponse), ...failureResponses(...readFailures) },
       }),
       signedIn,

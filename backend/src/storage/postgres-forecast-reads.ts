@@ -61,6 +61,7 @@ function historyBookings(tx: Transaction, userId: string, ids: readonly string[]
   const joins = userCategories(userId);
   return tx
     .select({
+      id: bookings.id,
       accountId: bookings.accountId,
       bookingDate: bookings.bookingDate,
       amountMinor: bookings.amountMinor,

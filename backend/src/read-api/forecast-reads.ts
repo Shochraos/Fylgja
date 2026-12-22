@@ -1,21 +1,23 @@
 import { accountDay } from '../banking/fints/checks';
-import { daysOfMonth, isCalendarMonth, monthOf, monthRange, previousMonth } from '../dates/calendar-month';
+import { isCalendarMonth, monthOf, monthRange } from '../dates/calendar-month';
+import { bookedEntries } from '../forecast/booked-entries';
 import { forecast } from '../forecast/forecast-projection';
-import { type ForecastDay, type ForecastResult, forecastMonths, type ScheduledEntry } from '../forecast/forecast-types';
+import { type ForecastInput, type ForecastResult, forecastMonths, type ScheduledEntry } from '../forecast/forecast-types';
+import { type MonthDays, monthDays } from '../forecast/month-days';
+import { detectionSince } from '../forecast/recurring-payments';
 import type { NetWorthOptions } from '../net-worth/figures';
-import type { PostgresForecastReads } from '../storage/postgres-forecast-reads';
-import { forecastInput, type InputRefusal } from './forecast-input';
+import type { ForecastSnapshot, PostgresForecastReads } from '../storage/postgres-forecast-reads';
+import { forecastInput, type InputRefusal, type InputRequest } from './forecast-input';
 
 type Snapshots = Pick<PostgresForecastReads, 'snapshot'>;
 
 export const upcomingLimit = { min: 1, max: 20, fallback: 5 } as const;
 
-/** Booked history is read from the first day of the month this many months before today's. */
-const historyMonthsBack = 13;
-
 const everythingCounted: NetWorthOptions = { investments: true, liabilities: true };
 
 export type NotEnoughHistory = Extract<ForecastResult, { status: 'notEnoughHistory' }>;
+
+type ReadyForecast = Extract<ForecastResult, { status: 'ready' }>;
 
 type Accounts = readonly string[] | undefined;
 
@@ -34,21 +36,13 @@ export interface UpcomingQuery {
   readonly accounts?: Accounts;
 }
 
-export interface CashDay {
-  readonly day: string;
-  readonly cashMinor: bigint | null;
-  readonly entries: readonly ScheduledEntry[];
-}
-
 export type DaysForecast =
   | NotEnoughHistory
-  | {
+  | (MonthDays & {
       readonly status: 'ready';
       readonly currency: string;
       readonly month: string;
-      readonly days: readonly CashDay[];
-      readonly lowest: { readonly day: string; readonly amountMinor: bigint } | null;
-    };
+    });
 
 export type UpcomingForecast =
   | NotEnoughHistory
@@ -59,32 +53,32 @@ export type UpcomingForecast =
       readonly nextIncome: ScheduledEntry | null;
     };
 
-function historySince(today: string): string {
-  let month = monthOf(today);
-  for (let index = 0; index < historyMonthsBack; index += 1) month = previousMonth(month);
-  return `${month}-01`;
-}
-
-/** How many months after today's the month lies, when it is today's month up to the longest horizon later. */
+/** How many months the forecast must list after today's to reach the month, 0 for an earlier one; none beyond the longest horizon. */
 function monthsAhead(today: string, month: string): number | undefined {
   if (!isCalendarMonth(month)) return undefined;
-  const ahead = monthRange(monthOf(today), month).length - 1;
-  return ahead >= 0 && ahead <= forecastMonths.max ? ahead : undefined;
+  const ahead = Math.max(0, monthRange(monthOf(today), month).length - 1);
+  return ahead <= forecastMonths.max ? ahead : undefined;
 }
 
-/** Every day of the month with the projected cash after today, and the month's earliest lowest day. */
-function cashDays(days: readonly ForecastDay[], currency: string, month: string): DaysForecast {
-  const inMonth = days.filter((day) => monthOf(day.day) === month);
-  const byDay = new Map(inMonth.map((day) => [day.day, day]));
-  let lowest: ForecastDay | undefined;
-  for (const day of inMonth) if (!lowest || day.cashMinor < lowest.cashMinor) lowest = day;
-  return {
-    status: 'ready',
-    currency,
+/** The rules' input without the bookings a snapshot for an earlier month holds from before the forecast's own first day. */
+function inputFrom(snapshot: ForecastSnapshot, request: InputRequest): ForecastInput | InputRefusal {
+  const since = detectionSince(request.today);
+  return forecastInput({ ...snapshot, bookings: snapshot.bookings.filter((booking) => booking.bookingDate >= since) }, request);
+}
+
+/** The month's booked and projected days on the cash accounts of a forecast that reaches the month. */
+function daysFrom(snapshot: ForecastSnapshot, input: ForecastInput, result: ReadyForecast, month: string): MonthDays {
+  const { today, currency } = result;
+  const cashIds = new Set(input.cashAccounts.map((account) => account.id));
+  const bookings = snapshot.bookings.filter((booking) => booking.currency === currency && cashIds.has(booking.accountId));
+  return monthDays({
     month,
-    days: daysOfMonth(month).map((day) => ({ day, cashMinor: byDay.get(day)?.cashMinor ?? null, entries: byDay.get(day)?.entries ?? [] })),
-    lowest: lowest ? { day: lowest.day, amountMinor: lowest.cashMinor } : null,
-  };
+    today,
+    todayMinor: result.start.cashMinor,
+    histories: snapshot.accounts.filter((account) => cashIds.has(account.id)).map((account) => account.history),
+    projected: result.days,
+    booked: bookedEntries({ month, today, currency, bookings, events: snapshot.events }),
+  });
 }
 
 /** Composes one snapshot and the forecast rules for each forecast route. */
@@ -104,11 +98,15 @@ export class ForecastReads {
   async days(userId: string, query: DaysQuery): Promise<DaysForecast | InputRefusal> {
     const today = accountDay(this.#clock());
     const month = query.month ?? monthOf(today);
-    const ahead = monthsAhead(today, month);
-    if (ahead === undefined) return 'invalidRequest';
-    const result = await this.#run(userId, today, ahead, query.accounts, everythingCounted);
-    if (typeof result === 'string' || result.status === 'notEnoughHistory') return result;
-    return cashDays(result.days, result.currency, month);
+    const months = monthsAhead(today, month);
+    if (months === undefined) return 'invalidRequest';
+    const snapshot = await this.#snapshots.snapshot(userId, detectionSince(month < monthOf(today) ? `${month}-01` : today));
+    const input = inputFrom(snapshot, { today, months, accounts: query.accounts, options: everythingCounted });
+    if (typeof input === 'string') return input;
+    const result = forecast(input);
+    if (result.status === 'notEnoughHistory') return result;
+    if (month < result.firstMonth) return 'invalidRequest';
+    return { status: 'ready', currency: result.currency, month, ...daysFrom(snapshot, input, result, month) };
   }
 
   async upcoming(userId: string, query: UpcomingQuery): Promise<UpcomingForecast | InputRefusal> {
@@ -130,7 +128,7 @@ export class ForecastReads {
     accounts: Accounts,
     options: NetWorthOptions,
   ): Promise<ForecastResult | InputRefusal> {
-    const snapshot = await this.#snapshots.snapshot(userId, historySince(today));
+    const snapshot = await this.#snapshots.snapshot(userId, detectionSince(today));
     const input = forecastInput(snapshot, { today, months, accounts, options });
     return typeof input === 'string' ? input : forecast(input);
   }

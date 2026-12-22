@@ -1,4 +1,4 @@
-import type { BasisFigures, ForecastMonth, ForecastResult, ScheduledEntry } from '../forecast/forecast-types';
+import type { BasisFigures, DayEntry, ForecastMonth, ForecastResult } from '../forecast/forecast-types';
 import type { DaysForecast, NotEnoughHistory, UpcomingForecast } from './forecast-reads';
 import { assumptionsJson, plannedEventJson } from './forecast-settings-json';
 
@@ -20,7 +20,7 @@ function notEnoughJson({ status, completeMonths, requiredMonths }: NotEnoughHist
   return { status, completeMonths, requiredMonths };
 }
 
-function entryJson({ day, kind, name, amountMinor, accountId, sourceId }: ScheduledEntry) {
+function entryJson<K extends DayEntry['kind']>({ day, kind, name, amountMinor, accountId, sourceId }: DayEntry & { readonly kind: K }) {
   return { day, kind, name, amountMinor: amount(amountMinor), accountId, sourceId };
 }
 
@@ -52,6 +52,7 @@ function readyJson(result: ReadyForecast) {
     status: result.status,
     currency: result.currency,
     today: result.today,
+    firstMonth: result.firstMonth,
     start: {
       netWorthMinor: amount(start.netWorthMinor),
       cashMinor: amount(start.cashMinor),
@@ -97,10 +98,12 @@ export function daysJson(result: DaysForecast) {
     status: result.status,
     currency: result.currency,
     month: result.month,
-    days: result.days.map(({ day, cashMinor, entries }) => ({
+    startMinor: nullableAmount(result.startMinor),
+    days: result.days.map(({ day, booked, cashMinor, entries }) => ({
       day,
+      booked,
       cashMinor: nullableAmount(cashMinor),
-      entries: entries.map(entryJson),
+      entries: entries.map((entry) => entryJson(entry)),
     })),
     lowest: result.lowest === null ? null : dayAmount(result.lowest),
   };
@@ -111,7 +114,7 @@ export function upcomingJson(result: UpcomingForecast) {
   return {
     status: result.status,
     currency: result.currency,
-    entries: result.entries.map(entryJson),
+    entries: result.entries.map((entry) => entryJson(entry)),
     nextIncome: result.nextIncome === null ? null : entryJson(result.nextIncome),
   };
 }
