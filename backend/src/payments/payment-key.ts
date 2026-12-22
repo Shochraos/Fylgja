@@ -8,6 +8,8 @@ export interface KeyedBooking {
   readonly description: string | null;
 }
 
+export type PayeeBooking = Omit<KeyedBooking, 'accountId'>;
+
 export function normalisedIdentity(text: string): string {
   const words = text
     .toLowerCase()
@@ -19,11 +21,20 @@ export function normalisedIdentity(text: string): string {
 }
 
 /**
- * The payments a booking belongs with: its account, its sign and its normalised counterparty, else description. None for an
- * empty identity or a zero amount. The forecast hashes this text into the ids it answers, so it must not change.
+ * Whom a booking pays or is paid by, on whatever account: its sign and its normalised counterparty, else description. None
+ * for an empty identity or a zero amount.
  */
-export function paymentKey({ accountId, amountMinor, counterparty, description }: KeyedBooking): string | undefined {
+export function payeeKey({ amountMinor, counterparty, description }: PayeeBooking): string | undefined {
   const identity = normalisedIdentity(counterparty ?? description ?? '');
   if (identity === '' || amountMinor === 0n) return undefined;
-  return `${accountId}|${amountMinor > 0n ? '+' : '-'}|${identity}`;
+  return `${amountMinor > 0n ? '+' : '-'}|${identity}`;
+}
+
+/**
+ * The payments a booking belongs with: its account and its payee. None without a payee. The forecast hashes this text into
+ * the ids it answers, so it must not change.
+ */
+export function paymentKey(booking: KeyedBooking): string | undefined {
+  const payee = payeeKey(booking);
+  return payee === undefined ? undefined : `${booking.accountId}|${payee}`;
 }
