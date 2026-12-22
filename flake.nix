@@ -109,6 +109,19 @@
                 exit 1
               ''
           );
+          # PyPI's packages need the C++ library, which only this one program gets: in the whole shell it would break the host's nix.
+          mlPython = pkgs.writeShellScript "fylgja-ml-python" ''
+            folder=$PWD
+            until [[ -x $folder/ml/.venv/bin/python ]]; do
+              if [[ -z $folder ]]; then
+                printf 'ML_PYTHON: no ml/.venv in this folder or above it; run uv sync --locked in ml/\n' >&2
+                exit 127
+              fi
+              folder=''${folder%/*}
+            done
+            export LD_LIBRARY_PATH=${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+            exec "$folder/ml/.venv/bin/python" "$@"
+          '';
           pinnedPlaywright = (builtins.fromJSON (builtins.readFile ./frontend/package.json)).devDependencies."@playwright/test";
           playwrightFonts = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
           playwright =
@@ -133,10 +146,14 @@
               pkgs.nodejs
               pkgs.bun
               pkgs.postgresql_18
-              pkgs.python3
+              pkgs.python313
+              pkgs.ruff
               pkgs.uv
             ];
             BIOME_BINARY = "${biome}/bin/fylgja-biome";
+            ML_PYTHON = "${mlPython}";
+            UV_PYTHON = "${pkgs.python313}/bin/python3.13";
+            UV_PYTHON_DOWNLOADS = "never";
             shellHook = ''
               unset FYLGJA_CHECKOUT_ID
               if FYLGJA_CHECKOUT_ID=$(
