@@ -2,7 +2,7 @@
 
 This guide is for the person who runs Fylgja with Docker or Podman. The settings that an admin changes in the running app are in [App settings in config.yaml](configuration.md).
 
-- **Steps:** [first start](#first-start), [database password](#change-the-database-password), [updates and other images](#images), [own PostgreSQL server](#own-postgresql-server), [another host port](#another-host-port), [another user](#run-as-another-user), [reverse proxy](#reverse-proxy), [backups](#backups), [a lost passphrase](#if-the-passphrase-is-lost-or-changed).
+- **Steps:** [first start](#first-start), [database password](#change-the-database-password), [updates and other images](#images), [own PostgreSQL server](#own-postgresql-server), [another host port](#another-host-port), [another user](#run-as-another-user), [reverse proxy](#reverse-proxy), [backups](#backups), [check automatic categories](#check-automatic-categories-on-your-own-data), [a lost passphrase](#if-the-passphrase-is-lost-or-changed).
 - **Reference:** [settings in .env](#settings-in-env), [start and stop](#start-and-stop), [containers and volumes](#containers-and-volumes).
 - **Background:** [the session passphrase](#the-session-passphrase).
 
@@ -73,6 +73,7 @@ Everything else reaches the app unchanged: letters, digits, `@`, `:`, `/`, `#`, 
 - **FinTS product ID, registration and OIDC** live in [`config.yaml`](configuration.md). An admin changes them under Administration in the app or through the API.
 - **Your ING username and PIN** are stored in the database, encrypted with `SESSION_KEY`, when you [add a bank login](banking-and-sync.md#add-a-bank-login).
 - **`FRONTEND_DIR`** names the built web app. The image sets it itself.
+- **`ML_PYTHON`** names the Python interpreter for [automatic categories](api.md#automatic-categories). The image sets it itself. With an empty value the app sorts only bookings of known payees.
 - **`NODE_TLS_REJECT_UNAUTHORIZED`** switches off the certificate checks for the connections to the bank and the OIDC provider. The server does not start while it is set to anything other than `1` or an empty value.
 
 ## Start and stop
@@ -90,6 +91,8 @@ At every start the server does this in order:
 | `Waiting up to 30 seconds for the database.` | The database is not reachable yet. After 30 seconds the server reports that the database is unavailable and stops. |
 | A message that names one or more settings of `.env` | A setting is missing or invalid, and the server stopped. Fix the value and run `docker compose up -d` again. |
 | A message that names `config.yaml` | The file has a problem, and the server stopped. See [Start errors](configuration.md#start-errors). |
+| `Automatic categories: the model did not answer, so only known payees were sorted.` | The Python program failed or took longer than 25 seconds. The server goes on, and the next run asks the model again. |
+| `Automatic categories: a run could not be saved.` | A run that sorts bookings ended with an error, for example because the database was not reachable. It stored nothing, and the server goes on. |
 
 If `DATABASE_PASSWORD` is missing or empty, Compose itself refuses to start with `Set DATABASE_PASSWORD in .env`.
 
@@ -98,6 +101,7 @@ To print a FinTS trace of every bank run to this log, start the server with `--d
 When you run `docker compose stop`:
 
 - The server finishes open requests before it exits.
+- It ends a run that sorts bookings, which then stores nothing. If the run is already saving, the server waits up to 5 seconds for it.
 - It waits up to 30 seconds for running listings and syncs to finish, scheduled ones included. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it.
 - A run that is still going after that counts as interrupted. See [Interrupted runs](banking-and-sync.md#interrupted-runs).
 
@@ -109,6 +113,7 @@ The `app` container:
 - Compose publishes it only on `127.0.0.1:8080` of your machine. You can choose [another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy).
 - It runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. It can write only to `/tmp` and to the `config` volume.
 - A small init process passes the stop signal to the server.
+- For [automatic categories](api.md#automatic-categories) the server starts a Python program for a short time. The program took about 120 MB of memory with 24 payees, and about 550 MB in the largest case measured: 1,000 payees in 30 categories and 5,000 bookings with about 10 words each.
 
 The `postgres` container:
 
@@ -141,7 +146,7 @@ The PostgreSQL container reads `DATABASE_PASSWORD` only when it creates the volu
 
 ## Images
 
-GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.io/shochraos/fylgja` only after all backend and frontend checks have passed. It contains the backend, its production dependencies with the patched `lib-fints`, the database migrations and the built web app.
+GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.io/shochraos/fylgja` only after all backend and frontend checks have passed. It contains the backend, its production dependencies with the patched `lib-fints`, the database migrations, the built web app, and Python with the packages for automatic categories. Unpacked, it is about 315 MB larger than the image of release 1.1.
 
 | Tag | Image |
 | --- | --- |
@@ -398,6 +403,54 @@ These steps restore into a second database and then swap the names, so your curr
    ```
 
 For your own PostgreSQL server, run the same database steps against that server, with your own names and a role that may create databases. The two `config.yaml` commands stay the same.
+
+## Check automatic categories on your own data
+
+This check shows how well [automatic categories](api.md#automatic-categories) would have sorted the bookings that you sorted yourself. It goes through your months as if each one were new, learns only from the months before it, and prints percentages. It changes nothing in the database, and your server can keep running.
+
+You need bookings that you sorted by hand in at least two months.
+
+1. Run the check with your username in place of `alice`:
+
+   ```sh
+   docker compose run --rm --no-deps --entrypoint bun app run --no-env-file scripts/check-categories.ts alice
+   ```
+
+2. Read the four lines, for example:
+
+   ```text
+   Known payees: 84 % of bookings, 97 % right
+   Model, sorted by itself: 6 % of bookings, 96 % right
+   Suggestions: 5 % of bookings, 44 % right (fewer than 20 bookings)
+   Not sorted: 5 % of bookings
+   ```
+
+3. If too much of the first two lines is wrong for you, switch **Sort new bookings** off in the panel of the Categories page.
+
+| Line | Bookings it counts |
+| --- | --- |
+| `Known payees` | Those of a payee that you had sorted into only one category in the months before. |
+| `Model, sorted by itself` | Those that the model was sure enough to sort. |
+| `Suggestions` | Those for which the app would only have suggested a category. |
+| `Not sorted` | The rest. |
+
+- The first percentage is the share of all bookings that you sorted yourself after your first month. The second one says how many of the line's bookings got the category you chose.
+- `none` means that the line has no booking. `(fewer than 20 bookings)` warns you that a single booking changes the percentage a lot.
+- If something stops the check, it prints one line that says why, and no percentages.
+
+### Check before you update
+
+A server on release 1.1 has no automatic categories yet. You can run the check from a newer image beside it:
+
+1. Choose a tag that has automatic categories and that your Compose file does not use, for example `latest` when it names `release`. Your server then keeps its own image.
+2. Find the network on which the app reaches the database. For the PostgreSQL container, `docker network ls` lists it. Compose names it after the project, for example `fylgja_default`.
+3. Run the check from the folder that holds your `.env`, with your tag, network and username:
+
+   ```sh
+   docker run --rm --pull always --network fylgja_default --env-file .env --entrypoint bun ghcr.io/shochraos/fylgja:latest run --no-env-file scripts/check-categories.ts alice
+   ```
+
+   The command reads only `.env`. If your Compose file sets a `DATABASE_` value under `environment`, add it, for example `--env DATABASE_HOST=my-postgres`.
 
 ## The session passphrase
 

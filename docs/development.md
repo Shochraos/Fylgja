@@ -25,7 +25,16 @@ This guide is for people who work on the code: the development shell, running th
    bun install --no-env-file --frozen-lockfile --ignore-scripts
    ```
 
-Run both installs again after every `git pull`. The backend patches one dependency, and pulling alone leaves the previous patched copy in `node_modules`.
+4. Install the Python environment for automatic categories, which the backend tests need:
+
+   ```sh
+   cd ../ml
+   uv sync --locked
+   ```
+
+   The environment lies in `ml/.venv`. Every Git worktree needs its own.
+
+Run the installs again after every `git pull`. The backend patches one dependency, and pulling alone leaves the previous patched copy in `node_modules`.
 
 ### Documentation package
 
@@ -48,6 +57,7 @@ These steps run the server in the development shell without a reverse proxy.
    | `SESSION_KEY` | A passphrase of 20 to 1024 characters |
    | `CONFIG_FILE` | A path in an existing directory that you can write, for example `$HOME/.local/state/fylgja/config.yaml`. The default `/config/config.yaml` exists only in the container. |
    | `PUBLIC_URL` | Unset, or `http://localhost:8080` |
+   | `ML_PYTHON` | The shell sets it. Without `ml/.venv` the app sorts only bookings of known payees. |
 
 2. Run `bun run --no-env-file scripts/serve.ts` from `backend/`. Add `--debug` to print the [FinTS trace](banking-and-sync.md#debug-trace) of every bank run.
 3. The server now answers the API on `http://localhost:8080`. For the setup page and the other pages, start the [frontend dev server](#work-on-the-pages) beside it, or stop it and [serve the built web app](#serve-the-built-web-app) instead. Open them under `localhost`: browsers keep the secure session cookie for it, but not every browser does so for `127.0.0.1`.
@@ -60,13 +70,36 @@ Run these from `backend/`:
 | --- | --- |
 | `bun run --no-env-file typecheck` | Checks the TypeScript. |
 | `bun run --no-env-file lint` | Runs Biome for lint and formatting, the same check as CI. |
-| `bun test --no-env-file` | Runs the tests, which need PostgreSQL. |
+| `bun test --no-env-file` | Runs the tests, which need PostgreSQL and the Python environment in `ml/.venv`. |
 | `bun run --no-env-file verify:fints --mode=synthetic` | Runs the [offline verifier](#offline-verifier). |
 
 Where the tests get PostgreSQL from:
 
 - **In the development shell** they start a throwaway cluster in the temporary directory and remove it afterwards.
 - **With an existing server:** set `FYLGJA_TEST_DATABASE_URL` to an administrative connection URL. The tests then create and drop their own `fylgja_test_` databases on that server, so its role needs the `CREATEDB` privilege.
+
+Some tests ask the real category model through `ML_PYTHON` and fail without it:
+
+- **In the development shell** the variable runs the `ml/.venv` of the checkout you are in.
+- **Outside the shell** set it to the full path of `ml/.venv/bin/python`, as CI does.
+
+## Python checks
+
+Run these from `ml/` in the development shell, which brings `ruff`:
+
+| Command | What it does |
+| --- | --- |
+| `ruff format --check .` | Checks the formatting. |
+| `ruff check .` | Runs the lint rules. |
+| `"$ML_PYTHON" -m unittest discover -s tests -t .` | Runs the tests of the category model. |
+
+Outside the shell, run the same checks through `uv`, as CI does:
+
+```sh
+uv run --locked ruff format --check .
+uv run --locked ruff check .
+uv run --locked python -m unittest discover -s tests -t .
+```
 
 ## Frontend
 
