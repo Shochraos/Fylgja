@@ -1,24 +1,19 @@
-import { ArrowDownRightIcon, ArrowUpRightIcon, TriangleAlertIcon } from 'lucide-react';
+import { TriangleAlertIcon } from 'lucide-react';
 import { useId } from 'react';
-import { changeTone } from '@/components/dashboard/change-tone';
 import { HeadlineAmount } from '@/components/dashboard/HeadlineAmount';
-import { ErrorAlert } from '@/components/states/ErrorAlert';
+import { NotCountedNote } from '@/components/dashboard/NotCountedNote';
 import { Card, CardContent } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { separatorsOf } from '@/lib/amount-input';
-import { reasonOf } from '@/lib/api-errors';
-import { messageFor } from '@/lib/auth-messages';
 import { compactAmount } from '@/lib/compact-amount';
-import { type CountedBuckets, type Overview, useNetWorthHistory } from '@/lib/dashboard-reads';
-import { changePercent, horizonTitle, summaryDescription } from '@/lib/forecast-figures';
+import type { CountedBuckets, Overview } from '@/lib/dashboard-reads';
+import { horizonTitle, summaryDescription } from '@/lib/forecast-figures';
 import type { ReadyForecast } from '@/lib/forecast-reads';
 import { formatMonth } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
-import { historyBars, itemNames } from '@/lib/net-worth-figures';
 import { hiddenAmount, useAmountsHidden, useShownAmount, useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
-import { NetWorthForecastChart } from './NetWorthForecastChart';
+import { ForecastChange } from './ForecastChange';
+import { ForecastWithHistory } from './ForecastWithHistory';
 
 // The forecast page's summary: the net worth at the horizon with its change
 // from today, the basis and assumptions behind it, four stats, the horizon
@@ -27,9 +22,6 @@ import { NetWorthForecastChart } from './NetWorthForecastChart';
 
 /** The horizons the toggle offers; the panel's slider reaches every month from 1 to 36. */
 const horizons = [3, 6, 12, 24, 36] as const;
-
-/** How far back the chart's actual line reaches, in month ends. */
-const pastMonths = 6;
 
 interface ForecastSummaryProps {
   readonly forecast: ReadyForecast;
@@ -52,8 +44,6 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
   const shown = useShownAmount();
   const { currency, summary } = forecast;
   const months = forecast.months.length - 1;
-  const horizonMonth = forecast.months.at(-1)?.month ?? forecast.today.slice(0, 7);
-  const missingNames = itemNames(overview, forecast.missing);
 
   return (
     <section aria-labelledby={headingId} aria-busy={busy || undefined}>
@@ -73,16 +63,12 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
             <div className="flex flex-col gap-4 @5xl/card:flex-row @5xl/card:items-end @5xl/card:justify-between">
               <div className="shrink-0">
                 <HeadlineAmount amountMinor={summary.netWorthMinor} currency={currency} />
-                <Change forecast={forecast} by={formatMonth(horizonMonth, locale, 'long')} />
+                <ForecastChange forecast={forecast} />
               </div>
               <Stats forecast={forecast} />
             </div>
-            {missingNames.length === 0 ? null : (
-              <p className="text-sm text-muted-foreground">
-                Not counted: {new Intl.ListFormat(locale, { type: 'conjunction' }).format(missingNames)}, no balance yet.
-              </p>
-            )}
-            <Chart forecast={forecast} buckets={buckets} step={step} />
+            <NotCountedNote overview={overview} missing={forecast.missing} />
+            <ForecastWithHistory forecast={forecast} buckets={buckets} step={step} />
           </div>
         </CardContent>
       </Card>
@@ -116,31 +102,6 @@ function HorizonToggle({ horizon, onHorizon }: HorizonToggleProps) {
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
-  );
-}
-
-/** The change from today to the horizon, with its share of today's net worth, and the month it reaches. */
-function Change({ forecast, by }: { readonly forecast: ReadyForecast; readonly by: string }) {
-  const locale = useLocale();
-  const hidden = useAmountsHidden();
-  const signed = useShownChange();
-  const { changeMinor } = forecast.summary;
-  const change = BigInt(changeMinor);
-  // The share reads the size of the change, so it hides with the amounts.
-  const percent = hidden ? null : changePercent(changeMinor, forecast.start.netWorthMinor);
-  // With the decimal separator of the amounts beside it (Chromium writes en-DE percentages as "12,3 %").
-  const share =
-    percent === null ? '' : ` (${percent.replace('-', '\u2212').replace('.', separatorsOf(locale, forecast.currency).decimal)}%)`;
-  return (
-    <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-sm">
-      <span className={cn('flex items-center gap-1 font-medium tabular-nums', changeTone(changeMinor))}>
-        {change > 0n ? <ArrowUpRightIcon aria-hidden="true" strokeWidth={2} /> : null}
-        {change < 0n ? <ArrowDownRightIcon aria-hidden="true" strokeWidth={2} /> : null}
-        {signed(changeMinor, forecast.currency)}
-        {share}
-      </span>
-      <span className="text-muted-foreground">by {by}</span>
-    </p>
   );
 }
 
@@ -184,42 +145,5 @@ function Stat({ label, children, warns = false }: StatProps) {
         {warns ? <span className="sr-only">, below your warning</span> : null}
       </dd>
     </div>
-  );
-}
-
-/** The chart over the last month ends' net worth, with its own loading and error states. */
-function Chart({
-  forecast,
-  buckets,
-  step,
-}: {
-  readonly forecast: ReadyForecast;
-  readonly buckets: CountedBuckets;
-  /** The card's size step: the chart's height, step 1 as before steps. */
-  readonly step: number;
-}) {
-  const history = useNetWorthHistory(pastMonths, buckets);
-  if (history.isPending) {
-    return (
-      <div role="status" aria-busy="true" aria-label="Net worth forecast chart, loading">
-        <Skeleton className={step <= 0 ? 'h-48 w-full' : step === 1 ? 'h-52 w-full @2xl/card:h-64' : 'h-72 w-full @2xl/card:h-88'} />
-      </div>
-    );
-  }
-  if (history.isError) {
-    return (
-      <ErrorAlert
-        title="Net worth history could not be loaded"
-        message={messageFor(reasonOf(history.error))}
-        onRetry={() => void history.refetch()}
-      />
-    );
-  }
-  return (
-    <NetWorthForecastChart
-      history={historyBars(history.data.points, forecast.currency)}
-      forecast={forecast}
-      heightClassName={step <= 0 ? 'h-48' : step === 1 ? 'h-60 @2xl/card:h-72' : 'h-72 @2xl/card:h-88'}
-    />
   );
 }
