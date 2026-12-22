@@ -2,11 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import type { UserRecord } from '../../src/auth/auth-store';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
+import { PostgresSessionStore } from '../../src/storage/postgres-sessions';
 import { PostgresUserAdminStore } from '../../src/storage/postgres-user-admin';
 import { PostgresUserStore } from '../../src/storage/postgres-users';
-import { oneWhileHeld, outcomeOf } from '../fixtures/held-transaction-race';
+import { finishedWhileHeld, type Holder, oneWhileHeld, outcomeOf, outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
 import { withClient } from '../fixtures/postgres-store';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
+import type { RaceDatabase } from '../fixtures/user-lock-race';
 
 const now = new Date('2026-12-04T10:00:00.000Z');
 const later = new Date('2026-12-04T11:00:00.000Z');
@@ -28,8 +30,28 @@ const adminWrites: readonly (readonly [string, AdminWrite])[] = [
   ['setAdmin', (admin, id) => admin.setAdmin(id, true, later)],
   ['setDisabled', (admin, id) => admin.setDisabled(id, true, later)],
   ['resetPassword', (admin, id) => admin.resetPassword(id, '$argon2id$new', later)],
-  ['deleteUser', (admin, id) => admin.deleteUser(id)],
+  ['deleteUser', (admin, id) => admin.deleteUser(id, later)],
 ];
+
+/** An open write of the user, such as a goal change: it keeps the user's row from being deleted. */
+function openWriteOf(userId: string) {
+  return (holder: Holder) => holder`select id from users where id = ${userId} for key share`;
+}
+
+function withBob(run: (race: RaceDatabase, bob: UserRecord) => Promise<void>): Promise<void> {
+  return withTestDatabase((database) =>
+    withClient(database, async (sql) => {
+      const db = openDatabase(database);
+      try {
+        const users = new PostgresUserStore(db);
+        await created(users, 'root', true);
+        await run({ database, db, sql }, await created(users, 'bob', true));
+      } finally {
+        await closeDatabase(db);
+      }
+    }),
+  );
+}
 
 describe.skipIf(!databaseAvailable)('user admin locks', () => {
   test('the last active admin cannot be demoted, disabled or deleted, while a disabled admin can', async () => {
@@ -46,10 +68,10 @@ describe.skipIf(!databaseAvailable)('user admin locks', () => {
           expect(await admin.setDisabled(carol.id, true, now)).toBe('done');
           expect(await admin.setAdmin(alice.id, false, now)).toBe('lastAdmin');
           expect(await admin.setDisabled(alice.id, true, now)).toBe('lastAdmin');
-          expect(await admin.deleteUser(alice.id)).toBe('lastAdmin');
+          expect(await admin.deleteUser(alice.id, now)).toBe('lastAdmin');
           expect(await users.findById(alice.id)).toMatchObject({ isAdmin: true, disabled: false });
           expect(await admin.setAdmin(bob.id, false, now)).toBe('done');
-          expect(await admin.deleteUser(carol.id)).toBe('done');
+          expect(await admin.deleteUser(carol.id, now)).toBe('done');
           expect(await activeAdmins(sql)).toEqual(['alice']);
         });
       } finally {
@@ -81,6 +103,35 @@ describe.skipIf(!databaseAvailable)('user admin locks', () => {
         await closeDatabase(first);
         await closeDatabase(second);
       }
+    });
+  });
+
+  test.each(adminWrites.filter(([name]) => name !== 'deleteUser'))('%s does not wait for an open write of the user', async (_, write) => {
+    await withBob(async (race, bob) => {
+      const result = await finishedWhileHeld(race, openWriteOf(bob.id), (db) => write(new PostgresUserAdminStore(db), bob.id));
+      expect(outcomeOf(result)).toBe('done');
+    });
+  });
+
+  test('a deletion that waits for an open write of the user has already ended their sessions and refuses new ones', async () => {
+    await withBob(async (race, bob) => {
+      const signIn = (token: number) => new PostgresSessionStore(race.db).create(bob.id, new Uint8Array(32).fill(token), later);
+      expect(await signIn(1)).toBeDefined();
+      let sessions: unknown;
+      const results = await raceWhileHeld(
+        race,
+        openWriteOf(bob.id),
+        (db) => new PostgresUserAdminStore(db).deleteUser(bob.id, later),
+        () => signIn(2),
+        'commit',
+        async () => {
+          sessions = await race.sql`select count(*)::int as n from sessions where user_id = ${bob.id}`;
+        },
+        'finishesWhileLeftWaits',
+      );
+      expect(outcomes(results)).toEqual(['done', undefined]);
+      expect(sessions).toEqual([{ n: 0 }]);
+      expect(await race.sql`select username from users`).toEqual([{ username: 'root' }]);
     });
   });
 

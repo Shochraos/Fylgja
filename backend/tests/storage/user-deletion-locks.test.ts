@@ -120,7 +120,7 @@ describe.skipIf(!databaseAvailable)('user deletion racing an assignment across j
           race,
           (holder) =>
             holder`select 1 from booking_categories where user_id = ${deleted.userId} and booking_id = ${onDeleted ?? ''} for update`,
-          (other) => new PostgresUserAdminStore(other).deleteUser(deleted.userId),
+          (other) => new PostgresUserAdminStore(other).deleteUser(deleted.userId, new Date()),
           (other) => new PostgresCategories(other).assign(kept.userId, [onKept ?? '', onDeleted ?? ''], keptFood),
         );
         expect(outcomes(results)).toEqual(['done', 'done']);

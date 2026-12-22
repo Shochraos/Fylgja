@@ -45,7 +45,7 @@ export interface UserAdminStore {
   setAdmin(id: string, admin: boolean, now: Date): Promise<AdminChange>;
   setDisabled(id: string, disabled: boolean, now: Date): Promise<AdminChange>;
   resetPassword(id: string, hash: string, now: Date): Promise<'done' | 'notFound'>;
-  deleteUser(id: string): Promise<UserDeletion>;
+  deleteUser(id: string, now: Date): Promise<UserDeletion>;
 }
 
 export interface FirstAdmin {

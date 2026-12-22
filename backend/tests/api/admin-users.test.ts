@@ -368,7 +368,7 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
     });
   });
 
-  test('delete answers 409 syncRunning and changes nothing while the login, an account or a detached account it would delete is locked', async () => {
+  test('delete answers 409 syncRunning, deletes nothing and leaves the user disabled while the login, an account or a detached account it would delete is locked', async () => {
     await withServer(async (server) => {
       const { sql } = server;
       const { root, alice, bob } = await members(server, { root: true, alice: false, bob: false });
@@ -381,10 +381,12 @@ describe.skipIf(!databaseAvailable)('admin user deletion', () => {
         await withHeldLock(sql, key, async () => {
           await expectFailure(await remove(server, alice?.id ?? '', root?.cookie ?? ''), 409, 'syncRunning');
         });
-        expect(await everyRow(sql)).toEqual(before);
+        const after = await everyRow(sql);
+        for (const table of Object.keys(before).filter((name) => name !== 'users')) expect(after[table]).toEqual(before[table] ?? []);
+        expect(await sessionCount(sql, alice?.id ?? '')).toBe(0);
+        expect(await server.app.users.findById(alice?.id ?? '')).toMatchObject({ disabled: true });
       }
       expect(await rowCounts(sql)).toEqual(eachTable(2));
-      expect(await server.app.users.findById(alice?.id ?? '')).toBeDefined();
       expect((await remove(server, alice?.id ?? '', root?.cookie ?? '')).status).toBe(204);
       expect(await rowCounts(sql)).toEqual(
         eachTable(1, {
