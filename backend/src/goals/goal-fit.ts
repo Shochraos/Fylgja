@@ -12,8 +12,12 @@ export interface FittingBooking {
   readonly currency: string;
 }
 
-/** Whether a booking can count towards the goal: an archived goal and one on a balance take none. */
+/** Whether any booking can count towards the goal: an archived goal and one on a balance take none. */
+export function takesBookings(goal: TaggableGoal): boolean {
+  return !goal.archived && goal.kind !== 'balance';
+}
+
 export function goalTakes(goal: TaggableGoal, booking: FittingBooking): boolean {
-  if (goal.archived || goal.kind === 'balance' || goal.currency !== booking.currency) return false;
+  if (!takesBookings(goal) || goal.currency !== booking.currency) return false;
   return goal.kind === 'elsewhere' || goal.accountId === booking.accountId;
 }

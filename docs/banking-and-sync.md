@@ -31,6 +31,8 @@ Sync now is `POST /api/bank-logins/:id/sync`, polled the same way. It reads ever
 
 `lastRun.reason` is one of the fixed codes from [Sync diagnostics](#sync-diagnostics), or `null`. A listing ends with the same results, except `partial`. A second start while a run of the same login is in progress answers `runInProgress`.
 
+A sync that ends `complete` or `partial` also tags the payments that belong to your savings goals, before the run shows as finished: [Automatic goal tags](api.md#automatic-goal-tags).
+
 ### Online banking sign-in every 90 days
 
 ING requires you to sign in to ING online banking (ing.de or the ING app) at least every 90 days. Otherwise ING refuses the FinTS sign-in; the app treats that refusal like a wrong PIN and halts the login (`authHalted`). ING never asks for a TAN when the app reads. The app cannot see when you sign in at ING, so it counts 90 days from the last time you saved the username and PIN or pressed Done, and shows the result in `webSignIn`: `confirmedAt` is that time, `dueAt` is 90 days later, and `status` is `unknown` (no time recorded), `ok`, `dueSoon` (from 7 days before `dueAt`) or `overdue` (from `dueAt` on). Treat `dueSoon` as the warning: sign in to ING online banking or the ING app once, then press Done with `POST /api/bank-logins/:id/web-sign-in`. Done needs no body; it records the current time, restarts the 90 days, lifts an authentication halt and answers `200` with the login. The stored username and PIN stay as they are, so you never need to enter them again for this. Done answers `runInProgress` while a run of the login is in progress and `syncRunning` while another change uses the login.

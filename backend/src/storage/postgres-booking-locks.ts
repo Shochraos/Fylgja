@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, type SQLWrapper } from 'drizzle-orm';
 import type { Transaction } from './database';
 import { accountAccess, accounts, bookings } from './schema';
 
@@ -6,12 +6,15 @@ export function ownerOf(userId: string) {
   return and(eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner'));
 }
 
-/** Locks the accounts of the bookings and then the user's owner rows on them, so that neither an account nor its owner goes. */
-export async function lockBookingOwnership(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
+/**
+ * Locks the accounts of the bookings, given by ID or as a query for their IDs, and then the user's owner rows on them, so
+ * that neither an account nor its owner goes.
+ */
+export async function lockBookingOwnership(tx: Transaction, userId: string, bookingIds: readonly string[] | SQLWrapper): Promise<void> {
   const bookingAccounts = tx
     .select({ id: bookings.accountId })
     .from(bookings)
-    .where(inArray(bookings.id, [...bookingIds]));
+    .where(inArray(bookings.id, 'getSQL' in bookingIds ? bookingIds : [...bookingIds]));
   await tx
     .select({ id: accounts.id })
     .from(accounts)

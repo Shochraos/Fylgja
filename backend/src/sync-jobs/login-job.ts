@@ -28,6 +28,8 @@ export interface LoginJobDeps {
   readonly transport: () => FinTSTransport;
   readonly clock: () => Date;
   readonly loadStores?: typeof loadLoginStores;
+  /** Runs after a sync that read its accounts, before the run is recorded as finished; a failure in it changes nothing. */
+  readonly afterSync?: (loginId: string) => Promise<void>;
   readonly debug?: (block: string) => void;
 }
 
@@ -75,10 +77,12 @@ async function runListing(deps: LoginJobDeps, loginId: string, { stores, connect
   return summarizeListing(listed);
 }
 
-function depotsMayRun(accounts: LoginSyncResult): boolean {
-  if (accounts.kind !== 'synced') return false;
-  const { result } = summarizeSync(accounts, undefined);
+function hasRead({ result }: RunSummary): boolean {
   return result === 'complete' || result === 'partial';
+}
+
+function depotsMayRun(accounts: LoginSyncResult): boolean {
+  return accounts.kind === 'synced' && hasRead(summarizeSync(accounts, undefined));
 }
 
 function depotReason(result: DepotOutcome['result']): FailureReason | null {
@@ -126,6 +130,12 @@ async function runWithStoredLogin(
   return kind === 'listing' ? runListing(deps, loginId, connected) : runSync(deps, loginId, connected);
 }
 
+async function runAfterSync(deps: LoginJobDeps, loginId: string): Promise<void> {
+  try {
+    await deps.afterSync?.(loginId);
+  } catch {}
+}
+
 function writeDebug(deps: LoginJobDeps, kind: RunKind, loginId: string, summary: RunSummary, trace: RunTraceRecorder | undefined): void {
   if (deps.debug === undefined || trace === undefined) return;
   try {
@@ -142,6 +152,7 @@ export async function runLoginJob(deps: LoginJobDeps, loginId: string, kind: Run
   } catch {
     summary = unexpected;
   }
+  if (kind === 'sync' && hasRead(summary)) await runAfterSync(deps, loginId);
   try {
     await deps.runs.finish(loginId, summary, deps.clock());
   } catch {}

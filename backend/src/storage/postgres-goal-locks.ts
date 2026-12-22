@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import type { ChangedGoal, ChosenAccount } from '../goals/goal-change';
 import type { TaggableGoal } from '../goals/goal-fit';
+import type { RuleGoal } from '../goals/goal-rule';
 import type { Transaction } from './database';
 import { ownerOf } from './postgres-booking-locks';
 import { ownerAccess } from './postgres-manual-owner';
@@ -71,6 +72,22 @@ export async function lockGoalForChange(tx: Transaction, userId: string, goalId:
   return goal;
 }
 
+/** Locks the user's goals, or the chosen ones among them, in the order of their IDs. */
+export function lockGoals(tx: Transaction, userId: string, chosen?: SQL): Promise<RuleGoal[]> {
+  return tx
+    .select({
+      id: savingsGoals.id,
+      kind: savingsGoals.kind,
+      currency: savingsGoals.currency,
+      accountId: savingsGoals.accountId,
+      archived: sql<boolean>`${savingsGoals.archivedAt} is not null`,
+    })
+    .from(savingsGoals)
+    .where(and(eq(savingsGoals.userId, userId), chosen))
+    .orderBy(asc(savingsGoals.id))
+    .for('key share');
+}
+
 /**
  * Locks the goal that takes the bookings and every goal they leave, because a rejection of a goal refers to it. Returns
  * the goal that takes them.
@@ -86,19 +103,7 @@ export async function lockGoalsForTagging(
     .from(goalBookings)
     .where(and(eq(goalBookings.userId, userId), inArray(goalBookings.bookingId, [...bookingIds])));
   const involved = goalId === null ? inArray(savingsGoals.id, left) : or(eq(savingsGoals.id, goalId), inArray(savingsGoals.id, left));
-  const goals = await tx
-    .select({
-      id: savingsGoals.id,
-      kind: savingsGoals.kind,
-      currency: savingsGoals.currency,
-      accountId: savingsGoals.accountId,
-      archived: sql<boolean>`${savingsGoals.archivedAt} is not null`,
-    })
-    .from(savingsGoals)
-    .where(and(eq(savingsGoals.userId, userId), involved))
-    .orderBy(asc(savingsGoals.id))
-    .for('key share');
-  return goals.find((goal) => goal.id === goalId);
+  return (await lockGoals(tx, userId, involved)).find((goal) => goal.id === goalId);
 }
 
 /**

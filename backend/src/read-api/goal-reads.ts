@@ -1,7 +1,7 @@
 import { accountDay } from '../banking/fints/checks';
 import type { GoalRuleState, TagSource } from '../goals/goal-kinds';
 import { type GoalProgress, goalProgress } from '../goals/goal-progress';
-import { knowsPaymentGroup } from '../goals/payment-group';
+import { knownPaymentGroups } from '../goals/payment-group';
 import { bankAmounts, manualAmounts, type SavedAmounts, taggedAmounts } from '../goals/saved-amounts';
 import type { GoalRecord, GoalSnapshot, PostgresGoalReads, TaggedBooking } from '../storage/postgres-goal-reads';
 
@@ -52,7 +52,7 @@ function goalView(goal: GoalRecord, snapshot: GoalSnapshot, today: string): Goal
   const base = { goal, account: owned?.account ?? null, progress };
   if (goal.kind === 'balance') return { ...base, tags: null, rule: null };
   const tags = { user: byUser.length, rule: tagged.length - byUser.length };
-  return { ...base, tags, rule: knowsPaymentGroup(byUser) ? 'active' : 'notEnoughTags' };
+  return { ...base, tags, rule: knownPaymentGroups(byUser).size > 0 ? 'active' : 'notEnoughTags' };
 }
 
 /** Composes one snapshot and the goal rules for the goals of one user. */

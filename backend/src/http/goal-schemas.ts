@@ -57,3 +57,5 @@ export const goalBookingsResponse = z.object({
   ),
   total: z.number().int(),
 });
+
+export const goalMatchResponse = z.object({ tagged: z.number().int() });

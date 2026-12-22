@@ -91,7 +91,7 @@ function countedTags(userId: string) {
 }
 
 /** The user's tagged bookings on accounts they own. */
-function taggedBookings(tx: Transaction, userId: string): Promise<TaggedBooking[]> {
+export function taggedBookingsIn(tx: Transaction, userId: string): Promise<TaggedBooking[]> {
   return tx
     .select({
       goalId: goalBookings.goalId,
@@ -119,7 +119,7 @@ async function snapshotIn(tx: Transaction, userId: string, today: string): Promi
   );
   const accounts = await accountFiguresIn(tx, userId, since);
   const manual = await manualFiguresIn(tx, userId, since);
-  return { goals, tagged: await taggedBookings(tx, userId), accounts, manual: manual.accounts };
+  return { goals, tagged: await taggedBookingsIn(tx, userId), accounts, manual: manual.accounts };
 }
 
 async function bookingCount(tx: Transaction, userId: string, goalId: string): Promise<number> {

@@ -18,6 +18,7 @@ import { PostgresDepotReads } from '../storage/postgres-depot-reads';
 import { PostgresForecastReads } from '../storage/postgres-forecast-reads';
 import { PostgresForecastSettings } from '../storage/postgres-forecast-settings';
 import { PostgresGoalReads } from '../storage/postgres-goal-reads';
+import { PostgresGoalRule } from '../storage/postgres-goal-rule';
 import { PostgresGoalTags } from '../storage/postgres-goal-tags';
 import { PostgresGoals } from '../storage/postgres-goals';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
@@ -40,6 +41,7 @@ import { PostgresUserPhotos } from '../storage/postgres-user-photos';
 import { PostgresUserPreferences } from '../storage/postgres-user-preferences';
 import { PostgresUserStore } from '../storage/postgres-users';
 import { PostgresViewOptions } from '../storage/postgres-view-options';
+import { tagGoalPayments } from '../sync-jobs/goal-tagging';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
 import { maxConcurrentRuns } from '../sync-jobs/run-capacity';
@@ -72,6 +74,7 @@ export interface AppContext {
   readonly goals: PostgresGoals;
   readonly goalReads: PostgresGoalReads;
   readonly goalTags: PostgresGoalTags;
+  readonly goalRule: PostgresGoalRule;
   readonly spendingReads: PostgresSpendingReads;
   readonly transactionReads: PostgresTransactionReads;
   readonly shares: PostgresShares;
@@ -110,6 +113,7 @@ export function createAppContext(
 ): AppContext {
   const bankCredentials = new PostgresBankCredentials(db, settings.sessionKey);
   const loginRuns = new PostgresLoginRuns(db);
+  const goalRule = new PostgresGoalRule(db);
   const jobDeps = {
     db,
     sessionKey: settings.sessionKey,
@@ -117,6 +121,7 @@ export function createAppContext(
     runs: loginRuns,
     productId: () => config.current().productId,
     transport: bankTransport,
+    afterSync: (loginId: string) => tagGoalPayments(goalRule, loginId),
     clock,
     ...(options.debug === undefined ? {} : { debug: options.debug }),
   };
@@ -147,6 +152,7 @@ export function createAppContext(
     goals: new PostgresGoals(db),
     goalReads: new PostgresGoalReads(db),
     goalTags: new PostgresGoalTags(db),
+    goalRule,
     spendingReads: new PostgresSpendingReads(db),
     transactionReads: new PostgresTransactionReads(db),
     shares: new PostgresShares(db),

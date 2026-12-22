@@ -2,14 +2,16 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import type { NewGoal } from '../../src/goals/goal-input';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import { PostgresCategories } from '../../src/storage/postgres-categories';
+import { PostgresGoalRule } from '../../src/storage/postgres-goal-rule';
 import { PostgresGoalTags } from '../../src/storage/postgres-goal-tags';
 import { PostgresGoals } from '../../src/storage/postgres-goals';
 import { PostgresShares } from '../../src/storage/postgres-shares';
 import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
 import { deleteUserWithData } from '../../src/storage/postgres-user-deletion';
-import { type Holder, outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
+import { type Holder, outcomes, raceWhileHeld, waitingForLocks } from '../fixtures/held-transaction-race';
 import { waitsOn } from '../fixtures/lock-waits';
 import { type Reader, seedBookings, seedReader } from '../fixtures/read-api-data';
+import { beforeSelect } from '../fixtures/select-hook';
 import { categoryOf } from '../fixtures/share-data';
 import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
@@ -20,6 +22,8 @@ const days = [
   { bookingDate: '2026-01-05', amountMinor: 100n },
   { bookingDate: '2026-01-06', amountMinor: 200n },
 ];
+
+const payments = ['2026-01-05', '2026-02-05', '2026-03-05'].map((bookingDate) => ({ bookingDate, amountMinor: -10_000n }));
 
 function onAccount(accountId: string): NewGoal {
   return { kind: 'account', accountId, name: 'Holiday', targetMinor: 50_000n, targetDay: null, startingMinor: 0n };
@@ -263,6 +267,80 @@ describe.skipIf(!databaseAvailable)('goal locks under a repeatable read default'
         ]),
       );
       expect(outcomes(results)).toEqual(['done', 'done']);
+    });
+  });
+
+  test('a hand-made tag that waits for a rule run moves the tag the run set and rejects its goal', async () => {
+    await withRace('rule-hand', async (race, alice) => {
+      const [first = '', second = '', next = ''] = await seedBookings(race.sql, alice.held.accountId, payments);
+      const known = await seedGoal(race, alice.userId, fund);
+      const chosen = await seedGoal(race, alice.userId, { ...fund, name: 'Chosen' });
+      expect(await new PostgresGoalTags(race.db).tag(alice.userId, [first, second], known)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from bookings where id = ${next} for update`,
+        (db) => new PostgresGoalRule(db).match(alice.userId, null),
+        (db) => new PostgresGoalTags(db).tag(alice.userId, [next], chosen),
+        'commit',
+        waitsOn(race.sql, [
+          'insert goal_bookings (transactionid) behind the holder',
+          'select users for no key update (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual([{ tagged: 1 }, 'done']);
+      expect((await tagsOf(race, alice.userId)).find(({ booking_id }) => booking_id === next)?.goal_id).toBe(chosen);
+      expect(await race.sql`select goal_id, booking_id from goal_rejections where user_id = ${alice.userId}`).toEqual([
+        { goal_id: known, booking_id: next },
+      ]);
+    });
+  });
+
+  test('a booking taken off its goal while the rule runs is not tagged again', async () => {
+    await withRace('rule-reject', async (race, alice) => {
+      const [first = '', second = '', next = ''] = await seedBookings(race.sql, alice.held.accountId, payments);
+      const goal = await seedGoal(race, alice.userId, fund);
+      const tags = new PostgresGoalTags(race.db);
+      expect(await tags.tag(alice.userId, [first, second], goal)).toBe('done');
+      expect(await new PostgresGoalRule(race.db).match(alice.userId, null)).toEqual({ tagged: 1 });
+      const other = openDatabase(race.database);
+      let removal: Promise<unknown> | undefined;
+      try {
+        const hooked = beforeSelect(other, async (statement) => {
+          if (!statement.includes('left join "goal_bookings"')) return;
+          expect(removal).toBeUndefined();
+          removal = tags.tag(alice.userId, [next], null);
+          await Promise.race([removal, waitingForLocks(race.sql, 1)]);
+        });
+        expect(await new PostgresGoalRule(hooked).match(alice.userId, null)).toEqual({ tagged: 0 });
+        expect(await removal).toBe('done');
+      } finally {
+        await closeDatabase(other);
+      }
+      expect((await tagsOf(race, alice.userId)).map(({ booking_id }) => booking_id)).toEqual([first, second].sort());
+    });
+  });
+
+  test('a rule run while the co-owner becomes a viewer tags nothing', async () => {
+    await withRace('rule-demote', async (race, alice) => {
+      const { accountId } = alice.held;
+      const bob = await seedReader(shared().app, race.sql, 'rule-demote-bob');
+      await race.sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${bob.userId}, 'owner')`;
+      const [first = '', second = ''] = await seedBookings(race.sql, accountId, payments);
+      const goal = await seedGoal(race, bob.userId, fund);
+      expect(await new PostgresGoalTags(race.db).tag(bob.userId, [first, second], goal)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        holdTag(first),
+        (db) => new PostgresShares(db).change('account', alice.userId, accountId, bob.userId, 'viewer'),
+        (db) => new PostgresGoalRule(db).match(bob.userId, null),
+        'commit',
+        waitsOn(race.sql, [
+          'select goal_bookings for update (transactionid) behind the holder',
+          'select account_access for share (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', { tagged: 0 }]);
+      expect(await tagsOf(race, bob.userId)).toEqual([]);
     });
   });
 });

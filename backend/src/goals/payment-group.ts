@@ -16,12 +16,15 @@ export function paymentGroup({ accountId, amountMinor, counterparty, description
   return `${accountId}|${amountMinor > 0n ? '+' : '-'}|${identity}`;
 }
 
-/** Whether the bookings the user tagged to a goal hold two of one payment group, enough to recognise the next one. */
-export function knowsPaymentGroup(userTagged: readonly GroupedBooking[]): boolean {
-  const sizes = new Map<string, number>();
+/** The payment groups of which the user tagged two bookings or more to a goal, enough to recognise the next one. */
+export function knownPaymentGroups<T extends GroupedBooking>(userTagged: readonly T[]): ReadonlyMap<string, readonly T[]> {
+  const groups = new Map<string, T[]>();
   for (const booking of userTagged) {
     const group = paymentGroup(booking);
-    if (group !== undefined) sizes.set(group, (sizes.get(group) ?? 0) + 1);
+    if (group === undefined) continue;
+    const members = groups.get(group);
+    if (members === undefined) groups.set(group, [booking]);
+    else members.push(booking);
   }
-  return [...sizes.values()].some((size) => size >= minimumTags);
+  return new Map([...groups].filter(([, members]) => members.length >= minimumTags));
 }

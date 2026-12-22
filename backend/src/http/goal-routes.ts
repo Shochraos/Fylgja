@@ -7,7 +7,14 @@ import { GoalReads } from '../read-api/goal-reads';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
-import { createdGoalResponse, goalBookingsQuery, goalBookingsResponse, goalsResponse, goalTagsBody } from './goal-schemas';
+import {
+  createdGoalResponse,
+  goalBookingsQuery,
+  goalBookingsResponse,
+  goalMatchResponse,
+  goalsResponse,
+  goalTagsBody,
+} from './goal-schemas';
 import { notFoundParam } from './item-param';
 import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
@@ -98,6 +105,22 @@ export function createGoalRoutes(context: AppContext) {
         const page = await context.goalReads.bookings(c.var.user.id, c.req.valid('param').id, c.req.valid('query'));
         if (page === 'notFound') return fail(c, page);
         return c.json({ bookings: page.bookings.map(goalBookingJson), total: page.total }, 200);
+      },
+    )
+    .post(
+      '/:id/match',
+      describeRoute({
+        summary: 'Tag the bookings that match the payments you tagged to one of your savings goals',
+        description: bodylessWrite,
+        responses: { 200: describedJson('Number of bookings tagged', goalMatchResponse), ...failureResponses(...tagFailures) },
+      }),
+      writes,
+      signedIn,
+      goalId,
+      async (c) => {
+        const matched = await context.goalRule.match(c.var.user.id, c.req.valid('param').id);
+        if (matched === 'userMissing') return fail(c, 'signInRequired');
+        return typeof matched === 'string' ? fail(c, matched) : c.json({ tagged: matched.tagged }, 200);
       },
     )
     .patch(
