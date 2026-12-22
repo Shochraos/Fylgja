@@ -1,6 +1,6 @@
 import type { BookedEntry, TransactionEntry } from '../../src/lib/category-reads';
 import { type GoalFixture, goalApi } from './goal-api';
-import { categoryApi, type MockApi } from './mock-api';
+import { type CategoryApi, categoryApi, type MockApi } from './mock-api';
 
 // The category routes and the goal routes over one set of tags: a tag write changes the goal that the next read of the
 // transactions names. The write takes and refuses bookings as the API does.
@@ -13,6 +13,8 @@ export interface TaggingApiOptions {
   readonly goals: readonly GoalFixture[];
   /** The tags at the start, by booking ID. */
   readonly tags?: Readonly<Record<string, GoalTagFixture>>;
+  /** The category routes under the tags; fresh ones by default. */
+  readonly categories?: CategoryApi;
 }
 
 export interface TaggingApi {
@@ -21,8 +23,7 @@ export interface TaggingApi {
   readonly tags: ReadonlyMap<string, GoalTagFixture>;
 }
 
-export function taggingApi({ today, goals, tags: initial = {} }: TaggingApiOptions): TaggingApi {
-  const categories = categoryApi({ today });
+export function taggingApi({ today, goals, tags: initial = {}, categories = categoryApi({ today }) }: TaggingApiOptions): TaggingApi {
   const listTransactions = categories.handlers['GET /api/transactions'];
   if (listTransactions === undefined) throw new Error('The category mock answers the transactions.');
   const tags = new Map(Object.entries(initial));
