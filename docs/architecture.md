@@ -191,7 +191,7 @@ The share change, the revoke and `postgres-account-detach.ts` call `postgres-own
 | --- | --- |
 | `postgres-categories.ts` | Each user's categories and booking assignments (`categories`, and `booking_categories` with the `source` of each). A choice by hand that changes or removes an automatic category records a refusal in `category_refusals`. An assignment with a source deletes it. |
 | `postgres-sorting-reads.ts` | What a sorting run decides on: the categories chosen by hand and the bookings without a category or a refusal, on accounts the user owns. Also the sorting state for the API, and the newest bank read or import. |
-| `postgres-sorting-writes.ts` | Stores a run, at most 1,000 rows per statement: it adds automatic categories, replaces the user's `category_suggestions` and records the outcome in `category_sorting`. Also the switch, which deletes the suggestions when it goes off. |
+| `postgres-sorting-writes.ts` | Stores a run, at most 1,000 rows per statement: it adds automatic categories, replaces the user's `category_suggestions` and records the outcome in `category_sorting`. It fails after 10 seconds of waiting for a lock, because the runs of all users go one after another. Also the switch, which deletes the suggestions when it goes off. |
 | `postgres-sorting-locks.ts` | The locks of both writes, see [Lock order](#lock-order). |
 | `postgres-spending-reads.ts` | Spending rows per month for the accounts a user owns. |
 | `postgres-transaction-reads.ts` | One page of the booked and pending entries of the accounts a user owns, chosen as `postgres-spending-reads.ts` chooses them. One SQL `union all` filters, orders and pages them, with the source of each category, the suggestion, the count per filter and the month's uncategorised count. |
@@ -466,14 +466,15 @@ The server sorts bookings in runs of one user each and starts the Python program
 - The request goes to standard input and the answer comes from standard output, both as JSON. The arguments hold no booking text.
 - The environment holds only `PATH`, `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS`. Without that list, Bun would pass on the server's own environment with its secrets.
 - Standard error is discarded.
-- The server kills the program after 25 seconds, after 8 MiB of output, or when it stops itself.
+- The server kills the program after 60 seconds, after 8 MiB of output, or when it stops itself. The same time limit and stop end the wait for output that a process of an ended program keeps open.
+- The program limits its own address space to 1.5 GiB, or keeps a lower limit from outside. When it needs more, it ends with an error and without an answer.
 - When the model does not answer, the server writes one fixed line to its own standard error, unless it is stopping or `ML_PYTHON` is unset.
 
 | Module under `ml/src/fylgja_ml/` | What it does |
 | --- | --- |
-| `categories.py` | Checks the request and writes the answer. |
+| `categories.py` | Limits the memory, checks the request and writes the answer. |
 | `category_learner.py` | What counts of a booking (words, parts of words, direction, size of the amount), and the model: TF-IDF weights and a logistic regression from scikit-learn. |
-| `confidence_limits.py` | The set limit and the suggest limit, from the answers for payees held back in five groups. |
+| `confidence_limits.py` | The set limit and the suggest limit, from the answers for payees held back in five groups by name. |
 
 ## API server
 

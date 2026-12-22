@@ -91,8 +91,8 @@ At every start the server does this in order:
 | `Waiting up to 30 seconds for the database.` | The database is not reachable yet. After 30 seconds the server reports that the database is unavailable and stops. |
 | A message that names one or more settings of `.env` | A setting is missing or invalid, and the server stopped. Fix the value and run `docker compose up -d` again. |
 | A message that names `config.yaml` | The file has a problem, and the server stopped. See [Start errors](configuration.md#start-errors). |
-| `Automatic categories: the model did not answer, so only known payees were sorted.` | The Python program failed or took longer than 25 seconds. The server goes on, and the next run asks the model again. |
-| `Automatic categories: a run could not be saved.` | A run that sorts bookings ended with an error, for example because the database was not reachable. It stored nothing, and the server goes on. |
+| `Automatic categories: the model did not answer, so only known payees were sorted.` | The Python program failed, needed more than 1.5 GiB of memory or took longer than 60 seconds. The server goes on, and the next run asks the model again. |
+| `Automatic categories: a run could not be saved.` | A run that sorts bookings ended with an error, for example because the database was not reachable or another write held the user's data for more than 10 seconds. It stored nothing, and the server goes on. |
 
 If `DATABASE_PASSWORD` is missing or empty, Compose itself refuses to start with `Set DATABASE_PASSWORD in .env`.
 
@@ -113,7 +113,7 @@ The `app` container:
 - Compose publishes it only on `127.0.0.1:8080` of your machine. You can choose [another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy).
 - It runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. It can write only to `/tmp` and to the `config` volume.
 - A small init process passes the stop signal to the server.
-- For [automatic categories](api.md#automatic-categories) the server starts a Python program for a short time. The program took about 120 MB of memory with 24 payees, and about 550 MB in the largest case measured: 1,000 payees in 30 categories and 5,000 bookings with about 10 words each.
+- For [automatic categories](api.md#automatic-categories) the server starts a Python program for a short time. The program limits its own memory to 1.5 GiB. With 200 payees in 15 categories and 5,000 bookings with long texts it took about 190 MB.
 
 The `postgres` container:
 
@@ -416,7 +416,7 @@ You need bookings that you sorted by hand in at least two months.
    docker compose run --rm --no-deps --entrypoint bun app run --no-env-file scripts/check-categories.ts alice
    ```
 
-2. Read the four lines, for example:
+2. Read the lines, for example:
 
    ```text
    Known payees: 84 % of bookings, 97 % right
@@ -433,9 +433,12 @@ You need bookings that you sorted by hand in at least two months.
 | `Model, sorted by itself` | Those that the model was sure enough to sort. |
 | `Suggestions` | Those for which the app would only have suggested a category. |
 | `Not sorted` | The rest. |
+| `Model: not asked in any month` | None. This line replaces the two lines `Model, sorted by itself` and `Suggestions` when the check never asked the model. |
 
-- The first percentage is the share of all bookings that you sorted yourself after your first month. The second one says how many of the line's bookings got the category you chose.
+- The first percentage is the share of all bookings that you sorted yourself after your first month. The second one says how many of the line's bookings got the category you chose, rounded down.
 - `none` means that the line has no booking. `(fewer than 20 bookings)` warns you that a single booking changes the percentage a lot.
+- The check does not ask the model about a month when you had sorted fewer than 20 payees, or only one category, before it. It also does not ask when the month has only bookings of known payees.
+- The check learns once a month, but the app learns after every sync. Known payees are therefore rarer in the check than they will be in the app.
 - If something stops the check, it prints one line that says why, and no percentages.
 
 ### Check before you update

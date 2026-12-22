@@ -1295,7 +1295,7 @@ Bookings have the same payee when they go in the same direction and have the sam
 The model learns only from categories you chose or confirmed yourself, never from its own. It learns anew in every run, so a correction counts from the next run on.
 
 - **What it sees of a booking:** the words of the counterparty and the description without digits and punctuation, the direction, and the size of the amount in steps of a factor of two. It sees neither the date nor the account.
-- **How it is tested:** each run splits your payees into five groups, holds back one group after the other from the learning and asks the model about it.
+- **How it is tested:** each run splits your payees into five groups by name, so the purchases and refunds of a shop are in the same one. It holds back one group after the other from the learning and asks the model about it.
 - **The set limit** is the lowest certainty from which on at least 99 % of these answers were right, for at least 20 payees. When there is none, the model sets nothing.
 - **The suggest limit** is the same with 70 %. When there is none, the model suggests nothing.
 - **A payee you sorted into several categories** counts for each of them by its share of the payee's bookings.
@@ -1303,9 +1303,10 @@ The model learns only from categories you chose or confirmed yourself, never fro
 | Bound | Value |
 | --- | --- |
 | Payees you must have sorted before the model runs | 20, in at least 2 categories |
-| Payees it learns from | The newest 1,000 |
+| Examples it learns from | At most 500, one for each category of a payee, from the newest payees |
 | Bookings it is asked about in one run | The newest 5,000 that have a payee without a known category |
-| Time to answer | 25 seconds. After that the run goes on with known payees alone. |
+| Time to answer | 60 seconds. After that the run goes on with known payees alone. |
+| Memory of the program | 1.5 GiB. If it needs more, the run goes on with known payees alone. |
 
 The server works on one run at a time, for all users together.
 
