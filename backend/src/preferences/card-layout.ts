@@ -7,30 +7,61 @@ import type { ViewPage } from './view-pages';
 // layout, which the backend owns and serves. Writes are checked against the
 // generic bounds below only; per-type widths and steps belong to the frontend,
 // which clamps them on read. Reads are forgiving: a layout that fails the
-// schema reads as `null`, and a card the page no longer has, or an Account
-// card on an account the user no longer owns, is dropped.
+// schema reads as `null`, and a card of a type the page no longer has, or one
+// bound to an item it can no longer show this user, is dropped.
 
 export const gridColumns = 10;
 export const maxCards = 24;
-export const maxAccountCards = 10;
+export const maxBoundCards = 10;
 export const maxStep = 2;
 
 export const cardTypes = {
-  dashboard: ['cashBalance', 'netWorth', 'banks', 'comingUp', 'recentTransactions', 'account'],
+  dashboard: [
+    'cashBalance',
+    'netWorth',
+    'banks',
+    'comingUp',
+    'recentTransactions',
+    'account',
+    'depot',
+    'monthSpending',
+    'category',
+    'toSort',
+    'netWorthForecast',
+  ],
   categories: ['spendingCharts', 'transactions'],
   forecast: ['summary', 'months', 'calendar'],
 } as const;
 
 export type CardType<P extends ViewPage> = (typeof cardTypes)[P][number];
 
-export type LayoutCard = { id: string; type: string; x: number; y: number; w: number; step: number; account?: string | undefined };
+/**
+ * The card types bound to an item, whose ID stands in the field of the type's own name. A page may show each of them
+ * more than once, each time on another item; every other type shows once.
+ */
+const boundTypes = ['account', 'depot', 'category'] as const;
+
+export type BoundType = (typeof boundTypes)[number];
+
+/** Per bound type, the IDs of the items its cards may show one user. */
+export type LayoutItems = Readonly<Record<BoundType, ReadonlySet<string>>>;
+
+export type LayoutCard = { id: string; type: string; x: number; y: number; w: number; step: number } & {
+  [T in BoundType]?: string | undefined;
+};
 
 export type CardLayout = { cards: LayoutCard[]; narrow: string[] };
 
-/** The one card type a page may show more than once, each time on another account. */
-const accountType = 'account';
+function isBoundType(type: unknown): type is BoundType {
+  return boundTypes.some((bound) => bound === type);
+}
 
 const cardId = z.string().regex(/^[a-z0-9-]{1,40}$/);
+
+const itemId = z
+  .guid()
+  .transform((id) => id.toLowerCase())
+  .optional();
 
 function cardSchema<const T extends readonly [string, ...string[]]>(types: T) {
   return z.strictObject({
@@ -48,10 +79,9 @@ function cardSchema<const T extends readonly [string, ...string[]]>(types: T) {
       .max(maxCards - 1),
     w: z.number().int().min(1).max(gridColumns),
     step: z.number().int().min(0).max(maxStep),
-    account: z
-      .guid()
-      .transform((id) => id.toLowerCase())
-      .optional(),
+    account: itemId,
+    depot: itemId,
+    category: itemId,
   });
 }
 
@@ -63,14 +93,15 @@ function overlap(a: LayoutCard, b: LayoutCard): boolean {
   return a.y === b.y && a.x < b.x + b.w && b.x < a.x + a.w;
 }
 
-function badAccountCards(cards: readonly LayoutCard[]): boolean {
-  const accountCards = cards.filter((card) => card.type === accountType);
-  const accounts = accountCards.flatMap((card) => (card.account === undefined ? [] : [card.account]));
+/** Whether the cards of `type` are too many, lack their item or share one, or another card has the field of `type`. */
+function badlyBound(cards: readonly LayoutCard[], type: BoundType): boolean {
+  const ofType = cards.filter((card) => card.type === type);
+  const items = ofType.flatMap((card) => card[type] ?? []);
   return (
-    accountCards.length > maxAccountCards ||
-    accounts.length !== accountCards.length ||
-    hasDuplicates(accounts) ||
-    cards.some((card) => card.type !== accountType && card.account !== undefined)
+    ofType.length > maxBoundCards ||
+    items.length !== ofType.length ||
+    hasDuplicates(items) ||
+    cards.some((card) => card.type !== type && card[type] !== undefined)
   );
 }
 
@@ -82,10 +113,10 @@ function sameIds(narrow: readonly string[], cards: readonly LayoutCard[]): boole
 
 /** Whether `layout` breaks a rule that the field bounds alone cannot state. */
 function breaksLayoutRules({ cards, narrow }: CardLayout): boolean {
-  const singleTypes = cards.filter((card) => card.type !== accountType).map((card) => card.type);
+  const singleTypes = cards.map((card) => card.type).filter((type) => !isBoundType(type));
   return (
     hasDuplicates(singleTypes) ||
-    badAccountCards(cards) ||
+    boundTypes.some((type) => badlyBound(cards, type)) ||
     cards.some((card) => card.x + card.w > gridColumns) ||
     cards.some((card, index) => cards.slice(index + 1).some((other) => overlap(card, other))) ||
     !sameIds(narrow, cards)
@@ -158,21 +189,24 @@ function fromSections(stored: StoredFields): PageLayout<'dashboard'> | null {
   return { cards, narrow: cards.map((card) => card.id) };
 }
 
-/** Whether a stored card is one the page can still show this user: a type it has, an Account card on an owned account. */
-function shownCard(page: ViewPage, card: StoredFields, owned: ReadonlySet<string>): boolean {
+/** Whether a stored card is one the page can still show this user: of a type it has and, when bound, on one of `items`. */
+function shownCard(page: ViewPage, card: StoredFields, items: LayoutItems): boolean {
+  const { type } = card;
   const types: readonly unknown[] = cardTypes[page];
-  if (!types.includes(card.type)) return false;
-  return card.type !== accountType || (typeof card.account === 'string' && owned.has(card.account.toLowerCase()));
+  if (!types.includes(type)) return false;
+  if (!isBoundType(type)) return true;
+  const item = card[type];
+  return typeof item === 'string' && items[type].has(item.toLowerCase());
 }
 
 /** The stored layout without the cards the page cannot show, in `cards` and `narrow` alike. */
-function withoutHiddenCards(page: ViewPage, stored: unknown, owned: ReadonlySet<string>): unknown {
+function withoutHiddenCards(page: ViewPage, stored: unknown, items: LayoutItems): unknown {
   const { cards, narrow } = fieldsOf(stored);
   if (!Array.isArray(cards) || !Array.isArray(narrow)) return stored;
   const dropped = new Set<unknown>();
   const kept = cards.filter((card: unknown) => {
     const fields = fieldsOf(card);
-    if (card !== fields || shownCard(page, fields, owned)) return true;
+    if (card !== fields || shownCard(page, fields, items)) return true;
     dropped.add(fields.id);
     return false;
   });
@@ -183,13 +217,13 @@ function withoutHiddenCards(page: ViewPage, stored: unknown, owned: ReadonlySet<
  * The layout of `page` from its stored options: `null` when none is stored (after the 1.0 mapping on the dashboard)
  * or the stored one fails the schema once the cards the page cannot show are dropped.
  */
-export function readLayout<P extends ViewPage>(page: P, stored: StoredFields, owned: ReadonlySet<string>): PageLayout<P> | null {
+export function readLayout<P extends ViewPage>(page: P, stored: StoredFields, items: LayoutItems): PageLayout<P> | null {
   if (!Object.hasOwn(stored, 'layout')) return page === 'dashboard' ? (fromSections(stored) as PageLayout<P> | null) : null;
-  const parsed = layoutSchema(page).safeParse(withoutHiddenCards(page, stored.layout, owned));
+  const parsed = layoutSchema(page).safeParse(withoutHiddenCards(page, stored.layout, items));
   return parsed.success ? (parsed.data as PageLayout<P> | null) : null;
 }
 
-/** The accounts the Account cards of `layout` show. */
-export function layoutAccounts(layout: CardLayout | null): string[] {
-  return layout?.cards.flatMap((card) => (card.account === undefined ? [] : [card.account])) ?? [];
+/** The items the bound cards of `layout` show. */
+export function boundItems(layout: CardLayout | null): { readonly type: BoundType; readonly id: string }[] {
+  return layout?.cards.flatMap((card) => boundTypes.flatMap((type) => (card[type] === undefined ? [] : [{ type, id: card[type] }]))) ?? [];
 }

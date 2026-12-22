@@ -7,7 +7,7 @@ import { toGridItems } from '@/lib/card-layout/slots';
 import { cn } from '@/lib/utils';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import { CardEditControls } from './CardEditControls';
-import { CardEditContext, type CardEditing, type ChangeAccount, type FocusTarget } from './card-edit';
+import { CardEditContext, type CardEditing, type ChangeItem, type FocusTarget } from './card-edit';
 import { defaultNameOf, droppedEdit, reorderedEdit, resizedEdit } from './grid-edits';
 import { MeasuredCard } from './MeasuredCard';
 import { ResizeHandle } from './ResizeHandle';
@@ -56,7 +56,7 @@ interface GridEdit {
   readonly nameOf: NameOf;
   readonly onEdit: CardEditing['onEdit'];
   readonly focus: (target: FocusTarget) => void;
-  readonly changeAccount?: ChangeAccount;
+  readonly changeItem: ChangeItem;
 }
 
 interface CardGridBodyProps {
@@ -153,7 +153,7 @@ export function CardGridBody({ shown, narrow, rendered, edit }: CardGridBodyProp
             narrow: !wide,
             onEdit: edit.onEdit,
             focus: edit.focus,
-            ...(edit.changeAccount === undefined ? {} : { changeAccount: edit.changeAccount }),
+            changeItem: edit.changeItem,
           },
     [edit, wide],
   );

@@ -27,6 +27,8 @@ const layoutCardResponse = z.object({
   w: z.number().int(),
   step: z.number().int(),
   account: z.string().optional(),
+  depot: z.string().optional(),
+  category: z.string().optional(),
 });
 
 export const cardLayoutSchema = z.object({ cards: z.array(layoutCardResponse), narrow: z.array(z.string()) });

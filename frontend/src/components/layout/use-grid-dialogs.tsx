@@ -1,14 +1,14 @@
 import { type ReactElement, useState } from 'react';
-import { addCard, changeAccount, type NameOf, roomForAccountCard } from '@/lib/card-layout/layout-edits';
+import { freeItems, type ItemChoices } from '@/lib/card-layout/card-items';
+import { addCard, changeItem, type NameOf } from '@/lib/card-layout/layout-edits';
 import type { ViewPage } from '@/lib/view-options';
-import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
-import type { AccountChoice } from './AccountPicker';
+import type { BoundType, CardLayout } from '../../../../backend/src/preferences/card-layout';
 import { AddCardDialog } from './AddCardDialog';
-import { ChangeAccountDialog } from './ChangeAccountDialog';
-import type { CardEditing, ChangeAccount, FocusTarget } from './card-edit';
+import { ChangeItemDialog } from './ChangeItemDialog';
+import type { CardEditing, ChangeItem, FocusTarget } from './card-edit';
 
-// The card grid's dialogs in edit mode: Add card from the toolbar, and Change
-// account from an Account card's menu.
+// The card grid's dialogs in edit mode: Add card from the toolbar, and another
+// item for a bound card from its menu.
 
 interface GridDialogsOptions {
   readonly page: ViewPage;
@@ -16,8 +16,8 @@ interface GridDialogsOptions {
   readonly draft: CardLayout;
   readonly ownsBankAccount: boolean;
   readonly nameOf: NameOf;
-  /** The accounts the page offers Account cards for. */
-  readonly accounts: readonly AccountChoice[] | undefined;
+  /** The items the page offers per bound type. */
+  readonly items: ItemChoices;
   readonly onEdit: CardEditing['onEdit'];
   readonly focus: (target: FocusTarget) => void;
 }
@@ -25,23 +25,22 @@ interface GridDialogsOptions {
 export interface GridDialogs {
   /** Opens Add card. */
   readonly openAdd: () => void;
-  /** Change account for the card menus; `undefined` on a page that offers no Account cards. */
-  readonly changeAccount: ChangeAccount | undefined;
+  /** Another item for a bound card, for the card menus. */
+  readonly changeItem: ChangeItem;
   /** The dialogs, which the grid renders while it is in edit mode. */
   readonly dialogs: ReactElement;
 }
 
-export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, accounts, onEdit, focus }: GridDialogsOptions): GridDialogs {
-  const [adding, setAdding] = useState(false);
-  // The Account card whose account the picker changes; the last one stays, so the focus can go back to its menu.
-  const [changing, setChanging] = useState<{ readonly card: LayoutCard; readonly open: boolean } | null>(null);
-  // An account goes on one Account card at most: the picker offers those no card of the draft shows.
-  const freeAccounts = accounts?.filter((account) => !draft.cards.some((card) => card.account === account.id));
-  // Add card offers a new Account card only below the page's cap; Change account works at the cap too.
-  const addableAccounts = roomForAccountCard(draft) ? freeAccounts : [];
+interface ChangingCard {
+  readonly id: string;
+  readonly type: BoundType;
+  readonly open: boolean;
+}
 
-  const changeAccountOf: ChangeAccount | undefined =
-    freeAccounts === undefined ? undefined : { available: freeAccounts.length > 0, open: (card) => setChanging({ card, open: true }) };
+export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, items, onEdit, focus }: GridDialogsOptions): GridDialogs {
+  const [adding, setAdding] = useState(false);
+  // The bound card whose item the picker changes; the last one stays, so the focus can go back to its menu.
+  const [changing, setChanging] = useState<ChangingCard | null>(null);
 
   const dialogs = (
     <>
@@ -51,25 +50,34 @@ export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, accounts,
         page={page}
         draft={draft}
         ownsBankAccount={ownsBankAccount}
-        {...(addableAccounts === undefined ? {} : { accounts: addableAccounts })}
-        onAdd={(type, account) => {
+        items={items}
+        onAdd={(type, item) => {
           setAdding(false);
-          onEdit((current) => addCard(page, current, type, account), null);
+          onEdit((current) => addCard(page, current, type, item), null);
         }}
       />
-      {changing !== null && freeAccounts !== undefined ? (
-        <ChangeAccountDialog
+      {changing === null ? null : (
+        <ChangeItemDialog
           open={changing.open}
           onOpenChange={(open) => setChanging({ ...changing, open })}
-          accounts={freeAccounts}
-          onPick={(account) => {
+          type={changing.type}
+          // The page's cap on cards of a type limits new cards only, so a card changes its item at the cap too.
+          items={freeItems(items, draft, changing.type)}
+          onPick={(item) => {
             setChanging({ ...changing, open: false });
-            onEdit((current) => changeAccount(current, changing.card.id, account, nameOf), null);
+            onEdit((current) => changeItem(current, changing.id, item, nameOf), null);
           }}
-          onClosed={() => focus({ card: changing.card.id, control: 'menu' })}
+          onClosed={() => focus({ card: changing.id, control: 'menu' })}
         />
-      ) : null}
+      )}
     </>
   );
-  return { openAdd: () => setAdding(true), changeAccount: changeAccountOf, dialogs };
+  return {
+    openAdd: () => setAdding(true),
+    changeItem: {
+      available: (type) => freeItems(items, draft, type).length > 0,
+      open: (id, type) => setChanging({ id, type, open: true }),
+    },
+    dialogs,
+  };
 }

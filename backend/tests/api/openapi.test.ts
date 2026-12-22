@@ -212,7 +212,7 @@ test('the view options body is the closed dashboard, categories or forecast obje
   expect(pageKeys('dashboard')).not.toContain('sections');
   const layout = body?.anyOf?.[0]?.properties?.layout?.anyOf?.find((choice) => choice.type === 'object');
   expect(closedKeys(layout)).toBe('object false cards,narrow');
-  expect(closedKeys(layout?.properties?.cards?.items)).toBe('object false account,id,step,type,w,x,y');
+  expect(closedKeys(layout?.properties?.cards?.items)).toBe('object false account,category,depot,id,step,type,w,x,y');
   expect(layout?.properties?.cards?.items?.properties?.type?.enum).toEqual([
     'cashBalance',
     'netWorth',
@@ -220,6 +220,11 @@ test('the view options body is the closed dashboard, categories or forecast obje
     'comingUp',
     'recentTransactions',
     'account',
+    'depot',
+    'monthSpending',
+    'category',
+    'toSort',
+    'netWorthForecast',
   ]);
 });
 
@@ -238,6 +243,8 @@ test('the view options read answer lists the fields of each page beside the defa
   expect(Object.keys(read?.properties?.defaultLayout?.properties ?? {}).sort()).toEqual(['cards', 'narrow']);
   expect(Object.keys(read?.properties?.defaultLayout?.properties?.cards?.items?.properties ?? {}).sort()).toEqual([
     'account',
+    'category',
+    'depot',
     'id',
     'step',
     'type',

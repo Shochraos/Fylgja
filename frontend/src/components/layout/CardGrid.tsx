@@ -1,16 +1,17 @@
 import { type ReactElement, useCallback, useMemo, useRef } from 'react';
 import { useOfferLayoutEdit } from '@/components/shell/page-layout-edit';
+import { type ItemChoices, itemLabel } from '@/lib/card-layout/card-items';
+import { cardName } from '@/lib/card-layout/card-types';
 import { clampLayout } from '@/lib/card-layout/clamp';
 import type { LayoutEdit, NameOf } from '@/lib/card-layout/layout-edits';
 import { toSlots } from '@/lib/card-layout/slots';
 import type { LayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import type { ViewPage } from '@/lib/view-options';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
-import type { AccountChoice } from './AccountPicker';
 import { CardGridBody, type RenderedGrid, type ShownCard } from './CardGridBody';
 import type { FocusTarget } from './card-edit';
 import { EmptyLayout } from './EmptyLayout';
-import { defaultNameOf, narrowOf } from './grid-edits';
+import { narrowOf } from './grid-edits';
 import { LayoutToolbar } from './LayoutToolbar';
 import { useGridDialogs } from './use-grid-dialogs';
 import { useGridFocus } from './use-grid-focus';
@@ -36,13 +37,13 @@ interface CardGridProps {
   readonly editor?: LayoutEditor;
   /** Whether the user owns a bank account: Add card offers the cards that need one only then. */
   readonly ownsBankAccount?: boolean;
-  /** A card's name in the controls and the live region; an Account card is named by its account. */
-  readonly nameOf?: NameOf;
-  /** The accounts the page offers Account cards for; without them Add card lists no Account card and none changes account. */
-  readonly accounts?: readonly AccountChoice[];
+  /** The items the page's bound cards may show; each card is named by its item in the controls and the live region. */
+  readonly items?: ItemChoices;
 }
 
-export function CardGrid({ page, layout, render, editor, ownsBankAccount = true, nameOf = defaultNameOf, accounts }: CardGridProps) {
+const noItems: ItemChoices = {};
+
+export function CardGrid({ page, layout, render, editor, ownsBankAccount = true, items = noItems }: CardGridProps) {
   const draft = editor?.draft ?? null;
   const editing = editor !== undefined && draft !== null;
   const source = draft ?? layout;
@@ -69,7 +70,8 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
     [editor, keep],
   );
 
-  const { openAdd, changeAccount, dialogs } = useGridDialogs({ page, draft: clamped, ownsBankAccount, nameOf, accounts, onEdit, focus });
+  const nameOf: NameOf = (card) => cardName(card, itemLabel(items, card));
+  const { openAdd, changeItem, dialogs } = useGridDialogs({ page, draft: clamped, ownsBankAccount, nameOf, items, onEdit, focus });
 
   const finish = () => {
     if (editor === undefined) return;
@@ -97,17 +99,7 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
           shown={shown}
           narrow={clamped.narrow}
           rendered={rendered}
-          edit={
-            editing
-              ? {
-                  draft: clamped,
-                  nameOf,
-                  onEdit,
-                  focus,
-                  ...(changeAccount === undefined ? {} : { changeAccount }),
-                }
-              : null
-          }
+          edit={editing ? { draft: clamped, nameOf, onEdit, focus, changeItem } : null}
         />
       )}
       {editing ? dialogs : null}

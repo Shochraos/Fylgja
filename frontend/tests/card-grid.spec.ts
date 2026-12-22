@@ -1,7 +1,13 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import type { CardLayout } from '../src/lib/view-options';
-import type { ViewOptionsResponse } from './support/fixtures';
-import { defaultMockApi, fixtureDefaultLayouts, type MockHandler, mockApi } from './support/mock-api';
+import {
+  fixtureBookingAccounts,
+  fixtureCategories,
+  fixtureDepotId,
+  fixtureDepotLatest,
+  type ViewOptionsResponse,
+} from './support/fixtures';
+import { categoryApi, defaultMockApi, fixtureDefaultLayouts, forecastApi, type MockHandler, mockApi } from './support/mock-api';
 
 // The shared card grid of Dashboard, Categories and Forecast against the mocked
 // API: the default layouts render as the pages did before the grid, a stored
@@ -13,7 +19,7 @@ const loadingCards = (page: Page) => main(page).getByRole('status', { name: /, l
 
 const dashboardCards = {
   cashBalance: (page: Page) => main(page).getByRole('region', { name: /^Cash balance in / }),
-  netWorth: (page: Page) => main(page).getByRole('region', { name: 'Net worth' }),
+  netWorth: (page: Page) => main(page).getByRole('region', { name: 'Net worth', exact: true }),
   banks: (page: Page) => main(page).getByRole('region', { name: 'Banks and accounts' }),
   comingUp: (page: Page) => main(page).getByRole('region', { name: 'Coming up' }),
   recentTransactions: (page: Page) => main(page).getByRole('region', { name: 'Recent transactions' }),
@@ -44,6 +50,27 @@ async function dashboardSettled(page: Page) {
   await expect(dashboardCards.cashBalance(page).locator('[data-series="balance"]').first()).toBeAttached();
   await expect(dashboardCards.netWorth(page).getByRole('img', { name: /^Net worth history/ })).toBeVisible();
   await expect(loadingCards(page)).toHaveCount(0);
+}
+
+/**
+ * Runs in the page: the parts of `cards` that reach past their card's sides (a chart: into its padding) or hide a part
+ * of their own text. A long payee ends in an ellipsis on every page, so the rows of entries may; a holding's name may not.
+ */
+function cutOff(cards: Element[]): string[] {
+  return cards.flatMap((card) => {
+    const { left, right } = (card.querySelector('[data-slot="card"]') ?? card).getBoundingClientRect();
+    return [...card.querySelectorAll('*')]
+      .filter((element) => element instanceof HTMLElement || element.tagName === 'svg')
+      .filter((element) => {
+        const box = element.getBoundingClientRect();
+        if (box.width <= 1) return false;
+        const payee = element.matches('[data-slot="item-title"]') && card.getAttribute('data-card-id') !== 'depot-1';
+        const hides = !payee && getComputedStyle(element).overflowX !== 'visible' && element.scrollWidth > element.clientWidth;
+        const inset = element.matches('[role="img"]') ? 20 : 0;
+        return hides || box.left < left + inset - 1 || box.right > right - inset + 1;
+      })
+      .map((element) => `${card.getAttribute('data-card-id')}: ${element.tagName} ${element.textContent?.slice(0, 60)}`);
+  });
 }
 
 test.describe('dashboard', () => {
@@ -120,7 +147,17 @@ test.describe('dashboard', () => {
       .toBe(true);
   });
 
-  test('cards at their narrowest widths do not scroll sideways', async ({ page }) => {
+  test('cards of every type at their narrowest widths cut nothing off and do not scroll sideways', async ({ page }) => {
+    const longCategory = 'Household Running Costs And Insurance';
+    const categories = fixtureCategories.categories.map((category) =>
+      category.name === 'Housing' ? { ...category, name: longCategory } : category,
+    );
+    const housing = categories.find(({ name }) => name === longCategory)?.id ?? '';
+    const holdings = fixtureDepotLatest.holdings.map((holding) => ({
+      ...holding,
+      name: 'Accumulating Worldwide Small-Capitalisation Sustainable-Equities Fund',
+    }));
+    // The later cards stand at their largest size.
     const layout: CardLayout = {
       cards: [
         { id: 'cash-balance', type: 'cashBalance', x: 0, y: 0, w: 5, step: 1 },
@@ -128,10 +165,23 @@ test.describe('dashboard', () => {
         { id: 'banks', type: 'banks', x: 0, y: 1, w: 4, step: 1 },
         { id: 'coming-up', type: 'comingUp', x: 4, y: 1, w: 4, step: 1 },
         { id: 'recent-transactions', type: 'recentTransactions', x: 0, y: 2, w: 4, step: 0 },
+        { id: 'account-1', type: 'account', x: 4, y: 2, w: 4, step: 2, account: fixtureBookingAccounts[0]?.id ?? '' },
+        { id: 'depot-1', type: 'depot', x: 0, y: 3, w: 4, step: 2, depot: fixtureDepotId },
+        { id: 'category-1', type: 'category', x: 4, y: 3, w: 4, step: 2, category: housing },
+        { id: 'month-spending', type: 'monthSpending', x: 0, y: 4, w: 4, step: 2 },
+        { id: 'to-sort', type: 'toSort', x: 4, y: 4, w: 4, step: 1 },
+        { id: 'net-worth-forecast', type: 'netWorthForecast', x: 0, y: 5, w: 5, step: 2 },
       ],
-      narrow: ['cash-balance', 'net-worth', 'banks', 'coming-up', 'recent-transactions'],
+      narrow: [],
     };
-    await mockApi(page, { 'GET /api/preferences/views/:page': storedLayout('dashboard', layout) });
+    layout.narrow = layout.cards.map(({ id }) => id);
+    await page.clock.setFixedTime(new Date('2026-12-14T10:00:00+01:00'));
+    await mockApi(page, {
+      ...categoryApi({ today: '2026-12-14', categories }).handlers,
+      ...forecastApi({ today: '2026-12-14' }).handlers,
+      'GET /api/depots/:id/latest': () => ({ status: 200, json: { ...fixtureDepotLatest, holdings } }),
+      'GET /api/preferences/views/:page': storedLayout('dashboard', layout),
+    });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
     await dashboardSettled(page);
@@ -141,10 +191,18 @@ test.describe('dashboard', () => {
     // Net worth stands beside Cash balance, so the stored layout is the one shown.
     expect(Math.abs(netWorth.top - trend.top)).toBeLessThanOrEqual(1);
     expect(netWorth.width).toBeLessThan(trend.width);
-    for (const card of Object.values(dashboardCards)) {
-      expect(await card(page).evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const grid = main(page).locator('[data-card-id]');
+    await expect(grid).toHaveCount(layout.cards.length);
+    // 1100 px is just above the 48rem of main content width where the wide grid starts.
+    for (const width of [1440, 1100, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const view of ['Share', 'Ranking']) {
+        await main(page).getByRole('tab', { name: view }).click();
+        await expect(loadingCards(page)).toHaveCount(0);
+        await expect.poll(() => grid.evaluateAll(cutOff), { message: `at ${width} px, ${view}` }).toEqual([]);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     }
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
 
   test('a layout without cards says so', async ({ page }) => {

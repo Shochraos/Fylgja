@@ -9,7 +9,7 @@ import { todayInBerlin } from '@/lib/berlin-day';
 import { type HistoryMonths, type Overview, useNetWorthHistory } from '@/lib/dashboard-reads';
 import { formatDay } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
-import { allocationShares, depotPaidIn, historyBars, itemNames, type NetWorthTotal, previousMonthEnd } from '@/lib/net-worth-figures';
+import { allocationShares, depotPaidIn, historyBars, type NetWorthTotal, previousMonthEnd } from '@/lib/net-worth-figures';
 import { useShownAmount, useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 import type { DashboardViewOptions } from '@/lib/view-options';
@@ -18,6 +18,7 @@ import { AllocationBar, assetBuckets } from './AllocationBar';
 import { changeTone } from './change-tone';
 import { HeadlineAmount } from './HeadlineAmount';
 import { NetWorthHistoryChart } from './NetWorthHistoryChart';
+import { NotCountedNote } from './NotCountedNote';
 
 // The dashboard's net worth: the total per currency with its change since the
 // last month end, the month-end history of the first currency, the assets'
@@ -40,7 +41,6 @@ export function NetWorthCard({ options, overview, step }: NetWorthCardProps) {
   const today = todayInBerlin();
   const { totals, missing } = overview.netWorth;
   const [first] = totals;
-  const missingNames = itemNames(overview, missing);
 
   return (
     <section aria-labelledby={headingId}>
@@ -63,11 +63,7 @@ export function NetWorthCard({ options, overview, step }: NetWorthCardProps) {
                 ))}
               </ul>
             )}
-            {missingNames.length === 0 ? null : (
-              <p className="text-sm text-muted-foreground">
-                Not counted: {new Intl.ListFormat(locale, { type: 'conjunction' }).format(missingNames)}, no balance yet.
-              </p>
-            )}
+            <NotCountedNote overview={overview} missing={missing} />
             {first === undefined || step <= 0 ? null : (
               <History options={options} currency={first.currency} today={today} tall={step > 1} />
             )}
