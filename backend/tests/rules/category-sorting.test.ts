@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { questionOf, type SortedBooking, type SortedPayees, sortedPayees } from '../../src/categories/sorted-payees';
 import { type ModelAnswers, type OpenBooking, sortingDecisions } from '../../src/categories/sorting-decisions';
+import type { CategoryModel } from '../../src/ml/category-model';
+import { sortingOutcome } from '../../src/sync-jobs/sorting-outcome';
 
 const [food, rent, transfer] = ['category-food', 'category-rent', 'category-transfer'];
 
@@ -93,21 +95,52 @@ test('a question joins both normalised texts and gives the direction and the bit
   expect(question(0n, null, null)).toEqual({ text: '', out: false, size: 0 });
 });
 
-test('the newest 1,000 payees train, in one order whatever order the rows arrive in', () => {
-  const names = letters.flatMap((a) => letters.flatMap((b) => letters.slice(0, 2).map((c) => a + b + c))).slice(0, 1002);
-  const [oldest = '', sameDay = ''] = names;
-  const rows = names.map((name, index) => booking(name, index % 2 === 0 ? food : rent, { day: index < 3 ? '2026-01-04' : '2026-01-05' }));
-  const { count, examples } = sortedPayees(rows);
-  expect(count).toBe(1002);
-  expect(examples.map(({ payee }) => payee)).toEqual(names.filter((name) => name !== oldest && name !== sameDay).sort());
-  expect(sortedPayees([...rows].reverse()).examples).toEqual(examples);
+const names = letters.flatMap((a) => letters.map((b) => a + b));
+
+test('the newest 500 payees train and at most 5,000 bookings are asked, in one order whatever order the rows arrive in', async () => {
+  const [oldest = '', sameDay = '', ...newest] = names.slice(0, 502);
+  const rows = names
+    .slice(0, 502)
+    .map((name, index) => booking(name, index % 2 === 0 ? food : rent, { day: index < 3 ? '2026-01-04' : '2026-01-05' }));
+  const payees = sortedPayees(rows);
+  expect(payees.examples.map(({ payee }) => payee)).toEqual([...newest].sort());
+  expect(sortedPayees([...rows].reverse()).examples).toEqual(payees.examples);
+  expect([payees.count, payees.categoryOf(`-|${oldest}`), payees.categoryOf(`-|${sameDay}`)]).toEqual([502, food, rent]);
+
+  const asked: number[] = [];
+  const model: CategoryModel = {
+    ask(examples, questions) {
+      asked.push(examples.length, questions.length);
+      expect(questions.map(({ id }) => id)).toEqual(unknown.slice(0, 5_000).map(({ id }) => id));
+      return Promise.resolve('unavailable');
+    },
+  };
+  const unknown = Array.from({ length: 5_002 }, (_, index) => open(`open-${index}`, 'Unknown shop'));
+  await sortingOutcome({ sorted: rows, open: unknown, transferId: transfer }, model, new AbortController().signal);
+  expect(asked).toEqual([500, 5_000]);
 });
 
-test('the model may run from 20 sorted payees in two categories on', () => {
+test('a payee trains with all its categories or not at all, and the first one that does not fit ends the list', () => {
+  const both = [booking('both', food), booking('both', rent)];
+  const older = [booking('older', rent, { day: '2026-01-03' }), ...both.map((row) => ({ ...row, day: '2026-01-04' }))];
+  const examplesWith = (others: number) =>
+    sortedPayees([...older, ...names.slice(0, others).map((name) => booking(name, food))]).examples.map(({ payee }) => payee);
+  expect(examplesWith(497).filter((payee) => payee === 'both' || payee === 'older')).toEqual(['both', 'both', 'older']);
+  expect(examplesWith(498).filter((payee) => payee === 'both' || payee === 'older')).toEqual(['both', 'both']);
+  expect(examplesWith(499)).toEqual(names.slice(0, 499));
+});
+
+test('the model may run from 20 sorted payees in two categories on, counted among those it learns from', () => {
   const trains = (count: number, categoryOf: (index: number) => string) =>
     sortedPayees(payeesNamed(letters.slice(0, count), categoryOf)).mayTrain;
   const both = (index: number) => (index === 0 ? rent : food);
   expect([trains(19, both), trains(20, both), trains(20, () => food)]).toEqual([false, true, false]);
+
+  const older = booking('older', rent, { day: '2026-01-04' });
+  const oneCategoryLeft = sortedPayees([older, ...payeesNamed(names.slice(0, 500), () => food)]);
+  const tenPayeesLeft = sortedPayees(names.slice(0, 30).flatMap((name) => names.slice(0, 49).map((category) => booking(name, category))));
+  expect([oneCategoryLeft.count, oneCategoryLeft.mayTrain]).toEqual([501, false]);
+  expect([tenPayeesLeft.count, tenPayeesLeft.examples.length, tenPayeesLeft.mayTrain]).toEqual([30, 490, false]);
 });
 
 const payees: SortedPayees = sortedPayees([

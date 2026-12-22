@@ -3,7 +3,8 @@ import { neededPayees } from './sorting-kinds';
 
 const neededCategories = 2;
 
-const maxTrainedPayees = 1000;
+/** Time and memory of the model grow with the examples; more of them did not make it more accurate. */
+const maxExamples = 500;
 
 /** A booking that the user put into a category by hand. */
 export interface SortedBooking extends PayeeBooking {
@@ -28,6 +29,7 @@ export interface PayeeExample extends Question {
 }
 
 export interface SortedPayees {
+  /** All payees, also those that the model does not learn from. */
   readonly count: number;
   readonly mayTrain: boolean;
   /** The category of a payee whose bookings all have the same one. */
@@ -88,6 +90,17 @@ function payeesOf(bookings: readonly SortedBooking[]): ReadonlyMap<string, Payee
   return payees;
 }
 
+/** The newest payees whose examples fit together. A payee is taken with all its categories, so that its weights stay whole. */
+function trainedPayees(payees: ReadonlyMap<string, Payee>): readonly Payee[] {
+  const newestFirst = [...payees.values()].sort((left, right) => byAge(right.newest, left.newest));
+  let examples = 0;
+  const tooMany = newestFirst.findIndex(({ categories }) => {
+    examples += categories.size;
+    return examples > maxExamples;
+  });
+  return tooMany === -1 ? newestFirst : newestFirst.slice(0, tooMany);
+}
+
 function examplesOf(payees: readonly Payee[]): PayeeExample[] {
   return [...payees]
     .sort((left, right) => byCodeUnits(left.key, right.key))
@@ -101,11 +114,11 @@ function examplesOf(payees: readonly Payee[]): PayeeExample[] {
 /** What the user's hand-made categories say about payees, whatever order the bookings come in. */
 export function sortedPayees(bookings: readonly SortedBooking[]): SortedPayees {
   const payees = payeesOf(bookings);
-  const newest = [...payees.values()].sort((left, right) => byAge(right.newest, left.newest)).slice(0, maxTrainedPayees);
-  const examples = examplesOf(newest);
+  const trained = trainedPayees(payees);
+  const examples = examplesOf(trained);
   return {
     count: payees.size,
-    mayTrain: payees.size >= neededPayees && new Set(examples.map(({ label }) => label)).size >= neededCategories,
+    mayTrain: trained.length >= neededPayees && new Set(examples.map(({ label }) => label)).size >= neededCategories,
     categoryOf: (key) => {
       const [only, ...others] = payees.get(key)?.categories.keys() ?? [];
       return others.length === 0 ? only : undefined;
