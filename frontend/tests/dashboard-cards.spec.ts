@@ -1,15 +1,19 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { formatAmount } from '../src/lib/format';
 import type { DashboardViewOptions } from '../src/lib/view-options';
 import {
   type DepotHolding,
   type DepotLatestResponse,
+  fixtureCategories,
   fixtureDepotId,
   fixtureDepotLatest,
   fixtureLoginGroup,
   fixtureMe,
   fixtureOverview,
   fixtureSharedGroup,
+  type MonthlySpendingResponse,
   type OverviewResponse,
+  type SpendingTotal,
 } from './support/fixtures';
 import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, mockApi } from './support/mock-api';
 import { cardOf, sentLayout, storedViews, viewWrites } from './support/stored-views';
@@ -35,6 +39,15 @@ const hiddenAmounts: MockApi = {
 };
 
 type DashboardLayout = NonNullable<DashboardViewOptions['layout']>;
+/** The fixture overview with every bank account of the bank groups read from `coveredFrom` to `through`. */
+function overviewCovering(coveredFrom: string | null, through: string | null): OverviewResponse {
+  const banks = fixtureOverview.banks.map((group) => ({
+    ...group,
+    items: group.items.map((item) => (item.kind === 'account' ? { ...item, coveredFrom, through } : item)),
+  }));
+  return { ...fixtureOverview, banks };
+}
+
 type AddedCard = Omit<DashboardLayout['cards'][number], 'x' | 'y'>;
 
 /** `added` above the default dashboard, one per row. */
@@ -253,5 +266,178 @@ test.describe('Depot', () => {
     await expect(main(page).locator('[data-card-id="net-worth"]')).toBeVisible();
     await expect(main(page).locator('[data-card-id="depot-1"]')).toHaveCount(0);
     expect(asked).toBe(0);
+  });
+});
+
+test.describe('Category', () => {
+  const idOf = (name: string) => {
+    const category = fixtureCategories.categories.find((item) => item.name === name);
+    if (category === undefined) throw new Error(`No fixture category ${name}.`);
+    return category.id;
+  };
+  const groceries = idOf('Groceries');
+  const categoryCard = (step = 1, category = groceries): AddedCard => ({ id: 'category-1', type: 'category', w: 5, step, category });
+  const gridCard = (page: Page) => main(page).locator('[data-card-id="category-1"]');
+  const chart = (page: Page, name = 'Groceries') => region(page, name).getByRole('img');
+
+  const total = (spentMinor: string, currency = 'EUR', categoryId = groceries): SpendingTotal => ({
+    currency,
+    categoryId,
+    pending: false,
+    spentMinor,
+    count: 1,
+  });
+
+  /** The monthly read with the given totals per month; every other month has none. */
+  const monthly =
+    (totals: Readonly<Record<string, SpendingTotal[]>>): MockApi[string] =>
+    () =>
+      ok({
+        months: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map((month) => ({ month, totals: totals[month] ?? [] })),
+      } satisfies MonthlySpendingResponse);
+
+  const synced: MockApi = { 'GET /api/overview': () => ok(overviewCovering('2026-06-01', '2026-12-13')) };
+
+  test('shows the figure of the Categories page and six months, and opens that page', async ({ page }) => {
+    const api = await openDashboard(page, null);
+    await addCard(page, 'Category', 'Groceries');
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'category-1')).toMatchObject({ category: groceries, w: 5, step: 1 });
+
+    const card = region(page, 'Groceries');
+    const amount = formatAmount('37963', 'EUR', fixtureMe.preferences.locale);
+    await expect(card.getByText(amount, { exact: true })).toBeVisible();
+    await expect(card.getByText('spent from 1–14 December', { exact: true })).toBeVisible();
+    // The fixture's accounts were read from 16 September to 12 December.
+    await expect(card.getByText('Synced from 16 September to 12 December. Totals cover only those days.')).toBeVisible();
+    await expect(chart(page)).toHaveAccessibleName(
+      /^Groceries spending by month from July 2026 to December 2026: total €[\d,.]+\. September and December are only partly synced\.$/,
+    );
+    await expect(card.getByText('Not synced', { exact: true })).toHaveCount(0);
+    expect(await card.locator('svg [data-segment]').count()).toBe(4);
+    expect(await card.locator('svg [data-partial]').count()).toBe(2);
+    await expect(card.getByRole('list')).toHaveCount(0);
+
+    await card.getByRole('link', { name: 'Categories' }).click();
+    await expect(page).toHaveURL('/categories');
+    await expect(region(page, 'Where the money went').getByRole('listitem').filter({ hasText: 'Groceries' })).toContainText(amount);
+  });
+
+  test('Change category shows another category, and each size step draws a taller chart', async ({ page }) => {
+    const api = await openDashboard(page, layoutWith(categoryCard(0)));
+    await expect(chart(page)).toBeVisible();
+    const height = async () => (await gridCard(page).locator('svg.recharts-surface').boundingBox())?.height ?? 0;
+    const heights = [await height()];
+    await startEditing(page);
+    for (const size of ['Medium', 'Large']) {
+      await chooseInMenu(page, 'Groceries', 'Taller');
+      await expect(liveRegion(page)).toHaveText(`Groceries set to size ${size}.`);
+      await expect.poll(height).toBeGreaterThan(heights.at(-1) ?? 0);
+      heights.push(await height());
+    }
+
+    await chooseInMenu(page, 'Groceries', 'Change category');
+    const picker = page.getByRole('dialog', { name: 'Choose a category' });
+    await expect(picker.getByRole('radio', { name: 'Groceries' })).toHaveCount(0);
+    await picker.getByRole('radio', { name: 'Housing' }).check();
+    await picker.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(liveRegion(page)).toHaveText('Groceries changed to Housing.');
+    await toolbar(page).getByRole('button', { name: 'Done' }).click();
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'category-1')).toMatchObject({ category: idOf('Housing'), step: 2 });
+    await expect(chart(page, 'Housing')).toHaveAccessibleName(/^Housing spending by month/);
+  });
+
+  test('refunds above the spending read as received, in the currency with the most spending of the category', async ({ page }) => {
+    let totals: Record<string, SpendingTotal[]> = { '2026-11': [total('5000')], '2026-12': [total('-1234')] };
+    await openDashboard(page, layoutWith(categoryCard()), {
+      ...synced,
+      'GET /api/spending/monthly': (request) => monthly(totals)(request),
+    });
+    const card = region(page, 'Groceries');
+    await expect(card.getByText('+€12.34', { exact: true })).toBeVisible();
+    await expect(card.getByText('received from 1–14 December', { exact: true })).toBeVisible();
+    await expect(card.locator('svg [data-segment]')).toHaveCount(1);
+
+    totals = {
+      // Another category's dollars do not choose the currency.
+      '2026-11': [total('700000', 'USD')],
+      '2026-12': [total('2000'), total('1000', 'USD'), total('900000', 'USD', idOf('Housing'))],
+    };
+    await page.reload();
+    await expect(card.getByText('€20.00', { exact: true })).toBeVisible();
+    await expect(card.getByText('spent from 1–14 December', { exact: true })).toBeVisible();
+    await expect(card.locator('svg [data-segment]')).toHaveCount(1);
+  });
+
+  test('nothing spent is confirmed only for a synced month', async ({ page }) => {
+    let overview = overviewCovering('2026-06-01', '2026-12-13');
+    let totals: Record<string, SpendingTotal[]> = { '2026-10': [total('5000')] };
+    await openDashboard(page, layoutWith(categoryCard()), {
+      'GET /api/overview': () => ok(overview),
+      'GET /api/spending/monthly': (request) => monthly(totals)(request),
+    });
+    const card = region(page, 'Groceries');
+    await expect(card.getByText('Nothing spent from 1–14 December', { exact: true })).toBeVisible();
+    await expect(card.locator('svg [data-segment]')).toHaveCount(1);
+
+    // A category without a booking in the six months draws no chart.
+    totals = {};
+    await page.reload();
+    await expect(card.getByText('Nothing spent from 1–14 December', { exact: true })).toBeVisible();
+    await expect(chart(page)).toHaveCount(0);
+
+    overview = overviewCovering('2026-06-01', '2026-12-05');
+    await page.reload();
+    await expect(card.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
+    await expect(card.getByText('Bookings after 5 December are not synced yet')).toBeVisible();
+    await expect(card.getByText(/^Nothing spent/)).toHaveCount(0);
+  });
+
+  test('on the 1st, before any day of the month was read, the month so far has nothing', async ({ page }) => {
+    await openDashboard(
+      page,
+      layoutWith(categoryCard()),
+      {
+        'GET /api/overview': () => ok(overviewCovering('2026-06-01', '2026-11-30')),
+        'GET /api/spending/monthly': monthly({ '2026-11': [total('5000')] }),
+      },
+      new Date('2026-12-01T10:00:00+01:00'),
+    );
+    await expect(region(page, 'Groceries').getByText('Nothing spent from 1 December', { exact: true })).toBeVisible();
+  });
+
+  test('a failed read shows the error, and Try again reads again', async ({ page }) => {
+    let failing = true;
+    await openDashboard(page, layoutWith(categoryCard()), {
+      ...synced,
+      'GET /api/spending/monthly': (request) => (failing ? failed : monthly({ '2026-12': [total('2000')] })(request)),
+    });
+    const card = region(page, 'Groceries');
+    await expect(card.getByRole('alert')).toContainText('Category could not be loaded', { timeout: 15_000 });
+    failing = false;
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card.getByText('€20.00', { exact: true })).toBeVisible();
+  });
+
+  test('hidden amounts mask the figure and the chart', async ({ page }) => {
+    await openDashboard(page, layoutWith(categoryCard()), hiddenAmounts);
+    const card = region(page, 'Groceries');
+    await expect(card.getByText('••••', { exact: true }).first()).toBeVisible();
+    await expect(chart(page)).toHaveAccessibleName(/total ••••\./);
+    expect(await card.textContent()).not.toMatch(/€/);
+  });
+
+  test('a card on a category deleted since shows nothing, while a failed read of the categories keeps it', async ({ page }) => {
+    let failing = false;
+    const kept = fixtureCategories.categories.filter(({ id }) => id !== groceries);
+    await openDashboard(page, layoutWith(categoryCard()), {
+      'GET /api/categories': () => (failing ? failed : ok({ categories: kept })),
+    });
+    await expect(gridCard(page)).toHaveCount(0);
+
+    failing = true;
+    await page.reload();
+    await expect(region(page, 'Category').getByRole('alert')).toContainText('Category could not be loaded', { timeout: 15_000 });
   });
 });

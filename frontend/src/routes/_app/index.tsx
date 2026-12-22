@@ -4,6 +4,7 @@ import { type ReactElement, useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { AccountCard } from '@/components/dashboard/AccountCard';
 import { AccountsCard } from '@/components/dashboard/AccountsCard';
+import { CategoryCard } from '@/components/dashboard/CategoryCard';
 import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
 import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
 import { DepotCard } from '@/components/dashboard/DepotCard';
@@ -23,6 +24,7 @@ import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
 import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
+import type { Category } from '@/lib/category-reads';
 import { dashboardCardItems } from '@/lib/dashboard-card-items';
 import { type Overview, overviewQueryKey, useCategories, useOverview } from '@/lib/dashboard-reads';
 import { type DepotCardDepot, depotCardDepots } from '@/lib/depot-card-depots';
@@ -149,20 +151,23 @@ interface DashboardGridProps {
 interface BoundCardItems {
   readonly accounts: ReadonlyMap<string, AccountCardAccount>;
   readonly depots: ReadonlyMap<string, DepotCardDepot>;
+  /** `undefined` while the categories are not read. */
+  readonly categories: ReadonlyMap<string, Category> | undefined;
 }
 
 /** The dashboard's cards on the card grid, with the items its bound cards may show. */
 function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
   const { overview } = context;
+  const ownsAccount = ownsBankAccount(overview);
+  // Only a Category card needs the categories here, and it needs a bank account of the user's own.
+  const categories = useCategories(ownsAccount);
   const accounts = accountCardAccounts(overview);
   const depots = depotCardDepots(overview);
   const items: BoundCardItems = {
     accounts: new Map(accounts.map((account) => [account.id, account])),
     depots: new Map(depots.map((depot) => [depot.id, depot])),
+    categories: categories.data === undefined ? undefined : new Map(categories.data.categories.map((category) => [category.id, category])),
   };
-  const ownsAccount = ownsBankAccount(overview);
-  // Only a Category card needs the categories here, and it needs a bank account of the user's own.
-  const categories = useCategories(ownsAccount);
   return (
     <CardGrid
       page="dashboard"
@@ -213,6 +218,12 @@ function dashboardCard(
     case 'depot': {
       const depot = items.depots.get(card.depot ?? '');
       return depot === undefined ? null : <DepotCard depot={depot} step={card.step} />;
+    }
+    case 'category': {
+      // Until the categories are read, the card stays and shows how their read goes, so an edit does not drop it.
+      const category = items.categories?.get(card.category ?? '');
+      const gone = items.categories !== undefined && category === undefined;
+      return gone || !ownsBankAccount(overview) ? null : <CategoryCard category={category} overview={overview} step={card.step} />;
     }
     default:
       return null;
