@@ -11,7 +11,7 @@ A module table names each file without its folder, which the section gives.
 
 ## Bank sync rules
 
-`backend/src/banking/` holds the bank-neutral rules. A sync goes through these modules, which share the login operations of one store, scoped by `login-scope.ts`:
+`backend/src/banking/` holds the bank-neutral rules. A sync or a listing goes through these modules. `login-sync.ts`, `depot-sync.ts` and `login-listing.ts` use the login operations of the same store, scoped by `login-scope.ts`:
 
 | Module | What it does |
 | --- | --- |
@@ -65,7 +65,7 @@ Rules for API bank logins:
 
 ### Lock order
 
-Writes take their blocking locks in one order, so that two of them do not deadlock. The category store, the share store, account removal, re-attach, `postgres-user-admin.ts`, `postgres-user-deletion.ts` and `postgres-login-deletion.ts` follow it, with the exceptions below:
+Writes that lock rows of several tables take their blocking locks in one order, so that two of them do not deadlock. The category store, the share store, account removal, re-attach, `postgres-user-admin.ts`, `postgres-user-deletion.ts` and `postgres-login-deletion.ts` follow it, with the exceptions below:
 
 1. The per-user tracking lock (`trackingLockQuery`)
 2. `users` by id
@@ -80,17 +80,19 @@ Writes take their blocking locks in one order, so that two of them do not deadlo
 
 Rules within that order:
 
-- Category assignment and goal tagging lock the caller's owner rows `for share`. Share changes, revokes and removals lock them `for update`.
+- Category assignment and goal tagging lock the caller's owner rows `for share`. A share change or a revoke locks the access row of the user it concerns `for update`, and the removal of an account locks all access rows of that account `for update`.
 - User deletions are serialized by the admin-row lock in `postgres-user-admin.ts`, their only caller.
 - `postgres-booking-locks.ts` holds the locks an assignment and a goal tag take on the bookings, their accounts and the user's owner rows on them. `postgres-assignment-locks.ts` locks a category's assignments with their accounts and bookings.
 - `postgres-account-owner-locks.ts` locks accounts and then their access rows once, in id order, for removal and deletion.
 
 Exceptions:
 
-- **Credential save and tracking a new item** lock the `bank_logins` row before the holder's `users` row. Both hold the login's advisory lock first, so a deletion of the login or the user gives up instead of waiting for them.
+- **The commit of a sync or an import** writes the bookings, the balances and the pending entries before it locks the `bank_logins` row. It holds the login's advisory lock throughout, so tracking, a credential save or a deletion gives up before it locks that row.
+- **Credential save and tracking a new item** lock the `bank_logins` row before the holder's `users` row. Both hold the login's advisory lock first. A deletion of the login or the user tries that lock before it locks the `bank_logins` row, so it gives up instead of waiting for that row. The deletion of a user can still wait for the `users` row.
 - **The deletion of an account** reaches the savings goals last, when it clears their account column.
 - **The end of an ownership** that keeps the account changes all goals of the user on that account in one statement, not by id.
-- **The deletion of a login or a user** locks the depot rows after the account access rows and detaches joint accounts one after the other. The deletion of a user locks accounts again after the bookings.
+- **The deletion of a login or a user** locks the depot rows after the account access rows and detaches joint accounts one after the other.
+- **The deletion of a user** also locks accounts again after the bookings, then deletes the user's manual accounts, and last the `users` row. That cascade removes their categories, goals and remaining access rows and clears `granted_by` on the rows they granted.
 
 **Savings goals** (`postgres-goal-locks.ts`) take their locks in this order:
 
@@ -104,7 +106,9 @@ A deletion of a goal locks the accounts of the goal and of its tagged and reject
 
 **The holder's owner row** (`postgres-ownership-rows.ts`) takes the holder's `users` row `for key share`, then the item row `for share`, the order the deletions use.
 
-**Try-locks never wait.** The sync, listings, recovery, the bank export import, credential saves, Done, tracking, re-attach, removal and deletions try the login and account advisory locks of `sync-locks.ts` and give up when they are taken. The per-user lock in the same file is keyed on the lowercased user ID. It serializes tracking against co-ownership grants and promotions.
+**Try-locks never wait.** The sync, listings, recovery, the bank export import, credential saves, Done, tracking, re-attach, removal and deletions try the login and account advisory locks of `sync-locks.ts` and give up when they are taken.
+
+**The per-user tracking lock** in the same file does wait. It is keyed on the lowercased user ID and serializes tracking against co-ownership grants and promotions.
 
 ### Transaction rules
 
@@ -161,7 +165,7 @@ A deletion of a goal locks the accounts of the goal and of its tagged and reject
 
 ### Tracking, sharing and joint accounts
 
-The access tables `account_access`, `depot_access` and `manual_account_access` record who granted each row (`granted_by`, set null when that user is deleted) and when (`granted_at`). `accounts.login_id` is nullable: a joint account stays detached, with its history, after its holder leaves, the user whose login syncs it. No run reads it until a co-owner's tracking re-attaches it.
+The access tables `account_access`, `depot_access` and `manual_account_access` record who granted each row (`granted_by`, set null when that user is deleted) and when (`granted_at`). The holder of an account is the user whose login syncs it. When the holder leaves a joint account, the account stays, detached and with its history: `accounts.login_id` is then null, and no run reads the account until a co-owner's tracking re-attaches it.
 
 | Module | What it does |
 | --- | --- |
@@ -367,7 +371,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 
 **One job** (`login-job.ts`):
 
-1. It checks the preconditions, reads the FinTS product ID from the config store and opens the stored credentials.
+1. It records the start, opens the stored credentials, reads the FinTS product ID from the config store and loads the login's stores. When one of them is missing, the run ends without contacting the bank.
 2. It runs the ING connection.
 3. After a sync that ends `complete` or `partial`, once the store has released the run's locks and connections, it calls the optional `afterSync` and swallows every failure in it.
 4. It records the run as finished.
@@ -661,7 +665,7 @@ The board shows the active and the archived goals with their cards. Dialogs add,
 | Choose accounts | Waits for the listing its opener started and tracks entries or, after a confirmation, stops tracking them. |
 | `ImportHistoryDialog` | Imports a bank's CSV export into one tracked account. It is offered in Choose accounts, beside a tracked account that has not synced yet, and in the bank login's menu. |
 | `lib/history-import.ts` | Refuses a file over 2 MiB before sending, sends the file as base64 of its exact bytes and keeps it only in the variables of a `gcTime: 0` mutation inside the open dialog. |
-| `ManualBankRow`, `lib/manual-banks.ts`, `lib/manual-groups.ts` | One manual bank with its dialogs. |
+| `ManualBankRow`, `lib/manual-banks.ts`, `lib/manual-groups.ts` | One manual bank, or the owned accounts without a bank, with its dialogs. |
 | Update balances | Reads typed amounts with `lib/amount-input.ts` into minor-unit strings without floats, using the separators with which the user's locale writes that currency. |
 
 **Admin pages** under `/admin` (Instance settings and Users) are for admins only:
@@ -703,7 +707,7 @@ The `app` service runs read-only, without capabilities, with `no-new-privileges`
 
 ### Backend workflow
 
-`.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Its verifier step uses `DATABASE_*` settings. Two jobs then run the image.
+`.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Its verifier step uses `DATABASE_*` settings. Two more jobs, which do not wait for these checks, build and run the image.
 
 **The `docker` job:**
 
