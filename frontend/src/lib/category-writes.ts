@@ -11,7 +11,8 @@ import { isSessionReason } from './session';
 // the transactions, the dashboard's recent list and uncategorised count
 // included, and the forecast, whose transfers and income follow the
 // categories. Both change how many payees the user has sorted, which the
-// automatic categories count. Each write stays busy until those reads are refreshed.
+// automatic categories count. Each write stays busy until those reads are
+// refreshed.
 
 // The API's write guard refuses a write without a JSON content type; hc adds
 // it itself only when a call has a `json` body.
@@ -112,11 +113,12 @@ export interface AssignmentOutcome {
 
 /**
  * Puts each group's bookings into its category: one assignment, or several,
- * as an undo and a confirmation send them, with one request per group. Every request runs to its end (`Promise.allSettled`) and the outcome
- * says how many bookings were saved and which failure came first; a
- * session-ending reason is thrown at once instead, so the session handling
- * takes over. Spending and the transactions are read again either way,
- * because some requests may have gone through.
+ * as an undo and a confirmation send them, with one request per group. Every
+ * request runs to its end (`Promise.allSettled`) and the outcome says how many
+ * bookings were saved and which failure came first; a session-ending reason is
+ * thrown at once instead, so the session handling takes over. Spending and the
+ * transactions are read again either way, because some requests may have gone
+ * through.
  */
 export function useAssignCategory() {
   const queryClient = useQueryClient();

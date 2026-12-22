@@ -15,8 +15,9 @@ import { showToast } from './toast';
 // own and shows "Confirmed" without an Undo. A later write replaces the toast
 // and its Undo (ruling 14), and the toast of an earlier one that answers late
 // is dropped. Undo hands the focus to the caller with the restored rows, since
-// the closing toast takes it along. Creating from the search text adds the category in the hue furthest
-// from the own categories' hues (`freeHue`), then assigns it.
+// the closing toast takes it along. Creating from the search text adds the
+// category in the hue furthest from the own categories' hues (`freeHue`), then
+// assigns it.
 
 /** A booked row as it was before the assignment. */
 export interface AssignedRow {
