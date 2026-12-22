@@ -34,7 +34,7 @@ SidebarProvider
 
 ## Responsive behaviour
 
-Viewport breakpoints (Tailwind's defaults) control the shell. Two more things follow the viewport on purpose: inputs use 16px text below `md` so that iOS does not zoom, and dialog footers stack below `sm`.
+Viewport breakpoints (Tailwind's defaults) control the shell. Dialogs, sheets and toasts render outside `main`, so they use viewport variants too; an `@…/main:` variant never applies in them. Inputs also follow the viewport on purpose: their text is 16px below `md` so that iOS does not zoom.
 
 | Viewport | Left sidebar | Right panel | Header |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ The width of a card controls what the card shows:
 | from 48rem (`@3xl`) | Month tiles stand four in a row. Calendar days show the names of their entries and the projected cash instead of dots. The forecast's x axis shows month abbreviations instead of initials. |
 | from 64rem (`@5xl`) | The headline amount and its stat list share one row. Calendar chips show amounts, and the list of entries under the calendar goes. Month tiles stand six in a row. |
 
-With `pointer: coarse`, buttons, inputs, select triggers, tabs, toggle items, menu items and sidebar items grow to a 44px target. Checkboxes and switches keep their size and get a hit area of that size.
+With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs, toggle items, menu items and sidebar items grow to a 44px target. Checkboxes and switches keep their size and get a hit area of that size.
 
 ## Component inventory
 
@@ -83,8 +83,8 @@ With `pointer: coarse`, buttons, inputs, select triggers, tabs, toggle items, me
 | `field` | Form layout | Descriptions and errors in `text-xs`. An invalid field marks its control and its error, not its label. |
 | `command` | The category list, in a `popover` | A flat search row with a bottom border. Items look like menu items. |
 | `dropdown-menu` | Account menu, sync menu, row and card menus | Items use `gap-2 px-2 py-1.5` with a muted leading icon and a 44px touch size. |
-| `dialog`, `alert-dialog`, `sheet` | Forms and choices, confirmations, the phone sidebar and the page panel | The overlay dims with a token instead of `bg-black/10`. Titles are semibold. On close, the focus returns to whatever opened it. A dialog scrolls inside the viewport. |
-| `item` | Accounts, entries, category rows, bank rows | A group is a real list (`ul`). The media stays centred in the row. Added size `dense` for the panel's category rows. |
+| `dialog`, `alert-dialog`, `sheet` | Forms and choices, confirmations, the phone sidebar and the page panel | A confirmation states the consequence, and its button names the action. The overlay dims with a token instead of `bg-black/10`. Titles are semibold. On close, the focus returns to whatever opened it. A dialog scrolls inside the viewport. |
+| `item` | Accounts, entries, category rows, bank rows | A group is a real list (`ul`). The media stays centred in the row. Added size `dense` for the rows of the page panels and the calendar's list of entries. |
 | `empty` | Empty states | The plain icon, not the tinted tile, inside a dashed border. |
 | `toast` | Confirmation after an action, with Undo where it can be undone | Built on Radix Toast instead of sonner, because sonner injects a `<style>` element without a nonce, which the page CSP refuses. |
 | `avatar` | The user | Initials on `bg-secondary`, and an `xl` size for the profile form. Banks have a square `rounded-md` mark with initials instead; use bank logos only if they are licensed. |
@@ -118,14 +118,14 @@ The components define hover, focus, active and disabled once:
 | State | Rule |
 | --- | --- |
 | Hover | Primary and destructive buttons go to 90% opacity. Outline and ghost buttons and menu items take `bg-accent text-accent-foreground`. Table rows take `bg-muted/60`, month tiles `border-ring`. |
-| Focus | `outline: 2px solid var(--ring)` with a 2px offset, `--sidebar-ring` in the sidebar. Text inputs, select triggers, checkboxes, radios, switches and sliders show a ring instead; menu, select and command items show the `bg-accent` highlight; toggle items draw the outline inside their edge. Every focusable element shows one of these. Never ship one without. |
+| Focus | `outline: 2px solid var(--ring)` with a 2px offset, `--sidebar-ring` in the sidebar. Text inputs, select triggers, checkboxes, radios, switches, sliders, month tiles and `item` rows show a ring instead; menu, select and command items show the `bg-accent` highlight; toggle items draw the outline inside their edge. Give every new control one of these. Two parts have none today: the search field of the category list and the panel of a tab. |
 | Active (pressed) | Buttons scale to 0.96 over 150ms. |
-| Selected, current | Navigation has `aria-current="page"`, `bg-sidebar-accent` and its icon in `sidebar-primary`. Toggle items take `bg-accent`, table rows `bg-accent/60` with a checked box. |
-| Disabled | 50% opacity and no pointer events. A control at the end of its range, such as the next-month button in the current month, uses `aria-disabled` so that it keeps the focus. |
-| Busy | The button shows a `Spinner`, and its label names what is running: "Change password" becomes "Changing password". |
+| Selected, current | Navigation has `aria-current="page"`, `bg-sidebar-accent` and its icon in `sidebar-primary`. Toggle items take `bg-accent`, table rows `bg-accent/60` with a checked box, and the month tile `border-primary`, a ring and `bg-accent/50`. |
+| Disabled | 50% opacity. Buttons, tabs, toggle items and menu items ignore the pointer; form controls show `cursor-not-allowed`. A control at the end of its range, such as the next-month button in the current month, uses `aria-disabled` so that it keeps the focus. |
+| Busy | The button shows a `Spinner`. Let its label name what is running: "Change password" becomes "Changing password". |
 | Invalid | `aria-invalid`, a destructive border and ring, and an error that says how to fix it. |
 
-Motion lasts 100 to 200ms and marks changes of state only, such as a press, an opening dialog or a moving panel. Nothing animates when a page loads. `prefers-reduced-motion` turns all of it off.
+Motion lasts 100 to 200ms and marks changes of state only, such as a press, an opening dialog or a moving panel. A page has no entrance animation; only skeletons and spinners move while it loads. `prefers-reduced-motion` turns all of it off.
 
 Each part of a page that loads data needs these states:
 
@@ -133,13 +133,13 @@ Each part of a page that loads data needs these states:
 | --- | --- |
 | Loading | A `Skeleton` in the shape of the content. No spinner in the middle of a card. |
 | Empty, confirmed | The period is fully synced and has no bookings. Say so. |
-| Empty, unknown | The period is not fully synced. Say which days are, and offer Sync now where a sync would complete it. This must never look like a confirmed empty period. |
+| Empty, unknown | The period is not fully synced. Say so, and name the days that are synced (Categories) or offer Sync now (Cash balance). This must never look like a confirmed empty period. |
 | Empty, first run | The user sees no account at all. Offer Add bank. |
 | Error | A destructive `Alert` in place of the content: what failed, that the data is safe, and Try again. Never show raw server or bank text; `lib/auth-messages.ts` holds the fixed messages. |
 
 A bank login has one of five sync states (`lib/sync-state.ts`), and a manual bank has its own badge. Each badge has a text, and an icon where it needs attention:
 
-| State | Badge | Next action |
+| State | Badge | Usual next action |
 | --- | --- | --- |
 | Synced | `success`, "Synced 12 minutes ago" | Sync now |
 | Syncing | `secondary` with a spinner | none |
@@ -147,6 +147,8 @@ A bank login has one of five sync states (`lib/sync-state.ts`), and a manual ban
 | Sync failed | `destructive` | What the failure needs: Sign in to ING, Add login, Recover or Sync now |
 | Never synced | `outline` with a clock | Sync now, or Choose accounts while none is tracked |
 | Manual | `outline` | Update balances |
+
+`primaryActionOf` in `lib/bank-login-action.ts` picks the action from the login's details, not from the badge, and the first match wins: a sign-in that ING waits for or will soon need, a missing login name and PIN, an interrupted run, no tracked account, and otherwise Sync now. A synced login can therefore also ask for a sign-in.
 
 ## Colour schemes
 
@@ -170,14 +172,14 @@ The app has seven colour schemes, and each account chooses one under Settings �
 
 ### Contrast rules
 
-`frontend/tests/contrast.spec.ts` checks these rules for every scheme in light and dark:
+The app aims for these ratios in every scheme, in light and dark:
 
-- Text reaches 4.5:1 on every surface it appears on: the page, cards, popovers, muted areas, hovered and selected rows, the sidebar, tinted category tiles and Flow bands, and the shared state surfaces.
-- The shared green, red and amber text reaches 4.5:1 on the scheme's page, card and popover. This limits how dark a light page and how light a dark card can be.
+- Text has 4.5:1 on the surface it stands on: the page, cards, popovers, muted areas, hovered and selected rows, the sidebar, tinted category tiles and Flow bands, and the shared state surfaces.
+- The shared green, red and amber text has 4.5:1 on the scheme's page, card and popover. This limits how dark a light page and how light a dark card can be.
 - `primary` works as a button fill under `primary-foreground` and as link text on the page and on a card.
-- The main chart line, control borders and the active sidebar icon reach 3:1 against what is behind them.
+- The main chart line, the active sidebar icon, and the unchecked checkboxes, radios and switches have 3:1 against what is behind them.
 
-When you put text on a new tinted surface, add the pair to that test at the real opacity.
+`frontend/tests/contrast.spec.ts` measures a list of such pairs, and it sees only the pairs on its list. When you put text on a new surface, add the pair at the real opacity.
 
 Where a published palette could not meet the rules, one value moved and nothing else:
 
@@ -191,6 +193,8 @@ Where a published palette could not meet the rules, one value moved and nothing 
 
 Known weak spots:
 
+- The borders of inputs, select triggers, outline buttons and toggles use `input`, which stays below 3:1 against a card in almost every variant, for example at about 1.7:1 in Mono.
+- In Nord's dark variant, the red change on the selected month tile has 4.2:1.
 - Kanagawa's and Gruvbox's light variants are both yellow-cream. The shared amber warning surface is hard to tell from their cards, so a warning relies on its border, icon and text there.
 - Nord's dark variant is only moderately dark, and its layers are close together.
 - Mono has no accent hue. The state colours and the category colours are the only colour on the page.
@@ -209,41 +213,41 @@ The app adds these tokens to the shadcn set:
 | Token | Use |
 | --- | --- |
 | `positive`, `positive-subtle` | A change for the better: income, gains, and spending that fell against the comparison period. As text and icon, and as the tinted surface behind them. |
-| `negative` | A change for the worse: a balance that fell, or spending that rose. As text it always comes with a sign. A single expense is not a change and has no colour. |
-| `warning`, `warning-foreground`, `warning-subtle` | Something needs attention, such as an approval or low cash. `warning` for dots and borders, `warning-foreground` for text and icons, `warning-subtle` for surfaces. |
+| `negative` | A change for the worse: a balance that fell, or spending that rose. As text it comes with a sign, except while amounts are hidden. A single expense is not a change and has no colour. |
+| `warning`, `warning-foreground`, `warning-subtle` | Something needs attention, such as an approval or low cash. `warning` for dots and borders, `warning-foreground` for text and icons, `warning-subtle` for surfaces. On the sidebar the icon takes the sidebar's text colour and only the dot is `warning`, because neither tone is readable on every sidebar. |
 | `destructive-foreground`, `destructive-subtle` | Text on destructive buttons, and the surface of destructive alerts and badges. |
 | `category-l`, `category-l-swing`, `category-c` | The tone of the category colours. The user picks only a category's hue, and the theme sets lightness and chroma, so every hue stays readable in both modes. Draw a category with `bg-category` and the hue in `--category-hue`, or with `categoryColour` for a chart series. Never use a category colour for text. |
 | `chart-1` to `chart-5` | Series that are not categories: `chart-1` balance, net worth and cash, `chart-2` investments, `chart-3` credit cards, `chart-4` savings, `chart-5` planned events and other items. |
 
-The typeface is IBM Plex Sans in 400, 500 and 600, served by the app itself. The scale is fixed:
+The typeface is IBM Plex Sans in 400, 500 and 600, served by the app itself. Use only these sizes:
 
 | Role | Classes |
 | --- | --- |
 | Headline amount | `text-3xl font-semibold tracking-tight tabular-nums`, with the decimals smaller in `text-muted-foreground` |
 | Page title (`h1`) | `text-xl font-semibold tracking-tight` |
+| Total in the donut | `text-xl font-semibold tracking-tight tabular-nums` |
+| Dialog title | `text-lg font-semibold` |
 | Card title, panel heading (`h2`) | `text-base font-semibold` |
 | Body, controls, table cells | `text-sm` |
 | Meta lines, axis labels, badges | `text-xs`, usually `text-muted-foreground`. Nothing is smaller than 12px. |
 
-Every number that can change or stands in a column uses `tabular-nums`. Icons come from lucide at stroke width 1.75 and 16px next to text; only the small arrows of a change use 2.
+Every number that can change or stands in a column uses `tabular-nums`. Icons come from lucide, at 16px and stroke width 1.75. Icons of 12 to 14px, the arrows of a change, the forecast's marks and the icons inside `components/ui/` use stroke width 2.
 
 ## Formatting rules
 
-`lib/format.ts` and `lib/shown-amount.ts` format every amount and date.
-
-- Amounts use `Intl.NumberFormat` with the user's locale and the account's currency. They are formatted from minor units and never pass through a float.
-- Amounts on the Dashboard, Categories and Forecast pages go through `useShownAmount` or `useShownChange`, which answer `••••` while the user hides amounts.
+- Amounts use `Intl.NumberFormat` with the user's locale and the account's currency (`lib/format.ts`, and `lib/compact-amount.ts` for ranges and chart axes). An amount shown to the user is formatted from its minor units and never passes through a float; only chart coordinates and axis labels are numbers.
+- On the Dashboard, Categories and Forecast pages, format amounts with `useShownAmount` or `useShownChange` (`lib/shown-amount.ts`), or as a headline with `HeadlineAmount`. All three show `••••` while the user hides amounts. Fields the user types an amount into keep showing it.
 - Negative amounts carry a true minus (`−`, U+2212). Income and rising changes carry a plus.
-- The headline changes on the cards also have an arrow icon, so the direction does not depend on colour.
+- The headline changes on the cards also have an arrow icon, which stays while amounts are hidden.
 - Account and depot numbers show only their last four characters (`••4821`). The one place with a full IBAN is Choose accounts, where the user has to tell accounts apart.
-- Dates are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one.
+- Days in lists, tables and labels are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one (`formatDay`). Periods and coverage on the Categories page write the month out (`1–18 November`, `lib/spending-labels.ts`). Planned events and dates in Settings always carry the year, and a bank login's last sync also the time.
 - An old balance shows its day ("as of 3 Nov") instead of being hidden.
 
 ## Accessibility
 
 - Each page has one `h1`: the title in the header, or the card's title on the pages outside the shell. Cards are sections named by their heading.
 - Every chart has a text alternative that states its main finding, without amounts while the user hides them.
-- Status is never colour alone: every badge has a text, a change has a sign, and the calendar's lowest day has an icon.
+- Do not show a status by colour alone: every badge has a text, a change has a sign, and the calendar's lowest day has an icon. One gap is known: while amounts are hidden, a change in a list row, a month tile or the transactions table keeps only its colour.
 - The transactions table keeps its table semantics at every width.
 - Icon-only buttons have an `aria-label`. A control that shows its value, such as the period select, includes that value in its name.
 - Do not let the focus drop to the page. A dialog returns it to its opener, or to the section's heading when the opener is gone (`hooks/use-opener-focus.ts`).

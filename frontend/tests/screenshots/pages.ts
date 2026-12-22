@@ -30,15 +30,22 @@ const phone = { width: 390, height: 844 };
 
 const ok = (json: unknown): MockReply => ({ status: 200, json });
 
-/** The fixture overview with the joint account read as recently as the others, so no card warns about missing days. */
+const loginGroup = fixtureLoginGroup();
+const everyday = loginGroup.items.find((item) => item.kind === 'account');
+
+/** The fixture overview with the joint account read together with the login's, so no card warns about missing days. */
 const syncedOverview: OverviewResponse = {
   ...fixtureOverview,
   banks: [
-    fixtureLoginGroup(),
+    loginGroup,
     {
       ...fixtureCodeGroup,
-      lastCompleteSync: fixtureLoginGroup().lastCompleteSync,
-      items: fixtureCodeGroup.items.map((item) => (item.kind === 'account' ? { ...item, through: '2026-12-13' } : item)),
+      lastCompleteSync: loginGroup.lastCompleteSync,
+      items: fixtureCodeGroup.items.map((item) => {
+        if (item.kind !== 'account' || item.balance === null || !everyday?.balance) return item;
+        const { through, lastCompleteSync } = everyday;
+        return { ...item, through, lastCompleteSync, balance: { ...item.balance, observedAt: everyday.balance.observedAt } };
+      }),
     },
   ],
 };
@@ -122,18 +129,26 @@ function fullHeight(page: Page): Promise<number> {
 
 const save = (page: Page, file: string) => page.screenshot({ path: `${folder}${file}.png` });
 
+/** Saves the whole page at desktop width. */
+async function saveWhole(page: Page, shot: PageShot) {
+  await open(page, shot);
+  // A viewport as high as the page instead of `fullPage`: the sidebar and the docked panel then reach the bottom.
+  await page.setViewportSize({ width: desktop.width, height: await fullHeight(page) });
+  await settled(page);
+  await save(page, shot.file);
+}
+
 test.describe('at desktop width', () => {
   test.use({ viewport: desktop });
 
-  for (const shot of pages) {
-    test(shot.file, async ({ page }) => {
-      await open(page, shot);
-      // A viewport as high as the page instead of `fullPage`: the sidebar and the docked panel then reach the bottom.
-      await page.setViewportSize({ width: desktop.width, height: await fullHeight(page) });
-      await settled(page);
-      await save(page, shot.file);
-    });
-  }
+  for (const shot of pages) test(shot.file, ({ page }) => saveWhole(page, shot));
+});
+
+test.describe('in dark mode', () => {
+  // The fixture account's theme is "Same as device".
+  test.use({ viewport: desktop, colorScheme: 'dark' });
+
+  test('dashboard-dark', ({ page }) => saveWhole(page, { file: 'dashboard-dark', path: '/', title: 'Dashboard' }));
 });
 
 test.describe('at phone width', () => {

@@ -1,10 +1,14 @@
 # Screenshots
 
-Every page of the web app with example data, in the light variant of the default colour scheme. All names, banks and amounts are invented. [Development](../development.md#screenshots) describes how to redraw the pictures after a change.
+Every page of the web app with example data, in the default colour scheme. All people, accounts and amounts are invented. [Development](../development.md#screenshots) describes how to redraw the pictures after a change.
 
 ## Dashboard
 
 ![The dashboard: cash balance with its projection, net worth, banks and accounts, coming payments and recent transactions](dashboard.png)
+
+In dark mode:
+
+![The same dashboard in dark mode](dashboard-dark.png)
 
 On a phone:
 

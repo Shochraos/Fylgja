@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 // Inventory changes: `ItemMedia` stays centred in the row like `ItemActions`, also beside a description
 // (stock shadcn pins it to the top); the default row has `gap-3 px-3 py-3` and a border only in the
 // outline variant, and descriptions are `text-xs`.
-// Added size `dense`: `gap-2.5 px-2 py-2` for the panel's category rows.
+// Added size `dense`: `gap-2.5 px-2 py-2` for the rows of the page panels and the calendar's list of entries.
 function ItemGroup({ className, ...props }: React.ComponentProps<'ul'>) {
   return (
     <ul

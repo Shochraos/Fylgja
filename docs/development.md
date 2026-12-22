@@ -52,7 +52,7 @@ The pictures in [`docs/screenshots/`](screenshots/README.md) show the real pages
 bun run --no-env-file screenshots
 ```
 
-It builds the app, opens every page against the mocked API on a fixed day and rewrites every picture. Like the tests, it needs neither the API server nor PostgreSQL. Run it in the development shell, because another browser version can draw pages differently that you did not change. No CI job compares the pictures. A new page needs an entry in `frontend/tests/screenshots/pages.ts` and in `docs/screenshots/README.md`.
+It builds the app, opens every page against the mocked API on a fixed day and rewrites every picture. Like the tests, it needs neither the API server nor PostgreSQL. Run it in the development shell, because another browser version can draw an unchanged page differently. No CI job compares the pictures. A new page needs an entry in `frontend/tests/screenshots/pages.ts` and in `docs/screenshots/README.md`.
 
 ## OpenAPI file
 

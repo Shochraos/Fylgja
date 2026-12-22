@@ -3,7 +3,7 @@ import { Tabs as TabsPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes: a denser list (`h-9`, 3 px inset) and triggers (`px-3`),
+// Inventory changes: a taller list (`h-9`, 3 px inset) with wider triggers (`px-3`),
 // a 44 px touch target, the active trigger on `bg-card` in light and `bg-accent`
 // in dark, and the global focus outline instead of a ring.
 
