@@ -58,7 +58,7 @@ The width of a card controls what the card shows:
 | --- | --- |
 | below 42rem (`@max-2xl`) | Space savers: the day ruler labels only days 1, 5, 10 and so on, the month trend shows only today's dot without its tags, the chart tabs lose their icons, the Flow chart names its nodes without amounts, and the account switcher takes the full width with its counter for screen readers only. |
 | from 36rem (`@xl`) | Stat lists have four columns instead of two. Month tiles stand three in a row instead of two. |
-| from 42rem (`@2xl`) | The transactions table shows its Date and Category columns. Below that, the date stands in the description cell and the category picker under it. The donut and its legend stand side by side, a ranking row fits on one line, and charts get taller. |
+| from 42rem (`@2xl`) | The transactions table shows its Date, Category and Goal columns. Below that, the date stands in the description cell and the category and goal pickers under it. The donut and its legend stand side by side, a ranking row fits on one line, and charts get taller. |
 | from 48rem (`@3xl`) | Month tiles stand four in a row. Calendar days show the names of their entries and the projected cash instead of dots. The forecast's x axis shows month abbreviations instead of initials. |
 | from 64rem (`@5xl`) | The headline amount and its stat list share one row. Calendar chips show amounts, and the list of entries under the calendar goes. Month tiles stand six in a row. |
 
@@ -105,6 +105,7 @@ Before you add a component or a library, check that it does not inject a `<style
 | `NetWorthHistoryChart`, `AllocationBar` | A month end that leaves out items without a balance draws as a dashed outline, so a partial sum never reads as a drop. The allocation bar covers assets only; credit cards are a separate row. |
 | `SpendingCharts` | One set of figures in five views: Share, Ranking, Over time, Map and Flow. A category has the same colour in all of them. |
 | `CategoryPicker`, `CategoryCombobox` | A row's category as a dot and a name, or a dashed "Add category". Without a match, the list offers to create the category. "Remove category" is a button under the list, not an option in it. |
+| `GoalPicker`, `GoalCombobox`, `SelectionGoalActions` | The savings goal of a row in the transactions table: its name with the goal icon, or a dashed icon button. It shows only while the user has an active goal that takes bookings, and only on rows that such a goal takes or that have a goal. A row on an archived goal offers only "Remove from goal". A pick shows at once and goes back with a toast when the write fails. The selection bar offers the goals that take every ticked row. |
 | `CategoryManager`, `HuePicker` | One row is edited at a time. The built-in Uncategorized and Transfer are listed apart, with a lock instead of a menu. |
 | `NetWorthForecastChart` | Solid for past net worth and dashed for the forecast, with a band for the likely range and a dot in each month with a planned event. |
 | `ForecastMonthTile` | A button with `aria-pressed`. The tiles are not a `ToggleGroup`, because they are large and wrap. |

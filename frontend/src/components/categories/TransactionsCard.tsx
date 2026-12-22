@@ -1,5 +1,6 @@
 import { CircleCheckIcon, ClockIcon, ReceiptTextIcon, SearchXIcon } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { SelectionGoalActions } from '@/components/goals/SelectionGoalActions';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -16,6 +17,7 @@ import {
   useTransactionsPage,
 } from '@/lib/category-reads';
 import type { Overview } from '@/lib/dashboard-reads';
+import { useGoalTagging } from '@/lib/goal-tagging';
 import { useLocale } from '@/lib/locale';
 import { useMe } from '@/lib/session';
 import { type Coverage, coverage } from '@/lib/spending-coverage';
@@ -141,6 +143,8 @@ function Transactions({ groups, range, today, sizes, periodSelect }: Transaction
     limit: size,
   });
   const categories = useCategories();
+  // The table waits for the goals, so its goal column never comes in late.
+  const tagging = useGoalTagging();
   const heading = useRef<HTMLHeadingElement>(null);
   // After Undo: the first restored row's picker (the one shown at this width), or the heading when that row is not listed.
   const focusRestored = ([first]: readonly string[]) => {
@@ -163,7 +167,7 @@ function Transactions({ groups, range, today, sizes, periodSelect }: Transaction
   }, [fresh, page, lastPage, setPage]);
 
   const covered = coverage(account === null ? accounts : [account], range, today);
-  const listed = answer !== undefined && categories.data !== undefined;
+  const listed = answer !== undefined && categories.data !== undefined && tagging !== undefined;
   // An empty list waiting for its page (a page past the end) shows the skeleton.
   const awaiting = total !== undefined && total > 0;
   // The not synced empty state names the synced days itself; the warning line sits only above rows or a filter's own empty text.
@@ -215,7 +219,17 @@ function Transactions({ groups, range, today, sizes, periodSelect }: Transaction
             onPick={(category) => void assignment.move(ticked, category).then(afterBulk)}
             onCreate={(name) => void assignment.create(ticked, name).then(afterBulk)}
             onClear={clearSelection}
-          />
+          >
+            {tagging ? (
+              <SelectionGoalActions
+                tagging={tagging}
+                bookings={(answer?.transactions ?? []).flatMap((entry) =>
+                  entry.kind === 'booked' && selected.has(entry.id) ? [entry] : [],
+                )}
+                onDone={clearSelection}
+              />
+            ) : null}
+          </BulkActionBar>
         )}
       </div>
       {listed ? (
@@ -240,6 +254,8 @@ function Transactions({ groups, range, today, sizes, periodSelect }: Transaction
               onSelect={setSelected}
               onPick={pickOne}
               onCreate={createOne}
+              tagging={tagging}
+              onFocusRow={(booking) => focusRestored([booking])}
               compact={compact}
               today={today}
               stale={transactions.isPlaceholderData}

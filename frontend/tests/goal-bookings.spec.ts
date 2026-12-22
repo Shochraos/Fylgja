@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { formatAmount } from '../src/lib/format';
-import { fixtureMe, fixturePreferences } from './support/fixtures';
+import { fixtureLogin, fixtureMe, fixturePreferences } from './support/fixtures';
 import { fixtureGoal, fixtureGoalBooking, type GoalBookingFixture, goalApi, savingsAccount } from './support/goal-api';
 import { type MockApi, type MockedApi, type MockReply, mockApi } from './support/mock-api';
 
@@ -229,6 +229,24 @@ test('without two tags of one payment the dialog says what the rule needs in pla
     dialog(page).getByText('Tag two payments of the same kind, and the next ones are tagged for you.', { exact: true }),
   ).toBeVisible();
   await expect(find(page)).toHaveCount(0);
+});
+
+test('a finished sync shows the bookings it tagged in the open dialog', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  let ended = false;
+  const list = payments(3, 1);
+  await open(page, {
+    ...goalApi({ goals }).handlers,
+    'GET /api/goals/:id/bookings': () => {
+      const bookings = ended ? list : list.slice(1);
+      return { status: 200, json: { bookings, total: bookings.length } };
+    },
+    'GET /api/bank-logins': () => ({ status: 200, json: { logins: [fixtureLogin(ended ? 'synced' : 'syncing')] } }),
+  });
+  await expect(rows(page)).toHaveCount(2);
+  ended = true;
+  await expect(rows(page)).toHaveCount(3, { timeout: 10_000 });
+  await expect(rows(page).first().getByText('Automatic', { exact: true })).toBeVisible();
 });
 
 test('bookings that cannot be read offer a retry', async ({ page }) => {

@@ -1,12 +1,13 @@
 import { TagsIcon } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { Category } from '@/lib/category-reads';
 import { CategoryCombobox } from './CategoryCombobox';
 
 // Shown while rows are selected: how many, "Set category" with the same
-// category list (no Remove), and "Clear selection".
+// category list (no Remove), what else the card does with the rows, and
+// "Clear selection".
 
 interface BulkActionBarProps {
   readonly count: number;
@@ -16,9 +17,11 @@ interface BulkActionBarProps {
   readonly onPick: (category: Category) => void;
   readonly onCreate: (name: string) => void;
   readonly onClear: () => void;
+  /** More actions on the selected rows, after Set category. */
+  readonly children?: ReactNode;
 }
 
-export function BulkActionBar({ count, categories, busy, onPick, onCreate, onClear }: BulkActionBarProps) {
+export function BulkActionBar({ count, categories, busy, onPick, onCreate, onClear, children }: BulkActionBarProps) {
   const [open, setOpen] = useState(false);
   return (
     <section
@@ -48,6 +51,7 @@ export function BulkActionBar({ count, categories, busy, onPick, onCreate, onCle
           />
         </PopoverContent>
       </Popover>
+      {children}
       <Button variant="ghost" size="sm" onClick={onClear}>
         Clear selection
       </Button>

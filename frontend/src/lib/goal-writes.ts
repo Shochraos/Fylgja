@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import type { InferRequestType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError } from './api-errors';
@@ -60,21 +60,35 @@ async function readTagsAgain(queryClient: QueryClient): Promise<void> {
 }
 
 export interface GoalTag {
-  readonly bookingId: string;
-  /** `null` takes the booking off its goal. */
+  /** At most 500 (`maxTaggedBookings` in backend/src/goals/goal-kinds.ts). */
+  readonly bookings: readonly string[];
+  /** `null` takes the bookings off their goals. */
   readonly goalId: string | null;
 }
 
-/** Tags a booking to a goal as the user's own choice, or takes it off its goal. */
-export function useTagBooking() {
+const tagWriteKey = ['goal-tags'] as const;
+
+/** Tags bookings to a goal as the user's own choice, or takes them off their goals; all of them or none. */
+export function useTagBookings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ bookingId, goalId }: GoalTag): Promise<void> => {
-      const response = await api.api.goals.tags.$put({ json: { bookings: [bookingId], goalId } });
+    mutationKey: tagWriteKey,
+    // One at a time, so of two writes on the same booking the later one stays.
+    scope: { id: 'goal-tags' },
+    mutationFn: async ({ bookings, goalId }: GoalTag): Promise<void> => {
+      const response = await api.api.goals.tags.$put({ json: { bookings: [...bookings], goalId } });
       if (response.status !== 204) throw await apiError(response);
     },
-    // Also after a refusal: the booking or the goal may be gone.
+    // Also after a refusal: a booking or the goal may be gone.
     onSettled: () => readTagsAgain(queryClient),
+  });
+}
+
+/** The tag writes that are not settled yet, in the order they were made; each counts until what it changed is read again. */
+export function useUnsettledTags(): readonly GoalTag[] {
+  return useMutationState({
+    filters: { mutationKey: tagWriteKey, status: 'pending' },
+    select: (mutation) => mutation.state.variables as GoalTag,
   });
 }
 

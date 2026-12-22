@@ -10,7 +10,7 @@ import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { countedMinor } from '@/lib/goal-figures';
 import { type Goal, type GoalBooking, goalBookingsPerPage, useGoalBookings } from '@/lib/goal-reads';
-import { useMatchGoal, useTagBooking } from '@/lib/goal-writes';
+import { useMatchGoal, useTagBookings } from '@/lib/goal-writes';
 import { GoalBookingRow, type TagAction } from './GoalBookingRow';
 
 // The bookings tagged to one goal, a page at a time. Tags the rule set can be
@@ -49,7 +49,7 @@ function focusDropped(): boolean {
 function GoalBookings({ goal }: { readonly goal: Goal }) {
   const [page, setPage] = useState(1);
   const bookings = useGoalBookings(goal.id, page);
-  const tag = useTagBooking();
+  const tag = useTagBookings();
   const match = useMatchGoal();
   const title = useRef<HTMLHeadingElement>(null);
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -78,10 +78,10 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
   const change = (booking: GoalBooking, index: number, action: TagAction) => {
     match.reset();
     pressed.current = { id: booking.id, index, page };
-    tag.mutate({ bookingId: booking.id, goalId: action === 'confirm' ? goal.id : null });
+    tag.mutate({ bookings: [booking.id], goalId: action === 'confirm' ? goal.id : null });
   };
   const running = (booking: GoalBooking): TagAction | null => {
-    if (!tag.isPending || tag.variables.bookingId !== booking.id) return null;
+    if (!tag.isPending || !tag.variables.bookings.includes(booking.id)) return null;
     return tag.variables.goalId === null ? 'remove' : 'confirm';
   };
   const holdRemove = (id: string) => (button: HTMLButtonElement | null) => {
