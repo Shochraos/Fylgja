@@ -59,9 +59,9 @@ const dashboard = {
 
 const categories = { panelOpen: false, groupSmallShares: false, includePending: true, layout: null };
 
-const forecastDefaults = { panelOpen: true, horizon: 12, layout: null };
+const forecastDefaults = { panelOpen: true, horizon: 12, calendarEntries: 'recurring', layout: null };
 
-const forecast = { panelOpen: false, horizon: 24, layout: null };
+const forecast = { panelOpen: false, horizon: 24, calendarEntries: 'all', layout: null };
 
 interface Card {
   readonly id: string;
@@ -423,6 +423,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ['dashboard', categories],
       ...Object.keys(dashboard).map((key): [string, unknown] => ['dashboard', without(dashboard, key)]),
       ...[0, 37, 1.5, '12', null].map((horizon): [string, unknown] => ['forecast', { ...forecast, horizon }]),
+      ...['planned', null, true].map((calendarEntries): [string, unknown] => ['forecast', { ...forecast, calendarEntries }]),
       ['forecast', { ...forecast, months: 12 }],
       ['forecast', { ...forecast, panelOpen: 'yes' }],
       ['forecast', categories],
@@ -606,8 +607,10 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       { panelOpen: false, includePending: true },
       { panelOpen: false, groupSmallShares: true, includePending: true, layout: null },
     );
-    await read('forecast', { panelOpen: false, horizon: 37, months: 3 }, { panelOpen: false, horizon: 12, layout: null });
-    await read('forecast', { horizon: 36 }, { panelOpen: true, horizon: 36, layout: null });
+    await read('forecast', { panelOpen: false, horizon: 37, months: 3 }, { ...forecastDefaults, panelOpen: false });
+    // An object stored before the calendar had its switch.
+    await read('forecast', { panelOpen: false, horizon: 36, layout: null }, { ...forecastDefaults, panelOpen: false, horizon: 36 });
+    await read('forecast', { calendarEntries: 'planned' }, forecastDefaults);
   });
 
   test('PUT refuses a layout that breaks a generic bound with viewOptionsInvalid and stores nothing', async () => {

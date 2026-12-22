@@ -10,6 +10,7 @@ import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { SectionSkeleton } from '@/components/states/SectionSkeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
+import type { CalendarEntriesMode } from '@/lib/calendar-entries';
 import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { type CountedBuckets, type Overview, useOverview } from '@/lib/dashboard-reads';
 import { type ReadyForecast, useForecast } from '@/lib/forecast-reads';
@@ -17,9 +18,9 @@ import { forecastAccounts } from '@/lib/month-trend';
 import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 
 // Where net worth and cash are heading under the rule-based forecast. The page
-// reads its own options (the horizon) and the dashboard's (the trend accounts
-// and the counted buckets), then the overview, and asks for a forecast only
-// for cash accounts the forecast can read.
+// reads its own options (the horizon and the calendar's entries) and the
+// dashboard's (the trend accounts and the counted buckets), then the overview,
+// and asks for a forecast only for cash accounts the forecast can read.
 export const Route = createFileRoute('/_app/forecast')({
   ssr: false,
   head: () => ({ meta: [{ title: 'Forecast · Fylgja' }] }),
@@ -47,6 +48,8 @@ function ForecastOptions() {
       <ForecastAccounts
         horizon={view.options.horizon}
         onHorizon={(horizon) => view.change({ horizon })}
+        entriesMode={view.options.calendarEntries}
+        onEntriesMode={(calendarEntries) => view.change({ calendarEntries })}
         layout={view.layout}
         editor={editor}
         dashboard={dashboard.options}
@@ -72,6 +75,8 @@ function ForecastOptions() {
 interface ForecastAccountsProps {
   readonly horizon: number;
   readonly onHorizon: (months: number) => void;
+  readonly entriesMode: CalendarEntriesMode;
+  readonly onEntriesMode: (mode: CalendarEntriesMode) => void;
   /** The layout of the cards a ready forecast fills. */
   readonly layout: CardLayout;
   readonly editor: LayoutEditor;
@@ -79,7 +84,7 @@ interface ForecastAccountsProps {
 }
 
 /** Reads the overview and picks the cash accounts: the dashboard's trend accounts, when the forecast can read them. */
-function ForecastAccounts({ horizon, onHorizon, layout, editor, dashboard }: ForecastAccountsProps) {
+function ForecastAccounts({ horizon, onHorizon, entriesMode, onEntriesMode, layout, editor, dashboard }: ForecastAccountsProps) {
   const buckets: CountedBuckets = { investments: dashboard.countInvestments, liabilities: dashboard.subtractCreditCards };
   const overview = useOverview(buckets);
   if (overview.isPending) return <SectionSkeleton label="Forecast" />;
@@ -92,6 +97,8 @@ function ForecastAccounts({ horizon, onHorizon, layout, editor, dashboard }: For
     <ForecastBody
       horizon={horizon}
       onHorizon={onHorizon}
+      entriesMode={entriesMode}
+      onEntriesMode={onEntriesMode}
       layout={layout}
       editor={editor}
       accounts={accounts}
@@ -104,6 +111,8 @@ function ForecastAccounts({ horizon, onHorizon, layout, editor, dashboard }: For
 interface ForecastBodyProps {
   readonly horizon: number;
   readonly onHorizon: (months: number) => void;
+  readonly entriesMode: CalendarEntriesMode;
+  readonly onEntriesMode: (mode: CalendarEntriesMode) => void;
   readonly layout: CardLayout;
   readonly editor: LayoutEditor;
   readonly accounts: readonly string[];
@@ -112,7 +121,7 @@ interface ForecastBodyProps {
 }
 
 /** The forecast of the cash accounts over the stored horizon, or why there is none yet. */
-function ForecastBody({ horizon, onHorizon, layout, editor, accounts, buckets, overview }: ForecastBodyProps) {
+function ForecastBody({ horizon, onHorizon, entriesMode, onEntriesMode, layout, editor, accounts, buckets, overview }: ForecastBodyProps) {
   const forecast = useForecast(horizon, accounts, buckets);
   if (forecast.data === undefined) {
     if (forecast.isError) {
@@ -137,6 +146,8 @@ function ForecastBody({ horizon, onHorizon, layout, editor, accounts, buckets, o
       accounts={accounts}
       horizon={horizon}
       onHorizon={onHorizon}
+      entriesMode={entriesMode}
+      onEntriesMode={onEntriesMode}
       busy={forecast.isPlaceholderData}
       buckets={buckets}
       overview={overview}
@@ -152,6 +163,8 @@ interface ReadyForecastSectionsProps {
   readonly accounts: readonly string[];
   readonly horizon: number;
   readonly onHorizon: (months: number) => void;
+  readonly entriesMode: CalendarEntriesMode;
+  readonly onEntriesMode: (mode: CalendarEntriesMode) => void;
   readonly busy: boolean;
   readonly buckets: CountedBuckets;
   readonly overview: Overview;
@@ -168,6 +181,8 @@ function ReadyForecastSections({
   accounts,
   horizon,
   onHorizon,
+  entriesMode,
+  onEntriesMode,
   busy,
   buckets,
   overview,
@@ -195,7 +210,17 @@ function ReadyForecastSections({
           case 'months':
             return <ForecastMonthGrid forecast={forecast} selected={month} onSelect={chooseMonth} step={card.step} />;
           case 'calendar':
-            return <ForecastCalendar forecast={forecast} month={month} onMonth={chooseMonth} accounts={accounts} step={card.step} />;
+            return (
+              <ForecastCalendar
+                forecast={forecast}
+                month={month}
+                onMonth={chooseMonth}
+                accounts={accounts}
+                entriesMode={entriesMode}
+                onEntriesMode={onEntriesMode}
+                step={card.step}
+              />
+            );
           default:
             return null;
         }
@@ -205,13 +230,14 @@ function ReadyForecastSections({
 }
 
 /**
- * The calendar's month, kept on this page only: the current month until the user picks another, and the current
- * month again once a shorter horizon no longer lists the pick.
+ * The calendar's month, kept on this page only: the current month until the user picks another, a covered past one
+ * included, and the current month again once a shorter horizon no longer lists the pick.
  */
 function useCalendarMonth(forecast: ReadyForecast): readonly [string, (month: string) => void] {
   const current = forecast.months[0]?.month ?? forecast.today.slice(0, 7);
   const [chosen, setChosen] = useState<string | null>(null);
-  const listed = chosen !== null && forecast.months.some(({ month }) => month === chosen);
+  const last = forecast.months.at(-1)?.month ?? current;
+  const listed = chosen !== null && chosen >= forecast.firstMonth && chosen <= last;
   // Adjusting state while rendering: the dropped pick is forgotten, so a longer horizon later starts at the current month too.
   if (chosen !== null && !listed) setChosen(null);
   return [listed ? chosen : current, setChosen];

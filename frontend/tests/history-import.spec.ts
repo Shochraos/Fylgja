@@ -68,7 +68,7 @@ test('Choose accounts offers Import history for a tracked account not synced yet
   });
   await openBanks(page);
   await openMenuItem(page, 'Choose accounts');
-  bank.finishRun(loginId);
+  await bank.finishRun(loginId);
 
   const tracked = chooseDialog(page).getByRole('listitem', { name: everyday.displayName, exact: true });
   await expect(tracked.getByRole('checkbox')).toBeChecked({ timeout: 10_000 });

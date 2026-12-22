@@ -1,10 +1,10 @@
 import { addDays, daysOfMonth, monthOf } from '../dates/calendar-month';
 import { compoundedValue } from '../net-worth/decimal-product';
+import { compareDayEntries } from './day-entry-order';
 import { spreadOverDays } from './day-spread';
 import { rangeHalfWidth } from './forecast-range';
 import type {
   BasisFigures,
-  EntryKind,
   ForecastDay,
   ForecastInput,
   ForecastMonth,
@@ -15,13 +15,13 @@ import type {
   SpendingBasis,
 } from './forecast-types';
 import { historyMonths, monthEnd } from './history-months';
+import { earliestLowest } from './lowest-cash';
 import { cashMonthlyNet, monthlyFlows } from './monthly-flows';
 import { expandEvents } from './planned-events';
 import { detectRecurring, scheduleRecurring } from './recurring-payments';
 import { averageMinor, basisItems, chosenBasis, spendingBases } from './spending-bases';
 
 const requiredMonths = 2;
-const kindOrder: Readonly<Record<EntryKind, number>> = { income: 0, payment: 1, transfer: 2, planned: 3 };
 
 interface FlowFigures {
   readonly bases: readonly BasisFigures[];
@@ -82,6 +82,7 @@ export function forecast(input: ForecastInput): ForecastResult {
     status: 'ready',
     currency,
     today: input.today,
+    firstMonth: firstCoveredMonth(input),
     anchor,
     start,
     missing: input.missing,
@@ -105,6 +106,10 @@ export function forecast(input: ForecastInput): ForecastResult {
       lowestCash: earliestLowest(days) ?? { day: input.today, amountMinor: start.cashMinor },
     },
   };
+}
+
+function firstCoveredMonth({ cashAccounts, today }: ForecastInput): string {
+  return monthOf(cashAccounts.map((account) => account.coveredFrom ?? today).sort()[0] ?? today);
 }
 
 /** The current month and the next `count` months. */
@@ -201,18 +206,8 @@ function investmentGrowth(investmentsMinor: bigint, investmentReturn: string, mo
   return value - investmentsMinor;
 }
 
-function earliestLowest(days: readonly ForecastDay[]): { readonly day: string; readonly amountMinor: bigint } | undefined {
-  let lowest: ForecastDay | undefined;
-  for (const day of days) if (!lowest || day.cashMinor < lowest.cashMinor) lowest = day;
-  return lowest && { day: lowest.day, amountMinor: lowest.cashMinor };
-}
-
 function sumOf(entries: readonly { readonly amountMinor: bigint }[]): bigint {
   return entries.reduce((sum, entry) => sum + entry.amountMinor, 0n);
-}
-
-function compareDayEntries(left: ScheduledEntry, right: ScheduledEntry): number {
-  return kindOrder[left.kind] - kindOrder[right.kind] || compareText(left.name, right.name) || compareText(left.sourceId, right.sourceId);
 }
 
 function compareEvents(left: PlannedEvent, right: PlannedEvent): number {

@@ -11778,6 +11778,9 @@
                         "currency": {
                           "type": "string"
                         },
+                        "firstMonth": {
+                          "type": "string"
+                        },
                         "incomeMinor": {
                           "pattern": "^(0|-?[1-9][0-9]*)$",
                           "type": "string"
@@ -12072,6 +12075,7 @@
                         "status",
                         "currency",
                         "today",
+                        "firstMonth",
                         "start",
                         "missing",
                         "bases",
@@ -12577,6 +12581,9 @@
                           "items": {
                             "additionalProperties": false,
                             "properties": {
+                              "booked": {
+                                "type": "boolean"
+                              },
                               "cashMinor": {
                                 "anyOf": [
                                   {
@@ -12617,7 +12624,8 @@
                                         "income",
                                         "payment",
                                         "transfer",
-                                        "planned"
+                                        "planned",
+                                        "other"
                                       ],
                                       "type": "string"
                                     },
@@ -12643,6 +12651,7 @@
                             },
                             "required": [
                               "day",
+                              "booked",
                               "cashMinor",
                               "entries"
                             ],
@@ -12679,6 +12688,17 @@
                         "month": {
                           "type": "string"
                         },
+                        "startMinor": {
+                          "anyOf": [
+                            {
+                              "pattern": "^(0|-?[1-9][0-9]*)$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "status": {
                           "const": "ready",
                           "type": "string"
@@ -12688,6 +12708,7 @@
                         "status",
                         "currency",
                         "month",
+                        "startMinor",
                         "days",
                         "lowest"
                       ],
@@ -12788,7 +12809,7 @@
             "description": "notFound"
           }
         },
-        "summary": "Forecast the daily cash of one month, from the current month up to 36 months ahead"
+        "summary": "List the daily cash and entries of one month, booked up to today and forecast after it, from the first covered month up to 36 months ahead"
       }
     },
     "/api/forecast/events": {
@@ -19643,6 +19664,13 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "calendarEntries": {
+                              "enum": [
+                                "recurring",
+                                "all"
+                              ],
+                              "type": "string"
+                            },
                             "horizon": {
                               "maximum": 36,
                               "minimum": 1,
@@ -19733,6 +19761,7 @@
                           "required": [
                             "panelOpen",
                             "horizon",
+                            "calendarEntries",
                             "layout"
                           ],
                           "type": "object"
@@ -20112,6 +20141,13 @@
                   {
                     "additionalProperties": false,
                     "properties": {
+                      "calendarEntries": {
+                        "enum": [
+                          "recurring",
+                          "all"
+                        ],
+                        "type": "string"
+                      },
                       "horizon": {
                         "maximum": 36,
                         "minimum": 1,
@@ -20214,6 +20250,7 @@
                     "required": [
                       "panelOpen",
                       "horizon",
+                      "calendarEntries",
                       "layout"
                     ],
                     "type": "object"
@@ -20481,6 +20518,13 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "calendarEntries": {
+                              "enum": [
+                                "recurring",
+                                "all"
+                              ],
+                              "type": "string"
+                            },
                             "horizon": {
                               "maximum": 36,
                               "minimum": 1,
@@ -20571,6 +20615,7 @@
                           "required": [
                             "panelOpen",
                             "horizon",
+                            "calendarEntries",
                             "layout"
                           ],
                           "type": "object"

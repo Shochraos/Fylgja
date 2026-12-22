@@ -101,6 +101,18 @@ export function formatDayMonth(day: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(utcDate(day));
 }
 
+/** `"2026-12-17"` → `"Thursday, 17 December"`; the year shows only when it differs from `today`'s. */
+export function formatWeekdayDay(day: string, locale: string, today: string): string {
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return new Intl.DateTimeFormat(locale, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    ...(sameYear ? {} : { year: 'numeric' }),
+    timeZone: 'UTC',
+  }).format(utcDate(day));
+}
+
 /** `"2026-12-17"` → `"Thu"`. */
 export function formatWeekday(day: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(utcDate(day));

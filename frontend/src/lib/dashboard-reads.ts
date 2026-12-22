@@ -135,7 +135,7 @@ export function useCategories(enabled = true) {
   });
 }
 
-/** The projected cash of each day of `month` (`YYYY-MM`) for the cash accounts `accounts`; `enabled` `false` holds the read back. */
+/** The booked or projected cash and the entries of each day of `month` (`YYYY-MM`) for the cash accounts `accounts`; `enabled` `false` holds the read back. */
 export function useForecastDays(month: string, accounts: readonly string[], enabled: boolean) {
   return useQuery({
     queryKey: [...forecastQueryKey, 'days', month, accounts],

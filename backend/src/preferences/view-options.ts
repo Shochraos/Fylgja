@@ -35,7 +35,9 @@ const categoriesSchema = z.strictObject({
 
 const horizon = z.number().int().min(forecastMonths.min).max(forecastMonths.max);
 
-const forecastSchema = z.strictObject({ panelOpen: z.boolean(), horizon, layout: layoutSchema('forecast') });
+const calendarEntries = z.enum(['recurring', 'all']);
+
+const forecastSchema = z.strictObject({ panelOpen: z.boolean(), horizon, calendarEntries, layout: layoutSchema('forecast') });
 
 export const viewOptionsSchema = z.union([dashboardSchema, categoriesSchema, forecastSchema]);
 
@@ -70,7 +72,7 @@ const defaults: { [P in ViewPage]: () => ViewOptions<P> } = {
     layout: null,
   }),
   categories: () => ({ panelOpen: true, groupSmallShares: true, includePending: false, layout: null }),
-  forecast: () => ({ panelOpen: true, horizon: forecastMonths.fallback, layout: null }),
+  forecast: () => ({ panelOpen: true, horizon: forecastMonths.fallback, calendarEntries: 'recurring', layout: null }),
 };
 
 export function defaultViewOptions<P extends ViewPage>(page: P): ViewOptions<P> {
@@ -131,6 +133,7 @@ function readForecast(stored: StoredFields, _readable: ReadonlySet<string>, item
   return {
     panelOpen: fieldOf(z.boolean(), stored, 'panelOpen', fallback.panelOpen),
     horizon: fieldOf(horizon, stored, 'horizon', fallback.horizon),
+    calendarEntries: fieldOf(calendarEntries, stored, 'calendarEntries', fallback.calendarEntries),
     layout: readLayout('forecast', stored, items),
   };
 }
