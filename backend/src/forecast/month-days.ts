@@ -1,8 +1,8 @@
 import { addDays, daysOfMonth, monthOf } from '../dates/calendar-month';
 import { cashSeries } from '../net-worth/cash-series';
 import type { AccountHistory } from '../net-worth/figures';
-import { earliestLowest } from './forecast-projection';
 import type { DayEntry, ForecastDay } from './forecast-types';
+import { earliestLowest } from './lowest-cash';
 
 export interface MonthDay {
   readonly day: string;

@@ -1,11 +1,10 @@
 import { addDays, daysOfMonth, monthOf } from '../dates/calendar-month';
 import { compoundedValue } from '../net-worth/decimal-product';
+import { compareDayEntries } from './day-entry-order';
 import { spreadOverDays } from './day-spread';
 import { rangeHalfWidth } from './forecast-range';
 import type {
   BasisFigures,
-  DayEntry,
-  DayEntryKind,
   ForecastDay,
   ForecastInput,
   ForecastMonth,
@@ -16,13 +15,13 @@ import type {
   SpendingBasis,
 } from './forecast-types';
 import { historyMonths, monthEnd } from './history-months';
+import { earliestLowest } from './lowest-cash';
 import { cashMonthlyNet, monthlyFlows } from './monthly-flows';
 import { expandEvents } from './planned-events';
 import { detectRecurring, scheduleRecurring } from './recurring-payments';
 import { averageMinor, basisItems, chosenBasis, spendingBases } from './spending-bases';
 
 const requiredMonths = 2;
-const kindOrder: Readonly<Record<DayEntryKind, number>> = { income: 0, payment: 1, transfer: 2, planned: 3, other: 4 };
 
 interface FlowFigures {
   readonly bases: readonly BasisFigures[];
@@ -207,24 +206,8 @@ function investmentGrowth(investmentsMinor: bigint, investmentReturn: string, mo
   return value - investmentsMinor;
 }
 
-/** The earliest day with the lowest known cash. */
-export function earliestLowest(
-  days: readonly { readonly day: string; readonly cashMinor: bigint | null }[],
-): { readonly day: string; readonly amountMinor: bigint } | undefined {
-  let lowest: { readonly day: string; readonly amountMinor: bigint } | undefined;
-  for (const { day, cashMinor } of days) {
-    if (cashMinor !== null && (!lowest || cashMinor < lowest.amountMinor)) lowest = { day, amountMinor: cashMinor };
-  }
-  return lowest;
-}
-
 function sumOf(entries: readonly { readonly amountMinor: bigint }[]): bigint {
   return entries.reduce((sum, entry) => sum + entry.amountMinor, 0n);
-}
-
-/** The order of one day's entries: by kind, then name, then source. */
-export function compareDayEntries(left: DayEntry, right: DayEntry): number {
-  return kindOrder[left.kind] - kindOrder[right.kind] || compareText(left.name, right.name) || compareText(left.sourceId, right.sourceId);
 }
 
 function compareEvents(left: PlannedEvent, right: PlannedEvent): number {

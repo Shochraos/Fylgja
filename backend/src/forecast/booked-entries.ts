@@ -1,5 +1,5 @@
 import { addDays, monthOf } from '../dates/calendar-month';
-import { compareDayEntries } from './forecast-projection';
+import { compareDayEntries } from './day-entry-order';
 import type { DayEntry, DayEntryKind, HistoryBooking, PlannedEvent } from './forecast-types';
 import { monthEnd } from './history-months';
 import { expandEvents } from './planned-events';
