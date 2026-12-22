@@ -41,8 +41,8 @@ export function bookedEntries({ month, today, currency, bookings, events }: Book
 
 /**
  * The kind of each booking that belongs to a run detected at the end of the month, at the end of one of the next two
- * months or today, by booking ID; the first such run decides. Each detection reads the bookings the forecast of its
- * day would read.
+ * months or today, by booking ID: a transfer when any such run is one, because a payee can be put into Transfer after
+ * the month, else the kind of the first. Each detection reads the bookings the forecast of its day would read.
  */
 function recurringKinds(bookings: readonly HistoryBooking[], month: string, today: string): ReadonlyMap<string, DayEntryKind> {
   const kinds = new Map<string, DayEntryKind>();
@@ -50,7 +50,7 @@ function recurringKinds(bookings: readonly HistoryBooking[], month: string, toda
     const since = detectionSince(day);
     const read = bookings.filter((booking) => booking.bookingDate >= since);
     for (const { entry, bookings: members } of recurringRuns(read, day)) {
-      for (const { id } of members) if (!kinds.has(id)) kinds.set(id, entry.kind);
+      for (const { id } of members) if (!kinds.has(id) || entry.kind === 'transfer') kinds.set(id, entry.kind);
     }
   }
   return kinds;

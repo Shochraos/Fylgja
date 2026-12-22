@@ -29,6 +29,8 @@ interface Booked {
   readonly amountMinor: bigint;
   readonly name: string | null;
   readonly transfer?: boolean;
+  /** EUR when left out. */
+  readonly currency?: string;
 }
 
 interface Household {
@@ -137,7 +139,7 @@ async function seedBooked(server: ApiServer, userId: string, accountId: string, 
     await sql`
       insert into bookings (id, account_id, booking_date, value_date, amount_minor, currency, entry_status, description, counterparty,
         match_key, occurrence, text_digest, reference_digest, first_seen_run, last_seen_run, first_seen_at)
-      values (${id}, ${accountId}, ${row.day}, ${row.day}, ${row.amountMinor.toString()}, 'EUR', 'booked', ${`Booking ${index}`},
+      values (${id}, ${accountId}, ${row.day}, ${row.day}, ${row.amountMinor.toString()}, ${row.currency ?? 'EUR'}, 'booked', ${`Booking ${index}`},
         ${row.name}, ${stateDigest(['match', accountId, index])}, 1, ${stateDigest(['text', index])}, null, ${run?.id}, ${run?.id}, now())`;
   }
   if (transfers.length === 0) return;
@@ -489,6 +491,10 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
       { day: '2026-10-14', amountMinor: -3_000n, name: 'Gym' },
       ...monthly(['2026-11', '2026-12'], 8, -900n, 'Begun last month'),
       { day: '2026-08-25', amountMinor: 40_000n, name: 'Gift' },
+      // Only the newest occurrence is in the Transfer category.
+      ...monthly(['2026-09', '2026-10', '2026-11'], 15, -5_000n, 'Set aside'),
+      { day: '2026-12-15', amountMinor: -5_000n, name: 'Set aside', transfer: true },
+      { day: '2026-08-18', amountMinor: -700n, name: 'Dollar shop', currency: 'USD' },
     ]);
     const readsOf = async (month: string) => ({
       json: await daysOf(server, rosa.cookie, `?month=${month}`),
@@ -513,7 +519,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     expect(july.json).toMatchObject({ startMinor: null, lowest: null });
     expect(august.json.startMinor).toBeNull();
     expect(august.json.days.slice(17, 21).map(({ cashMinor }) => cashMinor === null)).toEqual([true, true, false, false]);
-    expect(august.json.lowest).toEqual({ day: '2026-08-20', amountMinor: '634300' });
+    expect(august.json.lowest).toEqual({ day: '2026-08-20', amountMinor: '654300' });
     for (const [earlier, later] of [
       [august, september],
       [september, october],
@@ -525,15 +531,22 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
 
     expect(listedEntries(july.json)).toEqual(['12 payment Gym']);
     expect(listedEntries(august.json)).toEqual(['05 payment Ended subscription', '12 payment Gym', '25 other Gift']);
-    expect(listedEntries(september.json)).toEqual(['05 payment Ended subscription', '12 payment Gym']);
+    // The detection of today finds the whole run as a transfer, the ones before December as a payment.
+    expect(listedEntries(september.json)).toEqual(['05 payment Ended subscription', '12 payment Gym', '15 transfer Set aside']);
     // Two bookings of one payee in a month are no monthly payment in that month.
     expect(listedEntries(october.json)).toEqual([
       '05 payment Ended subscription',
       '06 payment New subscription',
       '12 other Gym',
       '14 other Gym',
+      '15 transfer Set aside',
     ]);
-    expect(listedEntries(november.json)).toEqual(['06 payment New subscription', '08 other Begun last month', '12 other Gym']);
+    expect(listedEntries(november.json)).toEqual([
+      '06 payment New subscription',
+      '08 other Begun last month',
+      '12 other Gym',
+      '15 transfer Set aside',
+    ]);
   });
 
   test('upcoming lists the next entries on the cash accounts and planned events, and the next income beyond the limit', async () => {
