@@ -1,6 +1,6 @@
 # API
 
-`backend/openapi/openapi.json` describes every route with its request and response schemas. This guide adds the rules that the OpenAPI file does not state.
+`backend/openapi/openapi.json` describes every route, its answers and the names of its request fields. Many request fields and query parameters have no type or limit there. This guide adds them, and the rules that the OpenAPI file does not state.
 
 - **Before your first request:** [conventions](#conventions), [users and sign-in](#users-and-sign-in), [the typed client](#openapi-and-the-typed-client).
 - **Routes:** [sign-in](#setup-and-sign-in-routes), [your user](#your-user), [preferences and page options](#preferences-and-page-options), [bank logins](#bank-logins), [accounts and depots](#accounts-and-depots), [net worth and balances](#net-worth-and-balances), [transactions and export](#transactions-and-export), [categories and spending](#categories-and-spending), [manual banks and accounts](#manual-banks-and-accounts), [forecast](#forecast), [savings goals](#savings-goals), [shares](#shares), [admin only](#admin-only).
@@ -11,21 +11,24 @@
 
 ### Requests
 
-- All routes are under `/api/` and answer with JSON. The exceptions are `GET /api/profile/photo`, which answers the image itself, and `GET /api/export/bookings`, which answers a CSV file.
-- Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `PUBLIC_URL`. This also holds for writes without a body.
+- All routes are under `/api/`. They answer with JSON, or with `204` and no body. The exceptions are:
+  - `GET /api/profile/photo`, which answers the image itself;
+  - `GET /api/export/bookings`, which answers a CSV file;
+  - `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, which redirect the browser.
+- Every `POST`, `PUT`, `PATCH` and `DELETE` request must send `Content-Type: application/json` and an `Origin` header equal to `PUBLIC_URL`. This also holds for writes without a body.
 - Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`.
 - A request body may hold up to 64 KiB. The photo upload and the import take up to 3 MiB.
-- When a query parameter appears more than once, the API uses its first value. The array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
+- When a query parameter appears more than once, the API uses its first value; only the OIDC callback refuses a repeated one. The array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
 
 ### Values
 
 - **Amounts** are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`.
-- **Dates** use the form `YYYY-MM-DD` and months the form `YYYY-MM`.
+- **Dates** use the form `YYYY-MM-DD` and months the form `YYYY-MM`, from `2000-01` to `2099-12`.
 - **Account lists** in an `accounts` parameter are 1 to 20 comma-separated account IDs.
 
 ### Refusals that many routes share
 
-A failure answers `{ "error": "<reason>" }`. [Reasons](#reasons) explains every code. Each route below lists only the reasons beyond these:
+A failure answers `{ "error": "<reason>" }`. [Reasons](#reasons) explains every code. The entry of a route lists only the reasons beyond these:
 
 | Reason | Which routes |
 | --- | --- |
@@ -37,6 +40,11 @@ A failure answers `{ "error": "<reason>" }`. [Reasons](#reasons) explains every 
 
 An item that does not exist, an item you have no access to and a change to an item you only view all answer `notFound`.
 
+Two more reasons mean the same on every route that lists them:
+
+- `runInProgress`: a run or another change of the bank login is in progress on this server.
+- `syncRunning`: something else holds the lock of the bank login or the account in the database.
+
 ## Users and sign-in
 
 The app has users with their own data. Other users cannot see your bank logins, accounts, depots or manual accounts, unless you share an account, a depot or a manual account with them as described in [Sharing](#sharing).
@@ -45,7 +53,7 @@ The app has users with their own data. Other users cannot see your bank logins, 
 
 The web app has pages for the first-run setup, sign-in, registration and changing the password. Create the first admin right after the first start; the setup works only while no user exists.
 
-- **Username:** 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`.
+- **Username:** 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`. The server trims it and saves it in lower case.
 - **Password:** 12 to 256 characters.
 - **Session:** sign-in uses the `fylgja_session` cookie. A session ends after 7 days without use and at the latest after 30 days.
 - **Failed sign-ins:** after 5 of them for one username from one address within 15 minutes, further attempts for that username from that address wait until the 15 minutes have passed. A wrong current password, given to change the password or to link an OIDC identity, counts towards the same limit. IPv6 addresses count by their /64 network.
@@ -63,8 +71,8 @@ Registration starts switched off, and it stays closed until the first admin exis
 To let users sign in through an OpenID Connect provider:
 
 1. Set [`PUBLIC_URL`](deployment.md#settings-in-env), which OIDC needs.
-2. Register the app with the provider. The redirect URI is `<PUBLIC_URL>/api/auth/oidc/callback`, for example `https://finance.example.internal/api/auth/oidc/callback`. Administration → Instance settings shows it too.
-3. As an admin, save the issuer URL, client ID, client secret and the name for the sign-in button under Administration → Instance settings or with `PUT /api/admin/settings`. The server saves them only after it has read the provider's discovery document.
+2. Register the app with the provider. The redirect URI is `<PUBLIC_URL>/api/auth/oidc/callback`, for example `https://finance.example.internal/api/auth/oidc/callback`. Once `PUBLIC_URL` is set, Administration → Instance settings shows it too.
+3. As an admin, save the issuer URL, client ID, client secret and the provider name, which the sign-in button shows, under Administration → Instance settings or with `PUT /api/admin/settings`. The server saves them only after it has read the provider's discovery document.
 
 An existing user links their provider identity while signed in with `POST /api/auth/oidc/link`. The app never links an identity to a user by email address.
 
@@ -72,9 +80,9 @@ An existing user links their provider identity while signed in with `POST /api/a
 
 Admins manage users under Administration → Users or with the routes under [Admin only](#admin-only). They can:
 
-- make another user an admin or take that role away;
+- make a user an admin or take that role away, their own included;
 - disable and enable users; disabling ends their sessions;
-- reset a user's password: the answer shows a temporary password once, and the user must change it at the next sign-in;
+- reset a user's password, which ends their sessions: the answer shows a temporary password once, and the user must change it at the next sign-in;
 - delete a user together with every bank login they hold and every account, depot and manual account they own. An account that another user co-owns [stays with that user](#joint-accounts-and-their-bank-login).
 
 At least one enabled admin always remains, and admins cannot disable or delete themselves.
@@ -123,16 +131,16 @@ Creates a local user and signs in.
 
 #### `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`
 
-Sign in through the OIDC provider. Open the first one in the browser; the provider sends the browser back to the second.
+Sign in through the OIDC provider. Open the first one in the browser; the provider sends the browser back to the second, which also finishes [linking an identity](#post-apiauthoidclink).
 
-- **Answer:** `302`. A failure sends the browser to `/?error=<reason>`.
+- **Answer:** `302` to the provider or to `/`. A failure is no JSON answer here; it sends the browser to `/?error=<reason>`.
 
 ### Your user
 
 #### `GET /api/auth/me`
 
 - **Answer:** `{ "user", "hasPhoto", "preferences" }`. `hasPhoto` says whether you uploaded a profile photo, and `preferences` holds all seven [preferences](#preferences-and-page-options), stored or default.
-- **Rules:** every `user` in an answer also shows `passwordChangedAt`, the time of the last password change, or `null` when it is unknown.
+- **Rules:** the `user` here and in the answers of setup, sign-in, registration and `PATCH /api/profile` also shows `passwordChangedAt`, the time of the last password change. It is `null` when the user has no password or the time is unknown.
 
 #### `POST /api/auth/logout`
 
@@ -143,7 +151,7 @@ Signs you out.
 
 #### `POST /api/auth/password`
 
-Changes your password.
+Changes your password and ends all your other sessions.
 
 - **Request:** `{ "current"?, "next" }`. `current` is the present password. A user without a password does not need it, nor does a user whose password an admin reset.
 - **Answer:** `204`.
@@ -354,13 +362,13 @@ Shows the accounts and depots of the last listing.
 
 Tracks an account of the last listing.
 
-- **Request:** `{ "iban", "displayName", "kind"? }`. `kind` is `checking`, `savings` or `creditCard`. It is required when the bank gave none, and ING gives none today.
+- **Request:** `{ "iban", "displayName", "kind"? }`. `kind` is `checking`, `savings` or `creditCard`. For a new account it is required when the bank gave none, and ING gives none today.
 - **Answer:** `201` with `{ "id" }`.
 - **Rules:**
   - A login holds at most 10 accounts.
   - The next sync reads a newly tracked account from 88 days before today, one day inside ING's 90-day lookback, which counts today.
   - If you own an account with that IBAN and bank code that no bank login syncs any more, tracking [attaches that account](#sync-a-detached-account-again) instead of adding a new one.
-- **Refusals:** `notFound`, `notInListing`, `entryUnsupported`, `kindRequired`, `kindInvalid`, `displayNameInvalid`, `alreadyTracked`, `trackLimitReached`, `runInProgress`; `syncRunning` while another change uses the login.
+- **Refusals:** `notFound`, `notInListing`, `entryUnsupported`, `kindRequired`, `kindInvalid`, `displayNameInvalid`, `alreadyTracked`, `trackLimitReached`, `runInProgress`, `syncRunning`.
 
 #### `POST /api/bank-logins/:id/depots`
 
@@ -369,7 +377,7 @@ Tracks a depot of the last listing.
 - **Request:** `{ "depotNumber", "displayName" }`.
 - **Answer:** `201` with `{ "id" }`.
 - **Rules:** a login holds at most 10 depots.
-- **Refusals:** `notFound`, `notInListing`, `entryUnsupported`, `displayNameInvalid`, `alreadyTracked`, `trackLimitReached`, `runInProgress`; `syncRunning` while another change uses the login.
+- **Refusals:** `notFound`, `notInListing`, `entryUnsupported`, `displayNameInvalid`, `alreadyTracked`, `trackLimitReached`, `runInProgress`, `syncRunning`.
 
 #### `POST /api/bank-logins/:id/web-sign-in`
 
@@ -406,8 +414,8 @@ Lists the accounts and depots you can see.
 
 #### `GET /api/accounts/:id/bookings`
 
-- **Request:** `from` and `to` (`YYYY-MM-DD`, each optional), `limit` (1 to 500, default 100) and `cursor`, the `nextCursor` of the page before.
-- **Answer:** `{ "bookings", "nextCursor" }`, the booked bookings, newest first. Each shows your `categoryId`, which is `null` when you gave it none or only view the account.
+- **Request:** `from` and `to` (each optional, both included), `limit` (1 to 500, default 100) and `cursor`, the `nextCursor` of the page before. A `from` after `to` answers `invalidRequest`.
+- **Answer:** `{ "bookings", "nextCursor" }`, the booked bookings, newest first. `nextCursor` is `null` on the last page. Each shows your `categoryId`, which is `null` when you gave it none or only view the account.
 - **Refusals:** `notFound`.
 
 #### `GET /api/accounts/:id/pending`
@@ -417,14 +425,14 @@ Lists the accounts and depots you can see.
 
 #### `GET /api/accounts/:id/balances`
 
-- **Request:** `from` and `to` (`YYYY-MM-DD`, each optional).
-- **Answer:** `{ "balances" }`, the booked balances.
+- **Request:** `from` and `to` (each optional). A `from` after `to` answers `invalidRequest`.
+- **Answer:** `{ "balances" }`, the booked balances, oldest first.
 - **Refusals:** `notFound`.
 
 #### `GET /api/accounts/:id/runs`
 
 - **Request:** `limit` (1 to 100, default 20).
-- **Answer:** `{ "runs" }`, the recent runs. An import has `kind` `import`, a sync `sync`.
+- **Answer:** `{ "runs" }`, the recent runs, newest first. An import has `kind` `import`, a sync `sync`.
 - **Refusals:** `notFound`.
 
 #### `PATCH /api/accounts/:id`
@@ -445,7 +453,7 @@ Removes an account for you.
 - **Rules:**
   - While another user co-owns the account, only your access and your categories and goal tags on its bookings go. Your goals on it lose their account. If your bank login syncs the account, it is also [detached from that login](#joint-accounts-and-their-bank-login).
   - The last owner's call deletes the account with all of its bookings, balances and runs, for its viewers too.
-- **Refusals:** `notFound` for viewers and everyone else, admins included; `runInProgress` while a run of the account's bank login is in progress; `syncRunning` while another change uses that login.
+- **Refusals:** `notFound` for viewers and everyone else, admins included; `runInProgress`, `syncRunning`.
 
 #### `POST /api/accounts/:id/import`
 
@@ -453,7 +461,7 @@ Imports your bank's export file of an account that a bank login you hold syncs. 
 
 - **Request:** `{ "file" }`, the raw file as standard base64 with padding, at most 2 MiB (2,097,152 bytes) once decoded. The whole request body may hold up to 3 MiB.
 - **Answer:** `200` with `{ "added", "skipped", "from", "to" }`: the bookings added, the file rows not stored, and the first and last day stored. Both days are `null` when nothing was stored, as when the same file comes again.
-- **Refusals:** `notFound` for everyone who does not hold the login, `importFormatUnsupported`, `importTooLarge`, `importUnreadable`, `importAccountMismatch`, `importCurrencyMismatch`, `importGap`, `importBalanceMismatch`, `importFailed`; `runInProgress` while a run of the login is in progress; `syncRunning` while another change uses the account.
+- **Refusals:** `notFound` for everyone who does not hold the login, `importFormatUnsupported`, `importTooLarge`, `importUnreadable`, `importAccountMismatch`, `importCurrencyMismatch`, `importGap`, `importBalanceMismatch`, `importFailed`, `runInProgress`, `syncRunning`. A request body over 3 MiB answers `invalidRequest`.
 
 #### `GET /api/depots/:id/statements`
 
@@ -480,7 +488,7 @@ Stops tracking a depot and deletes its snapshots, for its viewers too.
 
 - **Request:** no body.
 - **Answer:** `204`.
-- **Refusals:** `notFound` unless you own it; `runInProgress` while a run of its bank login is in progress; `syncRunning` while another change uses that login.
+- **Refusals:** `notFound` unless you own it; `runInProgress`, `syncRunning`.
 
 ### Net worth and balances
 
@@ -489,14 +497,15 @@ Stops tracking a depot and deletes its snapshots, for its viewers too.
 Groups your items by bank login and sums your net worth.
 
 - **Request:** `investments` and `liabilities`, each `true` (default) or `false`. `false` leaves that bucket out of the totals, the split and the subtotals; its items stay listed with `counted: false`.
-- **Answer:** the bank groups, `shared`, `manual` and `netWorth`, as the tables below describe. A missing figure is `null`, never zero.
+- **Answer:** `{ "banks", "shared", "manual", "netWorth" }`, as the tables below describe. A missing figure is `null`, never zero.
 
 The groups:
 
 | Group | What it holds |
 | --- | --- |
-| Per bank login you hold | The login state as in `GET /api/bank-logins/:id` without its `accounts` and `depots` lists, `lastCompleteSync` (the oldest last complete sync among its items, `null` when one of them never synced or the group has no items), `subtotals` per currency and its `items`. |
-| Per bank code, for items you own that no bank login of yours syncs | `{ "id": null, "login": null, "bankCode", "lastCompleteSync", "subtotals", "items" }`, after the login groups. Examples are a joint account that another user syncs and an account that no login syncs any more. |
+| `banks`, per bank login you hold | The login state as in `GET /api/bank-logins/:id` without its `accounts` and `depots` lists, `lastCompleteSync` (the oldest last complete sync among its items, `null` when one of them never synced or the group has no items), `subtotals` per currency and its `items`. |
+| `banks`, for a login of yours that the bank login list leaves out, such as one of a bank the app does not support | `{ "id", "login": null, "lastCompleteSync", "subtotals", "items" }`. |
+| `banks`, per bank code, for items you own that no bank login of yours syncs | `{ "id": null, "login": null, "bankCode", "lastCompleteSync", "subtotals", "items" }`, after the login groups. Examples are a joint account that another user syncs and an account that no login syncs any more. |
 | `shared`, per user who shared items with you | `{ "sharedBy", "items" }` for the accounts, depots and manual accounts you only view, ordered by username, with `"sharedBy": null` (a deleted sharer) last. They never count. |
 | `manual`, per manual bank | `bank` as `{ "id", "name" }`, `lastEntryDay` (the newest entry day in the group, `null` without entries), `subtotals` and `items`. The banks stand in creation order, those without accounts included. When you have accounts under no listed bank, one group with `"bank": null` follows. |
 
@@ -505,11 +514,12 @@ The items:
 | Item | Fields |
 | --- | --- |
 | Every item | `role` and `sharedBy` as in `GET /api/accounts`. |
+| Account and depot | `lastCompleteSync`, `null` before the first one. |
 | Account | `balance`, the booked balance the bank gave at its last read (it includes that day's bookings), with `observedAt`; `afterPending`, that balance plus every pending entry stored at its last read whatever the entry's date (`null` when it has none); `monthChange` since the end of last month; `through`; `coveredFrom`, the first day of the fully read range that ends at `through` (`null` before its first read); `synced` as in `GET /api/accounts`. |
 | Depot | `value` with `statementDate`, `paidIn`, `gain` and `monthChange`. |
 | Manual account | `accountKind`; `balance` from its newest entry with that entry's `day`; `paidIn` and `gain` for `securities` only; `monthChange`, which counts an unchanged balance as zero. |
 
-`netWorth` gives per currency:
+`netWorth` is `{ "totals", "missing", "changeMissing" }`. `totals` has one entry per currency:
 
 | Field | Meaning |
 | --- | --- |
@@ -517,8 +527,11 @@ The items:
 | `afterPending` | The total plus the pending entries of the counted accounts in that currency, `null` when none of them has any. |
 | `changeSinceMonthEnd` | The change since the end of last month. |
 | `split` | The total by `cash`, `savings`, `investments`, `liabilities` and `other`. |
-| `missing` | Counted items without a current figure. |
-| `changeMissing` | Counted items without a figure now or at the last month end, or a depot not read since then. |
+
+The two lists hold item IDs:
+
+- `missing`: counted items without a current figure.
+- `changeMissing`: counted items without a figure now or at the last month end, or a depot not read since then.
 
 #### `GET /api/net-worth/history`
 
@@ -528,7 +541,7 @@ The items:
 
   | Item | At a month end | Today |
   | --- | --- | --- |
-  | Account | The day lies outside the days its bank reads cover. | It has no current balance. |
+  | Account | The day lies outside the days that its syncs and imports cover without a gap. | It has no current balance. |
   | Depot | Its newest statement from that day or the 6 days before is missing or has no value. | Its newest statement is missing or has no value. |
   | Manual account | It has no entry on or before that day. | It has no entries. |
 
@@ -536,8 +549,8 @@ The items:
 
 The summed end-of-day balance of the chosen accounts.
 
-- **Request:** `month` (`YYYY-MM`, default the current month) and `accounts`, which defaults to your own checking accounts.
-- **Answer:**
+- **Request:** `month` (default the current month) and `accounts`, which defaults to your own checking accounts.
+- **Answer:** `{ "month", "currency", "days", "previousDays", "current" }`.
   - `days` has each day of `month`, and `previousDays` each day of the month before. A day is `null` when any chosen account has no balance for it.
   - `current` is the sum of the current balances with the oldest `observedAt`, or `null` when any chosen account has no current balance.
   - `afterPendingMinor` of `current` adds the stored pending entries of those accounts, and is `null` when none of them has any. `days` and `previousDays` never include pending entries.
@@ -564,7 +577,7 @@ Lists the booked and pending entries of the accounts you own or co-own, one page
 
 - **Answer:** `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "pending" } }`.
   - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "goal" }`. `categoryId` is your own category or `null`, and `goal` the savings goal you have it tagged to as `{ "id", "source" }` or `null`.
-  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. Its two dates can be `null`.
+  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. One of its two dates can be `null`, but not both.
   - `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are. `all` includes pending entries.
   - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that you have not put into a category, whatever the other parameters are.
 - **Rules:**
@@ -659,7 +672,7 @@ The same totals for each month of a range.
 
 ### Manual banks and accounts
 
-A manual account holds balances that you enter yourself, for a bank the app cannot read. Except for the two routes that add a bank or an account, all manual writes answer `204`.
+A manual account holds balances that you enter yourself, for a bank the app cannot read.
 
 #### `GET /api/manual-accounts`
 
@@ -754,7 +767,7 @@ These rules hold for `GET /api/forecast`, `GET /api/forecast/days` and `GET /api
 - **Currency:** the currency of the cash accounts is the forecast's. Bookings, items and planned events in other currencies are left out.
 - **Complete month:** a month before the current one that every cash account was read through from its first to its last day.
 - **History:** the newest run of complete months, at most 12. With fewer than 2, all three answer `{ "status": "notEnoughHistory", "completeMonths", "requiredMonths": 2 }`.
-- **Income and spending** come from the booked entries of the accounts you own or co-own that a login syncs, each from its first fully read month on, with your own categories and without Transfer. A category's net counts as income when positive and as spending when negative; an uncategorised inflow counts as income and an uncategorised outflow as spending.
+- **Income and spending** come from the booked entries of the accounts you own or co-own that a login syncs, each only in the months it was read through from the first to the last day, with your own categories and without Transfer. A category's net counts as income when positive and as spending when negative; an uncategorised inflow counts as income and an uncategorised outflow as spending.
 
 #### `GET /api/forecast`
 
@@ -767,7 +780,7 @@ Forecasts your net worth and cash month by month.
 | Field | Meaning |
 | --- | --- |
 | `firstMonth` | `YYYY-MM`: the month of the earliest day from which a cash account was read without a gap, and the earliest month `GET /api/forecast/days` takes. |
-| `start` | `{ "netWorthMinor", "cashMinor", "investmentsMinor" }`: today's net worth in the forecast currency as the overview counts it, the cash accounts' current balance and the investments. |
+| `start` | `{ "netWorthMinor", "cashMinor", "investmentsMinor" }`: today's net worth in the forecast currency as the overview counts it, the cash accounts' current balance and the investments, `"0"` with `investments=false`. |
 | `missing` | The IDs of items in the forecast currency without an amount, which `start` leaves out. |
 | `bases` | `lastMonth`, `3m` and `12m` as `{ "basis", "available", "incomeMinor", "spendingMinor" }`: the averages over the newest 1, 3 or 12 history months, `null` with fewer months. |
 | `basis` | The one used: your `spendingBasis`, or else the longest available one. |
@@ -790,11 +803,11 @@ Each of the `months`:
 | `cashByDayMinor` | The cash at the end of each projected day of the month, oldest first: the days after today in the current month, so none on its last day. |
 | `cashLow` | `{ "day", "amountMinor" }`, the earliest lowest day. |
 | `belowWarning` | Whether that day is below `cashWarningMinor`. |
-| `plannedEvents` | The number of planned events in the month. |
+| `plannedEvents` | The number of planned events in the forecast currency in the month, in the current month only those after today. |
 
 Each of the `recurring` entries is `{ "id", "accountId", "kind", "name", "amountMinor", "dayOfMonth", "cash" }`:
 
-- An entry stands for bookings with the same counterparty, else description, on one account in one direction, once a month for at least the last 3 months, with similar amounts and days, seen this month or last month.
+- An entry stands for bookings of the [same payment](#automatic-goal-tags), once a month for at least the last 3 months, with similar amounts and days, seen this month or last month.
 - `kind` is `transfer` when any of them is in Transfer, else `income` or `payment`.
 - `cash` tells whether the entry is on a cash account.
 
@@ -880,7 +893,7 @@ Replaces your assumptions.
 
 ### Savings goals
 
-Goals belong to you alone: co-owners and viewers of an account never see them. Only the goal and its tags are stored; every figure is computed from your bookings and balances at that moment, and one that does not apply is `null`.
+Goals belong to you alone: co-owners and viewers of an account never see them. Only the goal, its tags and the bookings you took off it are stored; every figure is computed from your bookings and balances at that moment, and one that does not apply is `null`.
 
 | Kind | What counts |
 | --- | --- |
@@ -899,13 +912,13 @@ Goals belong to you alone: co-owners and viewers of an account never see them. O
 | `savedMinor` | What counts now. |
 | `remainingMinor` | What is missing to the target, never negative. |
 | `thisMonthMinor` | The change since the end of last month, `0` when that balance is not known. |
-| `neededPerMonthMinor` | What to save each month, from the end of last month, over the current month and every later one that ends by `targetDay`, rounded up. `null` without a target day, after it and once the goal is reached. |
+| `neededPerMonthMinor` | What to save each month, from the end of last month (from today's amount when the balance then is not known), over the current month and every later one that ends by `targetDay`, rounded up. `null` without a target day, after it and once the goal is reached. |
 | `paceMinor` | The average change per month over the last three complete months, rounded half away from zero. With tagged bookings it starts with the month of the goal's creation or of its first tagged booking, whichever is earlier; for a balance it takes the months whose start and end balance are known. `null` without such a month. |
 | `planMinor` | Where the plan stood at the end of last month, see below. |
 | `shortfallMinor` | Only for a goal that is `behind` and has a pace: what is missing on `targetDay` at that pace. |
 | `reachMonth` | Only for an `open` goal with a positive pace: the first month (`YYYY-MM`) that ends with the target reached at that pace, or `null` when that is more than 100 years away. |
 | `tags` | The number of tagged bookings as `{ "user", "rule" }`, by who tagged them. `null` for `balance`. |
-| `rule` | `active` once you tagged two bookings of the same payment (same account, same direction, same counterparty, else description), and `notEnoughTags` before. While it is `active`, matching bookings are [tagged for you](#automatic-goal-tags). `null` for `balance`. |
+| `rule` | `active` once you tagged two bookings of the [same payment](#automatic-goal-tags), and `notEnoughTags` before. While it is `active` and the goal is not archived, matching bookings are tagged for you. `null` for `balance`. |
 
 The first `status` that applies counts:
 
@@ -951,7 +964,7 @@ How `planMinor` is computed:
 - **Rules:**
   - A `targetDay` that has passed is only taken when the goal already has it.
   - `accountId` moves a `balance` goal to another account you own, bank or manual, and gives an `account` goal another bank account once its own is gone.
-- **Refusals:** `notFound`, `nameInvalid`, `amountInvalid`, `dayInvalid`; `currencyInvalid` for an account in another currency. These answer `invalidRequest`: `startingMinor` for a `balance` goal, `accountId` for an `elsewhere` goal, another `accountId` for an `account` goal that still has its account, an unknown field and a change of nothing.
+- **Refusals:** `notFound`, also for an account you do not own and for a manual account with an `account` goal; `nameInvalid`, `amountInvalid`, `dayInvalid`; `currencyInvalid` for an account in another currency. These answer `invalidRequest`: `startingMinor` for a `balance` goal, `accountId` for an `elsewhere` goal, another `accountId` for an `account` goal that still has its account, an unknown field and a change of nothing.
 
 #### `DELETE /api/goals/:id`
 
@@ -1058,7 +1071,7 @@ Revoke a share.
 
 Finds the user you are about to share with.
 
-- **Request:** `username`. A missing or empty one answers `invalidRequest`.
+- **Request:** `username`. A missing or empty one, or one over 64 characters after trimming, answers `invalidRequest`.
 - **Answer:** `{ "username", "displayName" }` of the enabled user whose username equals it regardless of case.
 - **Refusals:** `userNotFound`.
 
@@ -1113,7 +1126,7 @@ Shows the settings in [`config.yaml`](configuration.md).
 
 - **Request:** no body.
 - **Answer:** `204`.
-- **Refusals:** `notFound`, `selfAction`, `lastAdmin`; `syncRunning` while a run or another change uses one of the user's bank logins.
+- **Refusals:** `notFound`, `selfAction`, `lastAdmin`; `syncRunning` while a run or another change uses one of the user's bank logins or an account the deletion would remove.
 
 ## Sharing
 
@@ -1171,19 +1184,19 @@ When a co-owner is demoted to viewer or revoked, their categories and goal tags 
 What to expect:
 
 - The answer carries that account's `id`. Its name, kind, history and checkpoint stay, and the `displayName` and `kind` of the request are ignored.
-- It counts toward the 10 accounts of the login, and the next sync continues from its checkpoint.
+- It counts toward the 10 accounts of the login. The next sync continues from its checkpoint, as long as that lies at most 88 days before today.
 - While a bank login syncs an account you own with that IBAN, for example a joint account that another co-owner syncs, the listing shows the entry as tracked and tracking answers `alreadyTracked`.
 
 ### Known limits of sharing
 
 - Any signed-in user can find out whether a username exists, with `GET /api/users/lookup`.
 - A detached account is attached again only when you track it; a listing alone does not do that.
-- A sync reads at most 88 days back, one day inside ING's 90-day lookback, which counts today. If an account stays detached for longer, its history keeps a gap. The app records which days the bank reads covered and counts back only through days without a gap, so the net worth history lists the account as missing for month ends in or before the gap rather than giving a wrong figure.
+- A sync reads at most 88 days back. An account that stays detached for longer [cannot be synced any more](banking-and-sync.md#known-limits).
 - Like other changes of a bank login, removing a joint account is kept apart from runs of its login only inside one server process, so run one API server per database.
 
 ## Automatic goal tags
 
-A goal on tagged bookings recognises a payment once you tagged two bookings of it to that goal yourself. Bookings are the same payment when they are on the same account, in the same direction and with the same counterparty, or the same description where the bank names none, ignoring case, digits and punctuation.
+A goal on tagged bookings recognises a payment once you tagged two bookings of it to that goal yourself. Bookings are the same payment when they are on the same account, in the same direction and with the same counterparty, or the same description where the bank names none. The comparison ignores case, digits and punctuation and looks at the first 60 characters that remain.
 
 After every sync that ends `complete` or `partial`, and on `POST /api/goals/:id/match`, the app tags each of your booked bookings of such a payment that:
 
@@ -1201,7 +1214,7 @@ A sync does this for every owner of the login's accounts, each by their own tags
 
 ## Reasons
 
-A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
+A failure answers `{ "error": "<reason>" }` with one of these fixed reasons. The two OIDC browser routes send the browser to `/?error=<reason>` instead.
 
 | Reason | Meaning |
 | --- | --- |
@@ -1209,8 +1222,8 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `adminRequired` | The route is for admins only. |
 | `passwordChangeRequired` | The user must change the temporary password first. |
 | `originRejected` | The `Origin` header does not match the app's address. |
-| `invalidRequest` | The body is not JSON or a field or query parameter is invalid. |
-| `notFound` | The route or item does not exist, you have no access to the item, or you only view it and the route needs an owner. |
+| `invalidRequest` | The body is too large, not JSON or not sent as `application/json`, a field or query parameter is invalid, or the chosen accounts do not fit the request. |
+| `notFound` | The route or item does not exist, you have no access to the item, you only view it and the route needs an owner, or the route needs the holder of its bank login. |
 | `methodNotAllowed` | The route does not take this method. |
 | `setupClosed` | The first admin already exists. |
 | `registrationClosed` | Registration is switched off. |
@@ -1224,7 +1237,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `displayNameInvalid` | The display name is empty or longer than 100 characters, or the name of an account or depot holds control characters. |
 | `lastAdmin` | The action would leave no enabled admin. |
 | `selfAction` | Admins cannot disable or delete themselves, and nobody can share an item with themselves or change or revoke their own share. |
-| `syncRunning` | Another change is using the bank login or the same account, or a run or another change is using one of the bank logins of the user being deleted. |
+| `syncRunning` | Something else holds the lock of the bank login or the account in the database, or a run or another change is using a bank login or an account of the user being deleted. |
 | `oidcNotConfigured` | OIDC sign-in is not set up. |
 | `oidcDiscoveryFailed` | The provider's discovery document could not be read; nothing was saved. |
 | `oidcFlowInvalid` | The OIDC sign-in expired, was already used or started in another browser. |
@@ -1258,7 +1271,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `eventLimitReached` | You already have 200 planned events. |
 | `goalLimitReached` | You already have 50 savings goals, archived ones included. |
 | `goalMismatch` | The goal takes no bookings, because it is archived or counts a balance, or a booking does not fit it: the booking has another currency or is on another account than the goal's. |
-| `userNotFound` | No enabled user has this username. |
+| `userNotFound` | No enabled user has this username, or the user you make a co-owner is disabled. |
 | `alreadyShared` | The user already has access to this item; change the role instead. |
 | `ibanTracked` | The user already owns another account with this IBAN, so they cannot become an owner of this one. |
 | `holderAccess` | The share of the user whose bank login syncs the account cannot be changed or revoked. |
@@ -1267,7 +1280,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `photoInvalid` | The photo is not valid standard base64, is empty, is not a PNG or JPEG, or its `contentType` does not match the image. |
 | `photoTooLarge` | The decoded photo is larger than 2 MiB (2,097,152 bytes). |
 | `preferencesInvalid` | The preference change is empty, names an unknown preference, or holds a value outside its list or a switch that is not `true` or `false`. |
-| `viewOptionsInvalid` | The view options miss a field, hold an unknown field or a value of the wrong kind, or the chosen `trendAccounts` have more than one currency. |
+| `viewOptionsInvalid` | The view options miss a field, hold an unknown field or a value of the wrong kind or outside its range, the `layout` breaks a layout rule, or the chosen `trendAccounts` have more than one currency. |
 | `importFormatUnsupported` | The app reads no export file of this account's bank; only ING account exports are read. |
 | `importUnreadable` | The file is not valid standard base64, or it is not an export the app can read: wrong header or metadata, a malformed row, a date or amount it cannot read, rows out of order or outside the period, or running balances that do not add up. |
 | `importAccountMismatch` | The IBAN in the file is not the IBAN of this account. |
@@ -1313,7 +1326,7 @@ The server sends the pages and files of the web app for `GET` and `HEAD` request
 
 ### Access log
 
-The server writes one access log line per request to standard output, with the method, the route pattern, the status, the duration and the request ID:
+The server writes one access log line per request to standard output, with the method (an unusual one as `OTHER`), the route pattern, the status, the duration and the request ID:
 
 ```text
 GET /api/accounts/:id/bookings 200 12ms 0b6e1c2a-5d4f-4e3a-9c8b-7a6f5e4d3c2b
@@ -1321,6 +1334,7 @@ GET /api/accounts/:id/bookings 200 12ms 0b6e1c2a-5d4f-4e3a-9c8b-7a6f5e4d3c2b
 
 - A request that matches no route logs the pattern `-`, and so does every page or file of the web app.
 - The log never contains the real path, query values, headers, cookies or bodies.
+- The last-resort answer without a request ID writes no line.
 - If a log line cannot be written, the response stays the same and standard error gets `Access log write failed: <request ID>`.
 - An unexpected error also writes `Request failed: <method> <route pattern> <request ID>` to standard error, so the request ID leads you to the matching access log line.
 
