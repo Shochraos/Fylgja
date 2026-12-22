@@ -600,6 +600,21 @@ test.describe('To sort', () => {
   });
 });
 
+/** Runs in the page: how many pixels lie between the ring of `donut` and the farthest corner of its total's text box. */
+function roomInRing(donut: Element): number {
+  const total = donut.querySelector('span');
+  // A sector's path draws its outer arc and its inner one: "A 75,75,0,…" and "A 48,48,0,…".
+  const path = donut.querySelector('.recharts-sector')?.getAttribute('d') ?? '';
+  const radii = [...path.matchAll(/A\s*([\d.]+)/g)].map(([, radius]) => Number(radius));
+  if (total === null || radii.length !== 2) throw new Error('A donut has a total and a ring.');
+  const ring = donut.getBoundingClientRect();
+  const [x, y] = [ring.left + ring.width / 2, ring.top + ring.height / 2];
+  const text = document.createRange();
+  text.selectNodeContents(total);
+  const { left, right, top, bottom } = text.getBoundingClientRect();
+  return Math.min(...radii) - Math.hypot(Math.max(right - x, x - left), Math.max(bottom - y, y - top));
+}
+
 test.describe('Spending this month', () => {
   const title = 'Spending this month';
   const spendingCard = (step = 1): AddedCard => ({ id: 'month-spending', type: 'monthSpending', w: 5, step });
@@ -667,6 +682,42 @@ test.describe('Spending this month', () => {
       await expect.poll(width).toBe(size);
     }
   });
+
+  for (const width of [1440, 390]) {
+    test(`at ${width} px a six-digit total fits inside the ring at every size step, here and on the Categories page`, async ({ page }) => {
+      const housing = fixtureCategories.categories.find(({ name }) => name === 'Housing')?.id ?? '';
+      const totals = [{ currency: 'EUR', categoryId: housing, pending: false, spentMinor: '12345678', count: 1 }];
+      const { categories } = fixtureDefaultLayouts;
+      let step = 0;
+      await page.clock.setFixedTime(now);
+      await mockApi(page, {
+        ...categoryApi({ today }).handlers,
+        'GET /api/spending': (request) => spendingOf(totals)?.(request) ?? failed,
+        'GET /api/preferences/views/:page': async (request) => {
+          const views = storedViews({
+            dashboard: layoutWith({ ...spendingCard(step), w: 4 }),
+            categories: { ...categories, cards: categories.cards.map((card) => ({ ...card, step })) },
+          });
+          return (await views['GET /api/preferences/views/:page']?.(request)) ?? failed;
+        },
+      });
+      await page.setViewportSize({ width, height: 900 });
+      const room: Record<string, number> = {};
+      for (const [path, name] of [
+        ['/', title],
+        ['/categories', 'Where the money went'],
+      ] as const) {
+        for (step = 0; step < 3; step += 1) {
+          await page.goto(path);
+          const donut = region(page, name).getByRole('img', { name: /^Share of spending/ });
+          await expect(donut.getByText('€123,456.78', { exact: true })).toBeVisible();
+          await expect(donut.locator('.recharts-sector')).toHaveCount(1);
+          room[`${path} at step ${step}`] = await donut.evaluate(roomInRing);
+        }
+      }
+      expect(Object.entries(room).filter(([, pixels]) => pixels <= 0)).toEqual([]);
+    });
+  }
 
   test('nothing spent is confirmed only for a synced month, and a month with only income keeps the tabs', async ({ page }) => {
     let overview = overviewCovering('2026-06-01', '2026-12-13');

@@ -229,7 +229,7 @@ The typeface is IBM Plex Sans in 400, 500 and 600, served by the app itself. Use
 | --- | --- |
 | Headline amount | `text-3xl font-semibold tracking-tight tabular-nums`, with the decimals smaller in `text-muted-foreground` |
 | Page title (`h1`) | `text-xl font-semibold tracking-tight` |
-| Total in the donut | `text-xl font-semibold tracking-tight tabular-nums` |
+| Total in the donut | `text-xl font-semibold tracking-tight tabular-nums`, `text-sm` in the smallest donut, so that a six-digit total fits inside the ring |
 | Dialog title | `text-lg font-semibold` |
 | Card title, panel heading (`h2`) | `text-base font-semibold` |
 | Body, controls, table cells | `text-sm` |
