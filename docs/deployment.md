@@ -120,6 +120,39 @@ services:
 
 `!override` replaces the port list; without it, Compose adds the new entry and also keeps `127.0.0.1:8080`. It needs Compose 2.24.4 or later. Run `docker compose up -d` again, then point your reverse proxy at the new port. Without a public URL, open the app as `http://localhost:9090`.
 
+## Run as another user
+
+The app container runs as the image's user `bun` with UID and GID 1000, and the PostgreSQL container as its own `postgres` user. Some hosts keep all app folders under one fixed user and group, for example `99:100` on Unraid. To run both containers as that user, give each service a `user:` line and a folder on your machine that belongs to it. The image does not read `PUID` or `PGID`: those variables need a container that starts as root, and the app container never does.
+
+The folders start out empty. If you already use Fylgja, take a [backup](#backups) before you follow these steps, and restore it after the first start with the folders.
+
+Create both folders and set their owner before the first start, because the containers cannot change it themselves. Run these commands as root, for example with `sudo`:
+
+```sh
+mkdir -p /mnt/user/appdata/fylgja/config /mnt/user/appdata/fylgja/postgres
+chown 99:100 /mnt/user/appdata/fylgja/config /mnt/user/appdata/fylgja/postgres
+```
+
+Rootless Podman gives the container's users other IDs on your machine. There, create the folders as your own user and set the owner with `podman unshare chown 99:100` followed by both folders.
+
+Then name the user and the folders in `compose.override.yaml`, next to any settings you already keep there. On a host that enforces SELinux, such as Fedora, add `:z` to the end of both volume lines so that the containers may use the folders. If you use your own PostgreSQL server, leave out the `postgres` lines and its folder.
+
+```yaml
+services:
+  app:
+    user: '99:100'
+    volumes:
+      - /mnt/user/appdata/fylgja/config:/config
+  postgres:
+    user: '99:100'
+    volumes:
+      - /mnt/user/appdata/fylgja/postgres:/var/lib/postgresql
+```
+
+Run `docker compose up -d` to start both containers. Compose mounts each folder in place of the named volume at the same path. `docker compose down --volumes` does not delete the folders, and after a move the old volumes keep their data until you remove them.
+
+The `config` volume itself works only with the image's default user: a new volume copies the owner and mode of `/config` in the image, which only UID 1000 can open, so the server stops with `Could not read config.yaml` when it runs as anyone else. If it stops with `Could not create config.yaml` instead, the `config` folder does not belong to the user you named.
+
 ## Reverse proxy
 
 Users reach the app over HTTPS through your own reverse proxy. The proxy must:
