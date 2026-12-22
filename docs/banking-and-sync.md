@@ -97,7 +97,7 @@ If ING refuses the login, the run ends with `authHalted`, and the server never t
 2. Lift the halt:
    - **If that works,** press Sign in to ING on the login and then Done in its dialog. Through the API, send `POST /api/bank-logins/:id/web-sign-in`.
    - **If ING says the PIN is wrong,** save the correct username and PIN with Change login, in the same dialog or in the login's menu, or with `PUT /api/bank-logins/:id/credentials`. A save lifts the halt even with unchanged values, and it also restarts the 90 days.
-3. Start Sync now, or Choose accounts if the login tracks no account or depot yet.
+3. Start Sync now. If the login tracks no account or depot yet, start a new listing instead, with Choose accounts or `POST /api/bank-logins/:id/listing`.
 
 One kind of refusal does not halt the login: an answer that the app cannot match to the login message it sent ends the run with `replyUncorrelated`, and the scheduled sync signs in again on the next day. If a login shows that reason, check at ing.de that your access is not locked before the next daily sync.
 
@@ -110,7 +110,7 @@ If the server stops while a run reads from ING, the login shows `interrupted: tr
    - **Add login:** save the username and PIN first.
    - **Sign in to ING, because ING asked for approval:** Recover does not appear while `approvalNeededSince` is set. Use the API route.
 2. After `recovered`, the login is halted. Sign in to ING online banking at ing.de, then press Done in that dialog or save the username and PIN again, as under [Authentication halt](#authentication-halt).
-3. Start Sync now, or Choose accounts if the login tracks no account or depot yet. The checkpoints from before the run still apply.
+3. Start Sync now. If the login tracks no account or depot yet, start a new listing instead, with Choose accounts or `POST /api/bank-logins/:id/listing`. The checkpoints from before the run still apply.
 
 If that does not help:
 

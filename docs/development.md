@@ -50,7 +50,7 @@ These steps run the server in the development shell without a reverse proxy.
    | `PUBLIC_URL` | Unset, or `http://localhost:8080` |
 
 2. Run `bun run --no-env-file scripts/serve.ts` from `backend/`. Add `--debug` to print the [FinTS trace](banking-and-sync.md#debug-trace) of every bank run.
-3. The server now answers the API on `http://localhost:8080`. For the setup page and the other pages, also start the [frontend dev server](#work-on-the-pages) or [serve the built web app](#serve-the-built-web-app). Open them under `localhost`: browsers keep the secure session cookie for it, but not every browser does so for `127.0.0.1`.
+3. The server now answers the API on `http://localhost:8080`. For the setup page and the other pages, start the [frontend dev server](#work-on-the-pages) beside it, or stop it and [serve the built web app](#serve-the-built-web-app) instead. Open them under `localhost`: browsers keep the secure session cookie for it, but not every browser does so for `127.0.0.1`.
 
 ## Backend checks
 
