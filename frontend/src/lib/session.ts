@@ -21,13 +21,28 @@ const publicQueryKeys: ReadonlySet<unknown> = new Set([authOptionsQueryKey[0], s
 // refuses anything else; hc adds it itself only when a call has a `json` body.
 const jsonHeaders = { headers: { 'Content-Type': 'application/json' } };
 
+// The user this page was loaded for: its messages, running writes and cached reads belong to them. Shared by every
+// visitor if a route read the user on the server, so each route that does is `ssr: false`.
+let pageUserId: string | undefined;
+
+/**
+ * Reads the signed-in user. When it is someone other than the page was loaded for (another person signed in here or
+ * in another tab), the page loads again, so nothing of the previous user stays.
+ */
 async function fetchMe(): Promise<Me | null> {
   const response = await api.api.auth.me.$get();
   // The session guard's 401 is not part of the route's inferred responses.
   const status: number = response.status;
   if (status === 401) return null;
   if (response.status !== 200) throw await apiError(response);
-  return response.json();
+  const me = await response.json();
+  if (pageUserId !== undefined && pageUserId !== me.user.id) {
+    window.location.reload();
+    // Never answers, so the old page shows nothing for the new user before it goes.
+    return new Promise<never>(() => {});
+  }
+  pageUserId = me.user.id;
+  return me;
 }
 
 /** The read of the signed-in user, for `useMe` and for route checks that run before render. */
