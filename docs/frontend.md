@@ -100,7 +100,7 @@ Before you add a component or a library, check that it does not inject a `<style
 
 | Component | Notes |
 | --- | --- |
-| `PagePanel`, `PagePanelSection`, `PagePanelTrigger` | A docked `aside` from 1280px, a sheet below that. Each page fills it (`DashboardPanel`, `CategoriesPanel`, `ForecastPanel`), and the first section starts the layout's edit mode. |
+| `PagePanel`, `PagePanelSection`, `PagePanelTrigger` | A docked `aside` from 1280px, a sheet below that. The pages that have one fill it (`DashboardPanel`, `CategoriesPanel`, `ForecastPanel`), and the first section starts the layout's edit mode. |
 | `CardGrid` and the parts in `components/layout/` | The cards of the Dashboard, Categories and Forecast pages, which the user can move, resize, hide and add. [Architecture](architecture.md#web-app) describes how it works. |
 | `AccountCard`, `DepotCard`, `CategoryCard`, `MonthSpendingCard`, `ToSortCard`, `NetWorthForecastCard` | The dashboard's cards that only Add card offers. A figure that another page or card shows too comes from the same code there and here, so the two never disagree. The first three show one item each, which the user picks when adding the card and changes from its menu. |
 | `SyncStatusMenu`, `SyncSummary`, `SyncStateBadge`, `SyncDot` | The same sync state in the header, the sidebar, the dashboard and Settings. |
@@ -234,7 +234,7 @@ The typeface is IBM Plex Sans in 400, 500 and 600, served by the app itself. Use
 | --- | --- |
 | Headline amount | `text-3xl font-semibold tracking-tight tabular-nums`, with the decimals smaller in `text-muted-foreground` |
 | Page title (`h1`) | `text-xl font-semibold tracking-tight` |
-| Total in the donut | `text-xl font-semibold tracking-tight tabular-nums`, `text-sm` in the smallest donut, so that a six-digit total fits inside the ring |
+| Total in the donut | `text-xl font-semibold tracking-tight tabular-nums`, `text-sm` in the smallest donut, so that a six-digit total in euros fits inside the ring; a currency with a longer symbol needs more room |
 | Dialog title | `text-lg font-semibold` |
 | Card title, panel heading (`h2`) | `text-base font-semibold` |
 | Body, controls, table cells | `text-sm` |

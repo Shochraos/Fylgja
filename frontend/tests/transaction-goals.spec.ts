@@ -176,6 +176,24 @@ test.describe('goals in the transactions table', () => {
     expect(tagWrites(writes)).toEqual([{ bookings: [rent.id], goalId: holiday.id }]);
   });
 
+  test('a visit to sort bookings starts with those without a category, and tagging one keeps it there', async ({ page }) => {
+    const api = taggingApi({ today, goals: [holiday] });
+    const unsorted = november.filter((entry) => entry.kind === 'booked' && entry.categoryId === null).length;
+    await page.clock.setFixedTime(new Date(`${today}T10:00:00+01:00`));
+    await mockApi(page, api.handlers);
+    await page.goto('/categories?filter=uncategorized');
+    await expect(bodyRows(page)).toHaveCount(unsorted);
+    await expect(card(page).getByRole('heading', { name: 'Transactions' })).toBeFocused();
+    await expect(page).toHaveURL((url) => url.search === '');
+    await control(page, 'Rent November').click();
+    await options(page).click();
+    await expect.poll(() => api.tags.get(rent.id)?.id).toBe(holiday.id);
+    await expect(control(page, 'Rent November')).toHaveText('Holiday');
+    // The visit has ended with the click, so the heading does not take the focus back.
+    await expect(control(page, 'Rent November')).toBeFocused();
+    await expect(bodyRows(page)).toHaveCount(unsorted);
+  });
+
   test('a refused tag puts the row back and says why', async ({ page }) => {
     const slow = gate();
     const { handlers } = taggingApi({ today, goals: [holiday], tags: { [pizzeria.id]: { id: holiday.id, source: 'user' } } });
