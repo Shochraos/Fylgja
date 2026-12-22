@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import numpy
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 
@@ -44,7 +45,8 @@ class CategoryLearner:
     """A model trained on examples of at least two categories."""
 
     def __init__(self, examples: Sequence[Example]):
-        self._vectorizer = TfidfVectorizer(analyzer=tokens, sublinear_tf=True)
+        # Single precision takes less time and memory in training and gave the same answers.
+        self._vectorizer = TfidfVectorizer(analyzer=tokens, sublinear_tf=True, dtype=numpy.float32)
         self._model = LogisticRegression(alpha=0.01, max_iter=1000)
         self._model.fit(
             self._vectorizer.fit_transform([each.booking for each in examples]),

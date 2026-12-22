@@ -4,6 +4,7 @@ A request that does not have the agreed form ends the program with an error and 
 """
 
 import json
+import resource
 import sys
 from dataclasses import asdict
 from math import isfinite
@@ -13,9 +14,12 @@ from fylgja_ml.category_learner import Booking, CategoryLearner, Example
 from fylgja_ml.confidence_limits import find_limits
 
 VERSION = 1
+# A run for 500 examples in 100 categories fits. Extreme texts would take several gigabytes.
+ADDRESS_SPACE = 3 * 2**29
 
 
 def main() -> None:
+    _limit_memory()
     request = json.load(sys.stdin.buffer)
     if _field(request, "version", int) != VERSION:
         raise ValueError("unknown version")
@@ -29,6 +33,13 @@ def main() -> None:
         "answers": [asdict(each) for each in CategoryLearner(examples).ask(questions)],
     }
     print(json.dumps(answer, allow_nan=False))
+
+
+def _limit_memory() -> None:
+    """Lets a request that needs more memory end with an error. A lower limit from outside stays."""
+    given = [each for each in resource.getrlimit(resource.RLIMIT_AS) if each != resource.RLIM_INFINITY]
+    lowest = min([ADDRESS_SPACE, *given])
+    resource.setrlimit(resource.RLIMIT_AS, (lowest, lowest))
 
 
 def _example(entry: dict[str, Any]) -> Example:

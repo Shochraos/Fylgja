@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import resource
 import subprocess
 import sys
 import unittest
@@ -17,14 +18,20 @@ KINDS = {
 }
 
 
-def call(request: str) -> subprocess.CompletedProcess[str]:
-    """Starts the program as the backend does and sends it the request."""
+def call(request: str, address_space: int | None = None) -> subprocess.CompletedProcess[str]:
+    """Starts the program as the backend does and sends it the request, if wanted with a hard limit on its address space."""
+
+    def bound() -> None:
+        if address_space is not None:
+            resource.setrlimit(resource.RLIMIT_AS, (address_space, address_space))
+
     return subprocess.run(
         [sys.executable, "-I", "-B", "-m", "fylgja_ml.categories"],
         input=request,
         check=False,
         capture_output=True,
         text=True,
+        preexec_fn=bound,
         env={**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"},
     )
 
@@ -120,6 +127,18 @@ class CategoriesTest(unittest.TestCase):
         answer = self.ask(examples, [question("payee")])
         self.assertEqual(answer["limits"], {"set": None, "suggest": None})
         self.assertEqual(len(answer["answers"]), 1)
+
+    def test_a_request_that_needs_too_much_memory_gives_no_answer(self):
+        good = json.loads(REQUEST)
+        # The parts of a word of this length take about 2 GB.
+        done = call(json.dumps({**good, "questions": [question("a" * 12_000_000)]}))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("MemoryError", done.stderr)
+
+    def test_a_lower_limit_from_outside_stays(self):
+        done = call(REQUEST, address_space=1024 * 1024 * 1024)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_bad_input_gives_no_answer(self):
         good = json.loads(REQUEST)

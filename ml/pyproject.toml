@@ -3,7 +3,7 @@ name = "fylgja-ml"
 version = "0.0.0"
 description = "Fylgja's category model, started by the backend for one run at a time"
 requires-python = "==3.13.*"
-dependencies = ["scikit-learn==1.10.0"]
+dependencies = ["numpy==2.5.5", "scikit-learn==1.10.0"]
 
 [dependency-groups]
 dev = ["ruff==0.17.4"]
