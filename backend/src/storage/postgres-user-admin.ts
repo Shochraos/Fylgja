@@ -24,14 +24,19 @@ function stateOf(row: { readonly id: string; readonly isAdmin: boolean; readonly
   return { id: row.id, isAdmin: row.isAdmin, active: row.disabledAt === null, disabledAt: row.disabledAt };
 }
 
-async function lockTarget(tx: Transaction, id: string): Promise<LockedAdmins | undefined> {
+/**
+ * Locks every admin and the target in ID order. `no key update` keeps two such changes apart and does not wait for writes
+ * that hold a user's row `for key share`, such as a category change; it takes its turn with the goal writes and
+ * assignments of these users. Only a deletion needs `update`.
+ */
+async function lockTarget(tx: Transaction, id: string, strength: 'no key update' | 'update'): Promise<LockedAdmins | undefined> {
   await requireReadCommitted(tx);
   const rows = await tx
     .select(stateColumns)
     .from(users)
     .where(or(eq(users.isAdmin, true), eq(users.id, id)))
     .orderBy(asc(users.id))
-    .for('update');
+    .for(strength);
   const targetId = id.toLowerCase();
   const row = rows.find((candidate) => candidate.id === targetId);
   const admins = rows.filter((candidate) => candidate.isAdmin);
@@ -92,10 +97,15 @@ export class PostgresUserAdminStore implements UserAdminStore {
     }, readCommitted);
   }
 
-  async deleteUser(id: string): Promise<UserDeletion> {
-    if (!isUuid(id)) return 'notFound';
+  /**
+   * Disables the user in a transaction of its own first, which ends their sessions before the deletion waits for the row.
+   * A deletion refused after that leaves the user disabled.
+   */
+  async deleteUser(id: string, now: Date): Promise<UserDeletion> {
+    const disabled = await this.setDisabled(id, true, now);
+    if (disabled !== 'done') return disabled;
     return this.#db.transaction(async (tx) => {
-      const locked = await lockTarget(tx, id);
+      const locked = await lockTarget(tx, id, 'update');
       if (locked === undefined) return 'notFound';
       if (leavesNoActiveAdmin(locked.admins, locked.target, null)) return 'lastAdmin';
       return deleteUserWithData(tx, locked.target.id);
@@ -105,7 +115,7 @@ export class PostgresUserAdminStore implements UserAdminStore {
   async #change(id: string, change: Partial<AdminState>, write: (tx: Transaction, target: Target) => Promise<void>): Promise<AdminChange> {
     if (!isUuid(id)) return 'notFound';
     return this.#db.transaction(async (tx) => {
-      const locked = await lockTarget(tx, id);
+      const locked = await lockTarget(tx, id, 'no key update');
       if (locked === undefined) return 'notFound';
       if (leavesNoActiveAdmin(locked.admins, locked.target, { ...locked.target, ...change })) return 'lastAdmin';
       await write(tx, locked.target);

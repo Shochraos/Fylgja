@@ -8,7 +8,7 @@ import { PostgresShares } from '../../src/storage/postgres-shares';
 import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
 import { PostgresTrackedItems } from '../../src/storage/postgres-tracked-items';
 import { PostgresUserAdminStore } from '../../src/storage/postgres-user-admin';
-import { outcomeKinds, outcomeOf, outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
+import { finishedWhileHeld, outcomeKinds, outcomeOf, outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
 import { waitsOn } from '../fixtures/lock-waits';
 import { refusalUnderRepeatableRead } from '../fixtures/manual-data';
 import { newKey } from '../fixtures/postgres-store';
@@ -48,11 +48,6 @@ const depotRemovals: readonly (readonly [string, DepotRemoval])[] = [
       async (db) =>
         new PostgresBankLogins(db, new PostgresBankCredentials(db, await newKey())).remove(alice.userId, alice.held.loginId),
   ],
-];
-
-const adminWrites: readonly (readonly [string, (db: Database) => Promise<string>])[] = [
-  ['deleteUser', (db) => new PostgresUserAdminStore(db).deleteUser(lowTarget)],
-  ['setDisabled', (db) => new PostgresUserAdminStore(db).setDisabled(lowTarget, true, now)],
 ];
 
 async function ownerless(sql: SQL): Promise<unknown[]> {
@@ -343,7 +338,7 @@ describe.skipIf(!databaseAvailable)('shares racing user changes', () => {
     });
   });
 
-  test.each(adminWrites)('a grant by an admin whose id sorts above the target does not deadlock with %s', async (_, write) => {
+  test('a grant by an admin whose id sorts above the target does not deadlock with the deletion of the target', async () => {
     await withShares(async ({ sql, race, items }) => {
       await sql`
         insert into users (id, username, display_name, is_admin, created_at, updated_at)
@@ -352,32 +347,30 @@ describe.skipIf(!databaseAvailable)('shares racing user changes', () => {
       const results = await raceWhileHeld(
         race,
         (holder) => holder`select id from users where id = ${lowTarget} for key share`,
-        write,
+        (db) => new PostgresUserAdminStore(db).deleteUser(lowTarget, now),
         grantOf('depot', highAdmin, items.depot, 'low'),
         'commit',
         waitsOn(sql, ['select users for update (transactionid) behind the holder']),
         'finishesWhileLeftWaits',
       );
-      expect(outcomes(results)).toEqual(['done', { kind: 'granted', share: expect.objectContaining({ userId: lowTarget }) }]);
+      expect(outcomes(results)).toEqual(['done', { kind: 'userNotFound' }]);
       expect(await ownerless(sql)).toEqual([]);
     });
   });
 
-  test.each(shareKinds)('a grant waiting while the recipient is disabled answers userNotFound (%s)', async (kind) => {
-    await withShares(async ({ sql, race, alice, carol, items }) => {
-      const results = await raceWhileHeld(
-        race,
-        (holder) => holder`select id from users where id = ${carol} for update`,
-        (db) => new PostgresUserAdminStore(db).setDisabled(carol, true, now),
-        grantOf(kind, alice.userId, items[kind], 'carol'),
-        'commit',
-        waitsOn(sql, ['select users for update (transactionid) behind the holder', 'select users for key share (tuple) behind a waiter']),
-      );
-      expect(outcomes(results)).toEqual(['done', { kind: 'userNotFound' }]);
-      expect((await accessRows(sql, kind, items[kind])).map((row) => row.user_id)).toEqual([alice.userId]);
-      expect(await ownerless(sql)).toEqual([]);
-    });
-  });
+  test.each(shareKinds)(
+    'a grant does not wait for an open disable of the recipient, and one after it answers userNotFound (%s)',
+    async (kind) => {
+      await withShares(async ({ race, db, alice, carol, items }) => {
+        const grant = grantOf(kind, alice.userId, items[kind], 'carol');
+        const during = await finishedWhileHeld(race, (holder) => holder`update users set disabled_at = now() where id = ${carol}`, grant);
+        expect(outcomeOf(during)).toMatchObject({ kind: 'granted' });
+        expect(await new PostgresShares(db).revoke(kind, alice.userId, items[kind], carol)).toBe('done');
+        expect(await new PostgresUserAdminStore(db).setDisabled(carol, true, now)).toBe('done');
+        expect(await grant(db)).toEqual({ kind: 'userNotFound' });
+      });
+    },
+  );
 });
 
 describe.skipIf(!databaseAvailable)('share write isolation', () => {

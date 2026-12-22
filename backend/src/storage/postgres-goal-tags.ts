@@ -70,7 +70,7 @@ export class PostgresGoalTags {
     if (ids.length === 0) return 'notFound';
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      if (!(await lockUser(tx, userId, 'no key update'))) return 'userMissing';
+      if (!(await lockUser(tx, userId))) return 'userMissing';
       await lockBookingOwnership(tx, userId, ids);
       const goal = await lockGoalsForTagging(tx, userId, goalId, ids);
       const owned = await lockOwnedBookings(tx, userId, ids);

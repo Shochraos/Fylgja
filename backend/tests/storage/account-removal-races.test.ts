@@ -246,7 +246,7 @@ describe.skipIf(!databaseAvailable)('removal and deletion racing assignments and
             (holder) =>
               holder`select 1 from booking_categories where user_id = ${alice.userId} and booking_id = ${bookings[0] ?? ''} for update`,
             detach(fixture),
-            (other) => new PostgresUserAdminStore(other).deleteUser(carol),
+            (other) => new PostgresUserAdminStore(other).deleteUser(carol, new Date()),
           );
           expect(outcomes(results)).toEqual(['done', 'done']);
           expect(await sql`select count(*)::int as n from accounts where id = ${items.account}`).toEqual([{ n: 0 }]);

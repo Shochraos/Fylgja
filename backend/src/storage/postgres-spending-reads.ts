@@ -1,8 +1,9 @@
 import { and, asc, eq, gte, inArray, lte, type SQLWrapper, sql } from 'drizzle-orm';
 import type { SpendingRow } from '../categories/spending';
 import type { Database, Transaction } from './database';
+import { syncedPendingAccount } from './pending-entry-account';
 import { pendingEntryDay } from './pending-entry-day';
-import { accountAccess, bookingCategories, bookings, categories, pendingBookings } from './schema';
+import { accountAccess, accounts, bookingCategories, bookings, categories, pendingBookings } from './schema';
 
 export interface MonthSpendingRow extends SpendingRow {
   month: string;
@@ -85,6 +86,7 @@ async function pendingRows(tx: Transaction, ids: readonly string[], query: Spend
   const rows = await tx
     .select({ month: monthOf(day), currency: pendingBookings.currency, ...sums(pendingBookings.amountMinor) })
     .from(pendingBookings)
+    .innerJoin(accounts, syncedPendingAccount())
     .where(and(inArray(pendingBookings.accountId, [...ids]), gte(day, query.from), lte(day, query.to)))
     .groupBy(pendingBookings.currency)
     .orderBy(asc(pendingBookings.currency));

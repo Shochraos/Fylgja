@@ -7,6 +7,7 @@ import { statementWindowStart } from '../net-worth/depot-figures';
 import type { AccountHistory, DailySum, DayWindow, DepotStatementFigures, HoldingFigures } from '../net-worth/figures';
 import type { Database, Transaction } from './database';
 import { accountDisplayName, depotDisplayName } from './item-display-name';
+import { syncedPendingAccount } from './pending-entry-account';
 import { newestFirst } from './postgres-depot-reads';
 import { heldLoginOf } from './postgres-held-login';
 import { sharer, sharerColumns, sharerOf, withSharedBy } from './postgres-shared-by';
@@ -41,7 +42,7 @@ export interface AccountFigures {
   readonly coveredFrom: string | null;
   readonly synced: boolean;
   readonly current: { readonly amountMinor: bigint; readonly observedAt: Date } | null;
-  /** The sum of the account's stored pending entries, whatever their dates; null when it has none. */
+  /** The sum of the account's pending entries, whatever their dates; null when it has none or no login syncs it. */
   readonly pendingMinor: bigint | null;
   readonly lastCompleteSync: Date | null;
   readonly history: AccountHistory | null;
@@ -280,6 +281,7 @@ async function pendingSums(tx: Transaction, ids: readonly string[]): Promise<Map
   const rows = await tx
     .select({ accountId: pendingBookings.accountId, total: sql<string>`sum(${pendingBookings.amountMinor})::text` })
     .from(pendingBookings)
+    .innerJoin(accounts, syncedPendingAccount())
     .where(inArray(pendingBookings.accountId, [...ids]))
     .groupBy(pendingBookings.accountId);
   return new Map(rows.map(({ accountId, total }) => [accountId, BigInt(total)]));

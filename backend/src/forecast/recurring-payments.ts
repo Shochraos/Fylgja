@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { addDays, daysOfMonth, monthOf, monthRange, previousMonth } from '../dates/calendar-month';
 import { paymentKey } from '../payments/payment-key';
+import { appendToGroup } from './append-to-group';
 import type { HistoryBooking, RecurringEntry, ScheduledEntry } from './forecast-types';
 
 const minimumRunMonths = 3;
@@ -40,7 +41,7 @@ export function recurringRuns(bookings: readonly HistoryBooking[], today: string
   for (const booking of bookings) {
     const id = groupId(booking);
     if (id === undefined || booking.bookingDate > today) continue;
-    groups.set(id, [...(groups.get(id) ?? []), booking]);
+    appendToGroup(groups, id, booking);
   }
   const current = monthOf(today);
   const runs: RecurringRun[] = [];
@@ -67,7 +68,7 @@ export function recurringRuns(bookings: readonly HistoryBooking[], today: string
 /** The group's occurrences in its newest run of consecutive months with exactly one occurrence each, newest first. */
 function newestRun(group: readonly HistoryBooking[]): readonly HistoryBooking[] {
   const byMonth = new Map<string, HistoryBooking[]>();
-  for (const booking of group) byMonth.set(monthOf(booking.bookingDate), [...(byMonth.get(monthOf(booking.bookingDate)) ?? []), booking]);
+  for (const booking of group) appendToGroup(byMonth, monthOf(booking.bookingDate), booking);
   const newest = [...byMonth.keys()].sort().at(-1);
   const run: HistoryBooking[] = [];
   for (let month = newest; month !== undefined; month = previousMonth(month)) {

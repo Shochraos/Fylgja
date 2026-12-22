@@ -25,13 +25,20 @@ export function ownGoal(userId: string, goalId: string) {
   return and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId));
 }
 
-export async function lockUser(tx: Transaction, userId: string, strength: 'key share' | 'no key update'): Promise<boolean> {
-  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for(strength);
+/** Runs the goal writes of one user one after another, so that a share change or a removal waits for one of them at most. */
+export async function lockUser(tx: Transaction, userId: string): Promise<boolean> {
+  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
   return user !== undefined;
 }
 
+/** Locks nothing when the user does not own the account. */
 async function lockBankAccount(tx: Transaction, userId: string, id: string): Promise<ChosenAccount | undefined> {
-  const [account] = await tx.select({ currency: accounts.currency }).from(accounts).where(eq(accounts.id, id)).for('key share');
+  const [account] = await tx
+    .select({ currency: accounts.currency })
+    .from(accounts)
+    .innerJoin(accountAccess, and(eq(accountAccess.accountId, accounts.id), ownerOf(userId)))
+    .where(eq(accounts.id, id))
+    .for('key share', { of: accounts });
   if (account === undefined) return undefined;
   const [owner] = await tx
     .select({ id: accountAccess.accountId })
@@ -116,11 +123,14 @@ export async function lockGoalForRemoval(tx: Transaction, userId: string, goalId
   const tagged = tx.select({ id: goalBookings.bookingId }).from(goalBookings).where(ownTags);
   const rejected = tx.select({ id: goalRejections.bookingId }).from(goalRejections).where(ownRejections);
   const ownAccount = tx.select({ id: savingsGoals.accountId }).from(savingsGoals).where(ownGoal(userId, goalId));
-  const bookingAccounts = tx
-    .select({ id: bookings.accountId })
-    .from(bookings)
-    .where(or(inArray(bookings.id, tagged), inArray(bookings.id, rejected)));
-  const involved = or(inArray(accounts.id, ownAccount), inArray(accounts.id, bookingAccounts));
+  const accountsOf = (ids: typeof tagged | typeof rejected) =>
+    tx.select({ id: bookings.accountId }).from(bookings).where(inArray(bookings.id, ids));
+  // One condition per list: with both in one `or` on the bookings, PostgreSQL scans a long list again for every booking.
+  const involved = or(
+    inArray(accounts.id, ownAccount),
+    inArray(accounts.id, accountsOf(tagged)),
+    inArray(accounts.id, accountsOf(rejected)),
+  );
   await tx.select({ id: accounts.id }).from(accounts).where(involved).orderBy(asc(accounts.id)).for('key share');
   const involvedAccounts = tx.select({ id: accounts.id }).from(accounts).where(involved);
   await tx

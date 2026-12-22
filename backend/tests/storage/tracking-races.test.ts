@@ -146,7 +146,7 @@ describe.skipIf(!databaseAvailable)('tracking races', () => {
         tracking = items.trackAccount(alice, loginId, { iban: heldIban, displayName: 'x' });
         await waitingForLocks(sql, 1);
       });
-      expect(await new PostgresUserAdminStore(hooked).deleteUser(alice)).toBe('syncRunning');
+      expect(await new PostgresUserAdminStore(hooked).deleteUser(alice, new Date())).toBe('syncRunning');
       expect((await tracking)?.kind).toBe('tracked');
       expect(await rowCounts(sql)).toMatchObject({ bank_logins: 1, accounts: 1, account_access: 1 });
       expect(await sql`select count(*)::int as n from users`).toEqual([{ n: 2 }]);
@@ -390,7 +390,7 @@ describe.skipIf(!databaseAvailable)('re-attach races', () => {
         race,
         (holder) => holder`select id from accounts where id = ${held.accountId} for no key update`,
         reattaching(bob, bobs),
-        (db) => new PostgresUserAdminStore(db).deleteUser(alice),
+        (db) => new PostgresUserAdminStore(db).deleteUser(alice, new Date()),
       );
       expect(outcomes(results)).toEqual([{ kind: 'tracked', id: held.accountId }, 'done']);
       expect(await sql`select id, login_id from accounts`).toEqual([{ id: held.accountId, login_id: bobs }]);
@@ -406,7 +406,7 @@ describe.skipIf(!databaseAvailable)('re-attach races', () => {
       const results = await raceWhileHeld(
         race,
         (holder) => holder`select 1 from account_access where account_id = ${held.accountId} and user_id = ${alice} for update`,
-        (db) => new PostgresUserAdminStore(db).deleteUser(alice),
+        (db) => new PostgresUserAdminStore(db).deleteUser(alice, new Date()),
         reattaching(bob, bobs),
       );
       expect(outcomes(results)).toEqual(['done', { kind: 'tracked', id: held.accountId }]);

@@ -177,7 +177,8 @@ export class PostgresCategories {
     if (ids.length === 0) return 'notFound';
     try {
       return await this.#db.transaction(async (tx) => {
-        if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
+        // Runs the user's assignments one after another, so that a share change or a removal waits for one of them at most.
+        if (!(await openUser(tx, userId, 'no key update'))) return 'notFound';
         if (categoryId !== null && !(await lockCategory(tx, userId, categoryId))) return 'notFound';
         await lockBookingOwnership(tx, userId, ids);
         if ((await lockOwnedBookings(tx, userId, ids)).length !== ids.length) return 'notFound';

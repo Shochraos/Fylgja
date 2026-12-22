@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type HandTag, type RuleCandidate, type RuleGoal, ruleTags } from '../../src/goals/goal-rule';
+import { goalMatches, type HandTag, knownPayments, type RuleCandidate, type RuleGoal, ruleTags } from '../../src/goals/goal-rule';
 
 const fund: RuleGoal = { id: 'fund', kind: 'elsewhere', currency: 'EUR', accountId: null, archived: false };
 const house: RuleGoal = { ...fund, id: 'house' };
@@ -30,7 +30,7 @@ function goalOf(
   goals: readonly RuleGoal[] = [fund],
   rejected: readonly { goalId: string; bookingId: string }[] = [],
 ): string | undefined {
-  const [tag, ...others] = ruleTags({ goals, handTagged, rejected, candidates: [booking] });
+  const [tag, ...others] = ruleTags(goalMatches(knownPayments(goals, handTagged), [booking]), rejected);
   expect(others).toEqual([]);
   return tag?.goalId;
 }

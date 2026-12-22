@@ -274,8 +274,13 @@ test.describe('Depot', () => {
   test('hidden amounts mask the value, the holdings and their quantities', async ({ page }) => {
     await openDashboard(page, layoutWith(depotCard()), hiddenAmounts);
     await expect(holdings(page)).toHaveCount(4);
-    expect((await texts(holdings(page)))[0]).toBe('Example World ETF•••• units••••');
-    expect((await texts(holdings(page)))[3]).toBe('Example Bond 2030•••• nominal••••');
+    const [first, , third, fourth] = await texts(holdings(page));
+    // The third holding is a single unit, which "unit" would tell.
+    expect([first, third, fourth]).toEqual([
+      'Example World ETF•••• units••••',
+      'Example Small Caps ETF•••• units••••',
+      'Example Bond 2030•••• nominal••••',
+    ]);
     expect(await region(page, 'Alpha Depot').textContent()).not.toMatch(/€|12\.5|1,000/);
   });
 

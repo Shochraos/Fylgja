@@ -232,6 +232,30 @@ describe.skipIf(!databaseAvailable)('item removal', () => {
     });
   });
 
+  test("an account's pending entries count until the holder's DELETE detaches it, because no sync replaces them any more", async () => {
+    await withBankHarness(async (harness) => {
+      const { alice, carol, held } = await jointAccount(harness);
+      const today = accountDay(fakeNow());
+      const read = async (path: string) => (await harness.call('GET', path, carol.cookie)).json();
+      const pendingFigures = async () => {
+        const listed = (await read('/api/transactions')) as { counts: { pending: number } };
+        const spent = (await read(`/api/spending?from=${today}&to=${today}&pending=true`)) as {
+          totals: { pending: boolean; spentMinor: string }[];
+        };
+        const overview = (await read('/api/overview')) as { banks: { items: { id: string; afterPending: unknown }[] }[] };
+        const item = overview.banks.flatMap((bank) => bank.items).find(({ id }) => id === held.accountId);
+        return {
+          listed: listed.counts.pending,
+          spent: spent.totals.filter(({ pending }) => pending).map(({ spentMinor }) => spentMinor),
+          afterPending: item?.afterPending,
+        };
+      };
+      expect(await pendingFigures()).toEqual({ listed: 1, spent: ['500'], afterPending: { amountMinor: '99500', currency: 'EUR' } });
+      await removed(await remove(harness, alice.cookie, held.accountId));
+      expect(await pendingFigures()).toEqual({ listed: 0, spent: [], afterPending: null });
+    });
+  });
+
   test("a co-owner's DELETE drops only their row and assignments and leaves the account on the holder's login", async () => {
     await withBankHarness(async (harness) => {
       const { app, sql } = harness.server;

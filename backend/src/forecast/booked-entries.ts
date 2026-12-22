@@ -1,4 +1,5 @@
 import { addDays, monthOf } from '../dates/calendar-month';
+import { appendToGroup } from './append-to-group';
 import { compareDayEntries } from './day-entry-order';
 import type { DayEntry, DayEntryKind, HistoryBooking, PlannedEvent } from './forecast-types';
 import { monthEnd } from './history-months';
@@ -35,7 +36,7 @@ export function bookedEntries({ month, today, currency, bookings, events }: Book
     );
   const planned = expandEvents(events, addDays(`${month}-01`, -1), lastDay, currency);
   const byDay = new Map<string, DayEntry[]>();
-  for (const entry of [...booked, ...planned].sort(compareDayEntries)) byDay.set(entry.day, [...(byDay.get(entry.day) ?? []), entry]);
+  for (const entry of [...booked, ...planned].sort(compareDayEntries)) appendToGroup(byDay, entry.day, entry);
   return byDay;
 }
 

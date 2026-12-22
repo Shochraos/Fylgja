@@ -75,6 +75,29 @@ export async function oneWhileHeld<T>(
   }
 }
 
+/** Runs the operation beside an open transaction and fails when it waits for one of that transaction's locks. */
+export async function finishedWhileHeld<T>(
+  { db, sql }: RaceDatabase,
+  hold: (holder: Holder) => Promise<unknown>,
+  run: (db: Database) => Promise<T>,
+): Promise<PromiseSettledResult<T>> {
+  const holder = await sql.reserve();
+  let pending: Promise<unknown> | undefined;
+  try {
+    await holder`begin`;
+    await hold(holder);
+    const running = started(run(db));
+    pending = running.outcome;
+    while (!running.done() && (await lockWaiters(sql)) === 0) await Bun.sleep(5);
+    if (!running.done()) throw new Error('the operation waited for the open transaction');
+    return await running.outcome;
+  } finally {
+    await holder`rollback`;
+    await pending;
+    holder.release();
+  }
+}
+
 export async function advisoryWaiters(sql: SQL): Promise<number> {
   const [row]: { n: number }[] = await sql`
     select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event = 'advisory'`;

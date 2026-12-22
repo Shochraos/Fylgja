@@ -1,5 +1,6 @@
 import { addDays, daysOfMonth, monthOf } from '../dates/calendar-month';
 import { compoundedValue } from '../net-worth/decimal-product';
+import { appendToGroup } from './append-to-group';
 import { compareDayEntries } from './day-entry-order';
 import { spreadOverDays } from './day-spread';
 import { rangeHalfWidth } from './forecast-range';
@@ -147,7 +148,7 @@ function projectedDays(projection: Projection): readonly ForecastDay[] {
   const cashVariable = figures.cashFlowMinor - sumOf(projection.recurring.filter((entry) => cashIds.has(entry.accountId)));
   const netWorthVariable = figures.savedMinor - sumOf(projection.recurring.filter((entry) => entry.kind !== 'transfer'));
   const entriesByDay = new Map<string, ScheduledEntry[]>();
-  for (const entry of projection.entries) entriesByDay.set(entry.day, [...(entriesByDay.get(entry.day) ?? []), entry]);
+  for (const entry of projection.entries) appendToGroup(entriesByDay, entry.day, entry);
   let cashMinor = start.cashMinor;
   let netWorthMinor = start.netWorthMinor;
   const days: ForecastDay[] = [];

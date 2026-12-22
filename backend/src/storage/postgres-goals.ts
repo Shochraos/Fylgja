@@ -61,7 +61,7 @@ export class PostgresGoals {
     const createdDay = accountDay(at);
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      if (!(await lockUser(tx, userId, 'no key update'))) return 'userMissing';
+      if (!(await lockUser(tx, userId))) return 'userMissing';
       if (!canTarget(input.targetDay, createdDay)) return 'dayInvalid';
       const basis = await lockedBasis(tx, userId, input);
       if (basis === undefined) return 'notFound';
@@ -84,7 +84,7 @@ export class PostgresGoals {
     const goalId = rawGoalId.toLowerCase();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      if (!(await lockUser(tx, userId, 'key share'))) return 'userMissing';
+      if (!(await lockUser(tx, userId))) return 'userMissing';
       const account = change.accountId === undefined ? undefined : await lockChosenAccount(tx, userId, change.accountId.toLowerCase());
       if (change.accountId !== undefined && account === undefined) return 'notFound';
       const goal = await lockGoalForChange(tx, userId, goalId);
@@ -104,7 +104,7 @@ export class PostgresGoals {
     const goalId = rawGoalId.toLowerCase();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      if (!(await lockUser(tx, userId, 'key share'))) return 'userMissing';
+      if (!(await lockUser(tx, userId))) return 'userMissing';
       if (!(await lockGoalForRemoval(tx, userId, goalId))) return 'notFound';
       await tx.delete(savingsGoals).where(ownGoal(userId, goalId));
       return 'done';

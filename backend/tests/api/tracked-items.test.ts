@@ -528,7 +528,7 @@ describe.skipIf(!databaseAvailable)('tracked items', () => {
         },
       ]);
       expect(await sql`select user_id, role from account_access`).toEqual([{ user_id: bob.id, role: 'owner' }]);
-      expect(await rowCounts(sql)).toMatchObject({ accounts: 1, bookings: 1, sync_runs: 2, account_access: 1 });
+      expect(await rowCounts(sql)).toMatchObject({ accounts: 1, bookings: 1, pending_bookings: 0, sync_runs: 2, account_access: 1 });
       expect(await sql`select count(*)::int as n from sync_runs where finished_at is null`).toEqual([{ n: 0 }]);
       expect(await trackedPositions(harness, bobs, bob.cookie)).toEqual([1]);
       await expectFailure(await track(harness, bob.cookie, bobs, { iban: heldIban, displayName: 'Again' }), 409, 'alreadyTracked');

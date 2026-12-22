@@ -433,18 +433,23 @@ test.describe('users', () => {
     await expect(page.getByRole('heading', { name: 'Users' })).toBeFocused();
   });
 
-  test('a delete refused while a bank syncs says so and keeps the user', async ({ page }) => {
-    await mockApi(
-      page,
-      usersMock((path) => (path.endsWith(beta.id) ? { status: 409, json: { error: 'syncRunning' } } : undefined)),
-    );
+  test('a delete refused while a bank syncs says so and shows the user as the server left them', async ({ page }) => {
+    const users = usersMock();
+    await mockApi(page, {
+      ...users,
+      // The server disables a user before it deletes them, and a refusal after that leaves them disabled.
+      'DELETE /api/admin/users/:id': async (request) => {
+        await users['POST /api/admin/users/:id/disable']?.(request);
+        return { status: 409, json: { error: 'syncRunning' } };
+      },
+    });
     await openUsers(page);
     await chooseAction(page, beta, 'Delete user');
     const dialog = page.getByRole('alertdialog');
     await dialog.getByRole('button', { name: 'Delete user' }).click();
     await expect(dialog.getByRole('alert')).toHaveText("One of this user's banks is syncing right now. Try again when it has finished.");
     await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(userRow(page, beta)).toBeVisible();
+    await expect(userRow(page, beta)).toContainText('Disabled');
   });
 
   test('a refused action shows why', async ({ page }) => {

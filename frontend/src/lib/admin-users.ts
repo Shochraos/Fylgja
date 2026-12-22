@@ -53,7 +53,8 @@ function sendAction({ action, userId }: UserActionInput) {
 
 /**
  * Grants or revokes admin rights, disables, enables or deletes a user; then
- * reads the list again. An admin who removed their own rights can no longer
+ * reads the list again, also after a failure, because a refused deletion can
+ * leave the user disabled. An admin who removed their own rights can no longer
  * read it: they go to the dashboard, and the user is read again so the
  * Administration entry leaves the menu.
  */
@@ -74,6 +75,7 @@ export function useUserAction() {
       }
       await queryClient.invalidateQueries({ queryKey: adminUsersQueryKey });
     },
+    onError: () => void queryClient.invalidateQueries({ queryKey: adminUsersQueryKey }),
   });
 }
 

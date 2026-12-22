@@ -5,7 +5,7 @@ function lockedBy(query: string): string {
   if (query.includes('pg_advisory_xact_lock')) return 'tracking lock';
   const verb = /^\s*(select|insert|update|delete)/i.exec(query)?.[1]?.toLowerCase() ?? 'statement';
   const table = /(?:from|into|update)\s+"?([a-z_]+)"?/i.exec(query)?.[1] ?? 'unknown';
-  const mode = / for (no key update|key share|update|share)\s*$/i.exec(query.trim())?.[1];
+  const mode = / for (no key update|key share|update|share)(?: of "[a-z_]+")?\s*$/i.exec(query.trim())?.[1];
   return `${verb} ${table}${mode === undefined ? '' : ` for ${mode}`}`;
 }
 

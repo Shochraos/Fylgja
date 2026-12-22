@@ -233,14 +233,15 @@ The app always listens on port 8080 inside its container, and Compose publishes 
 The app container runs as the image's user `bun` with UID and GID 1000, and the PostgreSQL container as its own `postgres` user. Some hosts keep all app folders under one fixed user and group, for example `99:100` on Unraid. To run both containers as that user, give each service a `user:` line and a folder on your machine that belongs to it.
 
 1. If you already use Fylgja, take a [backup](#backups). The new folders start out empty.
-2. Create both folders and set their owner before the first start, because the containers cannot change it themselves. Run these commands as root, for example with `sudo`:
+2. Create both folders and set their owner before the first start, because the containers cannot change it themselves. The last command closes the folders to every other user. Run these commands as root, for example with `sudo`:
 
    ```sh
    mkdir -p /mnt/user/appdata/fylgja/config /mnt/user/appdata/fylgja/postgres
    chown 99:100 /mnt/user/appdata/fylgja/config /mnt/user/appdata/fylgja/postgres
+   chmod 700 /mnt/user/appdata/fylgja/config /mnt/user/appdata/fylgja/postgres
    ```
 
-   Rootless Podman gives the container's users other IDs on your machine. There, create the folders as your own user and set the owner with `podman unshare chown 99:100` followed by both folders.
+   Rootless Podman gives the container's users other IDs on your machine. There, create the folders as your own user, and then set the owner and the mode with `podman unshare chown 99:100` and `podman unshare chmod 700`, each followed by both folders.
 3. Name the user and the folders in `compose.override.yaml`, next to any settings you already keep there:
 
    ```yaml
@@ -259,6 +260,8 @@ The app container runs as the image's user `bun` with UID and GID 1000, and the 
    - If you use your own PostgreSQL server, leave out the `postgres` lines and its folder.
 4. Run `docker compose up -d` to start both containers.
 5. If you took a backup, [restore](#restore) it now. With your own PostgreSQL server, restore only `config.yaml`, because the database did not move.
+
+> Every process that runs as this user and can reach the folders can read your bookings without the database password and replace `config.yaml`. An example is another container that runs as `99:100` and mounts all of `/mnt/user/appdata`. If other apps use this user, choose a UID that no other app uses, or keep the Fylgja folders out of their mounts and out of network shares.
 
 What to know about the folders:
 
@@ -362,19 +365,39 @@ Back up three things:
 
 ### Restore
 
-Use a backup whose checkpoints are at most 88 days before today, because the next bank read must start on or before the restored checkpoint.
+Use a backup whose checkpoints are at most 88 days before today, because the next bank read must start on or before the restored checkpoint. A backup from an older version works too, because the server updates the restored database when it starts.
+
+These steps restore into a second database and then swap the names, so your current database stays until you delete it. Step 4 replaces the current `config.yaml`. If you may want to go back, save that file first under another name than `config-backup.yaml`, because step 4 reads that one.
 
 1. Stop the server with `docker compose stop app`.
-2. Restore the database and `config.yaml`:
+2. Restore the backup into a new database:
 
    ```sh
-   docker compose exec -T postgres pg_restore -U finance -d finance --clean --if-exists < finance-backup.dump
-   docker compose run --rm -T --entrypoint sh app -c 'cat > /config/config.yaml' < config-backup.yaml
+   docker compose exec -T postgres createdb -U finance finance_restored
+   docker compose exec -T postgres pg_restore -U finance -d finance_restored --single-transaction < finance-backup.dump
    ```
 
-3. Start the server again with `docker compose up -d`.
+   If `pg_restore` reports an error, stop here. Your current database has not changed. Remove the new one with `docker compose exec -T postgres dropdb -U finance finance_restored`, then start the server again or use another backup.
+3. Swap the two databases:
 
-For your own PostgreSQL server, run `pg_dump` and `pg_restore` against that server. The two `config.yaml` commands stay the same.
+   ```sh
+   docker compose exec -T postgres psql -U finance -d postgres -c 'alter database finance rename to finance_before_restore' -c 'alter database finance_restored rename to finance'
+   ```
+
+4. Restore `config.yaml`:
+
+   ```sh
+   docker compose run --rm -T --entrypoint sh app -c 'umask 077; cat > /config/config.yaml' < config-backup.yaml
+   ```
+
+5. Start the server again with `docker compose up -d`.
+6. When everything is back, delete the replaced database. The next restore needs its name.
+
+   ```sh
+   docker compose exec -T postgres dropdb -U finance finance_before_restore
+   ```
+
+For your own PostgreSQL server, run the same database steps against that server, with your own names and a role that may create databases. The two `config.yaml` commands stay the same.
 
 ## The session passphrase
 

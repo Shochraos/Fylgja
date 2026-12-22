@@ -49,5 +49,5 @@ export async function resetPassword(deps: AdminDeps, targetId: string): Promise<
 
 export async function deleteUser(deps: AdminDeps, actor: UserRecord, targetId: string): Promise<'done' | AdminFailure> {
   if (isSelf(actor, targetId)) return 'selfAction';
-  return deps.store.deleteUser(targetId);
+  return deps.store.deleteUser(targetId, deps.now);
 }

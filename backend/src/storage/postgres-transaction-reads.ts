@@ -3,6 +3,7 @@ import { daysOfMonth, monthOf } from '../dates/calendar-month';
 import type { TagSource } from '../goals/goal-kinds';
 import type { Database, Transaction } from './database';
 import { accountDisplayName } from './item-display-name';
+import { syncedPendingAccount } from './pending-entry-account';
 import { pendingEntryDay } from './pending-entry-day';
 import { chosenAccounts, ownedAccounts } from './postgres-spending-reads';
 import { accountAccess, accounts, bookingCategories, bookings, goalBookings, pendingBookings } from './schema';
@@ -114,7 +115,7 @@ function entriesOf(userId: string, ids: readonly string[], today: string): SQL {
       ${pendingBookings.bookingDate}, ${pendingBookings.valueDate}, ${pendingBookings.amountMinor}, ${pendingBookings.currency},
       ${pendingBookings.description}, null::uuid, null::uuid, null::text, ${pendingEntryDay(today)}
     from ${pendingBookings}
-    inner join ${accounts} on ${eq(accounts.id, pendingBookings.accountId)}
+    inner join ${accounts} on ${syncedPendingAccount()}
     where ${inArray(pendingBookings.accountId, [...ids])}`;
 }
 

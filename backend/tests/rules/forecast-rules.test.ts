@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { bookedEntries } from '../../src/forecast/booked-entries';
 import { spreadOverDays } from '../../src/forecast/day-spread';
 import { forecast } from '../../src/forecast/forecast-projection';
 import { isqrt, rangeHalfWidth } from '../../src/forecast/forecast-range';
@@ -47,6 +48,20 @@ describe('day spread and range', () => {
     expect([isqrt(0n), isqrt(15n), isqrt(16n), isqrt(10n ** 30n)]).toEqual([0n, 3n, 4n, 10n ** 15n]);
     expect(rangeHalfWidth([100000n, 120000n, 80000n], 30)).toBe(20000n);
     expect(rangeHalfWidth([100000n, 120000n, 80000n], 120)).toBe(40000n);
+  });
+});
+
+describe('booked entries', () => {
+  test('a month with very many bookings of one payee takes time in proportion to them', () => {
+    const bookings = Array.from({ length: 50_000 }, (_, index) => ({
+      ...booking('2026-11-05', -100n, { counterparty: 'Shop' }),
+      id: String(index),
+    }));
+    const start = performance.now();
+    const days = bookedEntries({ month: '2026-11', today, currency: 'EUR', bookings, events: [] });
+    const elapsed = performance.now() - start;
+    expect(days.get('2026-11-05')).toHaveLength(bookings.length);
+    expect(elapsed).toBeLessThan(1_000);
   });
 });
 

@@ -526,7 +526,7 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
         const bank = countingBank('several-accounts');
         const loadThenDelete: typeof loadLoginStores = async (database, key, id) => {
           const stores = await loadLoginStores(database, key, id);
-          expect(await new PostgresUserAdminStore(db).deleteUser(user?.id ?? '')).toBe('done');
+          expect(await new PostgresUserAdminStore(db).deleteUser(user?.id ?? '', new Date())).toBe('done');
           return stores;
         };
         expect(await runLoginJob(deps(bank, { loadStores: loadThenDelete }), loginId, kind)).toEqual({
