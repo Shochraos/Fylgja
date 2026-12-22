@@ -148,7 +148,7 @@ A bank login has one of five sync states (`lib/sync-state.ts`), and a manual ban
 | Never synced | `outline` with a clock | Sync now, or Choose accounts while none is tracked |
 | Manual | `outline` | Update balances |
 
-`primaryActionOf` in `lib/bank-login-action.ts` picks the action from the login's details, not from the badge, and the first match wins: a sign-in that ING waits for or will soon need, a missing login name and PIN, an interrupted run, no tracked account, and otherwise Sync now. A synced login can therefore also ask for a sign-in.
+`primaryActionOf` in `lib/bank-login-action.ts` picks the action from the login's details, not from the badge, and the first match wins: a running sync, which offers nothing, a sign-in that ING waits for or will soon need, a missing or unreadable login name and PIN, an interrupted run, no tracked account, and otherwise Sync now. A synced login can therefore also ask for a sign-in.
 
 ## Colour schemes
 
@@ -195,6 +195,7 @@ Known weak spots:
 
 - The borders of inputs, select triggers, outline buttons and toggles use `input`, which stays below 3:1 against a card in almost every variant, for example at about 1.7:1 in Mono.
 - In Nord's dark variant, the red change on the selected month tile has 4.2:1.
+- The focus ring on a card stays below 3:1 in the light variants of Nord (1.9:1), Kanagawa and Catppuccin.
 - Kanagawa's and Gruvbox's light variants are both yellow-cream. The shared amber warning surface is hard to tell from their cards, so a warning relies on its border, icon and text there.
 - Nord's dark variant is only moderately dark, and its layers are close together.
 - Mono has no accent hue. The state colours and the category colours are the only colour on the page.
@@ -231,7 +232,7 @@ The typeface is IBM Plex Sans in 400, 500 and 600, served by the app itself. Use
 | Body, controls, table cells | `text-sm` |
 | Meta lines, axis labels, badges | `text-xs`, usually `text-muted-foreground`. Nothing is smaller than 12px. |
 
-Every number that can change or stands in a column uses `tabular-nums`. Icons come from lucide, at 16px and stroke width 1.75. Icons of 12 to 14px, the arrows of a change, the forecast's marks and the icons inside `components/ui/` use stroke width 2.
+Every number that can change or stands in a column uses `tabular-nums`. Icons come from lucide, at stroke width 1.75 and 16px next to text; badges, chips and small controls use 12 to 14px. The arrows of a change and the forecast's warning, flag and entry marks use stroke width 2, and so do most icons that the parts in `components/ui/` draw themselves.
 
 ## Formatting rules
 
@@ -240,7 +241,7 @@ Every number that can change or stands in a column uses `tabular-nums`. Icons co
 - Negative amounts carry a true minus (`−`, U+2212). Income and rising changes carry a plus.
 - The headline changes on the cards also have an arrow icon, which stays while amounts are hidden.
 - Account and depot numbers show only their last four characters (`••4821`). The one place with a full IBAN is Choose accounts, where the user has to tell accounts apart.
-- Days in lists, tables and labels are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one (`formatDay`). Periods and coverage on the Categories page write the month out (`1–18 November`, `lib/spending-labels.ts`). Planned events and dates in Settings always carry the year, and a bank login's last sync also the time.
+- Days in lists, tables and labels are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one (`formatDay`). Periods and coverage on the Categories page and the days in the calendar's summary write the month out (`1–18 November`). Planned events in the panel, the date of the last password change, the dates of an ING sign-in and those of an imported history always carry the year, and a bank login's last sync also the time.
 - An old balance shows its day ("as of 3 Nov") instead of being hidden.
 
 ## Accessibility
