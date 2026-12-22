@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { CardLayout, LayoutCard } from '../../backend/src/preferences/card-layout';
 import { cardName, stepName } from '../src/lib/card-layout/card-types';
 import { clampLayout } from '../src/lib/card-layout/clamp';
-import { addCard, hideCard, moveCard, moveNarrow, resizeCard, stepCard } from '../src/lib/card-layout/layout-edits';
+import { addCard, changeItem, hideCard, moveCard, moveNarrow, resizeCard, stepCard } from '../src/lib/card-layout/layout-edits';
 import { toGridItems, toSlots } from '../src/lib/card-layout/slots';
 import { fixtureDefaultLayouts } from './support/mock-api';
 
@@ -194,6 +194,34 @@ test.describe('hiding and adding', () => {
     expect(valid(withAccount.layout)).toBe(true);
     expect(addCard('dashboard', withAccount.layout, 'account', account).announcement).toBeNull();
     expect(cardName({ type: 'account' }, 'Joint account')).toBe('Joint account');
+  });
+
+  test('a page holds up to ten cards of a bound type, each on another item', () => {
+    const items = Array.from({ length: 11 }, (_, index) => ({
+      id: `5f0c6c1e-8d1f-4c55-9d43-2f1b7e0a9c${index + 10}`,
+      label: `Item ${index + 1}`,
+    }));
+    const [first, second, third] = items;
+    if (first === undefined || second === undefined || third === undefined) throw new Error('There are eleven items.');
+    for (const type of ['account', 'depot', 'category'] as const) {
+      const empty: CardLayout = { cards: [], narrow: [] };
+      expect(addCard('dashboard', empty, type).announcement).toBeNull();
+      const two = addCard('dashboard', addCard('dashboard', empty, type, first).layout, type, second).layout;
+      expect(two.cards.map((item) => [item.id, item[type]])).toEqual([
+        [`${type}-2`, second.id],
+        [`${type}-1`, first.id],
+      ]);
+
+      const changed = changeItem(two, `${type}-1`, third, () => first.label);
+      expect(changed.announcement).toBe('Item 1 changed to Item 3.');
+      expect(card(changed.layout, `${type}-1`)).toEqual({ ...card(two, `${type}-1`), [type]: third.id });
+      expect(changeItem(two, `${type}-1`, second)).toEqual({ layout: two, announcement: null });
+
+      const full = items.slice(0, 10).reduce((layout, item) => addCard('dashboard', layout, type, item).layout, empty);
+      expect(full.cards).toHaveLength(10);
+      expect(addCard('dashboard', full, type, items[10])).toEqual({ layout: full, announcement: null });
+    }
+    expect(changeItem(dashboard, 'net-worth', first)).toEqual({ layout: dashboard, announcement: null });
   });
 });
 

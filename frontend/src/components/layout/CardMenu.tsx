@@ -21,7 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { accountCardType } from '@/lib/card-layout/card-types';
+import { boundCardTexts, isBoundType } from '@/lib/card-layout/card-types';
 import { hideCard, type LayoutEdit, moveCard, moveNarrow, resizeCard, stepCard } from '@/lib/card-layout/layout-edits';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import type { CardEditing } from './card-edit';
@@ -77,7 +77,8 @@ interface CardMenuProps {
 }
 
 export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
-  const { onEdit, changeAccount } = editing;
+  const { onEdit, changeItem } = editing;
+  const { type } = card;
   const trigger = useRef<HTMLButtonElement | null>(null);
   // The menu gives the focus back itself when it closes: to its trigger, or to Add card once the card has gone.
   const run = (edit: Edit) => onEdit(edit, null);
@@ -108,10 +109,10 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
           <MenuGroup key={entries[0]?.label} separated={index > 0} entries={entries} draft={draft} onRun={run} />
         ))}
         <DropdownMenuSeparator />
-        {card.type === accountCardType && changeAccount !== undefined ? (
-          <DropdownMenuItem disabled={!changeAccount.available} onSelect={() => changeAccount.open(card)}>
+        {isBoundType(type) ? (
+          <DropdownMenuItem disabled={!changeItem.available(type)} onSelect={() => changeItem.open(card.id, type)}>
             <RepeatIcon aria-hidden="true" strokeWidth={1.75} />
-            Change account
+            {boundCardTexts[type].change}
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuItem onSelect={() => run((layout) => hideCard(layout, card.id, editing.nameOf))}>

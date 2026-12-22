@@ -4,6 +4,7 @@ import { SelectionGoalActions } from '@/components/goals/SelectionGoalActions';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useArrival } from '@/hooks/use-arrival';
 import { reasonOf } from '@/lib/api-errors';
 import { type AssignedRow, useCategoryAssignment } from '@/lib/assignment-undo';
 import { messageFor } from '@/lib/auth-messages';
@@ -50,9 +51,13 @@ interface TransactionsCardProps {
   readonly today: string;
   /** The card's size step: the page size. */
   readonly step: number;
+  /** The page was opened to sort bookings: the table starts with those without a category, and its heading takes the focus. */
+  readonly sorting: boolean;
+  /** The table has started that way, which it does once per visit: a table shown again later starts with every entry. */
+  readonly onSortingStarted: () => void;
 }
 
-export function TransactionsCard({ overview, period, onPeriodChange, today, step }: TransactionsCardProps) {
+export function TransactionsCard({ overview, period, onPeriodChange, today, step, sorting, onSortingStarted }: TransactionsCardProps) {
   const groups = accountGroups(overview);
   const periodSelect = onPeriodChange === null ? null : <PeriodSelect choice={period} today={today} onChange={onPeriodChange} />;
   if (groups.length === 0) {
@@ -71,6 +76,8 @@ export function TransactionsCard({ overview, period, onPeriodChange, today, step
       today={today}
       sizes={atStep(transactionPageSizes, step)}
       periodSelect={periodSelect}
+      sorting={sorting}
+      onSortingStarted={onSortingStarted}
     />
   );
 }
@@ -90,7 +97,8 @@ function CardFrame({ action, headingRef, children }: CardFrameProps) {
         {/* The tools sit in one padded column, so the table can run to the card's edges. */}
         <div className="flex flex-col gap-4 px-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-base leading-snug font-semibold outline-none">
+            {/* The scroll margin keeps the card's top edge below the page header. */}
+            <h2 id={headingId} ref={headingRef} tabIndex={-1} className="scroll-mt-24 text-base leading-snug font-semibold outline-none">
               Transactions
             </h2>
             {action}
@@ -116,16 +124,18 @@ interface TransactionsProps {
   readonly sizes: { readonly roomy: number; readonly compact: number };
   /** The period select beside the account switcher; `null` while the charts show it. */
   readonly periodSelect: ReactNode;
+  readonly sorting: boolean;
+  readonly onSortingStarted: () => void;
 }
 
-function Transactions({ groups, range, today, sizes, periodSelect }: TransactionsProps) {
+function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSortingStarted }: TransactionsProps) {
   const locale = useLocale();
   const compact = useMe().data?.preferences.compactTables ?? false;
   const size = compact ? sizes.compact : sizes.roomy;
   const accounts = groups.flatMap((group) => group.accounts);
   const [chosen, setChosen] = useState<string | null>(null);
   const account = accounts.find(({ id }) => id === chosen) ?? null;
-  const [filter, setFilter] = useState<TransactionFilter>('all');
+  const [filter, setFilter] = useState<TransactionFilter>(sorting ? 'uncategorized' : 'all');
   const [sort, setSort] = useState<TransactionSort>('newest');
   const [search, setSearch] = useState('');
   const scope = JSON.stringify([range.from, range.to, account?.id ?? null, filter, search.trim(), sort, size]);
@@ -146,6 +156,12 @@ function Transactions({ groups, range, today, sizes, periodSelect }: Transaction
   // The table waits for the goals, so its goal column never comes in late.
   const tagging = useGoalTagging();
   const heading = useRef<HTMLHeadingElement>(null);
+  // The page ends the visit as soon as the table has started, while the heading stays in view until the user acts.
+  const [arriving] = useState(sorting);
+  useArrival(heading, arriving);
+  useEffect(() => {
+    if (sorting) onSortingStarted();
+  }, [sorting, onSortingStarted]);
   // After Undo: the first restored row's picker (the one shown at this width), or the heading when that row is not listed.
   const focusRestored = ([first]: readonly string[]) => {
     const pickers =

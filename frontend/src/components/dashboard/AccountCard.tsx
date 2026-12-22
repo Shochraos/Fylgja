@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
-import { Fragment, useId } from 'react';
+import { useId } from 'react';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
@@ -23,6 +23,7 @@ import { useLocale } from '@/lib/locale';
 import { chartDays, monthTrend } from '@/lib/month-trend';
 import { AfterPendingLine } from './AfterPendingLine';
 import { BalanceTrendChart } from './BalanceTrendChart';
+import { DetailParts } from './DetailParts';
 import { HeadlineAmount } from './HeadlineAmount';
 import { TransactionEntries } from './TransactionEntries';
 import { useTrendFinding } from './trend-finding';
@@ -56,13 +57,7 @@ export function AccountCard({ account, step }: AccountCardProps) {
             {account.label}
           </h2>
           <CardDescription>
-            {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
-            {account.detailParts.map((part, index) => (
-              <Fragment key={part}>
-                {index === 0 ? null : '\u00a0· '}
-                <span className="whitespace-nowrap">{part}</span>
-              </Fragment>
-            ))}
+            <DetailParts parts={account.detailParts} />
           </CardDescription>
           <CardAction>
             <Button asChild size="sm" variant="ghost" className="-mr-2">

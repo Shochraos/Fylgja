@@ -4,12 +4,17 @@ import { type ReactElement, useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { AccountCard } from '@/components/dashboard/AccountCard';
 import { AccountsCard } from '@/components/dashboard/AccountsCard';
+import { CategoryCard } from '@/components/dashboard/CategoryCard';
 import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
 import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
+import { DepotCard } from '@/components/dashboard/DepotCard';
 import { FirstRun } from '@/components/dashboard/FirstRun';
+import { MonthSpendingCard } from '@/components/dashboard/MonthSpendingCard';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
+import { NetWorthForecastCard } from '@/components/dashboard/NetWorthForecastCard';
 import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
+import { ToSortCard } from '@/components/dashboard/ToSortCard';
 import { UpcomingCard } from '@/components/dashboard/UpcomingCard';
 import { CardGrid } from '@/components/layout/CardGrid';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
@@ -21,12 +26,15 @@ import { type AccountCardAccount, accountCardAccounts } from '@/lib/account-card
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
-import { cardName } from '@/lib/card-layout/card-types';
 import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
-import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
+import type { Category } from '@/lib/category-reads';
+import { dashboardCardItems } from '@/lib/dashboard-card-items';
+import { type Overview, overviewQueryKey, useCategories, useOverview } from '@/lib/dashboard-reads';
+import { type DepotCardDepot, depotCardDepots } from '@/lib/depot-card-depots';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
 import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
+import type { LayoutCard } from '../../../../backend/src/preferences/card-layout';
 
 // The dashboard. A failed OIDC link lands here signed in as `/?error=<reason>`:
 // the alert stays while the param leaves the URL, so a reload does not show it
@@ -142,20 +150,35 @@ interface DashboardGridProps {
   readonly context: DashboardCardContext;
 }
 
-/** The dashboard's cards on the card grid; Account cards show the owned bank accounts of the overview. */
+/** The items the bound cards show, by ID. */
+interface BoundCardItems {
+  readonly accounts: ReadonlyMap<string, AccountCardAccount>;
+  readonly depots: ReadonlyMap<string, DepotCardDepot>;
+  /** `undefined` while the categories are not read. */
+  readonly categories: ReadonlyMap<string, Category> | undefined;
+}
+
+/** The dashboard's cards on the card grid, with the items its bound cards may show. */
 function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
   const { overview } = context;
+  const ownsAccount = ownsBankAccount(overview);
+  // Only a Category card needs the categories here, and it needs a bank account of the user's own.
+  const categories = useCategories(ownsAccount);
   const accounts = accountCardAccounts(overview);
-  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const depots = depotCardDepots(overview);
+  const items: BoundCardItems = {
+    accounts: new Map(accounts.map((account) => [account.id, account])),
+    depots: new Map(depots.map((depot) => [depot.id, depot])),
+    categories: categories.data === undefined ? undefined : new Map(categories.data.categories.map((category) => [category.id, category])),
+  };
   return (
     <CardGrid
       page="dashboard"
       layout={layout}
       editor={editor}
-      ownsBankAccount={ownsBankAccount(overview)}
-      nameOf={(card) => cardName(card, card.account === undefined ? undefined : byId.get(card.account)?.label)}
-      accounts={accounts.map(({ id, label, detail }) => ({ id, label, detail }))}
-      render={(card) => dashboardCard(card, context, byId)}
+      ownsBankAccount={ownsAccount}
+      items={dashboardCardItems(accounts, depots, categories.data)}
+      render={(card) => dashboardCard(card, context, items)}
     />
   );
 }
@@ -170,13 +193,13 @@ function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: str
 }
 
 /**
- * What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their
- * own, and an Account card nothing without its account among `accounts`.
+ * What a dashboard card shows; the cards on the user's own bookings show nothing to a user without a bank account of
+ * their own, and a bound card nothing once its item is not among `items`, so the next Done leaves it out.
  */
 function dashboardCard(
-  card: { readonly type: string; readonly step: number; readonly account?: string | undefined },
+  card: LayoutCard,
   { options, overview, onAddBank, choice, upcomingLimit }: DashboardCardContext,
-  accounts: ReadonlyMap<string, AccountCardAccount>,
+  items: BoundCardItems,
 ): ReactElement | null {
   switch (card.type) {
     case 'cashBalance':
@@ -192,10 +215,25 @@ function dashboardCard(
     case 'recentTransactions':
       return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} step={card.step} /> : null;
     case 'account': {
-      // An account no longer among the owned bank accounts shows nothing, so the next Done leaves its card out.
-      const account = card.account === undefined ? undefined : accounts.get(card.account);
+      const account = items.accounts.get(card.account ?? '');
       return account === undefined ? null : <AccountCard account={account} step={card.step} />;
     }
+    case 'depot': {
+      const depot = items.depots.get(card.depot ?? '');
+      return depot === undefined ? null : <DepotCard depot={depot} step={card.step} />;
+    }
+    case 'category': {
+      // Until the categories are read, the card stays and shows how their read goes, so an edit does not drop it.
+      const category = items.categories?.get(card.category ?? '');
+      const gone = items.categories !== undefined && category === undefined;
+      return gone || !ownsBankAccount(overview) ? null : <CategoryCard category={category} overview={overview} step={card.step} />;
+    }
+    case 'toSort':
+      return ownsBankAccount(overview) ? <ToSortCard overview={overview} step={card.step} /> : null;
+    case 'monthSpending':
+      return ownsBankAccount(overview) ? <MonthSpendingCard overview={overview} step={card.step} /> : null;
+    case 'netWorthForecast':
+      return ownsBankAccount(overview) ? <NetWorthForecastCard options={options} overview={overview} step={card.step} /> : null;
     default:
       return null;
   }

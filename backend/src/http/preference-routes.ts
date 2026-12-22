@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describeRoute, validator } from 'hono-openapi';
 import type { ZodType } from 'zod';
-import { defaultLayout, layoutAccounts } from '../preferences/card-layout';
+import { boundItems, defaultLayout, type LayoutItems } from '../preferences/card-layout';
 import { parsePreferenceChange, preferenceChangeSchema } from '../preferences/preference-change';
 import { checkTrendAccounts } from '../preferences/trend-accounts';
 import { parseViewOptions, readViewOptions, viewOptionsSchema } from '../preferences/view-options';
@@ -34,8 +34,11 @@ async function readableIds(context: AppContext, page: ViewPage, userId: string):
   return new Set((await context.readableAccounts.currencies(userId)).keys());
 }
 
-async function ownedIds(context: AppContext, page: ViewPage, userId: string): Promise<ReadonlySet<string>> {
-  return page === 'dashboard' ? context.readableAccounts.owned(userId) : new Set();
+const noItems: LayoutItems = { account: new Set(), depot: new Set(), category: new Set() };
+
+/** The items the page's cards may show; only the dashboard has cards bound to one. */
+async function layoutItems(context: AppContext, page: ViewPage, userId: string): Promise<LayoutItems> {
+  return page === 'dashboard' ? context.layoutItems.of(userId) : noItems;
 }
 
 export function createPreferenceRoutes(context: AppContext) {
@@ -78,12 +81,12 @@ export function createPreferenceRoutes(context: AppContext) {
       async (c) => {
         const { page } = c.req.valid('param');
         const userId = c.var.user.id;
-        const [stored, readable, owned] = await Promise.all([
+        const [stored, readable, items] = await Promise.all([
           context.viewOptions.read(userId, page),
           readableIds(context, page, userId),
-          ownedIds(context, page, userId),
+          layoutItems(context, page, userId),
         ]);
-        return c.json({ options: readViewOptions(page, stored, readable, owned), defaultLayout: defaultLayout(page) }, 200);
+        return c.json({ options: readViewOptions(page, stored, readable, items), defaultLayout: defaultLayout(page) }, 200);
       },
     )
     .put(
@@ -108,10 +111,10 @@ export function createPreferenceRoutes(context: AppContext) {
           const checked = checkTrendAccounts(trendAccounts, await context.readableAccounts.currencies(userId));
           if ('reason' in checked) return fail(c, checked.reason);
         }
-        const cardAccounts = layoutAccounts(parsed.options.layout);
-        if (cardAccounts.length > 0) {
-          const owned = await context.readableAccounts.owned(userId);
-          if (cardAccounts.some((id) => !owned.has(id))) return fail(c, 'notFound');
+        const shown = boundItems(parsed.options.layout);
+        if (shown.length > 0) {
+          const items = await layoutItems(context, page, userId);
+          if (shown.some(({ type, id }) => !items[type].has(id))) return fail(c, 'notFound');
         }
         const saved = await context.viewOptions.replace(userId, page, parsed.options, context.clock());
         return saved === 'saved' ? c.json({ options: parsed.options }, 200) : fail(c, 'signInRequired');

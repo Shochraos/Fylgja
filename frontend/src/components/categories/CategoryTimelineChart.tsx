@@ -73,6 +73,8 @@ interface CategoryTimelineChartProps {
   readonly synced: ReadonlyMap<string, MonthCoverage>;
   /** The chart's height class, from the card's size step. */
   readonly heightClassName: string;
+  /** Set where the timeline holds one category alone, whose card names it: the text alternative speaks of it, and the legend goes. */
+  readonly category?: string;
 }
 
 type ColumnDatum = { readonly month: string; readonly totalMinor: string; readonly synced: MonthCoverage } & Record<
@@ -83,7 +85,7 @@ type ColumnDatum = { readonly month: string; readonly totalMinor: string; readon
 /** The text under a month's name for its coverage; `null` for a covered month. */
 const syncNote: Readonly<Record<MonthCoverage, string | null>> = { covered: null, partial: 'Partly synced', none: 'Not synced' };
 
-export function CategoryTimelineChart({ timeline, currency, synced, heightClassName }: CategoryTimelineChartProps) {
+export function CategoryTimelineChart({ timeline, currency, synced, heightClassName, category }: CategoryTimelineChartProps) {
   const locale = useLocale();
   const shown = useShownAmount();
   const { series, columns } = timeline;
@@ -107,10 +109,13 @@ export function CategoryTimelineChart({ timeline, currency, synced, heightClassN
   const last = columns.at(-1);
   const span =
     first === undefined || last === undefined ? '' : ` from ${monthText(first.month, locale)} to ${monthText(last.month, locale)}`;
+  const subject = category === undefined ? 'Spending' : `${category} spending`;
   const label =
     largest === undefined
-      ? `Spending by month${span}: nothing spent.`
-      : `Spending by month${span}: ${largest.label} is the largest at ${shown(largest.minor.toString(), currency)}. Total ${shown(total.toString(), currency)}.`;
+      ? `${subject} by month${span}: nothing spent.`
+      : category !== undefined
+        ? `${subject} by month${span}: total ${shown(total.toString(), currency)}.`
+        : `${subject} by month${span}: ${largest.label} is the largest at ${shown(largest.minor.toString(), currency)}. Total ${shown(total.toString(), currency)}.`;
   const partlyNote =
     partly.length === 0
       ? ''
@@ -175,14 +180,16 @@ export function CategoryTimelineChart({ timeline, currency, synced, heightClassN
           </BarChart>
         </ChartContainer>
       </div>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-        {series.map((entry) => (
-          <li key={entry.key} className="flex items-center gap-1.5">
-            <SeriesDot series={entry} />
-            {entry.label}
-          </li>
-        ))}
-      </ul>
+      {category !== undefined ? null : (
+        <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+          {series.map((entry) => (
+            <li key={entry.key} className="flex items-center gap-1.5">
+              <SeriesDot series={entry} />
+              {entry.label}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -18,7 +18,8 @@ type Entry = RecentTransactions['transactions'][number];
 
 interface TransactionEntriesProps {
   readonly entries: readonly Entry[];
-  readonly categories: Categories;
+  /** The user's categories; `null` leaves a booking's category out, where the card says what all rows have. */
+  readonly categories: Categories | null;
   /** Whether any account the list reads was ever read completely: an empty list then has no entries yet. */
   readonly synced: boolean;
   /** Whether each row names its account; a list of one account leaves it out. */
@@ -50,7 +51,7 @@ export function TransactionEntries({
       </CardContent>
     );
   }
-  const names = new Map(categories.categories.map(({ id, name }) => [id, name]));
+  const names = categories === null ? null : new Map(categories.categories.map(({ id, name }) => [id, name]));
   return (
     <ul className={cn('flex flex-col px-2', className)}>
       {entries.map((entry) => (
@@ -95,7 +96,7 @@ interface EntryRowProps {
   readonly entry: Entry;
   /** The row's title in place of the description, which then stands at the end of the second line when it differs. */
   readonly title: string | undefined;
-  readonly names: ReadonlyMap<string, string>;
+  readonly names: ReadonlyMap<string, string> | null;
   readonly showAccount: boolean;
   readonly showDay: boolean;
   readonly wrapText: boolean;
@@ -110,7 +111,8 @@ function EntryRow({ entry, title, names, showAccount, showDay, wrapText }: Entry
   const rises = BigInt(entry.amountMinor) > 0n;
   const amount = signed(entry.amountMinor, entry.currency);
   // Pending entries cannot carry a category, so their line names none.
-  const category = entry.kind === 'booked' ? (entry.categoryId === null ? null : (names.get(entry.categoryId) ?? null)) : undefined;
+  const category =
+    entry.kind === 'booked' && names !== null ? (entry.categoryId === null ? null : (names.get(entry.categoryId) ?? null)) : undefined;
   const parts = metaParts(day === null ? null : formatDay(day, locale, today), showAccount ? entry.account.displayName : null, category);
   const ownDescription = title === undefined || title === entry.description ? null : entry.description;
 

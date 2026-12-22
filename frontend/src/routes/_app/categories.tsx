@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute } from '@tanstack/react-router';
-import { useState } from 'react';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
 import { CategoriesPanel } from '@/components/categories/CategoriesPanel';
 import { SpendingCharts } from '@/components/categories/SpendingCharts';
@@ -26,13 +26,47 @@ import { type CardLayout, type CategoriesViewOptions, useViewOptions } from '@/l
 // a user who sees no item at all gets the first run instead of the cards
 // (ruling 19); the cards themselves handle a user without a bank account of
 // their own. Both cards read one period, chosen on the charts and reset per
-// visit (ruling 5).
+// visit (ruling 5). `/categories?filter=uncategorized` opens the page to sort
+// this month's bookings without a category: the table starts with that filter,
+// and the parameter leaves the URL, so a reload does not start it again.
 export const Route = createFileRoute('/_app/categories')({
   ssr: false,
+  validateSearch: (search: Record<string, unknown>): { filter?: 'uncategorized' } =>
+    search.filter === 'uncategorized' ? { filter: search.filter } : {},
   head: () => ({ meta: [{ title: 'Categories · Fylgja' }] }),
   staticData: { title: 'Categories', panel: { page: 'categories', Content: CategoriesPanel } },
   component: Categories,
 });
+
+interface SortingVisits {
+  /** How many visits asked for the bookings to sort since the page opened; each one starts the transactions table over. */
+  readonly count: number;
+  /** The table has not started for the last of them yet. */
+  readonly waiting: boolean;
+  /** Ends the last visit: the table has started for it. */
+  readonly onStarted: () => void;
+}
+
+/** The visits through `?filter=uncategorized`; `onVisit` runs for each one after the first. */
+function useSortingVisits(onVisit: () => void): SortingVisits {
+  // The router hands a value that `validateSearch` left out through to here all the same.
+  const asked = Route.useSearch().filter === 'uncategorized';
+  const navigate = useNavigate();
+  const [seen, setSeen] = useState(asked);
+  const [count, setCount] = useState(asked ? 1 : 0);
+  const [started, setStarted] = useState(0);
+  if (asked !== seen) {
+    setSeen(asked);
+    if (asked) {
+      setCount(count + 1);
+      onVisit();
+    }
+  }
+  useEffect(() => {
+    if (asked) void navigate({ to: '/categories', search: {}, replace: true, resetScroll: false });
+  }, [asked, navigate]);
+  return { count, waiting: count > started, onStarted: () => setStarted(count) };
+}
 
 function Categories() {
   useRefreshAfterRuns();
@@ -49,7 +83,9 @@ function Categories() {
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const failure = overview.isError ? overview.error : view.isError ? view.error : null;
   const today = todayInBerlin();
-  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'month', month: today.slice(0, 7) });
+  const thisMonth: PeriodChoice = { kind: 'month', month: today.slice(0, 7) };
+  const [period, setPeriod] = useState<PeriodChoice>(thisMonth);
+  const sortingVisits = useSortingVisits(() => setPeriod(thisMonth));
 
   return (
     <div className="grid gap-6 @xl/main:gap-8">
@@ -78,6 +114,7 @@ function Categories() {
           period={period}
           onPeriodChange={setPeriod}
           today={today}
+          sortingVisits={sortingVisits}
         />
       )}
       <AddBankDialog
@@ -104,10 +141,11 @@ interface CategoriesCardsProps {
   readonly period: PeriodChoice;
   readonly onPeriodChange: (period: PeriodChoice) => void;
   readonly today: string;
+  readonly sortingVisits: SortingVisits;
 }
 
 /** The page's cards on the card grid. */
-function CategoriesCards({ overview, options, layout, editor, period, onPeriodChange, today }: CategoriesCardsProps) {
+function CategoriesCards({ overview, options, layout, editor, period, onPeriodChange, today, sortingVisits }: CategoriesCardsProps) {
   // Without the charts, which hold the period select, the transactions card shows it; while editing, the draft decides.
   const charted = (editor.draft ?? layout).cards.some((card) => card.type === 'spendingCharts');
   return (
@@ -131,11 +169,14 @@ function CategoriesCards({ overview, options, layout, editor, period, onPeriodCh
           case 'transactions':
             return (
               <TransactionsCard
+                key={sortingVisits.count}
                 overview={overview}
                 period={period}
                 onPeriodChange={charted ? null : onPeriodChange}
                 today={today}
                 step={card.step}
+                sorting={sortingVisits.waiting}
+                onSortingStarted={sortingVisits.onStarted}
               />
             );
           default:

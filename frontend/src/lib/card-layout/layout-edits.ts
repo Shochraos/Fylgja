@@ -1,6 +1,7 @@
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import type { ViewPage } from '../view-options';
-import { accountCardType, cardName, cardTypeInfo, gridColumns, pageCardType, stepName } from './card-types';
+import { type CardItem, hasItem, pageFull, roomForType } from './card-items';
+import { cardName, cardTypeInfo, gridColumns, isBoundType, pageCardType, stepName } from './card-types';
 import { compactSlots } from './slots';
 
 // The edits of edit mode's card menu and keyboard on a draft layout. Each one
@@ -20,19 +21,10 @@ export interface LayoutEdit {
   readonly announcement: string | null;
 }
 
-/** A card's name for announcements; the caller knows the labels of Account cards' accounts. */
+/** A card's name for announcements; the caller knows the labels of the items that bound cards show. */
 export type NameOf = (card: LayoutCard) => string;
 
 const defaultName: NameOf = (card) => cardName(card);
-
-/** The most cards a page and the most Account cards a page may hold; the backend checks the same bounds. */
-const maxCards = 24;
-const maxAccountCards = 10;
-
-/** Whether `layout` has room for one more Account card. */
-export function roomForAccountCard(layout: CardLayout): boolean {
-  return layout.cards.filter((card) => card.type === accountCardType).length < maxAccountCards;
-}
 
 function unchanged(layout: CardLayout): LayoutEdit {
   return { layout, announcement: null };
@@ -119,46 +111,42 @@ export function hideCard(layout: CardLayout, id: string, nameOf: NameOf = defaul
   };
 }
 
-/** The account an added Account card shows, with the label that names the card. */
-export interface CardAccount {
-  readonly id: string;
-  readonly label: string;
-}
-
 function freeId(type: string, taken: ReadonlySet<string>): string {
   const base = type.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  if (type !== accountCardType && !taken.has(base)) return base;
-  let number = type === accountCardType ? 1 : 2;
+  const numbered = isBoundType(type);
+  if (!numbered && !taken.has(base)) return base;
+  let number = numbered ? 1 : 2;
   while (taken.has(`${base}-${number}`)) number += 1;
   return `${base}-${number}`;
 }
 
-function addable(page: ViewPage, layout: CardLayout, type: string, account: CardAccount | undefined): boolean {
-  const info = pageCardType(page, type);
-  if (info === undefined || layout.cards.length >= maxCards) return false;
-  if (info.single) return account === undefined && !layout.cards.some((card) => card.type === type);
-  return account !== undefined && roomForAccountCard(layout) && !layout.cards.some((card) => card.account === account.id);
+function addable(page: ViewPage, layout: CardLayout, type: string, item: CardItem | undefined): boolean {
+  if (pageCardType(page, type) === undefined || pageFull(layout)) return false;
+  if (!isBoundType(type)) return item === undefined && !layout.cards.some((card) => card.type === type);
+  return item !== undefined && roomForType(layout, type) && !hasItem(layout, type, item.id);
 }
 
-/** Puts a card of `type` at the top of the wide grid and of the one-column order, at its type's default width and step. */
-export function addCard(page: ViewPage, layout: CardLayout, type: string, account?: CardAccount): LayoutEdit {
+/**
+ * Puts a card of `type`, on `item` when the type is bound, at the top of the wide grid and of the one-column order, at
+ * its type's default width and step.
+ */
+export function addCard(page: ViewPage, layout: CardLayout, type: string, item?: CardItem): LayoutEdit {
   const info = pageCardType(page, type);
-  if (info === undefined || !addable(page, layout, type, account)) return unchanged(layout);
+  if (info === undefined || !addable(page, layout, type, item)) return unchanged(layout);
   const id = freeId(type, new Set(layout.cards.map((card) => card.id)));
   const added: LayoutCard = { id, type, x: 0, y: 0, w: info.widths.default, step: info.defaultStep };
-  if (account !== undefined) added.account = account.id;
+  if (isBoundType(type) && item !== undefined) added[type] = item.id;
   const cards = compactSlots([added, ...layout.cards.map((card) => ({ ...card, y: card.y + 1 }))]);
-  return { layout: { cards, narrow: [id, ...layout.narrow] }, announcement: `${cardName(added, account?.label)} added.` };
+  return { layout: { cards, narrow: [id, ...layout.narrow] }, announcement: `${cardName(added, item?.label)} added.` };
 }
 
-/** Points Account card `id` at `account`, which no other Account card of the page shows; its place stays. */
-export function changeAccount(layout: CardLayout, id: string, account: CardAccount, nameOf: NameOf = defaultName): LayoutEdit {
-  const card = layout.cards.find((item) => item.id === id);
-  if (card === undefined || card.type !== accountCardType || layout.cards.some((item) => item.account === account.id)) {
-    return unchanged(layout);
-  }
-  const cards = layout.cards.map((item) => (item.id === id ? { ...item, account: account.id } : item));
-  return { layout: { cards, narrow: layout.narrow }, announcement: `${nameOf(card)} changed to ${account.label}.` };
+/** Points the bound card `id` at `item`, which no other card of its type shows; its place stays. */
+export function changeItem(layout: CardLayout, id: string, item: CardItem, nameOf: NameOf = defaultName): LayoutEdit {
+  const card = layout.cards.find((other) => other.id === id);
+  if (card === undefined || !isBoundType(card.type) || hasItem(layout, card.type, item.id)) return unchanged(layout);
+  const changed: LayoutCard = { ...card, [card.type]: item.id };
+  const cards = layout.cards.map((other) => (other.id === id ? changed : other));
+  return { layout: { cards, narrow: layout.narrow }, announcement: `${nameOf(card)} changed to ${item.label}.` };
 }
 
 /** Moves card `id` one place up or down the one-column order; the wide grid stays as it is. */

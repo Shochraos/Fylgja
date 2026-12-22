@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command';
 import type { Category } from '@/lib/category-reads';
 import { useLocale } from '@/lib/locale';
-import { CategoryMark } from './CategoryPicker';
+import { CategoryMark } from './CategoryMark';
 
 // The category list inside a picker's popover or the bulk bar's: type to
 // filter, pick to assign, the current category checked; "Create “<text>”"

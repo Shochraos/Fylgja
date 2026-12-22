@@ -201,7 +201,7 @@ test('the picker leaves out accounts already on a card, and Add card leaves out 
 
   await toolbar(page).getByRole('button', { name: 'Add card' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add a card' });
-  await expect(dialog.getByRole('button', { name: 'Net worth', exact: false })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Net worth\s?On the page$/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /^Account/ })).toHaveCount(0);
 });
 
@@ -314,7 +314,7 @@ test('at 10 Account cards Add card no longer lists Account, while Change account
 
   await toolbar(page).getByRole('button', { name: 'Add card' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add a card' });
-  await expect(dialog.getByRole('button', { name: /^Net worth/ })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Net worth\s?On the page$/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Account', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   // The closing dialog gives the focus back a moment later, which would close a menu opened before that.
