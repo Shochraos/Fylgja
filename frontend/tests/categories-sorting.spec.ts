@@ -390,6 +390,8 @@ test('on a tablet a long category name leaves the description readable', async (
   });
   await expect(chip(page, 'Hardware Example Store')).toHaveText(`${long}?`);
   await expectPicker(page, 'Rent November', long);
+  for (const text of ['Hardware Example Store', 'Rent November'])
+    await expect(rowOf(page, text).getByTitle(long, { exact: true }).filter({ visible: true })).toHaveText(long);
   const description = await rowOf(page, 'Rent November').getByRole('cell').nth(2).boundingBox();
   expect(description?.width).toBeGreaterThan(250);
   const overflow = await card(page)

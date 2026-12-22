@@ -31,7 +31,10 @@ export function SuggestionChip({ booking, row, category, busy, onAccept }: Sugge
       <CategoryMark category={category} />
       {/* The question mark stays when the name is cut off. */}
       <span className="flex min-w-0">
-        <span className="truncate">{category.name}</span>?
+        <span title={category.name} className="truncate">
+          {category.name}
+        </span>
+        ?
       </span>
     </button>
   );

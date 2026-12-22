@@ -49,7 +49,9 @@ export function CategoryPicker({ booking, row, category, suggested, categories, 
           ) : (
             <>
               <CategoryMark category={category} />
-              <span className="truncate">{category.name}</span>
+              <span title={category.name} className="truncate">
+                {category.name}
+              </span>
             </>
           )}
         </button>
