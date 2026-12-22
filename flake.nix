@@ -112,13 +112,14 @@
           # PyPI's packages need the C++ library, which only this one program gets: in the whole shell it would break the host's nix.
           mlPython = pkgs.writeShellScript "fylgja-ml-python" ''
             folder=$PWD
-            until [[ -x $folder/ml/.venv/bin/python ]]; do
-              if [[ -z $folder ]]; then
-                printf 'ML_PYTHON: no ml/.venv in this folder or above it; run uv sync --locked in ml/\n' >&2
-                exit 127
-              fi
+            until [[ -z $folder || -f $folder/ml/pyproject.toml ]]; do
               folder=''${folder%/*}
             done
+            # Only the checkout of the working directory counts: a worktree inside another checkout must not run that one's code.
+            if [[ ! -x $folder/ml/.venv/bin/python ]]; then
+              printf 'ML_PYTHON: no ml/.venv in this checkout; run uv sync --locked in ml/\n' >&2
+              exit 127
+            fi
             export LD_LIBRARY_PATH=${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             exec "$folder/ml/.venv/bin/python" "$@"
           '';
