@@ -123,11 +123,14 @@ export async function lockGoalForRemoval(tx: Transaction, userId: string, goalId
   const tagged = tx.select({ id: goalBookings.bookingId }).from(goalBookings).where(ownTags);
   const rejected = tx.select({ id: goalRejections.bookingId }).from(goalRejections).where(ownRejections);
   const ownAccount = tx.select({ id: savingsGoals.accountId }).from(savingsGoals).where(ownGoal(userId, goalId));
-  const bookingAccounts = tx
-    .select({ id: bookings.accountId })
-    .from(bookings)
-    .where(or(inArray(bookings.id, tagged), inArray(bookings.id, rejected)));
-  const involved = or(inArray(accounts.id, ownAccount), inArray(accounts.id, bookingAccounts));
+  const accountsOf = (ids: typeof tagged | typeof rejected) =>
+    tx.select({ id: bookings.accountId }).from(bookings).where(inArray(bookings.id, ids));
+  // One condition per list: with both in one `or` on the bookings, PostgreSQL scans a long list again for every booking.
+  const involved = or(
+    inArray(accounts.id, ownAccount),
+    inArray(accounts.id, accountsOf(tagged)),
+    inArray(accounts.id, accountsOf(rejected)),
+  );
   await tx.select({ id: accounts.id }).from(accounts).where(involved).orderBy(asc(accounts.id)).for('key share');
   const involvedAccounts = tx.select({ id: accounts.id }).from(accounts).where(involved);
   await tx

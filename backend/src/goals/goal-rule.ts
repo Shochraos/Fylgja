@@ -39,13 +39,6 @@ export interface KnownPayment {
   readonly typicalMinor: bigint;
 }
 
-export interface RuleInput {
-  readonly goals: readonly RuleGoal[];
-  readonly handTagged: readonly HandTag[];
-  readonly rejected: readonly GoalRejection[];
-  readonly candidates: readonly RuleCandidate[];
-}
-
 /** The payments the goals recognise from their hand-made tags. */
 export function knownPayments(goals: readonly RuleGoal[], handTagged: readonly HandTag[]): readonly KnownPayment[] {
   return goals.filter(takesBookings).flatMap((goal) =>
@@ -61,20 +54,25 @@ export function knownPayments(goals: readonly RuleGoal[], handTagged: readonly H
   );
 }
 
-/** The untagged candidates that exactly one goal takes, each with that goal. */
-export function ruleTags({ goals, handTagged, rejected, candidates }: RuleInput): readonly RuleTag[] {
-  const known = new Map<string, KnownPayment[]>();
-  for (const payment of knownPayments(goals, handTagged)) known.set(payment.group, [...(known.get(payment.group) ?? []), payment]);
+/** Every candidate with each goal that knows its payment and takes its currency, day and amount. */
+export function goalMatches(known: readonly KnownPayment[], candidates: readonly RuleCandidate[]): readonly RuleTag[] {
+  const byGroup = new Map<string, KnownPayment[]>();
+  for (const payment of known) byGroup.set(payment.group, [...(byGroup.get(payment.group) ?? []), payment]);
+  return candidates.flatMap((booking) =>
+    (byGroup.get(paymentKey(booking) ?? '') ?? [])
+      .filter(
+        ({ goal, firstDay, typicalMinor }) =>
+          goalTakes(goal, booking) && booking.day >= firstDay && isNearTypical(booking.amountMinor, typicalMinor),
+      )
+      .map(({ goal }) => ({ bookingId: booking.id, goalId: goal.id })),
+  );
+}
+
+/** The matches of the bookings that exactly one goal is left for once the rejected ones are gone. */
+export function ruleTags(matches: readonly RuleTag[], rejected: readonly GoalRejection[]): readonly RuleTag[] {
   const refused = new Set(rejected.map(({ goalId, bookingId }) => `${goalId}|${bookingId}`));
-  return candidates.flatMap((booking) => {
-    const matches = (known.get(paymentKey(booking) ?? '') ?? []).filter(
-      ({ goal, firstDay, typicalMinor }) =>
-        goalTakes(goal, booking) &&
-        booking.day >= firstDay &&
-        isNearTypical(booking.amountMinor, typicalMinor) &&
-        !refused.has(`${goal.id}|${booking.id}`),
-    );
-    const [only] = matches;
-    return only === undefined || matches.length > 1 ? [] : [{ bookingId: booking.id, goalId: only.goal.id }];
-  });
+  const open = matches.filter(({ goalId, bookingId }) => !refused.has(`${goalId}|${bookingId}`));
+  const goalsLeft = new Map<string, number>();
+  for (const { bookingId } of open) goalsLeft.set(bookingId, (goalsLeft.get(bookingId) ?? 0) + 1);
+  return open.filter(({ bookingId }) => goalsLeft.get(bookingId) === 1);
 }

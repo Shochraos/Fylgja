@@ -1,6 +1,14 @@
 import { and, asc, eq, gte, inArray, isNull } from 'drizzle-orm';
 import { takesBookings } from '../goals/goal-fit';
-import { type GoalRejection, type KnownPayment, knownPayments, type RuleCandidate, type RuleTag, ruleTags } from '../goals/goal-rule';
+import {
+  type GoalRejection,
+  goalMatches,
+  type KnownPayment,
+  knownPayments,
+  type RuleCandidate,
+  type RuleTag,
+  ruleTags,
+} from '../goals/goal-rule';
 import { earliestDay } from '../goals/saved-amounts';
 import type { Database, Transaction } from './database';
 import { lockBookingOwnership, ownerOf } from './postgres-booking-locks';
@@ -15,6 +23,8 @@ export type MatchResult = { readonly tagged: number } | 'userMissing' | 'notFoun
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
 const tagsPerInsert = 1000;
+
+const bookingsPerRead = 1000;
 
 /** The user's untagged bookings on the accounts of the known payments, from the first hand-made tag of any of them on. */
 function untaggedBookings(tx: Transaction, userId: string, known: readonly KnownPayment[], since: string): Promise<RuleCandidate[]> {
@@ -44,11 +54,21 @@ function untaggedBookings(tx: Transaction, userId: string, known: readonly Known
     .orderBy(asc(bookings.id));
 }
 
-function rejectionsOf(tx: Transaction, userId: string): Promise<GoalRejection[]> {
-  return tx
-    .select({ goalId: goalRejections.goalId, bookingId: goalRejections.bookingId })
-    .from(goalRejections)
-    .where(eq(goalRejections.userId, userId));
+/** The rejections of the goals and bookings that match; a user can have very many others, which the rule cannot use. */
+async function rejectionsAmong(tx: Transaction, matches: readonly RuleTag[]): Promise<GoalRejection[]> {
+  const goalIds = [...new Set(matches.map(({ goalId }) => goalId))];
+  const bookingIds = [...new Set(matches.map(({ bookingId }) => bookingId))];
+  const rejected: GoalRejection[] = [];
+  for (let start = 0; start < bookingIds.length; start += bookingsPerRead) {
+    const rows = await tx
+      .select({ goalId: goalRejections.goalId, bookingId: goalRejections.bookingId })
+      .from(goalRejections)
+      .where(
+        and(inArray(goalRejections.goalId, goalIds), inArray(goalRejections.bookingId, bookingIds.slice(start, start + bookingsPerRead))),
+      );
+    for (const row of rows) rejected.push(row);
+  }
+  return rejected;
 }
 
 async function insertRuleTags(tx: Transaction, userId: string, tags: readonly RuleTag[]): Promise<number> {
@@ -97,9 +117,8 @@ export class PostgresGoalRule {
       const known = knownPayments(goals, handTagged);
       const [first, ...others] = known.map(({ firstDay }) => firstDay);
       if (first === undefined) return { tagged: 0 };
-      const rejected = await rejectionsOf(tx, userId);
-      const candidates = await untaggedBookings(tx, userId, known, earliestDay(first, others));
-      const found = ruleTags({ goals, handTagged, rejected, candidates });
+      const matches = goalMatches(known, await untaggedBookings(tx, userId, known, earliestDay(first, others)));
+      const found = ruleTags(matches, await rejectionsAmong(tx, matches));
       return { tagged: await insertRuleTags(tx, userId, goalId === null ? found : found.filter((tag) => tag.goalId === goalId)) };
     }, readCommitted);
   }
