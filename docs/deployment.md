@@ -258,7 +258,7 @@ The app container runs as the image's user `bun` with UID and GID 1000, and the 
    - On a host that enforces SELinux, such as Fedora, add `:z` to the end of both volume lines so that the containers may use the folders.
    - If you use your own PostgreSQL server, leave out the `postgres` lines and its folder.
 4. Run `docker compose up -d` to start both containers.
-5. If you took a backup, [restore](#restore) it now.
+5. If you took a backup, [restore](#restore) it now. With your own PostgreSQL server, restore only `config.yaml`, because the database did not move.
 
 What to know about the folders:
 

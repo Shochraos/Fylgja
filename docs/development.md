@@ -50,7 +50,7 @@ These steps run the server in the development shell without a reverse proxy.
    | `PUBLIC_URL` | Unset, or `http://localhost:8080` |
 
 2. Run `bun run --no-env-file scripts/serve.ts` from `backend/`. Add `--debug` to print the [FinTS trace](banking-and-sync.md#debug-trace) of every bank run.
-3. Open `http://localhost:8080`. Browsers keep the secure session cookie for `localhost`, but not every browser does so for `127.0.0.1`.
+3. The server now answers the API on `http://localhost:8080`. For the setup page and the other pages, also start the [frontend dev server](#work-on-the-pages) or [serve the built web app](#serve-the-built-web-app). Open them under `localhost`: browsers keep the secure session cookie for it, but not every browser does so for `127.0.0.1`.
 
 ## Backend checks
 
@@ -74,7 +74,7 @@ The web app in `frontend/` is a separate Bun package. The [Frontend design guide
 
 ### Work on the pages
 
-1. [Start the API server](#run-the-server) with `PUBLIC_URL` unset. With another address in it, the API refuses every write from port 5173, because the `Origin` header no longer matches.
+1. [Start the API server](#run-the-server) with `PUBLIC_URL` unset. With `http://localhost:8080` or any other address except `http://localhost:5173` in it, the API refuses every write from port 5173, because the `Origin` header does not match.
 2. Run `bun run --no-env-file dev` from `frontend/`.
 3. Open `http://localhost:5173`. Vite reloads the pages as you edit them and passes every request under `/api/` on to the API server at `http://localhost:8080`.
 

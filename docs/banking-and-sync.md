@@ -81,7 +81,9 @@ What Done does and does not do:
 If ING asks for approval, the run stops with `actionRequired`, nothing is submitted, and the login shows the time in `approvalNeededSince`. The app cannot approve.
 
 1. Log in to ING online banking or the ING app once and confirm what it asks for.
-2. Start Sync now again. In the web app, press Sign in to ING on the login and then Sync now in its dialog.
+2. Start the run again:
+   - **If the login tracks an account or depot,** start Sync now. In the web app, press Sign in to ING on the login and then Sync now in its dialog.
+   - **If it tracks none yet,** start a new listing with Choose accounts in the login's menu, or with `POST /api/bank-logins/:id/listing`. A sync that has nothing to read ends with `complete` without contacting ING.
 
 The next listing or sync that ends with `complete` or `partial` clears `approvalNeededSince`. Done does not clear it.
 
@@ -95,7 +97,7 @@ If ING refuses the login, the run ends with `authHalted`, and the server never t
 2. Lift the halt:
    - **If that works,** press Sign in to ING on the login and then Done in its dialog. Through the API, send `POST /api/bank-logins/:id/web-sign-in`.
    - **If ING says the PIN is wrong,** save the correct username and PIN with Change login, in the same dialog or in the login's menu, or with `PUT /api/bank-logins/:id/credentials`. A save lifts the halt even with unchanged values, and it also restarts the 90 days.
-3. Start Sync now.
+3. Start Sync now, or Choose accounts if the login tracks no account or depot yet.
 
 One kind of refusal does not halt the login: an answer that the app cannot match to the login message it sent ends the run with `replyUncorrelated`, and the scheduled sync signs in again on the next day. If a login shows that reason, check at ing.de that your access is not locked before the next daily sync.
 
@@ -103,9 +105,12 @@ One kind of refusal does not halt the login: an answer that the app cannot match
 
 If the server stops while a run reads from ING, the login shows `interrupted: true`, and no further run reaches ING: it ends with `recoveryRequired`. This happens, for example, when the container was killed or the 30-second wait at stop ran out. A run that is still in progress on this server never shows as interrupted. If the server stops between two reads, the login is not interrupted, and `lastRun.result` stays `null`.
 
-1. Press Recover on the login, which then opens the dialog Sign in to ING, or send `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close.
+1. Press Recover on the login, which then opens the dialog Sign in to ING, or send `POST /api/bank-logins/:id/recover`. It answers `{ "result": "recovered" }` once it has closed the unfinished run, or `{ "result": "notNeeded" }` if there was nothing to close. The web app shows another button first in these states:
+   - **Sign in to ING, because the 90-day sign-in is due:** sign in at ing.de, press Done in the dialog and close it. Recover then appears.
+   - **Add login:** save the username and PIN first.
+   - **Sign in to ING, because ING asked for approval:** Recover does not appear while `approvalNeededSince` is set. Use the API route.
 2. After `recovered`, the login is halted. Sign in to ING online banking at ing.de, then press Done in that dialog or save the username and PIN again, as under [Authentication halt](#authentication-halt).
-3. Start Sync now. The checkpoints from before the run still apply.
+3. Start Sync now, or Choose accounts if the login tracks no account or depot yet. The checkpoints from before the run still apply.
 
 If that does not help:
 
@@ -228,7 +233,9 @@ Done, Recover, a save of the username and PIN, tracking, an import and a deletio
 | Account | `interrupted` | The run was cut off. |
 | Depot | `saved` | It was read and saved. |
 | Depot | `incomplete`, `failed`, `actionRequired`, `deliveryFailed` | Nothing was saved; `lastReason` says why. |
-| Depot | `notRead` | The run stopped before this depot. |
+| Depot | `notRead` | An earlier depot of the same run stopped it. |
+
+An account or depot that a run did not reach for another reason keeps the `lastResult` of an earlier run. Read it together with `lastRun.result`.
 
 ### Reason codes
 
@@ -290,7 +297,7 @@ What the file becomes depends on the account:
 | | Account without a checkpoint | Account with a checkpoint, from a sync or an earlier import |
 | --- | --- | --- |
 | Purpose | The file is the account's first read. Import it after you track the account and before its first sync, which tracking does not start. | The file adds older history. |
-| The file must reach | the first day a sync asks for today, 88 days before today (`importGap` otherwise) | the day before the account's first covered day (`importGap` otherwise) |
+| The file must end on or after | the first day a sync asks for today, 88 days before today (`importGap` otherwise) | the day before the account's first covered day (`importGap` otherwise) |
 | The file must match | | the balance that the stored bookings give for the end of that day (`importBalanceMismatch` otherwise) |
 | The server stores | every row up to the file's last stored day | only the rows dated before the first covered day |
 | Balance | the balance at the end of the last stored day, as the closing balance and as the booked balance dated midnight (Europe/Berlin) at the start of the next day | a closing balance on the day before the first covered day |

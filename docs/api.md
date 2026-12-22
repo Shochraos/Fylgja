@@ -458,7 +458,7 @@ Removes an account for you.
 
 #### `POST /api/accounts/:id/import`
 
-Imports your bank's export file of an account that a bank login you hold syncs. Only ING account CSV exports are read. [Import rules](banking-and-sync.md#import-rules) says what the server stores and how far the file must reach.
+Imports your bank's export file of an account that a bank login you hold syncs. Only ING account CSV exports are read. [Import rules](banking-and-sync.md#import-rules) says what the server stores and where the file must end.
 
 - **Request:** `{ "file" }`, the raw file as standard base64 with padding, at most 2 MiB (2,097,152 bytes) once decoded. The whole request body may hold up to 3 MiB.
 - **Answer:** `200` with `{ "added", "skipped", "from", "to" }`: the bookings added, the file rows not stored, and the first and last day stored. Both days are `null` when nothing was stored, as when the same file comes again.

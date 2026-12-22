@@ -412,7 +412,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 
 **The plan** is one of these:
 
-- a first read up to the file's last closed day, for an account without a checkpoint. The file must reach the first day a sync asks for;
+- a first read up to the file's last closed day, for an account without a checkpoint. The file must end on or after the first day a sync asks for;
 - the days before the account's first covered day, for an account with a checkpoint, when the file's balance at the end of the day before matches the stored one;
 - nothing.
 

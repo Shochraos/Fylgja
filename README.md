@@ -9,13 +9,13 @@
 
 ## Summary
 
-Fylgja is a personal finance app for ING Deutschland accounts. It reads your accounts and securities depots by itself, and shows your cash balance, net worth, spending, a forecast and your savings goals in one place. It differs from other finance apps in two ways: you host it yourself, and it reads ING directly over FinTS with read-only access instead of going through an account aggregation service.
+Fylgja is a personal finance app for ING Deutschland accounts. It reads your accounts and securities depots, on request or once a day, and shows your cash balance, net worth, spending, a forecast and your savings goals in one place. It differs from other finance apps in two ways: you host it yourself, and it reads ING directly over FinTS with read-only access instead of going through an account aggregation service.
 
 - **Dashboard:** your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, on cards you can move, resize, hide and add.
 - **Categories:** sort your bookings and see where the money goes, in five charts.
 - **Forecast:** net worth and cash for up to 36 months ahead, from your average spending, the monthly payments it recognises, planned events and your assumptions.
 - **Savings goals:** follow the balance of an account or the bookings you tag, and see what to save each month.
-- **Daily sync:** each bank login syncs once a day at the time you choose, or when you press Sync now. Both have completed against a real ING account.
+- **Sync:** press Sync now, or switch on automatic sync for a bank login, and the server reads it once a day at the time you choose. Both have completed against a real ING account.
 - **Older history and other banks:** import ING's CSV exports, and enter the balances of banks the app cannot read by hand.
 - **Several users:** everyone has their own data and can share an account or a depot. Sign-in works with a password or your own OpenID Connect provider.
 - **Private:** your bookings stay in your own PostgreSQL database, and your ING username and PIN are encrypted with a passphrase you choose.
