@@ -12,6 +12,7 @@ import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthSpendingCard } from '@/components/dashboard/MonthSpendingCard';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
+import { NetWorthForecastCard } from '@/components/dashboard/NetWorthForecastCard';
 import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
 import { ToSortCard } from '@/components/dashboard/ToSortCard';
 import { UpcomingCard } from '@/components/dashboard/UpcomingCard';
@@ -231,6 +232,8 @@ function dashboardCard(
       return ownsBankAccount(overview) ? <ToSortCard overview={overview} step={card.step} /> : null;
     case 'monthSpending':
       return ownsBankAccount(overview) ? <MonthSpendingCard overview={overview} step={card.step} /> : null;
+    case 'netWorthForecast':
+      return ownsBankAccount(overview) ? <NetWorthForecastCard options={options} overview={overview} step={card.step} /> : null;
     default:
       return null;
   }

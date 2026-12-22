@@ -7,8 +7,10 @@ import {
   fixtureCategories,
   fixtureDepotId,
   fixtureDepotLatest,
+  fixtureForecast,
   fixtureLoginGroup,
   fixtureMe,
+  fixtureNotEnoughHistory,
   fixtureOverview,
   fixtureSharedGroup,
   type MonthlySpendingResponse,
@@ -728,4 +730,167 @@ test.describe('Spending this month', () => {
     expect((await ranking(card)).join()).not.toMatch(/€/);
     expect(await card.textContent()).not.toMatch(/€/);
   });
+});
+
+test.describe('Net worth forecast', () => {
+  const type = 'Net worth forecast';
+  const forecastCard = (change: Partial<AddedCard> = {}): AddedCard => ({
+    id: 'net-worth-forecast',
+    type: 'netWorthForecast',
+    w: 5,
+    step: 1,
+    ...change,
+  });
+  const gridCard = (page: Page) => main(page).locator('[data-card-id="net-worth-forecast"]');
+  const euros = (minor: string) => formatAmount(minor, 'EUR', fixtureMe.preferences.locale);
+
+  /** The queries of the reads the card sends: the forecast, and the six months of history its chart shows. */
+  function cardReads(page: Page) {
+    const reads: Record<string, string>[] = [];
+    page.on('request', (request) => {
+      const { pathname, searchParams } = new URL(request.url());
+      const query = Object.fromEntries(searchParams);
+      if (pathname === '/api/forecast' || (pathname === '/api/net-worth/history' && query.months === '6'))
+        reads.push({ pathname, ...query });
+    });
+    return reads;
+  }
+
+  test('shows the summary of the Forecast page from the net worth of today, and opens that page', async ({ page }) => {
+    const api = await openDashboard(page, null);
+    await addCard(page, type);
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'net-worth-forecast')).toMatchObject({ type: 'netWorthForecast', w: 5, step: 1 });
+
+    const card = region(page, 'Net worth in 12 months');
+    const { summary } = fixtureForecast(12, today);
+    await expect(card.getByText(euros(summary.netWorthMinor), { exact: true })).toBeVisible();
+    const change = await card
+      .getByText(/^by December 2027$/)
+      .locator('..')
+      .textContent();
+    const finding = await card.getByRole('img').getAttribute('aria-label');
+    expect(change).toContain(euros(summary.changeMinor));
+    await expect(card.getByRole('radiogroup')).toHaveCount(0);
+    await expect(card.locator('dl')).toHaveCount(0);
+
+    await card.getByRole('link', { name: 'Forecast' }).click();
+    await expect(page).toHaveURL('/forecast');
+    await expect(card.getByRole('radiogroup', { name: 'Horizon' })).toBeVisible();
+    await expect(card.getByText(euros(summary.netWorthMinor), { exact: true })).toBeVisible();
+    expect(
+      await card
+        .getByText(/^by December 2027$/)
+        .locator('..')
+        .textContent(),
+    ).toBe(change);
+    await expect(card.getByRole('img')).toHaveAccessibleName(finding ?? '');
+  });
+
+  test('reads the stored horizon with the trend accounts and counted buckets of the dashboard, and starts at its net worth', async ({
+    page,
+  }) => {
+    const reads = cardReads(page);
+    const layout = layoutWith(forecastCard({ w: 10 }));
+    const [everyday] = fixtureLoginGroup().items;
+    const trendAccounts = [everyday?.id ?? ''];
+    await openDashboard(page, layout, {
+      'GET /api/preferences/views/:page': storedOptions(layout, {
+        forecast: { horizon: 24 },
+        dashboard: { trendAccounts, subtractCreditCards: false },
+      }),
+    });
+    const card = region(page, 'Net worth in 24 months');
+    await expect(card.getByText(euros(fixtureForecast(24, today).summary.netWorthMinor), { exact: true })).toBeVisible();
+    await expect(
+      card.getByText(`Today ${euros(fixtureOverview.netWorth.totals[0]?.total.amountMinor ?? '')}`, { exact: true }),
+    ).toBeVisible();
+    expect(reads).toEqual([
+      { pathname: '/api/forecast', months: '24', accounts: trendAccounts.join(','), investments: 'true', liabilities: 'false' },
+      { pathname: '/api/net-worth/history', months: '6', investments: 'true', liabilities: 'false' },
+    ]);
+  });
+
+  test('each size step draws a taller chart, as on the Forecast page', async ({ page }) => {
+    await openDashboard(page, layoutWith(forecastCard({ step: 0 })));
+    const chart = gridCard(page).locator('svg.recharts-surface').first();
+    await expect(chart).toBeVisible();
+    const height = async () => Math.round((await chart.boundingBox())?.height ?? 0);
+    expect(await height()).toBe(192);
+    await startEditing(page);
+    for (const size of [240, 288]) {
+      await chooseInMenu(page, type, 'Taller');
+      await expect.poll(height).toBe(size);
+    }
+  });
+
+  test('too little history and trend accounts the forecast cannot read show the texts of the Forecast page', async ({ page }) => {
+    const reads = cardReads(page);
+    let layout = layoutWith(forecastCard());
+    let trendAccounts: string[] | null = null;
+    await openDashboard(page, layout, {
+      'GET /api/preferences/views/:page': async (request) =>
+        (await storedOptions(layout, { dashboard: { trendAccounts } })?.(request)) ?? failed,
+      'GET /api/forecast': () => ok(fixtureNotEnoughHistory),
+    });
+    const card = region(page, 'Net worth in 12 months');
+    await expect(card.getByRole('heading', { name: 'Not enough history yet', level: 3 })).toBeVisible();
+    await expect(
+      card.getByText('The forecast needs 2 complete months of bookings on your accounts. You have 1.', { exact: true }),
+    ).toBeVisible();
+    await expect(card.getByRole('link', { name: 'Forecast' })).toBeVisible();
+    expect(reads.map(({ pathname }) => pathname)).toEqual(['/api/forecast']);
+
+    // The forecast refuses an account the user only views, so nothing is asked.
+    reads.length = 0;
+    trendAccounts = [fixtureSharedGroup.items[0]?.id ?? ''];
+    layout = layoutWith(forecastCard({ step: 2 }));
+    await page.reload();
+    await expect(card.getByRole('heading', { name: 'No forecast for these accounts', level: 3 })).toBeVisible();
+    await expect(
+      card.getByText("The forecast needs synced accounts you own, in one currency. Change the accounts in the dashboard's month trend.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(main(page).getByRole('status', { name: /, loading$/ })).toHaveCount(0);
+    expect(reads).toEqual([]);
+  });
+
+  test('a failed read of the options or of the forecast shows the error, and Try again reads again', async ({ page }) => {
+    let failing: 'options' | 'forecast' | null = 'options';
+    const layout = layoutWith(forecastCard());
+    const forecast = forecastApi({ today }).handlers['GET /api/forecast'];
+    await openDashboard(page, layout, {
+      'GET /api/preferences/views/:page': async (request) =>
+        request.params.page === 'forecast' && failing === 'options' ? failed : ((await storedOptions(layout, {})?.(request)) ?? failed),
+      'GET /api/forecast': async (request) => (failing === 'forecast' ? failed : ((await forecast?.(request)) ?? failed)),
+    });
+    await expect(region(page, type).getByRole('alert')).toContainText('Forecast could not be loaded', { timeout: 15_000 });
+    await expect(region(page, 'Recent transactions').getByRole('listitem')).toHaveCount(5);
+    failing = 'forecast';
+    await region(page, type).getByRole('button', { name: 'Try again' }).click();
+    const card = region(page, 'Net worth in 12 months');
+    await expect(card.getByRole('alert')).toContainText('Forecast could not be loaded', { timeout: 15_000 });
+    failing = null;
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card.getByText(euros(fixtureForecast(12, today).summary.netWorthMinor), { exact: true })).toBeVisible();
+  });
+
+  test('hidden amounts mask the figure, the change and the chart', async ({ page }) => {
+    await openDashboard(page, layoutWith(forecastCard()), hiddenAmounts);
+    const card = region(page, 'Net worth in 12 months');
+    await expect(card.getByText('••••', { exact: true }).first()).toBeVisible();
+    await expect(card.getByRole('img')).not.toHaveAccessibleName(/€/);
+    expect(await card.textContent()).not.toMatch(/€|%/);
+  });
+});
+
+test('the cards on own bookings show nothing to a user without a bank account of their own', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+  const cards = (['monthSpending', 'toSort', 'netWorthForecast'] as const).map((type) => ({ id: type.toLowerCase(), type, w: 5, step: 1 }));
+  await openDashboard(page, layoutWith(...cards), { 'GET /api/overview': () => ok({ ...fixtureOverview, banks: [] }) });
+  await expect(main(page).locator('[data-card-id="net-worth"]')).toBeVisible();
+  for (const { id } of cards) await expect(main(page).locator(`[data-card-id="${id}"]`)).toHaveCount(0);
+  expect(asked.filter((path) => path === '/api/forecast' || path === '/api/spending')).toEqual([]);
 });
