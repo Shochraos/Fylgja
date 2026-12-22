@@ -22,7 +22,7 @@ export const modelDidNotAnswer = 'Automatic categories: the model did not answer
 
 const version = 1;
 
-const answerTimeoutMs = 25_000;
+const answerTimeoutMs = 60_000;
 
 const share = z.number().min(0).max(1);
 
