@@ -485,8 +485,12 @@ for (const coarse of [false, true]) {
       await editDashboard(page);
       await expect.poll(() => barsAboveCards(page)).toEqual(everyCard);
       // Cards side by side show their bars in one line.
-      const [netWorth, banks] = await Promise.all([box(editBar(page, 'net-worth')), box(editBar(page, 'banks'))]);
-      expect(Math.abs(netWorth.top - banks.top)).toBeLessThan(0.5);
+      await expect
+        .poll(async () => {
+          const [netWorth, banks] = await Promise.all([box(editBar(page, 'net-worth')), box(editBar(page, 'banks'))]);
+          return Math.abs(netWorth.top - banks.top);
+        })
+        .toBeLessThan(0.5);
 
       await page.setViewportSize({ width: 390, height: 1400 });
       await expect(resizeHandle(page, 'Net worth')).toHaveCount(0);
