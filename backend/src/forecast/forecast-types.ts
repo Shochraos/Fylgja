@@ -3,6 +3,8 @@ export type SpendingBasis = (typeof spendingBases)[number];
 export const eventRepeats = ['once', 'yearly'] as const;
 export type EventRepeat = (typeof eventRepeats)[number];
 export type EntryKind = 'income' | 'payment' | 'transfer' | 'planned';
+/** `other` is a booked booking outside every recurring run; no expected entry has it. */
+export type DayEntryKind = EntryKind | 'other';
 
 /** The months a forecast lists after the current one: the `months` query and the forecast page's horizon. */
 export const forecastMonths = { min: 1, max: 36, fallback: 12 } as const;
@@ -46,6 +48,7 @@ export interface MonthCategorySum {
 }
 
 export interface HistoryBooking {
+  readonly id: string;
   readonly accountId: string;
   readonly bookingDate: string;
   readonly amountMinor: bigint;
@@ -88,6 +91,11 @@ export interface ScheduledEntry {
   readonly sourceId: string;
 }
 
+/** An entry of one calendar day: a scheduled one, a booked booking (`sourceId` is its ID) or a planned event of a past day. */
+export interface DayEntry extends Omit<ScheduledEntry, 'kind'> {
+  readonly kind: DayEntryKind;
+}
+
 export interface BasisFigures {
   readonly basis: SpendingBasis;
   readonly available: boolean;
@@ -125,6 +133,8 @@ export type ForecastResult =
       readonly status: 'ready';
       readonly currency: string;
       readonly today: string;
+      /** The month of the earliest day a cash account is covered from, `YYYY-MM`. */
+      readonly firstMonth: string;
       readonly anchor: string;
       readonly start: { readonly netWorthMinor: bigint; readonly cashMinor: bigint; readonly investmentsMinor: bigint };
       readonly missing: readonly string[];

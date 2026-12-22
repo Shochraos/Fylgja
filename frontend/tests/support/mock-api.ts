@@ -144,7 +144,7 @@ const categoriesOptions: ViewOptionsResponse = {
 };
 
 const forecastOptions: ViewOptionsResponse = {
-  options: { panelOpen: true, horizon: 12, layout: null },
+  options: { panelOpen: true, horizon: 12, calendarEntries: 'recurring', layout: null },
   defaultLayout: fixtureDefaultLayouts.forecast,
 };
 

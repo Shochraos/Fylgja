@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test';
 import type { BankLogin, ListingEntry } from './fixtures';
 import type { MockApi, MockReply, MockRequest } from './mock-api';
 
@@ -21,8 +22,8 @@ export interface BankApi {
   logins(): BankLogin[];
   /** Changes one login in place. */
   update(id: string, change: Partial<BankLogin>): void;
-  /** Ends the login's run with `result`, as the server does when the run finishes. */
-  finishRun(id: string, result?: RunResult): void;
+  /** Waits until the login's run has started, then ends it with `result`, as the server does when the run finishes. */
+  finishRun(id: string, result?: RunResult): Promise<void>;
   /** How many times the list was read so far. */
   reads(): number;
 }
@@ -58,7 +59,9 @@ export function bankApi(initial: readonly BankLogin[], listings: Readonly<Record
       return ok(find(login.id), status);
     };
   const startRun = (kind: 'sync' | 'listing') => changed(() => ({ run: { kind, startedAt: new Date().toISOString() } }), 202);
-  const finishRun = (id: string, result: RunResult = 'complete') => {
+  const finishRun = async (id: string, result: RunResult = 'complete') => {
+    // A click returns before the page's request arrives here, so the run may not have started yet.
+    await expect.poll(() => find(id)?.run ?? null, { message: 'the bank run to start' }).not.toBeNull();
     const login = find(id);
     if (login === undefined || login.run === null) return;
     const finishedAt = new Date().toISOString();

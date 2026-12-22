@@ -341,13 +341,14 @@ test.describe('forecast', () => {
 
     const card = calendar(page);
     await expect(card.getByRole('heading', { name: monthTitle(current), level: 2 })).toBeVisible();
-    await expect(card.getByRole('heading', { name: `Scheduled in ${monthName(current)}`, level: 3 })).toBeVisible();
+    await expect(card.getByRole('heading', { name: `Entries in ${monthName(current)}`, level: 3 })).toBeVisible();
+    await expect(card.getByRole('radiogroup', { name: 'Calendar entries' })).toBeVisible();
     // No day grid: its list is named by the month title.
     await expect(card.getByRole('list', { name: /\d{4}$/ })).toHaveCount(0);
 
     await card.getByRole('button', { name: 'Next month', exact: true }).click();
     await expect(card.getByRole('heading', { name: monthTitle(next), level: 2 })).toBeVisible();
-    await expect(card.getByRole('heading', { name: `Scheduled in ${monthName(next)}`, level: 3 })).toBeVisible();
+    await expect(card.getByRole('heading', { name: `Entries in ${monthName(next)}`, level: 3 })).toBeVisible();
   });
 
   test('the summary draws its chart lower at step 0 and higher at step 2', async ({ page }) => {

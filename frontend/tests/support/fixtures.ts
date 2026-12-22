@@ -468,11 +468,13 @@ function monthBefore(month: string): string {
   return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-/** What the overview's default trend accounts, the owned checking accounts, hold together: the trend's balance today. */
-const trendAccountsTotal = [...fixtureOverview.banks, ...fixtureOverview.shared]
+/** The overview's default trend accounts: the owned checking accounts. */
+const trendAccounts = [...fixtureOverview.banks, ...fixtureOverview.shared]
   .flatMap((group) => group.items)
-  .filter((item) => item.kind === 'account' && item.role === 'owner' && item.accountKind === 'checking')
-  .reduce((sum, item) => sum + BigInt(item.kind === 'account' ? (item.balance?.amountMinor ?? '0') : '0'), 0n);
+  .flatMap((item) => (item.kind === 'account' && item.role === 'owner' && item.accountKind === 'checking' ? [item] : []));
+
+/** What the default trend accounts hold together: the trend's balance today. */
+const trendAccountsTotal = trendAccounts.reduce((sum, item) => sum + BigInt(item.balance?.amountMinor ?? '0'), 0n);
 
 const dayLength = 86_400_000;
 const dayNumberOf = (day: string) => Date.parse(`${day}T00:00:00Z`) / dayLength;
@@ -543,21 +545,65 @@ function projectedOn(day: string, today: string): string {
   return balance.toString();
 }
 
+type ForecastDay = Extract<ForecastDaysResponse, { status: 'ready' }>['days'][number];
+type DayEntry = ForecastDay['entries'][number];
+
+/** The lines of `fixtureMonthlyBookings` that the days show as monthly entries; every other line is an `other` booking. */
+const recurringLines: Readonly<Record<string, DayEntry['kind']>> = {
+  'Alpha Employer Salary': 'income',
+  'Testenergie Power': 'payment',
+  'Testbahn Monthly Pass': 'payment',
+  'Teststream Video': 'payment',
+  'Rent <Month>': 'payment',
+  'Testversicherung Home': 'payment',
+  'Testwasser Utility': 'payment',
+  'Transfer from Alpha Savings Account': 'transfer',
+};
+
+/** The API's order of a day's entries: by kind, then name, then source. */
+const dayEntryOrder: readonly DayEntry['kind'][] = ['income', 'payment', 'transfer', 'planned', 'other'];
+
+function byKindThenName(a: DayEntry, b: DayEntry): number {
+  const kinds = dayEntryOrder.indexOf(a.kind) - dayEntryOrder.indexOf(b.kind);
+  if (kinds !== 0) return kinds;
+  return `${a.name} ${a.sourceId}` < `${b.name} ${b.sourceId}` ? -1 : 1;
+}
+
+/** The trend accounts' bookings of `month` up to `today` as the days' entries, by day. */
+function bookedDayEntries(month: string, today: string): ReadonlyMap<string, DayEntry[]> {
+  const byDay = new Map<string, DayEntry[]>();
+  for (const entry of fixtureEntries({ from: `${month}-01`, to: daysOf(month).at(-1) ?? today }, today)) {
+    if (entry.kind !== 'booked' || !trendAccounts.some(({ id }) => id === entry.account.id)) continue;
+    const name = entry.description ?? '';
+    // The rent's line carries the month's name.
+    const kind = recurringLines[name.replace(/^Rent .+$/, 'Rent <Month>')] ?? 'other';
+    const { bookingDate: day, amountMinor } = entry;
+    byDay.set(day, [...(byDay.get(day) ?? []), { day, kind, name, amountMinor, accountId: entry.account.id, sourceId: entry.id }]);
+  }
+  for (const entries of byDay.values()) entries.sort(byKindThenName);
+  return byDay;
+}
+
 /**
- * The forecast of `month` for the default trend accounts, seen on `today`: no cash on and before today, then the
- * cash `fixtureCashBalance` would reach, with the salary on the 27th, and the earliest lowest day after today.
+ * The days of `month` for the default trend accounts, seen on `today`: up to today the balance of `fixtureCashBalance`
+ * (`trendAccountsTotal` today) with the bookings of `fixtureEntries`, then the cash those balances would reach, with
+ * the salary on the 27th. `lowest` is the earliest lowest day, after today in today's month. Because `fixtureEntries`
+ * moves the later days of today's month to today, today holds far more than five bookings unless the month is nearly
+ * over; no other day holds more than two.
  */
 export function fixtureForecastDays(month: string, today: string = todayInBerlin()): ForecastDaysResponse {
-  const days = daysOf(month).map((day) =>
-    day > today
-      ? { day, cashMinor: projectedOn(day, today), entries: day.endsWith('-27') ? [salaryOn(day)] : [] }
-      : { day, cashMinor: null, entries: [] },
-  );
+  const cashOn = (day: string) => (day > today ? projectedOn(day, today) : balanceOn(day, today));
+  const booked = bookedDayEntries(month, today);
+  const days = daysOf(month).map((day): ForecastDay => {
+    const expected = day.endsWith('-27') ? [salaryOn(day)] : [];
+    return { day, booked: day <= today, cashMinor: cashOn(day), entries: day > today ? expected : (booked.get(day) ?? []) };
+  });
   let lowest: { day: string; amountMinor: string } | null = null;
-  for (const { day, cashMinor } of days) {
-    if (cashMinor !== null && (lowest === null || BigInt(cashMinor) < BigInt(lowest.amountMinor))) lowest = { day, amountMinor: cashMinor };
+  for (const { day, booked: past, cashMinor } of days) {
+    if (cashMinor === null || (past && month === today.slice(0, 7))) continue;
+    if (lowest === null || BigInt(cashMinor) < BigInt(lowest.amountMinor)) lowest = { day, amountMinor: cashMinor };
   }
-  return { status: 'ready', currency: 'EUR', month, days, lowest };
+  return { status: 'ready', currency: 'EUR', month, startMinor: cashOn(shiftedDay(`${month}-01`, -1)), days, lowest };
 }
 
 /** The next five salaries from tomorrow on, the first of them the next income. */
@@ -712,6 +758,9 @@ function projectedMonths(months: number, today: string, settings: FixtureForecas
   return { months: figures, lowest };
 }
 
+/** The month of the earliest day a trend account is covered from: the first one the calendar reaches. */
+const fixtureFirstMonth = (trendAccounts.flatMap(({ coveredFrom }) => coveredFrom ?? []).sort()[0] ?? '').slice(0, 7);
+
 /** What the forecast reads besides the movement: the stored assumptions and planned events. */
 export interface FixtureForecastSettings {
   readonly assumptions: ForecastAssumptions;
@@ -754,6 +803,7 @@ export function fixtureForecast(
     status: 'ready',
     currency: 'EUR',
     today,
+    firstMonth: fixtureFirstMonth,
     start: {
       netWorthMinor: startNetWorth.toString(),
       cashMinor: trendAccountsTotal.toString(),

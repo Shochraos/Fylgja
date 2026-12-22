@@ -27,8 +27,10 @@ const notEnough = (completeMonths: number) => ({ status: 'notEnoughHistory', com
 interface Booked {
   readonly day: string;
   readonly amountMinor: bigint;
-  readonly name: string;
+  readonly name: string | null;
   readonly transfer?: boolean;
+  /** EUR when left out. */
+  readonly currency?: string;
 }
 
 interface Household {
@@ -61,6 +63,7 @@ interface MonthJson {
 interface ForecastJson {
   readonly status: string;
   readonly start: { readonly netWorthMinor: string; readonly cashMinor: string; readonly investmentsMinor: string };
+  readonly firstMonth: string;
   readonly months: readonly MonthJson[];
   readonly recurring: readonly {
     readonly id: string;
@@ -74,9 +77,17 @@ interface ForecastJson {
   readonly [key: string]: unknown;
 }
 
+interface DayJson {
+  readonly day: string;
+  readonly booked: boolean;
+  readonly cashMinor: string | null;
+  readonly entries: readonly EntryJson[];
+}
+
 interface DaysJson {
   readonly status: string;
-  readonly days: readonly { readonly day: string; readonly cashMinor: string | null; readonly entries: readonly EntryJson[] }[];
+  readonly startMinor: string | null;
+  readonly days: readonly DayJson[];
   readonly lowest: { readonly day: string; readonly amountMinor: string } | null;
   readonly [key: string]: unknown;
 }
@@ -88,11 +99,11 @@ interface UpcomingJson {
   readonly [key: string]: unknown;
 }
 
-async function person(server: ApiServer, username: string): Promise<Member> {
-  const user = await server.app.users.create({ username, displayName: username, passwordHash: null, isAdmin: false }, now);
+async function person(server: ApiServer, username: string, at = now): Promise<Member> {
+  const user = await server.app.users.create({ username, displayName: username, passwordHash: null, isAdmin: false }, at);
   if (user === 'usernameTaken') throw new Error('taken');
   const { token, hash } = newSessionToken();
-  await server.app.sessions.create(user.id, hash, now);
+  await server.app.sessions.create(user.id, hash, at);
   return { userId: user.id, cookie: `fylgja_session=${token}` };
 }
 
@@ -128,7 +139,7 @@ async function seedBooked(server: ApiServer, userId: string, accountId: string, 
     await sql`
       insert into bookings (id, account_id, booking_date, value_date, amount_minor, currency, entry_status, description, counterparty,
         match_key, occurrence, text_digest, reference_digest, first_seen_run, last_seen_run, first_seen_at)
-      values (${id}, ${accountId}, ${row.day}, ${row.day}, ${row.amountMinor.toString()}, 'EUR', 'booked', ${`Booking ${index}`},
+      values (${id}, ${accountId}, ${row.day}, ${row.day}, ${row.amountMinor.toString()}, ${row.currency ?? 'EUR'}, 'booked', ${`Booking ${index}`},
         ${row.name}, ${stateDigest(['match', accountId, index])}, 1, ${stateDigest(['text', index])}, null, ${run?.id}, ${run?.id}, now())`;
   }
   if (transfers.length === 0) return;
@@ -207,6 +218,33 @@ function upcomingOf(server: ApiServer, cookie: string, query = ''): Promise<Upco
   return answer(server, `/api/forecast/upcoming${query}`, cookie, upcomingResponse);
 }
 
+/** What `GET /api/cash-balance` answers for the accounts on each day of the month. */
+async function cashBalanceDays(server: ApiServer, cookie: string, accounts: string, month: string): Promise<Record<string, string | null>> {
+  const json = await okJson<{ days: { day: string; amountMinor: string | null }[] }>(
+    server,
+    `/api/cash-balance?accounts=${accounts}&month=${month}`,
+    cookie,
+  );
+  return Object.fromEntries(json.days.map(({ day, amountMinor }) => [day, amountMinor]));
+}
+
+function cashByDay(json: DaysJson): Record<string, string | null> {
+  return Object.fromEntries(json.days.map(({ day, cashMinor }) => [day, cashMinor]));
+}
+
+/** The month's entries as `<day of the month> <kind> <name>`. */
+function listedEntries(json: DaysJson): string[] {
+  return json.days.flatMap(({ entries }) => entries.map(({ day, kind, name }) => `${day.slice(8)} ${kind} ${name}`));
+}
+
+/** The earliest day with the lowest known cash. */
+function lowestKnown(days: readonly DayJson[]): DaysJson['lowest'] {
+  let lowest: { day: string; amountMinor: string } | null = null;
+  for (const { day, cashMinor } of days)
+    if (cashMinor !== null && (lowest === null || BigInt(cashMinor) < BigInt(lowest.amountMinor))) lowest = { day, amountMinor: cashMinor };
+  return lowest;
+}
+
 describe.skipIf(!databaseAvailable)('forecast reads', () => {
   const shared = sharedServer({ clock: () => now });
 
@@ -217,7 +255,8 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     const checking = await seedBankAccount(server.sql, nina.userId, { loginId, key: 'n-checking', kind: 'checking' });
     await seedCovered(server.sql, checking, '2026-10-05', 100_000n);
     expect(await answer(server, '/api/forecast', nina.cookie, forecastResponse)).toEqual(notEnough(1));
-    expect(await answer(server, '/api/forecast/days', nina.cookie, daysResponse)).toEqual(notEnough(1));
+    for (const query of ['', '?month=2026-01', '?month=2027-03'])
+      expect(await answer(server, `/api/forecast/days${query}`, nina.cookie, daysResponse)).toEqual(notEnough(1));
     expect(await answer(server, '/api/forecast/upcoming', nina.cookie, upcomingResponse)).toEqual(notEnough(1));
     const empty = await person(server, 'n-empty');
     expect(await answer(server, '/api/forecast', empty.cookie, forecastResponse)).toEqual(notEnough(0));
@@ -330,7 +369,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     expect(json.months.map(({ changeMinor }) => changeMinor)).toEqual(['-14000', '-31000']);
   });
 
-  test('days of the current month are null through today, carry entries only after it, and name the earliest lowest day', async () => {
+  test('days of the current month carry the booked balance through today and the projection after it, and name the earliest lowest day after today', async () => {
     const server = shared();
     const { member, checking } = await seedDepotSaver(server, 'd-dora');
     const json = await daysOf(server, member.cookie);
@@ -346,16 +385,168 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
       status: 'ready',
       currency: 'EUR',
       month: '2026-12',
+      startMinor: '500000',
       days: daysOfMonth('2026-12').map((day) => ({
         day,
-        cashMinor: day <= '2026-12-17' ? null : day < '2026-12-20' ? '500000' : '469000',
+        booked: day <= '2026-12-17',
+        cashMinor: day < '2026-12-20' ? '500000' : '469000',
         entries: day === '2026-12-20' ? [transfer] : [],
       })),
       lowest: { day: '2026-12-20', amountMinor: '469000' },
     });
     expect((await daysOf(server, member.cookie, '?month=2029-12')).days).toHaveLength(31);
-    for (const month of ['2030-01', '2026-11', '2026-13'])
+    for (const month of ['2030-01', '2026-09', '2026-13'])
       await expectRefusal(server, `/api/forecast/days?month=${month}`, member.cookie, 400, 'invalidRequest');
+  });
+
+  test('booked days list each booking of the cash accounts by kind with the planned events, and their balances match the cash balance', async () => {
+    const server = shared();
+    const { sql } = server;
+    const paula = await person(server, 'b-paula');
+    const loginId = await seedLogin(sql, paula.userId, 'b-paula-login');
+    const checking = await seedBankAccount(sql, paula.userId, { loginId, key: 'b-checking', kind: 'checking' });
+    const second = await seedBankAccount(sql, paula.userId, { loginId, key: 'b-second', kind: 'checking' });
+    const savings = await seedBankAccount(sql, paula.userId, { loginId, key: 'b-savings', kind: 'savings' });
+    await seedCovered(sql, checking, '2026-09-15', 700_000n, '2026-12-14');
+    await seedCovered(sql, second, '2026-09-20', 90_000n);
+    await seedCovered(sql, savings, '2026-09-20', 400_000n);
+    const months = ['2026-10', '2026-11', '2026-12'];
+    await seedBooked(server, paula.userId, checking, [
+      ...monthly(months, 3, 300_000n, 'Employer'),
+      ...monthly(months, 3, -100_000n, 'Landlord'),
+      // Only the oldest occurrence is in the Transfer category.
+      { day: '2026-10-03', amountMinor: -50_000n, name: 'To savings', transfer: true },
+      ...monthly(['2026-11', '2026-12'], 3, -50_000n, 'To savings'),
+      { day: '2026-12-03', amountMinor: -4_500n, name: 'Shop' },
+      { day: '2026-12-09', amountMinor: -1_200n, name: null },
+    ]);
+    await seedBooked(server, paula.userId, second, [{ day: '2026-12-03', amountMinor: -700n, name: 'Bakery' }]);
+    await seedBooked(server, paula.userId, savings, [{ day: '2026-12-03', amountMinor: 50_000n, name: 'From checking' }]);
+    for (const event of [
+      { name: 'Insurance', day: '2024-12-03', amountMinor: '-30000', currency: 'EUR', repeat: 'yearly' },
+      { name: 'Concert', day: '2026-12-17', amountMinor: '-8000', currency: 'EUR', repeat: 'once' },
+      { name: 'Dollar fee', day: '2026-12-03', amountMinor: '-100', currency: 'USD', repeat: 'once' },
+    ])
+      expect((await server.send('POST', '/api/forecast/events', event, paula.cookie)).status).toBe(201);
+    const forecastText = async () => (await server.get('/api/forecast?months=2', paula.cookie)).text();
+    const upcomingText = async () => (await server.get('/api/forecast/upcoming', paula.cookie)).text();
+    const before = [await forecastText(), await upcomingText()];
+
+    const december = await daysOf(server, paula.cookie);
+    const booking = (accountId: string, index: number) => stateDigest(['forecast-booking', accountId, index]);
+    const entry = { day: '2026-12-03', accountId: checking };
+    expect(december.days[2]?.entries).toEqual([
+      { ...entry, kind: 'income', name: 'Employer', amountMinor: '300000', sourceId: booking(checking, 2) },
+      { ...entry, kind: 'payment', name: 'Landlord', amountMinor: '-100000', sourceId: booking(checking, 5) },
+      { ...entry, kind: 'transfer', name: 'To savings', amountMinor: '-50000', sourceId: booking(checking, 8) },
+      { ...entry, kind: 'planned', name: 'Insurance', amountMinor: '-30000', accountId: null, sourceId: expect.any(String) },
+      { ...entry, kind: 'other', name: 'Bakery', amountMinor: '-700', accountId: second, sourceId: booking(second, 0) },
+      { ...entry, kind: 'other', name: 'Shop', amountMinor: '-4500', sourceId: booking(checking, 9) },
+    ]);
+    expect(december.days.filter(({ booked }) => booked).map(({ day }) => day)).toEqual(daysOfMonth('2026-12').slice(0, 17));
+    expect(december.days.slice(3, 17).flatMap(({ entries }) => entries.map(({ day, kind, name }) => `${day} ${kind} ${name}`))).toEqual([
+      '2026-12-09 other Booking 10',
+      '2026-12-17 planned Concert',
+    ]);
+
+    const forecast = await forecastOf(server, paula.cookie, '?months=2');
+    const balances = await cashBalanceDays(server, paula.cookie, `${checking},${second}`, '2026-12');
+    const cash = cashByDay(december);
+    for (const day of daysOfMonth('2026-12').filter((date) => date < '2026-12-17')) expect([day, cash[day]]).toEqual([day, balances[day]]);
+    // One account was last read through 14 December, so the days up to today have no balance.
+    expect(['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'].map((day) => cash[day])).toEqual([
+      expect.any(String),
+      null,
+      null,
+      forecast.start.cashMinor,
+    ]);
+    expect(forecast.start.cashMinor).toBe('790000');
+    const [current, january] = forecast.months;
+    expect(december.days.slice(17).map(({ cashMinor }) => cashMinor)).toEqual([...(current?.cashByDayMinor ?? [])]);
+    expect(december.lowest).toEqual(current?.cashLow ?? null);
+    const next = await daysOf(server, paula.cookie, '?month=2027-01');
+    expect(next.days.map(({ booked, cashMinor }) => [booked, cashMinor])).toEqual(
+      (january?.cashByDayMinor ?? []).map((minor) => [false, minor]),
+    );
+    expect(next.startMinor).toBe(january?.cashStartMinor ?? '');
+    expect(next.lowest).toEqual(january?.cashLow ?? null);
+
+    await daysOf(server, paula.cookie, '?month=2026-09');
+    expect([await forecastText(), await upcomingText()]).toEqual(before);
+  });
+
+  test('earlier months reach back to the first covered one, with the balances then known and the entries recurring at that time', async () => {
+    const server = shared();
+    const { sql } = server;
+    const rosa = await person(server, 'e-rosa');
+    const loginId = await seedLogin(sql, rosa.userId, 'e-rosa-login');
+    const checking = await seedBankAccount(sql, rosa.userId, { loginId, key: 'e-checking', kind: 'checking' });
+    const second = await seedBankAccount(sql, rosa.userId, { loginId, key: 'e-second', kind: 'checking' });
+    await seedCovered(sql, checking, '2026-07-10', 600_000n);
+    await seedCovered(sql, second, '2026-08-20', 50_000n);
+    await seedBooked(server, rosa.userId, checking, [
+      ...monthly(['2026-08', '2026-09', '2026-10'], 5, -1_500n, 'Ended subscription'),
+      ...monthly(['2026-10', '2026-11', '2026-12'], 6, -2_500n, 'New subscription'),
+      ...monthly(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11'], 12, -3_000n, 'Gym'),
+      { day: '2026-10-14', amountMinor: -3_000n, name: 'Gym' },
+      ...monthly(['2026-11', '2026-12'], 8, -900n, 'Begun last month'),
+      { day: '2026-08-25', amountMinor: 40_000n, name: 'Gift' },
+      // Only the newest occurrence is in the Transfer category.
+      ...monthly(['2026-09', '2026-10', '2026-11'], 15, -5_000n, 'Set aside'),
+      { day: '2026-12-15', amountMinor: -5_000n, name: 'Set aside', transfer: true },
+      { day: '2026-08-18', amountMinor: -700n, name: 'Dollar shop', currency: 'USD' },
+    ]);
+    const readsOf = async (month: string) => ({
+      json: await daysOf(server, rosa.cookie, `?month=${month}`),
+      balances: await cashBalanceDays(server, rosa.cookie, `${checking},${second}`, month),
+    });
+    const [july, august, september, october, november] = [
+      await readsOf('2026-07'),
+      await readsOf('2026-08'),
+      await readsOf('2026-09'),
+      await readsOf('2026-10'),
+      await readsOf('2026-11'),
+    ];
+
+    expect((await forecastOf(server, rosa.cookie)).firstMonth).toBe('2026-07');
+    await expectRefusal(server, '/api/forecast/days?month=2026-06', rosa.cookie, 400, 'invalidRequest');
+    for (const { json, balances } of [july, august, september, october, november]) {
+      expect(cashByDay(json)).toEqual(balances);
+      expect(json.days.every(({ booked }) => booked)).toBe(true);
+      expect(json.lowest).toEqual(lowestKnown(json.days));
+    }
+    // The second account was first read on 20 August, so no sum exists before that day.
+    expect(july.json).toMatchObject({ startMinor: null, lowest: null });
+    expect(august.json.startMinor).toBeNull();
+    expect(august.json.days.slice(17, 21).map(({ cashMinor }) => cashMinor === null)).toEqual([true, true, false, false]);
+    expect(august.json.lowest).toEqual({ day: '2026-08-20', amountMinor: '654300' });
+    for (const [earlier, later] of [
+      [august, september],
+      [september, october],
+      [october, november],
+    ] as const) {
+      expect(later.json.startMinor).toEqual(expect.any(String));
+      expect(later.json.startMinor).toBe(earlier.json.days.at(-1)?.cashMinor ?? null);
+    }
+
+    expect(listedEntries(july.json)).toEqual(['12 payment Gym']);
+    expect(listedEntries(august.json)).toEqual(['05 payment Ended subscription', '12 payment Gym', '25 other Gift']);
+    // The detection of today finds the whole run as a transfer, the ones before December as a payment.
+    expect(listedEntries(september.json)).toEqual(['05 payment Ended subscription', '12 payment Gym', '15 transfer Set aside']);
+    // Two bookings of one payee in a month are no monthly payment in that month.
+    expect(listedEntries(october.json)).toEqual([
+      '05 payment Ended subscription',
+      '06 payment New subscription',
+      '12 other Gym',
+      '14 other Gym',
+      '15 transfer Set aside',
+    ]);
+    expect(listedEntries(november.json)).toEqual([
+      '06 payment New subscription',
+      '08 other Begun last month',
+      '12 other Gym',
+      '15 transfer Set aside',
+    ]);
   });
 
   test('upcoming lists the next entries on the cash accounts and planned events, and the next income beyond the limit', async () => {
@@ -429,5 +620,31 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     expect(await forecastOf(server, member.cookie)).toEqual(lower);
     for (const query of ['months=0', 'months=37', 'investments=maybe'])
       await expectRefusal(server, `/api/forecast?${query}`, member.cookie, 400, 'invalidRequest');
+  });
+});
+
+describe.skipIf(!databaseAvailable)('forecast days at a month boundary', () => {
+  const lastOfYear = new Date('2026-12-31T10:00:00.000Z');
+  let clock = lastOfYear;
+  const shared = sharedServer({ clock: () => clock });
+
+  test('a month starts at today’s cash on the last day of the month before, and at the booked balance from the 1st on', async () => {
+    const server = shared();
+    const mona = await person(server, 'm-mona', lastOfYear);
+    const loginId = await seedLogin(server.sql, mona.userId, 'm-mona-login');
+    const checking = await seedBankAccount(server.sql, mona.userId, { loginId, key: 'm-checking', kind: 'checking' });
+    await seedCovered(server.sql, checking, '2026-10-01', 200_000n, '2026-12-31');
+    await seedBooked(server, mona.userId, checking, [{ day: '2026-12-31', amountMinor: -5_000n, name: 'Shop' }]);
+
+    const december = await daysOf(server, mona.cookie);
+    expect(december).toMatchObject({ month: '2026-12', startMinor: '205000', lowest: null });
+    expect(december.days.at(-1)).toMatchObject({ booked: true, cashMinor: '200000', entries: [{ kind: 'other', name: 'Shop' }] });
+    expect((await daysOf(server, mona.cookie, '?month=2027-01')).startMinor).toBe('200000');
+
+    clock = new Date('2027-01-01T10:00:00.000Z');
+    const january = await daysOf(server, mona.cookie);
+    expect(january).toMatchObject({ month: '2027-01', startMinor: '200000' });
+    expect(january.days.map(({ booked }) => booked)).toEqual(daysOfMonth('2027-01').map((day) => day === '2027-01-01'));
+    expect((await daysOf(server, mona.cookie, '?month=2026-12')).lowest).toEqual({ day: '2026-12-31', amountMinor: '200000' });
   });
 });
