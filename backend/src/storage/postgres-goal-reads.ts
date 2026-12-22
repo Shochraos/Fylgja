@@ -3,7 +3,7 @@ import type { GoalKind, TagSource } from '../goals/goal-kinds';
 import { figuresSince } from '../goals/goal-progress';
 import type { GroupedBooking } from '../goals/payment-group';
 import type { Database, Transaction } from './database';
-import { ownerOf } from './postgres-goal-locks';
+import { ownerOf } from './postgres-booking-locks';
 import { type ManualFigures, manualFiguresIn } from './postgres-manual-reads';
 import { type AccountFigures, accountFiguresIn } from './postgres-net-worth-reads';
 import { accountAccess, bookings, goalBookings, savingsGoals } from './schema';

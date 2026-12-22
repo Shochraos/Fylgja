@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import type { ChangedGoal, ChosenAccount } from '../goals/goal-change';
 import type { Transaction } from './database';
+import { ownerOf } from './postgres-booking-locks';
 import { ownerAccess } from './postgres-manual-owner';
 import {
   accountAccess,
@@ -19,10 +20,6 @@ export interface LockedGoal extends ChangedGoal {
 
 export function ownGoal(userId: string, goalId: string) {
   return and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId));
-}
-
-export function ownerOf(userId: string) {
-  return and(eq(accountAccess.userId, userId), eq(accountAccess.role, 'owner'));
 }
 
 async function lockBankAccount(tx: Transaction, userId: string, id: string): Promise<ChosenAccount | undefined> {
