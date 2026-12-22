@@ -249,7 +249,10 @@ Every number that can change or stands in a column uses `tabular-nums`. Icons co
 - Negative amounts carry a true minus (`−`, U+2212). Income and rising changes carry a plus.
 - The headline changes on the cards also have an arrow icon, which stays while amounts are hidden.
 - Account and depot numbers show only their last four characters (`••4821`). The one place with a full IBAN is Choose accounts, where the user has to tell accounts apart.
-- Days in lists, tables and labels are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one (`formatDay`). Periods and coverage on the Categories page and the days in the calendar's summary write the month out (`1–18 November`), and so does the title of a calendar day's dialog, which starts with the weekday. Planned events in the panel, the date of the last password change, the dates of an ING sign-in and those of an imported history always carry the year, and a bank login's last sync also the time.
+- Dates depend on where they stand:
+  - Days in lists, tables and labels are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one (`formatDay`).
+  - Periods and coverage on the Categories page and the days in the calendar's summary write the month out (`1–18 November`), and so does the title of a calendar day's dialog, which starts with the weekday.
+  - Planned events in the panel, the date of the last password change, the dates of an ING sign-in and those of an imported history always carry the year, and a bank login's last sync also the time.
 - An old balance shows its day ("as of 3 Nov") instead of being hidden.
 
 ## Accessibility
