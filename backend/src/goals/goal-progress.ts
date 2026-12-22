@@ -1,4 +1,5 @@
 import { addDays, lastDayOfPreviousMonth, monthEndsBefore, monthOf } from '../dates/calendar-month';
+import { roundHalfAwayFromZero } from '../net-worth/decimal-product';
 import type { GoalStatus } from './goal-kinds';
 import { earliestDay, type SavedAmounts } from './saved-amounts';
 
@@ -50,11 +51,6 @@ function dividedDown(value: bigint, divisor: bigint): bigint {
   return value < 0n && quotient * divisor !== value ? quotient - 1n : quotient;
 }
 
-function dividedHalfAwayFromZero(value: bigint, divisor: bigint): bigint {
-  const magnitude = ((value < 0n ? -value : value) * 2n + divisor) / (divisor * 2n);
-  return value < 0n ? -magnitude : magnitude;
-}
-
 function daysBetween(from: string, to: string): bigint {
   return BigInt((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / dayMillis);
 }
@@ -85,7 +81,7 @@ function paceOf(saved: SavedAmounts, today: string): bigint | null {
   });
   if (changes.length === 0) return null;
   const total = changes.reduce((sum, change) => sum + change, 0n);
-  return dividedHalfAwayFromZero(total, BigInt(changes.length));
+  return roundHalfAwayFromZero(total, BigInt(changes.length));
 }
 
 /**
