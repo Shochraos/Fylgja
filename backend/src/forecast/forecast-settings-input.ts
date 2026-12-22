@@ -38,7 +38,8 @@ const fieldReasons: Readonly<Record<string, ForecastInputReason>> = {
 function boundedAmount(min: bigint) {
   return z
     .string()
-    .regex(canonicalInteger)
+    // A later check still runs after a failed one, and BigInt throws on text that is no number.
+    .regex(canonicalInteger, { abort: true })
     .refine((text) => BigInt(text) >= min && BigInt(text) <= maxForecastAmount)
     .transform((text) => BigInt(text));
 }

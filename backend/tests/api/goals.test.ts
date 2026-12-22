@@ -187,6 +187,10 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
     const cases: [unknown, number, string][] = [
       [{ ...fund, name: ' ' }, 400, 'nameInvalid'],
       [{ ...fund, targetMinor: '0' }, 400, 'amountInvalid'],
+      [{ ...fund, targetMinor: '1.5' }, 400, 'amountInvalid'],
+      [{ ...fund, targetMinor: 'abc' }, 400, 'amountInvalid'],
+      [{ ...fund, startingMinor: '1.5' }, 400, 'amountInvalid'],
+      [{ ...fund, startingMinor: 'abc' }, 400, 'amountInvalid'],
       [{ ...fund, targetMinor: '1000000000001' }, 400, 'amountInvalid'],
       [{ ...fund, targetMinor: 100 }, 400, 'amountInvalid'],
       [{ ...fund, startingMinor: '-1' }, 400, 'amountInvalid'],
@@ -214,7 +218,8 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
     await refused(server, alice, goal, {}, 400, 'invalidRequest');
     await refused(server, alice, goal, { kind: 'elsewhere' }, 400, 'invalidRequest');
     await refused(server, alice, goal, { startingMinor: '1' }, 400, 'invalidRequest');
-    await refused(server, alice, goal, { name: 'Fine', targetMinor: '0' }, 400, 'amountInvalid');
+    for (const targetMinor of ['0', '1.5', 'abc'])
+      await refused(server, alice, goal, { name: 'Fine', targetMinor }, 400, 'amountInvalid');
     await refused(server, alice, goal, { accountId: viewed }, 404, 'notFound');
     expect(await listed(server, alice)).toEqual(before);
   });

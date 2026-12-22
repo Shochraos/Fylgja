@@ -134,6 +134,8 @@ describe.skipIf(!databaseAvailable)('forecast settings', () => {
       [{ ...rent, name: undefined }, 400, 'nameInvalid'],
       [{ ...rent, day: '2026-02-30' }, 400, 'dayInvalid'],
       [{ ...rent, amountMinor: '0' }, 400, 'amountInvalid'],
+      [{ ...rent, amountMinor: '1.5' }, 400, 'amountInvalid'],
+      [{ ...rent, amountMinor: 'abc' }, 400, 'amountInvalid'],
       [{ ...rent, amountMinor: -100 }, 400, 'amountInvalid'],
       [{ ...rent, amountMinor: '1000000000001' }, 400, 'amountInvalid'],
       [{ ...rent, currency: 'eur' }, 400, 'currencyInvalid'],
@@ -148,6 +150,8 @@ describe.skipIf(!databaseAvailable)('forecast settings', () => {
       [{}, 'invalidRequest'],
       [{ day: '2026-02-30' }, 'dayInvalid'],
       [{ name: 'Fine', amountMinor: '0' }, 'amountInvalid'],
+      [{ name: 'Fine', amountMinor: '1.5' }, 'amountInvalid'],
+      [{ name: 'Fine', amountMinor: 'abc' }, 'amountInvalid'],
       [{ userId: missing }, 'invalidRequest'],
     ];
     for (const [body, reason] of changes)
@@ -226,6 +230,8 @@ describe.skipIf(!databaseAvailable)('forecast settings', () => {
       ]),
       [{ ...assumptions, spendingBasis: '6m' }, 'invalidRequest'],
       [{ ...assumptions, monthlyIncomeMinor: '-1' }, 'amountInvalid'],
+      [{ ...assumptions, monthlyIncomeMinor: '1.5' }, 'amountInvalid'],
+      [{ ...assumptions, cashWarningMinor: 'abc' }, 'amountInvalid'],
       [{ ...assumptions, cashWarningMinor: '1000000000001' }, 'amountInvalid'],
       [{ ...assumptions, cashWarningMinor: undefined }, 'amountInvalid'],
       [{ ...assumptions, extra: true }, 'invalidRequest'],
