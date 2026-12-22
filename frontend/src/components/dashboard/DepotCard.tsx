@@ -129,9 +129,10 @@ function HoldingRow({ holding }: { readonly holding: Holding }) {
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
   const { name, isin, wkn, quantity, quantityKind, value } = holding;
-  // Hidden with the amounts: a nominal is one, and units times the public price give the value away.
+  // Hidden with the amounts: a nominal is one, and units times the public price give the value away. So does "unit",
+  // which stands for exactly one.
   const count = hidden ? hiddenAmount : formatDecimal(quantity, locale);
-  const kind = quantityKind === 'nominal' ? 'nominal' : quantity === '1' ? 'unit' : 'units';
+  const kind = quantityKind === 'nominal' ? 'nominal' : !hidden && quantity === '1' ? 'unit' : 'units';
 
   return (
     <li aria-labelledby={titleId}>
