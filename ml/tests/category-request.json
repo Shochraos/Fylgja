@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "examples": [
+    {"payee": "out bakery northfield", "text": "bakery northfield fresh bread and rolls", "out": true, "size": 9, "label": "groceries", "weight": 1},
+    {"payee": "out bakery southgate", "text": "bakery southgate fresh bread and rolls", "out": true, "size": 10, "label": "groceries", "weight": 1},
+    {"payee": "out bakery eastbrook", "text": "bakery eastbrook fresh bread and rolls", "out": true, "size": 11, "label": "groceries", "weight": 1},
+    {"payee": "out bakery westhaven", "text": "bakery westhaven fresh bread and rolls", "out": true, "size": 9, "label": "groceries", "weight": 1},
+    {"payee": "out bakery oldtown", "text": "bakery oldtown fresh bread and rolls", "out": true, "size": 10, "label": "groceries", "weight": 1},
+    {"payee": "out bakery newbridge", "text": "bakery newbridge fresh bread and rolls", "out": true, "size": 11, "label": "groceries", "weight": 1},
+    {"payee": "out bakery hillcrest", "text": "bakery hillcrest fresh bread and rolls", "out": true, "size": 9, "label": "groceries", "weight": 1},
+    {"payee": "out bakery lakeside", "text": "bakery lakeside fresh bread and rolls", "out": true, "size": 10, "label": "groceries", "weight": 1},
+    {"payee": "out powerworks northfield", "text": "powerworks northfield monthly electricity supply", "out": true, "size": 14, "label": "energy", "weight": 1},
+    {"payee": "out powerworks southgate", "text": "powerworks southgate monthly electricity supply", "out": true, "size": 15, "label": "energy", "weight": 1},
+    {"payee": "out powerworks eastbrook", "text": "powerworks eastbrook monthly electricity supply", "out": true, "size": 16, "label": "energy", "weight": 1},
+    {"payee": "out powerworks westhaven", "text": "powerworks westhaven monthly electricity supply", "out": true, "size": 14, "label": "energy", "weight": 1},
+    {"payee": "out powerworks oldtown", "text": "powerworks oldtown monthly electricity supply", "out": true, "size": 15, "label": "energy", "weight": 1},
+    {"payee": "out powerworks newbridge", "text": "powerworks newbridge monthly electricity supply", "out": true, "size": 16, "label": "energy", "weight": 1},
+    {"payee": "out powerworks hillcrest", "text": "powerworks hillcrest monthly electricity supply", "out": true, "size": 14, "label": "energy", "weight": 1},
+    {"payee": "out powerworks lakeside", "text": "powerworks lakeside monthly electricity supply", "out": true, "size": 15, "label": "energy", "weight": 1},
+    {"payee": "out railway northfield", "text": "railway northfield train ticket booking", "out": true, "size": 12, "label": "travel", "weight": 1},
+    {"payee": "out railway southgate", "text": "railway southgate train ticket booking", "out": true, "size": 13, "label": "travel", "weight": 1},
+    {"payee": "out railway eastbrook", "text": "railway eastbrook train ticket booking", "out": true, "size": 14, "label": "travel", "weight": 1},
+    {"payee": "out railway westhaven", "text": "railway westhaven train ticket booking", "out": true, "size": 12, "label": "travel", "weight": 1},
+    {"payee": "out railway oldtown", "text": "railway oldtown train ticket booking", "out": true, "size": 13, "label": "travel", "weight": 1},
+    {"payee": "out railway newbridge", "text": "railway newbridge train ticket booking", "out": true, "size": 14, "label": "travel", "weight": 1},
+    {"payee": "out railway hillcrest", "text": "railway hillcrest train ticket booking", "out": true, "size": 12, "label": "travel", "weight": 1},
+    {"payee": "out railway lakeside", "text": "railway lakeside train ticket booking", "out": true, "size": 13, "label": "travel", "weight": 1}
+  ],
+  "questions": [
+    {"text": "bakery riverside fresh bread and rolls", "out": true, "size": 9},
+    {"text": "powerworks riverside monthly electricity supply", "out": true, "size": 14},
+    {"text": "railway riverside train ticket booking", "out": true, "size": 12}
+  ]
+}
