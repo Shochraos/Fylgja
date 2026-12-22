@@ -105,19 +105,26 @@ describe.skipIf(!databaseAvailable)('sorting after a sync', () => {
     });
   });
 
-  test('a model that takes longer than the sync waits lets the run finish and still sorts afterwards', async () => {
+  test('a model that takes longer than the sync waits lets the run finish and still sorts afterwards, and is not asked for an owner who switched off', async () => {
     const held = heldModel();
     await withJointAccount(
       async (fixture) => {
-        const { harness, alice, sync } = fixture;
+        const { harness, alice, carol, sync } = fixture;
         const { app, sql } = harness.server;
         const [food, rent] = [await seedCategory(sql, alice.id, 'Food'), await seedCategory(sql, alice.id, 'Rent')];
-        await seedSortedPayees(sql, alice.id, await seedBankAccount(sql, alice.id, { loginId: null, key: 'sorted' }), food, rent);
+        const sorted = (user: Member, first: string, second: string) =>
+          seedBankAccount(sql, user.id, { loginId: null, key: `sorted-${user.id}` }).then((id) =>
+            seedSortedPayees(sql, user.id, id, first, second),
+          );
+        await sorted(alice, food, rent);
+        await sorted(carol, await seedCategory(sql, carol.id, 'Food'), await seedCategory(sql, carol.id, 'Rent'));
+        expect(await app.sortingWrites.setEnabled(carol.id, false)).toBe('done');
         expect(await sync()).toMatchObject(complete);
         expect(app.sorter.running(alice.id)).toBe(true);
         expect(await rowsOf(fixture, alice)).toEqual(nothing);
         (await held.nextCall(1)).answer(rent);
-        await ended(() => app.sorter.running(alice.id));
+        await ended(() => app.sorter.running(alice.id) || app.sorter.running(carol.id));
+        expect(held.asked).toHaveLength(1);
         const { automatic, suggested } = await rowsOf(fixture, alice);
         expect(automatic).toEqual([1, 2].map(() => ({ category_id: rent, source: 'model' })));
         expect(suggested).toHaveLength(2);
