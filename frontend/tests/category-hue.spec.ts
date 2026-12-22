@@ -28,7 +28,8 @@ const own = (name: string, hue: number, index: number): Category => ({
   builtIn: null,
 });
 
-const manager = (page: Page) => page.getByRole('complementary', { name: 'Page settings' }).getByRole('region', { name: 'Categories' });
+const manager = (page: Page) =>
+  page.getByRole('complementary', { name: 'Page settings' }).getByRole('region', { name: 'Categories', exact: true });
 const ownList = (page: Page) => manager(page).getByRole('list', { name: 'Your categories' });
 const rowOf = (page: Page, name: string) =>
   ownList(page)

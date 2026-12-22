@@ -6,17 +6,20 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { useViewOptions } from '@/lib/view-options';
+import { AutomaticCategories } from './AutomaticCategories';
 import { CategoryManager } from './CategoryManager';
 
 // The Categories page's right panel: the layout's edit mode, the category
-// manager, then the chart options. The switches save through the page's view
-// options, which the charts read too, so a change shows in the charts at once.
+// manager, the automatic categories, then the chart options, whose switches
+// save through the page's view options. The charts read those too, so a change
+// shows in them at once.
 
 export function CategoriesPanel() {
   return (
     <>
       <LayoutPanelSection />
       <CategoryManager />
+      <AutomaticCategories />
       <ChartOptions />
     </>
   );

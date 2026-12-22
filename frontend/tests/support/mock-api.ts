@@ -1,5 +1,6 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import { todayInBerlin } from '../../src/lib/berlin-day';
+import type { CategorySorting } from '../../src/lib/category-sorting';
 import type { HistoryImport } from '../../src/lib/history-import';
 import type { CategoriesViewOptions, DashboardViewOptions, ForecastViewOptions } from '../../src/lib/view-options';
 import {
@@ -185,6 +186,18 @@ export const defaultMockApi: MockApi = {
   'GET /api/net-worth/history': () => ok(fixtureNetWorthHistory satisfies NetWorthHistoryResponse),
   'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? todayInBerlin().slice(0, 7))),
   'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming()),
+  'GET /api/categories/sorting': () =>
+    ok({
+      enabled: true,
+      running: false,
+      failed: false,
+      ranAt: null,
+      model: null,
+      payees: 20,
+      neededPayees: 20,
+      set: 0,
+      suggested: 0,
+    } satisfies CategorySorting),
   'GET /api/profile/photo': () => notFound,
   'POST /api/accounts/:id/import': () => ok({ added: 0, skipped: 0, from: null, to: null } satisfies HistoryImport),
   'PATCH /api/profile': ({ body }) =>
@@ -729,11 +742,16 @@ interface CompiledRoute {
   readonly handler: MockHandler;
 }
 
+const parameterCount = ({ segments }: CompiledRoute) => segments.filter((segment) => segment.startsWith(':')).length;
+
+/** The routes with the fixed paths first, so that `/api/categories/sorting` is not taken for `/api/categories/:id`. */
 function compile(handlers: MockApi): CompiledRoute[] {
-  return Object.entries(handlers).map(([key, handler]) => {
-    const [method = '', path = ''] = key.split(' ');
-    return { method, segments: path.split('/'), handler };
-  });
+  return Object.entries(handlers)
+    .map(([key, handler]) => {
+      const [method = '', path = ''] = key.split(' ');
+      return { method, segments: path.split('/'), handler };
+    })
+    .sort((a, b) => parameterCount(a) - parameterCount(b));
 }
 
 function matchRoute(route: CompiledRoute, method: string, segments: readonly string[]): Record<string, string> | undefined {

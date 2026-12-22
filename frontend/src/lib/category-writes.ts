@@ -2,7 +2,7 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import { api } from './api';
 import { ApiError, apiError, reasonOf } from './api-errors';
 import { type AutomaticSource, spendingQueryKey } from './category-reads';
-import { categoriesQueryKey, forecastQueryKey, transactionsQueryKey } from './dashboard-reads';
+import { categoriesQueryKey, categorySortingQueryKey, forecastQueryKey, transactionsQueryKey } from './dashboard-reads';
 import { isSessionReason } from './session';
 
 // The category writes and what each reads again (spec, Data): create, rename
@@ -10,7 +10,8 @@ import { isSessionReason } from './session';
 // Uncategorized, and an assignment moves bookings, so both change spending and
 // the transactions, the dashboard's recent list and uncategorised count
 // included, and the forecast, whose transfers and income follow the
-// categories. Each write stays busy until those reads are refreshed.
+// categories. Both change how many payees the user has sorted, which the
+// automatic categories count. Each write stays busy until those reads are refreshed.
 
 // The API's write guard refuses a write without a JSON content type; hc adds
 // it itself only when a call has a `json` body.
@@ -25,7 +26,8 @@ function readAgain(queryClient: QueryClient, roots: readonly Root[]): Promise<un
   return Promise.all(roots.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
-const movedRoots: readonly Root[] = [spendingQueryKey, transactionsQueryKey, forecastQueryKey];
+/** What bookings in another category change. */
+export const movedQueryRoots: readonly Root[] = [spendingQueryKey, transactionsQueryKey, forecastQueryKey];
 
 export interface NewCategory {
   readonly name: string;
@@ -72,7 +74,7 @@ export function useDeleteCategory() {
       const response = await api.api.categories[':id'].$delete({ param: { id } }, jsonHeaders);
       if (response.status !== 204) throw await apiError(response);
     },
-    onSuccess: () => readAgain(queryClient, [categoriesQueryKey, ...movedRoots]),
+    onSuccess: () => readAgain(queryClient, [categoriesQueryKey, ...movedQueryRoots, categorySortingQueryKey]),
   });
 }
 
@@ -138,6 +140,6 @@ export function useAssignCategory() {
       }
       return { saved: savedBookings.length, failed, savedBookings, error };
     },
-    onSettled: () => readAgain(queryClient, movedRoots),
+    onSettled: () => readAgain(queryClient, [...movedQueryRoots, categorySortingQueryKey]),
   });
 }
