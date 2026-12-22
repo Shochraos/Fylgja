@@ -8,6 +8,7 @@ import type { AppContext } from './app-context';
 import { createAuthRoutes } from './auth-routes';
 import { createBankLoginRoutes } from './bank-login-routes';
 import { createCategoryRoutes } from './category-routes';
+import { createCategorySortingRoutes } from './category-sorting-routes';
 import { createDepotReadRoutes } from './depot-read-routes';
 import { createExportRoutes } from './export-routes';
 import { createForecastReadRoutes } from './forecast-routes';
@@ -48,6 +49,7 @@ export function createApi(context: AppContext) {
     .route('/overview', createOverviewRoutes(context))
     .route('/net-worth', createNetWorthRoutes(context))
     .route('/cash-balance', createCashBalanceRoutes(context))
+    .route('/categories/sorting', createCategorySortingRoutes(context))
     .route('/categories', createCategoryRoutes(context))
     .route('/manual-banks', createManualBankRoutes(context))
     .route('/manual-accounts', createManualAccountRoutes(context))
