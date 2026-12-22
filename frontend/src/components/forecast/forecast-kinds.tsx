@@ -4,9 +4,10 @@ import { cn } from '@/lib/utils';
 
 // How the forecast calendar marks the kind of an entry: a label, an icon, and
 // the tones of its chip and its dot. The icon keeps the kinds apart without
-// colour, and so does the dot's shape. A booked entry is filled; an expected
-// chip has a dashed outline, as the charts dash the forecast, and an expected
-// dot a solid one, because dashes are not legible at its size.
+// colour. So does the dot's shape, except for income and a recurring payment,
+// which are both round. A booked entry is filled; an expected chip has a dashed
+// outline, as the charts dash the forecast, and an expected dot a solid one,
+// because dashes are not legible at its size.
 
 type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
 export type CalendarDay = ReadyDays['days'][number];

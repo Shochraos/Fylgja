@@ -200,12 +200,12 @@ function DayGrid({ month, days, today, lowestDay, noEntries, currency, headingId
   return (
     <div>
       <ol aria-hidden="true" className="grid grid-cols-7 pb-1.5 text-center text-xs font-medium text-muted-foreground">
-        {(weeks[0] ?? []).map(({ day }) => (
+        {(weeks[0] ?? []).map((day) => (
           <li key={day}>{formatWeekday(day, locale)}</li>
         ))}
       </ol>
       <ol aria-labelledby={headingId} className="grid grid-cols-7 gap-px border-y bg-border">
-        {weeks.flat().map(({ day }) => {
+        {weeks.flat().map((day) => {
           const figures = byDay.get(day);
           return figures === undefined ? (
             <OutsideDay key={day} day={day} />
