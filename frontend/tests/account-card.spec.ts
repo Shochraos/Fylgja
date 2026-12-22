@@ -72,6 +72,7 @@ function accountEntries(account: { readonly id: string; readonly displayName: st
       currency: 'EUR',
       description: `${account.displayName} entry ${index + 1}`,
       categoryId: null,
+      goal: null,
     };
   });
 }

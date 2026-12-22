@@ -2,17 +2,17 @@ import { Hono } from 'hono';
 import { describeRoute, validator } from 'hono-openapi';
 import type { ZodType } from 'zod';
 import { goalChangeSchema, goalInputReason, newGoalSchema } from '../goals/goal-input';
-import { goalJson } from '../read-api/goal-json';
+import { goalBookingJson, goalJson } from '../read-api/goal-json';
 import { GoalReads } from '../read-api/goal-reads';
 import type { ApiEnv } from './api-env';
 import { fail } from './api-failure';
 import type { AppContext } from './app-context';
-import { createdGoalResponse, goalsResponse } from './goal-schemas';
+import { createdGoalResponse, goalBookingsQuery, goalBookingsResponse, goalsResponse, goalTagsBody } from './goal-schemas';
 import { notFoundParam } from './item-param';
-import { jsonObject } from './json-body';
+import { jsonBody, jsonObject } from './json-body';
 import { bodylessWrite, requiredJsonBody } from './openapi-requests';
 import { describedJson, failureResponses } from './openapi-responses';
-import { itemIdParam } from './read-query';
+import { itemIdParam, readQuery } from './read-query';
 import { sessionGuard, signedInFailures } from './session-guard';
 import { writeFailures, writeGuards } from './write-guards';
 
@@ -23,6 +23,10 @@ const fieldFailures = ['nameInvalid', 'amountInvalid', 'dayInvalid', 'currencyIn
 const createFailures = [...itemFailures, ...fieldFailures, 'goalLimitReached'] as const;
 
 const changeFailures = [...itemFailures, ...fieldFailures] as const;
+
+const tagFailures = [...itemFailures, 'goalMismatch'] as const;
+
+const bookingFailures = [...signedInFailures, 'invalidRequest', 'notFound'] as const;
 
 function goalBody<S extends ZodType>(schema: S) {
   return validator('json', schema, (result, c) => (result.success ? undefined : fail(c, goalInputReason(result.error))));
@@ -58,6 +62,42 @@ export function createGoalRoutes(context: AppContext) {
         const created = await context.goals.create(c.var.user.id, c.req.valid('json'), context.clock());
         if (created === 'userMissing') return fail(c, 'signInRequired');
         return typeof created === 'string' ? fail(c, created) : c.json({ id: created.id }, 201);
+      },
+    )
+    .put(
+      '/tags',
+      describeRoute({
+        summary: 'Tag bookings you own to one of your savings goals, or take them off their goals with null',
+        requestBody: requiredJsonBody,
+        responses: { 204: { description: 'Bookings tagged' }, ...failureResponses(...tagFailures) },
+      }),
+      writes,
+      signedIn,
+      jsonObject,
+      jsonBody(goalTagsBody),
+      async (c) => {
+        const { bookings, goalId: chosen } = c.req.valid('json');
+        const tagged = await context.goalTags.tag(c.var.user.id, bookings, chosen);
+        if (tagged === 'userMissing') return fail(c, 'signInRequired');
+        return tagged === 'done' ? c.body(null, 204) : fail(c, tagged);
+      },
+    )
+    .get(
+      '/:id/bookings',
+      describeRoute({
+        summary: 'List the bookings tagged to one of your savings goals, newest first and paged',
+        responses: {
+          200: describedJson('One page of bookings and their number', goalBookingsResponse),
+          ...failureResponses(...bookingFailures),
+        },
+      }),
+      signedIn,
+      goalId,
+      readQuery(goalBookingsQuery),
+      async (c) => {
+        const page = await context.goalReads.bookings(c.var.user.id, c.req.valid('param').id, c.req.valid('query'));
+        if (page === 'notFound') return fail(c, page);
+        return c.json({ bookings: page.bookings.map(goalBookingJson), total: page.total }, 200);
       },
     )
     .patch(

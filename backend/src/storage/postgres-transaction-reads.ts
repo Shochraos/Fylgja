@@ -1,10 +1,11 @@
 import { and, eq, gte, inArray, isNull, lte, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { daysOfMonth, monthOf } from '../dates/calendar-month';
+import type { TagSource } from '../goals/goal-kinds';
 import type { Database, Transaction } from './database';
 import { accountDisplayName } from './item-display-name';
 import { pendingEntryDay } from './pending-entry-day';
 import { chosenAccounts, ownedAccounts } from './postgres-spending-reads';
-import { accountAccess, accounts, bookingCategories, bookings, pendingBookings } from './schema';
+import { accountAccess, accounts, bookingCategories, bookings, goalBookings, pendingBookings } from './schema';
 
 export interface BookedRow {
   readonly accountId: string;
@@ -16,6 +17,7 @@ export interface BookedRow {
   readonly currency: string;
   readonly description: string | null;
   readonly categoryId: string | null;
+  readonly goal: { readonly id: string; readonly source: TagSource } | null;
 }
 
 export interface PendingRow {
@@ -71,6 +73,8 @@ interface EntryRow {
   readonly currency: string;
   readonly description: string | null;
   readonly categoryId: string | null;
+  readonly goalId: string | null;
+  readonly goalSource: TagSource | null;
 }
 
 interface CountRow {
@@ -89,20 +93,26 @@ function categoryOf(userId: string) {
   return and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId));
 }
 
+function tagOf(userId: string) {
+  return and(eq(goalBookings.bookingId, bookings.id), eq(goalBookings.userId, userId));
+}
+
 function entriesOf(userId: string, ids: readonly string[], today: string): SQL {
   return sql`
     select 0 as kind, ${bookings.accountId} as account_id, ${accountDisplayName()} as account_name, ${bookings.id} as id,
       null::integer as position, ${bookings.bookingDate} as booking_date, ${bookings.valueDate} as value_date,
       ${bookings.amountMinor} as amount_minor, ${bookings.currency} as currency, ${bookings.description} as description,
-      ${bookingCategories.categoryId} as category_id, ${bookings.bookingDate} as day
+      ${bookingCategories.categoryId} as category_id, ${goalBookings.goalId} as goal_id, ${goalBookings.source} as goal_source,
+      ${bookings.bookingDate} as day
     from ${bookings}
     inner join ${accounts} on ${eq(accounts.id, bookings.accountId)}
     left join ${bookingCategories} on ${categoryOf(userId)}
+    left join ${goalBookings} on ${tagOf(userId)}
     where ${inArray(bookings.accountId, [...ids])}
     union all
     select 1, ${pendingBookings.accountId}, ${accountDisplayName()}, null::text, ${pendingBookings.position},
       ${pendingBookings.bookingDate}, ${pendingBookings.valueDate}, ${pendingBookings.amountMinor}, ${pendingBookings.currency},
-      ${pendingBookings.description}, null::uuid, ${pendingEntryDay(today)}
+      ${pendingBookings.description}, null::uuid, null::uuid, null::text, ${pendingEntryDay(today)}
     from ${pendingBookings}
     inner join ${accounts} on ${eq(accounts.id, pendingBookings.accountId)}
     where ${inArray(pendingBookings.accountId, [...ids])}`;
@@ -155,6 +165,7 @@ function entryOf(row: EntryRow): TransactionEntry {
     currency,
     description,
     categoryId: row.categoryId,
+    goal: row.goalId === null || row.goalSource === null ? null : { id: row.goalId, source: row.goalSource },
   };
 }
 
@@ -163,7 +174,7 @@ async function pageOf(tx: Transaction, userId: string, ids: readonly string[], q
     select entries.kind, entries.account_id::text as "accountId", entries.account_name as "accountName", entries.id,
       entries.position, entries.booking_date::text as "bookingDate", entries.value_date::text as "valueDate",
       entries.amount_minor::text as "amountMinor", entries.currency::text as currency, entries.description,
-      entries.category_id::text as "categoryId"
+      entries.category_id::text as "categoryId", entries.goal_id::text as "goalId", entries.goal_source as "goalSource"
     from (${entriesOf(userId, ids, query.today)}) as entries
     where ${matching(query)} and ${filters[query.filter]}
     order by ${orders[query.sort]}

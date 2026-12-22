@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { ChangedGoal, ChosenAccount } from '../goals/goal-change';
+import type { TaggableGoal } from '../goals/goal-fit';
 import type { Transaction } from './database';
 import { ownerOf } from './postgres-booking-locks';
 import { ownerAccess } from './postgres-manual-owner';
@@ -12,6 +13,7 @@ import {
   manualAccountAccess,
   manualAccounts,
   savingsGoals,
+  users,
 } from './schema';
 
 export interface LockedGoal extends ChangedGoal {
@@ -20,6 +22,11 @@ export interface LockedGoal extends ChangedGoal {
 
 export function ownGoal(userId: string, goalId: string) {
   return and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId));
+}
+
+export async function lockUser(tx: Transaction, userId: string, strength: 'key share' | 'no key update'): Promise<boolean> {
+  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for(strength);
+  return user !== undefined;
 }
 
 async function lockBankAccount(tx: Transaction, userId: string, id: string): Promise<ChosenAccount | undefined> {
@@ -62,6 +69,36 @@ export async function lockGoalForChange(tx: Transaction, userId: string, goalId:
     .where(ownGoal(userId, goalId))
     .for('no key update', { of: savingsGoals });
   return goal;
+}
+
+/**
+ * Locks the goal that takes the bookings and every goal they leave, because a rejection of a goal refers to it. Returns
+ * the goal that takes them.
+ */
+export async function lockGoalsForTagging(
+  tx: Transaction,
+  userId: string,
+  goalId: string | null,
+  bookingIds: readonly string[],
+): Promise<TaggableGoal | undefined> {
+  const left = tx
+    .select({ id: goalBookings.goalId })
+    .from(goalBookings)
+    .where(and(eq(goalBookings.userId, userId), inArray(goalBookings.bookingId, [...bookingIds])));
+  const involved = goalId === null ? inArray(savingsGoals.id, left) : or(eq(savingsGoals.id, goalId), inArray(savingsGoals.id, left));
+  const goals = await tx
+    .select({
+      id: savingsGoals.id,
+      kind: savingsGoals.kind,
+      currency: savingsGoals.currency,
+      accountId: savingsGoals.accountId,
+      archived: sql<boolean>`${savingsGoals.archivedAt} is not null`,
+    })
+    .from(savingsGoals)
+    .where(and(eq(savingsGoals.userId, userId), involved))
+    .orderBy(asc(savingsGoals.id))
+    .for('key share');
+  return goals.find((goal) => goal.id === goalId);
 }
 
 /**

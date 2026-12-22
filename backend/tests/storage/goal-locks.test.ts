@@ -2,10 +2,12 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import type { NewGoal } from '../../src/goals/goal-input';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import { PostgresCategories } from '../../src/storage/postgres-categories';
+import { PostgresGoalTags } from '../../src/storage/postgres-goal-tags';
 import { PostgresGoals } from '../../src/storage/postgres-goals';
 import { PostgresShares } from '../../src/storage/postgres-shares';
 import { PostgresTrackedItemEdits } from '../../src/storage/postgres-tracked-item-edits';
-import { outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
+import { deleteUserWithData } from '../../src/storage/postgres-user-deletion';
+import { type Holder, outcomes, raceWhileHeld } from '../fixtures/held-transaction-race';
 import { waitsOn } from '../fixtures/lock-waits';
 import { type Reader, seedBookings, seedReader } from '../fixtures/read-api-data';
 import { categoryOf } from '../fixtures/share-data';
@@ -21,6 +23,29 @@ const days = [
 
 function onAccount(accountId: string): NewGoal {
   return { kind: 'account', accountId, name: 'Holiday', targetMinor: 50_000n, targetDay: null, startingMinor: 0n };
+}
+
+const fund: NewGoal = {
+  kind: 'elsewhere',
+  currency: 'EUR',
+  name: 'Fund',
+  targetMinor: 50_000n,
+  targetDay: null,
+  startingMinor: 0n,
+};
+
+async function seedGoal({ db }: RaceDatabase, userId: string, input: NewGoal): Promise<string> {
+  const goal = await new PostgresGoals(db).create(userId, input, now);
+  if (typeof goal === 'string') throw new Error(goal);
+  return goal.id;
+}
+
+function tagsOf({ sql }: RaceDatabase, userId: string): Promise<{ booking_id: string; goal_id: string }[]> {
+  return sql`select booking_id, goal_id from goal_bookings where user_id = ${userId} order by booking_id`;
+}
+
+function holdTag(bookingId: string) {
+  return (holder: Holder) => holder`select 1 from goal_bookings where booking_id = ${bookingId} for update`;
 }
 
 describe.skipIf(!databaseAvailable)('goal locks under a repeatable read default', () => {
@@ -105,6 +130,139 @@ describe.skipIf(!databaseAvailable)('goal locks under a repeatable read default'
       );
       expect(outcomes(results)).toEqual(['done', 'done']);
       expect(await sql`select id from savings_goals where user_id = ${alice.userId}`).toEqual([]);
+    });
+  });
+
+  test('tagging a booking while its account is removed answers notFound', async () => {
+    await withRace('tag-remove', async (race, alice) => {
+      const { accountId } = alice.held;
+      const [booking = ''] = await seedBookings(race.sql, accountId, days);
+      const goal = await seedGoal(race, alice.userId, onAccount(accountId));
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from bookings where id = ${booking} for update`,
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, accountId),
+        (db) => new PostgresGoalTags(db).tag(alice.userId, [booking], goal),
+        'commit',
+        waitsOn(race.sql, [
+          'delete bookings (transactionid) behind the holder',
+          'select accounts for key share (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', 'notFound']);
+    });
+  });
+
+  test('tagging a booking while the co-owner becomes a viewer answers notFound and leaves no tag', async () => {
+    await withRace('tag-demote', async (race, alice) => {
+      const { accountId } = alice.held;
+      const bob = await seedReader(shared().app, race.sql, 'tag-demote-bob');
+      await race.sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${bob.userId}, 'owner')`;
+      const [tagged = '', fresh = ''] = await seedBookings(race.sql, accountId, days);
+      const goal = await seedGoal(race, bob.userId, fund);
+      expect(await new PostgresGoalTags(race.db).tag(bob.userId, [tagged], goal)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        holdTag(tagged),
+        (db) => new PostgresShares(db).change('account', alice.userId, accountId, bob.userId, 'viewer'),
+        (db) => new PostgresGoalTags(db).tag(bob.userId, [fresh], goal),
+        'commit',
+        waitsOn(race.sql, [
+          'select goal_bookings for update (transactionid) behind the holder',
+          'select account_access for share (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', 'notFound']);
+      expect(await tagsOf(race, bob.userId)).toEqual([]);
+    });
+  });
+
+  test('tagging a booking while the goal is deleted answers notFound', async () => {
+    await withRace('tag-goal', async (race, alice) => {
+      const [tagged = '', fresh = ''] = await seedBookings(race.sql, alice.held.accountId, days);
+      const goal = await seedGoal(race, alice.userId, fund);
+      expect(await new PostgresGoalTags(race.db).tag(alice.userId, [tagged], goal)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        holdTag(tagged),
+        (db) => new PostgresGoals(db).remove(alice.userId, goal),
+        (db) => new PostgresGoalTags(db).tag(alice.userId, [fresh], goal),
+        'commit',
+        waitsOn(race.sql, [
+          'select goal_bookings for update (transactionid) behind the holder',
+          'select savings_goals for key share (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', 'notFound']);
+    });
+  });
+
+  test('moving a tag away from a goal that is being deleted does not deadlock', async () => {
+    await withRace('move-goal', async (race, alice) => {
+      const [first = '', second = ''] = [...(await seedBookings(race.sql, alice.held.accountId, days))].sort();
+      const left = await seedGoal(race, alice.userId, fund);
+      const next = await seedGoal(race, alice.userId, { ...fund, name: 'Next' });
+      expect(await new PostgresGoalTags(race.db).tag(alice.userId, [first, second], left)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        holdTag(second),
+        (db) => new PostgresGoalTags(db).tag(alice.userId, [first, second], next),
+        (db) => new PostgresGoals(db).remove(alice.userId, left),
+        'commit',
+        waitsOn(race.sql, [
+          'select goal_bookings for update (transactionid) behind the holder',
+          'select savings_goals for update (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', 'done']);
+      expect(await tagsOf(race, alice.userId)).toEqual([first, second].map((booking_id) => ({ booking_id, goal_id: next })));
+    });
+  });
+
+  test("of two tag writes of one user the later moves the earlier's tag and rejects its goal", async () => {
+    await withRace('tag-twice', async (race, alice) => {
+      const [booking = ''] = await seedBookings(race.sql, alice.held.accountId, days);
+      const earlier = await seedGoal(race, alice.userId, fund);
+      const later = await seedGoal(race, alice.userId, { ...fund, name: 'Later' });
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from bookings where id = ${booking} for update`,
+        (db) => new PostgresGoalTags(db).tag(alice.userId, [booking], earlier),
+        (db) => new PostgresGoalTags(db).tag(alice.userId, [booking], later),
+        'commit',
+        waitsOn(race.sql, [
+          'select bookings (transactionid) behind the holder',
+          'select users for no key update (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', 'done']);
+      expect(await tagsOf(race, alice.userId)).toEqual([{ booking_id: booking, goal_id: later }]);
+      expect(await race.sql`select goal_id from goal_rejections where user_id = ${alice.userId}`).toEqual([{ goal_id: earlier }]);
+    });
+  });
+
+  test.each(['goal_bookings', 'goal_rejections'] as const)('deleting a user locks their %s rows before it deletes them', async (table) => {
+    await withRace(`user-${table}`, async (race, alice) => {
+      const { accountId } = alice.held;
+      const bob = await seedReader(shared().app, race.sql, `user-${table}-bob`);
+      await race.sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${bob.userId}, 'owner')`;
+      const ids = await seedBookings(race.sql, accountId, days);
+      const goal = await seedGoal(race, bob.userId, fund);
+      const tags = new PostgresGoalTags(race.db);
+      expect(await tags.tag(bob.userId, ids, goal)).toBe('done');
+      if (table === 'goal_rejections') expect(await tags.tag(bob.userId, ids, null)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from ${holder(table)} where booking_id = ${ids[1] ?? ''} for update`,
+        (db) => db.transaction((tx) => deleteUserWithData(tx, bob.userId), { isolationLevel: 'read committed' }),
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, accountId),
+        'commit',
+        waitsOn(race.sql, [
+          `select ${table} for update (transactionid) behind the holder`,
+          'select accounts for update (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', 'done']);
     });
   });
 });

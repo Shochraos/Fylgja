@@ -26,14 +26,19 @@ export async function lockBookingOwnership(tx: Transaction, userId: string, book
     .for('share');
 }
 
-/** Locks those of the bookings that are on accounts the user owns and returns how many there are. */
-export async function lockOwnedBookings(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<number> {
-  const rows = await tx
-    .select({ id: bookings.id })
+export interface OwnedBooking {
+  readonly id: string;
+  readonly accountId: string;
+  readonly currency: string;
+}
+
+/** Locks and returns those of the bookings that are on accounts the user owns. */
+export function lockOwnedBookings(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<OwnedBooking[]> {
+  return tx
+    .select({ id: bookings.id, accountId: bookings.accountId, currency: bookings.currency })
     .from(bookings)
     .innerJoin(accountAccess, and(eq(accountAccess.accountId, bookings.accountId), ownerOf(userId)))
     .where(inArray(bookings.id, [...bookingIds]))
     .orderBy(asc(bookings.id))
     .for('key share', { of: bookings });
-  return rows.length;
 }

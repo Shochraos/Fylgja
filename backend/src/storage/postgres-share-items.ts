@@ -2,7 +2,7 @@ import { and, eq, type SQL } from 'drizzle-orm';
 import type { AccessRole } from '../access/item-access';
 import type { ShareKind } from '../access/share-rules';
 import type { Transaction } from './database';
-import { removeUserAssignmentsOnAccount } from './postgres-account-assignments';
+import { removeOwnerDataOnAccount } from './postgres-owner-data';
 import { accountAccess, accounts, bankLogins, depotAccess, depots, manualAccountAccess, manualAccounts } from './schema';
 
 export interface NewAccessRow {
@@ -26,7 +26,7 @@ export interface ShareItemTables {
   readonly grantedAt: AccessTable['grantedAt'];
   readonly insert: (tx: Transaction, row: NewAccessRow) => Promise<unknown>;
   readonly holder: (tx: Transaction, itemId: string) => Promise<string | null>;
-  readonly removeAssignments: (tx: Transaction, userId: string, itemId: string) => Promise<void>;
+  readonly removeOwnerData: (tx: Transaction, userId: string, itemId: string) => Promise<void>;
 }
 
 async function accountHolder(tx: Transaction, accountId: string): Promise<string | null> {
@@ -42,7 +42,7 @@ async function noHolder(): Promise<null> {
   return null;
 }
 
-async function noAssignments(): Promise<void> {}
+async function noOwnerData(): Promise<void> {}
 
 const accountTables: ShareItemTables = {
   item: accounts,
@@ -55,7 +55,7 @@ const accountTables: ShareItemTables = {
   grantedAt: accountAccess.grantedAt,
   insert: (tx, { itemId, ...row }) => tx.insert(accountAccess).values({ accountId: itemId, ...row }),
   holder: accountHolder,
-  removeAssignments: removeUserAssignmentsOnAccount,
+  removeOwnerData: removeOwnerDataOnAccount,
 };
 
 const depotTables: ShareItemTables = {
@@ -69,7 +69,7 @@ const depotTables: ShareItemTables = {
   grantedAt: depotAccess.grantedAt,
   insert: (tx, { itemId, ...row }) => tx.insert(depotAccess).values({ depotId: itemId, ...row }),
   holder: noHolder,
-  removeAssignments: noAssignments,
+  removeOwnerData: noOwnerData,
 };
 
 const manualAccountTables: ShareItemTables = {
@@ -83,7 +83,7 @@ const manualAccountTables: ShareItemTables = {
   grantedAt: manualAccountAccess.grantedAt,
   insert: (tx, { itemId, ...row }) => tx.insert(manualAccountAccess).values({ accountId: itemId, ...row }),
   holder: noHolder,
-  removeAssignments: noAssignments,
+  removeOwnerData: noOwnerData,
 };
 
 const tablesByKind: Readonly<Record<ShareKind, ShareItemTables>> = {

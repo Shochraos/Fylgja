@@ -1,3 +1,4 @@
+import type { GoalBooking } from '../storage/postgres-goal-reads';
 import type { GoalView } from './goal-reads';
 
 function amountJson(amount: bigint | null): string | null {
@@ -27,5 +28,19 @@ export function goalJson({ goal, account, progress, tags, rule }: GoalView) {
     planMinor: amountJson(progress.planMinor),
     tags,
     rule,
+  };
+}
+
+export function goalBookingJson(booking: GoalBooking) {
+  return {
+    id: booking.id,
+    account: { id: booking.accountId, displayName: booking.accountName },
+    bookingDate: booking.bookingDate,
+    valueDate: booking.valueDate,
+    amountMinor: booking.amountMinor.toString(),
+    currency: booking.currency,
+    description: booking.description,
+    categoryId: booking.categoryId,
+    source: booking.source,
   };
 }

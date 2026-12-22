@@ -27,6 +27,14 @@ export function limit(fallback: number, max: number) {
     .default(fallback);
 }
 
+const maxPage = 10_000;
+
+export const pageNumber = firstValue
+  .pipe(z.string().regex(/^[1-9][0-9]{0,4}$/))
+  .transform(Number)
+  .pipe(z.number().max(maxPage))
+  .default(1);
+
 function inOrder({ from, to }: { readonly from?: string | undefined; readonly to?: string | undefined }): boolean {
   return from === undefined || to === undefined || from <= to;
 }

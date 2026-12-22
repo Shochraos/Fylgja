@@ -2,84 +2,17 @@ import { describe, expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 import type { ApiServer } from '../fixtures/api-server';
 import { seedUser } from '../fixtures/auth-users';
+import { changed, created, fund, listed, noFigures, onAccount, onBalance, savedMonthly, seedSavings, tag } from '../fixtures/goal-data';
 import { waitingForLocks } from '../fixtures/held-transaction-race';
 import { lockWaits } from '../fixtures/lock-waits';
-import { call, createdId, expectAnswer, missing, newAccount, putEntry, today, tomorrow } from '../fixtures/manual-api';
-import { type Member, member, seedBankAccount, seedBankRead, seedLogin } from '../fixtures/net-worth-data';
-import { grantViewer, type SeededBooking, seedBookings, signedIn } from '../fixtures/read-api-data';
+import { call, expectAnswer, missing, newAccount, putEntry, today, tomorrow } from '../fixtures/manual-api';
+import { type Member, member } from '../fixtures/net-worth-data';
+import { grantViewer, seedBookings, signedIn } from '../fixtures/read-api-data';
 import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
 
-interface GoalJson {
-  readonly id: string;
-  readonly name: string;
-  readonly status: string;
-  readonly [key: string]: unknown;
-}
-
-const noFigures = {
-  savedMinor: null,
-  remainingMinor: null,
-  thisMonthMinor: null,
-  neededPerMonthMinor: null,
-  paceMinor: null,
-  shortfallMinor: null,
-  reachMonth: null,
-  planMinor: null,
-};
-
-const fund = { kind: 'elsewhere', currency: 'EUR', name: 'Fund', targetMinor: '100000', targetDay: null, startingMinor: '0' };
-
-const savedMonthly: readonly SeededBooking[] = [
-  { bookingDate: '2026-09-15', amountMinor: 10_000n },
-  { bookingDate: '2026-10-15', amountMinor: 10_000n },
-  { bookingDate: '2026-11-15', amountMinor: 10_000n },
-  { bookingDate: '2026-12-02', amountMinor: 5_000n },
-];
-
-function onBalance(accountId: string, change: Record<string, unknown> = {}) {
-  return { kind: 'balance', accountId, name: 'Buffer', targetMinor: '200000', targetDay: null, ...change };
-}
-
-function onAccount(accountId: string, change: Record<string, unknown> = {}) {
-  return { kind: 'account', accountId, name: 'Holiday', targetMinor: '50000', targetDay: null, startingMinor: '5000', ...change };
-}
-
-async function created(server: ApiServer, user: Member, body: unknown): Promise<string> {
-  return createdId(await call(server, 'POST', '/api/goals', user.cookie, body));
-}
-
-async function listed(server: ApiServer, user: Member): Promise<GoalJson[]> {
-  const response = await call(server, 'GET', '/api/goals', user.cookie);
-  expect(response.status).toBe(200);
-  return ((await response.json()) as { goals: GoalJson[] }).goals;
-}
-
-async function changed(server: ApiServer, user: Member, id: string, change: unknown): Promise<void> {
-  await expectAnswer(await call(server, 'PATCH', `/api/goals/${id}`, user.cookie, change), 204);
-}
-
 async function refused(server: ApiServer, user: Member, id: string, change: unknown, status: number, reason: string): Promise<void> {
   await expectAnswer(await call(server, 'PATCH', `/api/goals/${id}`, user.cookie, change), status, reason);
-}
-
-/** A bank account read from 1 August to 3 December 2026 that closes at 1,000.00. */
-async function seedSavings(sql: SQL, userId: string, key: string, currency = 'EUR'): Promise<string> {
-  const loginId = await seedLogin(sql, userId, `${key}-login`);
-  const accountId = await seedBankAccount(sql, userId, { loginId, key, currency });
-  await seedBankRead(sql, accountId, {
-    from: '2026-08-01',
-    to: '2026-12-03',
-    closingMinor: 100_000n,
-    currentMinor: 100_000n,
-    finishedAt: '2026-12-04T06:00:00Z',
-  });
-  return accountId;
-}
-
-async function tag(sql: SQL, user: Member, goalId: string, bookingId: string | undefined, source: 'user' | 'rule' = 'user'): Promise<void> {
-  if (bookingId === undefined) throw new Error('no booking');
-  await sql`insert into goal_bookings (user_id, booking_id, goal_id, source) values (${user.userId}, ${bookingId}, ${goalId}, ${source})`;
 }
 
 async function goalCount(sql: SQL, userId: string): Promise<number> {
@@ -410,16 +343,23 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
     await server.sql`insert into account_access (account_id, user_id, role) values (${joint}, ${bob.userId}, 'owner')`;
     const goal = await created(server, alice, onAccount(joint));
     const kept = await created(server, bob, onAccount(joint));
-    const [booking] = await seedBookings(server.sql, joint, savedMonthly);
+    const [booking, other] = await seedBookings(server.sql, joint, savedMonthly);
     await tag(server.sql, alice, goal, booking);
     await tag(server.sql, bob, kept, booking);
+    for (const [user, id] of [
+      [alice, goal],
+      [bob, kept],
+    ] as const)
+      await server.sql`insert into goal_rejections (goal_id, booking_id, user_id) values (${id}, ${other ?? ''}, ${user.userId})`;
     await expectAnswer(await call(server, 'DELETE', `/api/admin/users/${alice.userId}`, await signedIn(server.app, root.id)), 204);
     expect(await goalCount(server.sql, alice.userId)).toBe(0);
     expect(await listed(server, bob)).toMatchObject([{ id: kept, savedMinor: '15000', tags: { user: 1, rule: 0 } }]);
-    const { goals } = server.app;
+    expect(await server.sql`select goal_id from goal_rejections where booking_id = ${other ?? ''}`).toEqual([{ goal_id: kept }]);
+    const { goals, goalTags } = server.app;
     const input = { ...fund, kind: 'elsewhere', targetMinor: 1n, startingMinor: 0n } as const;
     expect(await goals.create(alice.userId, input, new Date())).toBe('userMissing');
     expect(await goals.change(alice.userId, goal, { name: 'Gone' }, new Date())).toBe('userMissing');
     expect(await goals.remove(alice.userId, goal)).toBe('userMissing');
+    expect(await goalTags.tag(alice.userId, [booking ?? ''], null)).toBe('userMissing');
   });
 });

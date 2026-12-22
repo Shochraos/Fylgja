@@ -4,9 +4,9 @@ import { type ChosenAccount, type GoalChangeRefusal, goalChangeRefusal } from '.
 import { canTarget, type GoalChange, type NewGoal } from '../goals/goal-input';
 import { maxGoalsPerUser } from '../goals/goal-kinds';
 import type { Database, Transaction } from './database';
-import { type LockedGoal, lockChosenAccount, lockGoalForChange, lockGoalForRemoval, ownGoal } from './postgres-goal-locks';
+import { type LockedGoal, lockChosenAccount, lockGoalForChange, lockGoalForRemoval, lockUser, ownGoal } from './postgres-goal-locks';
 import { requireReadCommitted } from './read-committed';
-import { savingsGoals, users } from './schema';
+import { savingsGoals } from './schema';
 import { isUuid } from './uuid-text';
 
 export type CreateGoalResult = { readonly id: string } | 'userMissing' | 'notFound' | 'dayInvalid' | 'goalLimitReached';
@@ -18,11 +18,6 @@ export type RemoveGoalResult = 'done' | 'userMissing' | 'notFound';
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
 const noAccount = { accountId: null, manualAccountId: null };
-
-async function lockUser(tx: Transaction, userId: string, strength: 'key share' | 'no key update'): Promise<boolean> {
-  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for(strength);
-  return user !== undefined;
-}
 
 async function goalCount(tx: Transaction, userId: string): Promise<number> {
   const [row] = await tx.select({ n: count() }).from(savingsGoals).where(eq(savingsGoals.userId, userId));

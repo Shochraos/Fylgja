@@ -2,7 +2,7 @@ import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import { type BuiltInCategory, maxCategoriesPerUser, transferCategory } from '../categories/category-rules';
 import type { Database, Transaction } from './database';
-import { lockUserAssignments } from './postgres-assignment-locks';
+import { lockCategoryAssignments } from './postgres-assignment-locks';
 import { lockBookingOwnership, lockOwnedBookings } from './postgres-booking-locks';
 import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';
@@ -165,7 +165,7 @@ export class PostgresCategories {
       if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
       const category = await lockOwnedCategory(tx, userId, id, 'update');
       if (category.kind !== 'owned') return category.kind;
-      await lockUserAssignments(tx, userId, id);
+      await lockCategoryAssignments(tx, userId, id);
       await tx.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, userId)));
       return 'done';
     }, readCommitted);
@@ -180,7 +180,7 @@ export class PostgresCategories {
         if (!(await openUser(tx, userId, 'key share'))) return 'notFound';
         if (categoryId !== null && !(await lockCategory(tx, userId, categoryId))) return 'notFound';
         await lockBookingOwnership(tx, userId, ids);
-        if ((await lockOwnedBookings(tx, userId, ids)) !== ids.length) return 'notFound';
+        if ((await lockOwnedBookings(tx, userId, ids)).length !== ids.length) return 'notFound';
         await lockAssignments(tx, userId, ids);
         if (categoryId === null) {
           await tx.delete(bookingCategories).where(and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, ids)));

@@ -13,6 +13,8 @@ export type GoalRuleState = (typeof goalRuleStates)[number];
 
 export const maxGoalsPerUser = 50;
 
+export const maxTaggedBookings = 500;
+
 export const maxGoalAmount = 10n ** 12n;
 
 export const latestTargetDay = '2099-12-31';

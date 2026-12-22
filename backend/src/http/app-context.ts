@@ -18,6 +18,7 @@ import { PostgresDepotReads } from '../storage/postgres-depot-reads';
 import { PostgresForecastReads } from '../storage/postgres-forecast-reads';
 import { PostgresForecastSettings } from '../storage/postgres-forecast-settings';
 import { PostgresGoalReads } from '../storage/postgres-goal-reads';
+import { PostgresGoalTags } from '../storage/postgres-goal-tags';
 import { PostgresGoals } from '../storage/postgres-goals';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
 import { PostgresLoginRuns } from '../storage/postgres-login-runs';
@@ -70,6 +71,7 @@ export interface AppContext {
   readonly forecastReads: PostgresForecastReads;
   readonly goals: PostgresGoals;
   readonly goalReads: PostgresGoalReads;
+  readonly goalTags: PostgresGoalTags;
   readonly spendingReads: PostgresSpendingReads;
   readonly transactionReads: PostgresTransactionReads;
   readonly shares: PostgresShares;
@@ -144,6 +146,7 @@ export function createAppContext(
     forecastReads: new PostgresForecastReads(db),
     goals: new PostgresGoals(db),
     goalReads: new PostgresGoalReads(db),
+    goalTags: new PostgresGoalTags(db),
     spendingReads: new PostgresSpendingReads(db),
     transactionReads: new PostgresTransactionReads(db),
     shares: new PostgresShares(db),

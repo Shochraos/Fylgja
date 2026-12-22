@@ -188,7 +188,7 @@ export class PostgresShares {
       if (!canGrant(kind, role)) return 'invalidRequest';
       if (locked.role === role) return 'done';
       if (promote && (await ownsIbanElsewhere(tx, target, item))) return 'ibanTracked';
-      if (locked.role === 'owner') await tables.removeAssignments(tx, target, item);
+      if (locked.role === 'owner') await tables.removeOwnerData(tx, target, item);
       await tx
         .update(tables.access)
         .set({ role })
@@ -206,7 +206,7 @@ export class PostgresShares {
       await requireReadCommitted(tx);
       const locked = await lockTarget(tx, tables, { caller, item, target }, false);
       if (locked.kind !== 'locked') return locked.kind;
-      if (locked.role === 'owner') await tables.removeAssignments(tx, target, item);
+      if (locked.role === 'owner') await tables.removeOwnerData(tx, target, item);
       await tx.delete(tables.access).where(accessRow(tables, item, target));
       return 'done';
     }, readCommitted);
