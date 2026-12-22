@@ -53,7 +53,7 @@ describe('day spread and range', () => {
 
 describe('booked entries', () => {
   test('a month with very many bookings of one payee takes time in proportion to them', () => {
-    const bookings = Array.from({ length: 20_000 }, (_, index) => ({
+    const bookings = Array.from({ length: 50_000 }, (_, index) => ({
       ...booking('2026-11-05', -100n, { counterparty: 'Shop' }),
       id: String(index),
     }));

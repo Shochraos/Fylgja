@@ -25,8 +25,9 @@ function stateOf(row: { readonly id: string; readonly isAdmin: boolean; readonly
 }
 
 /**
- * Locks every admin and the target in ID order. `no key update` keeps two such changes apart and does not wait for the
- * open writes of these users, which hold their rows `for key share`; only a deletion needs `update`.
+ * Locks every admin and the target in ID order. `no key update` keeps two such changes apart and does not wait for writes
+ * that hold a user's row `for key share`, such as a category change; it takes its turn with the user's goal writes and
+ * assignments. Only a deletion needs `update`.
  */
 async function lockTarget(tx: Transaction, id: string, strength: 'no key update' | 'update'): Promise<LockedAdmins | undefined> {
   await requireReadCommitted(tx);
@@ -97,8 +98,8 @@ export class PostgresUserAdminStore implements UserAdminStore {
   }
 
   /**
-   * Disables the user in a transaction of its own first: that ends their sessions, so no new write of theirs can hold up
-   * the deletion. A deletion refused after that leaves the user disabled.
+   * Disables the user in a transaction of its own first, which ends their sessions before the deletion waits for the row.
+   * A deletion refused after that leaves the user disabled.
    */
   async deleteUser(id: string, now: Date): Promise<UserDeletion> {
     const disabled = await this.setDisabled(id, true, now);

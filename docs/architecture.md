@@ -80,10 +80,10 @@ Writes that lock rows of several tables take their blocking locks in one order, 
 
 Rules within that order:
 
-- Category assignment and goal tagging lock the caller's owner rows `for share`. Before that they lock the accounts through a join on those rows, as the goal writes do, so a request on an account the caller does not own locks nothing of it.
+- Category assignment and goal tagging lock the caller's owner rows `for share`. Before that they lock the accounts through a join on those rows, as goal creation and goal changes do, so a request on an account the caller does not own locks nothing of it.
 - Category assignments and all goal writes take the caller's `users` row `for no key update` first, so those of one user run one after another, and a share change or a removal waits for one of them at most.
 - A share change or a revoke locks the access row of the user it concerns `for update`, and the removal of an account locks all access rows of that account `for update`.
-- `postgres-user-admin.ts` locks the admins and the user it changes. A change of admin rights or of the disabled state takes `for no key update`, which does not wait for the open writes of these users.
+- `postgres-user-admin.ts` locks the admins and the user it changes. A change of admin rights or of the disabled state takes `for no key update`. It does not wait for writes that hold a user's row `for key share`, such as a category change or a share, and takes its turn with the user's goal writes and assignments.
 - A user deletion first disables the user in a transaction of its own, which ends their sessions. It then takes the same rows `for update`, and that lock serializes the deletions. This module is the only caller of `postgres-user-deletion.ts`.
 - `postgres-booking-locks.ts` holds the locks an assignment and a goal tag take on the bookings, their accounts and the user's owner rows on them. `postgres-assignment-locks.ts` locks a category's assignments with their accounts and bookings.
 - `postgres-account-owner-locks.ts` locks accounts and then their access rows once, in id order, for removal and deletion.
@@ -172,7 +172,7 @@ The access tables `account_access`, `depot_access` and `manual_account_access` r
 
 | Module | What it does |
 | --- | --- |
-| `postgres-tracked-items.ts` | The listing and tracking from it. It re-attaches a detached owned account through `postgres-account-reattach.ts`. |
+| `postgres-tracked-items.ts` | The listing and tracking from it. It re-attaches a detached owned account through `postgres-account-reattach.ts` and deletes the pending entries from before the detach. |
 | `postgres-tracked-item-edits.ts` | Item changes and removal. `postgres-account-removal.ts` removes an account for the caller, and `postgres-account-detach.ts` detaches it and closes its unfinished runs as interrupted. |
 | `postgres-access.ts` | The role of a user on an item. |
 | `postgres-shares.ts` | Lists, grants, changes and revokes access rows of an account, depot or manual account. `access/share-rules.ts` holds the roles per kind and the 20-row limit, `postgres-share-items.ts` the tables per kind. |

@@ -241,7 +241,7 @@ The app container runs as the image's user `bun` with UID and GID 1000, and the 
    chmod 700 /mnt/user/appdata/fylgja/config /mnt/user/appdata/fylgja/postgres
    ```
 
-   Rootless Podman gives the container's users other IDs on your machine. There, create the folders as your own user and set the owner with `podman unshare chown 99:100` followed by both folders.
+   Rootless Podman gives the container's users other IDs on your machine. There, create the folders as your own user, and then set the owner and the mode with `podman unshare chown 99:100` and `podman unshare chmod 700`, each followed by both folders.
 3. Name the user and the folders in `compose.override.yaml`, next to any settings you already keep there:
 
    ```yaml
@@ -367,7 +367,7 @@ Back up three things:
 
 Use a backup whose checkpoints are at most 88 days before today, because the next bank read must start on or before the restored checkpoint. A backup from an older version works too, because the server updates the restored database when it starts.
 
-These steps restore into a second database and then swap the names, so your current data stays until you delete it.
+These steps restore into a second database and then swap the names, so your current database stays until you delete it. Step 4 replaces the current `config.yaml`. Copy that file first if you may want to go back.
 
 1. Stop the server with `docker compose stop app`.
 2. Restore the backup into a new database:

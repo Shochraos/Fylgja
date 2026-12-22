@@ -33,7 +33,7 @@ const adminWrites: readonly (readonly [string, AdminWrite])[] = [
   ['deleteUser', (admin, id) => admin.deleteUser(id, later)],
 ];
 
-/** An open write of the user, such as a goal change: it keeps the user's row from being deleted. */
+/** An open write of the user that holds their row `for key share`, such as a category change. */
 function openWriteOf(userId: string) {
   return (holder: Holder) => holder`select id from users where id = ${userId} for key share`;
 }
@@ -106,14 +106,17 @@ describe.skipIf(!databaseAvailable)('user admin locks', () => {
     });
   });
 
-  test.each(adminWrites.filter(([name]) => name !== 'deleteUser'))('%s does not wait for an open write of the user', async (_, write) => {
-    await withBob(async (race, bob) => {
-      const result = await finishedWhileHeld(race, openWriteOf(bob.id), (db) => write(new PostgresUserAdminStore(db), bob.id));
-      expect(outcomeOf(result)).toBe('done');
-    });
-  });
+  test.each(adminWrites.filter(([name]) => name !== 'deleteUser'))(
+    '%s does not wait for a write that holds the row of the user for key share',
+    async (_, write) => {
+      await withBob(async (race, bob) => {
+        const result = await finishedWhileHeld(race, openWriteOf(bob.id), (db) => write(new PostgresUserAdminStore(db), bob.id));
+        expect(outcomeOf(result)).toBe('done');
+      });
+    },
+  );
 
-  test('a deletion that waits for an open write of the user has already ended their sessions and refuses new ones', async () => {
+  test('a deletion that waits for the row of the user has already ended their sessions and refuses new ones', async () => {
     await withBob(async (race, bob) => {
       const signIn = (token: number) => new PostgresSessionStore(race.db).create(bob.id, new Uint8Array(32).fill(token), later);
       expect(await signIn(1)).toBeDefined();
