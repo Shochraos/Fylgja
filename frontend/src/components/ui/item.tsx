@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 // (stock shadcn pins it to the top); the default row has `gap-3 px-3 py-3` and a border only in the
 // outline variant, and descriptions are `text-xs`.
 // Added size `dense`: `gap-2.5 px-2 py-2` for the rows of the page panels and the calendar's list of entries.
+// Added `clamp` on the description: `false` shows it in full instead of its first two lines.
 function ItemGroup({ className, ...props }: React.ComponentProps<'ul'>) {
   return (
     <ul
@@ -96,12 +97,13 @@ function ItemTitle({ className, ...props }: React.ComponentProps<'div'>) {
   );
 }
 
-function ItemDescription({ className, ...props }: React.ComponentProps<'p'>) {
+function ItemDescription({ className, clamp = true, ...props }: React.ComponentProps<'p'> & { clamp?: boolean }) {
   return (
     <p
       data-slot="item-description"
       className={cn(
-        'line-clamp-2 text-left text-xs leading-normal font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary',
+        'text-left text-xs leading-normal font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary',
+        clamp && 'line-clamp-2',
         className,
       )}
       {...props}

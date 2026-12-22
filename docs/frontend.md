@@ -84,7 +84,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `command` | The category list, in a `popover` | A flat search row with a bottom border. Items look like menu items. |
 | `dropdown-menu` | Account menu, sync menu, row and card menus | Items use `gap-2 px-2 py-1.5` with a muted leading icon and a 44px touch size. |
 | `dialog`, `alert-dialog`, `sheet` | Forms and choices, confirmations, the phone sidebar and the page panel | A confirmation states the consequence, and its button names the action. The overlay dims with a token instead of `bg-black/10`. Titles are semibold. On close, the focus returns to whatever opened it. A dialog scrolls inside the viewport; in the calendar's day dialog only the entries scroll. |
-| `item` | Accounts, entries, category rows, bank rows | A group is a real list (`ul`). The media stays centred in the row. Added size `dense` for the rows of the page panels and the calendar's list of entries. |
+| `item` | Accounts, entries, category rows, bank rows | A group is a real list (`ul`). The media stays centred in the row. Added size `dense` for the rows of the page panels and the calendar's list of entries, and `clamp`, which the calendar's day dialog turns off so that long bank text shows in full. |
 | `empty` | Empty states | The plain icon, not the tinted tile, inside a dashed border. |
 | `toast` | Confirmation after an action, with Undo where it can be undone | Built on Radix Toast instead of sonner, because sonner injects a `<style>` element without a nonce, which the page CSP refuses. |
 | `avatar` | The user | Initials on `bg-secondary`, and an `xl` size for the profile form. Banks have a square `rounded-md` mark with initials instead; use bank logos only if they are licensed. |

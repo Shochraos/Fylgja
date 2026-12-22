@@ -129,7 +129,7 @@ function EntryRow({ entry, title, names, showAccount, showDay, wrapText }: Entry
             ) : null}
           </div>
           {parts.length === 0 && ownDescription === null ? null : (
-            <ItemDescription className={wrapText ? 'line-clamp-none' : undefined}>
+            <ItemDescription clamp={!wrapText}>
               {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
               {parts.map(({ key, node }, index) => (
                 <Fragment key={key}>

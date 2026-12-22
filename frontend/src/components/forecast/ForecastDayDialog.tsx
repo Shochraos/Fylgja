@@ -61,7 +61,7 @@ export function ForecastDayDialog({ day, today, currency, accounts, open, onOpen
           aria-label="Entries"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the entries hold nothing focusable, so without the focus the keyboard could not scroll them.
           tabIndex={0}
-          className="-mx-4 -mb-4 min-h-0 overflow-y-auto px-4 pb-4 focus-visible:-outline-offset-2"
+          className="-mx-4 -mt-2 -mb-4 min-h-0 overflow-y-auto rounded-b-xl px-4 pt-2 pb-4 focus-visible:-outline-offset-2"
         >
           {booked ? (
             <>
