@@ -15,8 +15,9 @@ import { showToast } from './toast';
 // own and shows "Confirmed" without an Undo. A later write replaces the toast
 // and its Undo (ruling 14), and the toast of an earlier one that answers late
 // is dropped. Undo hands the focus to the caller with the restored rows, since
-// the closing toast takes it along. Creating from the search text adds the category in the hue furthest
-// from the own categories' hues (`freeHue`), then assigns it.
+// the closing toast takes it along. Creating from the search text adds the
+// category in the hue furthest from the own categories' hues (`freeHue`), then
+// assigns it.
 
 /** A booked row as it was before the assignment. */
 export interface AssignedRow {
@@ -74,10 +75,10 @@ function confirmedText(count: number): string {
   return count === 1 ? 'Confirmed' : `${count} confirmed`;
 }
 
-/** The toast after some or all of `total` bookings failed to move. */
-export function failedText(outcome: Pick<AssignmentOutcome, 'saved' | 'error'>, total: number): string {
+/** The toast after some or all of `total` bookings failed to be `done`. */
+function failedText(done: 'moved' | 'confirmed', outcome: Pick<AssignmentOutcome, 'saved' | 'error'>, total: number): string {
   const message = messageFor(outcome.error?.reason ?? 'unknown');
-  return outcome.saved === 0 ? `Nothing was moved. ${message}` : `${outcome.saved} of ${total} moved. ${message}`;
+  return outcome.saved === 0 ? `Nothing was ${done}. ${message}` : `${outcome.saved} of ${total} ${done}. ${message}`;
 }
 
 const bookingsIn = (groups: readonly Assignment[]) => groups.flatMap(({ bookings }) => bookings);
@@ -117,7 +118,7 @@ export function useCategoryAssignment(categories: readonly Category[], returnFoc
     const bookings = bookingsIn(groups);
     const outcome = await tracked(bookings, () => save(groups));
     if (outcome === null || outcome.failed === 0 || ticket !== latest.current) return;
-    showToast({ title: failedText(outcome, bookings.length), tone: 'failure' });
+    showToast({ title: failedText('moved', outcome, bookings.length), tone: 'failure' });
   }
 
   async function moveNow(rows: readonly AssignedRow[], target: AssignTarget, ticket: number): Promise<AssignmentOutcome | null> {
@@ -129,7 +130,7 @@ export function useCategoryAssignment(categories: readonly Category[], returnFoc
     const action =
       back.length === 0 ? {} : { action: { label: 'Undo', onAction: () => void undo(back), returnFocus: () => returnFocus(restoredRows) } };
     if (outcome.failed === 0) showToast({ title: movedText(rows.length, target), tone: 'success', ...action });
-    else showToast({ title: failedText(outcome, rows.length), tone: 'failure', ...action });
+    else showToast({ title: failedText('moved', outcome, rows.length), tone: 'failure', ...action });
     return outcome;
   }
 
@@ -146,7 +147,7 @@ export function useCategoryAssignment(categories: readonly Category[], returnFoc
     const outcome = await tracked(idsOf(rows), () => save(groups));
     if (outcome === null || ticket !== latest.current) return outcome;
     if (outcome.failed === 0) showToast({ title: confirmedText(rows.length), tone: 'success' });
-    else showToast({ title: failedText(outcome, rows.length), tone: 'failure' });
+    else showToast({ title: failedText('confirmed', outcome, rows.length), tone: 'failure' });
     return outcome;
   }
 

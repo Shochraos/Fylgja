@@ -151,7 +151,7 @@ test.describe('automatic categories in the transactions table', () => {
 
     failing = true;
     await pressWith(page, confirm(page, 'Bookshop Example'), 'Enter');
-    await expectToast(page, `Nothing was moved. ${messageFor('internalError')}`);
+    await expectToast(page, `Nothing was confirmed. ${messageFor('internalError')}`);
     await expect(undo(page)).toHaveCount(0);
     await expect(badge(page, 'Bookshop Example')).toBeVisible();
     await expect(confirm(page, 'Bookshop Example')).not.toHaveAttribute('aria-disabled');
@@ -193,6 +193,36 @@ test.describe('automatic categories in the transactions table', () => {
       ['Eating out', null, 'Transport'].map((name) => ({ bookings: [cinema.id], categoryId: name === null ? null : categoryId(name) })),
     );
     expect(api.categories.refusals().size).toBe(0);
+  });
+
+  test('a row that a later read drops leaves the focus and the page where they are', async ({ page }) => {
+    let dropped = false;
+    const { handlers } = sortingApi({ today, sorted });
+    const list = handlers['GET /api/transactions'] as MockHandler;
+    await openPage(page, {
+      ...handlers,
+      'GET /api/transactions': async (request) => {
+        const reply = await list(request);
+        const answer = reply.json as TransactionsResponse;
+        const kept = answer.transactions.filter(({ description }) => !dropped || description !== 'Pizzeria Beispiel');
+        return { ...reply, json: { ...answer, transactions: kept } satisfies TransactionsResponse };
+      },
+    });
+    await picker(page, 'Pizzeria Beispiel').click();
+    await options(page).filter({ hasText: 'Housing' }).click();
+    await expectToast(page, 'Moved to Housing');
+    await expect(picker(page, 'Pizzeria Beispiel')).toBeFocused();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    // An empty place: nothing there takes the focus.
+    await page.getByRole('main').click({ position: { x: 4, y: 4 } });
+    const focusedBody = () => page.evaluate(() => document.activeElement === document.body);
+    expect(await focusedBody()).toBe(true);
+
+    dropped = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect(bodyRows(page)).toHaveCount(24);
+    expect(await focusedBody()).toBe(true);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
   test('a suggestion of a category that is gone shows no chip', async ({ page }) => {
@@ -285,7 +315,7 @@ test.describe('automatic categories in the transactions table', () => {
     await expect(button).toHaveCount(0);
     for (const text of ['Rent November', 'Bookshop Example', 'Testkleidung Shop']) await rowOf(page, text).getByRole('checkbox').check();
     await button.click();
-    await expectToast(page, `2 of 3 moved. ${messageFor('internalError')}`);
+    await expectToast(page, `2 of 3 confirmed. ${messageFor('internalError')}`);
     await expect(undo(page)).toHaveCount(0);
     await expect(bar.getByText('5 selected', { exact: true })).toBeVisible();
     expect(assigned(writes)).toEqual([
@@ -360,6 +390,8 @@ test('on a tablet a long category name leaves the description readable', async (
   });
   await expect(chip(page, 'Hardware Example Store')).toHaveText(`${long}?`);
   await expectPicker(page, 'Rent November', long);
+  for (const text of ['Hardware Example Store', 'Rent November'])
+    await expect(rowOf(page, text).getByTitle(long, { exact: true }).filter({ visible: true })).toHaveText(long);
   const description = await rowOf(page, 'Rent November').getByRole('cell').nth(2).boundingBox();
   expect(description?.width).toBeGreaterThan(250);
   const overflow = await card(page)
