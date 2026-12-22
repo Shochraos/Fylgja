@@ -9,7 +9,7 @@ import { lockOwnedCopy } from './postgres-account-reattach';
 import { hasPostgresError } from './postgres-errors';
 import { grantHolderOwnership } from './postgres-ownership-rows';
 import { requireReadCommitted } from './read-committed';
-import { accountAccess, accounts, bankLoginListing, bankLogins, depotAccess, depots } from './schema';
+import { accountAccess, accounts, bankLoginListing, bankLogins, depotAccess, depots, pendingBookings } from './schema';
 import { trackingLockQuery, tryLoginLock } from './sync-locks';
 import { isStoredUuid, isUuid } from './uuid-text';
 
@@ -202,6 +202,8 @@ export class PostgresTrackedItems {
       if (copy.kind === 'reattach') {
         const attached = await tx.update(accounts).set({ loginId }).where(eq(accounts.id, copy.id)).returning({ id: accounts.id });
         requireValid(attached.length === 1, 'stateWriteFailed');
+        // They are from before the detach; the next sync stores the current ones.
+        await tx.delete(pendingBookings).where(eq(pendingBookings.accountId, copy.id));
         return { kind: 'tracked', id: copy.id } as const;
       }
       const kind = input.kind ?? accountKindOf(entry.bankKind);

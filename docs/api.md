@@ -1175,7 +1175,7 @@ When a co-owner is demoted to viewer or revoked, their categories and goal tags 
 | Its last owner removes it, deletes its bank login or is deleted | It is deleted with its history; viewers do not keep it. |
 
 - **A detached account** keeps its bookings, balances, checkpoint and its co-owners' categories, goals and goal tags. No bank login syncs it, no run reads it and its `synced` is `false`. An unfinished run of it is closed as interrupted.
-- **Its pending entries** no longer count or show, because no sync replaces them any more. Only `GET /api/accounts/:id/pending` still answers those of the last read.
+- **Its pending entries** no longer count or show, because no sync replaces them any more. Only `GET /api/accounts/:id/pending` still answers those of the last read, until you [track the account again](#sync-a-detached-account-again).
 - **Deleting a user** also deletes every detached account that user was the last owner of.
 - **Depots and manual accounts** have one owner, so deleting them, their bank login or their owner deletes them for their viewers too.
 - **A share whose sharer was deleted** stays, with `sharedBy: null`.
@@ -1187,7 +1187,7 @@ When a co-owner is demoted to viewer or revoked, their categories and goal tags 
 
 What to expect:
 
-- The answer carries that account's `id`. Its name, kind, history and checkpoint stay, and the `displayName` and `kind` of the request change nothing, though both must still be valid.
+- The answer carries that account's `id`. Its name, kind, history and checkpoint stay, and the `displayName` and `kind` of the request change nothing, though both must still be valid. Its old pending entries are deleted, and the next sync brings the current ones.
 - It counts toward the 10 accounts of the login. The next sync continues from its checkpoint, as long as that lies at most 88 days before today.
 - While a bank login syncs an account you own with that IBAN, for example a joint account that another co-owner syncs, the listing shows the entry as tracked and tracking answers `alreadyTracked`.
 
