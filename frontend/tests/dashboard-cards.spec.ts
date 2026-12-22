@@ -14,8 +14,9 @@ import {
   type MonthlySpendingResponse,
   type OverviewResponse,
   type SpendingTotal,
+  type TransactionsResponse,
 } from './support/fixtures';
-import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, mockApi } from './support/mock-api';
+import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 import { cardOf, sentLayout, storedViews, viewWrites } from './support/stored-views';
 
 // The dashboard's cards under Add card against the mocked API on a pinned
@@ -441,3 +442,172 @@ test.describe('Category', () => {
     await expect(region(page, 'Category').getByRole('alert')).toContainText('Category could not be loaded', { timeout: 15_000 });
   });
 });
+
+test.describe('To sort', () => {
+  const toSortCard = (step = 0): AddedCard => ({ id: 'to-sort', type: 'toSort', w: 4, step });
+  const table = (page: Page) => region(page, 'Transactions');
+  const heading = (page: Page) => table(page).getByRole('heading', { name: 'Transactions' });
+  const noCategory = (page: Page) => table(page).getByRole('radio', { name: /^No category/ });
+
+  /** The transactions route with `uncategorized` bookings to sort this month. */
+  const counting =
+    (uncategorized: number): MockApi[string] =>
+    async (request) => {
+      const reply = await answer(request);
+      return ok({ ...(reply.json as TransactionsResponse), uncategorized } satisfies TransactionsResponse);
+    };
+  function answer(request: MockRequest) {
+    const handler = categoryApi({ today }).handlers['GET /api/transactions'];
+    if (handler === undefined) throw new Error('The category mock answers GET /api/transactions.');
+    return handler(request);
+  }
+
+  /** The heading holds the focus and stands below the page header, inside the window. */
+  async function expectAtTable(page: Page) {
+    await expect(noCategory(page)).toBeChecked();
+    await expect(heading(page)).toBeFocused();
+    await expect(page).toHaveURL('/categories');
+    await expect(page.getByRole('status', { name: /, loading$/ })).toHaveCount(0);
+    await expect.poll(async () => (await heading(page).boundingBox())?.y ?? -1).toBeLessThan(150);
+    expect((await heading(page).boundingBox())?.y).toBeGreaterThan(56);
+  }
+
+  test('counts what the Categories filter lists, and its link opens the filtered table', async ({ page }) => {
+    const api = await openDashboard(page, null);
+    await addCard(page, 'To sort');
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'to-sort')).toMatchObject({ type: 'toSort', w: 4, step: 0 });
+
+    const card = region(page, 'To sort');
+    await expect(card.getByText('9 bookings without a category', { exact: true })).toBeVisible();
+    await expect(card.getByRole('listitem')).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await card.getByRole('link', { name: 'Sort them' }).click();
+    await expectAtTable(page);
+    await expect(noCategory(page)).toHaveText('No category 9');
+  });
+
+  test('the large size lists the newest five of them', async ({ page }) => {
+    await openDashboard(page, layoutWith(toSortCard()));
+    await startEditing(page);
+    await chooseInMenu(page, 'To sort', 'Taller');
+    await expect(liveRegion(page)).toHaveText('To sort set to size Large.');
+    await toolbar(page).getByRole('button', { name: 'Done' }).click();
+
+    const card = region(page, 'To sort');
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(card.getByRole('listitem').first()).toContainText('Interest Alpha Savings Account');
+    await expect(card.getByRole('listitem').last()).toContainText('Rent December');
+    // The card says what its rows have in common, so no row repeats it.
+    await expect(card.getByRole('listitem').getByText('No category')).toHaveCount(0);
+  });
+
+  test('one booking, none in a synced month, and none in a month not fully synced', async ({ page }) => {
+    let uncategorized = 1;
+    let overview = overviewCovering('2026-06-01', '2026-12-13');
+    await openDashboard(page, layoutWith(toSortCard(1)), {
+      'GET /api/overview': () => ok(overview),
+      'GET /api/transactions': (request) =>
+        uncategorized === 0
+          ? ok({ transactions: [], uncategorized, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse)
+          : counting(uncategorized)(request),
+    });
+    const card = region(page, 'To sort');
+    await expect(card.getByText('1 booking without a category', { exact: true })).toBeVisible();
+
+    uncategorized = 0;
+    await page.reload();
+    await expect(card.getByText('Every booking has a category', { exact: true })).toBeVisible();
+    await expect(card.getByRole('link')).toHaveCount(0);
+    await expect(card.getByRole('listitem')).toHaveCount(0);
+    await expect(card.getByText(/^Synced from/)).toHaveCount(0);
+
+    overview = overviewCovering('2026-06-01', '2026-12-05');
+    await page.reload();
+    await expect(card.getByText('Every booking has a category', { exact: true })).toBeVisible();
+    await expect(card.getByText('Synced from 1 June to 5 December. Totals cover only those days.')).toBeVisible();
+  });
+
+  test('a failed read shows the error, and Try again reads again', async ({ page }) => {
+    let failing = true;
+    await openDashboard(page, layoutWith(toSortCard()), {
+      'GET /api/transactions': (request) => (failing && request.query.filter === 'uncategorized' ? failed : answer(request)),
+    });
+    const card = region(page, 'To sort');
+    await expect(card.getByRole('alert')).toContainText('Bookings to sort could not be loaded', { timeout: 15_000 });
+    failing = false;
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card.getByText('9 bookings without a category', { exact: true })).toBeVisible();
+  });
+
+  test('hidden amounts mask the rows', async ({ page }) => {
+    await openDashboard(page, layoutWith(toSortCard(1)), hiddenAmounts);
+    await expect(region(page, 'To sort').getByRole('listitem')).toHaveCount(5);
+    await expect(region(page, 'To sort').getByText('••••', { exact: true })).toHaveCount(5);
+  });
+
+  test('a visit through the link while Categories is open starts the table over, and any other value changes nothing', async ({ page }) => {
+    await openDashboard(page, null);
+    const visit = (search: string) => page.evaluate((query) => window.history.pushState({}, '', `/categories${query}`), search);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto('/categories?filter=uncategorized');
+    await expectAtTable(page);
+
+    // Another month, filter and search, then the link again.
+    await region(page, 'Where the money went').getByRole('combobox', { name: 'Period' }).click();
+    await page.getByRole('option', { name: 'November 2026' }).click();
+    await table(page).getByRole('radio', { name: /^All/ }).click();
+    await table(page).getByRole('searchbox', { name: 'Search transactions' }).fill('Testmarkt');
+    await expect(table(page).getByRole('radio', { name: /^All/ })).toHaveText('All 7');
+    await visit('?filter=uncategorized');
+    await expectAtTable(page);
+    await expect(table(page).getByRole('searchbox', { name: 'Search transactions' })).toHaveValue('');
+    await expect(noCategory(page)).toHaveText('No category 9');
+
+    // Later reads leave the reader where they are.
+    await page.keyboard.press('Tab');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await region(page, 'Where the money went').getByRole('tab', { name: 'Ranking' }).click();
+    await expect(region(page, 'Where the money went').getByRole('tab', { name: 'Ranking' })).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+    await page.goto('/categories?filter=pending');
+    await expect(table(page).getByRole('radio', { name: /^All/ })).toBeChecked();
+    await expect(heading(page)).not.toBeFocused();
+  });
+});
+
+for (const width of [1100, 390]) {
+  test(`at ${width} px the cards at their narrowest widths and largest sizes do not scroll sideways`, async ({ page }) => {
+    const housing = fixtureCategories.categories.find(({ name }) => name === 'Housing')?.id ?? '';
+    const name = 'Accumulating Worldwide Small-Capitalisation Sustainable-Equities Fund';
+    const { statement } = fixtureDepotLatest;
+    if (statement === null) throw new Error('The fixture depot has a statement.');
+    await openDashboard(
+      page,
+      layoutWith(
+        { id: 'depot-1', type: 'depot', w: 4, step: 2, depot: fixtureDepotId },
+        { id: 'category-1', type: 'category', w: 4, step: 2, category: housing },
+        { id: 'to-sort', type: 'toSort', w: 4, step: 1 },
+      ),
+      {
+        'GET /api/depots/:id/latest': () =>
+          ok({ statement, holdings: fixtureDepotLatest.holdings.map((holding) => ({ ...holding, name })) } satisfies DepotLatestResponse),
+      },
+    );
+    // Just above the 48rem of main content width where the wide grid starts, and a phone.
+    await page.setViewportSize({ width, height: 900 });
+    await expect(main(page).getByRole('status', { name: /, loading$/ })).toHaveCount(0);
+    const cards = ['Alpha Depot', 'Housing', 'To sort'].map((title) => region(page, title));
+    for (const card of cards) {
+      expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    }
+    // A long name wraps instead of being cut.
+    const title = region(page, 'Alpha Depot').getByText(name).first();
+    expect(await title.evaluate((element) => (element.parentElement?.scrollWidth ?? 0) <= (element.parentElement?.clientWidth ?? 0))).toBe(
+      true,
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}

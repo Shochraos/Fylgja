@@ -18,7 +18,8 @@ type Entry = RecentTransactions['transactions'][number];
 
 interface TransactionEntriesProps {
   readonly entries: readonly Entry[];
-  readonly categories: Categories;
+  /** The user's categories; `null` leaves a booking's category out, where the card says what all rows have. */
+  readonly categories: Categories | null;
   /** Whether any account the list reads was ever read completely: an empty list then has no entries yet. */
   readonly synced: boolean;
   /** Whether each row names its account; a card of one account leaves it out. */
@@ -33,7 +34,7 @@ export function TransactionEntries({ entries, categories, synced, showAccount = 
       </CardContent>
     );
   }
-  const names = new Map(categories.categories.map(({ id, name }) => [id, name]));
+  const names = categories === null ? null : new Map(categories.categories.map(({ id, name }) => [id, name]));
   return (
     <ul className="flex flex-col px-2">
       {entries.map((entry) => (
@@ -68,7 +69,7 @@ function metaParts(day: string | null, account: string | null, category: string 
 
 interface EntryRowProps {
   readonly entry: Entry;
-  readonly names: ReadonlyMap<string, string>;
+  readonly names: ReadonlyMap<string, string> | null;
   readonly showAccount: boolean;
 }
 
@@ -81,7 +82,8 @@ function EntryRow({ entry, names, showAccount }: EntryRowProps) {
   const rises = BigInt(entry.amountMinor) > 0n;
   const amount = signed(entry.amountMinor, entry.currency);
   // Pending entries cannot carry a category, so their line names none.
-  const category = entry.kind === 'booked' ? (entry.categoryId === null ? null : (names.get(entry.categoryId) ?? null)) : undefined;
+  const category =
+    entry.kind === 'booked' && names !== null ? (entry.categoryId === null ? null : (names.get(entry.categoryId) ?? null)) : undefined;
   const parts = metaParts(day === null ? null : formatDay(day, locale, today), showAccount ? entry.account.displayName : null, category);
 
   return (

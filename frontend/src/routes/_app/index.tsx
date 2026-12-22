@@ -12,6 +12,7 @@ import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
 import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
+import { ToSortCard } from '@/components/dashboard/ToSortCard';
 import { UpcomingCard } from '@/components/dashboard/UpcomingCard';
 import { CardGrid } from '@/components/layout/CardGrid';
 import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
@@ -190,8 +191,8 @@ function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: str
 }
 
 /**
- * What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their
- * own, and a bound card nothing once its item is not among `items`, so the next Done leaves it out.
+ * What a dashboard card shows; the cards on the user's own bookings show nothing to a user without a bank account of
+ * their own, and a bound card nothing once its item is not among `items`, so the next Done leaves it out.
  */
 function dashboardCard(
   card: LayoutCard,
@@ -225,6 +226,8 @@ function dashboardCard(
       const gone = items.categories !== undefined && category === undefined;
       return gone || !ownsBankAccount(overview) ? null : <CategoryCard category={category} overview={overview} step={card.step} />;
     }
+    case 'toSort':
+      return ownsBankAccount(overview) ? <ToSortCard overview={overview} step={card.step} /> : null;
     default:
       return null;
   }
