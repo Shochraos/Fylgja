@@ -138,6 +138,7 @@ describe('Dockerfile', () => {
     expect(argsIn(mlStage, 'RUN')).toEqual([
       installPython,
       'UV_PROJECT_ENVIRONMENT=/app/ml UV_PYTHON=/usr/bin/python3 UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --no-editable --compile-bytecode',
+      'find /app/ml -type d -name tests -prune -exec rm -rf {} +',
       'chmod -R a+rX /app/ml',
     ]);
     expect(mlStage.at(-1)).toEqual({ keyword: 'RUN', args: 'chmod -R a+rX /app/ml' });

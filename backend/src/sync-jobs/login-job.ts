@@ -28,8 +28,10 @@ export interface LoginJobDeps {
   readonly transport: () => FinTSTransport;
   readonly clock: () => Date;
   readonly loadStores?: typeof loadLoginStores;
+  /** The newest stored bank read of any account, asked before a sync starts, so that the hook can tell what is new. */
+  readonly newestRun?: () => Promise<number>;
   /** Runs after a sync that read its accounts, before the run is recorded as finished; a failure in it changes nothing. */
-  readonly afterSync?: (loginId: string) => Promise<void>;
+  readonly afterSync?: (loginId: string, afterRun: number | null) => Promise<void>;
   readonly debug?: (block: string) => void;
 }
 
@@ -130,9 +132,19 @@ async function runWithStoredLogin(
   return kind === 'listing' ? runListing(deps, loginId, connected) : runSync(deps, loginId, connected);
 }
 
-async function runAfterSync(deps: LoginJobDeps, loginId: string): Promise<void> {
+/** Null when it is unknown; a sync runs without it. */
+async function newestRunBefore(deps: LoginJobDeps, kind: RunKind): Promise<number | null> {
+  if (kind !== 'sync') return null;
   try {
-    await deps.afterSync?.(loginId);
+    return (await deps.newestRun?.()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function runAfterSync(deps: LoginJobDeps, loginId: string, afterRun: number | null): Promise<void> {
+  try {
+    await deps.afterSync?.(loginId, afterRun);
   } catch {}
 }
 
@@ -145,6 +157,7 @@ function writeDebug(deps: LoginJobDeps, kind: RunKind, loginId: string, summary:
 
 export async function runLoginJob(deps: LoginJobDeps, loginId: string, kind: RunKind): Promise<RunSummary> {
   const trace = deps.debug === undefined ? undefined : new RunTraceRecorder();
+  const afterRun = await newestRunBefore(deps, kind);
   let summary: RunSummary;
   try {
     await deps.runs.start(loginId, kind, deps.clock());
@@ -152,7 +165,7 @@ export async function runLoginJob(deps: LoginJobDeps, loginId: string, kind: Run
   } catch {
     summary = unexpected;
   }
-  if (kind === 'sync' && hasRead(summary)) await runAfterSync(deps, loginId);
+  if (kind === 'sync' && hasRead(summary)) await runAfterSync(deps, loginId, afterRun);
   try {
     await deps.runs.finish(loginId, summary, deps.clock());
   } catch {}

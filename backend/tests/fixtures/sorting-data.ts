@@ -1,5 +1,6 @@
 import type { SQL } from 'bun';
-import type { AssignmentSource } from '../../src/categories/sorting-kinds';
+import { type AssignmentSource, neededPayees } from '../../src/categories/sorting-kinds';
+import { seedRun } from './read-api-data';
 
 export async function seedCategory(sql: SQL, userId: string, name: string): Promise<string> {
   const [row]: { id: string }[] = await sql`insert into categories (user_id, name, hue) values (${userId}, ${name}, 225) returning id`;
@@ -53,4 +54,14 @@ export function suggestionsOf(sql: SQL, userId: string): Promise<{ booking_id: s
 
 export function assignmentsOf(sql: SQL, userId: string): Promise<{ booking_id: string; category_id: string; source: string }[]> {
   return sql`select booking_id, category_id, source from booking_categories where user_id = ${userId} order by booking_id collate "C"`;
+}
+
+/** Twenty payees on the account that the user sorted by hand, by turns into the two categories: enough for the model to run. */
+export async function seedSortedPayees(sql: SQL, userId: string, accountId: string, first: string, second: string): Promise<void> {
+  const runId = await seedRun(sql, accountId);
+  for (let index = 0; index < neededPayees; index += 1) {
+    const id = `payee-${userId}-${index}`;
+    await seedNamed(sql, accountId, runId, [{ id, counterparty: `Shop ${String.fromCharCode(97 + index)}` }]);
+    await seedAssigned(sql, userId, id, index % 2 === 0 ? first : second, 'user');
+  }
 }

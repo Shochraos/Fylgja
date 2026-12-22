@@ -1,19 +1,25 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseServeArgs, serve, serverPort, startScheduler } from '../../scripts/serve';
+import { newSessionToken } from '../../src/auth/session-token';
 import { configProblemMessage } from '../../src/config/config-messages';
 import { serverMessages } from '../../src/http/server-messages';
 import type { ServerSettings } from '../../src/http/server-settings';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import { waitingForDatabase } from '../../src/storage/database-wait';
+import { PostgresSessionStore } from '../../src/storage/postgres-sessions';
 import { withOfflineContext } from '../fixtures/api-routes';
 import { newConfigStore } from '../fixtures/config-store';
 import { databaseEnv } from '../fixtures/database-env';
-import { newKey } from '../fixtures/postgres-store';
+import { seedBareUser } from '../fixtures/held-data';
+import { seedBankAccount } from '../fixtures/net-worth-data';
+import { newKey, withClient } from '../fixtures/postgres-store';
+import { seedRun } from '../fixtures/read-api-data';
 import { testSessionPassphrase } from '../fixtures/session-passphrase';
+import { seedCategory, seedNamed, seedSortedPayees } from '../fixtures/sorting-data';
 import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 import { unusedDatabase } from '../fixtures/unused-database';
 
@@ -340,4 +346,58 @@ describe.skipIf(!databaseAvailable)('serve', () => {
     },
     60_000,
   );
+
+  test('a stop while the category model runs ends within the limit, leaves no program and stores nothing', async () => {
+    const pidFile = join(folder, 'pid');
+    const mlPython = join(folder, 'python');
+    await writeFile(mlPython, `#!/bin/sh\necho $$ > ${pidFile}\nexec sleep 60\n`);
+    await chmod(mlPython, 0o700);
+    await withTestDatabase(async (database) => {
+      const db = openDatabase(database);
+      const port = freePort();
+      const settings: ServerSettings = {
+        database,
+        sessionKey: await newKey(),
+        publicUrl: undefined,
+        trustedProxies: [],
+        configPath: '',
+        mlPython,
+      };
+      const stop = Promise.withResolvers<void>();
+      const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+      try {
+        await withClient(database, async (sql) => {
+          const userId = await seedBareUser(sql, 'alice');
+          const accountId = await seedBankAccount(sql, userId, { loginId: null, key: 'main' });
+          await seedSortedPayees(sql, userId, accountId, await seedCategory(sql, userId, 'Food'), await seedCategory(sql, userId, 'Rent'));
+          await seedNamed(sql, accountId, await seedRun(sql, accountId), [{ id: 'open', counterparty: 'New one' }]);
+          const { token, hash } = newSessionToken();
+          await new PostgresSessionStore(db).create(userId, hash, new Date());
+
+          const running = serve(db, settings, await newConfigStore(), { stopped: stop.promise, requested: () => false }, port);
+          const origin = `http://127.0.0.1:${port}`;
+          await waitForHealth(`${origin}/api/health`);
+          const headers = { cookie: `fylgja_session=${token}`, origin, 'content-type': 'application/json' };
+          expect((await fetch(`${origin}/api/categories/sorting/run`, { method: 'POST', headers })).status).toBe(202);
+          let pid = 0;
+          for (let attempt = 0; attempt < 500 && pid === 0; attempt += 1) {
+            pid = Number(await readFile(pidFile, 'utf8').catch(() => ''));
+            await Bun.sleep(10);
+          }
+          expect(() => process.kill(pid, 0)).not.toThrow();
+          stop.resolve();
+          expect(await Promise.race([running, Bun.sleep(5_000).then(() => 'timeout' as const)])).toBe(0);
+          expect(() => process.kill(pid, 0)).toThrow();
+          expect(await sql`select count(*)::int as n from category_sorting`).toEqual([{ n: 0 }]);
+          expect(stderr.mock.calls).toEqual([]);
+        });
+      } finally {
+        stdout.mockRestore();
+        stderr.mockRestore();
+        stop.resolve();
+        await closeDatabase(db);
+      }
+    });
+  }, 60_000);
 });

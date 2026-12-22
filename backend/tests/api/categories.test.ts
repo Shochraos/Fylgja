@@ -109,8 +109,11 @@ describe.skipIf(!databaseAvailable)('categories', () => {
     expect([...routes].sort()).toEqual([
       'DELETE /api/categories/:id',
       'GET /api/categories',
+      'GET /api/categories/sorting',
       'PATCH /api/categories/:id',
+      'PATCH /api/categories/sorting',
       'POST /api/categories',
+      'POST /api/categories/sorting/run',
       'PUT /api/categories/assignments',
     ]);
     const requests: [Method, string, unknown][] = [
@@ -119,6 +122,9 @@ describe.skipIf(!databaseAvailable)('categories', () => {
       ['PATCH', `/api/categories/${missing}`, { name: 'Food' }],
       ['DELETE', `/api/categories/${missing}`, undefined],
       ['PUT', '/api/categories/assignments', { bookings: ['x'], categoryId: null }],
+      ['GET', '/api/categories/sorting', undefined],
+      ['PATCH', '/api/categories/sorting', { enabled: false }],
+      ['POST', '/api/categories/sorting/run', undefined],
     ];
     for (const [method, path, body] of requests)
       await expectAnswer(await call(server, method, path, undefined, body), 401, 'signInRequired');

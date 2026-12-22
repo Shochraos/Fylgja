@@ -9,6 +9,7 @@ import type { ApiEnv } from '../../src/http/api-env';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
+import type { CategoryModel } from '../../src/ml/category-model';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { offlineBankTransport } from './api-routes';
@@ -29,8 +30,12 @@ export interface ApiServerOptions {
   readonly configWrite?: ConfigWriter;
   readonly oidcClient?: OidcClient;
   readonly bankTransport?: () => FinTSTransport;
+  readonly categoryModel?: CategoryModel;
+  readonly sortingWaitMs?: number;
+  readonly log?: (line: string) => void;
 }
 
+const sorterSettleMs = 5_000;
 const runSettleMs = 30_000;
 
 export interface ApiServer {
@@ -65,7 +70,18 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-type AppContextOptions = Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'configWrite' | 'oidcClient' | 'bankTransport'>;
+type SorterOptions = Pick<ApiServerOptions, 'categoryModel' | 'sortingWaitMs' | 'log'>;
+
+type AppContextOptions = SorterOptions &
+  Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'configWrite' | 'oidcClient' | 'bankTransport'>;
+
+function sorterOptions({ categoryModel, sortingWaitMs, log }: SorterOptions): SorterOptions {
+  return {
+    ...(categoryModel === undefined ? {} : { categoryModel }),
+    ...(sortingWaitMs === undefined ? {} : { sortingWaitMs }),
+    ...(log === undefined ? {} : { log }),
+  };
+}
 
 async function withContext(
   options: AppContextOptions,
@@ -80,6 +96,7 @@ async function withContext(
       publicUrl: undefined,
       trustedProxies: [],
       configPath: '',
+      ...(process.env.ML_PYTHON ? { mlPython: process.env.ML_PYTHON } : {}),
       ...options.settings,
     };
     const app = createAppContext(
@@ -89,10 +106,12 @@ async function withContext(
       options.clock ?? (() => apiServerStart),
       options.oidcClient,
       options.bankTransport ?? offlineBankTransport,
+      sorterOptions(options),
     );
     try {
       await run(app, database, configPath);
     } finally {
+      await app.sorter.stop(sorterSettleMs);
       await app.runner.stop(runSettleMs);
       await closeDatabase(db);
     }

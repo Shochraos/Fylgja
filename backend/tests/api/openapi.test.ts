@@ -153,6 +153,7 @@ test('every JSON request body is required with its schema and every body-less wr
       'PATCH /api/depots/:id',
       'POST /api/categories',
       'PATCH /api/categories/:id',
+      'PATCH /api/categories/sorting',
       'PUT /api/categories/assignments',
       'POST /api/manual-banks',
       'PATCH /api/manual-banks/:id',
@@ -302,6 +303,10 @@ test('every route has a summary, its path and query parameters, and a success an
       }
       if (route === 'GET /api/export/bookings' && status === '200') {
         expect(response.content).toEqual({ 'text/csv': { schema: { type: 'string' } } });
+        continue;
+      }
+      if (route === 'POST /api/categories/sorting/run' && status === '202') {
+        expect(response.content).toBeUndefined();
         continue;
       }
       if (status !== '204')

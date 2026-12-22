@@ -18,6 +18,8 @@ WORKDIR /build/ml
 COPY ml/pyproject.toml ml/uv.lock ./
 COPY ml/src ./src
 RUN UV_PROJECT_ENVIRONMENT=/app/ml UV_PYTHON=/usr/bin/python3 UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --no-editable --compile-bytecode
+# The packages bring their developers' own tests, about 60 MB that nothing here runs.
+RUN find /app/ml -type d -name tests -prune -exec rm -rf {} +
 # This runs here, because a chmod in the final stage would store the whole environment a second time.
 RUN chmod -R a+rX /app/ml
 
