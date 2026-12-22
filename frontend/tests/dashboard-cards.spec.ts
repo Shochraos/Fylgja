@@ -19,6 +19,7 @@ import {
   type SpendingTotal,
   type TransactionsResponse,
 } from './support/fixtures';
+import { laidOut } from './support/laid-out';
 import {
   categoryApi,
   fixtureDefaultLayouts,
@@ -349,7 +350,7 @@ test.describe('Category', () => {
   test('Change category shows another category, and each size step draws a taller chart', async ({ page }) => {
     const api = await openDashboard(page, layoutWith(categoryCard(0)));
     await expect(chart(page)).toBeVisible();
-    const height = async () => (await gridCard(page).locator('svg.recharts-surface').boundingBox())?.height ?? 0;
+    const height = async () => (await laidOut(gridCard(page).locator('svg.recharts-surface')))[0].height;
     const heights = [await height()];
     await startEditing(page);
     for (const size of ['Medium', 'Large']) {
@@ -728,7 +729,7 @@ test.describe('Spending this month', () => {
     await openDashboard(page, layout);
     const donut = main(page).locator('[data-card-id="month-spending"]').locator('[role="img"]');
     await expect(donut).toBeVisible();
-    const width = async () => Math.round((await donut.boundingBox())?.width ?? 0);
+    const width = async () => Math.round((await laidOut(donut))[0].width);
     expect(await width()).toBe(160);
     await startEditing(page);
     for (const size of [208, 288]) {
@@ -901,7 +902,8 @@ test.describe('Net worth forecast', () => {
     const trendAccounts = [everyday?.id ?? ''];
     await openDashboard(page, layout, {
       'GET /api/preferences/views/:page': storedOptions(layout, {
-        forecast: { horizon: 24 },
+        // The calendar's option belongs to the Forecast page alone.
+        forecast: { horizon: 24, calendarEntries: 'all' },
         dashboard: { trendAccounts, subtractCreditCards: false },
       }),
     });
@@ -914,13 +916,14 @@ test.describe('Net worth forecast', () => {
       { pathname: '/api/forecast', months: '24', accounts: trendAccounts.join(','), investments: 'true', liabilities: 'false' },
       { pathname: '/api/net-worth/history', months: '6', investments: 'true', liabilities: 'false' },
     ]);
+    await expect(main(page).getByRole('radiogroup', { name: 'Calendar entries' })).toHaveCount(0);
   });
 
   test('each size step draws a taller chart, as on the Forecast page', async ({ page }) => {
     await openDashboard(page, layoutWith(forecastCard({ step: 0 })));
     const chart = gridCard(page).locator('svg.recharts-surface').first();
     await expect(chart).toBeVisible();
-    const height = async () => Math.round((await chart.boundingBox())?.height ?? 0);
+    const height = async () => Math.round((await laidOut(chart))[0].height);
     expect(await height()).toBe(192);
     await startEditing(page);
     for (const size of [240, 288]) {
