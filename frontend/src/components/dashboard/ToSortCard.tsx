@@ -68,10 +68,7 @@ export function ToSortCard({ overview, step }: ToSortCardProps) {
         row={`${entry.description ?? 'No description'}, ${formatDay(entry.bookingDate, locale, today)}`}
         category={suggested}
         busy={assignment.saving(entry.id)}
-        onAccept={() => {
-          rowFocus.follow(entry.id);
-          void assignment.move([assignedRow(entry)], suggested);
-        }}
+        onAccept={() => rowFocus.follow(entry.id, assignment.move([assignedRow(entry)], suggested))}
       />
     );
   };

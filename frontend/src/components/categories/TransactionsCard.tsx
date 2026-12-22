@@ -197,8 +197,7 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
   };
   // A write on one row can take its control away, and with a filter the row too.
   const confirmOne = (entry: BookedEntry) => {
-    rowFocus.follow(entry.id);
-    void assignment.confirm([assignedRow(entry)]);
+    rowFocus.follow(entry.id, assignment.confirm([assignedRow(entry)]));
   };
   const pickOne = (entry: BookedEntry, category: Category | null) => {
     if ((category?.id ?? null) === entry.categoryId) {
@@ -206,13 +205,9 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
       if (automaticSource(entry.categorySource) !== undefined) confirmOne(entry);
       return;
     }
-    rowFocus.follow(entry.id);
-    void assignment.move([assignedRow(entry)], category);
+    rowFocus.follow(entry.id, assignment.move([assignedRow(entry)], category));
   };
-  const createOne = (entry: BookedEntry, name: string) => {
-    rowFocus.follow(entry.id);
-    void assignment.create([assignedRow(entry)], name);
-  };
+  const createOne = (entry: BookedEntry, name: string) => rowFocus.follow(entry.id, assignment.create([assignedRow(entry)], name));
   // A bulk assignment that went through clears the selection; the bar goes, so the focus moves to the heading.
   const afterBulk = (outcome: { readonly failed: number } | null) => {
     if (outcome !== null && outcome.failed === 0) clearSelection();

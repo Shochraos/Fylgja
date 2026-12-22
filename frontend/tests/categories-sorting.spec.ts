@@ -195,6 +195,36 @@ test.describe('automatic categories in the transactions table', () => {
     expect(api.categories.refusals().size).toBe(0);
   });
 
+  test('a row that a later read drops leaves the focus and the page where they are', async ({ page }) => {
+    let dropped = false;
+    const { handlers } = sortingApi({ today, sorted });
+    const list = handlers['GET /api/transactions'] as MockHandler;
+    await openPage(page, {
+      ...handlers,
+      'GET /api/transactions': async (request) => {
+        const reply = await list(request);
+        const answer = reply.json as TransactionsResponse;
+        const kept = answer.transactions.filter(({ description }) => !dropped || description !== 'Pizzeria Beispiel');
+        return { ...reply, json: { ...answer, transactions: kept } satisfies TransactionsResponse };
+      },
+    });
+    await picker(page, 'Pizzeria Beispiel').click();
+    await options(page).filter({ hasText: 'Housing' }).click();
+    await expectToast(page, 'Moved to Housing');
+    await expect(picker(page, 'Pizzeria Beispiel')).toBeFocused();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    // An empty place: nothing there takes the focus.
+    await page.getByRole('main').click({ position: { x: 4, y: 4 } });
+    const focusedBody = () => page.evaluate(() => document.activeElement === document.body);
+    expect(await focusedBody()).toBe(true);
+
+    dropped = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect(bodyRows(page)).toHaveCount(24);
+    expect(await focusedBody()).toBe(true);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test('a suggestion of a category that is gone shows no chip', async ({ page }) => {
     const categories = fixtureCategories.categories.filter(({ name }) => name !== 'Eating out');
     await openPage(page, {
