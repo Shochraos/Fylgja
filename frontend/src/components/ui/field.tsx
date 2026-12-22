@@ -5,7 +5,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 
-// Mockup changes: descriptions and errors in `text-xs`; an invalid field marks
+// Inventory changes: descriptions and errors in `text-xs`; an invalid field marks
 // its control and error only, not the label; separator text sits on `bg-card`.
 
 function FieldSet({ className, ...props }: React.ComponentProps<'fieldset'>) {

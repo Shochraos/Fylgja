@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button';
 import { useOpenerFocus } from '@/hooks/use-opener-focus';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): a dimming overlay from tokens instead of
-// `bg-black/10` (as in `sheet`); the mockup's `text-lg font-semibold` title; and on close, focus
+// Inventory changes (docs/frontend.md): a dimming overlay from tokens instead of
+// `bg-black/10` (as in `sheet`); a `text-lg font-semibold` title; and on close, focus
 // returns to whatever opened the dialog, also when that is not a `DialogTrigger`; the content
 // scrolls inside the viewport less a 1 rem margin, so a short phone screen reaches every button.
 

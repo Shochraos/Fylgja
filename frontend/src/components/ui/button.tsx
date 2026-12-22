@@ -4,7 +4,7 @@ import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
 // Inventory changes: press scale 0.96 over 150 ms, 44 px touch target under
-// `pointer: coarse`, the global focus outline instead of a ring, mockup variants.
+// `pointer: coarse`, the global focus outline instead of a ring, the app's own variants.
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap select-none transition-[background-color,color,border-color,scale] duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-96 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:min-h-11 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {

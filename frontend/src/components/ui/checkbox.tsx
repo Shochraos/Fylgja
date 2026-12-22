@@ -3,7 +3,7 @@ import { Checkbox as CheckboxPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): the unchecked border uses `muted-foreground`, not
+// Inventory changes (docs/frontend.md): the unchecked border uses `muted-foreground`, not
 // `input`, on a `bg-card` fill, so it stays visible on a card; `indeterminate` shows a dash; the
 // hit area grows to 44 px under `pointer: coarse`; no label-focus classes, so the box's own
 // focus ring always shows.

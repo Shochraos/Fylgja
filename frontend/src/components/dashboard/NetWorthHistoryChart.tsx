@@ -7,7 +7,7 @@ import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 
 // The net worth at each month end and today, one bar per point: past months
-// quiet, today's bar in the chart colour (mockup). A point that leaves out
+// quiet, today's bar in the chart colour. A point that leaves out
 // items without a balance draws as a dashed outline, so a partial sum never
 // reads as a real drop. Coordinates are whole minor units
 // (`Number(amountMinor)`); every amount shown is formatted from the minor-unit

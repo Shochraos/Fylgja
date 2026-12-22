@@ -11,6 +11,13 @@
 
 A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request. With automatic sync switched on, the server also syncs each bank login once a day at the time set for it. Sync now and the daily sync have both completed against a real ING account. The same server serves a web app with first-run setup, sign-in, registration and Settings, where you manage your profile, your site settings, your ING logins with their automatic sync, and manual banks. The dashboard shows your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, and the categories page breaks spending down by category. The API also serves a forecast built from your average spending, the monthly payments it recognises, planned events and your assumptions, and the forecast page shows it. The name is Old Norse: a fylgja (say FILG-ya) is a spirit that accompanies a person and is tied to their fortune.
 
+<p>
+  <img src="docs/screenshots/dashboard.png" alt="The dashboard in light mode" width="49%">
+  <img src="docs/screenshots/dashboard-dark.png" alt="The dashboard in dark mode" width="49%">
+</p>
+
+The dashboard in light and dark mode, with example data. The [screenshots](docs/screenshots/README.md) show every page.
+
 ## Installation
 
 You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`; [Deployment](docs/deployment.md#docker) covers the Podman setup. Run every command from the repository root.
@@ -32,11 +39,11 @@ You need Docker with Compose 2.20 or later, or rootless Podman with `podman comp
 4. Open the app in a browser right away and create the first admin on the setup page, because whoever completes the setup first becomes the admin. Use your `PUBLIC_URL`, or `http://localhost:8080` on the server itself if you set none.
 5. Set the FinTS product ID, which bank access needs: open Administration from the account menu in the app. [App settings in config.yaml](docs/configuration.md) describes the setting.
 
-The server listens only on `127.0.0.1:8080` and serves the web app and the API on that port. Other machines reach it through your [reverse proxy](docs/deployment.md#reverse-proxy). For your own PostgreSQL server, another host port, backups and the session passphrase, see [Deployment](docs/deployment.md). To work on the code, see [Development](docs/development.md).
+The server listens only on `127.0.0.1:8080` and serves the web app and the API on that port. Other machines reach it through your [reverse proxy](docs/deployment.md#reverse-proxy). For your own PostgreSQL server, another host port, backups and the session passphrase, see [Deployment](docs/deployment.md). To work on the code, see [Development](docs/development.md) and, for the web app, the [Frontend design guide](docs/frontend.md).
 
 ## Usage
 
-Open the app in a browser at your `PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in and registration, and under Settings your profile and password, the theme, colour scheme and other site settings, the CSV export, and your banks: ING logins with the accounts and depots to track, Sync now, automatic sync at a time you choose, and manual banks with their balances. Everything else works through the JSON API under `/api/`:
+Open the app in a browser at your `PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in and registration, the Dashboard, Categories and Forecast pages, and under Settings your profile and password, the theme, colour scheme and other site settings, the CSV export, and your banks: ING logins with the accounts and depots to track, Sync now, automatic sync at a time you choose, and manual banks with their balances. The rest, such as sharing, works through the JSON API under `/api/`, which also serves everything the web app shows:
 
 - Users, sign-in, registration and OIDC, with per-user data: [API](docs/api.md#users-and-sign-in).
 - ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now, switch on the daily automatic sync and import an account's CSV export from ING: [Banking and sync](docs/banking-and-sync.md).

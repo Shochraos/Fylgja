@@ -486,6 +486,8 @@ test('a user without an own bank account saves only the cards the page shows', a
   await expect(dialog.getByRole('button', { name: /^Coming up/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: /^Recent transactions/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
+  // The closing dialog gives the focus back a moment later, which would close a menu opened before that.
+  await expect(toolbar(page).getByRole('button', { name: 'Add card' })).toBeFocused();
   // Done saves only after an edit.
   await optionsButton(page, 'Net worth').click();
   await page.getByRole('menuitem', { name: 'Taller' }).click();

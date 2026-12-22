@@ -3,8 +3,8 @@ import { Toast as ToastPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Toast parts over Radix Toast, in the shadcn style and the mockup's `Sonner`
-// look: a popover-coloured card with a border and a large shadow. The
+// Toast parts over Radix Toast, in the shadcn style: a popover-coloured card
+// with a border and a large shadow. The
 // viewport sits bottom centre below md and bottom right from md; it takes no
 // room while empty, so it never covers the page. Radix sets its swipe
 // offsets as CSS variables through the style attribute, which the page CSP

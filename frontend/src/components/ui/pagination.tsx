@@ -3,7 +3,7 @@ import type * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): `PaginationPrevious` and `PaginationNext`
+// Inventory changes (docs/frontend.md): `PaginationPrevious` and `PaginationNext`
 // are small outline buttons with their text always shown, so the text names them; the
 // navigation is named "Pages" unless the caller names it.
 

@@ -13,7 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): a 56 px icon rail, the mockup's
+// Inventory changes (docs/frontend.md): a 56 px icon rail, the app's own
 // header, menu and footer metrics, focus outlines in `sidebar-ring`, labels kept
 // for screen readers on the rail, no state cookie, and a `div` inset (the app's
 // `main` sits inside it).

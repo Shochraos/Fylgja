@@ -316,6 +316,8 @@ test('at 10 Account cards Add card no longer lists Account, while Change account
   await expect(dialog.getByRole('button', { name: /^Net worth/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Account', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
+  // The closing dialog gives the focus back a moment later, which would close a menu opened before that.
+  await expect(toolbar(page).getByRole('button', { name: 'Add card' })).toBeFocused();
 
   await optionsButton(page, 'Alpha Everyday Account').click();
   await page.getByRole('menuitem', { name: 'Change account' }).click();

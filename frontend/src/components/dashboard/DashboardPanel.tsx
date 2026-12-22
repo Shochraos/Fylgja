@@ -238,7 +238,7 @@ function TrendAccount({ account, checked, inactive, onToggle }: TrendAccountProp
         aria-describedby={account.balance === null ? undefined : balanceId}
         onCheckedChange={(state) => onToggle(account.id, state === true)}
       />
-      {/* A plain label: the account name reads as a choice in regular weight, below the medium-weight legend (mockup). */}
+      {/* A plain label: the account name reads as a choice in regular weight, below the medium-weight legend. */}
       <label htmlFor={id} className="min-w-0 flex-1 truncate text-sm group-data-[disabled=true]/field:opacity-50">
         {account.displayName}
       </label>

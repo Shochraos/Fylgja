@@ -3,7 +3,7 @@ import { useLocale } from '@/lib/locale';
 import { hiddenAmount, useAmountsHidden } from '@/lib/shown-amount';
 
 // A card's headline figure: the whole units in full, the decimals smaller and
-// quieter (mockup), or `••••` while amounts are hidden.
+// quieter, or `••••` while amounts are hidden.
 
 interface HeadlineAmountProps {
   readonly amountMinor: string;

@@ -3,8 +3,8 @@ import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory change: items use the mockup's metrics (`gap-2 px-2 py-1.5`, muted
-// leading icon, 44 px touch target), as drawn in `docs/mockup/index.html`.
+// Inventory change (docs/frontend.md): items use `gap-2 px-2 py-1.5`, a muted
+// leading icon and a 44 px touch target.
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;

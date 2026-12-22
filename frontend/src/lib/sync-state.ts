@@ -2,7 +2,7 @@ import type { InferResponseType } from 'hono/client';
 import type { Api } from './api';
 import { formatRelative } from './format';
 
-// Which of the mockup's bank sync states a bank login is in, its label, and the
+// Which sync state a bank login is in (docs/frontend.md, States), its label, and the
 // one-line summary of all logins that the header and the sidebar show.
 
 export type BankLogin = InferResponseType<Api['api']['bank-logins']['$get'], 200>['logins'][number];

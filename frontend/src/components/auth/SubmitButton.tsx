@@ -8,7 +8,7 @@ interface SubmitButtonProps {
   readonly pending: boolean;
 }
 
-/** The full-width submit button of an auth form, with the mockup's busy state. */
+/** The full-width submit button of an auth form, busy while the form is sent. */
 export function SubmitButton({ label, busyLabel, pending }: SubmitButtonProps) {
   return (
     <Button type="submit" className="w-full" aria-disabled={pending}>

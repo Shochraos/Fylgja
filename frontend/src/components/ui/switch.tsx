@@ -2,7 +2,7 @@ import { Switch as SwitchPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): the mockup's 36 × 20 track, unchecked in
+// Inventory changes (docs/frontend.md): a 36 × 20 track, unchecked in
 // `muted-foreground` instead of `input` so it stays visible on a card, a `bg-card` thumb that
 // slides over 150 ms, a 44 × 44 hit area, one size, and no label-focus classes, so the
 // switch's own focus ring always shows.

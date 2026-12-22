@@ -24,7 +24,7 @@ function SheetPortal({ ...props }: React.ComponentProps<typeof SheetPrimitive.Po
 // Inventory changes: a dimming overlay from tokens instead of `bg-black/10`; plain
 // width classes on left and right sheets only, so a caller's width (the 320 px
 // page panel) replaces the default and top and bottom sheets stay full width;
-// the mockup's `font-semibold` title; and on close, focus returns to whatever opened the sheet. Radix returns it only
+// a `font-semibold` title; and on close, focus returns to whatever opened the sheet. Radix returns it only
 // to a `SheetTrigger`, and the shell's sheets open from buttons outside their root.
 
 function SheetOverlay({ className, ...props }: React.ComponentProps<typeof SheetPrimitive.Overlay>) {

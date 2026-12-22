@@ -9,7 +9,7 @@ import { adminSettingsApi, fixtureDefaultLayouts, type MockApi, mockApi } from '
 import { type LayoutCard, storedViews } from './support/stored-views';
 
 // The app shell against the mocked API: sidebar, header, page panel and routes
-// at the three widths the mockup describes, keyboard reach, and what any later
+// at three viewport widths (docs/frontend.md), keyboard reach, and what any later
 // call answering a session reason does to a signed-in user.
 
 const phone = { width: 390, height: 900 };

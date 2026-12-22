@@ -14,7 +14,7 @@ import { useUpdateCategory } from '@/lib/category-writes';
 import { nameReasons } from './CategoryCreateForm';
 import { HuePicker } from './HuePicker';
 
-// One own category in the manager (mockup `CategoryRow`): its colour dot,
+// One own category in the manager: its colour dot,
 // name and this month's figures with a menu of Rename, Change colour and
 // Delete, or, while edited, an inline form with name, hue, Save and Cancel.
 

@@ -6,7 +6,7 @@ With Nix flakes enabled, enter the development environment from the repository r
 nix develop
 ```
 
-If you use direnv, run `direnv allow` from the root to load the same shell automatically. In this environment, plain `nix build` at the root silently replaces `result/` with an ordinary, writable directory, even if Nix already built the package. The package contains the README with its logo, the guides in `docs/` and the license. Keep your own files out of `result/`. Other Nix invocations work as usual.
+If you use direnv, run `direnv allow` from the root to load the same shell automatically. In this environment, plain `nix build` at the root silently replaces `result/` with an ordinary, writable directory, even if Nix already built the package. The package contains the README with its logo, the guides and page pictures in `docs/`, and the license. Keep your own files out of `result/`. Other Nix invocations work as usual.
 
 Install the backend dependencies in that shell:
 
@@ -25,7 +25,7 @@ The backend tests need PostgreSQL. In the development shell, `bun test --no-env-
 
 ## Frontend
 
-The web app in `frontend/` is a separate Bun package. It takes the API's types from `backend/`, so install the backend dependencies as well as its own in the development shell. Run the install again after every `git pull`:
+The web app in `frontend/` is a separate Bun package. The [Frontend design guide](frontend.md) holds the rules for its layout, components and colours. The package takes the API's types from `backend/`, so install the backend dependencies as well as its own in the development shell. Run the install again after every `git pull`:
 
 ```sh
 cd frontend
@@ -43,6 +43,16 @@ Run the same checks as CI from `frontend/`:
 The development shell provides Chromium for Playwright and a font configuration for it, through `PLAYWRIGHT_BROWSERS_PATH` and `FYLGJA_PLAYWRIGHT_FONTCONFIG`. It does so only while the Playwright version in nixpkgs equals the `@playwright/test` version that `frontend/package.json` pins; otherwise `test:e2e` stops with a message that names both versions. Outside the development shell, install Chromium once with `bunx --no-env-file playwright install --with-deps chromium`, as CI does; `--with-deps` also installs the system libraries Chromium needs on Debian and Ubuntu.
 
 The container serves the built web app from the API server. To do the same locally, run `bun run --no-env-file build` in `frontend/`, then start the server from `backend/` with `FRONTEND_DIR` naming the build output, for example `FRONTEND_DIR=../frontend/dist bun run --no-env-file scripts/serve.ts`; a relative path counts from the directory you start the server in. The server then answers every `GET` and `HEAD` request outside `/api/` with the web app at `http://localhost:8080`. Without the variable it serves only the API, and every other path answers the JSON 404. If the directory holds no `server/server.js` from a frontend build, the server prints a message that names the variable and stops with exit status 2.
+
+### Screenshots
+
+The pictures in [`docs/screenshots/`](screenshots/README.md) show the real pages with the data of the test fixtures. After a change that shows on a page, run this from `frontend/` and commit the pictures that changed:
+
+```sh
+bun run --no-env-file screenshots
+```
+
+It builds the app, opens every page against the mocked API on a fixed day and rewrites every picture. Like the tests, it needs neither the API server nor PostgreSQL. Run it in the development shell, because another browser version can draw an unchanged page differently. No CI job compares the pictures. A new page needs an entry in `frontend/tests/screenshots/pages.ts` and in `docs/screenshots/README.md`.
 
 ## OpenAPI file
 

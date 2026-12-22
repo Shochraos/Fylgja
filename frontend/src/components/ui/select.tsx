@@ -3,7 +3,7 @@ import { Select as SelectPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): the trigger looks like `Input` (`bg-card` fill,
+// Inventory changes (docs/frontend.md): the trigger looks like `Input` (`bg-card` fill,
 // `rounded-md`, 36 px, 16 px text below `md`, focus as border plus `ring-ring/35`); trigger and
 // items are 44 px tall under `pointer: coarse`; items use the dropdown menu's padding.
 

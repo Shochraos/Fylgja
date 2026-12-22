@@ -1,7 +1,7 @@
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-// Inventory changes (docs/mockup/README.md): head cells `text-xs text-muted-foreground`,
+// Inventory changes (docs/frontend.md): head cells `text-xs text-muted-foreground`,
 // cells `px-3 py-2.5` without `whitespace-nowrap`, row hover `bg-muted/60` and selected
 // rows `bg-accent/60`. The outer cells pad to the card's `px-5` edge, and
 // `data-density="compact"` on the table tightens the row padding (compact tables).
