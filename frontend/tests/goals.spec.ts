@@ -84,7 +84,7 @@ const states: Readonly<Record<string, State>> = {
   'on track with this month paid': {
     change: { status: 'onTrack', ...dated, thisMonthMinor: '25000' },
     badge: 'On track',
-    lines: [`This month's ${euros('25000')} is saved`],
+    lines: [`This month's ${euros('25000')} is saved`, `Due ${fullDay('2027-05-31')}`],
   },
   'on track after a withdrawal below the target': {
     change: { status: 'onTrack', ...dated, neededPerMonthMinor: '0', thisMonthMinor: '-150000' },
@@ -105,7 +105,12 @@ const states: Readonly<Record<string, State>> = {
   overdue: {
     change: { status: 'overdue', targetDay: '2026-11-30' },
     badge: 'Overdue',
-    lines: [`${euros('150000')} was missing on ${dateText('2026-11-30', { day: 'numeric', month: 'short' })}`],
+    lines: [`${euros('150000')} still missing, due ${dateText('2026-11-30', { day: 'numeric', month: 'short' })}`],
+  },
+  'overdue since another year': {
+    change: { status: 'overdue', targetDay: '2025-11-30' },
+    badge: 'Overdue',
+    lines: [`${euros('150000')} still missing, due ${fullDay('2025-11-30')}`],
   },
   'open with a pace': {
     change: { paceMinor: '25000', reachMonth: '2027-05' },

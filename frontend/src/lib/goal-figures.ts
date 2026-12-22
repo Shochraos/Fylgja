@@ -24,7 +24,8 @@ function onTrackLines(goal: Goal, formats: GoalFormats): string[] {
   const { neededPerMonthMinor: needed, thisMonthMinor, targetDay } = goal;
   // Nothing is needed when last month ended at the target and money was taken out since.
   if (needed === null || needed === '0' || targetDay === null) return toGo(goal, formats);
-  if (thisMonthMinor !== null && BigInt(thisMonthMinor) >= BigInt(needed)) return [`This month's ${formats.amount(needed)} is saved`];
+  if (thisMonthMinor !== null && BigInt(thisMonthMinor) >= BigInt(needed))
+    return [`This month's ${formats.amount(needed)} is saved`, `Due ${formats.day(targetDay)}`];
   return [`Save ${formats.amount(needed)} a month until ${formats.day(targetDay)}`];
 }
 
@@ -47,7 +48,7 @@ export function goalLines(goal: Goal, formats: GoalFormats): string[] {
     case 'overdue':
       return goal.remainingMinor === null || goal.targetDay === null
         ? []
-        : [`${formats.amount(goal.remainingMinor)} was missing on ${formats.day(goal.targetDay)}`];
+        : [`${formats.amount(goal.remainingMinor)} still missing, due ${formats.day(goal.targetDay)}`];
     case 'behind':
       return behindLines(goal, formats);
     case 'onTrack':
