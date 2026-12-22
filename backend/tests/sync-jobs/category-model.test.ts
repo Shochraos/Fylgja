@@ -83,6 +83,27 @@ test('a program that does not end is gone after the time limit and after an abor
   expect(await call(join(folder, 'program'), { signal: stop.signal })).toBeUndefined();
 });
 
+test('a program that has ended does not hold the call when a process it started keeps the output open', async () => {
+  const pidFile = join(folder, 'pid');
+  const python = await program(`sleep 60 & echo $! > ${pidFile}; echo output`);
+  const answered = async (change: Partial<PythonCall>, stop?: AbortController) => {
+    await rm(pidFile, { force: true });
+    const answer = call(python, change);
+    const child = await pidIn(pidFile);
+    try {
+      stop?.abort();
+      const result = await Promise.race([answer, Bun.sleep(2_000).then(() => 'still waiting')]);
+      return { result, childRuns: isRunning(child) };
+    } finally {
+      process.kill(child, 'SIGKILL');
+    }
+  };
+  const nothing = { result: undefined, childRuns: true };
+  expect(await answered({ timeoutMs: 300 })).toEqual(nothing);
+  const stop = new AbortController();
+  expect(await answered({ signal: stop.signal }, stop)).toEqual(nothing);
+});
+
 test('a missing program, an exit other than 0 and an endless output give nothing', async () => {
   expect(await call(join(folder, 'missing'))).toBeUndefined();
   expect(await call(await program('echo output; exit 1'))).toBeUndefined();

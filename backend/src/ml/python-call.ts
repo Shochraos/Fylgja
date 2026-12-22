@@ -28,16 +28,24 @@ function started({ python, module, input, timeoutMs, signal }: PythonCall) {
 
 /**
  * Runs one Python module with the input on standard input and returns its standard output. Nothing for a missing program,
- * a non-zero exit, too much output, the time limit or an abort; the last three kill the program.
+ * a non-zero exit, too much output, the time limit or an abort; the last three kill the program. The time limit and an
+ * abort also end the wait for an output that a process of the program keeps open.
  */
 export async function callPython(call: PythonCall): Promise<string | undefined> {
   if (call.signal.aborted) return undefined;
+  const ended = Promise.withResolvers<undefined>();
+  const end = () => ended.resolve(undefined);
+  const timer = setTimeout(end, call.timeoutMs);
+  call.signal.addEventListener('abort', end);
   try {
     const program = started(call);
     const output = new Response(program.stdout).text();
     output.catch(() => undefined);
-    return (await program.exited) === 0 ? await output : undefined;
+    return (await program.exited) === 0 ? await Promise.race([output, ended.promise]) : undefined;
   } catch {
     return undefined;
+  } finally {
+    clearTimeout(timer);
+    call.signal.removeEventListener('abort', end);
   }
 }
