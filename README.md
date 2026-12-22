@@ -53,7 +53,7 @@ You need Docker with Compose 2.20 or later, or [rootless Podman](docs/deployment
 4. Open the app in a browser right away and create the first admin on the setup page, because whoever completes the setup first becomes the admin. Use your `PUBLIC_URL`, or `http://localhost:8080` on the server itself if you set none.
 5. Open Administration from the account menu and set the [FinTS product ID](docs/configuration.md), which bank access needs.
 
-The server listens only on `127.0.0.1:8080`, so other machines reach it through your reverse proxy.
+Compose publishes the server only on `127.0.0.1:8080`, so other machines reach it through your reverse proxy.
 
 ## Usage
 

@@ -88,15 +88,17 @@ At every start the server does this in order:
 | What you see in `docker compose logs app` | Meaning |
 | --- | --- |
 | `Waiting up to 30 seconds for the database.` | The database is not reachable yet. After 30 seconds the server reports that the database is unavailable and stops. |
-| A message that names a setting in `.env` | The setting is missing or invalid, and the server stopped. Fix the value and run `docker compose up -d` again. |
+| A message that names one or more settings of `.env` | A setting is missing or invalid, and the server stopped. Fix the value and run `docker compose up -d` again. |
 | A message that names `config.yaml` | The file has a problem, and the server stopped. See [Start errors](configuration.md#start-errors). |
+
+If `DATABASE_PASSWORD` is missing or empty, Compose itself refuses to start with `Set DATABASE_PASSWORD in .env`.
 
 To print a FinTS trace of every bank run to this log, start the server with `--debug`, as described in [Debug trace](banking-and-sync.md#debug-trace).
 
 When you run `docker compose stop`:
 
 - The server finishes open requests before it exits.
-- It waits up to 30 seconds for running listings and syncs to finish. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it.
+- It waits up to 30 seconds for running listings and syncs to finish, scheduled ones included. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it.
 - A run that is still going after that counts as interrupted. See [Interrupted runs](banking-and-sync.md#interrupted-runs).
 
 ## Containers and volumes
@@ -293,7 +295,7 @@ Then set `PUBLIC_URL` in `.env` to the `https://` address users open, without a 
 
 `TRUSTED_PROXY` takes the address from which the container sees the proxy's connections: IP addresses or CIDRs, separated by commas.
 
-- The server reads `X-Forwarded-For` only on connections from these addresses, and uses the client address to limit failed sign-ins. IPv6 clients count by their /64 network.
+- The server reads `X-Forwarded-For` only on connections from these addresses, and uses the client address to limit failed sign-ins and wrong current passwords. IPv6 clients count by their /64 network.
 - Without the setting, the server ignores the header and counts every client behind the proxy as one.
 - List only addresses that clients cannot connect from directly, because a listed address can claim any client address.
 - Do not list the gateway of the project's network. Under Docker, every process on your machine that connects to `127.0.0.1:8080` reaches the container from that gateway, not only the proxy, so each of them could choose the client address that the sign-in limits count. Under rootless Podman, connections from your machine can likewise all arrive from one address.
@@ -329,7 +331,7 @@ To give the proxy an address of its own, run it in a container on a network that
 
 ### Limit the request rate
 
-The app limits failed sign-ins per username and client, and it handles at most eight setup, sign-in and registration requests at a time. It does not limit how many requests one client may send. If the app is reachable from the internet, limit the request rate per client at the proxy, at least for these routes:
+The app limits failed sign-ins and wrong current passwords per username and client, and it handles at most eight setup, sign-in and registration requests at a time. It does not limit how many requests one client may send. If the app is reachable from the internet, limit the request rate per client at the proxy, at least for these routes:
 
 - `POST /api/setup`
 - `POST /api/auth/login`

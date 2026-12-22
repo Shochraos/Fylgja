@@ -38,6 +38,8 @@ In the shell, plain `nix build` at the root silently replaces `result/` with an 
 
 These steps run the server in the development shell without a reverse proxy.
 
+> The server listens on all interfaces of your machine, not only on `localhost`. Anyone who can reach port 8080 can complete the first-run setup, so create the first admin right away or block the port.
+
 1. Set these variables in your environment:
 
    | Variable | Value |
@@ -72,7 +74,7 @@ The web app in `frontend/` is a separate Bun package. The [Frontend design guide
 
 ### Work on the pages
 
-1. [Start the API server](#run-the-server) with `PUBLIC_URL` unset. With it set, the API refuses every write from port 5173, because the `Origin` header no longer matches.
+1. [Start the API server](#run-the-server) with `PUBLIC_URL` unset. With another address in it, the API refuses every write from port 5173, because the `Origin` header no longer matches.
 2. Run `bun run --no-env-file dev` from `frontend/`.
 3. Open `http://localhost:5173`. Vite reloads the pages as you edit them and passes every request under `/api/` on to the API server at `http://localhost:8080`.
 
@@ -156,5 +158,5 @@ The line of the last check names only counts and the web sign-in status.
 
 A live read needs the owner's separate approval. Compose `createIngConnection(profile, createIngTransport())` with `syncLogin` and a `PostgresAccountStore`.
 
-- The profile takes the application's registered FinTS product ID, the online-banking username and password, and up to ten accounts, each with a local account key and an ING IBAN.
+- The profile takes the application's registered FinTS product ID, the online-banking username and password, up to ten accounts, each with a local account key and an ING IBAN, and up to ten depots, each with a depot key and a depot number.
 - Provide login inputs from your own local secret storage, not from command-line arguments, Git, or a shared `.env` file.
