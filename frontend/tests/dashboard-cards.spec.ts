@@ -569,6 +569,49 @@ test.describe('To sort', () => {
     await expect(region(page, 'To sort').getByText('••••', { exact: true })).toHaveCount(5);
   });
 
+  test('a focus or a click made without a pointer or a key ends the arrival', async ({ page }) => {
+    await openDashboard(page, null);
+    const all = table(page).getByRole('radio', { name: /^All/ });
+    /** Changes the page's height, which an arrival that still runs follows, and waits until it would have. */
+    const resize = async (height: number) => {
+      await page.setViewportSize({ width: height, height });
+      await page.evaluate(async () => {
+        for (let frame = 0; frame < 5; frame += 1) await new Promise(requestAnimationFrame);
+      });
+    };
+    await page.setViewportSize({ width: 900, height: 900 });
+    await page.goto('/categories?filter=uncategorized');
+    await expectAtTable(page);
+    await all.evaluate((element: HTMLElement) => element.focus({ preventScroll: true }));
+    await resize(700);
+    await expect(all).toBeFocused();
+
+    await page.goto('/categories?filter=uncategorized');
+    await expectAtTable(page);
+    await all.evaluate((element: HTMLElement) => element.click());
+    await expect(all).toBeChecked();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await resize(900);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('the table starts with All once it was hidden and added again after the visit', async ({ page }) => {
+    await openDashboard(page, null);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto('/categories?filter=uncategorized');
+    await expectAtTable(page);
+    await startEditing(page);
+    await chooseInMenu(page, 'Transactions', 'Hide');
+    await expect(liveRegion(page)).toHaveText('Transactions hidden.');
+    await toolbar(page).getByRole('button', { name: 'Add card' }).click();
+    await page.getByRole('dialog', { name: 'Add a card' }).getByRole('button', { name: 'Transactions', exact: true }).click();
+    await expect(liveRegion(page)).toHaveText('Transactions added.');
+    await toolbar(page).getByRole('button', { name: 'Done' }).click();
+    await expect(toolbar(page)).toHaveCount(0);
+    await expect(table(page).getByRole('radio', { name: /^All/ })).toBeChecked();
+    await expect(heading(page)).not.toBeFocused();
+  });
+
   test('a visit through the link while Categories is open starts the table over, and any other value changes nothing', async ({ page }) => {
     await openDashboard(page, null);
     const visit = (search: string) => page.evaluate((query) => window.history.pushState({}, '', `/categories${query}`), search);

@@ -51,9 +51,11 @@ interface TransactionsCardProps {
   readonly step: number;
   /** The page was opened to sort bookings: the table starts with those without a category, and its heading takes the focus. */
   readonly sorting: boolean;
+  /** The table has started that way, which it does once per visit: a table shown again later starts with every entry. */
+  readonly onSortingStarted: () => void;
 }
 
-export function TransactionsCard({ overview, period, onPeriodChange, today, step, sorting }: TransactionsCardProps) {
+export function TransactionsCard({ overview, period, onPeriodChange, today, step, sorting, onSortingStarted }: TransactionsCardProps) {
   const groups = accountGroups(overview);
   const periodSelect = onPeriodChange === null ? null : <PeriodSelect choice={period} today={today} onChange={onPeriodChange} />;
   if (groups.length === 0) {
@@ -73,6 +75,7 @@ export function TransactionsCard({ overview, period, onPeriodChange, today, step
       sizes={atStep(transactionPageSizes, step)}
       periodSelect={periodSelect}
       sorting={sorting}
+      onSortingStarted={onSortingStarted}
     />
   );
 }
@@ -120,9 +123,10 @@ interface TransactionsProps {
   /** The period select beside the account switcher; `null` while the charts show it. */
   readonly periodSelect: ReactNode;
   readonly sorting: boolean;
+  readonly onSortingStarted: () => void;
 }
 
-function Transactions({ groups, range, today, sizes, periodSelect, sorting }: TransactionsProps) {
+function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSortingStarted }: TransactionsProps) {
   const locale = useLocale();
   const compact = useMe().data?.preferences.compactTables ?? false;
   const size = compact ? sizes.compact : sizes.roomy;
@@ -148,7 +152,12 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting }: Tr
   });
   const categories = useCategories();
   const heading = useRef<HTMLHeadingElement>(null);
-  useArrival(heading, sorting);
+  // The page ends the visit as soon as the table has started, while the heading stays in view until the user acts.
+  const [arriving] = useState(sorting);
+  useArrival(heading, arriving);
+  useEffect(() => {
+    if (sorting) onSortingStarted();
+  }, [sorting, onSortingStarted]);
   // After Undo: the first restored row's picker (the one shown at this width), or the heading when that row is not listed.
   const focusRestored = ([first]: readonly string[]) => {
     const pickers =

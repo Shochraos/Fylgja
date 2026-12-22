@@ -38,24 +38,34 @@ export const Route = createFileRoute('/_app/categories')({
   component: Categories,
 });
 
-/** How many visits asked for the bookings to sort since the page opened; `onVisit` runs for each one after the first. */
-function useSortingVisits(onVisit: () => void): number {
+interface SortingVisits {
+  /** How many visits asked for the bookings to sort since the page opened; each one starts the transactions table over. */
+  readonly count: number;
+  /** The table has not started for the last of them yet. */
+  readonly waiting: boolean;
+  /** Ends the last visit: the table has started for it. */
+  readonly onStarted: () => void;
+}
+
+/** The visits through `?filter=uncategorized`; `onVisit` runs for each one after the first. */
+function useSortingVisits(onVisit: () => void): SortingVisits {
   // The router hands a value that `validateSearch` left out through to here all the same.
   const asked = Route.useSearch().filter === 'uncategorized';
   const navigate = useNavigate();
   const [seen, setSeen] = useState(asked);
-  const [visits, setVisits] = useState(asked ? 1 : 0);
+  const [count, setCount] = useState(asked ? 1 : 0);
+  const [started, setStarted] = useState(0);
   if (asked !== seen) {
     setSeen(asked);
     if (asked) {
-      setVisits(visits + 1);
+      setCount(count + 1);
       onVisit();
     }
   }
   useEffect(() => {
     if (asked) void navigate({ to: '/categories', search: {}, replace: true, resetScroll: false });
   }, [asked, navigate]);
-  return visits;
+  return { count, waiting: count > started, onStarted: () => setStarted(count) };
 }
 
 function Categories() {
@@ -131,8 +141,7 @@ interface CategoriesCardsProps {
   readonly period: PeriodChoice;
   readonly onPeriodChange: (period: PeriodChoice) => void;
   readonly today: string;
-  /** The visits that asked for the bookings to sort; each one starts the transactions table over. */
-  readonly sortingVisits: number;
+  readonly sortingVisits: SortingVisits;
 }
 
 /** The page's cards on the card grid. */
@@ -160,13 +169,14 @@ function CategoriesCards({ overview, options, layout, editor, period, onPeriodCh
           case 'transactions':
             return (
               <TransactionsCard
-                key={sortingVisits}
+                key={sortingVisits.count}
                 overview={overview}
                 period={period}
                 onPeriodChange={charted ? null : onPeriodChange}
                 today={today}
                 step={card.step}
-                sorting={sortingVisits > 0}
+                sorting={sortingVisits.waiting}
+                onSortingStarted={sortingVisits.onStarted}
               />
             );
           default:
