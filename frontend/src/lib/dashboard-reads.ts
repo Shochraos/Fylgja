@@ -107,10 +107,11 @@ export function useRecentTransactions(limit: number, accounts: readonly string[]
   });
 }
 
-/** The user's categories, Transfer first. */
-export function useCategories() {
+/** The user's categories, Transfer first; `enabled` `false` holds the read back. */
+export function useCategories(enabled = true) {
   return useQuery({
     queryKey: categoriesQueryKey,
+    enabled,
     queryFn: async () => {
       const response = await api.api.categories.$get();
       if (response.status !== 200) throw await apiError(response);

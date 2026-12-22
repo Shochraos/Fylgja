@@ -18,6 +18,7 @@ import { PostgresDepotReads } from '../storage/postgres-depot-reads';
 import { PostgresForecastReads } from '../storage/postgres-forecast-reads';
 import { PostgresForecastSettings } from '../storage/postgres-forecast-settings';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
+import { PostgresLayoutItems } from '../storage/postgres-layout-items';
 import { PostgresLoginRuns } from '../storage/postgres-login-runs';
 import { PostgresManualAccounts } from '../storage/postgres-manual-accounts';
 import { PostgresManualBanks } from '../storage/postgres-manual-banks';
@@ -75,6 +76,7 @@ export interface AppContext {
   readonly photos: PostgresUserPhotos;
   readonly bookingExport: PostgresBookingExport;
   readonly readableAccounts: PostgresReadableAccounts;
+  readonly layoutItems: PostgresLayoutItems;
   readonly flows: OidcFlowStore;
   readonly identities: IdentityStore;
   readonly oidc: OidcClient;
@@ -147,6 +149,7 @@ export function createAppContext(
     photos: new PostgresUserPhotos(db),
     bookingExport: new PostgresBookingExport(db),
     readableAccounts: new PostgresReadableAccounts(db),
+    layoutItems: new PostgresLayoutItems(db),
     flows: new PostgresOidcFlowStore(db),
     identities: new PostgresIdentityStore(db),
     oidc,

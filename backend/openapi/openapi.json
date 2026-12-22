@@ -19335,6 +19335,12 @@
                               "account": {
                                 "type": "string"
                               },
+                              "category": {
+                                "type": "string"
+                              },
+                              "depot": {
+                                "type": "string"
+                              },
                               "id": {
                                 "type": "string"
                               },
@@ -19414,6 +19420,8 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "account": {},
+                                          "category": {},
+                                          "depot": {},
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -19430,7 +19438,12 @@
                                               "banks",
                                               "comingUp",
                                               "recentTransactions",
-                                              "account"
+                                              "account",
+                                              "depot",
+                                              "monthSpending",
+                                              "category",
+                                              "toSort",
+                                              "netWorthForecast"
                                             ],
                                             "type": "string"
                                           },
@@ -19548,6 +19561,8 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "account": {},
+                                          "category": {},
+                                          "depot": {},
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -19643,6 +19658,8 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "account": {},
+                                          "category": {},
+                                          "depot": {},
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -19853,6 +19870,16 @@
                                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                       "type": "string"
                                     },
+                                    "category": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
+                                    "depot": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
                                     "id": {
                                       "pattern": "^[a-z0-9-]{1,40}$",
                                       "type": "string"
@@ -19869,7 +19896,12 @@
                                         "banks",
                                         "comingUp",
                                         "recentTransactions",
-                                        "account"
+                                        "account",
+                                        "depot",
+                                        "monthSpending",
+                                        "category",
+                                        "toSort",
+                                        "netWorthForecast"
                                       ],
                                       "type": "string"
                                     },
@@ -19990,6 +20022,16 @@
                                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                       "type": "string"
                                     },
+                                    "category": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
+                                    "depot": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
                                     "id": {
                                       "pattern": "^[a-z0-9-]{1,40}$",
                                       "type": "string"
@@ -20085,6 +20127,16 @@
                                   "additionalProperties": false,
                                   "properties": {
                                     "account": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
+                                    "category": {
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                                      "type": "string"
+                                    },
+                                    "depot": {
                                       "format": "uuid",
                                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                       "type": "string"
@@ -20206,6 +20258,8 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "account": {},
+                                          "category": {},
+                                          "depot": {},
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -20222,7 +20276,12 @@
                                               "banks",
                                               "comingUp",
                                               "recentTransactions",
-                                              "account"
+                                              "account",
+                                              "depot",
+                                              "monthSpending",
+                                              "category",
+                                              "toSort",
+                                              "netWorthForecast"
                                             ],
                                             "type": "string"
                                           },
@@ -20340,6 +20399,8 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "account": {},
+                                          "category": {},
+                                          "depot": {},
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -20435,6 +20496,8 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "account": {},
+                                          "category": {},
+                                          "depot": {},
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"

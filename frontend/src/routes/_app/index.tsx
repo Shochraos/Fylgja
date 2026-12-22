@@ -21,9 +21,9 @@ import { type AccountCardAccount, accountCardAccounts } from '@/lib/account-card
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
-import { cardName } from '@/lib/card-layout/card-types';
 import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
-import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
+import { dashboardCardItems } from '@/lib/dashboard-card-items';
+import { type Overview, overviewQueryKey, useCategories, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
 import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
@@ -142,19 +142,21 @@ interface DashboardGridProps {
   readonly context: DashboardCardContext;
 }
 
-/** The dashboard's cards on the card grid; Account cards show the owned bank accounts of the overview. */
+/** The dashboard's cards on the card grid, with the items its bound cards may show. */
 function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
   const { overview } = context;
   const accounts = accountCardAccounts(overview);
   const byId = new Map(accounts.map((account) => [account.id, account]));
+  const ownsAccount = ownsBankAccount(overview);
+  // Only a Category card needs the categories here, and it needs a bank account of the user's own.
+  const categories = useCategories(ownsAccount);
   return (
     <CardGrid
       page="dashboard"
       layout={layout}
       editor={editor}
-      ownsBankAccount={ownsBankAccount(overview)}
-      nameOf={(card) => cardName(card, card.account === undefined ? undefined : byId.get(card.account)?.label)}
-      accounts={accounts.map(({ id, label, detail }) => ({ id, label, detail }))}
+      ownsBankAccount={ownsAccount}
+      items={dashboardCardItems(overview, accounts, categories.data)}
       render={(card) => dashboardCard(card, context, byId)}
     />
   );

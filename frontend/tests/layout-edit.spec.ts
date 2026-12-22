@@ -1,6 +1,13 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import type { CardLayout } from '../src/lib/view-options';
-import { fixtureEmptyOverview, fixtureNotEnoughHistory, fixtureOverview } from './support/fixtures';
+import {
+  fixtureEmptyOverview,
+  fixtureLoginGroup,
+  fixtureNotEnoughHistory,
+  fixtureOverview,
+  fixtureSharedGroup,
+  type OverviewResponse,
+} from './support/fixtures';
 import { fixtureDefaultLayouts, type MockApi, mockApi } from './support/mock-api';
 import { cardOf, overlapping, sentLayout, storedViews, viewWrites } from './support/stored-views';
 
@@ -60,6 +67,15 @@ async function dashboardSettled(page: Page) {
   await expect(main(page).getByRole('region', { name: 'Recent transactions' }).getByRole('listitem')).toHaveCount(5);
   await expect(netWorthRegion(page).getByRole('img', { name: /^Net worth history/ })).toBeVisible();
   await expect(main(page).getByRole('status', { name: /, loading$/ })).toHaveCount(0);
+}
+
+/** The fixture overview's one depot, shared with the user for viewing by the fixture's sharer. */
+function sharedDepotGroup(): OverviewResponse['shared'][number] {
+  const depot = fixtureLoginGroup().items.find((item) => item.kind === 'depot');
+  if (depot?.kind !== 'depot') throw new Error('The login group holds a depot.');
+  const { sharedBy } = fixtureSharedGroup;
+  const id = '6d4e5f60-7b8c-4d9e-8f01-2a3b4c5d6e7f';
+  return { sharedBy, items: [{ ...depot, role: 'viewer', sharedBy, id, displayName: 'Beta Depot', depotNumber: '5550009876' }] };
 }
 
 /** Opens the dashboard at 1440 px and enters edit mode from the docked panel. */
@@ -226,6 +242,47 @@ test.describe('on the wide grid', () => {
     expect(cardOf(layout, 'net-worth').y).toBe(0);
     expect(layout?.narrow[0]).toBe('net-worth');
     expect(overlapping(layout)).toBe(false);
+  });
+
+  test('Add card offers each depot the user can see and each own category for one card', async ({ page }) => {
+    const overview: OverviewResponse = { ...fixtureOverview, shared: [sharedDepotGroup()] };
+    await editDashboard(page, { 'GET /api/overview': () => ({ status: 200, json: overview }) });
+    const openAdd = async () => {
+      await toolbar(page).getByRole('button', { name: 'Add card' }).click();
+      return page.getByRole('dialog', { name: 'Add a card' });
+    };
+    const catalogue = await openAdd();
+    for (const name of ['Account', 'Depot', 'Spending this month', 'Category', 'To sort', 'Net worth forecast']) {
+      await expect(catalogue.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+
+    await catalogue.getByRole('button', { name: 'Depot', exact: true }).click();
+    const depots = page.getByRole('dialog', { name: 'Choose a depot' });
+    await expect(depots.getByRole('radiogroup', { name: 'Depot' }).getByRole('radio')).toHaveCount(2);
+    await expect(depots.getByRole('radio', { name: 'Alpha Depot' })).toHaveAccessibleDescription(
+      'Alpha Household Banking · Depot · ••1234',
+    );
+    await expect(depots.getByRole('radio', { name: 'Beta Depot' })).toHaveAccessibleDescription('Depot · ••9876');
+    await depots.getByRole('radio', { name: 'Beta Depot' }).check();
+    await depots.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(liveRegion(page)).toHaveText('Beta Depot added.');
+
+    await (await openAdd()).getByRole('button', { name: 'Depot', exact: true }).click();
+    await expect(depots.getByRole('radio')).toHaveCount(1);
+    await depots.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(liveRegion(page)).toHaveText('Alpha Depot added.');
+
+    // Every depot has a card now.
+    const without = await openAdd();
+    await expect(without.getByRole('button', { name: 'Account', exact: true })).toBeVisible();
+    await expect(without.getByRole('button', { name: 'Depot', exact: true })).toHaveCount(0);
+    await without.getByRole('button', { name: 'Category', exact: true }).click();
+    const categories = page.getByRole('dialog', { name: 'Choose a category' });
+    await expect(categories.getByRole('radio')).toHaveCount(5);
+    await expect(categories.getByRole('radio', { name: 'Transfer' })).toHaveCount(0);
+    await categories.getByRole('radio', { name: 'Housing' }).check();
+    await categories.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(liveRegion(page)).toHaveText('Housing added.');
   });
 
   test('Cancel restores the layout and sends nothing', async ({ page }) => {
@@ -473,7 +530,7 @@ for (const width of [390, 1440]) {
 }
 
 test('a user without an own bank account saves only the cards the page shows', async ({ page }) => {
-  const overview = { ...fixtureOverview, banks: [], shared: [] };
+  const overview = { ...fixtureOverview, banks: [], shared: [sharedDepotGroup()] };
   const api = await mockApi(page, { ...storedViews(), 'GET /api/overview': () => ({ status: 200, json: overview }) });
   await page.setViewportSize({ width: 1440, height: 1400 });
   await page.goto('/');
@@ -483,8 +540,10 @@ test('a user without an own bank account saves only the cards the page shows', a
   await toolbar(page).getByRole('button', { name: 'Add card' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add a card' });
   await expect(dialog.getByRole('button', { name: /^Cash balance/ })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /^Coming up/ })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: /^Recent transactions/ })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Depot', exact: true })).toBeVisible();
+  for (const name of [/^Coming up/, /^Recent transactions/, /^Account/, /^Spending/, /^Category/, /^To sort/, /^Net worth forecast/]) {
+    await expect(dialog.getByRole('button', { name })).toHaveCount(0);
+  }
   await page.keyboard.press('Escape');
   // The closing dialog gives the focus back a moment later, which would close a menu opened before that.
   await expect(toolbar(page).getByRole('button', { name: 'Add card' })).toBeFocused();

@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { servedRoutes } from '../fixtures/api-routes';
 import { type ApiServer, apiServerStart } from '../fixtures/api-server';
 import { seedUser } from '../fixtures/auth-users';
-import { grantViewer, type Reader, seedAccount, seedReader, signedIn } from '../fixtures/read-api-data';
+import { grantViewer, type Reader, seedAccount, seedDepot, seedReader, signedIn } from '../fixtures/read-api-data';
 import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
 
-type Method = 'GET' | 'PUT' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 const unknownId = '00000000-0000-4000-8000-0000000000aa';
 const later = new Date('2026-12-04T11:00:00.000Z');
@@ -71,7 +71,12 @@ interface Card {
   readonly w: number;
   readonly step: number;
   readonly account?: string;
+  readonly depot?: string;
+  readonly category?: string;
 }
+
+/** The card types that show one item each, named in the field of the same name. */
+type BoundType = 'account' | 'depot' | 'category';
 
 interface Layout {
   readonly cards: readonly Card[];
@@ -122,8 +127,15 @@ function changedCard(layout: Layout, id: string, change: Partial<Card>): Layout 
   return { ...layout, cards: layout.cards.map((card) => (card.id === id ? { ...card, ...change } : card)) };
 }
 
-function accountCard(id: string, account: string | undefined, y: number): Card {
-  return { id, type: 'account', x: 0, y, w: 5, step: 1, ...(account === undefined ? {} : { account }) };
+function boundCard(type: BoundType, id: string, item: string | undefined, y: number): Card {
+  return { id, type, x: 0, y, w: 5, step: 1, ...(item === undefined ? {} : { [type]: item }) };
+}
+
+const accountCard = (id: string, account: string | undefined, y: number) => boundCard('account', id, account, y);
+
+/** `cards` alone on the page, in their order on one column. */
+function layoutOf(...cards: Card[]): Layout {
+  return { cards, narrow: cards.map((card) => card.id) };
 }
 
 let now = apiServerStart;
@@ -191,6 +203,18 @@ async function accountIn(server: ApiServer, reader: Reader, key: string, currenc
   const id = await seedAccount(server.sql, reader, key);
   await server.sql`update accounts set currency = ${currency} where id = ${id}`;
   return id;
+}
+
+async function categoryOf(server: ApiServer, reader: Reader, name: string): Promise<string> {
+  const response = await call(server, 'POST', '/api/categories', reader.cookie, { name, hue: 10 });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+/** The user's built-in Transfer category, which the first category write creates. */
+async function transferOf(server: ApiServer, reader: Reader): Promise<string> {
+  const [row] = await server.sql`select id from categories where user_id = ${reader.userId} and built_in = 'transfer'`;
+  return (row as { id: string }).id;
 }
 
 async function bareMember(server: ApiServer, username: string): Promise<Pick<Reader, 'userId' | 'cookie'>> {
@@ -508,17 +532,19 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(await server.app.viewOptions.read(bob.userId, 'dashboard')).toEqual(sent);
   });
 
-  test('GET of the categories and forecast pages does not query the readable or owned accounts', async () => {
+  test('GET of the categories and forecast pages does not query the readable accounts or the items of the cards', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'cheap-alice');
     await putOptions(server, 'categories', alice, categories);
     const readable = server.app.readableAccounts;
-    const { currencies, owned } = readable;
+    const { currencies } = readable;
+    const { layoutItems } = server.app;
+    const itemsOf = layoutItems.of;
     readable.currencies = async () => {
       throw new Error('readable accounts queried');
     };
-    readable.owned = async () => {
-      throw new Error('owned accounts queried');
+    layoutItems.of = async () => {
+      throw new Error('card items queried');
     };
     try {
       expect(await readOptions(server, 'categories', alice)).toEqual(categories);
@@ -526,7 +552,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       expect(await readOptions(server, 'forecast', alice)).toEqual(forecast);
     } finally {
       readable.currencies = currencies;
-      readable.owned = owned;
+      layoutItems.of = itemsOf;
     }
   });
 
@@ -590,21 +616,32 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     const accounts: string[] = [];
     for (let index = 0; index < 11; index += 1) accounts.push(await accountIn(server, alice, `bounds-${index}`));
     const [first = ''] = accounts;
-    const sameAccount = withCard(withCard(dashboardLayout, accountCard('first', first, 4)), accountCard('second', first, 5));
     const manyCards = Array.from({ length: 25 }, (_, index) => accountCard(`card-${index}`, accounts[index % 11], index));
-    const manyAccounts = accounts.map((account, index) => accountCard(`account-${index}`, account, index));
-    const layouts = (cards: Card[]): Layout => ({ cards, narrow: cards.map((card) => card.id) });
+    const boundTypes = ['account', 'depot', 'category'] as const;
+    // The bounds come before the question whose item a card shows, so any IDs do for every bound type.
+    const badlyBound = boundTypes.flatMap((type): [string, Layout][] => {
+      const other = type === 'account' ? 'depot' : 'account';
+      return [
+        ['dashboard', layoutOf(boundCard(type, 'first', first, 0), boundCard(type, 'second', first.toUpperCase(), 1))],
+        ['dashboard', layoutOf(...accounts.map((item, index) => boundCard(type, `${type}-${index}`, item, index)))],
+        ['dashboard', withCard(dashboardLayout, boundCard(type, 'no-item', undefined, 4))],
+        ['dashboard', withCard(dashboardLayout, { ...boundCard(type, 'two-items', first, 4), [other]: first })],
+        ['dashboard', changedCard(dashboardLayout, 'net-worth', { [type]: first })],
+        ['categories', withCard(categoriesLayout, boundCard(type, type, first, 2))],
+      ];
+    });
+    const twiceOnPage = ['monthSpending', 'toSort', 'netWorthForecast'].map((type): [string, Layout] => {
+      const card = { type, x: 0, w: 5, step: 1 };
+      return ['dashboard', layoutOf({ ...card, id: 'first', y: 0 }, { ...card, id: 'second', y: 1 })];
+    });
     const pageOptions: Record<string, object> = { dashboard, categories, forecast };
     const twice = changedCard(dashboardLayout, 'banks', { id: 'net-worth' });
     const refused: [string, Layout][] = [
-      ['categories', withCard(categoriesLayout, accountCard('account', first, 2))],
+      ...badlyBound,
+      ...twiceOnPage,
       ['forecast', withCard(forecastLayout, { id: 'cash-balance', type: 'cashBalance', x: 0, y: 3, w: 10, step: 1 })],
       ['dashboard', withCard(dashboardLayout, { id: 'net-worth-2', type: 'netWorth', x: 0, y: 4, w: 4, step: 1 })],
-      ['dashboard', sameAccount],
-      ['dashboard', layouts(manyCards)],
-      ['dashboard', layouts(manyAccounts)],
-      ['dashboard', changedCard(dashboardLayout, 'net-worth', { account: first })],
-      ['dashboard', withCard(dashboardLayout, accountCard('account', undefined, 4))],
+      ['dashboard', layoutOf(...manyCards)],
       ['dashboard', { ...twice, narrow: twice.cards.map((card) => card.id) }],
       [
         'dashboard',
@@ -662,6 +699,71 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       );
     }
     expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test("PUT answers notFound for a Depot card on a depot the user cannot read and a Category card on another user's category or Transfer, and stores nothing", async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'card-item-alice');
+    const bob = await seedReader(server.app, server.sql, 'card-item-bob');
+    const ownDepot = await seedDepot(server.sql, alice, 'card-item-own');
+    const ownCategory = await categoryOf(server, alice, 'Groceries');
+    const foreignDepot = await seedDepot(server.sql, bob, 'card-item-foreign');
+    const foreignCategory = await categoryOf(server, bob, 'Groceries');
+    const refused: Card[][] = [
+      [boundCard('depot', 'depot-1', foreignDepot, 0)],
+      [boundCard('depot', 'depot-1', unknownId, 0)],
+      [boundCard('depot', 'depot-1', ownDepot, 0), boundCard('depot', 'depot-2', foreignDepot, 1)],
+      [boundCard('category', 'category-1', foreignCategory, 0)],
+      [boundCard('category', 'category-1', (await transferOf(server, alice)).toUpperCase(), 0)],
+      [boundCard('category', 'category-1', ownCategory, 0), boundCard('category', 'category-2', unknownId, 1)],
+      // An item of another kind is none of the card's own.
+      [boundCard('depot', 'depot-1', ownCategory, 0)],
+      [boundCard('category', 'category-1', ownDepot, 0)],
+    ];
+    for (const cards of refused)
+      await expectAnswer(
+        await call(server, 'PUT', '/api/preferences/views/dashboard', alice.cookie, { ...dashboard, layout: layoutOf(...cards) }),
+        404,
+        'notFound',
+      );
+    expect(await storedPages(server, alice)).toEqual([]);
+  });
+
+  test('PUT stores ten Depot cards, shared depots included, ten Category cards and the other new cards, and GET drops those of an unshared depot and a deleted category', async () => {
+    const server = shared();
+    const alice = await seedReader(server.app, server.sql, 'card-types-alice');
+    const bob = await seedReader(server.app, server.sql, 'card-types-bob');
+    const depots: string[] = [];
+    const categoryIds: string[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      depots.push(await seedDepot(server.sql, index === 0 ? bob : alice, `card-types-${index}`));
+      categoryIds.push(await categoryOf(server, alice, `Category ${index}`));
+    }
+    const [sharedDepot = ''] = depots;
+    const [firstCategory = ''] = categoryIds;
+    await grantViewer(server.sql, alice.userId, { depotId: sharedDepot });
+    // A Depot card and a Category card side by side in each row slot.
+    const cards = (id: (item: string) => string): Card[] => [
+      { id: 'month-spending', type: 'monthSpending', x: 0, y: 10, w: 5, step: 1 },
+      { id: 'to-sort', type: 'toSort', x: 5, y: 10, w: 4, step: 0 },
+      { id: 'net-worth-forecast', type: 'netWorthForecast', x: 0, y: 11, w: 5, step: 2 },
+      ...depots.map((depot, index) => boundCard('depot', `depot-${index}`, id(depot), index)),
+      ...categoryIds.map((category, index) => ({ ...boundCard('category', `category-${index}`, id(category), index), x: 5 })),
+    ];
+    const layout = layoutOf(...cards((item) => item));
+    await putOptions(
+      server,
+      'dashboard',
+      alice,
+      { ...dashboard, layout: layoutOf(...cards((item) => item.toUpperCase())) },
+      { ...dashboard, layout },
+    );
+    expect(await readOptions(server, 'dashboard', alice)).toEqual({ ...dashboard, layout });
+
+    await server.sql`delete from depot_access where depot_id = ${sharedDepot} and user_id = ${alice.userId}`;
+    await expectAnswer(await call(server, 'DELETE', `/api/categories/${firstCategory}`, alice.cookie), 204);
+    const kept = layoutOf(...layout.cards.filter(({ id }) => id !== 'depot-0' && id !== 'category-0'));
+    expect(await readOptions(server, 'dashboard', alice)).toEqual({ ...dashboard, layout: kept });
   });
 
   test('PUT accepts a null, an empty and the default layout, cards side by side in one slot and an owned Account card, and GET reads each back', async () => {

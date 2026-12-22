@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { LayoutEdit, NameOf } from '@/lib/card-layout/layout-edits';
-import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
+import type { BoundType, CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 
 // What the edit controls of the card grid share: the cards being edited, their
 // names and the way an edit reaches the draft. The resize handles need it as a
@@ -13,11 +13,12 @@ export interface FocusTarget {
   readonly control: 'move' | 'menu' | 'resize' | 'add';
 }
 
-export interface ChangeAccount {
-  /** Whether an account the page offers has no card yet; otherwise there is nothing to change to. */
-  readonly available: boolean;
-  /** Opens the account picker for `card`. */
-  readonly open: (card: LayoutCard) => void;
+/** Points a bound card at another item. */
+export interface ChangeItem {
+  /** Whether an item of `type` the page offers has no card yet; otherwise there is nothing to change to. */
+  readonly available: (type: BoundType) => boolean;
+  /** Opens the item picker for the card `id` of `type`. */
+  readonly open: (id: string, type: BoundType) => void;
 }
 
 export interface CardEditing {
@@ -30,8 +31,7 @@ export interface CardEditing {
   readonly onEdit: (edit: (draft: CardLayout) => LayoutEdit, focus: FocusTarget | null) => void;
   /** Focuses `target` now, or Add card when its card has gone. */
   readonly focus: (target: FocusTarget) => void;
-  /** Change account of an Account card, on a page that offers Account cards. */
-  readonly changeAccount?: ChangeAccount;
+  readonly changeItem: ChangeItem;
 }
 
 export const CardEditContext = createContext<CardEditing | null>(null);
