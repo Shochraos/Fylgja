@@ -29,11 +29,11 @@ def call(request: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def example(payee: str, text: str, label: str, weight: float = 1) -> dict:
+def example(payee: str, text: str, label: str, weight: float = 1, out: bool = True) -> dict:
     return {
         "payee": payee,
         "text": text,
-        "out": True,
+        "out": out,
         "size": 12,
         "label": label,
         "weight": weight,
@@ -85,6 +85,18 @@ class CategoriesTest(unittest.TestCase):
             example(f"payee {number}", f"{words} {number}", chance.choice([*KINDS])) for words in KINDS.values() for number in range(20)
         ]
         answer = self.ask(examples, [question("bakery")])
+        self.assertEqual(answer["limits"], {"set": None, "suggest": None})
+
+    def test_the_refund_of_a_shop_does_not_count_as_an_unseen_payee(self):
+        chance = random.Random(1)
+        examples = []
+        for number in range(100):
+            shop, label = "".join(chance.choices("abcdefghijklmnopqrstuvwxyz", k=16)), chance.choice([*KINDS])
+            examples.append(example(shop, shop, label))
+            if number % 5 == 0:
+                examples.append(example(shop, shop, label, out=False))
+        # The categories are drawn at random, so the model can only be right about shops that it has learned.
+        answer = self.ask(examples, [question("shop")])
         self.assertEqual(answer["limits"], {"set": None, "suggest": None})
 
     def test_the_weight_decides_between_the_categories_of_one_payee(self):

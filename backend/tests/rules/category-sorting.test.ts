@@ -47,10 +47,28 @@ test('a payee with two categories names none and trains both by their share, eac
   expect(payees.count).toBe(1);
   expect(payees.categoryOf('-|gamma')).toBeUndefined();
   const examples = [
-    { payee: '-|gamma', label: food, text: 'gamma last of the day', out: true, size: 8, weight: 0.75 },
-    { payee: '-|gamma', label: rent, text: 'gamma other', out: true, size: 9, weight: 0.25 },
+    { payee: 'gamma', label: food, text: 'gamma last of the day', out: true, size: 8, weight: 0.75 },
+    { payee: 'gamma', label: rent, text: 'gamma other', out: true, size: 9, weight: 0.25 },
   ];
   expect(payees.examples).toEqual(examples);
+  expect(sortedPayees([...rows].reverse()).examples).toEqual(examples);
+});
+
+test('a purchase and a refund of one shop are two payees with one name for the model, in a fixed order', () => {
+  const rows = [
+    booking('Shop 1', food),
+    booking(null, food, { description: 'Alpha' }),
+    booking('Shop 2', rent, { amountMinor: 900n }),
+    booking('Alpha', rent, { amountMinor: 900n }),
+  ];
+  const { count, examples } = sortedPayees(rows);
+  expect(count).toBe(4);
+  expect(examples.map(({ payee, out, weight }) => `${payee} ${out} ${weight}`)).toEqual([
+    'alpha false 1',
+    'shop false 1',
+    'alpha true 1',
+    'shop true 1',
+  ]);
   expect(sortedPayees([...rows].reverse()).examples).toEqual(examples);
 });
 
@@ -81,12 +99,7 @@ test('the newest 1,000 payees train, in one order whatever order the rows arrive
   const rows = names.map((name, index) => booking(name, index % 2 === 0 ? food : rent, { day: index < 3 ? '2026-01-04' : '2026-01-05' }));
   const { count, examples } = sortedPayees(rows);
   expect(count).toBe(1002);
-  expect(examples.map(({ payee }) => payee)).toEqual(
-    names
-      .filter((name) => name !== oldest && name !== sameDay)
-      .map((name) => `-|${name}`)
-      .sort(),
-  );
+  expect(examples.map(({ payee }) => payee)).toEqual(names.filter((name) => name !== oldest && name !== sameDay).sort());
   expect(sortedPayees([...rows].reverse()).examples).toEqual(examples);
 });
 

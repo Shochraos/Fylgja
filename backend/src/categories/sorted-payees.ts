@@ -1,4 +1,4 @@
-import { normalisedIdentity, type PayeeBooking, payeeKey } from '../payments/payment-key';
+import { normalisedIdentity, type PayeeBooking, payeeKey, payeeName } from '../payments/payment-key';
 import { neededPayees } from './sorting-kinds';
 
 const neededCategories = 2;
@@ -21,6 +21,7 @@ export interface Question {
 
 /** One category of one payee. The weights of a payee's examples add up to 1. */
 export interface PayeeExample extends Question {
+  /** The name without the direction, so that the model is not tested on a shop whose purchase or refund it has learned. */
   readonly payee: string;
   readonly label: string;
   readonly weight: number;
@@ -90,10 +91,10 @@ function payeesOf(bookings: readonly SortedBooking[]): ReadonlyMap<string, Payee
 function examplesOf(payees: readonly Payee[]): PayeeExample[] {
   return [...payees]
     .sort((left, right) => byCodeUnits(left.key, right.key))
-    .flatMap(({ key, count, categories }) =>
+    .flatMap(({ newest, count, categories }) =>
       [...categories]
         .sort(([left], [right]) => byCodeUnits(left, right))
-        .map(([label, category]) => ({ ...questionOf(category.newest), payee: key, label, weight: category.count / count })),
+        .map(([label, category]) => ({ ...questionOf(category.newest), payee: payeeName(newest), label, weight: category.count / count })),
     );
 }
 
