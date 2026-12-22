@@ -15,10 +15,10 @@ const fieldReasons: Readonly<Record<string, GoalInputReason>> = {
   currency: 'currencyInvalid',
 };
 
+/** The pattern aborts: a later check would still run after a failed one, and BigInt throws on text that is no number. */
 function amountFrom(min: bigint) {
   return z
     .string()
-    // A later check still runs after a failed one, and BigInt throws on text that is no number.
     .regex(canonicalAmount, { abort: true })
     .refine((text) => BigInt(text) >= min && BigInt(text) <= maxGoalAmount)
     .transform((text) => BigInt(text));

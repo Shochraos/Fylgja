@@ -218,8 +218,7 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
     await refused(server, alice, goal, {}, 400, 'invalidRequest');
     await refused(server, alice, goal, { kind: 'elsewhere' }, 400, 'invalidRequest');
     await refused(server, alice, goal, { startingMinor: '1' }, 400, 'invalidRequest');
-    for (const targetMinor of ['0', '1.5', 'abc'])
-      await refused(server, alice, goal, { name: 'Fine', targetMinor }, 400, 'amountInvalid');
+    for (const targetMinor of ['0', '1.5', 'abc']) await refused(server, alice, goal, { name: 'Fine', targetMinor }, 400, 'amountInvalid');
     await refused(server, alice, goal, { accountId: viewed }, 404, 'notFound');
     expect(await listed(server, alice)).toEqual(before);
   });
