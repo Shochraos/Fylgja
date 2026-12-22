@@ -681,7 +681,8 @@ The last two read the other page's options themselves, so the dashboard does not
 - **Spending charts:** Share, Ranking, Over time, Map and Flow, and the transactions table, read one period held by the route. The income, Total, spending and Saved or From savings nodes of Flow come from `lib/spending-flow.ts`.
 - **Transactions table:** `CategoryCell` shows a row's category, its suggestion and Confirm for an automatic one, and the bulk bar acts on the ticked rows. Undo sends the `source` of each automatic category, so it comes back as automatic. The table waits for the savings goals of its rows (`lib/goal-tagging.ts`), whose controls come from `components/goals/`.
 - **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change hue and delete, with this month's figures per category), the automatic categories and the two chart options saved through `lib/view-options.ts`.
-- **Sorting runs:** `hooks/use-sorting-run.ts` follows them on the page, because the panel can close while a run goes. While one goes, `lib/category-sorting.ts` reads the state again every second. At the end the page reads the transactions, the spending and the forecast again. Only a run that was asked for on this visit shows its result as a toast.
+- **Sorting runs:** `hooks/use-sorting-run.ts` follows them on this page and on the dashboard, for a user with a bank account of their own. It lives on the page, because the panel can close while a run goes. While one goes, `lib/category-sorting.ts` reads the state again every second. When a run has ended or `ranAt` has changed since the last read, the page reads the transactions, the spending and the forecast again.
+- **Result of a run:** a toast follows only a run that was asked for on this visit of the Categories page. It shows the figures of the last run that ended, which can be another one. If `ranAt` is still the one from before the request, no run was stored, and the toast says that the bookings could not be sorted.
 - **`/categories?filter=uncategorized`:** the route takes the parameter off the URL and starts the transactions table over with that filter in the current month. `hooks/use-arrival.ts` focuses its heading and keeps it in view while the cards above load, until the user acts.
 
 ### Forecast page
@@ -729,7 +730,7 @@ The board shows the active and the archived goals with their cards. Dialogs add,
 
 ### Focus
 
-`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away.
+`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended.
 
 ### Colours
 
