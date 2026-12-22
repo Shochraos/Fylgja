@@ -7,9 +7,10 @@ import { useLocale } from '@/lib/locale';
 import { isSessionReason } from '@/lib/session';
 import { showToast, type ToastContent } from '@/lib/toast';
 
-// Follows the sorting runs of the Categories page to their end. It lives on
-// the page, because the panel that asks for a run can close while the run
-// goes. Leaving the page forgets who asked, so a run then ends without a toast.
+// Follows the sorting runs to their end, on the Categories page and the
+// dashboard. It lives on the page, because the panel that asks for a run can
+// close while the run goes. Leaving the page forgets who asked, so a run then
+// ends without a toast.
 
 const notSorted: ToastContent = { title: 'Bookings could not be sorted', tone: 'failure' };
 
