@@ -36,6 +36,7 @@ A failure answers `{ "error": "<reason>" }`. [Reasons](#reasons) explains every 
 | `passwordChangeRequired` | The same routes, while you must change a temporary password. `GET /api/auth/me`, `POST /api/auth/password` and `POST /api/auth/logout` still work then. |
 | `adminRequired` | The [admin routes](#admin-only). |
 | `originRejected` | Every write. |
+| `internalError` | Every route, when the server fails unexpectedly. |
 | `invalidRequest` | Every write with a wrong content type or body, and every read with a wrong query parameter. |
 
 An item that does not exist, an item you have no access to and a change to an item you only view all answer `notFound`.
@@ -234,7 +235,7 @@ Replaces the view options of the page.
 
 - **Request:** the whole object with every field of the page.
 - **Answer:** `{ "options" }` as saved.
-- **Refusals:** `viewOptionsInvalid`; `notFound` for another page, for a trend account you cannot see, and for a card on an account you do not own, a depot you cannot see or a category that is not yours.
+- **Refusals:** `viewOptionsInvalid`; `notFound` for another page, for a trend account you cannot see, and for a card on an account you do not own, a depot you cannot see or a category that is not yours or is the built-in Transfer.
 
 #### `DELETE /api/preferences/views/:page`
 
@@ -288,7 +289,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 - Two cards in the same row slot may not share a column.
 - Each type shows at most once, except `account`, `depot` and `category`: up to 10 cards of each, every one on a different item.
 - `account` takes a bank account you own, `depot` a depot you can see and `category` one of your own categories, but not the built-in Transfer.
-- Anything else answers `viewOptionsInvalid`.
+- A card on any other account, depot or category answers `notFound`, and so does one on Transfer. Anything else that breaks these rules answers `viewOptionsInvalid`.
 
 A read repairs what no longer fits:
 
@@ -298,7 +299,7 @@ A read repairs what no longer fits:
 
 ### Bank logins
 
-Only the holder of a bank login can use these routes; everyone else gets `notFound`. [Banking and sync](banking-and-sync.md) walks through the tasks and explains the [state of a login](banking-and-sync.md#state-of-a-bank-login) and the [run results](banking-and-sync.md#run-results).
+Every signed-in user can list and add bank logins. Only the holder of a login can use the routes with its `:id`; everyone else gets `notFound`. [Banking and sync](banking-and-sync.md) walks through the tasks and explains the [state of a login](banking-and-sync.md#state-of-a-bank-login) and the [run results](banking-and-sync.md#run-results).
 
 #### `GET /api/bank-logins`
 
@@ -389,7 +390,7 @@ This is Done: it confirms that you signed in to ING online banking, restarts the
 
 #### `POST /api/bank-logins/:id/recover`
 
-Closes an interrupted run. The login then stays halted until Done or a save of the username and PIN. [Interrupted runs](banking-and-sync.md#interrupted-runs) gives the steps.
+Closes an interrupted run. The login then stays halted until you sign in at ing.de and press Done with [`POST /api/bank-logins/:id/web-sign-in`](#post-apibank-loginsidweb-sign-in), or save the username and PIN again. [Interrupted runs](banking-and-sync.md#interrupted-runs) gives the steps.
 
 - **Request:** no body.
 - **Answer:** `{ "result" }`, `recovered` or `notNeeded`.
@@ -425,7 +426,7 @@ Lists the accounts and depots you can see.
 
 #### `GET /api/accounts/:id/balances`
 
-- **Request:** `from` and `to` (each optional). A `from` after `to` answers `invalidRequest`.
+- **Request:** `from` and `to` (each optional, both included), compared with the UTC day of `observedAt`. A `from` after `to` answers `invalidRequest`.
 - **Answer:** `{ "balances" }`, the booked balances, oldest first.
 - **Refusals:** `notFound`.
 
@@ -1008,7 +1009,7 @@ Tags the bookings that match the goal now, by the rule under [Automatic goal tag
 
 ### Shares
 
-Only an owner of the item may use these routes; anyone else gets `notFound`. [Sharing](#sharing) explains the roles and what a share changes.
+Only an owner of the item may use the routes under `/:id/shares`; anyone else gets `notFound`. `GET /api/users/lookup` is open to every signed-in user. [Sharing](#sharing) explains the roles and what a share changes.
 
 #### `GET /api/accounts/:id/shares`, `GET /api/depots/:id/shares` and `GET /api/manual-accounts/:id/shares`
 
@@ -1178,12 +1179,12 @@ When a co-owner is demoted to viewer or revoked, their categories and goal tags 
 
 ### Sync a detached account again
 
-1. List your own bank login at the same bank with `POST /api/bank-logins/:id/listing`.
+1. List your own bank login at the same bank with `POST /api/bank-logins/:id/listing`, and poll `GET /api/bank-logins/:id` until `run` is `null`.
 2. Track the account's IBAN with `POST /api/bank-logins/:id/accounts`. If you own a detached account with that IBAN and bank code, tracking attaches it to your login instead of adding a new account. If you own several, the oldest one is attached.
 
 What to expect:
 
-- The answer carries that account's `id`. Its name, kind, history and checkpoint stay, and the `displayName` and `kind` of the request are ignored.
+- The answer carries that account's `id`. Its name, kind, history and checkpoint stay, and the `displayName` and `kind` of the request change nothing, though both must still be valid.
 - It counts toward the 10 accounts of the login. The next sync continues from its checkpoint, as long as that lies at most 88 days before today.
 - While a bank login syncs an account you own with that IBAN, for example a joint account that another co-owner syncs, the listing shows the entry as tracked and tracking answers `alreadyTracked`.
 
@@ -1321,8 +1322,8 @@ The server sends the pages and files of the web app for `GET` and `HEAD` request
 
 - **No `X-Request-Id`.**
 - **Pages** have a `Content-Security-Policy` with a fresh nonce per request, and `Cache-Control: no-store`.
-- **Files under `/assets/`** are cached for a year, because their names change with their content.
-- **Other files** carry `Cache-Control: no-cache`.
+- **Files under `/assets/`** carry no `Content-Security-Policy` and are cached for a year, because their names change with their content.
+- **Other files** carry no `Content-Security-Policy` either, and `Cache-Control: no-cache`.
 
 ### Access log
 
