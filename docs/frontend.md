@@ -13,6 +13,8 @@ This guide holds the design rules of the web app: the shell, the breakpoints, ho
 | `/admin/instance`, `/admin/users` | Administration, one tab each, for admins only. `/admin` redirects to `/admin/instance`. | none |
 | `/setup`, `/sign-in`, `/register`, `/change-password` | One centred card under the brand mark, outside the shell | none |
 
+`/categories?filter=uncategorized` opens Categories to sort bookings: the transactions table starts with the No category filter and its heading takes the focus. The parameter then leaves the URL. Any other value changes nothing.
+
 The shell is the same on every signed-in page:
 
 ```
@@ -99,6 +101,7 @@ Before you add a component or a library, check that it does not inject a `<style
 | --- | --- |
 | `PagePanel`, `PagePanelSection`, `PagePanelTrigger` | A docked `aside` from 1280px, a sheet below that. Each page fills it (`DashboardPanel`, `CategoriesPanel`, `ForecastPanel`), and the first section starts the layout's edit mode. |
 | `CardGrid` and the parts in `components/layout/` | The cards of the Dashboard, Categories and Forecast pages, which the user can move, resize, hide and add. [Architecture](architecture.md#web-app) describes how it works. |
+| `AccountCard`, `DepotCard`, `CategoryCard`, `MonthSpendingCard`, `ToSortCard`, `NetWorthForecastCard` | The dashboard's cards that only Add card offers. Each shows a figure of another page or card from the same read and the same parts, so the two never disagree. The first three show one item each, which the user picks when adding the card and changes from its menu. |
 | `SyncStatusMenu`, `SyncSummary`, `SyncStateBadge`, `SyncDot` | The same sync state in the header, the sidebar, the dashboard and Settings. |
 | `BalanceTrendChart`, `DayRuler` | A stepped line (`stepAfter`), because an account balance changes in steps. Solid up to today, dashed for the projection, dotted for the month before. The y axis starts at zero, or at the lowest balance below it. Do not truncate it: the chart shows how empty the account is getting. The day ruler is the x axis, with one cell under each day's column. |
 | `NetWorthHistoryChart`, `AllocationBar` | A month end that leaves out items without a balance draws as a dashed outline, so a partial sum never reads as a drop. The allocation bar covers assets only; credit cards are a separate row. |
@@ -133,7 +136,7 @@ Each part of a page that loads data needs these states:
 | --- | --- |
 | Loading | A `Skeleton` in the shape of the content. No spinner in the middle of a card. |
 | Empty, confirmed | The period is fully synced and has no bookings. Say so. |
-| Empty, unknown | The period is not fully synced. Say so, and name the days that are synced (Categories) or offer Sync now (Cash balance). This must never look like a confirmed empty period. |
+| Empty, unknown | The period is not fully synced. Say so, and name the days that are synced (Categories and the dashboard's spending cards) or offer Sync now (Cash balance). This must never look like a confirmed empty period. |
 | Empty, first run | The user sees no account at all. Offer Add bank. |
 | Error | A destructive `Alert` in place of the content: what failed, that the data is safe, and Try again. Never show raw server or bank text; `lib/auth-messages.ts` holds the fixed messages. |
 
