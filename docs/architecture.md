@@ -15,9 +15,9 @@ A module table names each file without its folder, which the section gives.
 
 | Module | What it does |
 | --- | --- |
-| `sync.ts` | Reconciles overlapping reads and commits each batch through the store interfaces in `account-store.ts`. |
-| `login-sync.ts` | Reads every configured account of one bank login in turn, each with its own window. |
-| `depot-sync.ts` | Reads every configured securities depot of the login and saves each complete snapshot through `depot-store.ts`. |
+| `sync.ts` | Reconciles overlapping reads and commits each batch through the store interfaces in `account-store.ts`. `booking-identity.ts` holds the match key and the ID of a booking, `commit-outcome.ts` runs an operation with a single commit and says how it ended. |
+| `login-sync.ts` | Reads the configured accounts of one bank login in turn, each with its own window, until a failure that concerns the whole login. |
+| `depot-sync.ts` | Reads the configured securities depots of the login in the same way and saves each complete snapshot through `depot-store.ts`. |
 | `login-listing.ts` | Lists the accounts a login returns. |
 
 Rules for API bank logins:
@@ -25,7 +25,7 @@ Rules for API bank logins:
 | Module | What it holds |
 | --- | --- |
 | `bank-credentials.ts` | The form of username and PIN. |
-| `display-label.ts` | The names of logins, items and planned events. |
+| `display-label.ts` | The name rule for logins, items, planned events, categories, manual banks and accounts, and goals. |
 | `account-kind.ts` | The account kinds. |
 | `listed-entry.ts` | The listing identity and the bank kinds. |
 | `login-limits.ts` | 10 accounts and 10 depots per login, and 20 bank logins per user. |
@@ -33,6 +33,7 @@ Rules for API bank logins:
 | `run-kind.ts` | Listing or sync. |
 | `read-kind.ts` | Whether an account run in `sync_runs` is a sync or an import. |
 | `storable-text.ts` | The text check that the FinTS reader and the import's ING format share. |
+| `account-store-checks.ts`, `depot-store-checks.ts`, `state-values.ts` | The checks of values that enter or leave the stores. |
 | `run-summary.ts` | The closed set of run results and their precedence. |
 | `web-sign-in.ts` | A bank's online-banking sign-in status, `unknown`, `ok`, `dueSoon` or `overdue`, and its due date from the last confirmation and the bank's rule. |
 | `automatic-sync.ts` | A login's automatic-sync switch and daily `HH:MM` time, off at 06:00 by default, and their parsing. |
@@ -45,13 +46,18 @@ Rules for API bank logins:
 | --- | --- |
 | `ing-connection` | Shares one ING login across account reads, depot reads and the account listing. |
 | `ing-reader` | The single-account entry point. |
+| `ing-transport` | Sends a message to ING and bounds the request, the answer and the time. |
+| `ing-checked-exchange`, `ing-message-envelope` | One exchange with ING: the dialogue checks and the decoding of the answer. |
+| `ing-profile`, `ing-session-token` | The checks of a login's inputs, and the stored form of its FinTS session. |
 | `ing-account-labels`, `ing-listed-entries` | Label each listed entry and return its identity for the listing: IBAN or depot number, currency, kind, supported. |
-| `ing-reply-bounds` | Refuses a bank answer with more than 1000 segments, 200 `HIUPD` or 16 `HITANS` segments before the library works on it: `loginReplyUnreadable` in answer to the login message, which halts authentication, otherwise `replyMalformed`. |
+| `ing-reply-bounds` | Refuses a bank answer with more than 1000 segments, 200 `HIUPD` or 16 `HITANS` segments, after the library has decoded it and before its client gets it: `loginReplyUnreadable` in answer to the login message, which halts authentication, otherwise `replyMalformed`. |
 | `ing-web-sign-in` | ING's rule that the user signs in to online banking every 90 days, with a warning 7 days before. |
-| The other `ing-*` modules | The dialogue checks, account and depot matching and statement parsing. |
-| `mt535-*`, `depot-statement` | Parse and check securities statements bank-neutrally. |
+| `ing-diagnostic-events`, `ing-read-result`, `failure-stage`, `library-calls` | The events of the debug trace, the result of a failed read, and the step and origin of a failure. |
+| `auth-halt-reasons` | The reasons that halt a login. |
+| The other `ing-*` modules | Account and depot matching and statement parsing. |
+| `mt535-*`, `depot-statement`, `swift-decimal` | Parse and check securities statements and SWIFT decimals bank-neutrally. |
 | `checks`, `types` | Shared validation and results. |
-| `fake-ing-bank` | The offline fixtures. |
+| `fake-ing-bank`, `fake-ing-depot` | The offline fixtures. |
 
 ## PostgreSQL storage
 
@@ -59,7 +65,7 @@ Rules for API bank logins:
 
 ### Lock order
 
-Every write takes its blocking locks in this one order, so that two writes cannot deadlock. The category store, the share store, account removal, re-attach, `postgres-user-admin.ts`, `postgres-user-deletion.ts` and `postgres-login-deletion.ts` follow it:
+Writes take their blocking locks in one order, so that two of them do not deadlock. The category store, the share store, account removal, re-attach, `postgres-user-admin.ts`, `postgres-user-deletion.ts` and `postgres-login-deletion.ts` follow it, with the exceptions below:
 
 1. The per-user tracking lock (`trackingLockQuery`)
 2. `users` by id
@@ -70,14 +76,21 @@ Every write takes its blocking locks in this one order, so that two writes canno
 7. Savings goals by id
 8. Bookings
 9. Category assignments
-10. Goal tags
+10. Goal tags, then goal rejections
 
-Within that order:
+Rules within that order:
 
 - Category assignment and goal tagging lock the caller's owner rows `for share`. Share changes, revokes and removals lock them `for update`.
 - User deletions are serialized by the admin-row lock in `postgres-user-admin.ts`, their only caller.
-- `postgres-booking-locks.ts` holds the locks an assignment and a goal tag take on the bookings, their accounts and the user's owner rows on them.
+- `postgres-booking-locks.ts` holds the locks an assignment and a goal tag take on the bookings, their accounts and the user's owner rows on them. `postgres-assignment-locks.ts` locks a category's assignments with their accounts and bookings.
 - `postgres-account-owner-locks.ts` locks accounts and then their access rows once, in id order, for removal and deletion.
+
+Exceptions:
+
+- **Credential save and tracking a new item** lock the `bank_logins` row before the holder's `users` row. Both hold the login's advisory lock first, so a deletion of the login or the user gives up instead of waiting for them.
+- **The deletion of an account** reaches the savings goals last, when it clears their account column.
+- **The end of an ownership** that keeps the account changes all goals of the user on that account in one statement, not by id.
+- **The deletion of a login or a user** locks the depot rows after the account access rows and detaches joint accounts one after the other. The deletion of a user locks accounts again after the bookings.
 
 **Savings goals** (`postgres-goal-locks.ts`) take their locks in this order:
 
@@ -89,15 +102,15 @@ Within that order:
 
 A deletion of a goal locks the accounts of the goal and of its tagged and rejected bookings before the goal, because an account's deletion clears the goal's account column last.
 
-**The holder's owner row** (`postgres-ownership-rows.ts`) has an order of its own, the one the deletions use: the holder's `users` row `for key share`, then the item row `for share`.
+**The holder's owner row** (`postgres-ownership-rows.ts`) takes the holder's `users` row `for key share`, then the item row `for share`, the order the deletions use.
 
-**Try-locks never wait.** The sync, the bank export import, credential saves, Done, tracking, re-attach, removal and deletions try the login and account advisory locks of `sync-locks.ts` and give up when they are taken. The per-user lock in the same file is keyed on the lowercased user ID. It serializes tracking against co-ownership grants and promotions.
+**Try-locks never wait.** The sync, listings, recovery, the bank export import, credential saves, Done, tracking, re-attach, removal and deletions try the login and account advisory locks of `sync-locks.ts` and give up when they are taken. The per-user lock in the same file is keyed on the lowercased user ID. It serializes tracking against co-ownership grants and promotions.
 
 ### Transaction rules
 
 - **Read-only repeatable-read transactions:** the spending, transaction, booking export, manual account, goal, forecast and import-baseline reads each use one. The net worth reads use one for the accounts and one for the depots.
 - **Writes that need read committed** check it through `read-committed.ts`: first-run setup, session creation, the holder's ownership grant, credential save, Done, the bank-login change, category creation, the manual writes, share writes, tracking, item removal, user administration, login and user deletion, profile rename, the forecast settings writes, the savings goal writes and the settings writes.
-- **UUIDs:** the sharing, tracking, removal, manual-entry, user-admin, settings, export, profile-rename, forecast-settings and savings goal stores and the import reads lowercase incoming UUIDs before any comparison or lock key. The bank-login stores require lowercase login IDs instead (`isStoredUuid`).
+- **UUIDs:** the sharing, tracking, removal, manual-entry, user-admin, settings, export, profile-rename, forecast-settings and savings goal stores and the import reads lowercase incoming UUIDs before any comparison in JavaScript and any lock key. The bank-login stores require lowercase login IDs instead (`isStoredUuid` in `uuid-text.ts`).
 - **PostgreSQL errors** are matched by SQLSTATE and constraint in `postgres-errors.ts`.
 
 ### Database connection
@@ -108,12 +121,14 @@ A deletion of a goal locks the accounts of the goal and of its tagged and reject
 | `sql-options.ts` | Builds the Bun `SQL` options for every client in `src/` and `scripts/` (no URL, `tls: false`, adapter `postgres`) and names Bun's default pool size of 10 as `poolConnections`, which a test pins. |
 | `database-client-environment.ts` | Deletes `DATABASE_URL`, `POSTGRES_URL`, `PGURL`, `PG_URL`, `TLS_DATABASE_URL`, `TLS_POSTGRES_DATABASE_URL` and every `PG*` variable before an entry point connects. |
 | `database-wait.ts` | The server's 30-second wait for the database. |
+| `database.ts`, `migrate.ts`, `migrated-database.ts` | Open and close the connection, and apply the migrations. |
 
 ### Users and sessions
 
 - **Sessions:** the session store creates a session in one read committed transaction that share-locks the user row. It inserts only while the user is enabled and, when the caller passes the password hash it verified, still has that hash.
 - **First admin:** `postgres-setup.ts` serializes the first admin with a transaction-level advisory lock in a read committed transaction that it checks.
 - **Password time:** every writer of a non-null password hash sets `users.password_changed_at`.
+- **OIDC:** `postgres-identities.ts` keeps the linked identities, and `postgres-oidc-flows.ts` the sign-ins in progress.
 - **Lookup:** `postgres-user-lookup.ts` finds an enabled user by exact username.
 - **Names:** `postgres-users.ts` renames display names in read committed. `item-display-name.ts` holds the display-name fallback shared by every item read and the booking export.
 
@@ -139,10 +154,10 @@ A deletion of a goal locks the accounts of the goal and of its tagged and reject
 - **Sync runs** are journalled in `sync_runs` outside the account transaction, so a crash leaves a run unfinished and marks the login interrupted.
 - **Import runs** go through `withAccount` with the `kind: 'import'` option. It inserts the run inside the transaction and deletes it again when nothing is committed, so an import never marks the login interrupted.
 - **Pending entries** live in `pending_bookings`, written by `postgres-pending-rows.ts`. Every complete read replaces them, and an import leaves them untouched.
-- **Closing balances** live in `closing_balances`, written by `postgres-closing-rows.ts` in the same transaction. Each complete bank read stores its last statement's closing balance, and each stored import the file's balance on its window end. Both stores refuse a closing day other than the run's window end, and a run counts as a read of its window exactly when it has that row.
+- **Closing balances** live in `closing_balances`, written by `postgres-closing-rows.ts` in the same transaction. Each complete bank read stores its last statement's closing balance, and each stored import the file's balance on its window end. The store refuses a closing day other than the run's window end, and a run counts as a read of its window exactly when it has that row.
 - **`sync_runs.kind`** is `sync` or `import`. An account's `lastRun` in `postgres-account-reads.ts`, each account's last result in `postgres-login-state.ts` and `lastCompleteSync` in `postgres-net-worth-reads.ts` read only sync runs. The runs list, the coverage chain and the day balances take both kinds.
 - **Import reads:** `postgres-import-reads.ts` reads what an import decides on. `heldImportTarget` is an account tracked under a bank login the user holds. `importBaseline` is the checkpoint, the first covered day and the balance at the end of the day before it, in one read-only repeatable-read transaction.
-- **Depots:** `PostgresDepotStore` appends each complete depot read as a snapshot to `depots`, `depot_statements` and `depot_holdings` (rows in `postgres-depot-rows.ts`), each in its own transaction, apart from the bookings.
+- **Depots:** `PostgresDepotStore` appends each complete depot read as a snapshot to `depots`, `depot_statements` and `depot_holdings` (rows in `postgres-depot-rows.ts`), each in its own transaction, apart from the bookings. `postgres-depot-reads.ts` reads the snapshots, and `depot-number.ts` compares depot numbers.
 
 ### Tracking, sharing and joint accounts
 
@@ -152,6 +167,7 @@ The access tables `account_access`, `depot_access` and `manual_account_access` r
 | --- | --- |
 | `postgres-tracked-items.ts` | The listing and tracking from it. It re-attaches a detached owned account through `postgres-account-reattach.ts`. |
 | `postgres-tracked-item-edits.ts` | Item changes and removal. `postgres-account-removal.ts` removes an account for the caller, and `postgres-account-detach.ts` detaches it and closes its unfinished runs as interrupted. |
+| `postgres-access.ts` | The role of a user on an item. |
 | `postgres-shares.ts` | Lists, grants, changes and revokes access rows of an account, depot or manual account. `access/share-rules.ts` holds the roles per kind and the 20-row limit, `postgres-share-items.ts` the tables per kind. |
 | `postgres-shared-by.ts` | The granter of an access row as `sharedBy` in item reads and share listings. |
 | `postgres-ownership-rows.ts` | The holder's owner row on an account or depot that a read or tracking adds, granted in read committed only while the item still belongs to that login. |
@@ -310,7 +326,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `decimals/scaled-decimal.ts` | The exact decimal parsing shared by the MT535 parser, the paid-in figure and the forecast's return rate. |
 | `profile/` | The photo format and base64 checks. |
 | `exports/bookings-csv.ts` | The CSV format of the booking export. |
-| `auth/display-name.ts` | The display-name rule shared by setup, registration, OIDC and the profile. |
+| `auth/display-name.ts` | The display-name rule shared by setup, registration and the profile. OIDC uses only its maximum length. |
 
 ## App settings
 
@@ -373,7 +389,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 
 ### Server entry
 
-`backend/scripts/serve.ts` always builds and starts the scheduler, without reading the config, and stops it before the server. With `--debug`, its only argument, it gives `createAppContext` a sink that writes each block to stdout in one write. App contexts in tests never start the scheduler.
+`backend/scripts/serve.ts` always builds and starts the scheduler, without reading the config, and stops it before the server. With `--debug`, its only argument, it gives `createAppContext` a sink that writes each block to stdout in one write. Creating an app context never starts the scheduler.
 
 ## Bank export imports
 
@@ -385,6 +401,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `import-formats.ts` | Picks the profile by bank code. |
 | `ing-csv.ts` | ING's profile: decodes Windows-1252, reads the metadata lines and the fixed header, turns amounts straight into minor units and checks the period, the order and the running balances. |
 | `import-upload.ts` | Decodes the standard base64 upload and refuses more than 2,097,152 bytes. |
+| `import-bounds.ts` | The days and amounts PostgreSQL can store for an imported booking. |
 | `import-plan.ts` | Decides what a parsed file adds, without I/O. |
 | `import-delivery.ts` | Builds the commit from that plan, without I/O. |
 | `history-import.ts` | Runs one import. |
@@ -444,6 +461,10 @@ Setup, sign-in and registration pass `hashing-guard.ts` after their body checks:
 
 | Module | Serves |
 | --- | --- |
+| `health-routes.ts`, `setup-routes.ts` | `GET /api/health` and `/api/setup`. |
+| `auth-routes.ts`, `oidc-routes.ts` | `/api/auth` and `/api/auth/oidc`. `GET /api/auth/me` also answers `hasPhoto` and the preferences. |
+| `admin-user-routes.ts` | `/api/admin/users`. |
+| `account-read-routes.ts`, `depot-read-routes.ts` | The reads on `/api/accounts` and `/api/depots`. |
 | `admin-settings-routes.ts` | `/api/admin/settings`. Checks every part of a settings change, including OIDC discovery, and then writes it with one `ConfigStore.update`. |
 | `bank-login-routes.ts` | `/api/bank-logins`, holder only, including Done (`POST /api/bank-logins/:id/web-sign-in`). |
 | `tracked-item-routes.ts` | The item changes on `/api/accounts/:id` and `/api/depots/:id`, any owner. Removing an account removes it for the caller. |
@@ -465,7 +486,6 @@ Setup, sign-in and registration pass `hashing-guard.ts` after their body checks:
 
 - An `accounts` ID the user cannot read answers the same 404 in the net worth and forecast routes.
 - The manual routes share `manual-schemas.ts`, `manual-body.ts`, `manual-json.ts` and `manual-route-failures.ts`. Writes act only on the user's own manual data, while `GET /api/manual-accounts` and the entries read also admit a viewer row.
-- `GET /api/auth/me` also answers `hasPhoto` and the preferences.
 
 ### Sign-in, access and crypto
 
@@ -490,6 +510,7 @@ Setup, sign-in and registration pass `hashing-guard.ts` after their body checks:
 | `forecast-reads.ts` with `forecast-input.ts` and `forecast-json.ts` | The forecast reads. `forecast-input.ts` takes the cash and history accounts and today's net worth from one snapshot. |
 | `forecast-settings-json.ts` | Planned events and assumptions. |
 | `goal-reads.ts` with `goal-json.ts` | The savings goals. |
+| `read-json.ts`, `booking-cursor.ts` | The accounts, bookings, balances, runs and depot snapshots, and the cursor of the bookings. |
 
 ## Verifier and tests
 
@@ -507,11 +528,11 @@ Setup, sign-in and registration pass `hashing-guard.ts` after their body checks:
 | --- | --- |
 | `lib/api.ts` | The typed `hc<AppType>` client. |
 | `lib/api-errors.ts` | Reads a failure's reason code. |
-| `lib/auth-messages.ts` | The only user text for an API failure. |
+| `lib/auth-messages.ts` | The user text for an API failure. A few forms replace it for single reasons. |
 | `lib/session.ts` | The session, setup and sign-in queries and writes, and the move to sign-in or the password change on `signInRequired` or `passwordChangeRequired`. |
 | `lib/safe-redirect.ts` | The `?redirect=` check. |
 
-The frontend takes backend types only by `import type` (`AppType` from `backend/src/http/api`, `ApiReason` from `backend/src/http/api-reasons`):
+The frontend takes backend types only by `import type`: `AppType` from `backend/src/http/api`, `ApiReason` from `backend/src/http/api-reasons` and the card layout types from `backend/src/preferences/card-layout`.
 
 - The Biome plugin `lint/no-backend-value-imports.grit` refuses every import, re-export or dynamic `import()` from `backend/` that is not an `import type` statement.
 - `tsconfig.json` resolves `hono` types from `backend/node_modules`.
@@ -532,7 +553,7 @@ The frontend takes backend types only by `import type` (`AppType` from `backend/
 | --- | --- | --- |
 | Dashboard | `components/dashboard/` | `dashboard-reads.ts`, `view-options.ts` |
 | Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (the assignment toasts and their Undo), `goal-tagging.ts`, `spending-flow.ts` |
-| Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `day-transactions.ts`; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `return-input.ts` and `event-occurrence.ts` |
+| Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `day-transactions.ts`, and `dashboard-reads.ts` for the calendar's days; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `forecast-tile-line.ts`, `forecast-entry-keys.ts`, `forecast-currency.ts`, `forecast-amount-input.ts`, `return-input.ts`, `event-form.ts` and `event-occurrence.ts` |
 | Goals | `components/goals/` | `goal-reads.ts`, `goal-writes.ts`; without I/O `goal-accounts.ts`, `goal-form.ts` and `goal-figures.ts` |
 | Settings | `components/settings/` | See [Settings and administration](#settings-and-administration) |
 | Administration | `components/admin/` | See [Settings and administration](#settings-and-administration) |
@@ -560,7 +581,7 @@ Dashboard, Categories and Forecast place their cards on the shared card grid, `c
 | `card-types.ts` | The card catalogue of each page: names, width limits, size steps, and the width and step of an added card. The frontend owns it, while the backend checks only generic bounds. |
 | `clamp.ts` | Moves each stored width and step to the nearest value the catalogue allows on read, so a later, tighter limit never invalidates stored data and a save of the read layout passes the backend's checks. |
 | `card-items.ts` | Which of the items a page offers for its bound cards a layout still has room for, and whether the page is full, in which case Add card says so. The dashboard's items come from `lib/dashboard-card-items.ts`. |
-| `card-steps.ts` | The counts a size step sets: entries, table rows, month tiles. |
+| `card-steps.ts` | The counts a size step sets: entries, holdings, table rows, month tiles. |
 | `slots.ts` | The conversion, in both directions, between a stored `y`, a row slot (the card's rank from the top, not pixels), and the grid's measured, compacted positions. |
 | `layout-edits.ts` | The edits of the card menu and the keyboard on a draft, each with its live-region sentence. |
 | `use-layout-editor.ts` | Edit mode. |
@@ -580,7 +601,9 @@ The controls of edit mode, in `components/layout/` unless a path is given:
 | `CardEditControls.tsx` | Puts a bar with the move handle and the `CardMenu.tsx` menu above each card, whose content is inert. |
 | `ResizeHandle.tsx` | The width handle on the ten-column grid (drag, or Left and Right). It changes the size step with Up and Down. |
 | `grid-edits.ts` | Turns drags into edits. |
-| `use-grid-dialogs.tsx` | Holds Add card and the dialog that changes a bound card's item. |
+| `use-grid-dialogs.tsx` | Holds Add card (`AddCardDialog.tsx`) and the dialog that changes a bound card's item (`ChangeItemDialog.tsx`). Both choose an item with `ItemPicker.tsx`. |
+| `card-edit.ts` | What the edit controls share: the cards being edited, their names and the way an edit reaches the draft. |
+| `EmptyLayout.tsx` | A page whose layout shows no card. |
 | `use-grid-focus.ts` | Keeps the focus on the control that made an edit. When edit mode ends and the focused control has gone, it moves the focus to the docked panel's Edit layout button or the page heading. |
 
 ### Dashboard cards
@@ -607,7 +630,7 @@ The last two read the other page's options themselves, so the dashboard does not
 
 ### Forecast page
 
-- **Cards:** the summary with the net worth chart, the month tiles and the calendar of the chosen month read the dashboard's trend accounts and counted buckets.
+- **Cards:** the summary with the net worth chart, the month tiles and the calendar of the chosen month read the dashboard's trend accounts. The summary and the tiles also use its counted buckets.
 - **Calendar:** it goes back to the forecast's `firstMonth`. A day opens `ForecastDayDialog`, which reads every transaction of a day up to today through `lib/day-transactions.ts` while it is open.
 - **Right panel:** `ForecastPanel` holds the horizon, the spending basis, the assumptions and the planned events. The horizon, the calendar's choice of entries and the panel state are saved through `lib/view-options.ts`.
 
@@ -643,14 +666,14 @@ The board shows the active and the archived goals with their cards. Dialogs add,
 
 **Admin pages** under `/admin` (Instance settings and Users) are for admins only:
 
-- The `/admin` route reads the user in `beforeLoad` and answers the root not-found page to anyone else before any admin read. `lib/session.ts` reads the user again and rechecks the routes on `adminRequired`.
+- The `/admin` route reads the user in `beforeLoad` and answers the root not-found page to a signed-in user who is no admin, before any admin read. `lib/session.ts` reads the user again and rechecks the routes on `adminRequired`.
 - `lib/admin-settings.ts` saves one part of the instance settings at a time and keeps the OIDC client secret only in the variables of a `gcTime: 0` mutation.
 - `lib/admin-settings-input.ts` repeats the server's field checks, so a typo gets a field message.
 - `lib/admin-users.ts` holds the user list and the user actions, and keeps a temporary password only in the answer of a `gcTime: 0` reset.
 
 ### Focus
 
-`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`.
+`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board.
 
 ### Colours
 
@@ -662,7 +685,7 @@ Category colours follow a hue model: three tokens that every scheme shares (`--c
 
 - **Lint** is Biome plus Oxlint running only the six `@shadcn/lint` rules (`.oxlintrc.json`).
 - **`tests/`** holds the Playwright suite (Chromium) against the production build served by `tests/support/serve-built.ts`. `tests/support/mock-api.ts` answers every `/api/` request from fixtures typed through `AppType`.
-- **`tests/contrast.spec.ts`** checks the [contrast rules](frontend.md#contrast-rules) for every scheme in light and dark.
+- **`tests/contrast.spec.ts`** checks a list of colour pairs against the [contrast rules](frontend.md#contrast-rules), for every scheme in light and dark.
 - **`tests/screenshots/pages.ts`** draws the pictures in `docs/screenshots/` from the same mocked API on a fixed day. `bun run screenshots` runs it with its own Playwright config; the suite never does.
 
 ## Container image and Compose
@@ -674,7 +697,7 @@ Category colours follow a hue model: three tokens that every scheme shares (`--c
 - **`app`** names the published image `ghcr.io/shochraos/fylgja:latest` beside `build: .`. On `up` without a local image, Compose pulls it and builds only when the pull fails. The service runs with `.env`, publishes the API and the web app on `127.0.0.1:8080` and mounts the `config` volume at `/config`.
 - **`postgres`** starts by default with the password from `DATABASE_PASSWORD`. For an own server, a git-ignored `compose.override.yaml` sets `postgres: profiles: [disabled]`.
 
-The `app` service runs read-only, without capabilities, with `no-new-privileges` and an init process. It gets `stop_grace_period: 40s` so the server's 30-second wait for running bank login runs fits before Docker kills it; keep it that way. `.env.example` lists the plain-text settings.
+The `app` service runs read-only, without capabilities, with `no-new-privileges` and an init process. It gets `stop_grace_period: 40s` so the server's 30-second wait for running bank login runs fits before Docker kills it; keep it that way. `.env.example` is the template for `.env`, with the two required settings and `PUBLIC_URL`.
 
 ## CI, publishing and the flake
 
@@ -710,4 +733,4 @@ Both workflows run on pull requests and as reusable workflows called by `.github
 `flake.nix` defines two things:
 
 - **The documentation package:** `README.md` with its two pictures from `docs/logo/`, the guides in `docs/`, the page pictures in `docs/screenshots/` and `LICENSE`.
-- **The development shell.** It sets `PLAYWRIGHT_BROWSERS_PATH` (Chromium only) and `FYLGJA_PLAYWRIGHT_FONTCONFIG` only while nixpkgs' Playwright equals the `@playwright/test` pin in `frontend/package.json`. Otherwise it sets `FYLGJA_PLAYWRIGHT_MISMATCH`, which makes `playwright.config.ts` refuse to run.
+- **The development shell.** It sets `PLAYWRIGHT_BROWSERS_PATH` (Chromium only), `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` and `FYLGJA_PLAYWRIGHT_FONTCONFIG` only while nixpkgs' Playwright equals the `@playwright/test` pin in `frontend/package.json`. Otherwise it sets `FYLGJA_PLAYWRIGHT_MISMATCH`, which makes `playwright.config.ts` refuse to run.
