@@ -6,6 +6,7 @@ import { AccountCard } from '@/components/dashboard/AccountCard';
 import { AccountsCard } from '@/components/dashboard/AccountsCard';
 import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
 import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
+import { DepotCard } from '@/components/dashboard/DepotCard';
 import { FirstRun } from '@/components/dashboard/FirstRun';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
@@ -24,9 +25,11 @@ import { atStep, comingUpLimits } from '@/lib/card-layout/card-steps';
 import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { dashboardCardItems } from '@/lib/dashboard-card-items';
 import { type Overview, overviewQueryKey, useCategories, useOverview } from '@/lib/dashboard-reads';
+import { type DepotCardDepot, depotCardDepots } from '@/lib/depot-card-depots';
 import { isFirstRun } from '@/lib/first-run';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
 import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
+import type { LayoutCard } from '../../../../backend/src/preferences/card-layout';
 
 // The dashboard. A failed OIDC link lands here signed in as `/?error=<reason>`:
 // the alert stays while the param leaves the URL, so a reload does not show it
@@ -142,11 +145,21 @@ interface DashboardGridProps {
   readonly context: DashboardCardContext;
 }
 
+/** The items the bound cards show, by ID. */
+interface BoundCardItems {
+  readonly accounts: ReadonlyMap<string, AccountCardAccount>;
+  readonly depots: ReadonlyMap<string, DepotCardDepot>;
+}
+
 /** The dashboard's cards on the card grid, with the items its bound cards may show. */
 function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
   const { overview } = context;
   const accounts = accountCardAccounts(overview);
-  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const depots = depotCardDepots(overview);
+  const items: BoundCardItems = {
+    accounts: new Map(accounts.map((account) => [account.id, account])),
+    depots: new Map(depots.map((depot) => [depot.id, depot])),
+  };
   const ownsAccount = ownsBankAccount(overview);
   // Only a Category card needs the categories here, and it needs a bank account of the user's own.
   const categories = useCategories(ownsAccount);
@@ -156,8 +169,8 @@ function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
       layout={layout}
       editor={editor}
       ownsBankAccount={ownsAccount}
-      items={dashboardCardItems(overview, accounts, categories.data)}
-      render={(card) => dashboardCard(card, context, byId)}
+      items={dashboardCardItems(accounts, depots, categories.data)}
+      render={(card) => dashboardCard(card, context, items)}
     />
   );
 }
@@ -173,12 +186,12 @@ function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: str
 
 /**
  * What a dashboard card shows; Coming up and Recent transactions show nothing to a user without a bank account of their
- * own, and an Account card nothing without its account among `accounts`.
+ * own, and a bound card nothing once its item is not among `items`, so the next Done leaves it out.
  */
 function dashboardCard(
-  card: { readonly type: string; readonly step: number; readonly account?: string | undefined },
+  card: LayoutCard,
   { options, overview, onAddBank, choice, upcomingLimit }: DashboardCardContext,
-  accounts: ReadonlyMap<string, AccountCardAccount>,
+  items: BoundCardItems,
 ): ReactElement | null {
   switch (card.type) {
     case 'cashBalance':
@@ -194,9 +207,12 @@ function dashboardCard(
     case 'recentTransactions':
       return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} step={card.step} /> : null;
     case 'account': {
-      // An account no longer among the owned bank accounts shows nothing, so the next Done leaves its card out.
-      const account = card.account === undefined ? undefined : accounts.get(card.account);
+      const account = items.accounts.get(card.account ?? '');
       return account === undefined ? null : <AccountCard account={account} step={card.step} />;
+    }
+    case 'depot': {
+      const depot = items.depots.get(card.depot ?? '');
+      return depot === undefined ? null : <DepotCard depot={depot} step={card.step} />;
     }
     default:
       return null;

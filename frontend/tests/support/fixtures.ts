@@ -22,6 +22,8 @@ export type AdminUsersResponse = InferResponseType<Api['api']['admin']['users'][
 export type AdminUser = AdminUsersResponse['users'][number];
 export type OverviewResponse = InferResponseType<Api['api']['overview']['$get'], 200>;
 export type OverviewBankGroup = OverviewResponse['banks'][number];
+export type DepotLatestResponse = InferResponseType<Api['api']['depots'][':id']['latest']['$get'], 200>;
+export type DepotHolding = DepotLatestResponse['holdings'][number];
 export type CashBalanceResponse = InferResponseType<Api['api']['cash-balance']['$get'], 200>;
 export type NetWorthHistoryResponse = InferResponseType<Api['api']['net-worth']['history']['$get'], 200>;
 export type TransactionsResponse = InferResponseType<Api['api']['transactions']['$get'], 200>;
@@ -334,6 +336,35 @@ export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): Overview
     ],
   };
 }
+
+function holding(position: number, name: string | null, quantity: string, amountMinor: string | null): DepotHolding {
+  return {
+    position,
+    isin: `XX00000000${String(position).padStart(2, '0')}`,
+    wkn: null,
+    name,
+    quantity,
+    quantityKind: 'units',
+    price: null,
+    priceKind: null,
+    priceCurrency: null,
+    priceDate: null,
+    value: amountMinor === null ? null : eur(amountMinor),
+    acquisitionPrice: null,
+    acquisitionCurrency: null,
+  };
+}
+
+/** The newest statement of the fixture depot, by position; its holdings add up to the overview's value of the depot. */
+export const fixtureDepotLatest: DepotLatestResponse = {
+  statement: { id: '7', statementDate: '2026-12-12', observedAt: lastSynced, total: eur('1843210'), holdingCount: 4 },
+  holdings: [
+    { ...holding(1, 'Example Bond 2030', '1000', '101250'), quantityKind: 'nominal' },
+    holding(2, 'Example World ETF', '12.5', '1152750'),
+    holding(3, 'Example Small Caps ETF', '1', '176900'),
+    holding(4, 'Example Energy Shares', '40', '412310'),
+  ],
+};
 
 /** A joint account the fixture user co-owns and another user syncs: no login of the user's own. */
 export const fixtureCodeGroup: OverviewBankGroup = {

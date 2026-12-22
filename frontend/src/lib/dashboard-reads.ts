@@ -10,6 +10,7 @@ export type Overview = InferResponseType<Api['api']['overview']['$get'], 200>;
 export type CashBalance = InferResponseType<Api['api']['cash-balance']['$get'], 200>;
 export type NetWorthHistory = InferResponseType<Api['api']['net-worth']['history']['$get'], 200>;
 export type RecentTransactions = InferResponseType<Api['api']['transactions']['$get'], 200>;
+export type DepotLatest = InferResponseType<Api['api']['depots'][':id']['latest']['$get'], 200>;
 export type Categories = InferResponseType<Api['api']['categories']['$get'], 200>;
 export type ForecastDays = InferResponseType<Api['api']['forecast']['days']['$get'], 200>;
 export type ForecastUpcoming = InferResponseType<Api['api']['forecast']['upcoming']['$get'], 200>;
@@ -17,6 +18,7 @@ export type ForecastUpcoming = InferResponseType<Api['api']['forecast']['upcomin
 export const overviewQueryKey = ['overview'] as const;
 export const cashBalanceQueryKey = ['cash-balance'] as const;
 export const netWorthHistoryQueryKey = ['net-worth-history'] as const;
+export const depotLatestQueryKey = ['depot-latest'] as const;
 export const transactionsQueryKey = ['transactions'] as const;
 export const categoriesQueryKey = ['categories'] as const;
 /** The Categories page's spending reads (`category-reads.ts`); defined here so the roots below need no import cycle. */
@@ -32,6 +34,7 @@ export const dashboardQueryRoots = [
   overviewQueryKey,
   cashBalanceQueryKey,
   netWorthHistoryQueryKey,
+  depotLatestQueryKey,
   transactionsQueryKey,
   categoriesQueryKey,
   spendingQueryKey,
@@ -83,6 +86,18 @@ export function useNetWorthHistory(months: HistoryMonths, options: CountedBucket
     queryKey: [...netWorthHistoryQueryKey, months, options.investments, options.liabilities],
     queryFn: async () => {
       const response = await api.api['net-worth'].history.$get({ query: { months: String(months), ...bucketQuery(options) } });
+      if (response.status !== 200) throw await apiError(response);
+      return await response.json();
+    },
+  });
+}
+
+/** The newest statement of depot `id` with its holdings; no statement before its first read. */
+export function useDepotLatest(id: string) {
+  return useQuery({
+    queryKey: [...depotLatestQueryKey, id],
+    queryFn: async () => {
+      const response = await api.api.depots[':id'].latest.$get({ param: { id } });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },

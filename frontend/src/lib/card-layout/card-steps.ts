@@ -19,6 +19,9 @@ export const recentLimits = [5, 10, 20] as const;
 /** An Account card's entries per step. */
 export const accountEntryLimits = [3, 5, 10] as const;
 
+/** A Depot card's holdings per step; the last one lists them all. */
+export const holdingLimits = [3, 8, Number.POSITIVE_INFINITY] as const;
+
 /** The Transactions card's page size per step, with roomy and with compact tables; at most the API's 50. */
 export const transactionPageSizes = [
   { roomy: 10, compact: 10 },
