@@ -25,6 +25,8 @@ interface TransactionEntriesProps {
   readonly showAccount?: boolean;
   /** Whether each row names its day; a list of one day leaves it out. */
   readonly showDay?: boolean;
+  /** Titles of booked rows by booking ID, for a list beside entries named otherwise; a row without one takes its description. */
+  readonly titles?: ReadonlyMap<string, string>;
   /** Classes of the list, for a place whose padding differs from a card's. */
   readonly className?: string;
 }
@@ -35,6 +37,7 @@ export function TransactionEntries({
   synced,
   showAccount = true,
   showDay = true,
+  titles,
   className,
 }: TransactionEntriesProps) {
   if (entries.length === 0) {
@@ -48,7 +51,14 @@ export function TransactionEntries({
   return (
     <ul className={cn('flex flex-col px-2', className)}>
       {entries.map((entry) => (
-        <EntryRow key={entryKey(entry)} entry={entry} names={names} showAccount={showAccount} showDay={showDay} />
+        <EntryRow
+          key={entryKey(entry)}
+          entry={entry}
+          title={entry.kind === 'booked' ? titles?.get(entry.id) : undefined}
+          names={names}
+          showAccount={showAccount}
+          showDay={showDay}
+        />
       ))}
     </ul>
   );
@@ -79,12 +89,14 @@ function metaParts(day: string | null, account: string | null, category: string 
 
 interface EntryRowProps {
   readonly entry: Entry;
+  /** The row's title in place of the description, which then stands at the end of the second line when it differs. */
+  readonly title: string | undefined;
   readonly names: ReadonlyMap<string, string>;
   readonly showAccount: boolean;
   readonly showDay: boolean;
 }
 
-function EntryRow({ entry, names, showAccount, showDay }: EntryRowProps) {
+function EntryRow({ entry, title, names, showAccount, showDay }: EntryRowProps) {
   const titleId = useId();
   const locale = useLocale();
   const signed = useShownChange();
@@ -95,6 +107,7 @@ function EntryRow({ entry, names, showAccount, showDay }: EntryRowProps) {
   // Pending entries cannot carry a category, so their line names none.
   const category = entry.kind === 'booked' ? (entry.categoryId === null ? null : (names.get(entry.categoryId) ?? null)) : undefined;
   const parts = metaParts(day === null ? null : formatDay(day, locale, today), showAccount ? entry.account.displayName : null, category);
+  const ownDescription = title === undefined || title === entry.description ? null : entry.description;
 
   return (
     <li aria-labelledby={titleId}>
@@ -102,7 +115,7 @@ function EntryRow({ entry, names, showAccount, showDay }: EntryRowProps) {
         <ItemContent>
           <div className="flex min-w-0 items-center gap-2">
             <ItemTitle id={titleId} className="min-w-0">
-              {entry.description ?? 'No description'}
+              {title ?? entry.description ?? 'No description'}
             </ItemTitle>
             {entry.kind === 'pending' ? (
               <Badge variant="outline" className="shrink-0">
@@ -110,7 +123,7 @@ function EntryRow({ entry, names, showAccount, showDay }: EntryRowProps) {
               </Badge>
             ) : null}
           </div>
-          {parts.length === 0 ? null : (
+          {parts.length === 0 && ownDescription === null ? null : (
             <ItemDescription>
               {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
               {parts.map(({ key, node }, index) => (
@@ -119,6 +132,13 @@ function EntryRow({ entry, names, showAccount, showDay }: EntryRowProps) {
                   <span className="whitespace-nowrap">{node}</span>
                 </Fragment>
               ))}
+              {/* Bank text can be long and without spaces, so it wraps anywhere. */}
+              {ownDescription === null ? null : (
+                <span className="wrap-anywhere">
+                  {parts.length === 0 ? null : '\u00a0· '}
+                  {ownDescription}
+                </span>
+              )}
             </ItemDescription>
           )}
         </ItemContent>

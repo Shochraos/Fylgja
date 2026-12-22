@@ -16,8 +16,8 @@ import { type CalendarDay, entryKinds, entryName, type ForecastEntry, KindIcon }
 
 // One day of the forecast calendar in full, whatever the calendar's switch
 // shows. Up to today: the balance, every transaction of the forecast's cash
-// accounts, read while the dialog is open, and the planned events. After
-// today: the projected balance and what is scheduled.
+// accounts, read while the dialog is open and named as in the calendar, and
+// the planned events. After today: the projected balance and what is scheduled.
 
 interface ForecastDayDialogProps {
   /** The day with all its entries. */
@@ -54,7 +54,7 @@ export function ForecastDayDialog({ day, today, currency, accounts, open, onOpen
         </DialogHeader>
         {booked ? (
           <div>
-            <DayTransactions day={day.day} accounts={accounts} balanceKnown={cashMinor !== null} />
+            <DayTransactions day={day.day} entries={entries} accounts={accounts} balanceKnown={cashMinor !== null} />
             <EntryRows label="Planned events" entries={entries.filter(({ kind }) => kind === 'planned')} currency={currency} />
           </div>
         ) : entries.length === 0 ? (
@@ -69,13 +69,15 @@ export function ForecastDayDialog({ day, today, currency, accounts, open, onOpen
 
 interface DayTransactionsProps {
   readonly day: string;
+  /** The day's calendar entries, whose names title the transactions. */
+  readonly entries: readonly ForecastEntry[];
   readonly accounts: readonly string[];
   /** The accounts were read for this day: an empty list then means that nothing happened. */
   readonly balanceKnown: boolean;
 }
 
 /** Every transaction of a day up to today; today's include the pending ones. */
-function DayTransactions({ day, accounts, balanceKnown }: DayTransactionsProps) {
+function DayTransactions({ day, entries, accounts, balanceKnown }: DayTransactionsProps) {
   const transactions = useDayTransactions(day, accounts);
   const categories = useCategories();
 
@@ -88,6 +90,7 @@ function DayTransactions({ day, accounts, balanceKnown }: DayTransactionsProps) 
         synced
         showAccount={accounts.length > 1}
         showDay={false}
+        titles={new Map(entries.flatMap(({ sourceId, name }) => (name === '' ? [] : [[sourceId, name] as const])))}
         className="-mx-3 px-0"
       />
     );

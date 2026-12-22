@@ -925,6 +925,49 @@ test.describe('day dialog', () => {
     await expect(dialog.getByRole('listitem')).toHaveCount(dayOf(today).entries.length + 2);
   });
 
+  for (const hideAmounts of [false, true]) {
+    test(`a booking has the calendar's name and its own description below, amounts ${hideAmounts ? 'hidden' : 'shown'}`, async ({
+      page,
+    }) => {
+      const booking = dayOf(today).entries.find(({ name }) => name === 'Testwasser Utility');
+      if (booking === undefined) throw new Error('The fixture books the water bill today.');
+      const description = `Invoice 4711 ${'REF0123456789'.repeat(5)}`;
+      const named = (answer: ReadyDays): ReadyDays => ({
+        ...answer,
+        days: answer.days.map((day) => ({
+          ...day,
+          entries: day.entries.map((entry) => (entry.sourceId === booking.sourceId ? { ...entry, name: 'Testwasser GmbH' } : entry)),
+        })),
+      });
+      const listed = categoryApi({ today }).entries({ from: today, to: today });
+      const described = listed.map((entry) =>
+        entry.kind === 'booked' && entry.id === booking.sourceId ? { ...entry, description } : entry,
+      );
+      const transactions = transactionsApi(() =>
+        ok({ transactions: described, uncategorized: 0, counts: { all: described.length, uncategorized: 0, pending: 2 } }),
+      );
+      await mockApi(page, {
+        ...forecastApi({ today }).handlers,
+        ...daysApi(named).handlers,
+        ...transactions.handlers,
+        'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts } }),
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('/forecast');
+      await openDay(page, /^15 December: .*Testwasser GmbH/);
+
+      const dialog = page.getByRole('dialog', { name: 'Tuesday, 15 December' });
+      const row = dialog.getByRole('listitem', { name: 'Testwasser GmbH', exact: true });
+      await expect(row.locator('[data-slot="item-description"]')).toHaveText(new RegExp(`Housing\\s· ${description}$`));
+      await expect(row).toContainText(hideAmounts ? '••••' : signedEuros(booking.amountMinor));
+      // A name that is the description stands once, and a pending entry keeps its description.
+      const insurance = dialog.getByRole('listitem', { name: 'Testversicherung Home', exact: true });
+      await expect(insurance.getByText('Testversicherung Home')).toHaveCount(1);
+      await expect(dialog.getByRole('listitem', { name: 'Testshop Online', exact: true })).toContainText('Pending');
+      expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    });
+  }
+
   test('a day after today shows the projected balance and what is scheduled, and reads no transactions', async ({ page }) => {
     const transactions = transactionsApi();
     await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...transactions.handlers });
