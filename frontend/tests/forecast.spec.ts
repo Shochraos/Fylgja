@@ -325,13 +325,20 @@ const kindLabels: Record<ReadyDay['entries'][number]['kind'], string> = {
   other: 'Other booking',
 };
 
-/** A projected day's screen-reader sentence: each entry with its kind. */
-function daySentence({ day, cashMinor, entries }: ReadyDay, lowest: boolean): string {
-  const spoken =
-    entries.length === 0
-      ? 'no scheduled payments'
-      : entries.map((entry) => `${entry.name}, ${kindLabels[entry.kind]} ${signedEuros(entry.amountMinor)}`).join(', ');
-  return `${dayMonth(day)}: ${spoken}. Projected cash ${euros(cashMinor ?? '0')}.${lowest ? ' Lowest cash balance of the month.' : ''}`;
+type EntriesMode = ForecastViewOptions['calendarEntries'];
+
+/** The entries of a day that the calendar shows under `mode`. */
+const entriesIn = (day: ReadyDay, mode: EntriesMode) => day.entries.filter(({ kind }) => mode === 'all' || kind !== 'other');
+
+/** The name of a day's button: the entries its cell names, each with its kind, and its balance or projected cash. */
+function daySentence(day: ReadyDay, lowest: boolean, mode: EntriesMode = 'recurring'): string {
+  const entries = entriesIn(day, mode);
+  const named = entries.length > 3 ? entries.slice(0, 2) : entries;
+  const parts = named.map((entry) => `${entry.name}, ${kindLabels[entry.kind]} ${signedEuros(entry.amountMinor)}`);
+  if (named.length < entries.length) parts.push(`and ${entries.length - named.length} more`);
+  const none = !day.booked ? 'no scheduled payments' : mode === 'all' ? 'no entries' : 'no recurring entries';
+  const cash = day.cashMinor === null ? 'No balance for this day' : `${day.booked ? 'Balance' : 'Projected cash'} ${euros(day.cashMinor)}`;
+  return `${dayMonth(day.day)}: ${parts.join(', ') || none}. ${cash}.${lowest ? ' Lowest cash balance of the month.' : ''}`;
 }
 
 const monthGrid = (page: Page) => main(page).getByRole('region', { name: 'Month by month' });
@@ -342,12 +349,16 @@ const calendar = (page: Page) =>
     .getByRole('region')
     .filter({ has: page.getByRole('button', { name: 'Previous month' }) });
 const calendarTitle = (page: Page, month: string) => calendar(page).getByRole('heading', { name: monthYear(month, 'long'), level: 2 });
-/** The calendar cell whose screen-reader text is `text`. */
-const dayCell = (page: Page, text: string) =>
-  calendar(page)
-    .getByRole('list', { name: /\d{4}$/ })
-    .getByRole('listitem')
-    .filter({ has: page.getByText(text, { exact: true }) });
+const dayGrid = (page: Page) => calendar(page).getByRole('list', { name: /\d{4}$/ });
+/** The button of the day whose sentence is `name`. */
+const dayButton = (page: Page, name: string) => dayGrid(page).getByRole('button', { name, exact: true });
+const entriesSwitch = (page: Page) => calendar(page).getByRole('radiogroup', { name: 'Calendar entries' });
+const agendaOf = (page: Page, month: string) => calendar(page).getByRole('list', { name: `Entries in ${monthName(month)}` });
+/** The legend: the calendar's list that explains the marks. */
+const legend = (page: Page) => calendar(page).getByRole('list').filter({ hasText: 'Lowest cash of the month' });
+/** The chips and the dots of a day. */
+const chips = (day: Locator) => day.locator('[data-slot="day-chip"]');
+const dots = (day: Locator) => day.locator('[data-slot="day-dot"]');
 const warningIcon = (scope: Locator) => scope.locator('svg.lucide-triangle-alert');
 
 test.describe('month grid and calendar', () => {
@@ -401,7 +412,7 @@ test.describe('month grid and calendar', () => {
     await expect(tiles(page).nth(plain)).not.toHaveAccessibleName(/planned event/);
   });
 
-  test('a tile picks the calendar month and reads its days; previous and next stay within the listed months', async ({ page }) => {
+  test('a tile picks the calendar month and reads its days; next stops at the last listed month', async ({ page }) => {
     const months = fixtureForecast(12, today).months.map(({ month }) => month);
     const [current = '', second = '', third = ''] = months;
     const last = months.at(-1) ?? '';
@@ -412,7 +423,6 @@ test.describe('month grid and calendar', () => {
     const previous = calendar(page).getByRole('button', { name: 'Previous month', exact: true });
     const next = calendar(page).getByRole('button', { name: 'Next month', exact: true });
     await expect(calendarTitle(page, current)).toBeVisible();
-    await expect(previous).toHaveAttribute('aria-disabled', 'true');
     await expect(next).not.toHaveAttribute('aria-disabled');
 
     await tiles(page).nth(2).click();
@@ -435,7 +445,180 @@ test.describe('month grid and calendar', () => {
     expect(days.months.filter((month) => month > last)).toEqual([]);
   });
 
-  test('the lowest day carries the warning icon and its sentence, and days through today show no cash', async ({ page }) => {
+  test('previous leads through the past months to the first covered one, each with its balances, and next leads back', async ({ page }) => {
+    const { firstMonth, months } = fixtureForecast(12, today);
+    const current = months[0]?.month ?? '';
+    const days = daysApi();
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...days.handlers });
+    await page.goto('/forecast');
+
+    const previous = calendar(page).getByRole('button', { name: 'Previous month', exact: true });
+    const next = calendar(page).getByRole('button', { name: 'Next month', exact: true });
+    await expect(calendarTitle(page, current)).toBeVisible();
+    const past = ['2026-11', '2026-10', '2026-09'];
+    expect(past.at(-1)).toBe(firstMonth);
+    for (const month of past) {
+      await expect(previous).not.toHaveAttribute('aria-disabled');
+      await previous.click();
+      await expect(calendarTitle(page, month)).toBeVisible();
+      const answer = readyDays(month);
+      const { lowest, startMinor } = answer;
+      const end = answer.days.at(-1)?.cashMinor ?? '';
+      await expect(
+        calendar(page).getByText(
+          `Started at ${euros(startMinor ?? '')}, lowest ${euros(lowest?.amountMinor ?? '')} on ${dayMonth(lowest?.day ?? '')}, ended at ${euros(end)}`,
+          { exact: true },
+        ),
+      ).toBeVisible();
+      for (const day of answer.days) await expect(dayButton(page, daySentence(day, day.day === lowest?.day))).toHaveCount(1);
+      await expect(monthGrid(page).getByRole('button', { pressed: true })).toHaveCount(0);
+    }
+    await expect(previous).toHaveAttribute('aria-disabled', 'true');
+    await previous.click({ force: true });
+    await expect(calendarTitle(page, firstMonth)).toBeVisible();
+
+    for (const month of ['2026-10', '2026-11', current]) {
+      await next.click();
+      await expect(calendarTitle(page, month)).toBeVisible();
+    }
+    await expect(tiles(page).first()).toHaveAttribute('aria-pressed', 'true');
+    expect(days.months.filter((month) => month < firstMonth)).toEqual([]);
+  });
+
+  test('days without a balance say so, and the header leaves out what is unknown', async ({ page }) => {
+    const from =
+      (firstKnown: string) =>
+      (answer: ReadyDays): ReadyDays => {
+        const days = answer.days.map((day) => (day.day < firstKnown ? { ...day, cashMinor: null } : day));
+        return { ...answer, startMinor: null, days, lowest: days.at(-1)?.cashMinor === null ? null : answer.lowest };
+      };
+    await mockApi(page, {
+      ...forecastApi({ today }).handlers,
+      'GET /api/forecast/days': ({ query }: MockRequest) => ok(from('2026-10-16')(readyDays(query.month ?? ''))),
+    });
+    await page.goto('/forecast');
+    const previous = calendar(page).getByRole('button', { name: 'Previous month', exact: true });
+    await previous.click();
+    await previous.click();
+    await expect(calendarTitle(page, '2026-10')).toBeVisible();
+    const october = readyDays('2026-10');
+    await expect(
+      calendar(page).getByText(
+        `Lowest ${euros(october.lowest?.amountMinor ?? '')} on ${dayMonth(october.lowest?.day ?? '')}, ended at ${euros(october.days.at(-1)?.cashMinor ?? '')}`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(dayButton(page, '14 October: no recurring entries. No balance for this day.')).toHaveCount(1);
+    const rent = agendaOf(page, '2026-10').getByRole('listitem').filter({ hasText: 'Rent October' });
+    await expect(rent).toBeVisible();
+    await expect(rent).not.toContainText('Balance');
+
+    await previous.click();
+    await expect(dayButton(page, '14 September: no recurring entries. No balance for this day.')).toBeEnabled();
+    await expect(calendar(page).getByText(/Started at|owest €|nded at/)).toHaveCount(0);
+  });
+
+  test('the switch adds the other bookings to the days, the legend and the list, and a reload keeps it', async ({ page }) => {
+    const stored = storedForecastOptions({ panelOpen: true, horizon: 12, calendarEntries: 'recurring', layout: null });
+    const api = await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...stored.handlers });
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto('/forecast');
+
+    // 2 December: a monthly pass (recurring) and groceries (other).
+    const second = readyDays('2026-12').days[1];
+    if (second === undefined) throw new Error('The fixture month has a second day.');
+    const pick = (name: string) => entriesSwitch(page).getByRole('radio', { name, exact: true });
+    await expect(pick('Recurring')).toHaveAttribute('aria-checked', 'true');
+    const recurring = dayButton(page, daySentence(second, false));
+    await expect(chips(recurring)).toHaveText([/Testbahn Monthly Pass/]);
+    await expect(legend(page)).toContainText('Booked');
+    await expect(legend(page)).toContainText('Expected');
+    await expect(legend(page)).not.toContainText('Other booking');
+
+    await pick('All').click();
+    const all = dayButton(page, daySentence(second, false, 'all'));
+    await expect(chips(all)).toHaveText([/Testbahn Monthly Pass/, /Testmarkt Filiale 3/]);
+    await expect(chips(all).nth(1).getByRole('img', { name: 'Other booking', includeHidden: true })).toBeVisible();
+    await expect(legend(page)).toContainText('Other booking');
+    // Pressing the pressed item keeps it and saves nothing.
+    await pick('All').click();
+    await expect(pick('All')).toHaveAttribute('aria-checked', 'true');
+    expect(api.writes.map(({ body }) => body)).toEqual([{ panelOpen: true, horizon: 12, calendarEntries: 'all', layout: null }]);
+
+    await page.reload();
+    await expect(pick('All')).toHaveAttribute('aria-checked', 'true');
+    await expect(chips(all)).toHaveCount(2);
+  });
+
+  test('a crowded day shows two chips or three dots and how many entries it leaves out', async ({ page }) => {
+    const payment = (index: number) => ({
+      day: '2026-12-14',
+      kind: 'payment' as const,
+      name: `Testbill ${index}`,
+      amountMinor: '-1000',
+      accountId: null,
+      sourceId: `bill-${index}`,
+    });
+    let count = 3;
+    const crowd = (answer: ReadyDays): ReadyDays => ({
+      ...answer,
+      days: answer.days.map((day) =>
+        day.day === '2026-12-14' ? { ...day, entries: Array.from({ length: count }, (_, index) => payment(index)) } : day,
+      ),
+    });
+    const stored = storedForecastOptions({ panelOpen: false, horizon: 12, calendarEntries: 'all', layout: null });
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi(crowd).handlers, ...stored.handlers });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/forecast');
+
+    // Today holds thirteen entries; the day before it three, which just fit.
+    const todayCell = dayGrid(page).getByRole('button', { name: /^15 December: / });
+    const dayBefore = dayGrid(page).getByRole('button', { name: /^14 December: / });
+    await expect(chips(todayCell).locator('visible=true')).toHaveCount(2);
+    await expect(todayCell.getByText('+11 more', { exact: true })).toBeVisible();
+    await expect(todayCell).toHaveAttribute('aria-current', 'date');
+    await expect(chips(dayBefore).locator('visible=true')).toHaveCount(3);
+    await expect(dayBefore.getByText(/^\+/)).toHaveCount(0);
+
+    count = 6;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(dots(todayCell).locator('visible=true')).toHaveCount(3);
+    await expect(todayCell.getByText('+10', { exact: true })).toBeVisible();
+    await expect(dots(dayBefore).locator('visible=true')).toHaveCount(6);
+    await expect(dayBefore.getByText('+3', { exact: true })).toHaveCount(0);
+  });
+
+  test('the list of entries stops at twenty until the user asks for all, and empties with a quiet month', async ({ page }) => {
+    const month = today.slice(0, 7);
+    const answer = readyDays(month);
+    const quiet = (days: ReadyDays): ReadyDays =>
+      days.month === '2027-01' ? { ...days, days: days.days.map((day) => ({ ...day, entries: [] })) } : days;
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi(quiet).handlers });
+    await page.goto('/forecast');
+
+    const rows = agendaOf(page, month).getByRole('listitem');
+    const showAll = calendar(page).getByRole('button', { name: /^Show all/ });
+    await expect(calendar(page).getByRole('heading', { name: 'Entries in December', level: 3 })).toBeVisible();
+    await expect(rows).toHaveCount(answer.days.flatMap((day) => entriesIn(day, 'recurring')).length);
+    await expect(showAll).toHaveCount(0);
+
+    await entriesSwitch(page).getByRole('radio', { name: 'All', exact: true }).click();
+    const total = answer.days.flatMap((day) => day.entries).length;
+    expect(total).toBeGreaterThan(20);
+    await expect(rows).toHaveCount(20);
+    await expect(showAll).toHaveText(`Show all ${total} entries`);
+    await showAll.focus();
+    await page.keyboard.press('Enter');
+    await expect(rows).toHaveCount(total);
+    await expect(showAll).toHaveCount(0);
+    await expect(rows.nth(20)).toBeFocused();
+
+    await calendar(page).getByRole('button', { name: 'Next month', exact: true }).click();
+    await expect(calendar(page).getByText('No entries in January', { exact: true })).toBeVisible();
+  });
+
+  test('the lowest day carries the warning icon and its sentence, and days through today show their balance', async ({ page }) => {
     const month = today.slice(0, 7);
     const answer = readyDays(month);
     const figures = fixtureForecast(12, today).months[0];
@@ -455,21 +638,20 @@ test.describe('month grid and calendar', () => {
     const lowestDay = answer.days.find(({ day }) => day === lowest.day);
     const otherDay = answer.days.find(({ day, booked }) => !booked && day !== lowest.day);
     if (lowestDay === undefined || otherDay === undefined) throw new Error('The fixture month has projected days.');
-    const lowCell = dayCell(page, daySentence(lowestDay, true));
+    const lowCell = dayButton(page, daySentence(lowestDay, true));
     await expect(lowCell).toHaveCount(1);
     await expect(warningIcon(lowCell)).toBeVisible();
-    const otherCell = dayCell(page, daySentence(otherDay, false));
+    const otherCell = dayButton(page, daySentence(otherDay, false));
     await expect(otherCell).toHaveCount(1);
     await expect(warningIcon(otherCell)).toHaveCount(0);
-    await expect(dayCell(page, '30 November, outside this month')).toHaveCount(1);
+    // A day of a neighbour month is no button.
+    await expect(dayGrid(page).getByText('30 November, outside this month', { exact: true })).toHaveCount(1);
+    await expect(dayGrid(page).getByRole('button')).toHaveCount(31);
 
-    // Days on and before today: their number and nothing else.
-    await expect(otherCell).toContainText('€');
-    for (const day of ['2026-12-14', today]) {
-      const cell = dayCell(page, dayMonth(day));
-      await expect(cell).toHaveCount(1);
-      await expect(cell).not.toContainText('€');
+    for (const day of answer.days.filter(({ booked }) => booked)) {
+      await expect(dayButton(page, daySentence(day, false))).toContainText(euros(day.cashMinor ?? ''));
     }
+    await expect(dayGrid(page).locator('[aria-current="date"]')).toHaveCount(1);
   });
 
   test('each chip and agenda row carries its kind icon with an accessible label', async ({ page }) => {
@@ -488,23 +670,26 @@ test.describe('month grid and calendar', () => {
     await page.goto('/forecast');
 
     const kinds = kindLabels;
-    const projected = answer.days.filter(({ booked }) => !booked);
-    const listed = projected.flatMap(({ day, cashMinor, entries }) =>
-      entries.map((entry) => ({ entry, cashMinor: cashMinor ?? '0', day })),
+    const listed = answer.days.flatMap((day) =>
+      entriesIn(day, 'recurring').map((entry) => ({
+        entry,
+        cash: `${day.booked ? 'Balance' : 'Cash after'}: ${euros(day.cashMinor ?? '')}`,
+        day,
+      })),
     );
-    expect(listed.map(({ entry }) => entry.kind)).toEqual(['payment', 'transfer', 'planned', 'income']);
+    expect(listed.filter(({ day }) => !day.booked).map(({ entry }) => entry.kind)).toEqual(['payment', 'transfer', 'planned', 'income']);
 
     // Narrower than @5xl: the agenda repeats every entry.
-    const agendaHeading = calendar(page).getByRole('heading', { name: `Scheduled in ${monthName(month)}`, level: 3 });
+    const agendaHeading = calendar(page).getByRole('heading', { name: `Entries in ${monthName(month)}`, level: 3 });
     await expect(agendaHeading).toBeVisible();
-    const agenda = calendar(page).getByRole('list', { name: `Scheduled in ${monthName(month)}` });
+    const agenda = agendaOf(page, month);
     await expect(agenda.getByRole('listitem')).toHaveCount(listed.length);
-    for (const [index, { entry, cashMinor, day }] of listed.entries()) {
+    for (const [index, { entry, cash, day }] of listed.entries()) {
       const row = agenda.getByRole('listitem').nth(index);
       await expect(row.getByRole('img', { name: kinds[entry.kind], exact: true })).toBeVisible();
-      await expect(row).toContainText(intlDay(day, { weekday: 'short' }));
+      await expect(row).toContainText(intlDay(day.day, { weekday: 'short' }));
       await expect(row).toContainText(entry.name);
-      await expect(row).toContainText(`Cash after: ${euros(cashMinor)}`);
+      await expect(row).toContainText(cash);
       await expect(row).toContainText(signedEuros(entry.amountMinor));
     }
 
@@ -512,13 +697,13 @@ test.describe('month grid and calendar', () => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     const grid = calendar(page).getByRole('list', { name: monthYear(month, 'long') });
     await expect(agendaHeading).toBeHidden();
-    for (const { entry } of listed) {
-      await expect(grid.getByRole('img', { name: kinds[entry.kind], exact: true, includeHidden: true })).toBeVisible();
-      await expect(grid.getByText(signedEuros(entry.amountMinor), { exact: true })).toBeVisible();
-    }
     // The chips are hidden from screen readers, so each day's sentence names every entry's kind.
-    for (const day of projected.filter(({ entries }) => entries.length > 0)) {
-      await expect(dayCell(page, daySentence(day, day.day === answer.lowest?.day))).toHaveCount(1);
+    for (const { entry, day } of listed) {
+      const chip = chips(dayButton(page, daySentence(day, day.day === answer.lowest?.day))).filter({ hasText: entry.name });
+      await expect(chip.getByRole('img', { name: kinds[entry.kind], exact: true, includeHidden: true })).toBeVisible();
+      await expect(chip.getByText(signedEuros(entry.amountMinor), { exact: true })).toBeVisible();
+      // Expected entries stand apart from booked ones without colour.
+      await expect(chip).toHaveCSS('border-top-style', day.booked ? 'solid' : 'dashed');
     }
     await expect(grid.getByText(/: Salary, Income \+/)).toHaveCount(1);
   });
@@ -576,11 +761,20 @@ test.describe('month grid and calendar', () => {
     await expect(
       calendar(page).getByText(`Today ••••, lowest •••• on ${dayMonth(lowest.day)}, ends at ••••`, { exact: true }),
     ).toBeVisible();
-    await expect(dayCell(page, `${dayMonth(projected.day)}: no scheduled payments. Projected cash ••••.`)).toHaveCount(1);
-    const agenda = calendar(page).getByRole('list', { name: `Scheduled in ${monthName(month)}` });
-    await expect(calendar(page).getByRole('heading', { name: `Scheduled in ${monthName(month)}`, level: 3 })).toBeVisible();
-    await expect(agenda.getByRole('listitem').first()).toContainText('Salary');
-    await expect(agenda.getByRole('listitem').first()).toContainText('Cash after: ••••');
+    await expect(dayButton(page, `${dayMonth(projected.day)}: no scheduled payments. Projected cash ••••.`)).toHaveCount(1);
+    await expect(dayButton(page, `${dayMonth('2026-12-14')}: no recurring entries. Balance ••••.`)).toHaveCount(1);
+    const agenda = agendaOf(page, month);
+    await expect(agenda.getByRole('listitem').first()).toContainText('Alpha Employer Salary');
+    await expect(agenda.getByRole('listitem').first()).toContainText('Balance: ••••');
+    await expect(agenda.getByRole('listitem').last()).toContainText('Cash after: ••••');
+    await expect(calendar(page)).not.toContainText('€');
+
+    await calendar(page).getByRole('button', { name: 'Previous month', exact: true }).click();
+    const lowestBefore = readyDays('2026-11').lowest?.day ?? '';
+    await expect(
+      calendar(page).getByText(`Started at ••••, lowest •••• on ${dayMonth(lowestBefore)}, ended at ••••`, { exact: true }),
+    ).toBeVisible();
+    await expect(agendaOf(page, '2026-11').getByRole('listitem').first()).toBeVisible();
     await expect(calendar(page)).not.toContainText('€');
   });
 });

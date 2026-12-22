@@ -1,5 +1,6 @@
-// The forecast calendar's grid: the weeks of one month, Monday first, with the
-// days of the neighbour months that fill its first and last week.
+// The forecast calendar's months: the weeks of one month, Monday first, with the
+// days of the neighbour months that fill its first and last week, and the step
+// from one month to another.
 
 export interface CalendarCell {
   /** `YYYY-MM-DD`. */
@@ -11,6 +12,12 @@ export interface CalendarCell {
 const dayLength = 86_400_000;
 
 const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+/** `month` (`YYYY-MM`) moved by `count` months. */
+export function monthsFrom(month: string, count: number): string {
+  const [year = 0, number = 1] = month.split('-').map(Number);
+  return isoDay(Date.UTC(year, number - 1 + count, 1)).slice(0, 7);
+}
 
 /** The weeks of `month` (`YYYY-MM`), Monday to Sunday, from the week of its 1st to the week of its last day. */
 export function calendarWeeks(month: string): CalendarCell[][] {

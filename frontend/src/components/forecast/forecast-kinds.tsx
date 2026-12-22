@@ -2,59 +2,97 @@ import { ArrowDownLeftIcon, ArrowRightLeftIcon, FlagIcon, type LucideIcon, Recei
 import type { ForecastDays } from '@/lib/dashboard-reads';
 import { cn } from '@/lib/utils';
 
-// How the forecast calendar marks the kind of an entry: a label, an
-// icon, and the tones of its chip and its dot. The icon keeps the kinds apart
-// without colour.
+// How the forecast calendar marks the kind of an entry: a label, an icon, and
+// the tones of its chip and its dot. The icon keeps the kinds apart without
+// colour, and so does the dot's shape. A booked entry is filled; an expected
+// one has a dashed outline, as the charts dash the forecast.
 
 type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
-export type ForecastEntry = ReadyDays['days'][number]['entries'][number];
+export type CalendarDay = ReadyDays['days'][number];
+export type ForecastEntry = CalendarDay['entries'][number];
 export type EntryKind = ForecastEntry['kind'];
 
 interface KindLook {
   readonly label: string;
   readonly Icon: LucideIcon;
-  /** The chip's surface and text. */
-  readonly chip: string;
-  /** The dot's fill or ring, below `@3xl`. */
-  readonly dot: string;
+  /** The chip's surface and text while booked. */
+  readonly bookedChip: string;
+  /** The chip's outline and text while expected. */
+  readonly expectedChip: string;
+  /** The dot's shape, below `@3xl`. */
+  readonly dotShape: string;
+  readonly bookedDot: string;
+  readonly expectedDot: string;
   /** The icon's colour on a plain surface (the agenda). */
   readonly tone: string;
 }
+
+const neutralDots = { bookedDot: 'bg-muted-foreground', expectedDot: 'border-muted-foreground' } as const;
 
 export const entryKinds: Readonly<Record<EntryKind, KindLook>> = {
   income: {
     label: 'Income',
     Icon: ArrowDownLeftIcon,
-    chip: 'bg-positive-subtle text-positive',
-    dot: 'bg-positive',
+    bookedChip: 'bg-positive-subtle text-positive',
+    expectedChip: 'border-positive text-positive',
+    dotShape: 'size-2 rounded-full',
+    bookedDot: 'bg-positive',
+    expectedDot: 'border-positive',
     tone: 'text-positive',
   },
   payment: {
     label: 'Recurring payment',
     Icon: RepeatIcon,
-    chip: 'bg-muted text-foreground',
-    dot: 'bg-muted-foreground',
+    bookedChip: 'bg-muted text-foreground',
+    expectedChip: 'border-muted-foreground text-foreground',
+    dotShape: 'size-2 rounded-full',
+    ...neutralDots,
     tone: 'text-muted-foreground',
   },
   transfer: {
     label: 'Transfer to your own account',
     Icon: ArrowRightLeftIcon,
-    chip: 'border border-border text-muted-foreground',
-    dot: 'border border-muted-foreground',
+    bookedChip: 'bg-accent text-accent-foreground',
+    expectedChip: 'border-muted-foreground text-muted-foreground',
+    dotShape: 'size-2 rounded-xs',
+    ...neutralDots,
     tone: 'text-muted-foreground',
   },
-  planned: { label: 'Planned event', Icon: FlagIcon, chip: 'bg-chart-5/15 text-foreground', dot: 'bg-chart-5', tone: 'text-chart-5' },
+  planned: {
+    label: 'Planned event',
+    Icon: FlagIcon,
+    bookedChip: 'bg-chart-5/15 text-foreground',
+    expectedChip: 'border-muted-foreground text-foreground',
+    dotShape: 'size-2 rotate-45',
+    bookedDot: 'bg-foreground',
+    expectedDot: 'border-foreground',
+    tone: 'text-chart-5',
+  },
   other: {
     label: 'Other booking',
     Icon: ReceiptTextIcon,
-    chip: 'bg-muted text-muted-foreground',
-    dot: 'bg-muted-foreground/50',
+    bookedChip: 'bg-muted text-muted-foreground',
+    expectedChip: 'border-muted-foreground text-muted-foreground',
+    dotShape: 'h-1 w-2 rounded-full',
+    ...neutralDots,
     tone: 'text-muted-foreground',
   },
 };
 
-/** The legend's order; it leaves out `other`, which only booked days have. */
-export const kindOrder: readonly EntryKind[] = ['income', 'payment', 'transfer', 'planned'];
+/** The legend's order; `other` stands in it only while the calendar shows every entry. */
+export const kindOrder: readonly EntryKind[] = ['income', 'payment', 'transfer', 'planned', 'other'];
+
+/** The classes of an entry's chip: filled when booked, else on the card's surface with a dashed outline. */
+export function chipLook(kind: EntryKind, booked: boolean): string {
+  const { bookedChip, expectedChip } = entryKinds[kind];
+  return booked ? cn('border border-transparent', bookedChip) : cn('border border-dashed bg-card', expectedChip);
+}
+
+/** The classes of an entry's dot, filled or dashed as its chip. */
+export function dotLook(kind: EntryKind, booked: boolean): string {
+  const { dotShape, bookedDot, expectedDot } = entryKinds[kind];
+  return cn('shrink-0', dotShape, booked ? bookedDot : cn('border border-dashed', expectedDot));
+}
 
 interface KindIconProps {
   readonly kind: EntryKind;
@@ -71,4 +109,9 @@ export function KindIcon({ kind, className, labelled = true }: KindIconProps) {
   ) : (
     <Icon aria-hidden="true" strokeWidth={2} className={cn('shrink-0', className)} />
   );
+}
+
+/** What the calendar calls an entry: the counterparty or the description, or that it has neither. */
+export function entryName({ name }: ForecastEntry): string {
+  return name === '' ? 'No description' : name;
 }
