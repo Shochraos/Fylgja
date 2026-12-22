@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { addDays, daysOfMonth, monthOf, monthRange, previousMonth } from '../dates/calendar-month';
+import { paymentKey } from '../payments/payment-key';
 import type { HistoryBooking, RecurringEntry, ScheduledEntry } from './forecast-types';
 
-const maxIdentityLength = 60;
 const minimumRunMonths = 3;
 const maxDayDistance = 7;
 const lateGraceDays = 3;
@@ -21,22 +21,10 @@ export function detectionSince(day: string): string {
   return `${month}-01`;
 }
 
-export function normalisedIdentity(text: string): string {
-  const words = text
-    .toLowerCase()
-    .replace(/\p{Nd}/gu, '')
-    .replace(/[^\p{L}\p{M}\s]/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim();
-  return Array.from(words).slice(0, maxIdentityLength).join('');
-}
-
-/** The id of the (account, sign, identity) group a booking belongs to; none for an empty identity or a zero amount. */
+/** The id of the payments a booking belongs with; none when it has no payment key. */
 function groupId(booking: HistoryBooking): string | undefined {
-  const identity = normalisedIdentity(booking.counterparty ?? booking.description ?? '');
-  if (identity === '' || booking.amountMinor === 0n) return undefined;
-  const sign = booking.amountMinor > 0n ? '+' : '-';
-  return createHash('sha256').update(`${booking.accountId}|${sign}|${identity}`).digest('hex').slice(0, 16);
+  const key = paymentKey(booking);
+  return key === undefined ? undefined : createHash('sha256').update(key).digest('hex').slice(0, 16);
 }
 
 /** The monthly entries detected on `today` (R5). */

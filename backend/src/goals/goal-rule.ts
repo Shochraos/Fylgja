@@ -1,6 +1,7 @@
 import { isNearTypical, typicalAmount } from '../forecast/recurring-payments';
+import { type KeyedBooking, paymentKey } from '../payments/payment-key';
 import { goalTakes, type TaggableGoal, takesBookings } from './goal-fit';
-import { type GroupedBooking, knownPaymentGroups, paymentGroup } from './payment-group';
+import { knownPaymentGroups } from './payment-group';
 import { earliestDay } from './saved-amounts';
 
 export interface RuleGoal extends TaggableGoal {
@@ -8,12 +9,12 @@ export interface RuleGoal extends TaggableGoal {
 }
 
 /** A booking the user tagged to a goal by hand. */
-export interface HandTag extends GroupedBooking {
+export interface HandTag extends KeyedBooking {
   readonly goalId: string;
   readonly day: string;
 }
 
-export interface RuleCandidate extends GroupedBooking {
+export interface RuleCandidate extends KeyedBooking {
   readonly id: string;
   readonly currency: string;
   readonly day: string;
@@ -66,7 +67,7 @@ export function ruleTags({ goals, handTagged, rejected, candidates }: RuleInput)
   for (const payment of knownPayments(goals, handTagged)) known.set(payment.group, [...(known.get(payment.group) ?? []), payment]);
   const refused = new Set(rejected.map(({ goalId, bookingId }) => `${goalId}|${bookingId}`));
   return candidates.flatMap((booking) => {
-    const matches = (known.get(paymentGroup(booking) ?? '') ?? []).filter(
+    const matches = (known.get(paymentKey(booking) ?? '') ?? []).filter(
       ({ goal, firstDay, typicalMinor }) =>
         goalTakes(goal, booking) &&
         booking.day >= firstDay &&

@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, or, sql } from 'drizzle-orm';
 import type { GoalKind, TagSource } from '../goals/goal-kinds';
 import { figuresSince } from '../goals/goal-progress';
-import type { GroupedBooking } from '../goals/payment-group';
+import type { KeyedBooking } from '../payments/payment-key';
 import type { Database, Transaction } from './database';
 import { accountDisplayName } from './item-display-name';
 import { ownerOf } from './postgres-booking-locks';
@@ -24,7 +24,7 @@ export interface GoalRecord {
   readonly manualAccountId: string | null;
 }
 
-export interface TaggedBooking extends GroupedBooking {
+export interface TaggedBooking extends KeyedBooking {
   readonly goalId: string;
   readonly source: TagSource;
   readonly day: string;
