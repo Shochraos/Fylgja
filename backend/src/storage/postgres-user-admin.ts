@@ -26,8 +26,8 @@ function stateOf(row: { readonly id: string; readonly isAdmin: boolean; readonly
 
 /**
  * Locks every admin and the target in ID order. `no key update` keeps two such changes apart and does not wait for writes
- * that hold a user's row `for key share`, such as a category change; it takes its turn with the user's goal writes and
- * assignments. Only a deletion needs `update`.
+ * that hold a user's row `for key share`, such as a category change; it takes its turn with the goal writes and
+ * assignments of these users. Only a deletion needs `update`.
  */
 async function lockTarget(tx: Transaction, id: string, strength: 'no key update' | 'update'): Promise<LockedAdmins | undefined> {
   await requireReadCommitted(tx);

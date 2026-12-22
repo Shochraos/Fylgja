@@ -367,7 +367,7 @@ Back up three things:
 
 Use a backup whose checkpoints are at most 88 days before today, because the next bank read must start on or before the restored checkpoint. A backup from an older version works too, because the server updates the restored database when it starts.
 
-These steps restore into a second database and then swap the names, so your current database stays until you delete it. Step 4 replaces the current `config.yaml`. Copy that file first if you may want to go back.
+These steps restore into a second database and then swap the names, so your current database stays until you delete it. Step 4 replaces the current `config.yaml`. If you may want to go back, save that file first under another name than `config-backup.yaml`, because step 4 reads that one.
 
 1. Stop the server with `docker compose stop app`.
 2. Restore the backup into a new database:
