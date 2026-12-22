@@ -1,25 +1,13 @@
-import { PlusIcon, RepeatIcon } from 'lucide-react';
-import { type CSSProperties, useState } from 'react';
+import { PlusIcon } from 'lucide-react';
+import { useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { Category } from '@/lib/category-reads';
 import { cn } from '@/lib/utils';
 import { CategoryCombobox } from './CategoryCombobox';
+import { CategoryMark } from './CategoryMark';
 
 // A booked row's category control: the assigned category as a colour dot
 // and its name, or a dashed "Add category". It opens the category combobox.
-
-/** A category's mark: its colour dot, or Transfer's icon, in one slot so names line up. */
-export function CategoryMark({ category }: { readonly category: Category }) {
-  return (
-    <span aria-hidden="true" className="inline-flex size-3.5 shrink-0 items-center justify-center">
-      {category.builtIn === 'transfer' ? (
-        <RepeatIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
-      ) : (
-        <span className="size-2 rounded-full bg-category" style={{ '--category-hue': category.hue } as CSSProperties} />
-      )}
-    </span>
-  );
-}
 
 interface CategoryPickerProps {
   /** The booking's ID, so the card can find the picker again (focus after Undo). */
