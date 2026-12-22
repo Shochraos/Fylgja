@@ -7,6 +7,7 @@ import {
   type AdminUsersResponse,
   type AuthOptionsResponse,
   type BankLoginsResponse,
+  type BookedEntry,
   byDayThenName,
   type CategoriesResponse,
   entryDay,
@@ -267,6 +268,9 @@ const newestFirst =
     return 0;
   };
 
+/** No fixture booking is older. */
+const firstListedDay = '2026-09-01';
+
 const reservedNames = new Set(['transfer', 'uncategorized']);
 
 export interface CategoryApiOptions {
@@ -276,13 +280,31 @@ export interface CategoryApiOptions {
   readonly categories?: readonly Category[];
 }
 
+/** Who chose a booking's category; a category without a source does not exist. */
+type AssignmentSource = NonNullable<BookedEntry['categorySource']>;
+
+interface Assigned {
+  readonly categoryId: string;
+  readonly source: AssignmentSource;
+}
+
+/** What a sorting run answers, by booking ID. */
+export interface SortedBookings {
+  readonly set?: Readonly<Record<string, { readonly categoryId: string; readonly source: Exclude<AssignmentSource, 'user'> }>>;
+  readonly suggested?: Readonly<Record<string, string>>;
+}
+
 export interface CategoryApi {
   /** The categories, assignments, transactions and spending routes, for `mockApi`. */
   readonly handlers: MockApi;
   /** The categories as the next read returns them. */
   categories(): Category[];
-  /** Every booking moved by `PUT /api/categories/assignments`, by booking ID. */
+  /** The category of every booking that an assignment or a sorting run changed, by booking ID. */
   assignments(): ReadonlyMap<string, string | null>;
+  /** The bookings whose automatic category the user replaced or removed. */
+  refusals(): ReadonlySet<string>;
+  /** Stores what a sorting run answers, as the server does: only on bookings without a category or a refusal, and in place of every earlier suggestion. */
+  sort(sorted: SortedBookings): void;
   /** The entries of a range as the next read lists them, with every assignment and deletion applied. */
   entries(range: { readonly from: string; readonly to: string }): TransactionEntry[];
 }
@@ -298,7 +320,9 @@ export function categoryApi({
   categories: initial = fixtureCategories.categories,
 }: CategoryApiOptions = {}): CategoryApi {
   let categories = initial.map((category) => ({ ...category }));
-  const assignments = new Map<string, string | null>();
+  const assignments = new Map<string, Assigned | null>();
+  const refusals = new Set<string>();
+  const suggestions = new Map<string, string>();
   let created = 0;
 
   const sorted = () =>
@@ -308,9 +332,13 @@ export function categoryApi({
   const transferId = () => categories.find(({ builtIn }) => builtIn === 'transfer')?.id ?? '';
   const withState = (entry: TransactionEntry): TransactionEntry => {
     if (entry.kind !== 'booked') return entry;
-    const assigned = assignments.has(entry.id) ? (assignments.get(entry.id) ?? null) : entry.categoryId;
-    const categoryId = assigned !== null && categories.some(({ id }) => id === assigned) ? assigned : null;
-    return { ...entry, categoryId, categorySource: categoryId === null ? null : 'user' };
+    const stored = assignments.get(entry.id);
+    const initial = entry.categoryId === null ? null : { categoryId: entry.categoryId, source: 'user' as const };
+    const assigned = stored === undefined ? initial : stored;
+    if (assigned !== null && categories.some(({ id }) => id === assigned.categoryId))
+      return { ...entry, categoryId: assigned.categoryId, categorySource: assigned.source, suggestedCategoryId: null };
+    // A suggestion stays while the booking has a category, and shows again without one.
+    return { ...entry, categoryId: null, categorySource: null, suggestedCategoryId: suggestions.get(entry.id) ?? null };
   };
   const entries = (range: { readonly from: string; readonly to: string }) => fixtureEntries(range, today).map(withState);
 
@@ -371,15 +399,26 @@ export function categoryApi({
       if (category === undefined) return notFound;
       if (category.builtIn !== null) return refusal('categoryBuiltIn');
       categories = categories.filter(({ id }) => id !== category.id);
+      for (const [booking, assigned] of assignments) if (assigned?.categoryId === category.id) assignments.set(booking, null);
+      for (const [booking, suggested] of suggestions) if (suggested === category.id) suggestions.delete(booking);
       return { status: 204 };
     },
     'PUT /api/categories/assignments': ({ body }) => {
-      const { bookings, categoryId } = objectBody(body);
+      const { bookings, categoryId, source, ...unknown } = objectBody(body);
+      if (Object.keys(unknown).length > 0) return invalidRequest;
       if (!Array.isArray(bookings) || bookings.length < 1 || bookings.length > 500 || !bookings.every((id) => typeof id === 'string'))
         return invalidRequest;
       if (categoryId !== null && typeof categoryId !== 'string') return invalidRequest;
+      if (source !== undefined && (categoryId === null || (source !== 'payee' && source !== 'model'))) return invalidRequest;
       if (categoryId !== null && !categories.some(({ id }) => id === categoryId)) return notFound;
-      for (const id of bookings as string[]) assignments.set(id, categoryId);
+      for (const id of bookings as string[]) {
+        const before = assignments.get(id);
+        const automatic = before !== undefined && before !== null && before.source !== 'user';
+        // With a source this puts an automatic category back; without one it is the user's choice.
+        if (source !== undefined) refusals.delete(id);
+        else if (automatic && before.categoryId !== categoryId) refusals.add(id);
+        assignments.set(id, categoryId === null ? null : { categoryId, source: source ?? 'user' });
+      }
       return { status: 204 };
     },
     'GET /api/transactions': ({ query }) => {
@@ -390,7 +429,7 @@ export function categoryApi({
       const search = query.search?.trim();
       if (!/^[1-9]\d{0,3}$/.test(limit) || Number(limit) > 50 || !/^[1-9]\d{0,4}$/.test(page) || Number(page) > 10_000)
         return invalidRequest;
-      if (!['all', 'uncategorized', 'pending'].includes(filter) || !['newest', 'oldest'].includes(sort)) return invalidRequest;
+      if (!['all', 'uncategorized', 'automatic', 'pending'].includes(filter) || !['newest', 'oldest'].includes(sort)) return invalidRequest;
       if (search !== undefined && (search.length < 1 || search.length > 100)) return invalidRequest;
       const chosen = chosenAccounts(query.accounts);
       const refused = accountReply(chosen);
@@ -410,21 +449,19 @@ export function categoryApi({
           (chosen === undefined || chosen.includes(entry.account.id)) &&
           (needle === undefined || (entry.description?.toLowerCase().includes(needle) ?? false)),
       );
-      const counts = {
-        all: matching.length,
-        uncategorized: matching.filter((entry) => entry.kind === 'booked' && entry.categoryId === null).length,
-        automatic: 0,
-        pending: matching.filter((entry) => entry.kind === 'pending').length,
+      const groups = {
+        all: matching,
+        uncategorized: matching.filter((entry) => entry.kind === 'booked' && entry.categoryId === null),
+        automatic: matching.filter((entry) => entry.kind === 'booked' && entry.categorySource !== null && entry.categorySource !== 'user'),
+        pending: matching.filter((entry) => entry.kind === 'pending'),
       };
-      const listed = matching
-        .filter((entry) =>
-          filter === 'pending'
-            ? entry.kind === 'pending'
-            : filter === 'uncategorized'
-              ? entry.kind === 'booked' && entry.categoryId === null
-              : true,
-        )
-        .sort(newestFirst(today));
+      const counts = {
+        all: groups.all.length,
+        uncategorized: groups.uncategorized.length,
+        automatic: groups.automatic.length,
+        pending: groups.pending.length,
+      };
+      const listed = [...groups[filter as keyof typeof groups]].sort(newestFirst(today));
       if (sort === 'oldest') listed.reverse();
       const size = Number(limit);
       const start = (Number(page) - 1) * size;
@@ -475,7 +512,18 @@ export function categoryApi({
   return {
     handlers,
     categories: sorted,
-    assignments: () => new Map(assignments),
+    assignments: () => new Map([...assignments].map(([booking, assigned]) => [booking, assigned?.categoryId ?? null])),
+    refusals: () => new Set(refusals),
+    sort: ({ set = {}, suggested = {} }) => {
+      const open = new Set(
+        entries({ from: firstListedDay, to: today }).flatMap((entry) =>
+          entry.kind === 'booked' && entry.categoryId === null && !refusals.has(entry.id) ? [entry.id] : [],
+        ),
+      );
+      suggestions.clear();
+      for (const [booking, categoryId] of Object.entries(suggested)) if (open.has(booking)) suggestions.set(booking, categoryId);
+      for (const [booking, assigned] of Object.entries(set)) if (open.has(booking)) assignments.set(booking, assigned);
+    },
     entries,
   };
 }

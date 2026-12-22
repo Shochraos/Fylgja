@@ -1,7 +1,7 @@
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import { ApiError, apiError, reasonOf } from './api-errors';
-import { spendingQueryKey } from './category-reads';
+import { type AutomaticSource, spendingQueryKey } from './category-reads';
 import { categoriesQueryKey, forecastQueryKey, transactionsQueryKey } from './dashboard-reads';
 import { isSessionReason } from './session';
 
@@ -80,18 +80,20 @@ export interface Assignment {
   readonly bookings: readonly string[];
   /** `null` returns the bookings to Uncategorized. */
   readonly categoryId: string | null;
+  /** Puts an automatic category back, as an undo does; without it the category is the user's choice. */
+  readonly source?: AutomaticSource | undefined;
 }
 
-async function assign(bookings: readonly string[], categoryId: string | null): Promise<void> {
-  const response = await api.api.categories.assignments.$put({ json: { bookings: [...bookings], categoryId } });
+async function assign({ bookings, categoryId, source }: Assignment): Promise<void> {
+  const response = await api.api.categories.assignments.$put({ json: { bookings: [...bookings], categoryId, source } });
   if (response.status !== 204) throw await apiError(response);
 }
 
 function requestsOf(groups: readonly Assignment[]): Assignment[] {
-  return groups.flatMap(({ bookings, categoryId }) =>
+  return groups.flatMap(({ bookings, ...choice }) =>
     Array.from({ length: Math.ceil(bookings.length / maxAssignedBookings) }, (_, index) => ({
+      ...choice,
       bookings: bookings.slice(index * maxAssignedBookings, (index + 1) * maxAssignedBookings),
-      categoryId,
     })),
   );
 }
@@ -107,9 +109,8 @@ export interface AssignmentOutcome {
 }
 
 /**
- * Puts each group's bookings into its category: one assignment, or an undo
- * that restores several previous categories with one request per previous
- * value. Every request runs to its end (`Promise.allSettled`) and the outcome
+ * Puts each group's bookings into its category: one assignment, or several,
+ * as an undo and a confirmation send them, with one request per group. Every request runs to its end (`Promise.allSettled`) and the outcome
  * says how many bookings were saved and which failure came first; a
  * session-ending reason is thrown at once instead, so the session handling
  * takes over. Spending and the transactions are read again either way,
@@ -120,7 +121,7 @@ export function useAssignCategory() {
   return useMutation({
     mutationFn: async (groups: readonly Assignment[]): Promise<AssignmentOutcome> => {
       const requests = requestsOf(groups);
-      const results = await Promise.allSettled(requests.map(({ bookings, categoryId }) => assign(bookings, categoryId)));
+      const results = await Promise.allSettled(requests.map(assign));
       const savedBookings: string[] = [];
       let failed = 0;
       let error: ApiError | null = null;

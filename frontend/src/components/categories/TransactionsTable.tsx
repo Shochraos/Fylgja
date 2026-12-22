@@ -9,14 +9,14 @@ import { type GoalTagging, goalsFor } from '@/lib/goal-tagging';
 import { useLocale } from '@/lib/locale';
 import { useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
-import { CategoryPicker } from './CategoryPicker';
+import { CategoryCell } from './CategoryCell';
 
 // The transactions table: checkbox, date (the one sortable column), description
 // with a meta line, category and amount. Below 42rem of content width the date
 // and category columns hide and their content moves into the description cell,
 // so the table keeps its table semantics at every width. Pending entries carry
 // an outline "Pending" badge and offer neither a checkbox nor a category
-// (ruling 13). A booked row's category cell is its category picker. While the
+// (ruling 13). `CategoryCell` holds what a booked row shows of its category. While the
 // user has an active goal that takes bookings, a goal column stands beside it.
 
 /** A row's key: a booking's ID, or a pending entry's account and position. */
@@ -45,6 +45,10 @@ interface TransactionsTableProps {
   readonly onPick: (entry: BookedEntry, category: Category | null) => void;
   /** A category to create from the search text and give the row. */
   readonly onCreate: (entry: BookedEntry, name: string) => void;
+  /** Makes a booked row's automatic category the user's own. */
+  readonly onConfirm: (entry: BookedEntry) => void;
+  /** Whether a write on the booking's category runs. */
+  readonly saving: (booking: string) => boolean;
   /** `null` leaves the goals out. */
   readonly tagging: GoalTagging | null;
   /** Focuses the row's category picker, after its goal control went away. */
@@ -66,13 +70,14 @@ export function TransactionsTable({
   onSelect,
   onPick,
   onCreate,
+  onConfirm,
+  saving,
   tagging,
   onFocusRow,
   compact,
   today,
   stale,
 }: TransactionsTableProps) {
-  const byId = new Map(categories.map((category) => [category.id, category]));
   const booked = entries.flatMap((entry) => (entry.kind === 'booked' ? [entry.id] : []));
   const ticked = booked.filter((id) => selected.has(id)).length;
   const all = booked.length > 0 && ticked === booked.length;
@@ -115,10 +120,11 @@ export function TransactionsTable({
           <EntryRow
             key={entryKey(entry)}
             entry={entry}
-            category={entry.kind === 'booked' && entry.categoryId !== null ? byId.get(entry.categoryId) : undefined}
             categories={categories}
             onPick={onPick}
             onCreate={onCreate}
+            onConfirm={onConfirm}
+            saving={saving}
             tagging={tagging}
             onFocusRow={onFocusRow}
             showAccount={showAccount}
@@ -140,10 +146,11 @@ export function TransactionsTable({
 
 interface EntryRowProps {
   readonly entry: TransactionEntry;
-  readonly category: Category | undefined;
   readonly categories: readonly Category[];
   readonly onPick: (entry: BookedEntry, category: Category | null) => void;
   readonly onCreate: (entry: BookedEntry, name: string) => void;
+  readonly onConfirm: (entry: BookedEntry) => void;
+  readonly saving: (booking: string) => boolean;
   readonly tagging: GoalTagging | null;
   readonly onFocusRow: (booking: string) => void;
   readonly showAccount: boolean;
@@ -154,10 +161,11 @@ interface EntryRowProps {
 
 function EntryRow({
   entry,
-  category,
   categories,
   onPick,
   onCreate,
+  onConfirm,
+  saving,
   tagging,
   onFocusRow,
   showAccount,
@@ -173,16 +181,17 @@ function EntryRow({
   const pending = entry.kind === 'pending';
   const rises = BigInt(entry.amountMinor) > 0n;
   const row = date === null ? description : `${description}, ${date}`;
-  // Pending entries take no category (ruling 13) and no goal. The pickers show in one of two places, by width.
-  const picker =
+  // Pending entries take no category (ruling 13) and no goal. The controls show in one of two places, by width.
+  const categoryCell =
     entry.kind === 'pending' ? null : (
-      <CategoryPicker
-        booking={entry.id}
+      <CategoryCell
+        entry={entry}
         row={row}
-        category={category}
         categories={categories}
+        busy={saving(entry.id)}
         onPick={(picked) => onPick(entry, picked)}
         onCreate={(name) => onCreate(entry, name)}
+        onConfirm={() => onConfirm(entry)}
       />
     );
   const goalPicker =
@@ -216,14 +225,24 @@ function EntryRow({
           ) : null}
         </div>
         <MetaLine date={date} account={showAccount ? entry.account.displayName : null} />
-        {picker === null ? null : (
-          <div className={cn('mt-1.5 @2xl/card:hidden', goalPicker !== null && 'flex flex-wrap items-center gap-1.5')}>
-            {picker}
+        {categoryCell === null ? null : (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 @2xl/card:hidden">
+            {categoryCell}
             {goalPicker}
           </div>
         )}
       </TableCell>
-      <TableCell className="hidden w-px @2xl/card:table-cell">{picker}</TableCell>
+      <TableCell className="hidden w-px @2xl/card:table-cell">
+        {/* The badge and Confirm stand below the picker until the row has room for them, which takes more beside the goals. */}
+        <div
+          className={cn(
+            'flex flex-col items-start gap-1.5',
+            tagging === null ? '@3xl/card:flex-row @3xl/card:items-center' : '@4xl/card:flex-row @4xl/card:items-center',
+          )}
+        >
+          {categoryCell}
+        </div>
+      </TableCell>
       {tagging === null ? null : <TableCell className="hidden w-px @2xl/card:table-cell">{goalPicker}</TableCell>}
       <TableCell className="w-px align-top @2xl/card:align-middle">
         {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}
