@@ -310,7 +310,7 @@ export function categoryApi({
     if (entry.kind !== 'booked') return entry;
     const assigned = assignments.has(entry.id) ? (assignments.get(entry.id) ?? null) : entry.categoryId;
     const categoryId = assigned !== null && categories.some(({ id }) => id === assigned) ? assigned : null;
-    return { ...entry, categoryId };
+    return { ...entry, categoryId, categorySource: categoryId === null ? null : 'user' };
   };
   const entries = (range: { readonly from: string; readonly to: string }) => fixtureEntries(range, today).map(withState);
 
@@ -413,6 +413,7 @@ export function categoryApi({
       const counts = {
         all: matching.length,
         uncategorized: matching.filter((entry) => entry.kind === 'booked' && entry.categoryId === null).length,
+        automatic: 0,
         pending: matching.filter((entry) => entry.kind === 'pending').length,
       };
       const listed = matching

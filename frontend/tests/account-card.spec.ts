@@ -72,6 +72,8 @@ function accountEntries(account: { readonly id: string; readonly displayName: st
       currency: 'EUR',
       description: `${account.displayName} entry ${index + 1}`,
       categoryId: null,
+      categorySource: null,
+      suggestedCategoryId: null,
       goal: null,
     };
   });
@@ -102,7 +104,7 @@ function accountReads(entries: (id: string) => TransactionEntry[] = (id) => byId
         return ok({
           transactions: listed,
           uncategorized: 0,
-          counts: { all: listed.length, uncategorized: listed.length, pending: 0 },
+          counts: { all: listed.length, uncategorized: listed.length, automatic: 0, pending: 0 },
         } satisfies TransactionsResponse);
       },
       'GET /api/cash-balance': (request) => {

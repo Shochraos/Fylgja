@@ -874,7 +874,7 @@ test.describe('day dialog', () => {
     };
   }
   const openDay = (page: Page, name: RegExp) => dayGrid(page).getByRole('button', { name }).click();
-  const emptyAnswer = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } };
+  const emptyAnswer = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 } };
 
   test('a past day lists every transaction of the forecast accounts under Recurring too, then its planned events', async ({ page }) => {
     const transactions = transactionsApi();
@@ -946,7 +946,7 @@ test.describe('day dialog', () => {
         return entry.id === booking.sourceId ? { ...entry, description } : entry;
       });
       const transactions = transactionsApi(() =>
-        ok({ transactions: described, uncategorized: 0, counts: { all: described.length, uncategorized: 0, pending: 2 } }),
+        ok({ transactions: described, uncategorized: 0, counts: { all: described.length, uncategorized: 0, automatic: 0, pending: 2 } }),
       );
       await mockApi(page, {
         ...forecastApi({ today }).handlers,
@@ -1089,13 +1089,15 @@ test.describe('day dialog', () => {
       currency: 'EUR',
       description: `Testkiosk ${index + 1}`,
       categoryId: null,
+      categorySource: null,
+      suggestedCategoryId: null,
     }));
     const transactions = transactionsApi(({ query }) => {
       const [size, number] = [Number(query.limit), Number(query.page)];
       return ok({
         transactions: sixty.slice((number - 1) * size, number * size),
         uncategorized: 60,
-        counts: { all: 60, uncategorized: 60, pending: 0 },
+        counts: { all: 60, uncategorized: 60, automatic: 0, pending: 0 },
       });
     });
     await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...transactions.handlers });

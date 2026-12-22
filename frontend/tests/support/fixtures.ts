@@ -944,7 +944,7 @@ const rentBookingId = '3be2f3a4-5b6c-4d7e-8f9a-0b1c2d3e4f56';
  */
 export const fixtureTransactions: TransactionsResponse = {
   uncategorized: 7,
-  counts: { all: 5, uncategorized: 1, pending: 2 },
+  counts: { all: 5, uncategorized: 1, automatic: 0, pending: 2 },
   transactions: [
     {
       kind: 'pending',
@@ -976,6 +976,8 @@ export const fixtureTransactions: TransactionsResponse = {
       currency: 'EUR',
       description: 'Testmarkt Filiale 12',
       categoryId: groceriesCategoryId,
+      categorySource: 'user',
+      suggestedCategoryId: null,
       goal: null,
     },
     {
@@ -988,6 +990,8 @@ export const fixtureTransactions: TransactionsResponse = {
       currency: 'EUR',
       description: 'Transfer from Alpha Savings Account',
       categoryId: transferCategoryId,
+      categorySource: 'user',
+      suggestedCategoryId: null,
       goal: null,
     },
     {
@@ -1000,6 +1004,8 @@ export const fixtureTransactions: TransactionsResponse = {
       currency: 'EUR',
       description: 'Rent December',
       categoryId: null,
+      categorySource: null,
+      suggestedCategoryId: null,
       goal: null,
     },
   ],
@@ -1103,6 +1109,8 @@ function bookingsOf(month: string, today: string): BookedEntry[] {
       currency: 'EUR',
       description: line.description.replace('<Month>', name),
       categoryId: line.categoryId,
+      categorySource: line.categoryId === null ? null : 'user',
+      suggestedCategoryId: null,
       goal: null,
     };
   });

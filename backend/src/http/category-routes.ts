@@ -81,6 +81,8 @@ export function createCategoryRoutes(context: AppContext) {
       '/assignments',
       describeRoute({
         summary: 'Put bookings you own into one of your categories, or back to Uncategorized with null',
+        description:
+          '`source` puts an automatic category back, as an undo does, and needs a `categoryId`. Without it the choice is your own.',
         requestBody: requiredJsonBody,
         responses: { 204: { description: 'Categories assigned' }, ...failureResponses(...assignFailures) },
       }),
@@ -89,8 +91,8 @@ export function createCategoryRoutes(context: AppContext) {
       jsonObject,
       jsonBody(assignmentBody),
       async (c) => {
-        const { bookings, categoryId: chosen } = c.req.valid('json');
-        const assigned = await context.categories.assign(c.var.user.id, bookings, chosen);
+        const { bookings, categoryId: chosen, source } = c.req.valid('json');
+        const assigned = await context.categories.assign(c.var.user.id, bookings, chosen, source);
         return assigned === 'done' ? c.body(null, 204) : fail(c, assigned);
       },
     )

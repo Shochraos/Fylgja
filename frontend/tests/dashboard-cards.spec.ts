@@ -549,7 +549,11 @@ test.describe('To sort', () => {
       'GET /api/overview': () => ok(overview),
       'GET /api/transactions': (request) =>
         uncategorized === 0
-          ? ok({ transactions: [], uncategorized, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse)
+          ? ok({
+              transactions: [],
+              uncategorized,
+              counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+            } satisfies TransactionsResponse)
           : counting(uncategorized)(request),
     });
     const card = region(page, 'To sort');

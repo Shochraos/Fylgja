@@ -203,6 +203,13 @@ test('the preference change body lists the seven preferences and no other key', 
   expect(closedKeys(requestSchema('PATCH /api/preferences'))).toBe(`object false ${Object.keys(defaultPreferences).sort().join(',')}`);
 });
 
+test('an assignment takes the source of an automatic category, never that of the user', () => {
+  const body = requestSchema('PUT /api/categories/assignments');
+  expect(closedKeys(body)).toBe('object false bookings,categoryId,source');
+  expect(body?.required).toEqual(['bookings', 'categoryId']);
+  expect(body?.properties?.source?.enum).toEqual(['payee', 'model']);
+});
+
 test('the view options body is the closed dashboard, categories or forecast object, not a free-form object', () => {
   const body = requestSchema('PUT /api/preferences/views/:page');
   expect(body?.additionalProperties).not.toEqual({});

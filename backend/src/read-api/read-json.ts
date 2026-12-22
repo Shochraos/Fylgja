@@ -68,8 +68,9 @@ export function recentEntryJson(entry: TransactionEntry) {
     const { position, bookingDate, valueDate, description } = entry;
     return { kind: entry.kind, account, position, bookingDate, valueDate, ...amount, description };
   }
-  const { id, bookingDate, valueDate, description, categoryId, goal } = entry;
-  return { kind: entry.kind, account, id, bookingDate, valueDate, ...amount, description, categoryId, goal };
+  const { id, bookingDate, valueDate, description, categoryId, categorySource, suggestedCategoryId, goal } = entry;
+  const category = { categoryId, categorySource, suggestedCategoryId };
+  return { kind: entry.kind, account, id, bookingDate, valueDate, ...amount, description, ...category, goal };
 }
 
 export function runJson(run: RunRecord) {

@@ -23,6 +23,9 @@ const tables = [
   'booking_categories',
   'bookings',
   'categories',
+  'category_refusals',
+  'category_sorting',
+  'category_suggestions',
   'closing_balances',
   'depot_access',
   'depot_holdings',
@@ -167,7 +170,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         expect(schemaTables.map((table): string => getTableName(table)).sort()).toEqual(tables);
         expect(await listTables()).toEqual(tables);
         const indexes = schemaTables.flatMap((table) => getTableConfig(table).indexes.map((index) => index.config.name ?? '')).sort();
-        expect(indexes.length).toBe(18);
+        expect(indexes.length).toBe(21);
         expect(
           (
             (await sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ${sql(indexes)} order by indexname`) as {
