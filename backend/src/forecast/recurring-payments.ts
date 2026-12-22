@@ -6,6 +6,20 @@ const maxIdentityLength = 60;
 const minimumRunMonths = 3;
 const maxDayDistance = 7;
 const lateGraceDays = 3;
+const historyMonthsBack = 13;
+
+/** A detected monthly entry with the bookings of its run, newest first. */
+export interface RecurringRun {
+  readonly entry: RecurringEntry;
+  readonly bookings: readonly HistoryBooking[];
+}
+
+/** The first day of the bookings that a detection on `day` reads: the first of the month 13 months before the day's month. */
+export function detectionSince(day: string): string {
+  let month = monthOf(day);
+  for (let index = 0; index < historyMonthsBack; index += 1) month = previousMonth(month);
+  return `${month}-01`;
+}
 
 export function normalisedIdentity(text: string): string {
   const words = text
@@ -25,8 +39,15 @@ function groupId(booking: HistoryBooking): string | undefined {
   return createHash('sha256').update(`${booking.accountId}|${sign}|${identity}`).digest('hex').slice(0, 16);
 }
 
-/** Monthly entries whose newest run of single monthly occurrences is long, similar and still going (R5). */
+/** The monthly entries detected on `today` (R5). */
 export function detectRecurring(bookings: readonly HistoryBooking[], today: string): readonly RecurringEntry[] {
+  return recurringRuns(bookings, today)
+    .map((run) => run.entry)
+    .sort(compareRecurring);
+}
+
+/** The groups whose newest run of single monthly occurrences is long, similar and still going on `today` (R5). */
+export function recurringRuns(bookings: readonly HistoryBooking[], today: string): readonly RecurringRun[] {
   const groups = new Map<string, HistoryBooking[]>();
   for (const booking of bookings) {
     const id = groupId(booking);
@@ -34,14 +55,14 @@ export function detectRecurring(bookings: readonly HistoryBooking[], today: stri
     groups.set(id, [...(groups.get(id) ?? []), booking]);
   }
   const current = monthOf(today);
-  const entries: RecurringEntry[] = [];
+  const runs: RecurringRun[] = [];
   for (const [id, group] of groups) {
     const run = newestRun(group);
     const latest = run[0];
     if (!latest || run.length < minimumRunMonths || !similar(run)) continue;
     const newestMonth = monthOf(latest.bookingDate);
     if (newestMonth !== current && newestMonth !== previousMonth(current)) continue;
-    entries.push({
+    const entry: RecurringEntry = {
       id,
       accountId: latest.accountId,
       kind: run.some((booking) => booking.transfer) ? 'transfer' : latest.amountMinor > 0n ? 'income' : 'payment',
@@ -49,9 +70,10 @@ export function detectRecurring(bookings: readonly HistoryBooking[], today: stri
       amountMinor: latest.amountMinor,
       dayOfMonth: lowerMedian(run.slice(0, minimumRunMonths).map(dayOfMonth), (left, right) => left - right),
       newestMonth,
-    });
+    };
+    runs.push({ entry, bookings: run });
   }
-  return entries.sort(compareRecurring);
+  return runs;
 }
 
 /** The group's occurrences in its newest run of consecutive months with exactly one occurrence each, newest first. */

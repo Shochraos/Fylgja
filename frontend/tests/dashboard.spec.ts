@@ -35,6 +35,7 @@ import {
   type TransactionsResponse,
   type ViewOptionsResponse,
 } from './support/fixtures';
+import { laidOut } from './support/laid-out';
 import { fixtureDashboardLayoutWithout, fixtureDefaultLayouts, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The dashboard against the mocked API: the page-level states (loading, first
@@ -159,6 +160,7 @@ const hiddenAmountsMe = () => ok({ ...fixtureMe, preferences: { ...fixtureMe.pre
 test.describe('month trend', () => {
   const trendCard = (page: Page) => main(page).getByRole('region', { name: /^Cash balance in / });
   const chart = (card: Locator) => card.getByRole('img', { name: /^Cash balance in / });
+  const projectionLine = (card: Locator) => card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first();
   const previousMonth = (card: Locator) => card.getByRole('button', { name: /^Previous month/ });
   const nextMonth = (card: Locator) => card.getByRole('button', { name: /^Next month/ });
 
@@ -458,18 +460,14 @@ test.describe('month trend', () => {
     const todayCell = card.locator('li[aria-current="date"]');
     await expect(card.locator('circle[data-marker="today"]')).toBeAttached();
     await expect(card.getByText(`Today ${euros(todayBalance)}`, { exact: true })).toBeVisible();
-    const [balanceEnd, dashed, cell] = await Promise.all([
-      card.locator('[data-series="balance"]').evaluateAll((parts) => Math.max(...parts.map((part) => part.getBoundingClientRect().right))),
-      card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first().boundingBox(),
-      todayCell.boundingBox(),
-    ]);
-    if (dashed === null || cell === null) throw new Error('The chart or the ruler is not laid out.');
+    const [dashed, cell, plot] = await laidOut(projectionLine(card), todayCell, chart(card));
+    const balanceEnd = await card
+      .locator('[data-series="balance"]')
+      .evaluateAll((parts) => Math.max(...parts.map((part) => part.getBoundingClientRect().right)));
     // The balance runs through the end of today's column, and the projection starts at its start.
     expect(Math.abs(balanceEnd - (cell.x + cell.width))).toBeLessThanOrEqual(2);
     expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
 
-    const plot = await chart(card).boundingBox();
-    if (plot === null) throw new Error('The chart is not laid out.');
     await page.mouse.move(cell.x + cell.width / 4, plot.y + plot.height / 3);
     const tooltip = card.locator('.recharts-tooltip-wrapper');
     await expect(tooltip).toContainText(day(today));
@@ -486,12 +484,7 @@ test.describe('month trend', () => {
     const current = cash.current?.amountMinor ?? '';
     await expect(card.getByText(`Synced through ${day('2026-12-09')}.`)).toBeVisible();
     await expect(card.getByText(`Today ${euros(current)}`, { exact: true })).toBeVisible();
-    const [dashed, cell, plot] = await Promise.all([
-      card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first().boundingBox(),
-      card.locator('li[aria-current="date"]').boundingBox(),
-      chart(card).boundingBox(),
-    ]);
-    if (dashed === null || cell === null || plot === null) throw new Error('The chart or the ruler is not laid out.');
+    const [dashed, cell, plot] = await laidOut(projectionLine(card), card.locator('li[aria-current="date"]'), chart(card));
     expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
 
     // 9 December is the last read day; 12 December lies between it and today (the 15th), so its balance is unknown.
@@ -525,11 +518,7 @@ test.describe('month trend', () => {
     await expect(card.getByText(/^Synced through/)).toHaveCount(0);
     await expect(card.getByText(euros(current), { exact: true })).toBeVisible();
     await expect(card.getByText(`Today ${euros(current)}`, { exact: true })).toBeVisible();
-    const [dashed, cell] = await Promise.all([
-      card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first().boundingBox(),
-      card.locator('li[aria-current="date"]').boundingBox(),
-    ]);
-    if (dashed === null || cell === null) throw new Error('The chart or the ruler is not laid out.');
+    const [dashed, cell] = await laidOut(projectionLine(card), card.locator('li[aria-current="date"]'));
     expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
   });
 
@@ -589,7 +578,7 @@ test.describe('month trend', () => {
     await page.goto('/');
 
     const card = trendCard(page);
-    const dashed = card.locator('[data-series="projection"][stroke-dasharray="4 4"]').first();
+    const dashed = projectionLine(card);
     await expect(dashed).toBeAttached();
     await expect(card.getByText('Projection', { exact: true })).toBeVisible();
     await expect(card.locator('dt')).toHaveText([
@@ -604,12 +593,7 @@ test.describe('month trend', () => {
     await expect(card.getByText(`Salary +${salary}`, { exact: true })).toBeVisible();
 
     // The dashed line starts at the left edge of today's column and ends at the month end.
-    const [line, todayCell, lastCell] = await Promise.all([
-      dashed.boundingBox(),
-      card.locator('li[aria-current="date"]').boundingBox(),
-      card.locator('li').last().boundingBox(),
-    ]);
-    if (line === null || todayCell === null || lastCell === null) throw new Error('The projection or the ruler is not laid out.');
+    const [line, todayCell, lastCell] = await laidOut(dashed, card.locator('li[aria-current="date"]'), card.locator('li').last());
     expect(Math.abs(line.x - todayCell.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(line.x + line.width - (lastCell.x + lastCell.width))).toBeLessThanOrEqual(2);
     expect(new Set(forecast.requests)).toEqual(new Set([`days 2026-12 ${defaultTrendAccounts}`, `upcoming ${defaultTrendAccounts}`]));
@@ -1183,7 +1167,7 @@ test.describe('banks and accounts', () => {
     await group(banksCard(page), fixtureLoginLabel).getByRole('button', { name: 'Choose accounts' }).click();
     const dialog = page.getByRole('dialog', { name: 'Choose accounts' });
     await expect(dialog).toBeVisible();
-    bank.finishRun(login.id);
+    await bank.finishRun(login.id);
     const savings = dialog.getByRole('listitem', { name: 'DE02 1203 0000 0000 2020 51', exact: true });
     await expect(savings).toBeVisible({ timeout: 10_000 });
     // The finished listing read the figures once more; count from there.

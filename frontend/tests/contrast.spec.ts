@@ -34,6 +34,9 @@ const sidebar = over(background, 'sidebar');
 const hoverRow = over(card, 'muted', 0.6);
 const selectedRow = over(card, 'accent', 0.6);
 const solid = (token: string): Stack => over(background, token);
+/** The forecast calendar's lowest day, at rest and under the pointer. */
+const lowestDay = over(card, 'warning-subtle');
+const hoveredLowestDay = over(lowestDay, 'warning', 0.1);
 
 type Pair = readonly [name: string, foreground: Stack, backdrop: Stack];
 
@@ -66,6 +69,15 @@ function textPairs(): Pair[] {
     ['sidebar-accent-foreground on sidebar-accent', solid('sidebar-accent-foreground'), over(sidebar, 'sidebar-accent')],
     ['sidebar-primary-foreground on sidebar-primary', solid('sidebar-primary-foreground'), solid('sidebar-primary')],
   );
+  // A calendar day: its balance or its count of further entries, and the booked chips.
+  pairs.push(
+    ['foreground on hover row', solid('foreground'), hoverRow],
+    ['positive on positive-subtle', solid('positive'), over(card, 'positive-subtle')],
+  );
+  for (const [name, surface] of Object.entries({ 'lowest day': lowestDay, 'hovered lowest day': hoveredLowestDay })) {
+    for (const token of ['foreground', 'warning-foreground']) pairs.push([`${token} on ${name}`, solid(token), surface]);
+    pairs.push([`foreground on planned chip on ${name}`, solid('foreground'), over(surface, 'chart-5', 0.15)]);
+  }
   for (const hue of sampledHues) pairs.push([`foreground on hue ${hue} tile`, solid('foreground'), overHue(card, hue, 0.15)]);
   // A Flow label's amount (muted) over its band: Uncategorized, Other and Pending muted, Saved, From savings, the hues.
   for (const alpha of flowBandAlphas) {
@@ -84,6 +96,11 @@ const shapePairs: Pair[] = [
   ['primary on card', solid('primary'), card],
   ['muted-foreground on card (control border)', solid('muted-foreground'), card],
   ['sidebar-primary on sidebar-accent (active icon)', solid('sidebar-primary'), over(sidebar, 'sidebar-accent')],
+  // The calendar's dots, the outlines of expected entries and the legend's marks, on every surface a day can have.
+  ...Object.entries({ card, 'hovered day': hoverRow, 'lowest day': lowestDay, 'hovered lowest day': hoveredLowestDay }).flatMap(
+    ([name, surface]) =>
+      ['positive', 'muted-foreground', 'foreground'].map((token): Pair => [`${token} mark on ${name}`, solid(token), surface]),
+  ),
 ];
 
 /** Colour tokens every scheme shares: the state colours. */

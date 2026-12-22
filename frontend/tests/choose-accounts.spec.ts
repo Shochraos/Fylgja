@@ -37,7 +37,7 @@ test('Choose accounts starts a listing, shows progress while it runs, then lists
   await expect(dialog.getByRole('status')).toContainText('Asking ING for your accounts');
   expect(writesOf(api.writes)).toEqual([['POST', `/api/bank-logins/${loginId}/listing`, undefined]]);
 
-  bank.finishRun(loginId);
+  await bank.finishRun(loginId);
   await expect(entry(page, 'DE02 1203 0000 0000 2020 51')).toBeVisible({ timeout: 10_000 });
   await expect(dialog.getByRole('status')).toHaveCount(0);
 
@@ -61,7 +61,7 @@ test('checking an entry tracks it: an account with its name and the kind ING did
   const { bank, api } = await mockBank(page, fixtureLogin('noItems'));
   await openBanks(page);
   await loginRow(page).getByRole('button', { name: 'Choose accounts' }).click();
-  bank.finishRun(loginId);
+  await bank.finishRun(loginId);
 
   // Without a kind the account is not sent.
   const current = entry(page, 'DE89 3704 0044 0532 0130 00');
@@ -104,7 +104,7 @@ test('a refused track shows the reason in the entry and leaves it unchecked', as
   });
   await openBanks(page);
   await loginRow(page).getByRole('button', { name: 'Choose accounts' }).click();
-  bank.finishRun(loginId);
+  await bank.finishRun(loginId);
 
   const savings = entry(page, 'DE02 1203 0000 0000 2020 51');
   await expect(savings).toBeVisible({ timeout: 10_000 });
@@ -120,7 +120,7 @@ test('unchecking a tracked account asks first, names what goes, then removes it'
   await openBanks(page);
   await page.getByRole('button', { name: `More actions for ${fixtureLoginLabel}` }).click();
   await page.getByRole('menuitem', { name: 'Choose accounts' }).click();
-  bank.finishRun(loginId);
+  await bank.finishRun(loginId);
 
   const account = entry(page, trackedAccount?.displayName ?? '');
   await expect(account.getByRole('checkbox')).toBeChecked({ timeout: 10_000 });
@@ -156,7 +156,7 @@ test('an entry tracked through another bank login stays checked and cannot be ch
   const { bank } = await mockBank(page, fixtureLogin('noItems'), listing);
   await openBanks(page);
   await loginRow(page).getByRole('button', { name: 'Choose accounts' }).click();
-  bank.finishRun(loginId);
+  await bank.finishRun(loginId);
 
   const savings = entry(page, 'DE02 1203 0000 0000 2020 51');
   await expect(savings.getByRole('checkbox')).toBeChecked({ timeout: 10_000 });
@@ -168,13 +168,13 @@ test('a listing that did not complete shows why, and Try again lists again', asy
   const { bank, api } = await mockBank(page, fixtureLogin('noItems'));
   await openBanks(page);
   await loginRow(page).getByRole('button', { name: 'Choose accounts' }).click();
-  bank.finishRun(loginId, 'actionRequired');
+  await bank.finishRun(loginId, 'actionRequired');
 
   const dialog = chooseDialog(page);
   await expect(dialog.getByText('ING asked you to approve access', { exact: false })).toBeVisible({ timeout: 10_000 });
   await dialog.getByRole('button', { name: 'Try again' }).click();
   await expect(dialog.getByRole('status')).toContainText('Asking ING for your accounts');
-  bank.finishRun(loginId);
+  await bank.finishRun(loginId);
   await expect(entry(page, 'DE02 1203 0000 0000 2020 51')).toBeVisible({ timeout: 10_000 });
   expect(writesOf(api.writes)).toEqual([
     ['POST', `/api/bank-logins/${loginId}/listing`, undefined],

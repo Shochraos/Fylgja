@@ -59,7 +59,7 @@ The width of a card controls what the card shows:
 | below 42rem (`@max-2xl`) | Space savers: the day ruler labels only days 1, 5, 10 and so on, the month trend shows only today's dot without its tags, the chart tabs lose their icons, the Flow chart names its nodes without amounts, and the account switcher takes the full width with its counter for screen readers only. |
 | from 36rem (`@xl`) | Stat lists have four columns instead of two. Month tiles stand three in a row instead of two. |
 | from 42rem (`@2xl`) | The transactions table shows its Date, Category and Goal columns. Below that, the date stands in the description cell and the category and goal pickers under it. The donut and its legend stand side by side, a ranking row fits on one line, and charts get taller. |
-| from 48rem (`@3xl`) | Month tiles stand four in a row. Calendar days show the names of their entries and the projected cash instead of dots. The forecast's x axis shows month abbreviations instead of initials. |
+| from 48rem (`@3xl`) | Month tiles stand four in a row. Calendar days show the names of their entries instead of dots, and their balance or projected cash. The forecast's x axis shows month abbreviations instead of initials. |
 | from 64rem (`@5xl`) | The headline amount and its stat list share one row. Calendar chips show amounts, and the list of entries under the calendar goes. Month tiles stand six in a row. |
 
 With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs, toggle items, menu items and sidebar items grow to a 44px target. Checkboxes and switches keep their size and get a hit area of that size.
@@ -76,7 +76,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `badge` | Sync state, Pending, Manual, Not counted, goal status, Automatic | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
 | `alert` | Approval notice, load and sync errors | Added variant `warning`; `destructive` gets a `bg-destructive-subtle` fill. In both, the description is `text-foreground`, not muted. |
 | `tabs` | Chart type, settings and admin sections | 44px touch size. The active trigger is `bg-card` in light and `bg-accent` in dark. The global focus outline instead of a ring. |
-| `toggle`, `toggle-group` | Transaction filter, forecast horizon | `rounded-md` like the other controls. The pressed item is `bg-accent`. The focus outline sits inside the edge, because a joined group clips it. |
+| `toggle`, `toggle-group` | Transaction filter, forecast horizon, calendar entries | `rounded-md` like the other controls. The pressed item is `bg-accent`. The focus outline sits inside the edge, because a joined group clips it. |
 | `table` | Transactions | Head cells are `text-xs text-muted-foreground`. Rows are `bg-muted/60` on hover and `bg-accent/60` when selected. `data-density="compact"` tightens them for compact tables. |
 | `checkbox`, `switch`, `radio-group` | Selection, options | Unchecked borders and tracks use `muted-foreground` instead of `input`, to stay visible on a card. Checkboxes support `indeterminate`. |
 | `slider` | Forecast horizon, category hue | 6px track and 16px thumb in the theme's tokens, with a larger touch area. `thumbProps` reaches the thumb, which carries the name and the `aria-valuetext`. |
@@ -84,8 +84,8 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `field` | Form layout | Descriptions and errors in `text-xs`. An invalid field marks its control and its error, not its label. |
 | `command` | The category list, in a `popover` | A flat search row with a bottom border. Items look like menu items. |
 | `dropdown-menu` | Account menu, sync menu, row and card menus | Items use `gap-2 px-2 py-1.5` with a muted leading icon and a 44px touch size. |
-| `dialog`, `alert-dialog`, `sheet` | Forms and choices, confirmations, the phone sidebar and the page panel | A confirmation states the consequence, and its button names the action. The overlay dims with a token instead of `bg-black/10`. Titles are semibold. On close, the focus returns to whatever opened it. A dialog scrolls inside the viewport. |
-| `item` | Accounts, entries, category rows, bank rows | A group is a real list (`ul`). The media stays centred in the row. Added size `dense` for the rows of the page panels and the calendar's list of entries. |
+| `dialog`, `alert-dialog`, `sheet` | Forms and choices, confirmations, the phone sidebar and the page panel | A confirmation states the consequence, and its button names the action. The overlay dims with a token instead of `bg-black/10`. Titles are semibold. On close, the focus returns to whatever opened it. A dialog scrolls inside the viewport; in the calendar's day dialog only the entries scroll. |
+| `item` | Accounts, entries, category rows, bank rows | A group is a real list (`ul`). The media stays centred in the row. Added size `dense` for the rows of the page panels and the calendar's list of entries, and `clamp`, which the calendar's day dialog turns off so that long bank text shows in full. |
 | `empty` | Empty states | The plain icon, not the tinted tile, inside a dashed border. |
 | `toast` | Confirmation after an action, with Undo where it can be undone | Built on Radix Toast instead of sonner, because sonner injects a `<style>` element without a nonce, which the page CSP refuses. |
 | `avatar` | The user | Initials on `bg-secondary`, and an `xl` size for the profile form. Banks have a square `rounded-md` mark with initials instead; use bank logos only if they are licensed. |
@@ -109,7 +109,7 @@ Before you add a component or a library, check that it does not inject a `<style
 | `CategoryManager`, `HuePicker` | One row is edited at a time. The built-in Uncategorized and Transfer are listed apart, with a lock instead of a menu. |
 | `NetWorthForecastChart` | Solid for past net worth and dashed for the forecast, with a band for the likely range and a dot in each month with a planned event. |
 | `ForecastMonthTile` | A button with `aria-pressed`. The tiles are not a `ToggleGroup`, because they are large and wrap. |
-| `ForecastCalendar` | Our own grid, not the shadcn `Calendar`: that one picks a date, this one shows what happens on each day. |
+| `ForecastCalendar` | Our own grid, not the shadcn `Calendar`: that one picks a date, this one shows what happens on each day. Entries up to today are filled and later ones have an outline: dashed on a chip, solid on a dot, where dashes are not legible. A dot's shape gives the kind of its entry, except that income and a recurring payment are both round, and the legend shows the marks of the current width. A day has room for three chips, or two and the count of the others, and for six dots, or three and the count. Each day of the month is a button over its whole cell. It opens `ForecastDayDialog` with every transaction and planned event of the day, whatever the switch between Recurring and All shows. |
 | `GoalCard`, `GoalBar` | A savings goal. The badge names its status: On track and Reached are `success`, Behind and Overdue `warning`, Unavailable `outline`, and an open goal has none. The bar has the same colour in every state, is full from 100 percent on and empty below zero, and stays empty while amounts are hidden, when the percentage goes too. |
 | `GoalBookingsDialog` | The bookings tagged to a goal, ten a page. Amounts show as they count towards the goal, so money that left an account carries a plus on a goal kept elsewhere. When Confirm or Remove takes its own button away, the focus moves to Remove of the same row, else of the row that took its place, else to the title. An archived goal only lists its bookings. |
 | `ThemeToggle` | Saves the opposite of what the page shows, so it always leaves "Same as device". |
@@ -121,10 +121,10 @@ The components define hover, focus, active and disabled once:
 
 | State | Rule |
 | --- | --- |
-| Hover | Primary and destructive buttons go to 90% opacity. Outline and ghost buttons and menu items take `bg-accent text-accent-foreground`. Table rows take `bg-muted/60`, month tiles `border-ring`. |
-| Focus | `outline: 2px solid var(--ring)` with a 2px offset, `--sidebar-ring` in the sidebar. Text inputs, select triggers, checkboxes, radios, switches, sliders, month tiles and `item` rows show a ring instead; menu, select and command items show the `bg-accent` highlight; toggle items draw the outline inside their edge. Give every new control one of these. Two parts have none today: the search field of the category list and the panel of a tab. |
+| Hover | Primary and destructive buttons go to 90% opacity. Outline and ghost buttons and menu items take `bg-accent text-accent-foreground`. Table rows and calendar days take `bg-muted/60`, the lowest day `bg-warning/10`, and month tiles `border-ring`. |
+| Focus | `outline: 2px solid var(--ring)` with a 2px offset, `--sidebar-ring` in the sidebar. Text inputs, select triggers, checkboxes, radios, switches, sliders, month tiles and `item` rows show a ring instead; menu, select and command items show the `bg-accent` highlight; toggle items and calendar days draw the outline inside their edge. Give every new control one of these. Two parts have none today: the search field of the category list and the panel of a tab. |
 | Active (pressed) | Buttons scale to 0.96 over 150ms. |
-| Selected, current | Navigation has `aria-current="page"`, `bg-sidebar-accent` and its icon in `sidebar-primary`. Toggle items take `bg-accent`, table rows `bg-accent/60` with a checked box, and the month tile `border-primary`, a ring and `bg-accent/50`. |
+| Selected, current | Navigation has `aria-current="page"`, `bg-sidebar-accent` and its icon in `sidebar-primary`. Toggle items take `bg-accent`, table rows `bg-accent/60` with a checked box, and the month tile `border-primary`, a ring and `bg-accent/50`. Today in the calendar has `aria-current="date"` and its number in a `bg-primary` pill. |
 | Disabled | 50% opacity. Buttons, tabs, toggle items and menu items ignore the pointer; form controls show `cursor-not-allowed`. A control at the end of its range, such as the next-month button in the current month, uses `aria-disabled` so that it keeps the focus. |
 | Busy | The button shows a `Spinner`. Let its label name what is running: "Change password" becomes "Changing password". |
 | Invalid | `aria-invalid`, a destructive border and ring, and an error that says how to fix it. |
@@ -198,6 +198,7 @@ Where a published palette could not meet the rules, one value moved and nothing 
 Known weak spots:
 
 - The borders of inputs, select triggers, outline buttons and toggles use `input`, which stays below 3:1 against a card in almost every variant, for example at about 1.7:1 in Mono.
+- The fill of a booked chip in the calendar has only 1.1:1 to 1.5:1 against a card. The chips have an icon and a text, but the legend's Booked mark at that width is the bare fill.
 - In Nord's dark variant, the red change on the selected month tile has 4.2:1.
 - The focus ring on a card stays below 3:1 in the light variants of Nord (1.9:1), Kanagawa and Catppuccin.
 - Kanagawa's and Gruvbox's light variants are both yellow-cream. The shared amber warning surface is hard to tell from their cards, so a warning relies on its border, icon and text there.
@@ -222,7 +223,7 @@ The app adds these tokens to the shadcn set:
 | `warning`, `warning-foreground`, `warning-subtle` | Something needs attention, such as an approval or low cash. `warning` for dots and borders, `warning-foreground` for text and icons, `warning-subtle` for surfaces. On the sidebar the icon takes the sidebar's text colour and only the dot is `warning`, because neither tone is readable on every sidebar. |
 | `destructive-foreground`, `destructive-subtle` | Text on destructive buttons, and the surface of destructive alerts and badges. |
 | `category-l`, `category-l-swing`, `category-c` | The tone of the category colours. The user picks only a category's hue, and the theme sets lightness and chroma, so every hue stays readable in both modes. Draw a category with `bg-category` and the hue in `--category-hue`, or with `categoryColour` for a chart series. Never use a category colour for text. |
-| `chart-1` to `chart-5` | Series that are not categories: `chart-1` balance, net worth and cash, `chart-2` investments, `chart-3` credit cards, `chart-4` savings, `chart-5` planned events and other items. |
+| `chart-1` to `chart-5` | Series that are not categories: `chart-1` balance, net worth and cash, `chart-2` investments, `chart-3` credit cards, `chart-4` savings, `chart-5` planned events and other items. The calendar's dots for planned events use `foreground` instead, because `chart-5` stays below 3:1 on the light cards of Catppuccin and Nord. |
 
 The typeface is IBM Plex Sans in 400, 500 and 600, served by the app itself. Use only these sizes:
 
@@ -245,14 +246,14 @@ Every number that can change or stands in a column uses `tabular-nums`. Icons co
 - Negative amounts carry a true minus (`−`, U+2212). Income and rising changes carry a plus.
 - The headline changes on the cards also have an arrow icon, which stays while amounts are hidden.
 - Account and depot numbers show only their last four characters (`••4821`). The one place with a full IBAN is Choose accounts, where the user has to tell accounts apart.
-- Days in lists, tables and labels are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one (`formatDay`). Periods and coverage on the Categories page and the days in the calendar's summary write the month out (`1–18 November`). Planned events in the panel, the date of the last password change, the dates of an ING sign-in and those of an imported history always carry the year, and a bank login's last sync also the time.
+- Days in lists, tables and labels are the day and the abbreviated month (`18 Nov`), with the year only when it differs from the current one (`formatDay`). Periods and coverage on the Categories page and the days in the calendar's summary write the month out (`1–18 November`), and so does the title of a calendar day's dialog, which starts with the weekday. Planned events in the panel, the date of the last password change, the dates of an ING sign-in and those of an imported history always carry the year, and a bank login's last sync also the time.
 - An old balance shows its day ("as of 3 Nov") instead of being hidden.
 
 ## Accessibility
 
 - Each page has one `h1`: the title in the header, or the card's title on the pages outside the shell. Cards are sections named by their heading.
 - Every chart has a text alternative that states its main finding, without amounts while the user hides them.
-- Do not show a status by colour alone: every badge has a text, a change has a sign, and the calendar's lowest day has an icon. One gap is known: while amounts are hidden, a change in a list row, a month tile or the transactions table keeps only its colour.
+- Do not show a status by colour alone: every badge has a text, a change has a sign, and the calendar's lowest day has an icon. Two gaps are known: while amounts are hidden, a change in a list row, a month tile or the transactions table keeps only its colour, and the calendar's dots for income and for a recurring payment differ only in colour, though the day's name for screen readers and its dialog name the kind.
 - The transactions table keeps its table semantics at every width.
 - Icon-only buttons have an `aria-label`. A control that shows its value, such as the period select, includes that value in its name.
 - Do not let the focus drop to the page. A dialog returns it to its opener, or to the section's heading when the opener is gone (`hooks/use-opener-focus.ts`).
