@@ -24,10 +24,10 @@ export function CalendarLegend({ mode }: { readonly mode: CalendarEntriesMode })
         </LegendEntry>
       ))}
       <LegendEntry label="Booked">
-        <span className="h-3 w-4 rounded-sm bg-muted-foreground" />
+        <PaymentMark booked />
       </LegendEntry>
       <LegendEntry label="Expected">
-        <span className="h-3 w-4 rounded-sm border border-dashed border-muted-foreground" />
+        <PaymentMark booked={false} />
       </LegendEntry>
       <LegendEntry label="Lowest cash of the month">
         <span className="flex size-4 items-center justify-center rounded-sm border border-warning/60 bg-warning-subtle">
@@ -35,6 +35,16 @@ export function CalendarLegend({ mode }: { readonly mode: CalendarEntriesMode })
         </span>
       </LegendEntry>
     </ul>
+  );
+}
+
+/** A payment's mark without its icon: a dot below `@3xl`, a chip from `@3xl`. */
+function PaymentMark({ booked }: { readonly booked: boolean }) {
+  return (
+    <>
+      <span className={cn('@3xl/card:hidden', dotLook('payment', booked))} />
+      <span className={cn('hidden h-4 w-6 rounded-sm @3xl/card:block', chipLook('payment', booked))} />
+    </>
   );
 }
 

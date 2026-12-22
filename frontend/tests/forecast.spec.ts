@@ -589,6 +589,46 @@ test.describe('month grid and calendar', () => {
     await expect(dayBefore.getByText('+3', { exact: true })).toHaveCount(0);
   });
 
+  test('the legend explains booked and expected with the marks the days use at each width', async ({ page }) => {
+    const bills = ['2026-12-14', '2026-12-18'].map((day) => ({
+      day,
+      kind: 'payment' as const,
+      name: 'Testbill',
+      amountMinor: '-1000',
+      accountId: null,
+      sourceId: day,
+    }));
+    const withBills = (answer: ReadyDays): ReadyDays => ({
+      ...answer,
+      days: answer.days.map((day) => ({ ...day, entries: [...day.entries, ...bills.filter((bill) => bill.day === day.day)] })),
+    });
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi(withBills).handlers });
+    await page.goto('/forecast');
+    const look = (mark: Locator) =>
+      mark.evaluate((element) => {
+        const { backgroundColor, borderTopStyle, borderTopColor, borderTopWidth, borderTopLeftRadius } = getComputedStyle(element);
+        return { backgroundColor, borderTopStyle, borderTopColor, borderTopWidth, borderTopLeftRadius };
+      });
+    const key = (label: string) =>
+      legend(page).getByRole('listitem').filter({ hasText: label }).locator('span').locator('visible=true').first();
+    const booked = dayGrid(page).getByRole('button', { name: /^14 December: Testbill/ });
+    const expected = dayGrid(page).getByRole('button', { name: /^18 December: Testbill/ });
+
+    for (const { width, marks, outline } of [
+      { width: 1440, marks: chips, outline: 'dashed' },
+      { width: 390, marks: dots, outline: 'solid' },
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      const [filled, hollow] = [marks(booked).locator('visible=true'), marks(expected).locator('visible=true')];
+      await expect(filled).toHaveCount(1);
+      await expect(hollow).toHaveCount(1);
+      expect(await look(key('Booked'))).toEqual(await look(filled));
+      expect(await look(key('Expected'))).toEqual(await look(hollow));
+      expect((await look(hollow)).borderTopStyle).toBe(outline);
+      expect((await look(filled)).backgroundColor).not.toBe((await look(hollow)).backgroundColor);
+    }
+  });
+
   test('the list of entries stops at twenty until the user asks for all, and empties with a quiet month', async ({ page }) => {
     const month = today.slice(0, 7);
     const answer = readyDays(month);

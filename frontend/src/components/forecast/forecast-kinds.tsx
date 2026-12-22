@@ -5,7 +5,8 @@ import { cn } from '@/lib/utils';
 // How the forecast calendar marks the kind of an entry: a label, an icon, and
 // the tones of its chip and its dot. The icon keeps the kinds apart without
 // colour, and so does the dot's shape. A booked entry is filled; an expected
-// one has a dashed outline, as the charts dash the forecast.
+// chip has a dashed outline, as the charts dash the forecast, and an expected
+// dot a solid one, because dashes are not legible at its size.
 
 type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
 export type CalendarDay = ReadyDays['days'][number];
@@ -88,10 +89,10 @@ export function chipLook(kind: EntryKind, booked: boolean): string {
   return booked ? cn('border border-transparent', bookedChip) : cn('border border-dashed bg-card', expectedChip);
 }
 
-/** The classes of an entry's dot, filled or dashed as its chip. */
+/** The classes of an entry's dot: filled when booked, else hollow. */
 export function dotLook(kind: EntryKind, booked: boolean): string {
   const { dotShape, bookedDot, expectedDot } = entryKinds[kind];
-  return cn('shrink-0', dotShape, booked ? bookedDot : cn('border border-dashed', expectedDot));
+  return cn('shrink-0', dotShape, booked ? bookedDot : cn('border', expectedDot));
 }
 
 interface KindIconProps {
