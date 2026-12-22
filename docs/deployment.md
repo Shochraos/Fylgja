@@ -406,26 +406,17 @@ For your own PostgreSQL server, run the same database steps against that server,
 
 ## Check automatic categories on your own data
 
-This check shows how well [automatic categories](api.md#automatic-categories) would have sorted the bookings that you sorted yourself. It goes through your months as if each one were new, learns only from the months before it, and prints percentages. It changes nothing in the database, and your server can keep running. It also works while your server still runs release 1.1.
+This check shows how well [automatic categories](api.md#automatic-categories) would have sorted the bookings that you sorted yourself. It goes through your months as if each one were new, learns only from the months before it, and prints percentages. It changes nothing in the database, and your server can keep running.
 
 You need bookings that you sorted by hand in at least two months.
 
-1. Find the network on which the app reaches the database. For the PostgreSQL container, `docker network ls` lists it. Compose names it after the project, for example `fylgja_default`.
-2. Run the check from the folder that holds your `.env`, with your network and, in place of `alice`, your username:
-
-   ```sh
-   docker run --rm --pull always --network fylgja_default --env-file .env --entrypoint bun ghcr.io/shochraos/fylgja:latest run --no-env-file scripts/check-categories.ts alice
-   ```
-
-   `--pull always` downloads the newest `latest`. If your Compose file uses that tag, the next `docker compose up -d` starts this image, so take a [backup](#backups) before you run that.
-
-   If your server already runs an image with automatic categories, this command does the same with the server's own image and network:
+1. Run the check with your username in place of `alice`:
 
    ```sh
    docker compose run --rm --no-deps --entrypoint bun app run --no-env-file scripts/check-categories.ts alice
    ```
 
-3. Read the four lines, for example:
+2. Read the four lines, for example:
 
    ```text
    Known payees: 84 % of bookings, 97 % right
@@ -434,7 +425,7 @@ You need bookings that you sorted by hand in at least two months.
    Not sorted: 5 % of bookings
    ```
 
-4. If too much of the first two lines is wrong for you, switch the sorting after a sync off with `PATCH /api/categories/sorting` once your server has it.
+3. If too much of the first two lines is wrong for you, switch **Sort new bookings** off in the panel of the Categories page.
 
 | Line | Bookings it counts |
 | --- | --- |
@@ -446,6 +437,20 @@ You need bookings that you sorted by hand in at least two months.
 - The first percentage is the share of all bookings that you sorted yourself after your first month. The second one says how many of the line's bookings got the category you chose.
 - `none` means that the line has no booking. `(fewer than 20 bookings)` warns you that a single booking changes the percentage a lot.
 - If something stops the check, it prints one line that says why, and no percentages.
+
+### Check before you update
+
+A server on release 1.1 has no automatic categories yet. You can run the check from a newer image beside it:
+
+1. Choose a tag that has automatic categories and that your Compose file does not use, for example `latest` when it names `release`. Your server then keeps its own image.
+2. Find the network on which the app reaches the database. For the PostgreSQL container, `docker network ls` lists it. Compose names it after the project, for example `fylgja_default`.
+3. Run the check from the folder that holds your `.env`, with your tag, network and username:
+
+   ```sh
+   docker run --rm --pull always --network fylgja_default --env-file .env --entrypoint bun ghcr.io/shochraos/fylgja:latest run --no-env-file scripts/check-categories.ts alice
+   ```
+
+   The command reads only `.env`. If your Compose file sets a `DATABASE_` value under `environment`, add it, for example `--env DATABASE_HOST=my-postgres`.
 
 ## The session passphrase
 
