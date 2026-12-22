@@ -9,6 +9,7 @@ import { DashboardPanel } from '@/components/dashboard/DashboardPanel';
 import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
 import { DepotCard } from '@/components/dashboard/DepotCard';
 import { FirstRun } from '@/components/dashboard/FirstRun';
+import { MonthSpendingCard } from '@/components/dashboard/MonthSpendingCard';
 import { MonthTrendCard } from '@/components/dashboard/MonthTrendCard';
 import { NetWorthCard } from '@/components/dashboard/NetWorthCard';
 import { RecentTransactionsCard } from '@/components/dashboard/RecentTransactionsCard';
@@ -228,6 +229,8 @@ function dashboardCard(
     }
     case 'toSort':
       return ownsBankAccount(overview) ? <ToSortCard overview={overview} step={card.step} /> : null;
+    case 'monthSpending':
+      return ownsBankAccount(overview) ? <MonthSpendingCard overview={overview} step={card.step} /> : null;
     default:
       return null;
   }

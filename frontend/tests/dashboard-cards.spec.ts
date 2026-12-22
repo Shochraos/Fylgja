@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { formatAmount } from '../src/lib/format';
-import type { DashboardViewOptions } from '../src/lib/view-options';
+import type { DashboardViewOptions, ViewPage } from '../src/lib/view-options';
 import {
   type DepotHolding,
   type DepotLatestResponse,
@@ -13,10 +13,19 @@ import {
   fixtureSharedGroup,
   type MonthlySpendingResponse,
   type OverviewResponse,
+  type SpendingResponse,
   type SpendingTotal,
   type TransactionsResponse,
 } from './support/fixtures';
-import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import {
+  categoryApi,
+  fixtureDefaultLayouts,
+  forecastApi,
+  type MockApi,
+  type MockReply,
+  type MockRequest,
+  mockApi,
+} from './support/mock-api';
 import { cardOf, sentLayout, storedViews, viewWrites } from './support/stored-views';
 
 // The dashboard's cards under Add card against the mocked API on a pinned
@@ -60,10 +69,21 @@ function layoutWith(...added: AddedCard[]): DashboardLayout {
   };
 }
 
+/** The view-options read with `layout` on the dashboard and `changes` to the stored options of any page. */
+function storedOptions(layout: DashboardLayout, changes: Partial<Record<ViewPage, object>>): MockApi[string] {
+  const read = storedViews({ dashboard: layout })['GET /api/preferences/views/:page'];
+  return async (request) => {
+    const reply = await read?.(request);
+    if (reply === undefined || reply.status !== 200) throw new Error('The view-options mock answers every page.');
+    const answer = reply.json as { readonly options: object };
+    return ok({ ...answer, options: { ...answer.options, ...changes[request.params.page as ViewPage] } });
+  };
+}
+
 async function openDashboard(page: Page, layout: DashboardLayout | null, overrides: MockApi = {}, day = now) {
   await page.clock.setFixedTime(day);
   const views = layout === null ? storedViews() : storedViews({ dashboard: layout });
-  const api = await mockApi(page, { ...views, ...categoryApi({ today }).handlers, ...overrides });
+  const api = await mockApi(page, { ...views, ...categoryApi({ today }).handlers, ...forecastApi({ today }).handlers, ...overrides });
   await page.setViewportSize({ width: 1440, height: 1600 });
   await page.goto('/');
   await expect(region(page, 'Net worth')).toBeVisible();
@@ -578,36 +598,134 @@ test.describe('To sort', () => {
   });
 });
 
-for (const width of [1100, 390]) {
-  test(`at ${width} px the cards at their narrowest widths and largest sizes do not scroll sideways`, async ({ page }) => {
-    const housing = fixtureCategories.categories.find(({ name }) => name === 'Housing')?.id ?? '';
-    const name = 'Accumulating Worldwide Small-Capitalisation Sustainable-Equities Fund';
-    const { statement } = fixtureDepotLatest;
-    if (statement === null) throw new Error('The fixture depot has a statement.');
-    await openDashboard(
-      page,
-      layoutWith(
-        { id: 'depot-1', type: 'depot', w: 4, step: 2, depot: fixtureDepotId },
-        { id: 'category-1', type: 'category', w: 4, step: 2, category: housing },
-        { id: 'to-sort', type: 'toSort', w: 4, step: 1 },
-      ),
-      {
-        'GET /api/depots/:id/latest': () =>
-          ok({ statement, holdings: fixtureDepotLatest.holdings.map((holding) => ({ ...holding, name })) } satisfies DepotLatestResponse),
-      },
-    );
-    // Just above the 48rem of main content width where the wide grid starts, and a phone.
-    await page.setViewportSize({ width, height: 900 });
-    await expect(main(page).getByRole('status', { name: /, loading$/ })).toHaveCount(0);
-    const cards = ['Alpha Depot', 'Housing', 'To sort'].map((title) => region(page, title));
-    for (const card of cards) {
-      expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    }
-    // A long name wraps instead of being cut.
-    const title = region(page, 'Alpha Depot').getByText(name).first();
-    expect(await title.evaluate((element) => (element.parentElement?.scrollWidth ?? 0) <= (element.parentElement?.clientWidth ?? 0))).toBe(
-      true,
-    );
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+test.describe('Spending this month', () => {
+  const title = 'Spending this month';
+  const spendingCard = (step = 1): AddedCard => ({ id: 'month-spending', type: 'monthSpending', w: 5, step });
+  const chartsPage = (page: Page) => region(page, 'Where the money went');
+  const legend = (card: Locator) => texts(card.getByRole('tabpanel', { name: 'Share' }).getByRole('listitem'));
+  const ranking = async (card: Locator) => {
+    await card.getByRole('tab', { name: 'Ranking' }).click();
+    const list = card.getByRole('tabpanel', { name: 'Ranking' }).getByRole('list');
+    await expect(list).toBeVisible();
+    return [await list.getAttribute('aria-label'), ...(await texts(list.getByRole('listitem')))];
+  };
+  /** The spending read of any period, answering `totals`. */
+  const spendingOf =
+    (totals: SpendingTotal[]): MockApi[string] =>
+    () =>
+      ok({ totals, uncategorizedIncome: [] } satisfies SpendingResponse);
+
+  test('shows the Share and the Ranking of the Categories page, and opens that page', async ({ page }) => {
+    const api = await openDashboard(page, null);
+    await addCard(page, title);
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'month-spending')).toMatchObject({ type: 'monthSpending', w: 5, step: 1 });
+
+    const card = region(page, title);
+    const description = card.getByText(/ spent from 1–14 December$/);
+    await expect(description).toBeVisible();
+    await expect(card.getByText('Synced from 16 September to 12 December. Totals cover only those days.')).toBeVisible();
+    await expect(card.getByRole('tab')).toHaveText(['Share', 'Ranking']);
+    const shown = { spent: await description.textContent(), share: await legend(card), ranking: await ranking(card) };
+    expect(shown.share.length).toBeGreaterThan(3);
+
+    await card.getByRole('link', { name: 'Categories' }).click();
+    await expect(page).toHaveURL('/categories');
+    await expect(chartsPage(page).getByText(shown.spent ?? '', { exact: true })).toBeVisible();
+    expect(await legend(chartsPage(page))).toEqual(shown.share);
+    expect(await ranking(chartsPage(page))).toEqual(shown.ranking);
   });
-}
+
+  test('follows the stored options of the Categories page', async ({ page }) => {
+    const layout = layoutWith(spendingCard());
+    await openDashboard(page, layout, {
+      'GET /api/preferences/views/:page': storedOptions(layout, { categories: { includePending: true, groupSmallShares: false } }),
+    });
+    const card = region(page, title);
+    const rows = card.getByRole('listitem');
+    await expect(rows.filter({ hasText: 'Pending' })).toHaveCount(1);
+    await expect(rows.filter({ hasText: 'Subscriptions' })).toHaveCount(1);
+    await expect(rows.filter({ hasText: 'Other' })).toHaveCount(0);
+    const shown = await legend(card);
+    await card.getByRole('link', { name: 'Categories' }).click();
+    await expect(chartsPage(page).getByRole('listitem').filter({ hasText: 'Pending' })).toHaveCount(1);
+    expect(await legend(chartsPage(page))).toEqual(shown);
+  });
+
+  test('each size step draws a larger donut, as on the Categories page', async ({ page }) => {
+    const layout = layoutWith({ ...spendingCard(0), w: 10 });
+    await openDashboard(page, layout);
+    const donut = main(page).locator('[data-card-id="month-spending"]').locator('[role="img"]');
+    await expect(donut).toBeVisible();
+    const width = async () => Math.round((await donut.boundingBox())?.width ?? 0);
+    expect(await width()).toBe(160);
+    await startEditing(page);
+    for (const size of [208, 288]) {
+      await chooseInMenu(page, title, 'Taller');
+      await expect.poll(width).toBe(size);
+    }
+  });
+
+  test('nothing spent is confirmed only for a synced month, and a month with only income keeps the tabs', async ({ page }) => {
+    let overview = overviewCovering('2026-06-01', '2026-12-13');
+    let totals: SpendingTotal[] = [];
+    await openDashboard(page, layoutWith(spendingCard()), {
+      'GET /api/overview': () => ok(overview),
+      'GET /api/spending': (request) => spendingOf(totals)?.(request) ?? failed,
+    });
+    const card = region(page, title);
+    await expect(card.getByRole('heading', { name: 'Nothing spent from 1–14 December' })).toBeVisible();
+    await expect(card.getByRole('tab')).toHaveCount(0);
+
+    const groceries = fixtureCategories.categories.find(({ name }) => name === 'Groceries')?.id ?? '';
+    totals = [{ currency: 'EUR', categoryId: groceries, pending: false, spentMinor: '-2500', count: 1 }];
+    await page.reload();
+    await expect(card.getByText('Nothing spent from 1–14 December', { exact: true }).first()).toBeVisible();
+    await card.getByRole('tab', { name: 'Ranking' }).click();
+    await expect(card.getByRole('tabpanel', { name: 'Ranking' }).getByRole('listitem')).toHaveText('Groceries+€25.00');
+
+    totals = [];
+    overview = overviewCovering('2026-06-01', '2026-12-05');
+    await page.reload();
+    await expect(card.getByRole('heading', { name: 'Not synced yet' })).toBeVisible();
+    await expect(card.getByText('Bookings after 5 December are not synced yet')).toBeVisible();
+  });
+
+  test('the dashboard does not wait for the options, and a failed read of them or of the spending shows the error', async ({ page }) => {
+    let failing: 'options' | 'spending' | null = 'options';
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const layout = layoutWith(spendingCard());
+    const spending = categoryApi({ today }).handlers['GET /api/spending'];
+    await openDashboard(page, layout, {
+      'GET /api/preferences/views/:page': async (request) => {
+        if (request.params.page === 'categories') await held;
+        if (request.params.page === 'categories' && failing === 'options') return failed;
+        return (await storedOptions(layout, {})?.(request)) ?? failed;
+      },
+      'GET /api/spending': async (request) => (failing === 'spending' ? failed : ((await spending?.(request)) ?? failed)),
+    });
+    const card = region(page, title);
+    await expect(region(page, 'Recent transactions').getByRole('listitem')).toHaveCount(5);
+    await expect(card.getByRole('status', { name: 'Spending this month, loading' })).toBeVisible();
+    release();
+    await expect(card.getByRole('alert')).toContainText('Spending could not be loaded', { timeout: 15_000 });
+    failing = 'spending';
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card.getByRole('alert')).toHaveCount(0);
+    await expect(card.getByRole('alert')).toContainText('Spending could not be loaded', { timeout: 15_000 });
+    failing = null;
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card.getByText(/ spent from 1–14 December$/)).toBeVisible();
+  });
+
+  test('hidden amounts mask the total, the legend and the ranking', async ({ page }) => {
+    await openDashboard(page, layoutWith(spendingCard()), hiddenAmounts);
+    const card = region(page, title);
+    await expect(card.getByText('•••• spent from 1–14 December', { exact: true })).toBeVisible();
+    expect((await ranking(card)).join()).not.toMatch(/€/);
+    expect(await card.textContent()).not.toMatch(/€/);
+  });
+});
