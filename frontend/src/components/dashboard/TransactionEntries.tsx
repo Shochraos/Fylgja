@@ -9,10 +9,10 @@ import { useLocale } from '@/lib/locale';
 import { useShownChange } from '@/lib/shown-amount';
 import { cn } from '@/lib/utils';
 
-// A card's list of the newest entries: booked and pending together in the
-// order the API answers, each with its day, its account where the card shows
-// several, and a booking's category. Without entries it says whether the
-// accounts were never read or have nothing yet.
+// A list of entries: booked and pending together in the order the API answers,
+// each with its day, its account where the list covers several, and a booking's
+// category. A card without entries says whether the accounts were never read or
+// have nothing yet.
 
 type Entry = RecentTransactions['transactions'][number];
 
@@ -21,11 +21,22 @@ interface TransactionEntriesProps {
   readonly categories: Categories;
   /** Whether any account the list reads was ever read completely: an empty list then has no entries yet. */
   readonly synced: boolean;
-  /** Whether each row names its account; a card of one account leaves it out. */
+  /** Whether each row names its account; a list of one account leaves it out. */
   readonly showAccount?: boolean;
+  /** Whether each row names its day; a list of one day leaves it out. */
+  readonly showDay?: boolean;
+  /** Classes of the list, for a place whose padding differs from a card's. */
+  readonly className?: string;
 }
 
-export function TransactionEntries({ entries, categories, synced, showAccount = true }: TransactionEntriesProps) {
+export function TransactionEntries({
+  entries,
+  categories,
+  synced,
+  showAccount = true,
+  showDay = true,
+  className,
+}: TransactionEntriesProps) {
   if (entries.length === 0) {
     return (
       <CardContent>
@@ -35,9 +46,9 @@ export function TransactionEntries({ entries, categories, synced, showAccount = 
   }
   const names = new Map(categories.categories.map(({ id, name }) => [id, name]));
   return (
-    <ul className="flex flex-col px-2">
+    <ul className={cn('flex flex-col px-2', className)}>
       {entries.map((entry) => (
-        <EntryRow key={entryKey(entry)} entry={entry} names={names} showAccount={showAccount} />
+        <EntryRow key={entryKey(entry)} entry={entry} names={names} showAccount={showAccount} showDay={showDay} />
       ))}
     </ul>
   );
@@ -70,14 +81,15 @@ interface EntryRowProps {
   readonly entry: Entry;
   readonly names: ReadonlyMap<string, string>;
   readonly showAccount: boolean;
+  readonly showDay: boolean;
 }
 
-function EntryRow({ entry, names, showAccount }: EntryRowProps) {
+function EntryRow({ entry, names, showAccount, showDay }: EntryRowProps) {
   const titleId = useId();
   const locale = useLocale();
   const signed = useShownChange();
   const today = todayInBerlin();
-  const day = dayOf(entry);
+  const day = showDay ? dayOf(entry) : null;
   const rises = BigInt(entry.amountMinor) > 0n;
   const amount = signed(entry.amountMinor, entry.currency);
   // Pending entries cannot carry a category, so their line names none.
@@ -98,15 +110,17 @@ function EntryRow({ entry, names, showAccount }: EntryRowProps) {
               </Badge>
             ) : null}
           </div>
-          <ItemDescription>
-            {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
-            {parts.map(({ key, node }, index) => (
-              <Fragment key={key}>
-                {index === 0 ? null : '\u00a0· '}
-                <span className="whitespace-nowrap">{node}</span>
-              </Fragment>
-            ))}
-          </ItemDescription>
+          {parts.length === 0 ? null : (
+            <ItemDescription>
+              {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
+              {parts.map(({ key, node }, index) => (
+                <Fragment key={key}>
+                  {index === 0 ? null : '\u00a0· '}
+                  <span className="whitespace-nowrap">{node}</span>
+                </Fragment>
+              ))}
+            </ItemDescription>
+          )}
         </ItemContent>
         <ItemActions>
           {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}

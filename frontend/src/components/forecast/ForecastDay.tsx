@@ -10,7 +10,7 @@ import { type CalendarDay, entryKinds, entryName } from './forecast-kinds';
 // One day of the forecast calendar. A day of the month is a button over its
 // whole cell: its number, from `@3xl` its balance (booked) or projected cash,
 // and its entries as chips or dots. Its name is one sentence with the same
-// facts, which also names each entry's kind. Days of the neighbour months say
+// facts, which also names each entry's kind; it opens the day's dialog. Days of the neighbour months say
 // that they lie outside.
 
 const cell = 'flex min-h-16 flex-col items-start gap-1.5 p-1.5 @3xl/card:min-h-28 @3xl/card:p-2';
@@ -25,12 +25,10 @@ interface ForecastDayProps {
   /** What the sentence says of a booked day without entries. */
   readonly noEntries: string;
   readonly currency: string;
-  /** The user opened this day. */
-  readonly open: boolean;
   readonly onOpen: (day: string) => void;
 }
 
-export function ForecastDay({ day, today, lowest, noEntries, currency, open, onOpen }: ForecastDayProps) {
+export function ForecastDay({ day, today, lowest, noEntries, currency, onOpen }: ForecastDayProps) {
   const shown = useShownAmount();
   const { booked, cashMinor, entries } = day;
   const sentence = useDaySentence({ day, lowest, noEntries, currency });
@@ -40,12 +38,12 @@ export function ForecastDay({ day, today, lowest, noEntries, currency, open, onO
       <button
         type="button"
         aria-current={today ? 'date' : undefined}
-        data-open={open || undefined}
+        aria-haspopup="dialog"
         onClick={() => onOpen(day.day)}
         className={cn(
           cell,
           'h-full w-full text-left transition-colors duration-150 focus-visible:-outline-offset-2',
-          lowest ? 'hover:bg-warning/10 data-open:bg-warning/10' : 'hover:bg-muted/60 data-open:bg-muted/60',
+          lowest ? 'hover:bg-warning/10' : 'hover:bg-muted/60',
         )}
       >
         <span className="sr-only">{sentence}</span>

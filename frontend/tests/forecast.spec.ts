@@ -5,6 +5,7 @@ import {
   type ForecastDaysResponse,
   type ForecastEntry,
   fixtureAssumptions,
+  fixtureBookingAccounts,
   fixtureCodeGroup,
   fixtureForecast,
   fixtureForecastDays,
@@ -13,7 +14,15 @@ import {
   fixtureNotEnoughHistory,
   fixtureSharedGroup,
 } from './support/fixtures';
-import { defaultMockApi, fixtureDefaultLayouts, forecastApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
+import {
+  categoryApi,
+  defaultMockApi,
+  fixtureDefaultLayouts,
+  forecastApi,
+  type MockReply,
+  type MockRequest,
+  mockApi,
+} from './support/mock-api';
 
 // The forecast page against the mocked API.
 
@@ -816,5 +825,249 @@ test.describe('month grid and calendar', () => {
     ).toBeVisible();
     await expect(agendaOf(page, '2026-11').getByRole('listitem').first()).toBeVisible();
     await expect(calendar(page)).not.toContainText('€');
+
+    await dayGrid(page)
+      .getByRole('button', { name: /^2 November: / })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'Monday, 2 November' });
+    await expect(dialog.getByText('Balance at the end of the day ••••', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('listitem').filter({ hasText: 'Testbahn Monthly Pass' })).toContainText('••••');
+    await expect(dialog).not.toContainText('€');
+  });
+});
+
+test.describe('day dialog', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(now);
+  });
+
+  const dayOf = (day: string): ReadyDay => {
+    const found = readyDays(day.slice(0, 7)).days.find((candidate) => candidate.day === day);
+    if (found === undefined) throw new Error(`The fixture has no ${day}.`);
+    return found;
+  };
+  const balance = (day: string) => euros(dayOf(day).cashMinor ?? '');
+  const concert = { kind: 'planned' as const, name: 'Concert', amountMinor: '-8000', accountId: null, sourceId: 'concert' };
+  /** A concert planned on `day`. */
+  const withConcert =
+    (day: string) =>
+    (answer: ReadyDays): ReadyDays => ({
+      ...answer,
+      days: answer.days.map((item) => (item.day === day ? { ...item, entries: [...item.entries, { ...concert, day }] } : item)),
+    });
+  /** The transactions and categories routes on the pinned day, recording what is asked of the first. */
+  function transactionsApi(answer?: (request: MockRequest) => MockReply | Promise<MockReply>) {
+    const queries: MockRequest['query'][] = [];
+    const { handlers } = categoryApi({ today });
+    const read = handlers['GET /api/transactions'];
+    if (read === undefined) throw new Error('The mock answers the transactions.');
+    return {
+      queries,
+      read,
+      handlers: {
+        ...handlers,
+        'GET /api/transactions': (request: MockRequest) => {
+          if (request.query.from !== undefined) queries.push(request.query);
+          return (answer ?? read)(request);
+        },
+      },
+    };
+  }
+  const openDay = (page: Page, name: RegExp) => dayGrid(page).getByRole('button', { name }).click();
+  const emptyAnswer = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } };
+
+  test('a past day lists every transaction of the forecast accounts under Recurring too, then its planned events', async ({ page }) => {
+    const transactions = transactionsApi();
+    let forecastAccounts = '';
+    await mockApi(page, {
+      ...forecastApi({ today }).handlers,
+      ...transactions.handlers,
+      'GET /api/forecast/days': ({ query }: MockRequest) => {
+        forecastAccounts = query.accounts ?? '';
+        return ok(withConcert('2026-12-02')(readyDays(query.month ?? '')));
+      },
+    });
+    await page.goto('/forecast');
+    const cell = dayGrid(page).getByRole('button', { name: /^2 December: / });
+    await expect(cell).toBeVisible();
+    expect(transactions.queries).toEqual([]);
+    await cell.click();
+
+    const dialog = page.getByRole('dialog', { name: 'Wednesday, 2 December' });
+    await expect(dialog.getByText(`Balance at the end of the day ${balance('2026-12-02')}`, { exact: true })).toBeVisible();
+    const rows = dialog.getByRole('listitem');
+    await expect(rows).toHaveCount(3);
+    const pass = rows.filter({ hasText: 'Testbahn Monthly Pass' });
+    await expect(pass).toContainText('−€58.00');
+    // Every row is of this day, so none names it.
+    await expect(pass).not.toContainText('2 Dec');
+    await expect(rows.filter({ hasText: 'Testmarkt Filiale 3' })).toHaveCount(1);
+    await expect(rows.last()).toContainText('Concert');
+    await expect(rows.last()).toContainText('−€80.00');
+    await expect(rows.last().locator('svg.lucide-flag')).toBeVisible();
+    expect(forecastAccounts).not.toBe('');
+    expect(transactions.queries).toHaveLength(1);
+    expect(transactions.queries[0]).toMatchObject({ from: '2026-12-02', to: '2026-12-02', accounts: forecastAccounts });
+  });
+
+  test('today opens from its count of further entries and lists the pending entries with their badge', async ({ page }) => {
+    const stored = storedForecastOptions({ panelOpen: false, horizon: 12, calendarEntries: 'all', layout: null });
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...transactionsApi().handlers, ...stored.handlers });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/forecast');
+    await dayGrid(page).getByText('+11 more', { exact: true }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Tuesday, 15 December' });
+    await expect(dialog.getByText(`Balance today ${balance(today)}`, { exact: true })).toBeVisible();
+    const pending = dialog.getByRole('listitem').filter({ has: page.getByText('Pending', { exact: true }) });
+    await expect(pending).toHaveCount(2);
+    await expect(pending.first()).toContainText('Testshop Online');
+    await expect(dialog.getByRole('listitem')).toHaveCount(dayOf(today).entries.length + 2);
+  });
+
+  test('a day after today shows the projected balance and what is scheduled, and reads no transactions', async ({ page }) => {
+    const transactions = transactionsApi();
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...transactions.handlers });
+    await page.goto('/forecast');
+
+    await openDay(page, /^27 December: /);
+    const payday = page.getByRole('dialog', { name: 'Sunday, 27 December' });
+    await expect(payday.getByText(`Projected balance ${balance('2026-12-27')}`, { exact: true })).toBeVisible();
+    await expect(payday.getByRole('listitem')).toHaveCount(1);
+    await expect(payday.getByRole('listitem')).toContainText('Salary');
+    await expect(payday.getByRole('listitem')).toContainText('Income');
+    await page.keyboard.press('Escape');
+    await expect(payday).toHaveCount(0);
+
+    await openDay(page, /^28 December: /);
+    const quiet = page.getByRole('dialog', { name: 'Monday, 28 December' });
+    await expect(quiet.getByText('Nothing scheduled', { exact: true })).toBeVisible();
+    await quiet.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(quiet).toHaveCount(0);
+
+    // A day of another year names it.
+    await calendar(page).getByRole('button', { name: 'Next month', exact: true }).click();
+    await openDay(page, /^4 January: /);
+    await expect(page.getByRole('dialog', { name: 'Monday, 4 January 2027' })).toBeVisible();
+    expect(transactions.queries).toEqual([]);
+  });
+
+  test('an empty day and a day without a balance each say so, and the second still lists its transactions', async ({ page }) => {
+    const unknown = (answer: ReadyDays): ReadyDays => ({
+      ...answer,
+      days: answer.days.map((day) => (day.day < '2026-12-10' ? { ...day, cashMinor: null } : day)),
+    });
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi(unknown).handlers, ...transactionsApi().handlers });
+    await page.goto('/forecast');
+
+    await openDay(page, /^13 December: /);
+    const empty = page.getByRole('dialog', { name: 'Sunday, 13 December' });
+    await expect(empty.getByText('No transactions on this day.', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(empty).toHaveCount(0);
+
+    await openDay(page, /^2 December: /);
+    const uncovered = page.getByRole('dialog', { name: 'Wednesday, 2 December' });
+    await expect(uncovered.getByText('No balance for this day.', { exact: true })).toBeVisible();
+    await expect(uncovered.getByRole('listitem')).toHaveCount(2);
+    await expect(uncovered).not.toContainText('Balance at the end of the day');
+  });
+
+  test('a day without a balance and without transactions does not claim that nothing happened', async ({ page }) => {
+    const unknown = (answer: ReadyDays): ReadyDays => ({ ...answer, days: answer.days.map((day) => ({ ...day, cashMinor: null })) });
+    const transactions = transactionsApi(() => ok(emptyAnswer));
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi(unknown).handlers, ...transactions.handlers });
+    await page.goto('/forecast');
+    await openDay(page, /^13 December: /);
+    const dialog = page.getByRole('dialog', { name: 'Sunday, 13 December' });
+    await expect(dialog.getByText('No balance for this day.', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('status')).toHaveCount(0);
+    expect(transactions.queries).toHaveLength(1);
+    await expect(dialog.getByText('No transactions on this day.')).toHaveCount(0);
+  });
+
+  test('the dialog shows that it loads, and a failed read offers Try again', async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let refuse = true;
+    const transactions = transactionsApi(async (request) => {
+      if (request.query.from === undefined) return transactions.read(request);
+      await held;
+      return refuse ? { status: 400, json: { error: 'invalidRequest' } } : transactions.read(request);
+    });
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...transactions.handlers });
+    await page.goto('/forecast');
+    await openDay(page, /^2 December: /);
+
+    const dialog = page.getByRole('dialog', { name: 'Wednesday, 2 December' });
+    await expect(dialog.getByRole('status', { name: 'Transactions, loading' })).toBeVisible();
+    // The balance is known from the calendar and does not wait.
+    await expect(dialog.getByText(`Balance at the end of the day ${balance('2026-12-02')}`, { exact: true })).toBeVisible();
+    release();
+    await expect(dialog.getByRole('alert')).toContainText('Transactions could not be loaded');
+    refuse = false;
+    await dialog.getByRole('button', { name: 'Try again' }).click();
+    await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  });
+
+  test('sixty transactions are all listed, and the dialog scrolls inside a phone screen', async ({ page }) => {
+    const [account] = fixtureBookingAccounts;
+    const sixty = Array.from({ length: 60 }, (_, index) => ({
+      kind: 'booked' as const,
+      account,
+      id: `sixty-${index}`,
+      bookingDate: '2026-12-02',
+      valueDate: '2026-12-02',
+      amountMinor: '-100',
+      currency: 'EUR',
+      description: `Testkiosk ${index + 1}`,
+      categoryId: null,
+    }));
+    const transactions = transactionsApi(({ query }) => {
+      const [size, number] = [Number(query.limit), Number(query.page)];
+      return ok({
+        transactions: sixty.slice((number - 1) * size, number * size),
+        uncategorized: 60,
+        counts: { all: 60, uncategorized: 60, pending: 0 },
+      });
+    });
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...transactions.handlers });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/forecast');
+    await openDay(page, /^2 December: /);
+
+    const dialog = page.getByRole('dialog', { name: 'Wednesday, 2 December' });
+    await expect(dialog.getByRole('listitem')).toHaveCount(60);
+    expect(transactions.queries.map(({ page: number, limit }) => [number, limit])).toEqual([
+      ['1', '50'],
+      ['2', '50'],
+    ]);
+    const last = dialog.getByText('Testkiosk 60', { exact: true });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    const fits = await dialog.evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return { inside: top >= 0 && bottom <= window.innerHeight, sideways: element.scrollWidth - element.clientWidth };
+    });
+    expect(fits).toEqual({ inside: true, sideways: 0 });
+  });
+
+  test('by keyboard: Tab reaches a day, Enter opens it, Escape closes it and the day has the focus again', async ({ page }) => {
+    await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi().handlers, ...transactionsApi().handlers });
+    await page.goto('/forecast');
+    await dayGrid(page)
+      .getByRole('button', { name: /^1 December: / })
+      .focus();
+    await page.keyboard.press('Tab');
+    const second = dayGrid(page).getByRole('button', { name: /^2 December: / });
+    await expect(second).toBeFocused();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Wednesday, 2 December' });
+    await expect(dialog.getByRole('listitem')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(second).toBeFocused();
   });
 });

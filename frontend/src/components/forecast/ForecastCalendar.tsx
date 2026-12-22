@@ -17,6 +17,7 @@ import { CalendarEntriesSwitch } from './CalendarEntriesSwitch';
 import { CalendarLegend } from './CalendarLegend';
 import { ForecastAgenda } from './ForecastAgenda';
 import { ForecastDay, OutsideDay } from './ForecastDay';
+import { ForecastDayDialog } from './ForecastDayDialog';
 import type { CalendarDay } from './forecast-kinds';
 import { MonthDescription } from './MonthDescription';
 
@@ -24,7 +25,8 @@ import { MonthDescription } from './MonthDescription';
 // entries of each day up to today and the projected cash and the expected
 // entries after it, the lowest day marked, and below `@5xl` a list of the
 // entries. Previous and next move from the first covered month to the last one
-// the forecast lists. The small size step shows only the list.
+// the forecast lists. A day opens a dialog with all of it. The small size step
+// shows only the list.
 
 type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
 
@@ -46,12 +48,15 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
   const headingId = useId();
   const locale = useLocale();
   const days = useForecastDays(month, accounts, true);
-  const [openDay, setOpenDay] = useState<string | null>(null);
+  // The day stays chosen when its dialog closes, so the closing dialog keeps its content.
+  const [chosenDay, setChosenDay] = useState<string | null>(null);
+  const [dayOpen, setDayOpen] = useState(false);
   const last = forecast.months.at(-1)?.month ?? month;
   const previous = month > forecast.firstMonth ? monthsFrom(month, -1) : undefined;
   const next = month < last ? monthsFrom(month, 1) : undefined;
   const title = formatMonth(month, locale, 'long');
   const ready = days.data?.status === 'ready' ? days.data : undefined;
+  const dialogDay = ready?.days.find(({ day }) => day === chosenDay);
 
   return (
     <section aria-labelledby={headingId}>
@@ -100,8 +105,10 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
               headingId={headingId}
               mode={entriesMode}
               onMode={onEntriesMode}
-              openDay={openDay}
-              onOpenDay={setOpenDay}
+              onOpenDay={(day) => {
+                setChosenDay(day);
+                setDayOpen(true);
+              }}
               step={step}
             />
           ) : days.data?.status === 'notEnoughHistory' ? (
@@ -115,6 +122,16 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
           )}
         </CardContent>
       </Card>
+      {dialogDay === undefined ? null : (
+        <ForecastDayDialog
+          day={dialogDay}
+          today={forecast.today}
+          currency={forecast.currency}
+          accounts={accounts}
+          open={dayOpen}
+          onOpenChange={setDayOpen}
+        />
+      )}
     </section>
   );
 }
@@ -127,13 +144,12 @@ interface MonthEntriesProps {
   readonly headingId: string;
   readonly mode: CalendarEntriesMode;
   readonly onMode: (mode: CalendarEntriesMode) => void;
-  readonly openDay: string | null;
   readonly onOpenDay: (day: string) => void;
   readonly step: number;
 }
 
 /** The legend with the switch, the day grid and the list, all of the entries the switch lets through. */
-function MonthEntries({ days, today, headingId, mode, onMode, openDay, onOpenDay, step }: MonthEntriesProps) {
+function MonthEntries({ days, today, headingId, mode, onMode, onOpenDay, step }: MonthEntriesProps) {
   const { month, currency, lowest } = days;
   const shownDays = days.days.map((day) => ({ ...day, entries: [...entriesInMode(day.entries, mode)] }));
   const grid = step > 0;
@@ -153,7 +169,6 @@ function MonthEntries({ days, today, headingId, mode, onMode, openDay, onOpenDay
           noEntries={mode === 'all' ? 'no entries' : 'no recurring entries'}
           currency={currency}
           headingId={headingId}
-          openDay={openDay}
           onOpenDay={onOpenDay}
         />
       ) : null}
@@ -173,12 +188,11 @@ interface DayGridProps {
   readonly noEntries: string;
   readonly currency: string;
   readonly headingId: string;
-  readonly openDay: string | null;
   readonly onOpenDay: (day: string) => void;
 }
 
 /** The weekday row and the grid of day cells, Monday first. */
-function DayGrid({ month, days, today, lowestDay, noEntries, currency, headingId, openDay, onOpenDay }: DayGridProps) {
+function DayGrid({ month, days, today, lowestDay, noEntries, currency, headingId, onOpenDay }: DayGridProps) {
   const locale = useLocale();
   const weeks = calendarWeeks(month);
   const byDay = new Map(days.map((day) => [day.day, day]));
@@ -203,7 +217,6 @@ function DayGrid({ month, days, today, lowestDay, noEntries, currency, headingId
               lowest={day === lowestDay}
               noEntries={noEntries}
               currency={currency}
-              open={day === openDay}
               onOpen={onOpenDay}
             />
           );
