@@ -1,12 +1,12 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { formatDay } from '../src/lib/format';
-import { fixtureCategories, fixtureEntries, fixturePreferences } from './support/fixtures';
+import { fixtureCategories, fixtureEntries, fixturePreferences, type TransactionsResponse } from './support/fixtures';
 import { type MockApi, type MockHandler, type MockReply, type MockRequest, mockApi, type SortedBookings } from './support/mock-api';
 import { sortingApi } from './support/sorting-api';
 
 // Automatic categories and suggestions in the transactions table on a pinned
-// 18 Nov 2026: the row and Undo.
+// 18 Nov 2026: the row, Undo, the filter and the selection bar.
 
 const today = '2026-11-18';
 const november = fixtureEntries({ from: '2026-11-01', to: '2026-11-30' }, today);
@@ -42,6 +42,7 @@ const sorted: SortedBookings = {
 };
 
 const card = (page: Page) => page.getByRole('main').getByRole('region', { name: 'Transactions' });
+const heading = (page: Page) => card(page).getByRole('heading', { name: 'Transactions' });
 const bodyRows = (page: Page) => card(page).getByRole('table').getByRole('rowgroup').nth(1).getByRole('row');
 const rowOf = (page: Page, text: string) => bodyRows(page).filter({ has: page.getByText(text, { exact: true }) });
 const named = (text: string) => `${text}, ${formatDay(booked(text).bookingDate, fixturePreferences.locale, today)}`;
@@ -54,6 +55,10 @@ const options = (page: Page) => page.getByRole('dialog').getByRole('option');
 const toast = (page: Page) => page.getByRole('region', { name: /^Notifications/ }).getByRole('listitem');
 const undo = (page: Page) => toast(page).getByRole('button', { name: 'Undo' });
 const selection = (page: Page) => card(page).getByRole('region', { name: 'Selection' });
+const filter = (page: Page, label: string) =>
+  card(page)
+    .getByRole('radiogroup', { name: 'Show' })
+    .getByRole('radio', { name: new RegExp(`^${label} `) });
 const assigned = (writes: readonly MockRequest[]) =>
   writes.filter(({ path }) => path === '/api/categories/assignments').map(({ body }) => body);
 
@@ -241,4 +246,126 @@ test.describe('automatic categories in the transactions table', () => {
     await expect(chip(page, 'Testkino Ticket')).toHaveText('Eating out?');
     expect(api.categories.refusals().size).toBe(0);
   });
+
+  test('the Automatic filter lists them, and confirming one after another keeps the focus in the list', async ({ page }) => {
+    await openPage(page, sortingApi({ today, sorted }).handlers);
+    await expect(card(page).getByRole('radiogroup', { name: 'Show' }).getByRole('radio')).toHaveText([
+      `All ${november.length}`,
+      'No category 6',
+      'Automatic 3',
+      'Pending 2',
+    ]);
+    await filter(page, 'Automatic').click();
+    await expect(bodyRows(page)).toHaveCount(3);
+    // Newest first: the row below takes the place of a confirmed one, then the last row that is left, then the heading.
+    await pressWith(page, confirm(page, 'Rent November'), 'Enter');
+    await expect(bodyRows(page)).toHaveCount(2);
+    await expect(picker(page, 'Bookshop Example')).toBeFocused();
+    await pressWith(page, confirm(page, 'Bookshop Example'), 'Enter');
+    await expect(bodyRows(page)).toHaveCount(1);
+    await expect(picker(page, 'Testkleidung Shop')).toBeFocused();
+    await pressWith(page, confirm(page, 'Testkleidung Shop'), 'Enter');
+    await expect(card(page).getByRole('heading', { name: 'No automatic categories' })).toBeVisible();
+    await expect(heading(page)).toBeFocused();
+  });
+
+  test('the selection bar confirms the automatic rows among the ticked ones, one request per category', async ({ page }) => {
+    let refused: string | null = categoryId('Subscriptions');
+    const api = sortingApi({ today, sorted });
+    const { writes } = await openPage(
+      page,
+      assigning(api.handlers, (request, original) =>
+        (request.body as { categoryId: string | null }).categoryId === refused ? internalError : original(request),
+      ),
+    );
+    const bar = selection(page);
+    const button = bar.getByRole('button', { name: 'Confirm', exact: true });
+    for (const text of ['Testbahn Ticket', 'Testkino Ticket']) await rowOf(page, text).getByRole('checkbox').check();
+    await expect(bar.getByText('2 selected', { exact: true })).toBeVisible();
+    await expect(button).toHaveCount(0);
+    for (const text of ['Rent November', 'Bookshop Example', 'Testkleidung Shop']) await rowOf(page, text).getByRole('checkbox').check();
+    await button.click();
+    await expectToast(page, `2 of 3 moved. ${messageFor('internalError')}`);
+    await expect(undo(page)).toHaveCount(0);
+    await expect(bar.getByText('5 selected', { exact: true })).toBeVisible();
+    expect(assigned(writes)).toEqual([
+      { bookings: [clothes.id, rent.id], categoryId: categoryId('Housing') },
+      { bookings: [books.id], categoryId: categoryId('Subscriptions') },
+    ]);
+    await expect(badge(page, 'Rent November')).toHaveCount(0);
+    await expect(badge(page, 'Bookshop Example')).toBeVisible();
+
+    refused = null;
+    await button.click();
+    await expectToast(page, 'Confirmed');
+    await expect(bar).toHaveCount(0);
+    await expect(heading(page)).toBeFocused();
+    await expect(badge(page, 'Bookshop Example')).toHaveCount(0);
+
+    await openPage(page, sortingApi({ today, sorted }).handlers);
+    await card(page).getByRole('checkbox', { name: 'Select all transactions on this page' }).check();
+    await button.click();
+    await expectToast(page, '3 confirmed');
+    await expect(bar).toHaveCount(0);
+  });
 });
+
+test('on a phone the filters stand two by two, and an automatic and a suggested row fit under their description', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { handlers } = sortingApi({ today, sorted });
+  const list = handlers['GET /api/transactions'] as MockHandler;
+  await openPage(page, {
+    ...handlers,
+    'GET /api/transactions': async (request) => {
+      const reply = await list(request);
+      const answer = { ...(reply.json as TransactionsResponse), counts: { all: 987, uncategorized: 654, automatic: 321, pending: 100 } };
+      return { ...reply, json: answer satisfies TransactionsResponse };
+    },
+  });
+  const boxes = await Promise.all(
+    ['All', 'No category', 'Automatic', 'Pending'].map(async (label) => {
+      const box = await filter(page, label).boundingBox();
+      if (box === null) throw new Error(`${label} has no box.`);
+      return box;
+    }),
+  );
+  const [all, uncategorized, automatic, pending] = boxes as [Box, Box, Box, Box];
+  expect(uncategorized.y).toBe(all.y);
+  expect(pending.y).toBe(automatic.y);
+  expect(automatic.y).toBeGreaterThanOrEqual(all.y + all.height - 1);
+  expect(automatic.x).toBe(all.x);
+  expect(new Set(boxes.map(({ width }) => Math.round(width))).size).toBe(1);
+
+  for (const control of [
+    badge(page, 'Rent November'),
+    confirm(page, 'Rent November'),
+    chip(page, 'Testkino Ticket'),
+    picker(page, 'Testkino Ticket'),
+  ])
+    await expect(control).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  const overflow = await card(page)
+    .getByRole('table')
+    .evaluate((table) => table.scrollWidth - (table.parentElement?.clientWidth ?? 0));
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('on a tablet a long category name leaves the description readable', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  const long = 'Versicherungen, Rücklagen und laufende Nebenkosten der Wohnung';
+  const categories = fixtureCategories.categories.map((item) => (item.name === 'Housing' ? { ...item, name: long } : item));
+  await openPage(page, {
+    ...sortingApi({ today, sorted }).handlers,
+    'GET /api/categories': () => ({ status: 200, json: { categories } }),
+  });
+  await expect(chip(page, 'Hardware Example Store')).toHaveText(`${long}?`);
+  await expectPicker(page, 'Rent November', long);
+  const description = await rowOf(page, 'Rent November').getByRole('cell').nth(2).boundingBox();
+  expect(description?.width).toBeGreaterThan(250);
+  const overflow = await card(page)
+    .getByRole('table')
+    .evaluate((table) => table.scrollWidth - (table.parentElement?.clientWidth ?? 0));
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+type Box = NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;

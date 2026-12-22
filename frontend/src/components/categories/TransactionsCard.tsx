@@ -190,6 +190,7 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
   // The ticked booked rows of this page, as they were before any assignment.
   const ticked = booked.filter(({ id }) => selected.has(id));
   const tickedRows = ticked.map(assignedRow);
+  const automatic = tickedRows.filter(({ source }) => automaticSource(source) !== undefined);
   const clearSelection = () => {
     setSelected(new Set());
     heading.current?.focus();
@@ -243,6 +244,7 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
             busy={assignment.busy}
             onPick={(category) => void assignment.move(tickedRows, category).then(afterBulk)}
             onCreate={(name) => void assignment.create(tickedRows, name).then(afterBulk)}
+            onConfirm={automatic.length === 0 ? null : () => void assignment.confirm(automatic).then(afterBulk)}
             onClear={clearSelection}
           >
             {tagging ? <SelectionGoalActions tagging={tagging} bookings={ticked} onDone={clearSelection} /> : null}
