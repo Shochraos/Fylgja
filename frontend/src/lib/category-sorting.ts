@@ -52,6 +52,10 @@ export function useSortingSwitch() {
       if (isSessionReason(reason)) return;
       showToast({ title: `Automatic categories were not switched ${enabled ? 'on' : 'off'}. ${messageFor(reason)}`, tone: 'failure' });
     },
+    // The saved position stays when the read below fails.
+    onSuccess: (_data, enabled) => {
+      queryClient.setQueryData<CategorySorting>(categorySortingQueryKey, (state) => state && { ...state, enabled });
+    },
     // Switching off removes the suggestions, which the transactions show.
     onSettled: (_data, _error, enabled) =>
       Promise.all(

@@ -120,6 +120,27 @@ test.describe('beside the docked panel', () => {
     expect(patches().map(({ body }) => body)).toEqual([{ enabled: false }, { enabled: true }]);
   });
 
+  test('a saved switch stays where it is when the state cannot be read afterwards', async ({ page }) => {
+    let failedReads = 0;
+    let saved = false;
+    await openPage(page, {}, ({ handlers }) => ({
+      'PATCH /api/categories/sorting': (request) => {
+        saved = true;
+        return handlers['PATCH /api/categories/sorting']?.(request) ?? internalError;
+      },
+      'GET /api/categories/sorting': (request) => {
+        if (!saved) return handlers['GET /api/categories/sorting']?.(request) ?? internalError;
+        failedReads += 1;
+        return internalError;
+      },
+    }));
+    await toggle(page).click();
+    // The read and its two retries; the write counts as running until then.
+    await expect.poll(() => failedReads, { timeout: 15_000 }).toBe(3);
+    await page.waitForTimeout(300);
+    await expect(toggle(page)).not.toBeChecked();
+  });
+
   test('the section stands between the categories and Charts, says what is missing, and reads its state again after a choice', async ({
     page,
   }) => {
