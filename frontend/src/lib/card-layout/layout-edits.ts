@@ -1,6 +1,6 @@
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import type { ViewPage } from '../view-options';
-import { type CardItem, hasItem, roomForType } from './card-items';
+import { type CardItem, hasItem, pageFull, roomForType } from './card-items';
 import { cardName, cardTypeInfo, gridColumns, isBoundType, pageCardType, stepName } from './card-types';
 import { compactSlots } from './slots';
 
@@ -25,9 +25,6 @@ export interface LayoutEdit {
 export type NameOf = (card: LayoutCard) => string;
 
 const defaultName: NameOf = (card) => cardName(card);
-
-/** The most cards a page may hold; the backend checks the same bound. */
-const maxCards = 24;
 
 function unchanged(layout: CardLayout): LayoutEdit {
   return { layout, announcement: null };
@@ -124,7 +121,7 @@ function freeId(type: string, taken: ReadonlySet<string>): string {
 }
 
 function addable(page: ViewPage, layout: CardLayout, type: string, item: CardItem | undefined): boolean {
-  if (pageCardType(page, type) === undefined || layout.cards.length >= maxCards) return false;
+  if (pageCardType(page, type) === undefined || pageFull(layout)) return false;
   if (!isBoundType(type)) return item === undefined && !layout.cards.some((card) => card.type === type);
   return item !== undefined && roomForType(layout, type) && !hasItem(layout, type, item.id);
 }

@@ -1,8 +1,8 @@
 import type { BoundType, CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import { isBoundType } from './card-types';
 
-// The items the bound cards of a page show: what the page offers per bound
-// type, and which of them a layout still has room for.
+// What a layout still has room for: how many cards a page may hold, and the
+// items its bound cards show and may still be added for.
 
 /** An item a bound card shows, with the label that names the card. */
 export interface CardItem {
@@ -19,8 +19,14 @@ export interface ItemChoice extends CardItem {
 /** The items a page offers per bound type; a type without items cannot be added. */
 export type ItemChoices = Readonly<Partial<Record<BoundType, readonly ItemChoice[]>>>;
 
-/** The most cards of one bound type a page may hold; the backend checks the same bound. */
+/** The most cards, and the most cards of one bound type, a page may hold; the backend checks the same bounds. */
+const maxCards = 24;
 const maxBoundCards = 10;
+
+/** Whether `layout` has no room for another card of any type. */
+export function pageFull(layout: CardLayout): boolean {
+  return layout.cards.length >= maxCards;
+}
 
 /** The label of the item `card` shows; `undefined` for a card without one or on an item not among `choices`. */
 export function itemLabel(choices: ItemChoices, card: LayoutCard): string | undefined {

@@ -1,6 +1,8 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import type { CardLayout } from '../src/lib/view-options';
 import {
+  fixtureCategories,
+  fixtureDepotLatest,
   fixtureEmptyOverview,
   fixtureLoginGroup,
   fixtureNotEnoughHistory,
@@ -283,6 +285,58 @@ test.describe('on the wide grid', () => {
     await categories.getByRole('radio', { name: 'Housing' }).check();
     await categories.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(liveRegion(page)).toHaveText('Housing added.');
+  });
+
+  test('Add card says when the page is full, and lists the cards again once one is hidden', async ({ page }) => {
+    const [depot] = sharedDepotGroup().items;
+    const [category] = fixtureCategories.categories.filter(({ builtIn }) => builtIn === null);
+    if (depot === undefined || category === undefined) throw new Error('The fixtures hold a depot and a category.');
+    const idOf = (kind: number, index: number) => `6d4e5f60-7b8c-4d9e-8f0${kind}-2a3b4c5d6e${String(index).padStart(2, '0')}`;
+    const depots = Array.from({ length: 9 }, (_, index) => ({ ...depot, id: idOf(1, index), displayName: `Depot ${index}` }));
+    const categories = Array.from({ length: 9 }, (_, index) => ({ ...category, id: idOf(2, index), name: `Category ${index}` }));
+    const { cards, narrow } = fixtureDefaultLayouts.dashboard;
+    const added = [
+      ...depots.map(({ id }, index) => ({ id: `depot-${index}`, type: 'depot' as const, x: 0, y: index, w: 5, step: 0, depot: id })),
+      ...categories.map(({ id }, index) => ({
+        id: `category-${index}`,
+        type: 'category' as const,
+        x: 5,
+        y: index,
+        w: 5,
+        step: 0,
+        category: id,
+      })),
+    ];
+    // 23 cards: one more fills the page.
+    const layout = {
+      cards: [...cards.map((card) => ({ ...card, y: card.y + depots.length })), ...added],
+      narrow: [...narrow, ...added.map(({ id }) => id)],
+    };
+    const overview = { ...fixtureOverview, shared: [{ ...sharedDepotGroup(), items: depots }] } as OverviewResponse;
+    await editDashboard(page, {
+      ...storedViews({ dashboard: layout }),
+      'GET /api/overview': () => ({ status: 200, json: overview }),
+      'GET /api/categories': () => ({ status: 200, json: { categories } }),
+      'GET /api/depots/:id/latest': () => ({ status: 200, json: fixtureDepotLatest }),
+    });
+    const addCard = toolbar(page).getByRole('button', { name: 'Add card' });
+    const dialog = page.getByRole('dialog', { name: 'Add a card' });
+    await addCard.click();
+    await dialog.getByRole('button', { name: 'To sort', exact: true }).click();
+    await expect(liveRegion(page)).toHaveText('To sort added.');
+    await expect(main(page).locator('[data-card-id]')).toHaveCount(24);
+
+    await addCard.click();
+    await expect(dialog).toHaveAccessibleDescription('This page is full. Hide a card to add another.');
+    await expect(dialog.getByRole('listitem')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    await optionsButton(page, 'To sort').click();
+    await page.getByRole('menuitem', { name: 'Hide' }).click();
+    await addCard.click();
+    await expect(dialog.getByRole('button', { name: 'To sort', exact: true })).toBeVisible();
+    await expect(dialog.getByText('This page is full.', { exact: false })).toHaveCount(0);
   });
 
   test('Cancel restores the layout and sends nothing', async ({ page }) => {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { addableItems, type CardItem, type ItemChoices } from '@/lib/card-layout/card-items';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { addableItems, type CardItem, type ItemChoices, pageFull } from '@/lib/card-layout/card-items';
 import { type CardTypeInfo, isBoundType, pageCardTypes } from '@/lib/card-layout/card-types';
 import type { ViewPage } from '@/lib/view-options';
 import type { BoundType, CardLayout } from '../../../../backend/src/preferences/card-layout';
@@ -12,6 +12,7 @@ import { ItemPicker } from './ItemPicker';
 // cannot show (no bank account of their own) is left out. A type bound to an
 // item opens the item picker next, and is listed only while an item its page
 // offers has no card yet and the page holds fewer cards of the type than it may.
+// On a full page the dialog says so instead of listing the types.
 
 interface AddCardDialogProps {
   readonly open: boolean;
@@ -44,6 +45,7 @@ export function AddCardDialog({ open, onOpenChange, page, draft, ownsBankAccount
   // The type waiting for its item; `null` while the dialog lists the types.
   const [picking, setPicking] = useState<BoundType | null>(null);
   const pickable = picking === null ? [] : addableItems(items, draft, picking);
+  const full = pageFull(draft);
   const changeOpen = (next: boolean) => {
     if (!next) setPicking(null);
     onOpenChange(next);
@@ -54,8 +56,14 @@ export function AddCardDialog({ open, onOpenChange, page, draft, ownsBankAccount
   };
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent aria-describedby={undefined}>
-        {picking !== null && pickable.length > 0 ? (
+      {/* Only the full page has a description; the property must be absent for the dialog to point at it. */}
+      <DialogContent {...(full ? {} : { 'aria-describedby': undefined })}>
+        {full ? (
+          <DialogHeader>
+            <DialogTitle>Add a card</DialogTitle>
+            <DialogDescription>This page is full. Hide a card to add another.</DialogDescription>
+          </DialogHeader>
+        ) : picking !== null && pickable.length > 0 ? (
           <ItemPicker
             type={picking}
             items={pickable}
