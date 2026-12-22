@@ -61,7 +61,7 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
     <ul aria-label={label} className="flex flex-col divide-y text-sm">
       {ranked.map((slice) => (
         <li key={slice.key} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 py-2 @2xl/card:grid-cols-12">
-          <span className="truncate @2xl/card:col-span-3">{slice.label}</span>
+          <span className="min-w-0 wrap-anywhere @2xl/card:col-span-3">{slice.label}</span>
           <span className="text-right font-medium tabular-nums @2xl/card:order-3 @2xl/card:col-span-2">
             {shown(slice.minor.toString(), currency)}
           </span>
@@ -78,7 +78,7 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
       ))}
       {income.map((slice) => (
         <li key={slice.key} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 py-2 @2xl/card:grid-cols-12">
-          <span className="truncate @2xl/card:col-span-3">{slice.label}</span>
+          <span className="min-w-0 wrap-anywhere @2xl/card:col-span-3">{slice.label}</span>
           <IncomeAmount minor={-slice.minor} currency={currency} />
         </li>
       ))}

@@ -16,8 +16,8 @@ interface CategoryDonutChartProps {
   readonly shape: SpendingShape;
   /** The period as the headline names it: "from 1 to 18 November". */
   readonly period: string;
-  /** The donut's size class, from the card's size step. */
-  readonly sizeClassName: string;
+  /** The card's size step: the donut's size. */
+  readonly step: number;
 }
 
 interface SectorDatum {
@@ -28,7 +28,7 @@ interface SectorDatum {
   readonly share: number;
 }
 
-export function CategoryDonutChart({ shape, period, sizeClassName }: CategoryDonutChartProps) {
+export function CategoryDonutChart({ shape, period, step }: CategoryDonutChartProps) {
   const locale = useLocale();
   const shown = useShownAmount();
   const { slices, currency } = shape;
@@ -48,7 +48,12 @@ export function CategoryDonutChart({ shape, period, sizeClassName }: CategoryDon
 
   return (
     <div className="flex flex-col items-center gap-6 @2xl/card:flex-row @2xl/card:gap-10">
-      <div role="img" aria-label={label} className={cn('relative shrink-0', sizeClassName)}>
+      {/* The largest donut is wider than the narrowest card's content and shrinks with it. */}
+      <div
+        role="img"
+        aria-label={label}
+        className={cn('relative shrink-0', step <= 0 ? 'size-40' : step === 1 ? 'size-52' : 'aspect-square w-full max-w-72')}
+      >
         <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className="aspect-square size-full">
           <PieChart accessibilityLayer={false}>
             <Pie
@@ -99,7 +104,7 @@ export function CategoryDonutChart({ shape, period, sizeClassName }: CategoryDon
               className={cn('size-2.5 shrink-0 rounded-full', sliceSwatch(slice))}
               style={{ '--category-hue': slice.hue ?? undefined } as CSSProperties}
             />
-            <span className="min-w-0 flex-1 truncate">{slice.label}</span>
+            <span className="min-w-0 flex-1 wrap-anywhere">{slice.label}</span>
             <span className="text-muted-foreground tabular-nums">{shareText(slice.share, locale)}</span>
             <span className="min-w-20 text-right font-medium tabular-nums">{shown(slice.minor.toString(), currency)}</span>
           </li>
