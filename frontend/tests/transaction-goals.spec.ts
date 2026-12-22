@@ -291,12 +291,38 @@ test.describe('goals in the transactions table', () => {
     expect(new Set(goalReads)).toEqual(new Set(['/api/goals']));
   });
 
-  test('goals that cannot be read leave the table as it is without them', async ({ page }) => {
+  test('goals that cannot be read leave the table as it is without them, also while they are read again', async ({ page }) => {
     const { handlers } = taggingApi({ today, goals: [holiday] });
-    await openPage(page, { ...handlers, 'GET /api/goals': () => internalError });
+    const later = gate();
+    // The app tries a failed read twice more before it gives up.
+    const triesPerRead = 3;
+    let tries = 0;
+    await openPage(page, {
+      ...handlers,
+      'GET /api/goals': async () => {
+        tries += 1;
+        if (tries > triesPerRead) await later.opened;
+        return internalError;
+      },
+    });
     await expect(categoryPicker(page, 'Rent November')).toBeVisible();
     await expect(control(page, 'Rent November')).toHaveCount(0);
     await expect(card(page).getByRole('alert')).toHaveCount(0);
+    await categoryPicker(page, 'Rent November').click();
+    await expect(list(page)).toBeVisible();
+    // The page reads its data again when the user comes back to it, once the first read has given up.
+    await expect
+      .poll(
+        async () => {
+          if (tries === triesPerRead) await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+          return tries;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(triesPerRead + 1);
+    await expect(list(page)).toBeVisible();
+    await expect(bodyRows(page)).toHaveCount(25);
+    later.release();
   });
 
   test('the selection bar tags every ticked row and takes the tagged ones off their goals', async ({ page }) => {
