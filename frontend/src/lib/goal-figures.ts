@@ -1,4 +1,4 @@
-import type { Goal } from './goal-reads';
+import type { Goal, GoalBooking } from './goal-reads';
 
 // What a goal's card says about its figures. The percentage is worked out in
 // `bigint`; amounts, days and months are written by the caller's formatters.
@@ -73,4 +73,9 @@ export function tagCount({ tags }: Goal): number | null {
 export function goalBasis(goal: Goal): string {
   const tagged = tagCount(goal);
   return tagged === null ? basisOf(goal) : `${basisOf(goal)} · ${tagged} tagged`;
+}
+
+/** A tagged booking's amount as it counts towards the goal: what leaves an account adds to money kept elsewhere. */
+export function countedMinor(goal: Goal, { amountMinor }: GoalBooking): string {
+  return goal.kind === 'elsewhere' ? (-BigInt(amountMinor)).toString() : amountMinor;
 }

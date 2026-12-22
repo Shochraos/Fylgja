@@ -12,6 +12,7 @@ import { useChangeGoal } from '@/lib/goal-writes';
 import { isSessionReason } from '@/lib/session';
 import { showToast } from '@/lib/toast';
 import { DeleteGoalDialog } from './DeleteGoalDialog';
+import { GoalBookingsDialog } from './GoalBookingsDialog';
 import { type GoalAction, GoalCard } from './GoalCard';
 import { GoalDialog, type GoalTarget } from './GoalDialog';
 
@@ -30,6 +31,9 @@ export function GoalBoard({ goals, accounts }: GoalBoardProps) {
   // Each opening starts the form over.
   const [opening, setOpening] = useState(0);
   const [deleting, setDeleting] = useState<Goal | null>(null);
+  // By ID: the dialog follows the goal while its tags change.
+  const [bookingsOf, setBookingsOf] = useState<string | null>(null);
+  const [bookingsOpen, setBookingsOpen] = useState(false);
   const [moved, setMoved] = useState<string | null>(null);
   const forgetMoved = useCallback(() => setMoved(null), []);
   // Takes the focus when what opened a dialog is gone: the empty state's button or a deleted goal's menu.
@@ -59,6 +63,9 @@ export function GoalBoard({ goals, accounts }: GoalBoardProps) {
         return show({ mode: 'edit', goal });
       case 'delete':
         return setDeleting(goal);
+      case 'bookings':
+        setBookingsOf(goal.id);
+        return setBookingsOpen(true);
       case 'archive':
       case 'restore':
         return void archive(goal, action === 'archive');
@@ -70,6 +77,7 @@ export function GoalBoard({ goals, accounts }: GoalBoardProps) {
       <GoalCard goal={goal} level={level} refocus={moved === goal.id} onRefocused={forgetMoved} onAction={act} />
     </li>
   );
+  const listed = goals.find(({ id }) => id === bookingsOf);
   const active = goals.filter(({ archived }) => !archived);
   const archived = goals.filter((goal) => goal.archived);
   const add = <AddGoal ref={holdAddControl} possible={accounts.balance.length > 0} onAdd={() => show({ mode: 'add' })} />;
@@ -109,6 +117,7 @@ export function GoalBoard({ goals, accounts }: GoalBoardProps) {
         </div>
       )}
       {target === null ? null : <GoalDialog key={opening} target={target} accounts={accounts} open={open} onOpenChange={setOpen} />}
+      {listed === undefined ? null : <GoalBookingsDialog goal={listed} open={bookingsOpen} onOpenChange={setBookingsOpen} />}
       <DeleteGoalDialog target={deleting} onClose={() => setDeleting(null)} />
     </FocusReturnContext>
   );

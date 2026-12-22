@@ -6,6 +6,7 @@ import type { MockApi, MockReply } from './mock-api';
 // answers. Bodies are checked as the API checks them, with the same reasons.
 
 export type GoalFixture = InferResponseType<Api['api']['goals']['$get'], 200>['goals'][number];
+export type GoalBookingFixture = InferResponseType<Api['api']['goals'][':id']['bookings']['$get'], 200>['bookings'][number];
 
 export const savingsAccount = { id: 'a2b3c4d5-6e7f-4a8b-9c0d-1e2f3a4b5c6d', displayName: 'Alpha Savings Account', source: 'bank' } as const;
 export const savingsBox = { id: '5c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f', displayName: 'Alpha Savings Box', source: 'manual' } as const;
@@ -39,6 +40,22 @@ export function fixtureGoal(change: Partial<GoalFixture> = {}): GoalFixture {
 }
 
 const goalId = (index: number) => `1d000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+/** A payment of 100.00 that left the everyday account, tagged by the user; `change` sets what a test is about. */
+export function fixtureGoalBooking(change: Partial<GoalBookingFixture> = {}): GoalBookingFixture {
+  return {
+    id: 'goal-booking',
+    account: { id: '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a', displayName: 'Alpha Everyday Account' },
+    bookingDate: '2026-12-01',
+    valueDate: '2026-12-01',
+    amountMinor: '-10000',
+    currency: 'EUR',
+    description: 'Savings plan',
+    categoryId: null,
+    source: 'user',
+    ...change,
+  };
+}
 
 /** One goal per state as seen on 14 December 2026, and an archived one. */
 export const fixtureGoals: readonly GoalFixture[] = [
@@ -177,17 +194,34 @@ export interface GoalApiOptions {
   readonly goals?: readonly GoalFixture[];
   /** The day target days are checked against. */
   readonly today?: string;
+  /** The tagged bookings by goal ID, newest first; a goal listed here counts its tags from them. */
+  readonly bookings?: Readonly<Record<string, readonly GoalBookingFixture[]>>;
+  /** What the rule finds for a goal, by its ID; found once. */
+  readonly matches?: Readonly<Record<string, readonly GoalBookingFixture[]>>;
 }
 
-export function goalApi({ goals: initial = fixtureGoals, today = '2026-12-14' }: GoalApiOptions = {}): GoalApi {
+export function goalApi({
+  goals: initial = fixtureGoals,
+  today = '2026-12-14',
+  bookings = {},
+  matches = {},
+}: GoalApiOptions = {}): GoalApi {
   let goals = initial.map((goal) => ({ ...goal }));
   let created = 0;
+  const tagged = new Map(Object.entries(bookings));
+  const found = new Map(Object.entries(matches));
+  const counted = (goal: GoalFixture): GoalFixture => {
+    const own = tagged.get(goal.id);
+    if (own === undefined) return goal;
+    const user = own.filter(({ source }) => source === 'user').length;
+    return { ...goal, tags: { user, rule: own.length - user }, rule: user < 2 ? 'notEnoughTags' : 'active' };
+  };
   const sorted = () => [...goals].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, 'en'));
   const accountOf = (id: unknown): GoalFixture['account'] =>
     [savingsAccount, savingsBox].find((account) => account.id === id) ?? { id: String(id), displayName: 'Another account', source: 'bank' };
 
   const handlers: MockApi = {
-    'GET /api/goals': () => ({ status: 200, json: { goals: sorted() } }),
+    'GET /api/goals': () => ({ status: 200, json: { goals: sorted().map(counted) } }),
     'POST /api/goals': ({ body }) => {
       const fields = body as Record<string, unknown>;
       const expected = fieldsOf[String(fields.kind)];
@@ -230,6 +264,40 @@ export function goalApi({ goals: initial = fixtureGoals, today = '2026-12-14' }:
       };
       goals = goals.map((item) => (item.id === goal.id ? changed : item));
       return { status: 204 };
+    },
+    'GET /api/goals/:id/bookings': ({ params, query }) => {
+      const id = params.id ?? '';
+      if (!goals.some((goal) => goal.id === id)) return refused(404, 'notFound');
+      const own = tagged.get(id) ?? [];
+      const limit = Number(query.limit ?? '10');
+      const start = (Number(query.page ?? '1') - 1) * limit;
+      return { status: 200, json: { bookings: own.slice(start, start + limit), total: own.length } };
+    },
+    'PUT /api/goals/tags': ({ body }) => {
+      const { bookings: ids, goalId: chosen } = body as { bookings: readonly string[]; goalId: string | null };
+      const goal = goals.find(({ id }) => id === chosen);
+      if (chosen !== null && goal === undefined) return refused(404, 'notFound');
+      if (goal?.archived || goal?.kind === 'balance') return refused(400, 'goalMismatch');
+      for (const [id, own] of tagged) {
+        if (id === chosen)
+          tagged.set(
+            id,
+            own.map((booking) => (ids.includes(booking.id) ? { ...booking, source: 'user' as const } : booking)),
+          );
+        else
+          tagged.set(
+            id,
+            own.filter((booking) => !ids.includes(booking.id)),
+          );
+      }
+      return { status: 204 };
+    },
+    'POST /api/goals/:id/match': ({ params }) => {
+      const id = params.id ?? '';
+      const fresh = found.get(id) ?? [];
+      found.delete(id);
+      tagged.set(id, [...fresh, ...(tagged.get(id) ?? [])]);
+      return { status: 200, json: { tagged: fresh.length } };
     },
     'DELETE /api/goals/:id': ({ params }) => {
       if (!goals.some(({ id }) => id === params.id)) return refused(404, 'notFound');

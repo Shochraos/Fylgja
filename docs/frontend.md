@@ -73,7 +73,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `sidebar` | Left navigation and its trigger in the header | 56px icon rail. Labels stay for screen readers on the rail. Focus outlines use `sidebar-ring`. No state cookie. The inset is a `div`, because the app's `main` sits inside it. |
 | `button` | All actions | Scales to 0.96 while pressed, over 150ms. 44px touch size. The global focus outline instead of a ring. A busy button takes `aria-disabled` instead of `disabled`, so it keeps the focus. |
 | `card` | Every content block | Denser: `gap-4 py-5`, `px-5` on the parts, `shadow-xs`. |
-| `badge` | Sync state, Pending, Manual, Not counted, goal status | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
+| `badge` | Sync state, Pending, Manual, Not counted, goal status, Automatic | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
 | `alert` | Approval notice, load and sync errors | Added variant `warning`; `destructive` gets a `bg-destructive-subtle` fill. In both, the description is `text-foreground`, not muted. |
 | `tabs` | Chart type, settings and admin sections | 44px touch size. The active trigger is `bg-card` in light and `bg-accent` in dark. The global focus outline instead of a ring. |
 | `toggle`, `toggle-group` | Transaction filter, forecast horizon | `rounded-md` like the other controls. The pressed item is `bg-accent`. The focus outline sits inside the edge, because a joined group clips it. |
@@ -110,6 +110,7 @@ Before you add a component or a library, check that it does not inject a `<style
 | `ForecastMonthTile` | A button with `aria-pressed`. The tiles are not a `ToggleGroup`, because they are large and wrap. |
 | `ForecastCalendar` | Our own grid, not the shadcn `Calendar`: that one picks a date, this one shows what happens on each day. |
 | `GoalCard`, `GoalBar` | A savings goal. The badge names its status: On track and Reached are `success`, Behind and Overdue `warning`, Unavailable `outline`, and an open goal has none. The bar has the same colour in every state, is full from 100 percent on and empty below zero, and stays empty while amounts are hidden, when the percentage goes too. |
+| `GoalBookingsDialog` | The bookings tagged to a goal, ten a page. Amounts show as they count towards the goal, so money that left an account carries a plus on a goal kept elsewhere. When Confirm or Remove takes its own button away, the focus moves to Remove of the same row, else of the row that took its place, else to the title. An archived goal only lists its bookings. |
 | `ThemeToggle` | Saves the opposite of what the page shows, so it always leaves "Same as device". |
 | `SchemePreview` | A small picture of the app in one colour scheme, drawn from tokens inside its own `data-scheme`. |
 

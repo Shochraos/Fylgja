@@ -2,7 +2,7 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import type { InferRequestType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError } from './api-errors';
-import { goalsQueryKey } from './dashboard-reads';
+import { goalsQueryKey, transactionsQueryKey } from './dashboard-reads';
 
 // The writes on savings goals. Each one stays busy until the goals are read
 // again, so a dialog closes on the changed list.
@@ -51,5 +51,42 @@ export function useDeleteGoal() {
       if (response.status !== 204) throw await apiError(response);
     },
     onSuccess: () => readAgain(queryClient),
+  });
+}
+
+/** A tag changes the goals with their bookings and the goal that a transaction names. */
+async function readTagsAgain(queryClient: QueryClient): Promise<void> {
+  await Promise.all([goalsQueryKey, transactionsQueryKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+}
+
+export interface GoalTag {
+  readonly bookingId: string;
+  /** `null` takes the booking off its goal. */
+  readonly goalId: string | null;
+}
+
+/** Tags a booking to a goal as the user's own choice, or takes it off its goal. */
+export function useTagBooking() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ bookingId, goalId }: GoalTag): Promise<void> => {
+      const response = await api.api.goals.tags.$put({ json: { bookings: [bookingId], goalId } });
+      if (response.status !== 204) throw await apiError(response);
+    },
+    // Also after a refusal: the booking or the goal may be gone.
+    onSettled: () => readTagsAgain(queryClient),
+  });
+}
+
+/** Tags the bookings that match the goal `id` now; answers how many. */
+export function useMatchGoal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string): Promise<number> => {
+      const response = await api.api.goals[':id'].match.$post({ param: { id } }, jsonHeaders);
+      if (response.status !== 200) throw await apiError(response);
+      return (await response.json()).tagged;
+    },
+    onSettled: () => readTagsAgain(queryClient),
   });
 }

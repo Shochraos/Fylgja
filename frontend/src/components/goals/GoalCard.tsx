@@ -13,7 +13,7 @@ import { useLocale } from '@/lib/locale';
 import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
 import { GoalBar } from './GoalBar';
 
-export type GoalAction = 'edit' | 'archive' | 'restore' | 'delete';
+export type GoalAction = 'edit' | 'archive' | 'restore' | 'delete' | 'bookings';
 
 const badges: Readonly<
   Record<Goal['status'], { readonly label: string; readonly variant: ComponentProps<typeof Badge>['variant'] } | null>
@@ -79,7 +79,20 @@ export function GoalCard({ goal, level, refocus, onRefocused, onAction }: GoalCa
                 <p key={line}>{line}</p>
               ))}
             </div>
-            <p className="mt-auto text-xs wrap-anywhere text-muted-foreground tabular-nums">{goalBasis(goal)}</p>
+            <div className="mt-auto flex items-center justify-between gap-3">
+              <p className="min-w-0 text-xs wrap-anywhere text-muted-foreground tabular-nums">{goalBasis(goal)}</p>
+              {goal.tags === null ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Bookings of ${goal.name}`}
+                  onClick={() => onAction('bookings', goal)}
+                >
+                  Bookings
+                </Button>
+              )}
+            </div>
           </div>
         </CardContent>
       </Card>
