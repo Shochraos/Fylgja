@@ -42,6 +42,10 @@ function larger(left: bigint, right: bigint): bigint {
   return left > right ? left : right;
 }
 
+function smaller(left: bigint, right: bigint): bigint {
+  return left < right ? left : right;
+}
+
 function dividedUp(value: bigint, divisor: bigint): bigint {
   return (value + divisor - 1n) / divisor;
 }
@@ -86,7 +90,8 @@ function paceOf(saved: SavedAmounts, today: string): bigint | null {
 
 /**
  * The planned amount at a month's end: a straight line by days to the target, from the day before the goal's creation or
- * the first known amount since. Null when the goal did not exist for that whole month or no amount is known by its end.
+ * the first known amount since. A line that comes down from above the target is capped at it, so a goal that still holds
+ * its target is not behind. Null when the goal did not exist for that whole month or no amount is known by its end.
  */
 function planAt(monthEnd: string, targetDay: string, goal: GoalTerms, saved: SavedAmounts): bigint | null {
   if (goal.createdDay > `${monthOf(monthEnd)}-01`) return null;
@@ -94,7 +99,8 @@ function planAt(monthEnd: string, targetDay: string, goal: GoalTerms, saved: Sav
   const start = saved.knownFrom !== null && saved.knownFrom > dayBefore ? saved.knownFrom : dayBefore;
   const startMinor = saved.at(start);
   if (startMinor === null || start > monthEnd) return null;
-  return startMinor + dividedDown((goal.targetMinor - startMinor) * daysBetween(start, monthEnd), daysBetween(start, targetDay));
+  const line = startMinor + dividedDown((goal.targetMinor - startMinor) * daysBetween(start, monthEnd), daysBetween(start, targetDay));
+  return smaller(line, goal.targetMinor);
 }
 
 function reachMonthOf(missingMinor: bigint, paceMinor: bigint | null, today: string): string | null {

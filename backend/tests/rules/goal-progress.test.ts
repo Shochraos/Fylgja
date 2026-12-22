@@ -102,6 +102,16 @@ describe('goal status and plan', () => {
     });
   });
 
+  test('the plan of a goal that stood above its target before its creation stays at the target', () => {
+    const terms = goal({ createdDay: '2026-02-01', targetDay: '2026-12-31', targetMinor: 80_000n });
+    const from = (march: bigint) =>
+      goalProgress(terms, manual(['2026-01-10', 120_000n], ['2026-03-20', march], ['2026-04-02', 75_000n]), '2026-04-10');
+    // The line from 120,000 falls to about 113,000 by 31 March, still above both amounts.
+    expect(from(100_000n)).toMatchObject({ status: 'onTrack', planMinor: 80_000n, neededPerMonthMinor: 0n, shortfallMinor: null });
+    expect(from(80_000n)).toMatchObject({ status: 'onTrack', planMinor: 80_000n, neededPerMonthMinor: 0n });
+    expect(from(79_991n)).toMatchObject({ status: 'behind', planMinor: 80_000n, neededPerMonthMinor: 1n });
+  });
+
   test('without amounts every figure is null', () => {
     expect(goalProgress(goal(), null, '2026-03-01')).toEqual(unavailable);
   });
