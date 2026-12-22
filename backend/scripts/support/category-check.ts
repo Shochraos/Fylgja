@@ -12,6 +12,8 @@ export interface Sorted {
 export interface CategoryCheck {
   /** The bookings of every month but the first. */
   readonly total: number;
+  /** Whether any month had enough sorted payees before it and a booking left to ask about. */
+  readonly modelAsked: boolean;
   readonly payee: Sorted;
   readonly model: Sorted;
   readonly suggested: Sorted;
@@ -43,11 +45,13 @@ export async function categoryCheck({ sorted, transferId }: CategoryHistory, mod
   const known = [...first];
   const counts = { payee: { count: 0, right: 0 }, model: { count: 0, right: 0 }, suggested: { count: 0, right: 0 } };
   let total = 0;
+  let modelAsked = false;
   for (const month of months) {
     const chosen = new Map(month.map(({ id, categoryId }) => [id, categoryId]));
     const open = month.map((booking) => ({ ...booking, maySet: true }));
     const outcome = await sortingOutcome({ sorted: known, open, transferId }, model, new AbortController().signal);
     if (outcome.model === 'unavailable') return 'unavailable';
+    if (outcome.model !== null && outcome.model !== 'notEnough') modelAsked = true;
     const { set, suggested } = outcome.decisions;
     for (const { bookingId, categoryId, source } of [...set, ...suggested.map((row) => ({ ...row, source: 'suggested' as const }))]) {
       counts[source].count += 1;
@@ -56,5 +60,5 @@ export async function categoryCheck({ sorted, transferId }: CategoryHistory, mod
     total += month.length;
     for (const booking of month) known.push(booking);
   }
-  return { total, ...counts };
+  return { total, modelAsked, ...counts };
 }

@@ -10,7 +10,7 @@ import { seedBareUser } from '../fixtures/held-data';
 import { seedBankAccount } from '../fixtures/net-worth-data';
 import { withClient } from '../fixtures/postgres-store';
 import { seedRun } from '../fixtures/read-api-data';
-import { seedNamed } from '../fixtures/sorting-data';
+import { seedAssigned, seedCategory, seedNamed } from '../fixtures/sorting-data';
 import { databaseAvailable } from '../fixtures/test-database';
 import { unusedDatabase } from '../fixtures/unused-database';
 
@@ -87,10 +87,28 @@ async function seedTwoMonths(
   return { accountId, userId, runId, sort };
 }
 
-const figures = `Known payees: 90 % of bookings, 92 % right
+const figures = `Known payees: 90 % of bookings, 91 % right
 Model, sorted by itself: 5 % of bookings, 50 % right (fewer than 20 bookings)
 Suggestions: 3 % of bookings, 100 % right (fewer than 20 bookings)
 Not sorted: 3 % of bookings
+`;
+
+/** Dora sorted one shop in January, and in February the same one and another. */
+async function seedOnePayee(sql: SQL): Promise<void> {
+  const userId = await seedBareUser(sql, 'dora');
+  const accountId = await seedBankAccount(sql, userId, { loginId: null, key: 'dora' });
+  await seedNamed(sql, accountId, await seedRun(sql, accountId), [
+    { id: 'dora-january', counterparty: 'Bakery', day: '2026-01-05' },
+    { id: 'dora-february', counterparty: 'Bakery', day: '2026-02-05' },
+    { id: 'dora-new', counterparty: 'Florist', day: '2026-02-06' },
+  ]);
+  const food = await seedCategory(sql, userId, 'Food');
+  for (const id of ['dora-january', 'dora-february', 'dora-new']) await seedAssigned(sql, userId, id, food, 'user');
+}
+
+const withoutModel = `Known payees: 50 % of bookings, 100 % right (fewer than 20 bookings)
+Model: not asked in any month
+Not sorted: 50 % of bookings (fewer than 20 bookings)
 `;
 
 async function readOnly(sql: SQL, { name }: DatabaseSettings): Promise<void> {
@@ -121,11 +139,12 @@ describe.skipIf(!databaseAvailable)('the check of the categories on real data', 
     });
   }, 60_000);
 
-  test('on the current database it leaves automatic categories out, and it prints no figures without the data or the model', async () => {
+  test('on the current database it leaves automatic categories out, and it prints no figures without the data or a model that it asked', async () => {
     await withEmptyDatabase(async (database) => {
       await withDatabase(database, migrateDatabase);
       await withClient(database, async (sql) => {
         await seedBareUser(sql, 'bob');
+        await seedOnePayee(sql);
         const { accountId, runId, sort } = await seedTwoMonths(sql);
         await seedNamed(sql, accountId, runId, [{ id: 'automatic', counterparty: 'Bakery Oldtown', day: '2026-02-10' }]);
         await sort('automatic', 'Energy');
@@ -135,6 +154,7 @@ describe.skipIf(!databaseAvailable)('the check of the categories on real data', 
         expect(await checked(database, ['alice'], { ML_PYTHON: '' })).toEqual({ code: 1, stdout: '', stderr: modelUnavailable });
         expect(await checked(database, ['carol'])).toEqual({ code: 1, stdout: '', stderr: unknownUser });
         expect(await checked(database, ['bob'])).toEqual({ code: 1, stdout: '', stderr: tooFew });
+        expect(await checked(database, ['dora'], { ML_PYTHON: '/nowhere/python' })).toEqual({ code: 0, stdout: withoutModel, stderr: '' });
       });
     });
   }, 60_000);
