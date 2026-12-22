@@ -26,6 +26,8 @@ export interface ServerSettings {
   readonly trustedProxies: readonly ParsedCidr[];
   readonly configPath: string;
   readonly frontendDir?: string;
+  /** The Python interpreter with the category model; without it only known payees are sorted. */
+  readonly mlPython?: string;
 }
 
 export type ServerSettingsProblem = StoreSettingsProblem | TlsVerificationProblem | 'publicUrlInvalid' | 'trustedProxyInvalid';
@@ -63,6 +65,7 @@ export async function readServerSettings(env: Env): Promise<ServerSettings | Ser
   const proxyText = env.TRUSTED_PROXY;
   const trustedProxies = proxyText ? parseTrustedProxies(proxyText) : [];
   if (trustedProxies === undefined) return 'trustedProxyInvalid';
-  const frontendDir = env.FRONTEND_DIR;
-  return { ...store, publicUrl, trustedProxies, configPath: configPathFrom(env), ...(frontendDir ? { frontendDir } : {}) };
+  const { FRONTEND_DIR: frontendDir, ML_PYTHON: mlPython } = env;
+  const optional = { ...(frontendDir ? { frontendDir } : {}), ...(mlPython ? { mlPython } : {}) };
+  return { ...store, publicUrl, trustedProxies, configPath: configPathFrom(env), ...optional };
 }

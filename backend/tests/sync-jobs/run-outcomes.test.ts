@@ -575,23 +575,24 @@ describe.skipIf(!databaseAvailable)('a bank login run', () => {
     ['rejected', 'sync', 'authHalted', 0],
     ['initial', 'listing', 'complete', 0],
   ] as const)(
-    'a run (%s, %s) that ends %s calls the after-sync hook %d times, unfinished and with nothing held',
+    'a run (%s, %s) that ends %s calls the after-sync hook %d times, with the newest run before it, unfinished and with nothing held',
     async (bank, kind, result, calls) => {
       await withJobs(async ({ sql, deps, seedLogin, trackAccount }) => {
         const loginId = await seedLogin();
         await trackAccount(loginId);
         if (result === 'partial') await trackAccount(loginId, fakeExtraAccounts.listed);
         const seen: unknown[] = [];
-        const afterSync = async (id: string) => {
+        const newestRun = async () => ((await loginRow(sql, loginId))?.last_run_kind === null ? 41 : 42);
+        const afterSync = async (id: string, afterRun: number | null) => {
           const [held] = await sql`
           select (select count(*)::int from pg_stat_activity where datname = current_database() and state like 'idle in transaction%') as open,
             (select count(*)::int from pg_locks where locktype = 'advisory'
               and database = (select oid from pg_database where datname = current_database())) as advisory`;
-          seen.push({ id, finished: (await loginRow(sql, loginId))?.finished, ...held });
+          seen.push({ id, afterRun, finished: (await loginRow(sql, loginId))?.finished, ...held });
         };
         const [scenario = 'initial'] = bank.split(',') as [Scenario];
-        expect((await runLoginJob(deps(countingBank(scenario), { afterSync }), loginId, kind)).result).toBe(result);
-        expect(seen).toEqual(Array.from({ length: calls }, () => ({ id: loginId, finished: false, open: 0, advisory: 0 })));
+        expect((await runLoginJob(deps(countingBank(scenario), { newestRun, afterSync }), loginId, kind)).result).toBe(result);
+        expect(seen).toEqual(Array.from({ length: calls }, () => ({ id: loginId, afterRun: 41, finished: false, open: 0, advisory: 0 })));
       });
     },
   );
