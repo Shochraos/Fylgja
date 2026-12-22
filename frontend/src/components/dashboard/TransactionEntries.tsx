@@ -27,6 +27,8 @@ interface TransactionEntriesProps {
   readonly showDay?: boolean;
   /** Titles of booked rows by booking ID, for a list beside entries named otherwise; a row without one takes its description. */
   readonly titles?: ReadonlyMap<string, string>;
+  /** Whether long text wraps in full; otherwise a title takes one line and the line below it two. */
+  readonly wrapText?: boolean;
   /** Classes of the list, for a place whose padding differs from a card's. */
   readonly className?: string;
 }
@@ -38,6 +40,7 @@ export function TransactionEntries({
   showAccount = true,
   showDay = true,
   titles,
+  wrapText = false,
   className,
 }: TransactionEntriesProps) {
   if (entries.length === 0) {
@@ -58,6 +61,7 @@ export function TransactionEntries({
           names={names}
           showAccount={showAccount}
           showDay={showDay}
+          wrapText={wrapText}
         />
       ))}
     </ul>
@@ -94,9 +98,10 @@ interface EntryRowProps {
   readonly names: ReadonlyMap<string, string>;
   readonly showAccount: boolean;
   readonly showDay: boolean;
+  readonly wrapText: boolean;
 }
 
-function EntryRow({ entry, title, names, showAccount, showDay }: EntryRowProps) {
+function EntryRow({ entry, title, names, showAccount, showDay, wrapText }: EntryRowProps) {
   const titleId = useId();
   const locale = useLocale();
   const signed = useShownChange();
@@ -114,7 +119,7 @@ function EntryRow({ entry, title, names, showAccount, showDay }: EntryRowProps) 
       <Item size="sm">
         <ItemContent>
           <div className="flex min-w-0 items-center gap-2">
-            <ItemTitle id={titleId} className="min-w-0">
+            <ItemTitle id={titleId} className={cn('min-w-0', wrapText && 'overflow-visible wrap-anywhere whitespace-normal')}>
               {title ?? entry.description ?? 'No description'}
             </ItemTitle>
             {entry.kind === 'pending' ? (
@@ -124,7 +129,7 @@ function EntryRow({ entry, title, names, showAccount, showDay }: EntryRowProps) 
             ) : null}
           </div>
           {parts.length === 0 && ownDescription === null ? null : (
-            <ItemDescription>
+            <ItemDescription className={wrapText ? 'line-clamp-none' : undefined}>
               {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
               {parts.map(({ key, node }, index) => (
                 <Fragment key={key}>

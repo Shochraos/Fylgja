@@ -940,9 +940,11 @@ test.describe('day dialog', () => {
         })),
       });
       const listed = categoryApi({ today }).entries({ from: today, to: today });
-      const described = listed.map((entry) =>
-        entry.kind === 'booked' && entry.id === booking.sourceId ? { ...entry, description } : entry,
-      );
+      const reserved = `Reserved ${'REF0123456789'.repeat(5)}`;
+      const described = listed.map((entry) => {
+        if (entry.kind === 'pending') return entry.description === null ? { ...entry, description: reserved } : entry;
+        return entry.id === booking.sourceId ? { ...entry, description } : entry;
+      });
       const transactions = transactionsApi(() =>
         ok({ transactions: described, uncategorized: 0, counts: { all: described.length, uncategorized: 0, pending: 2 } }),
       );
@@ -964,7 +966,13 @@ test.describe('day dialog', () => {
       const insurance = dialog.getByRole('listitem', { name: 'Testversicherung Home', exact: true });
       await expect(insurance.getByText('Testversicherung Home')).toHaveCount(1);
       await expect(dialog.getByRole('listitem', { name: 'Testshop Online', exact: true })).toContainText('Pending');
-      expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+      // Long bank text is whole, below the title and as the title.
+      const hidden = (text: Locator) => text.evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]);
+      expect(await hidden(row.locator('[data-slot="item-description"]'))).toEqual([0, 0]);
+      const pending = dialog.getByRole('listitem', { name: reserved, exact: true });
+      await expect(pending).toContainText('Pending');
+      expect(await hidden(pending.locator('[data-slot="item-title"]'))).toEqual([0, 0]);
+      expect(await dialog.getByRole('region', { name: 'Entries' }).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     });
   }
 
@@ -1016,8 +1024,11 @@ test.describe('day dialog', () => {
     await expect(uncovered).not.toContainText('Balance at the end of the day');
   });
 
-  test('a day without a balance and without transactions does not claim that nothing happened', async ({ page }) => {
-    const unknown = (answer: ReadyDays): ReadyDays => ({ ...answer, days: answer.days.map((day) => ({ ...day, cashMinor: null })) });
+  test('a day without a balance, and today, do not claim that nothing happened when they have no transactions', async ({ page }) => {
+    const unknown = (answer: ReadyDays): ReadyDays => ({
+      ...answer,
+      days: answer.days.map((day) => (day.day === today ? day : { ...day, cashMinor: null })),
+    });
     const transactions = transactionsApi(() => ok(emptyAnswer));
     await mockApi(page, { ...forecastApi({ today }).handlers, ...daysApi(unknown).handlers, ...transactions.handlers });
     await page.goto('/forecast');
@@ -1027,6 +1038,15 @@ test.describe('day dialog', () => {
     await expect(dialog.getByRole('status')).toHaveCount(0);
     expect(transactions.queries).toHaveLength(1);
     await expect(dialog.getByText('No transactions on this day.')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // Today always has the current balance, whether or not the bank was read today.
+    await openDay(page, /^15 December: /);
+    const current = page.getByRole('dialog', { name: 'Tuesday, 15 December' });
+    await expect(current.getByText(`Balance today ${balance(today)}`, { exact: true })).toBeVisible();
+    await expect(current.getByText('No transactions for today yet.', { exact: true })).toBeVisible();
+    await expect(current.getByText('No transactions on this day.')).toHaveCount(0);
   });
 
   test('the dialog shows that it loads, and a failed read offers Try again', async ({ page }) => {
@@ -1055,7 +1075,9 @@ test.describe('day dialog', () => {
     await expect(dialog.getByRole('listitem')).toHaveCount(2);
   });
 
-  test('sixty transactions are all listed, and the dialog scrolls inside a phone screen', async ({ page }) => {
+  test('sixty transactions are all listed and scroll by keyboard, while the title, the balance and Close stay on a phone screen', async ({
+    page,
+  }) => {
     const [account] = fixtureBookingAccounts;
     const sixty = Array.from({ length: 60 }, (_, index) => ({
       kind: 'booked' as const,
@@ -1087,9 +1109,12 @@ test.describe('day dialog', () => {
       ['1', '50'],
       ['2', '50'],
     ]);
-    const last = dialog.getByText('Testkiosk 60', { exact: true });
-    await last.scrollIntoViewIfNeeded();
-    await expect(last).toBeInViewport();
+    await dialog.getByRole('region', { name: 'Entries' }).focus();
+    await page.keyboard.press('End');
+    await expect(dialog.getByText('Testkiosk 60', { exact: true })).toBeInViewport();
+    await expect(dialog.getByRole('heading', { name: 'Wednesday, 2 December' })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByText(`Balance at the end of the day ${balance('2026-12-02')}`, { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport({ ratio: 1 });
     const fits = await dialog.evaluate((element) => {
       const { top, bottom } = element.getBoundingClientRect();
       return { inside: top >= 0 && bottom <= window.innerHeight, sideways: element.scrollWidth - element.clientWidth };
