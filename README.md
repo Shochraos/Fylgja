@@ -43,7 +43,7 @@ The server listens only on `127.0.0.1:8080` and serves the web app and the API o
 
 ## Usage
 
-Open the app in a browser at your `PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in and registration, the Dashboard, Categories and Forecast pages, and under Settings your profile and password, the theme, colour scheme and other site settings, the CSV export, and your banks: ING logins with the accounts and depots to track, Sync now, automatic sync at a time you choose, and manual banks with their balances. The rest, such as sharing, works through the JSON API under `/api/`, which also serves everything the web app shows:
+Open the app in a browser at your `PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in and registration, the Dashboard, Categories, Forecast and Goals pages, and under Settings your profile and password, the theme, colour scheme and other site settings, the CSV export, and your banks: ING logins with the accounts and depots to track, Sync now, automatic sync at a time you choose, and manual banks with their balances. The rest, such as sharing, works through the JSON API under `/api/`, which also serves everything the web app shows:
 
 - Users, sign-in, registration and OIDC, with per-user data: [API](docs/api.md#users-and-sign-in).
 - ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now, switch on the daily automatic sync and import an account's CSV export from ING: [Banking and sync](docs/banking-and-sync.md).

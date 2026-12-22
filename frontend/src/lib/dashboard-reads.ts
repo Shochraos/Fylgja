@@ -23,6 +23,8 @@ export const categoriesQueryKey = ['categories'] as const;
 export const spendingQueryKey = ['spending'] as const;
 /** The forecast reads; category writes read them again too, because categories decide transfers and income. */
 export const forecastQueryKey = ['forecast'] as const;
+/** The savings goals (`goal-reads.ts`): their figures follow bookings, balances and manual entries. */
+export const goalsQueryKey = ['goals'] as const;
 
 /**
  * Every read that depends on the tracked items and their bookings; a finished bank run,
@@ -36,6 +38,7 @@ export const dashboardQueryRoots = [
   categoriesQueryKey,
   spendingQueryKey,
   forecastQueryKey,
+  goalsQueryKey,
 ] as const;
 
 /** What the net-worth figures count: depots, and credit cards subtracted. */

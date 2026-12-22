@@ -4,6 +4,7 @@ export const appRoutes = [
   { path: '/', title: 'Dashboard' },
   { path: '/categories', title: 'Categories' },
   { path: '/forecast', title: 'Forecast' },
+  { path: '/goals', title: 'Goals' },
   { path: '/settings/profile', title: 'Settings' },
   { path: '/settings/site', title: 'Settings' },
   { path: '/settings/banks', title: 'Settings' },

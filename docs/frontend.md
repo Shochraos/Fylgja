@@ -9,6 +9,7 @@ This guide holds the design rules of the web app: the shell, the breakpoints, ho
 | `/` | Dashboard | Layout, trend and net worth options |
 | `/categories` | Categories | Layout, category manager, chart options |
 | `/forecast` | Forecast | Layout, horizon, spending basis, assumptions, planned events |
+| `/goals` | Goals | none |
 | `/settings/profile`, `/settings/site`, `/settings/banks` | Settings, one tab each. `/settings` redirects to `/settings/profile`. | none |
 | `/admin/instance`, `/admin/users` | Administration, one tab each, for admins only. `/admin` redirects to `/admin/instance`. | none |
 | `/setup`, `/sign-in`, `/register`, `/change-password` | One centred card under the brand mark, outside the shell | none |
@@ -27,7 +28,7 @@ SidebarProvider
       └─ PagePanel (320px)                   the page's settings, if it has any
 ```
 
-- The left sidebar holds the three pages under Views, the sync summary and Settings, and nothing else. The account menu in the header opens each Settings tab, Administration for admins, and Sign out.
+- The left sidebar holds the four pages under Views, the sync summary and Settings, and nothing else. The account menu in the header opens each Settings tab, Administration for admins, and Sign out.
 - Settings and Administration use `Tabs` for the look, but each tab is a link to its route and the active tab follows the URL.
 - A route sets its title and its panel as `staticData` (`lib/route-meta.ts`). A route without a panel has no toggle in the header.
 - `main` is a named container (`@container/main`), and so is every card on the card grid (`@container/card`). Content follows the width of its container, because the two sidebars and the user's own card widths change that width independently of the viewport. Use the `@…/main:` and `@…/card:` variants for content. Viewport variants there break the layout whenever a sidebar opens or a card gets narrower.
@@ -49,7 +50,7 @@ The width of `main` controls the page:
 | --- | --- |
 | from 36rem (`@xl`) | Wider gaps between cards. Settings fields stand in two columns and tab lists shrink to their content. |
 | from 42rem (`@2xl`) | The bar of the layout's edit mode fits on one line. The colour schemes stand three in a row. |
-| from 48rem (`@3xl`) | The card grid has ten columns. Below that, the cards stand in one column in the layout's own order for narrow screens. |
+| from 48rem (`@3xl`) | The card grid has ten columns. Below that, the cards stand in one column in the layout's own order for narrow screens. Goal cards stand in two columns instead of one. |
 
 The width of a card controls what the card shows:
 
@@ -72,7 +73,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `sidebar` | Left navigation and its trigger in the header | 56px icon rail. Labels stay for screen readers on the rail. Focus outlines use `sidebar-ring`. No state cookie. The inset is a `div`, because the app's `main` sits inside it. |
 | `button` | All actions | Scales to 0.96 while pressed, over 150ms. 44px touch size. The global focus outline instead of a ring. A busy button takes `aria-disabled` instead of `disabled`, so it keeps the focus. |
 | `card` | Every content block | Denser: `gap-4 py-5`, `px-5` on the parts, `shadow-xs`. |
-| `badge` | Sync state, Pending, Manual, Not counted | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
+| `badge` | Sync state, Pending, Manual, Not counted, goal status | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
 | `alert` | Approval notice, load and sync errors | Added variant `warning`; `destructive` gets a `bg-destructive-subtle` fill. In both, the description is `text-foreground`, not muted. |
 | `tabs` | Chart type, settings and admin sections | 44px touch size. The active trigger is `bg-card` in light and `bg-accent` in dark. The global focus outline instead of a ring. |
 | `toggle`, `toggle-group` | Transaction filter, forecast horizon | `rounded-md` like the other controls. The pressed item is `bg-accent`. The focus outline sits inside the edge, because a joined group clips it. |
@@ -108,6 +109,7 @@ Before you add a component or a library, check that it does not inject a `<style
 | `NetWorthForecastChart` | Solid for past net worth and dashed for the forecast, with a band for the likely range and a dot in each month with a planned event. |
 | `ForecastMonthTile` | A button with `aria-pressed`. The tiles are not a `ToggleGroup`, because they are large and wrap. |
 | `ForecastCalendar` | Our own grid, not the shadcn `Calendar`: that one picks a date, this one shows what happens on each day. |
+| `GoalCard`, `GoalBar` | A savings goal. The badge names its status: On track and Reached are `success`, Behind and Overdue `warning`, Unavailable `outline`, and an open goal has none. The bar has the same colour in every state, is full from 100 percent on and empty below zero, and stays empty while amounts are hidden, when the percentage goes too. |
 | `ThemeToggle` | Saves the opposite of what the page shows, so it always leaves "Same as device". |
 | `SchemePreview` | A small picture of the app in one colour scheme, drawn from tokens inside its own `data-scheme`. |
 
@@ -237,7 +239,7 @@ Every number that can change or stands in a column uses `tabular-nums`. Icons co
 ## Formatting rules
 
 - Amounts use `Intl.NumberFormat` with the user's locale and the account's currency (`lib/format.ts`, and `lib/compact-amount.ts` for ranges and chart axes). An amount shown to the user is formatted from its minor units and never passes through a float; only chart coordinates and axis labels are numbers.
-- On the Dashboard, Categories and Forecast pages, format amounts with `useShownAmount` or `useShownChange` (`lib/shown-amount.ts`), or as a headline with `HeadlineAmount`. All three show `••••` while the user hides amounts. Fields the user types an amount into keep showing it.
+- On the Dashboard, Categories, Forecast and Goals pages, format amounts with `useShownAmount` or `useShownChange` (`lib/shown-amount.ts`), or as a headline with `HeadlineAmount`. All three show `••••` while the user hides amounts. Fields the user types an amount into keep showing it.
 - Negative amounts carry a true minus (`−`, U+2212). Income and rising changes carry a plus.
 - The headline changes on the cards also have an arrow icon, which stays while amounts are hidden.
 - Account and depot numbers show only their last four characters (`••4821`). The one place with a full IBAN is Choose accounts, where the user has to tell accounts apart.

@@ -4,12 +4,13 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 interface ChoiceFieldProps<V extends string> {
   readonly id: string;
   readonly legend: string;
-  readonly labels: Readonly<Record<V, string>>;
+  /** The choices offered, in order. */
+  readonly labels: Readonly<Partial<Record<V, string>>>;
   readonly value: V;
   readonly onChange: (value: V) => void;
 }
 
-/** Two or more choice cards side by side under a legend. */
+/** Choice cards side by side under a legend. */
 export function ChoiceField<V extends string>({ id, legend, labels, value, onChange }: ChoiceFieldProps<V>) {
   const legendId = `${id}-legend`;
   const values = Object.keys(labels) as V[];

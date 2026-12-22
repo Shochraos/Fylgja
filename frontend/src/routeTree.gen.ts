@@ -18,6 +18,7 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppCategoriesRouteImport } from './routes/_app/categories'
 import { Route as AppForecastRouteImport } from './routes/_app/forecast'
+import { Route as AppGoalsRouteImport } from './routes/_app/goals'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppAdminInstanceRouteImport } from './routes/_app/admin/instance'
 import { Route as AppAdminUsersRouteImport } from './routes/_app/admin/users'
@@ -69,6 +70,11 @@ const AppForecastRoute = AppForecastRouteImport.update({
   path: '/forecast',
   getParentRoute: () => AppRoute,
 } as any)
+const AppGoalsRoute = AppGoalsRouteImport.update({
+  id: '/goals',
+  path: '/goals',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -109,6 +115,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AppAdminRouteWithChildren
   '/categories': typeof AppCategoriesRoute
   '/forecast': typeof AppForecastRoute
+  '/goals': typeof AppGoalsRoute
   '/settings': typeof AppSettingsRouteWithChildren
   '/admin/instance': typeof AppAdminInstanceRoute
   '/admin/users': typeof AppAdminUsersRoute
@@ -124,6 +131,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AppAdminRouteWithChildren
   '/categories': typeof AppCategoriesRoute
   '/forecast': typeof AppForecastRoute
+  '/goals': typeof AppGoalsRoute
   '/settings': typeof AppSettingsRouteWithChildren
   '/': typeof AppIndexRoute
   '/admin/instance': typeof AppAdminInstanceRoute
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/_app/admin': typeof AppAdminRouteWithChildren
   '/_app/categories': typeof AppCategoriesRoute
   '/_app/forecast': typeof AppForecastRoute
+  '/_app/goals': typeof AppGoalsRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/': typeof AppIndexRoute
   '/_app/admin/instance': typeof AppAdminInstanceRoute
@@ -161,6 +170,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/categories'
     | '/forecast'
+    | '/goals'
     | '/settings'
     | '/admin/instance'
     | '/admin/users'
@@ -176,6 +186,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/categories'
     | '/forecast'
+    | '/goals'
     | '/settings'
     | '/'
     | '/admin/instance'
@@ -193,6 +204,7 @@ export interface FileRouteTypes {
     | '/_app/admin'
     | '/_app/categories'
     | '/_app/forecast'
+    | '/_app/goals'
     | '/_app/settings'
     | '/_app/'
     | '/_app/admin/instance'
@@ -275,6 +287,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppForecastRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/goals': {
+      id: '/_app/goals'
+      path: '/goals'
+      fullPath: '/goals'
+      preLoaderRoute: typeof AppGoalsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings': {
       id: '/_app/settings'
       path: '/settings'
@@ -354,6 +373,7 @@ interface AppRouteChildren {
   AppAdminRoute: typeof AppAdminRouteWithChildren
   AppCategoriesRoute: typeof AppCategoriesRoute
   AppForecastRoute: typeof AppForecastRoute
+  AppGoalsRoute: typeof AppGoalsRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
 }
@@ -362,6 +382,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAdminRoute: AppAdminRouteWithChildren,
   AppCategoriesRoute: AppCategoriesRoute,
   AppForecastRoute: AppForecastRoute,
+  AppGoalsRoute: AppGoalsRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
 }

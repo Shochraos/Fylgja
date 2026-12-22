@@ -22,6 +22,10 @@ On a phone:
 
 ![The Forecast page: projected net worth, month tiles, the calendar of one month and the assumptions](forecast.png)
 
+## Goals
+
+![The Goals page: savings goals with their status, progress and monthly amount, and an archived goal](goals.png)
+
 ## Settings
 
 ### Profile

@@ -11,6 +11,7 @@ import {
   fixtureUser,
   type OverviewResponse,
 } from '../support/fixtures';
+import { goalApi } from '../support/goal-api';
 import { categoryApi, forecastApi, type MockApi, type MockReply, mockApi } from '../support/mock-api';
 
 // Draws the pictures in docs/screenshots: every page against the mocked API on
@@ -55,6 +56,7 @@ const onFixedDay: MockApi = {
   'GET /api/overview': () => ok(syncedOverview),
   ...categoryApi({ today }).handlers,
   ...forecastApi({ today }).handlers,
+  ...goalApi({ today }).handlers,
   'GET /api/cash-balance': ({ query }) => ok(fixtureCashBalance(query.month ?? thisMonth, today)),
   'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? thisMonth, today)),
   'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming(today)),
@@ -95,6 +97,7 @@ const pages: readonly PageShot[] = [
   { file: 'dashboard', path: '/', title: 'Dashboard' },
   { file: 'categories', path: '/categories', title: 'Categories' },
   { file: 'forecast', path: '/forecast', title: 'Forecast' },
+  { file: 'goals', path: '/goals', title: 'Goals' },
   { file: 'settings-profile', path: '/settings/profile', title: 'Settings' },
   { file: 'settings-site', path: '/settings/site', title: 'Settings' },
   { file: 'settings-banks', path: '/settings/banks', title: 'Settings' },
