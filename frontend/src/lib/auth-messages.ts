@@ -60,6 +60,7 @@ const messages: Partial<Record<ApiReason, string>> = {
   categoryBuiltIn: 'Transfer cannot be changed.',
   categoryLimitReached: 'You already have 100 categories. Delete one to add another.',
   eventLimitReached: 'You can plan up to 200 events. Delete one to add another.',
+  goalLimitReached: 'You can have up to 50 goals. Delete one to add another.',
   importUnreadable: "Fylgja can't read this file. Use the CSV export from ING online banking.",
   importAccountMismatch: 'This file belongs to a different account.',
   importCurrencyMismatch: 'This file uses a different currency than the account.',

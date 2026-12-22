@@ -88,6 +88,7 @@ const reasonStatuses = [
   'dayInvalid 400',
   'manualLimitReached 409',
   'eventLimitReached 409',
+  'goalLimitReached 409',
   'userNotFound 404',
   'alreadyShared 409',
   'ibanTracked 409',
