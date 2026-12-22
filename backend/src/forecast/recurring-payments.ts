@@ -68,17 +68,22 @@ function newestRun(group: readonly HistoryBooking[]): readonly HistoryBooking[] 
   return run;
 }
 
-function similar(run: readonly HistoryBooking[]): boolean {
-  const median = lowerMedian(
-    run.map((booking) => booking.amountMinor),
-    (left, right) => (left < right ? -1 : left > right ? 1 : 0),
-  );
-  const magnitude = median < 0n ? -median : median;
+/** The amount that stands for payments of one kind, all of one sign. */
+export function typicalAmount(amounts: readonly bigint[]): bigint {
+  return lowerMedian(amounts, (left, right) => (left < right ? -1 : left > right ? 1 : 0));
+}
+
+/** Whether an amount lies within 20 % of the typical one, or within 100 minor units of it. */
+export function isNearTypical(amountMinor: bigint, typicalMinor: bigint): boolean {
+  const magnitude = typicalMinor < 0n ? -typicalMinor : typicalMinor;
   const tolerance = magnitude / 5n > 100n ? magnitude / 5n : 100n;
-  const amountsClose = run.every((booking) => {
-    const distance = booking.amountMinor - median;
-    return (distance < 0n ? -distance : distance) <= tolerance;
-  });
+  const distance = amountMinor - typicalMinor;
+  return (distance < 0n ? -distance : distance) <= tolerance;
+}
+
+function similar(run: readonly HistoryBooking[]): boolean {
+  const typical = typicalAmount(run.map((booking) => booking.amountMinor));
+  const amountsClose = run.every((booking) => isNearTypical(booking.amountMinor, typical));
   const days = run.map(dayOfMonth);
   return amountsClose && days.every((left) => days.every((right) => dayDistance(left, right) <= maxDayDistance));
 }
