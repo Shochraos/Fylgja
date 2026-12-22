@@ -2,7 +2,9 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
-import { runNotSaved } from '../../src/sync-jobs/category-sorter';
+import { RunQueue } from '../../src/ml/run-queue';
+import { PostgresSortingWrites } from '../../src/storage/postgres-sorting-writes';
+import { CategorySorter, runNotSaved } from '../../src/sync-jobs/category-sorter';
 import type { ApiServerOptions } from '../fixtures/api-server';
 import { type BankHarness, createdLogin, type Member, member, settled, trackedAccount, withBankHarness } from '../fixtures/bank-login-api';
 import { heldModel } from '../fixtures/held-model';
@@ -186,6 +188,29 @@ describe.skipIf(!databaseAvailable)('sorting after a sync', () => {
       const { automatic, suggested } = await rowsOf(fixture, alice);
       expect(automatic).toEqual([]);
       expect(suggested).toHaveLength(3);
+    });
+  });
+
+  test('a run whose user is locked fails with its line instead of holding up the runs of the others', async () => {
+    const lines: string[] = [];
+    await withJointAccount(async ({ harness, alice, bob }) => {
+      const { app, sql } = harness.server;
+      const sorter = new CategorySorter({
+        reads: app.sortingReads,
+        writes: new PostgresSortingWrites(app.db, { lockTimeoutMs: 100 }),
+        model: heldModel().model,
+        queue: new RunQueue(),
+        clock: fakeNow,
+        log: (line) => lines.push(line),
+      });
+      await sql.begin(async (holder) => {
+        await holder`select 1 from users where id = ${alice.id} for update`;
+        for (const user of [alice, bob]) sorter.sortOlder(user.id);
+        await ended(() => sorter.running(alice.id) || sorter.running(bob.id));
+      });
+      expect([sorter.failed(alice.id), sorter.failed(bob.id), lines]).toEqual([true, false, [runNotSaved]]);
+      const ranAt = async (user: Member) => (await app.sortingReads.status(user.id)).ranAt;
+      expect([await ranAt(alice), await ranAt(bob)]).toEqual([null, fakeNow()]);
     });
   });
 });
