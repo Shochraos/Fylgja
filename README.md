@@ -9,7 +9,16 @@
 
 ## Summary
 
-A personal financial planner for ING Deutschland accounts. The backend has a read-only ING FinTS adapter and stores bookings, balances and sync state in PostgreSQL. An offline verifier runs the same reader against a simulated ING bank. A JSON API with users, sign-in and per-user access serves the saved data. Through the API, a user can also store an ING login, choose the accounts and depots to track and start a sync on request. With automatic sync switched on, the server also syncs each bank login once a day at the time set for it. Sync now and the daily sync have both completed against a real ING account. The same server serves a web app with first-run setup, sign-in, registration and Settings, where you manage your profile, your site settings, your ING logins with their automatic sync, and manual banks. The dashboard shows your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, and the categories page breaks spending down by category. The goals page tracks savings goals by the balance of an account or by the bookings you tag to them. The API also serves a forecast built from your average spending, the monthly payments it recognises, planned events and your assumptions, and the forecast page shows it. The name is Old Norse: a fylgja (say FILG-ya) is a spirit that accompanies a person and is tied to their fortune.
+Fylgja is a personal finance app for ING Deutschland accounts. It reads your accounts and securities depots, on request or once a day, and shows your cash balance, net worth, spending, a forecast and your savings goals in one place. It differs from other finance apps in two ways: you host it yourself, and it reads ING directly over FinTS with read-only access instead of going through an account aggregation service.
+
+- **Dashboard:** your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, on cards you can move, resize, hide and add.
+- **Categories:** sort your bookings and see where the money goes, in five charts.
+- **Forecast:** net worth and cash for up to 36 months ahead, from your average spending, the monthly payments it recognises, planned events and your assumptions.
+- **Savings goals:** follow the balance of an account or the bookings you tag, and see what to save each month.
+- **Sync:** press Sync now, or switch on automatic sync for a bank login, and the server reads it once a day at the time you choose. Both have completed against a real ING account.
+- **Older history and other banks:** import ING's CSV exports, and enter the balances of banks the app cannot read by hand.
+- **Several users:** everyone has their own data and can share an account or a depot. Sign-in works with a password or your own OpenID Connect provider.
+- **Private:** your bookings stay in your own PostgreSQL database, and your ING username and PIN are encrypted with a passphrase you choose.
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The dashboard in light mode" width="49%">
@@ -18,9 +27,11 @@ A personal financial planner for ING Deutschland accounts. The backend has a rea
 
 The dashboard in light and dark mode, with example data. The [screenshots](docs/screenshots/README.md) show every page.
 
+The name is Old Norse: a fylgja (say FILG-ya) is a spirit that accompanies a person and is tied to their fortune.
+
 ## Installation
 
-You need Docker with Compose 2.20 or later, or rootless Podman with `podman compose`; [Deployment](docs/deployment.md#docker) covers the Podman setup. Run every command from the repository root.
+You need Docker with Compose 2.20 or later, or [rootless Podman](docs/deployment.md#first-start). Run every command from the repository root.
 
 1. Create your private settings file. Git ignores `.env`; keep it on your machine:
 
@@ -29,34 +40,58 @@ You need Docker with Compose 2.20 or later, or rootless Podman with `podman comp
    chmod 600 .env
    ```
 
-2. Open `.env` in a text editor. Replace `CHANGE_ME` in `DATABASE_PASSWORD` with a database password and in `SESSION_KEY` with a passphrase of 20 to 1024 characters. Set `PUBLIC_URL` for your reverse proxy, or delete the line if you use none. `.env.example` leaves `TRUSTED_PROXY` out; add it only for a proxy address that no other client can connect from, as [Reverse proxy](docs/deployment.md#reverse-proxy) describes. Do not put quotes around a value or use `$` in it; [Deployment](docs/deployment.md#docker) lists every setting and the full rules for values.
-3. Start the app with its PostgreSQL container. Compose downloads the published app image; [Images](docs/deployment.md#images) explains its tags, updates and building it yourself:
+2. Open `.env` in a text editor and set these values. Do not put quotes around a value or use `$` in it; [Settings in .env](docs/deployment.md#settings-in-env) has every setting and rule.
+   - `DATABASE_PASSWORD`: a database password instead of `CHANGE_ME`.
+   - `SESSION_KEY`: a passphrase of 20 to 1024 characters instead of `CHANGE_ME`.
+   - `PUBLIC_URL`: the address of your [reverse proxy](docs/deployment.md#reverse-proxy). Delete the line if you use none.
+3. Start the app with its PostgreSQL container. Compose downloads the published [app image](docs/deployment.md#images):
 
    ```sh
    docker compose up -d
    ```
 
 4. Open the app in a browser right away and create the first admin on the setup page, because whoever completes the setup first becomes the admin. Use your `PUBLIC_URL`, or `http://localhost:8080` on the server itself if you set none.
-5. Set the FinTS product ID, which bank access needs: open Administration from the account menu in the app. [App settings in config.yaml](docs/configuration.md) describes the setting.
+5. Open Administration from the account menu and set the [FinTS product ID](docs/configuration.md), which bank access needs.
 
-The server listens only on `127.0.0.1:8080` and serves the web app and the API on that port. Other machines reach it through your [reverse proxy](docs/deployment.md#reverse-proxy). For your own PostgreSQL server, another host port, backups and the session passphrase, see [Deployment](docs/deployment.md). To work on the code, see [Development](docs/development.md) and, for the web app, the [Frontend design guide](docs/frontend.md).
+Compose publishes the server only on `127.0.0.1:8080`, so other machines reach it through your reverse proxy.
 
 ## Usage
 
-Open the app in a browser at your `PUBLIC_URL`, or at `http://localhost:8080` on the server itself if you set none. The web app covers setup, sign-in and registration, the Dashboard, Categories, Forecast and Goals pages, and under Settings your profile and password, the theme, colour scheme and other site settings, the CSV export, and your banks: ING logins with the accounts and depots to track, Sync now, automatic sync at a time you choose, and manual banks with their balances. The rest, such as sharing, works through the JSON API under `/api/`, which also serves everything the web app shows:
+| To do this | Open |
+| --- | --- |
+| Add your ING login, choose accounts and depots, sync, import a CSV export | Settings → Banks and sync, explained in [Banking and sync](docs/banking-and-sync.md) |
+| Add a bank the app cannot read and enter its balances | Settings → Banks and sync → Add manual bank |
+| Sort bookings into categories and tag them to a goal | Categories |
+| Set assumptions and planned events | Forecast |
+| Add a savings goal | Goals |
+| Change your name, photo, language or password | Settings → Profile |
+| Change the theme, the colour scheme and the display, export your bookings | Settings → Site settings |
+| Manage users, registration and single sign-on | Administration in the account menu, for admins |
+| Share an account, a depot or a manual account | Only through the API so far: [Sharing](docs/api.md#sharing) |
 
-- Users, sign-in, registration and OIDC, with per-user data: [API](docs/api.md#users-and-sign-in).
-- ING bank logins: store the username and PIN, list the accounts and depots, track them, start Sync now, switch on the daily automatic sync and import an account's CSV export from ING: [Banking and sync](docs/banking-and-sync.md).
-- Net worth overview and history, cash balance, categories and spending, manual accounts, preferences and a CSV export of bookings: [API](docs/api.md#with-a-session).
-- Sharing an account, a depot or a manual account with another user: [Sharing](docs/api.md#sharing).
+Everything the web app shows also comes from the JSON API under `/api/`, described in `backend/openapi/openapi.json` and the [API guide](docs/api.md).
 
-`backend/openapi/openapi.json` describes every route; [API](docs/api.md) adds the conventions, the failure reasons and the typed TypeScript client.
+When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains its result, and a [debug trace](docs/banking-and-sync.md#debug-trace) shows where it stopped.
 
-To check the bank reader without contacting ING, run the offline verifier described in [Development](docs/development.md#offline-verifier). When a bank run fails and its reason does not explain why, start the server with `--debug` to print a FinTS trace of every bank run to its log, as described in [Debug trace](docs/banking-and-sync.md#debug-trace).
+### Guides
+
+| Guide | Read it to |
+| --- | --- |
+| [Deployment](docs/deployment.md) | run the app: settings, updates, reverse proxy, your own PostgreSQL server, backups and the session passphrase |
+| [App settings](docs/configuration.md) | change the FinTS product ID, registration and single sign-on in `config.yaml` |
+| [Banking and sync](docs/banking-and-sync.md) | use a bank login, fix a failed sync and import a bank export |
+| [API](docs/api.md) | write a client: conventions, routes, sharing, failure reasons and the typed TypeScript client |
+| [Development](docs/development.md) | work on the code, run the tests and check the bank reader [without contacting ING](docs/development.md#offline-verifier) |
+| [Frontend design guide](docs/frontend.md) | change the web app |
+| [Architecture](docs/architecture.md) | find your way around the modules |
 
 ## Architecture
 
-The Bun backend reads account data through `lib-fints`. Its opt-in ING transport and offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint. Bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM; the SQL migrations in `backend/drizzle` run on every start. Docker Compose runs the API server in one container and PostgreSQL in another, unless you use your own server. The settings that an admin changes live in `config.yaml` on a volume of the app container. The API server also serves the web app, a mobile-first TanStack Start frontend built from `frontend/`, on the same port. A separate Python ML component is an option, not a plan yet. [Architecture](docs/architecture.md) describes the modules in detail for contributors.
+- **Bank reader:** the Bun backend reads account data through `lib-fints`. The ING transport and an offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint.
+- **Database:** bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM. The SQL migrations in `backend/drizzle` run on every start.
+- **Server:** one container serves the JSON API and the web app on the same port. The web app is a mobile-first TanStack Start frontend, built from `frontend/`.
+- **Deployment:** Docker Compose runs the server in one container and PostgreSQL in another, unless you use your own database server.
+- **Settings:** what an admin changes lives in `config.yaml` on a volume of the app container.
 
 ### Tech stack
 
@@ -74,4 +109,7 @@ The Bun backend reads account data through `lib-fints`. Its opt-in ING transport
 
 ## License
 
-[GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later) for planner code. The [local `lib-fints` patch](backend/patches/lib-fints@1.5.3.patch) modifies Robert Weber’s `lib-fints` 1.5.3 and retains its [LGPL-2.1-or-later license](backend/patches/COPYING.lib-fints). Bun applies the patch on install: it requires an injected transport, keeps wire data out of error output, and preserves exact booking amounts. Other third-party dependencies retain their own licenses.
+[GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later) for the code of Fylgja.
+
+- **`lib-fints`:** the [local patch](backend/patches/lib-fints@1.5.3.patch) modifies Robert Weber's `lib-fints` 1.5.3 and retains its [LGPL-2.1-or-later license](backend/patches/COPYING.lib-fints). Bun applies the patch on install: it requires an injected transport, keeps wire data out of error output, and preserves exact booking amounts.
+- **Other third-party dependencies** retain their own licenses.

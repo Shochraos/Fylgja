@@ -8,7 +8,7 @@ The mark is the letter F drawn as a flow, after the owner's idea of a Sankey dia
 
 ## Rules
 
-- One colour. In the app the mark is `currentColor`; fixed colours appear only in files that a browser or GitHub shows on its own (favicon, README pictures, social preview).
+- One colour. In the app the mark is `currentColor`; fixed colours appear only in files that a browser or GitHub shows on its own (favicon, app icon, README pictures, social preview).
 - One closed, filled path without strokes. Every straight edge sits on a whole unit of the canvas.
 - Each stream keeps its width through its bend, which is a quarter circle.
 - Stream ends are cut square. The mark carries no second tone and no letters besides its own shape.
@@ -27,7 +27,7 @@ One canvas unit is one pixel at the size the drawing is made for.
 - The app shows the large drawing at 20px inside a 32px tile with radius 6 (`size-8 rounded-md`), so the mark sits at (6, 6) of the tile.
 - The favicon is a 16-unit tile with radius 3 that holds the small drawing; the mark fills 12 of its 16 pixels.
 - The app icon is a 512-unit square without rounded corners, because the system cuts its own shape. It holds the large drawing at `translate(96 96) scale(16)`, which makes the mark half the square high.
-- The social preview is 1280 by 640 and shows the sidebar lockup at eight times its size: a tile of 256 with radius 48, the large drawing at scale 8, the wordmark at 128px, a gap of 64, and the baseline 48 below the centre line.
+- The social preview is 1280 by 640 and shows the lockup of the sign-in pages at eight times its size: a tile of 256 with radius 48, the large drawing at scale 8, the wordmark at 128px, a gap of 64, and the baseline 48 below the centre line.
 
 ## Colours outside the app
 

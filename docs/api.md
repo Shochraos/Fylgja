@@ -1,136 +1,1221 @@
 # API
 
-`backend/openapi/openapi.json` describes every route with its request and response schemas. This guide adds the rules that the OpenAPI file does not state.
+`backend/openapi/openapi.json` describes every route, its answers and the names of its request fields. Many request fields and query parameters have no type or limit there. This guide adds them, and the rules that the OpenAPI file does not state.
+
+- **Before your first request:** [conventions](#conventions), [users and sign-in](#users-and-sign-in), [the typed client](#openapi-and-the-typed-client).
+- **Routes:** [sign-in](#setup-and-sign-in-routes), [your user](#your-user), [preferences and page options](#preferences-and-page-options), [bank logins](#bank-logins), [accounts and depots](#accounts-and-depots), [net worth and balances](#net-worth-and-balances), [transactions and export](#transactions-and-export), [categories and spending](#categories-and-spending), [manual banks and accounts](#manual-banks-and-accounts), [forecast](#forecast), [savings goals](#savings-goals), [shares](#shares), [admin only](#admin-only).
+- **Rules behind several routes:** [sharing](#sharing), [automatic goal tags](#automatic-goal-tags).
+- **Lookup:** [reasons](#reasons), [headers and access log](#security-headers-and-access-log).
 
 ## Conventions
 
-All routes answer with JSON under `/api/`, except `GET /api/profile/photo`, which answers the image itself, and `GET /api/export/bookings`, which answers a CSV file. Every request other than `GET` must send `Content-Type: application/json` and an `Origin` header equal to `PUBLIC_URL`. Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`. This also holds for writes without a body: `POST /api/auth/logout`, `DELETE /api/auth/oidc/link`, the admin routes that disable, enable, reset the password of and delete a user, `POST /api/bank-logins/:id/listing`, `POST /api/bank-logins/:id/sync`, `POST /api/bank-logins/:id/recover`, `POST /api/bank-logins/:id/web-sign-in`, `DELETE /api/bank-logins/:id`, `DELETE /api/categories/:id`, `DELETE /api/manual-banks/:id`, `DELETE /api/manual-accounts/:id`, `DELETE /api/manual-accounts/:id/entries/:day`, `DELETE /api/forecast/events/:id`, `POST /api/goals/:id/match`, `DELETE /api/goals/:id`, `DELETE /api/accounts/:id/shares/:userId`, `DELETE /api/depots/:id/shares/:userId`, `DELETE /api/manual-accounts/:id/shares/:userId`, `DELETE /api/profile/photo`, `DELETE /api/preferences/views/:page`, `DELETE /api/accounts/:id` and `DELETE /api/depots/:id`. Amounts are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`, and dates use the form `YYYY-MM-DD`. An item that does not exist, an item you have no access to and a change to an item you only view all answer `notFound`. When a query parameter appears more than once, the API uses its first value, so the array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
+### Requests
+
+- All routes are under `/api/`. They answer with JSON, or with `204` and no body. The exceptions are:
+  - `GET /api/profile/photo`, which answers the image itself;
+  - `GET /api/export/bookings`, which answers a CSV file;
+  - `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, which redirect the browser.
+- Every `POST`, `PUT`, `PATCH` and `DELETE` request must send `Content-Type: application/json` and an `Origin` header equal to `PUBLIC_URL`. This also holds for writes without a body.
+- Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`.
+- A request body may hold up to 64 KiB. The photo upload and the import take up to 3 MiB.
+- When a query parameter appears more than once, the API uses its first value; only the OIDC callback refuses a repeated one. The array types that the OpenAPI description and the typed client allow for query parameters carry no meaning.
+
+### Values
+
+- **Amounts** are strings of minor units with a currency, for example `"amountMinor": "-1234", "currency": "EUR"`.
+- **Dates** use the form `YYYY-MM-DD` and months the form `YYYY-MM`, from `2000-01` to `2099-12`.
+- **Account lists** in an `accounts` parameter are 1 to 20 comma-separated account IDs.
+
+### Refusals that many routes share
+
+A failure answers `{ "error": "<reason>" }`. [Reasons](#reasons) explains every code. The entry of a route lists only the reasons beyond these:
+
+| Reason | Which routes |
+| --- | --- |
+| `signInRequired` | Every route that needs a session. |
+| `passwordChangeRequired` | The same routes, while you must change a temporary password. `GET /api/auth/me`, `POST /api/auth/password` and `POST /api/auth/logout` still work then. |
+| `adminRequired` | The [admin routes](#admin-only). |
+| `originRejected` | Every write. |
+| `internalError` | Every route, when the server fails unexpectedly. |
+| `invalidRequest` | Every write with a wrong content type or body, and every read with a wrong query parameter. |
+
+An item that does not exist, an item you have no access to and a change to an item you only view all answer `notFound`.
+
+Two more reasons mean the same on every route that lists them:
+
+- `runInProgress`: a run or another change of the bank login is in progress on this server.
+- `syncRunning`: something else holds the lock of the bank login or the account in the database.
 
 ## Users and sign-in
 
 The app has users with their own data. Other users cannot see your bank logins, accounts, depots or manual accounts, unless you share an account, a depot or a manual account with them as described in [Sharing](#sharing).
 
-The web app has pages for the first-run setup, sign-in, registration and changing the password. Create the first admin right after the first start. The username takes 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`, and the password 12 to 256 characters.
+### Setup and sessions
 
-The setup works only while no user exists. Sign-in uses the `fylgja_session` cookie. A session ends after 7 days without use and at the latest after 30 days. After 5 failed sign-ins for one username from one address within 15 minutes, further attempts for that username from that address wait until the 15 minutes have passed. A wrong current password, given to change the password or to link an OIDC identity, counts towards the same limit. IPv6 addresses count by their /64 network.
+The web app has pages for the first-run setup, sign-in, registration and changing the password. Create the first admin right after the first start; the setup works only while no user exists.
 
-Registration starts switched off. An admin switches it on or off under Administration → Instance settings or with `PUT /api/admin/settings`. While it is on, anyone who can reach the app can create a local user with `POST /api/auth/register`, and a sign-in through OIDC creates a user for an unknown identity. Both stay closed until the first admin exists. While it is off, only existing users can sign in.
+- **Username:** 3 to 64 characters from lower-case letters, digits, `.`, `_` and `-`. The server trims it and saves it in lower case.
+- **Password:** 12 to 256 characters.
+- **Session:** sign-in uses the `fylgja_session` cookie. A session ends after 7 days without use and at the latest after 30 days.
+- **Failed sign-ins:** after 5 of them for one username from one address within 15 minutes, further attempts for that username from that address wait until the 15 minutes have passed. A wrong current password, given to change the password or to link an OIDC identity, counts towards the same limit. IPv6 addresses count by their /64 network.
+- **At most eight setup, sign-in and registration requests** are handled at a time. A further one answers `tooManyAttempts` at once and can be sent again.
 
-For sign-in through an OpenID Connect provider, register the app with the provider using the redirect URI `<PUBLIC_URL>/api/auth/oidc/callback`, for example `https://finance.example.internal/api/auth/oidc/callback`. Then an admin saves the issuer URL, client ID, client secret and the name for the sign-in button under Administration → Instance settings, which also shows the redirect URI, or with `PUT /api/admin/settings`. The server saves them only after it has read the provider's discovery document. OIDC needs `PUBLIC_URL`. An existing user links their provider identity while signed in with `POST /api/auth/oidc/link`, which asks for the current password of a user who has one. The app never links an identity to a user by email address.
+### Registration
 
-Admins can, under Administration → Users or with the routes under [Admin only](#admin-only):
+Registration starts switched off, and it stays closed until the first admin exists. An admin switches it on or off under Administration → Instance settings or with `PUT /api/admin/settings`.
 
-- make another user an admin or take that role away;
+- **While it is on,** anyone who can reach the app can create a local user with `POST /api/auth/register`, and a sign-in through OIDC creates a user for an unknown identity.
+- **While it is off,** only existing users can sign in.
+
+### OIDC
+
+To let users sign in through an OpenID Connect provider:
+
+1. Set [`PUBLIC_URL`](deployment.md#settings-in-env), which OIDC needs.
+2. Register the app with the provider. The redirect URI is `<PUBLIC_URL>/api/auth/oidc/callback`, for example `https://finance.example.internal/api/auth/oidc/callback`. Once `PUBLIC_URL` is set, Administration → Instance settings shows it too.
+3. As an admin, save the issuer URL, client ID, client secret and the provider name, which the sign-in button shows, under Administration → Instance settings or with `PUT /api/admin/settings`. The server saves them only after it has read the provider's discovery document.
+
+An existing user links their provider identity while signed in with `POST /api/auth/oidc/link`. The app never links an identity to a user by email address.
+
+### What admins can do
+
+Admins manage users under Administration → Users or with the routes under [Admin only](#admin-only). They can:
+
+- make a user an admin or take that role away, their own included;
 - disable and enable users; disabling ends their sessions;
-- reset a user's password: the answer shows a temporary password once, and the user must change it at the next sign-in;
-- delete a user together with every bank login they hold and every account, depot and manual account they own. An account that another user co-owns stays with that user, as described in [Sharing](#sharing). This is refused while a run or another change uses one of these logins.
+- reset a user's password, which ends their sessions: the answer shows a temporary password once, and the user must change it at the next sign-in;
+- delete a user together with every bank login they hold and every account, depot and manual account they own. An account that another user co-owns [stays with that user](#joint-accounts-and-their-bank-login).
 
 At least one enabled admin always remains, and admins cannot disable or delete themselves.
 
 ## Routes
 
-### Without a session
+Each route lists its parts in the same order: the request, the answer, the rules and the refusals. A part that has nothing to add is left out. A request without a body or parameters has no Request line, and a write that takes no body says so.
 
-These routes need no session:
+### Setup and sign-in routes
 
-- `GET /api/health` answers `{ "ok": true }`.
-- `GET /api/setup` says whether the first admin is still missing; `POST /api/setup` creates the first admin and signs in. Body: `{ "username", "password", "displayName"? }`.
-- `GET /api/auth/options` says whether registration and OIDC are available.
-- `POST /api/auth/login` signs in with `{ "username", "password" }`. `POST /api/auth/register` creates a local user and signs in with `{ "username", "password", "displayName"? }`. The server handles at most eight setup, sign-in and registration requests at a time; a further one answers `tooManyAttempts` at once and can be sent again.
-- `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback` sign in through the OIDC provider.
+These routes need no session.
 
-### With a session
+#### `GET /api/health`
 
-These routes need a session:
+- **Answer:** `{ "ok": true }`.
 
-- `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/password` sign out, show the signed-in user and change the password. The password change takes `{ "current"?, "next" }`, where `current` is the present password. It is not needed for a user without a password or after an admin reset the password. `GET /api/auth/me` answers `{ "user", "hasPhoto", "preferences" }`: `hasPhoto` says whether you uploaded a profile photo, and `preferences` holds all seven preferences, stored or default: `locale` (`en-DE` by default, `en-GB`, `en-US` or `de-DE`), `weekStart` (`monday` or `sunday`), `theme` (`system`, `light` or `dark`), `colourScheme` (`mono`, `kanagawa`, `catppuccin`, `nord`, `gruvbox`, `rose-pine` or `petrol`), `startPage` (`dashboard`, `categories` or `forecast`), `hideAmounts` and `compactTables` (both `false` by default). It still answers while you must change a temporary password. Every `user` in an answer also shows `passwordChangedAt`, the time of the last password change, or `null` when it is unknown.
-- `PATCH /api/profile` changes your display name with `{ "displayName" }` under the rules of registration and answers `{ "user" }`. `PUT /api/profile/photo` saves your profile photo with `{ "contentType", "data" }`: `contentType` is `image/png` or `image/jpeg` and must match the image, and `data` is the image as standard base64 with padding, without a `data:` prefix, line breaks or spaces. The image holds 1 to 2,097,152 bytes and is stored as uploaded, metadata included; the whole request body may hold up to 3 MiB instead of the usual 64 KiB. `GET /api/profile/photo` answers your photo with its content type and `Content-Disposition: inline`, or `notFound`. `DELETE /api/profile/photo` removes it and needs no body. Both writes of the photo answer `204` without a body, the delete also when there was no photo. Nobody can read another user's photo.
-- `PATCH /api/preferences` changes one or more of the seven preferences listed under `GET /api/auth/me`, for example `{ "theme": "dark" }`, and answers `{ "preferences" }` with all seven; fields you leave out keep their values. `GET /api/preferences/views/:page` answers `{ "options", "defaultLayout" }`: the saved view options of `dashboard`, `categories` or `forecast` with each field that is missing or no longer valid at its default, and the page's default card layout; any other page answers `notFound`. `PUT /api/preferences/views/:page` replaces them with the whole object and answers it as saved. For `dashboard` that is `panelOpen`, `showProjection`, `shadeWeekends`, `countInvestments` and `subtractCreditCards` (all `true` by default), `showPreviousMonth` (`false` by default; a `compareLastMonth` that Fylgja 1.0 saved is ignored), `history` (`6m`, `12m` by default, `24m` or `all`, which means 36 months), and `trendAccounts`: `null` by default for the owned checking accounts, as in `GET /api/cash-balance`, or 1 to 20 IDs of accounts you can see, all in one currency, saved lowercased and once each. An account you cannot see answers `notFound`; a read leaves out accounts you can no longer see and answers `null` when none is left. For `categories` it is `panelOpen` and `groupSmallShares` (both `true`) and `includePending` (`false`). For `forecast` it is `panelOpen` (`true`), `horizon`, the months the forecast lists after the current one, a whole number from 1 to 36 (12 by default), and `calendarEntries`, the booked entries the calendar shows (`recurring` by default, or `all`). Every page also has `layout`, `null` by default, which means the page's default layout as `defaultLayout` gives it; a page whose layout was never edited keeps `null` and follows later changes of the default. Otherwise `layout` is `{ "cards", "narrow" }`: `cards` holds up to 24 cards, each with an `id` (1 to 40 of `a-z`, `0-9` and `-`, unique on the page), a `type` the page has (`dashboard`: `cashBalance`, `netWorth`, `banks`, `comingUp`, `recentTransactions`, `account`, `depot`, `monthSpending`, `category`, `toSort`, `netWorthForecast`; `categories`: `spendingCharts`, `transactions`; `forecast`: `summary`, `months`, `calendar`), the column `x` (0 to 9), the row slot `y` (0 to 23, an order rather than a height), the width `w` in columns (1 to 10, `x + w` at most 10) and the size `step` (0 to 2); `narrow` lists the same ids once each in their one-column order. A card that is not in `cards` is hidden. Each type shows at most once, except `account`, `depot` and `category`: up to 10 cards of each, every one with the ID of a different item in the field named after its type (saved lowercased; no other type has that field). `account` takes a bank account you own, `depot` a depot you can see and `category` one of your own categories, but not the built-in Transfer. Two cards in the same row slot may not share a column. Anything else answers `viewOptionsInvalid`, and a card on any other account, depot or category answers `notFound`. A read leaves out cards of a type the page no longer has and cards on an account you no longer own, a depot you can no longer see or a category that no longer exists, from `cards` and `narrow` alike, and reads a stored layout that is no longer valid as `null`. Options that Fylgja 1.0 saved with `sections` read as the default dashboard layout without Recent transactions or Coming up where 1.0 had switched them off; a write with `sections` answers `viewOptionsInvalid`. `DELETE /api/preferences/views/:page` resets the page to its defaults, needs no body and answers `204`.
-- `GET /api/export/bookings` downloads the booked bookings of every account you own or co-own as `fylgja-bookings-<YYYY-MM-DD>.csv`, named after today in Europe/Berlin, with `Content-Type: text/csv; charset=utf-8`. Accounts you only view, pending entries and manual accounts are left out. The file is UTF-8 with a byte order mark, separates fields with commas, ends lines with CRLF and quotes every field. Its columns are `account,iban,booking_date,value_date,amount,currency,description,bank_reference,category`: `iban` is the full IBAN, `amount` is a decimal with a point and as many places as the currency has (`-12.34` EUR, `1234` JPY, `1.234` KWD), and `category` is the name of your own category, or empty when you assigned none; another owner's categories never appear. A text field that starts with a tab, a carriage return or a line feed, or whose first non-whitespace character is `=`, `+`, `-`, `@` or their fullwidth forms `＝`, `＋`, `－`, `＠`, gets a leading `'`, so a spreadsheet does not run it as a formula. Without owned accounts the file holds the header row only.
-- `POST /api/auth/oidc/link` starts linking the OIDC identity and answers `{ "url" }`, the provider address to open in the browser. Its body is `{ "current"? }`, where `current` is the present password; a user without a password sends `{}`. A wrong or missing one answers `currentPasswordRejected` and counts like a failed sign-in. `DELETE /api/auth/oidc/link` unlinks the identity and needs no body.
-- `GET /api/accounts` lists the accounts and depots you can see.
-- `GET /api/accounts/:id/bookings`, `GET /api/accounts/:id/pending`, `GET /api/accounts/:id/balances` and `GET /api/accounts/:id/runs` show the bookings, the pending entries, the booked balances and the recent runs of one account.
-- `POST /api/accounts/:id/import` imports your bank's export file of an account that a bank login you hold syncs, with `{ "file" }`: the raw file as standard base64 with padding, at most 2 MiB (2,097,152 bytes) once decoded; the whole request body may hold up to 3 MiB. Only ING account CSV exports are read. The server checks the whole file before it stores anything and stores only closed days: rows dated today or later in Europe/Berlin are left out. For an account without a read yet, the file becomes its first read: the server stores every row, the balance at the file's last stored day and a checkpoint on that day, and the next sync continues from there; the file must reach the first day that sync would ask for. For an account with reads, it stores only the rows dated before the account's first covered day: the file must reach the day before it, and its balance there must equal the balance the stored bookings imply. It answers `200` with `{ "added", "skipped", "from", "to" }`: the bookings added, the file rows not stored, and the first and last day stored, both `null` when nothing was stored, as when the same file comes again. Imported bookings are ordinary bookings, and an import does not count as a sync in `lastRun` or `lastCompleteSync`; `GET /api/accounts/:id/runs` lists it with `kind` `import`. Co-owners who do not hold the login, viewers and everyone else get `notFound`. It answers `runInProgress` while a run of the login is in progress and `syncRunning` while another change uses the account.
-- `GET /api/depots/:id/statements`, `GET /api/depots/:id/statements/:statementId` and `GET /api/depots/:id/latest` show the saved snapshots of one depot and their holdings.
-- `GET /api/bank-logins` lists your bank logins and `GET /api/bank-logins/:id` shows one with its current run, its last run, its online banking sign-in state `webSignIn` and its tracked accounts and depots. `POST /api/bank-logins` adds one with `{ "bank": "ing", "label", "username", "pin", "sync"? }`; the server stores the username and PIN sealed and never returns them. A user holds at most 20 bank logins. Every login shows its automatic sync as `"sync": { "enabled", "time" }`, where `time` is a daily time `HH:MM` from `00:00` to `23:59`, Europe/Berlin wall time. `sync` on create needs both fields; without it the login starts with `{ "enabled": false, "time": "06:00" }`. `PATCH /api/bank-logins/:id` renames it with `{ "label" }`, changes its automatic sync with `{ "sync": { "enabled"?, "time"? } }`, or does both; it needs at least one of `label` and `sync`, `sync` needs at least one of its fields, and a field you leave out stays as it is. A `sync` that lacks a field it needs, has a wrong or extra field or is not an object, and a `PATCH` body with neither `label` nor `sync`, answer `invalidRequest`. `PUT /api/bank-logins/:id/credentials` replaces the username and PIN with `{ "username", "pin" }` and lifts an authentication halt, and `DELETE /api/bank-logins/:id` deletes it with its depots and its accounts and their history, except accounts that another user co-owns. [Bank logins and Sync now](banking-and-sync.md#bank-logins-and-sync-now) walks through them.
-- `POST /api/bank-logins/:id/listing` and `POST /api/bank-logins/:id/sync` start a background run and answer `202` with the login; poll `GET /api/bank-logins/:id` until `run` is `null`. `POST /api/bank-logins/:id/recover` closes an interrupted run; the login then stays halted until you press Done with `POST /api/bank-logins/:id/web-sign-in` after signing in at ing.de, or save its credentials again with `PUT /api/bank-logins/:id/credentials`. `POST /api/bank-logins/:id/web-sign-in` is Done: it confirms that you signed in to ING online banking, restarts the 90-day timer in `webSignIn` and lifts an authentication halt, and answers `200` with the login. These four need no body.
-- `GET /api/bank-logins/:id/listing` shows the accounts and depots of the last listing with `listedAt`, and for each entry its IBAN or depot number, currency, the kind the bank gave, whether the app supports it and whether you already track it, which means that you own an account with that IBAN that a bank login syncs, or own a depot with that number. Before the first listing it answers `{ "listedAt": null, "entries": [] }`. `POST /api/bank-logins/:id/accounts` tracks an account of that listing with `{ "iban", "displayName", "kind"? }` and `POST /api/bank-logins/:id/depots` tracks a depot with `{ "depotNumber", "displayName" }`; both answer `201` with `{ "id" }`. `kind` is `checking`, `savings` or `creditCard`; it is required when the bank gave none, and ING gives none today. A login holds at most 10 accounts and 10 depots. If you own an account with that IBAN and bank code that no bank login syncs any more, tracking attaches that account to the login instead of adding a new one, as described in [Sharing](#sharing). The next sync reads a newly tracked account from 88 days before today, one day inside ING's 90-day lookback, which counts today. Tracking answers `syncRunning` while another change uses the login.
-- `PATCH /api/accounts/:id` renames an account or sets its kind with `{ "displayName"?, "kind"? }`, and `PATCH /api/depots/:id` renames a depot with `{ "displayName"? }`. A new name or kind shows for everyone with access. `DELETE /api/accounts/:id` removes an account for you. While another user co-owns it, only your access and your categories and goal tags on its bookings go, your goals on it lose their account, and if your bank login syncs the account, it is also detached from that login. The last owner's call deletes the account with all of its bookings, balances and runs, for its viewers too. `DELETE /api/depots/:id` stops tracking a depot and deletes its snapshots, for its viewers too. Both deletes need no body. All four answer `204` without a body. The deletes are refused with `runInProgress` while a run of the item's bank login is in progress and with `syncRunning` while another change uses that login. Only an owner may change or delete an item, so co-owners of an account may; viewers and everyone else, admins included, get `notFound`. In `GET /api/accounts`, every item shows its `displayName` (the internal key until you name it), its `role` (`owner` or `viewer`), `sharedBy`, `synced` and `loginId`, and every account also its `accountKind`. `sharedBy` is `{ "username", "displayName" }` of the user who shared the item with you, or `null` for an item you track yourself or whose sharer was deleted. `synced` is `false` for an account that no bank login syncs any more and always `true` for a depot. `loginId` is the ID of the bank login that syncs the item, but only when you hold that login; otherwise it is `null`.
-- `GET /api/overview` groups your items by bank login: each group shows the login state as in `GET /api/bank-logins/:id` without its `accounts` and `depots` lists, `lastCompleteSync` (the oldest last complete sync among its items, `null` when one of them never synced or the group has no items), `subtotals` per currency and its `items`. An account shows its `balance`, the booked balance the bank gave at its last read (it includes that day's bookings), with `observedAt`, its `afterPending`, that balance plus every pending entry stored at its last read whatever the entry's date (`null` when it has none), its `monthChange` since the end of last month and `through`. An account also shows `coveredFrom`, the first day of the fully read range that ends at `through` (`null` before its first read), and `synced` as in `GET /api/accounts`. A depot shows its `value` with `statementDate`, `paidIn`, `gain` and `monthChange`. Every item shows its `role` and `sharedBy` as in `GET /api/accounts`. Items you own that no bank login of yours syncs, such as a joint account that another user syncs or an account that no login syncs any more, follow the login groups with one group per bank code: `{ "id": null, "login": null, "bankCode", "lastCompleteSync", "subtotals", "items" }`. They count like any other item you own, so the bank and manual subtotals still add up to the net worth. Items you only view, accounts, depots and manual accounts alike, appear under `shared` in one group per user who shared them, `{ "sharedBy", "items" }`, ordered by username with `"sharedBy": null` (a deleted sharer) last. They never count. `netWorth` gives per currency the `total`, `afterPending` (the total plus the pending entries of the counted accounts in that currency, `null` when none of them has any), `changeSinceMonthEnd` and the `split` into `cash`, `savings`, `investments`, `liabilities` and `other`, plus `missing` (counted items without a current figure) and `changeMissing` (counted items without a figure now or at the last month end, or a depot not read since then). Query: `investments` and `liabilities`, each `true` (default) or `false`; `false` leaves that bucket out of the totals, the split and the subtotals, and its items stay listed with `counted: false`. A missing figure is `null`, never zero. The manual accounts you own appear under `manual`: one group per manual bank in creation order, banks without accounts included, then, when there are any, one group with `"bank": null` for the accounts under no listed bank. Each group shows `bank` as `{ "id", "name" }`, `lastEntryDay` (the newest entry day in the group, `null` without entries), `subtotals` and its `items`; a manual item shows `accountKind`, its `balance` from its newest entry with that entry's `day`, `paidIn` and `gain` for `securities` only, and `monthChange`, which counts an unchanged balance as zero. Manual accounts count in `netWorth` like your own bank accounts.
-- `GET /api/net-worth/history` answers the net worth at the end of each of the last `months` months (1 to 36, default 12), oldest first, and today as the last point: `{ "points": [{ "day", "totals": [{ "currency", "amountMinor" }], "missing" }] }`. A counted item without a figure for a point is listed in `missing`: at a month end, an account outside the days its bank reads cover, a depot whose newest statement from that day or the 6 days before is missing or has no value, or a manual account without an entry on or before that day; today, an account without a current balance, a depot whose newest statement is missing or has no value, or a manual account without entries. It takes `investments` and `liabilities` like the overview.
-- `GET /api/cash-balance` answers the summed end-of-day balance of the chosen accounts for each day of `month` (`YYYY-MM`, default the current month) in `days` and of the month before in `previousDays`, plus `current`, the sum of their current balances with the oldest `observedAt` (`null` when any chosen account has no current balance). Its `afterPendingMinor` adds the stored pending entries of those accounts and is `null` when none of them has any; `days` and `previousDays` never include pending entries. `accounts` takes 1 to 20 comma-separated account IDs and defaults to your own checking accounts; an ID you cannot read answers `notFound`, and accounts in more than one currency answer `invalidRequest`. A day is `null` when any chosen account has no balance for it; with no account chosen, `currency`, `current` and every day are `null`.
-- `GET /api/categories` lists your categories as `{ "categories": [{ "id", "name", "hue", "builtIn" }] }`: the built-in Transfer (`"builtIn": "transfer"`) first, then your own by name. Categories belong to you alone: co-owners of an account sort its bookings separately, and nobody else sees them. `POST /api/categories` adds one with `{ "name", "hue" }` and answers `201` with `{ "id" }`. The name follows the rules of a display name, must differ from your other category names regardless of case, and cannot be `Transfer` or `Uncategorized`; `hue` is a whole number from 0 to 359, the hue of the category's colour; the theme picks its lightness and chroma. You hold at most 100 categories of your own. `PATCH /api/categories/:id` changes `{ "name"?, "hue"? }`, at least one of the two, and `DELETE /api/categories/:id` deletes the category and returns its bookings to Uncategorized; it needs no body. Both answer `204` without a body. Transfer cannot be changed or deleted.
-- `PUT /api/categories/assignments` puts bookings into one of your categories with `{ "bookings": ["<booking ID>", …], "categoryId" }` and answers `204` without a body; `"categoryId": null` returns them to Uncategorized. It takes 1 to 500 booking IDs, each counted even when repeated, of bookings on accounts you own. If one booking or the category is not yours, it answers `notFound` and changes nothing. Pending entries cannot be categorised. In `GET /api/accounts/:id/bookings`, each booking shows your `categoryId`, which is `null` when you gave it none or only view the account. Assignments survive every sync.
-- `GET /api/spending` answers what your own accounts spent per category from `from` to `to` (`YYYY-MM-DD`, both required and both included, at most 366 days), placed by booking date: `{ "totals": [{ "currency", "categoryId", "pending", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "pending", "incomeMinor", "count" }] }`. `spentMinor` is the net outflow of a category, so a refund reduces it. `"categoryId": null` is Uncategorized and counts only outgoing bookings. Transfer is left out, and so is a total of zero; totals are per currency and never converted. `GET /api/spending/monthly` takes `from` and `to` as `YYYY-MM` (at most 36 months) and answers `{ "months": [{ "month", "totals" }] }` with every month of the range in order, an empty one with `"totals": []`. Both take `accounts`, 1 to 20 comma-separated IDs of accounts you own; any other ID answers `notFound`, and without `accounts` the totals cover every account you own. Both also take `pending`, `false` (default) or `true`; with `true`, outgoing pending entries are added as Uncategorized totals with `"pending": true`. A pending entry counts on today in Europe/Berlin, whatever its booking or value date, so only a period or month that holds today includes pending entries. Each total also shows `count`, the number of bookings, and with `pending=true` pending entries, summed into it; for Uncategorized only the outgoing ones. `uncategorizedIncome` holds what Uncategorized leaves out: per currency and `pending`, the sum of incoming uncategorised bookings as a positive `incomeMinor`, and `count`, the number of those bookings with an amount above zero. With `pending=true`, incoming pending entries count there with `"pending": true`, on the same day rule. A sum of zero is left out, the list is sorted by currency with booked before pending, and it is always present, `[]` when nothing came in; categorised inflows stay in their category's net, and Transfer never appears. The monthly answer has no such field.
-- `GET /api/transactions` lists the booked and pending entries of the accounts you own or co-own, one page at a time: `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "pending" } }`. A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "goal" }`, where `categoryId` is your own category or `null` and `goal` the savings goal you have it tagged to as `{ "id", "source" }` or `null`; a pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`, whose two dates can be `null`. A booked entry's day is its booking date. A pending entry counts on today in Europe/Berlin, whatever its booking or value date, and the answer keeps both dates as the bank gave them, so a period that does not hold today lists no pending entry. `from` and `to` (`YYYY-MM-DD`, both or neither, both included, at most 366 days) keep the entries of those days; without them every day counts. `accounts` takes 1 to 20 comma-separated IDs of accounts you own or co-own; any other ID answers `notFound`, and without it every such account counts. `search` (1 to 100 characters after trimming) keeps the entries whose description contains it, ignoring case and taking `%`, `_` and `\` literally; an entry without a description never matches. `filter` is `all` (default), `uncategorized` (booked entries you have not put into a category; Transfer counts as a category) or `pending`. `sort` is `newest` (default) or `oldest`: by day, and on the same day pending entries come first for `newest`; further ties list booked entries by descending booking ID and pending entries by account ID, then position, and `oldest` is the exact reverse of `newest`. `limit` takes 1 to 50 (default 10) and `page` 1 to 10000 (default 1); a page past the end answers an empty `transactions`. `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are; `all` includes pending entries. `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that you have not put into a category, whatever the other parameters are. Accounts you only view and manual accounts are left out.
-- `GET /api/manual-accounts` lists your manual banks and the manual accounts you own or view, each in creation order: `{ "banks": [{ "id", "name" }], "accounts": [{ "id", "role", "sharedBy", "bankId", "displayName", "kind", "currency", "latest" }] }`. A manual account holds balances that you enter yourself, for a bank the app cannot read. `role` and `sharedBy` are as in `GET /api/accounts`. `bankId` is `null` for an account under no bank and for an account you only view, and `latest` is the newest entry as `{ "day", "amountMinor", "paidInMinor" }` or `null` before the first one.
-- `POST /api/manual-banks` adds a manual bank with `{ "name" }` and answers `201` with `{ "id" }`; the name follows the rules of a display name, and two banks may share a name. `PATCH /api/manual-banks/:id` renames it with `{ "name" }`, and `DELETE /api/manual-banks/:id` deletes it with its accounts and their entries; it needs no body. You hold at most 20 manual banks.
-- `POST /api/manual-accounts` adds a manual account with `{ "bankId"?, "displayName", "kind", "currency" }` and answers `201` with `{ "id" }`. `bankId` is the ID of one of your manual banks, or `null` or absent for no bank; `kind` is `checking`, `savings`, `securities`, `creditCard` or `cash`, and `currency` is a code of three capital letters such as `EUR`. `PATCH /api/manual-accounts/:id` renames it or sets its kind with `{ "displayName"?, "kind"? }`, and `DELETE /api/manual-accounts/:id` deletes it with its entries; it needs no body. You own at most 50 manual accounts.
-- `GET /api/manual-accounts/:id/entries` lists every entry of a manual account, newest first: `{ "entries": [{ "day", "amountMinor", "paidInMinor" }] }`. `PUT /api/manual-accounts/:id/entries/:day` saves the balance on that day with `{ "amountMinor", "paidInMinor"? }` and replaces an entry of the same day. `DELETE /api/manual-accounts/:id/entries/:day` deletes the entry of that day and needs no body. `amountMinor` is a string of minor units without leading zeros, `+` or `-0`, at most 10^15 in absolute value; `paidInMinor`, the amount you paid in, follows the same rule, must not be negative and is only taken for `securities`. The day must lie between 1900-01-01 and today in Europe/Berlin: `PUT` answers `dayInvalid` for a well-formed `:day` outside that range. A malformed `:id` or `:day` answers `notFound`, and so does `DELETE` for a day outside 1900-01-01 to today or a day without an entry. An account holds at most 2000 entries.
-- `PUT /api/manual-banks/:id/balances` saves the balances of several accounts of one manual bank for one day with `{ "day", "entries": [{ "accountId", "amountMinor", "paidInMinor"? }] }`, 1 to 50 entries and each account at most once. It saves all of them or none: an account outside that bank answers `notFound`. All manual writes answer `204` without a body, except the two that add a bank or an account.
-- `GET /api/forecast/events` lists your planned events by `day`, then `name`, then `id`: `{ "events": [{ "id", "name", "day", "amountMinor", "currency", "repeat" }] }`. A planned event is an amount you expect once or every year, such as a tax refund or an insurance premium, and belongs to you alone: co-owners and viewers never see it. `POST /api/forecast/events` adds one with `{ "name", "day", "amountMinor", "currency", "repeat" }` and answers `201` with `{ "event" }`. The name follows the rules of a display name; `day` is a date from 1900-01-01 on; `amountMinor` is a string of minor units in canonical form, not zero and at most 10^12 in absolute value, negative for money that leaves; `currency` is a code of three capital letters; `repeat` is `once` or `yearly`. A yearly event repeats on the same month and day from `day` on, and on 28 February in years without a 29 February. You hold at most 200 planned events. `PATCH /api/forecast/events/:id` changes one or more of these fields, keeps the others, and answers `200` with `{ "event" }`; `DELETE /api/forecast/events/:id` deletes the event, needs no body and answers `204`. An unknown field, a `repeat` outside its list and a change of nothing answer `invalidRequest`.
-- `GET /api/forecast/assumptions` answers your forecast assumptions as `{ "assumptions": { "spendingBasis", "monthlyIncomeMinor", "investmentReturn", "cashWarningMinor" } }`, stored or default, and `PUT /api/forecast/assumptions` replaces them with all four fields and answers `200` with them as saved. `spendingBasis` is `lastMonth`, `3m` (default) or `12m`. `monthlyIncomeMinor` is a string of minor units from 0 to 10^12, or `null` (default) to take the income of the spending basis. `investmentReturn` is the nominal yearly return in percent as a decimal string in canonical form, without leading or trailing zeros, `+` or `-0`, from -50 to 50 with at most two decimal places, for example `"5.25"`; it is `"0"` by default and answered exactly as saved. `cashWarningMinor` is a string of minor units from 0 to 10^12, or `null` (default) for no warning. The amounts are in the currency of the forecast. A wrong or missing amount answers `amountInvalid`; any other wrong, missing or unknown field answers `invalidRequest`.
-- `GET /api/forecast` forecasts your net worth and cash month by month from your booked history, your monthly payments, your planned events and your assumptions; nothing is stored, every answer is computed from your data at that moment. It needs at least 2 complete months of history: until then it answers `{ "status": "notEnoughHistory", "completeMonths", "requiredMonths": 2 }`, and so do `GET /api/forecast/days` and `GET /api/forecast/upcoming`. The cash accounts are the `accounts`, 1 to 20 comma-separated IDs, and default to the checking accounts you own that a bank login syncs. An ID you cannot read answers `notFound`; an account you only view, an account no login syncs any more, or accounts in more than one currency answer `invalidRequest`. A complete month is a month before the current one that every cash account was read through from its first to its last day, and the history is the newest run of complete months, at most 12. Their currency is the forecast's: bookings, items and planned events in other currencies are left out. Income and spending come from the booked entries of the accounts you own or co-own that a login syncs, each from its first fully read month on, with your own categories and without Transfer: a category's net counts as income when positive and as spending when negative, an uncategorised inflow as income and an uncategorised outflow as spending. `months` takes 1 to 36 (default 12), and `investments` and `liabilities` count as in `GET /api/overview`. The answer is `{ "status": "ready", "currency", "today", "firstMonth", "start", "missing", "bases", "basis", "assumptions", "incomeMinor", "spendingMinor", "savedMinor", "months", "summary", "recurring", "plannedEvents" }`. `firstMonth` (`YYYY-MM`) is the month of the earliest day from which a cash account was read without a gap, and the earliest month `GET /api/forecast/days` takes. `start` is `{ "netWorthMinor", "cashMinor", "investmentsMinor" }`: today's net worth in the forecast currency as the overview counts it, the cash accounts' current balance and the investments; items in the forecast currency without an amount are left out and listed by ID in `missing`. `bases` lists `lastMonth`, `3m` and `12m` as `{ "basis", "available", "incomeMinor", "spendingMinor" }`, the averages over the newest 1, 3 or 12 history months, `null` with fewer months; `basis` is the one used, your `spendingBasis` or else the longest available one. `incomeMinor` is your `monthlyIncomeMinor` or else the basis income, `spendingMinor` the basis spending and `savedMinor` their difference. `months` lists the current month (`"current": true`, from today to its end) and the next `months` months as `{ "month", "current", "netWorthMinor", "changeMinor", "lowMinor", "highMinor", "investmentGrowthMinor", "cashStartMinor", "cashEndMinor", "cashByDayMinor", "cashLow": { "day", "amountMinor" }, "belowWarning", "plannedEvents" }`: the net worth at the month end, its change over the month and a likely range from the spread of the monthly history, the growth of today's investments at `investmentReturn` compounded monthly, the cash at the month's start and end, the cash at the end of each projected day of the month, oldest first (the days after today in the current month, so none on its last day), and its earliest lowest day, whether that day is below `cashWarningMinor`, and the number of planned events in the month. `summary` is `{ "netWorthMinor", "changeMinor", "lowMinor", "highMinor", "savedPerMonthMinor", "investmentGrowthMinor", "lowestCash" }` at the last month's end, with the lowest cash day of the whole forecast. `recurring` lists the monthly entries found as `{ "id", "accountId", "kind", "name", "amountMinor", "dayOfMonth", "cash" }`: bookings with the same counterparty, else description, on one account in one direction, once a month for at least the last 3 months, with similar amounts and days, seen this month or last month. `kind` is `transfer` when any of them is in Transfer, else `income` or `payment`, and `cash` tells whether the entry is on a cash account. `plannedEvents` lists your planned events as `GET /api/forecast/events` does.
-- `GET /api/forecast/days` answers `{ "status": "ready", "currency", "month", "startMinor", "days": [{ "day", "booked", "cashMinor", "entries" }], "lowest" }` with every day of `month` (`YYYY-MM`, default the current month, from `firstMonth` of `GET /api/forecast` to 36 months ahead; an earlier or later month answers `invalidRequest`). `booked` is `true` up to and including today. `cashMinor` is the cash at the end of the day: before today the booked balance as in `GET /api/cash-balance`, `null` when one of the cash accounts has none for that day; today the accounts' current balance, `cashMinor` of `start`; after today the projected cash. `startMinor` is the cash at the end of the day before the month, `null` when unknown. `lowest` is `{ "day", "amountMinor" }` of the earliest day with the lowest known cash, in the current month only of the days after today, or `null`. Up to today `entries` lists the booked entries of the cash accounts in the forecast currency on their booking date and the planned events of the day, and after today the entries expected that day. `GET /api/forecast/upcoming` answers `{ "status": "ready", "currency", "entries", "nextIncome" }`: the next `limit` (1 to 20, default 5) entries from tomorrow on, and the first `income` entry of the next 36 months, or `null`; planned events never count as income. An entry is `{ "day", "kind", "name", "amountMinor", "accountId", "sourceId" }`: a monthly entry on a cash account with its `kind` and account, or a planned event with `"kind": "planned"` and `"accountId": null`; `sourceId` is the ID of the `recurring` entry or of the planned event. A booked entry has its own amount and the counterparty as its name, else the description, else an empty text, and `sourceId` is the ID of the booking. Its `kind` is that of the monthly entry it belongs to, as found at the end of its month, at the end of one of the next two months or today: `transfer` when it is one at any of these times, else the kind found first. It is `other`, which only `GET /api/forecast/days` answers, when it belongs to none. Both take `accounts` as `GET /api/forecast` does.
-- `GET /api/goals` lists your savings goals with their figures today, active ones first, then by name regardless of case, then by `id`: `{ "goals": [{ "id", "name", "kind", "currency", "targetMinor", "targetDay", "startingMinor", "createdDay", "archived", "account", "status", "savedMinor", "remainingMinor", "thisMonthMinor", "neededPerMonthMinor", "paceMinor", "shortfallMinor", "reachMonth", "planMinor", "tags", "rule" }] }`. Goals belong to you alone: co-owners and viewers of an account never see them. Nothing but the goal and its tags is stored; every figure is computed from your bookings and balances at that moment, and one that does not apply is `null`.
-  - `kind` says what counts. `balance` is the booked balance of one bank or manual account you own, `account` is `startingMinor` plus the tagged bookings on one bank account you own, and `elsewhere` is `startingMinor` plus the tagged payments on any bank account you own, where money that leaves an account adds and money that comes in subtracts. `account` is `{ "id", "displayName", "source" }` with `source` `bank` or `manual`, or `null` for `elsewhere` and once you no longer own the account.
-  - `status` is `unavailable` when the account is gone, or when a `balance` goal's account has no balance yet; every figure is then `null`. Else it is `reached` when `savedMinor` is at least `targetMinor`, `overdue` after `targetDay`, `behind` or `onTrack` with a target day, and `open` without one.
-  - `savedMinor` is what counts now, `remainingMinor` what is missing to the target, never negative, and `thisMonthMinor` the change since the end of last month, `0` when that balance is not known. `neededPerMonthMinor` is what to save each month, from the end of last month, over the current month and every later one that ends by `targetDay`, rounded up. It is `null` without a target day, after it and once the goal is reached.
-  - `paceMinor` is the average change per month over the last three complete months, rounded half away from zero. With tagged bookings it starts with the month of the goal's creation or of its first tagged booking, whichever is earlier; for a balance it takes the months whose start and end balance are known. It is `null` without such a month.
-  - `planMinor` is where a straight line, by days, from the amount on the day before `createdDay` to the target on `targetDay` stood at the end of last month, rounded down; when that first amount is not known, the line starts on the first later day with a known one. When that amount was already above the target, the plan is the target itself. The goal is `behind` when it had saved less by then. `planMinor` is `null`, and the goal `onTrack`, while it has not existed for all of last month or the balance at its end is not known.
-  - `shortfallMinor`, only for a goal that is `behind` and has a pace, is what is missing on `targetDay` at that pace. `reachMonth`, only for an `open` goal with a positive pace, is the first month (`YYYY-MM`) that ends with the target reached at that pace, or `null` when that is more than 100 years away.
-  - `tags` counts the tagged bookings as `{ "user", "rule" }`, by who tagged them, and `rule` is `active` once you tagged two bookings of the same payment (same account, same direction, same counterparty, else description) and `notEnoughTags` before. While it is `active`, matching bookings are [tagged for you](#automatic-goal-tags). Both are `null` for `balance`.
-- `POST /api/goals` adds a goal and answers `201` with `{ "id" }`. The body depends on the kind: `{ "kind": "balance", "accountId", "name", "targetMinor", "targetDay" }`, `{ "kind": "account", "accountId", "startingMinor", "name", "targetMinor", "targetDay" }` or `{ "kind": "elsewhere", "currency", "startingMinor", "name", "targetMinor", "targetDay" }`. The name follows the rules of a display name; `targetMinor` is a string of minor units from 1 to 10^12 and `startingMinor`, what you saved already, one from 0 to 10^12; `targetDay` is a day from today in Europe/Berlin to 2099-12-31, or `null` for none; `currency` is a code of three capital letters, and the other two kinds take the currency of their account. An account you do not own answers `notFound`, and so does a manual account for `account`. You hold at most 50 goals, archived ones included.
-- `PATCH /api/goals/:id` changes one or more of `name`, `targetMinor`, `targetDay`, `startingMinor`, `archived` and `accountId`, keeps the others and answers `204`. A `targetDay` that has passed is only taken when the goal already has it. `accountId` moves a `balance` goal to another account you own, bank or manual, and gives an `account` goal another bank account once its own is gone; an account in another currency answers `currencyInvalid`. `startingMinor` for a `balance` goal, `accountId` for an `elsewhere` goal, another `accountId` for an `account` goal that still has its account, an unknown field and a change of nothing answer `invalidRequest`. `DELETE /api/goals/:id` deletes the goal with its tags, keeps the bookings, needs no body and answers `204`.
-- `PUT /api/goals/tags` tags bookings to one of your goals with `{ "bookings": ["<booking ID>", …], "goalId" }` and answers `204` without a body; `"goalId": null` takes them off their goals. It takes 1 to 500 booking IDs, each counted even when repeated, of bookings on accounts you own. A booking counts towards one of your goals at most, so tagging it to another goal moves it, and tagging it to the same goal again turns an automatic tag into your own. A booking that leaves a goal this way is remembered as rejected for that goal until you tag it there again. If one booking or the goal is not yours, it answers `notFound`; if one booking does not fit the goal (an archived goal, a `balance` goal, another currency, or another account than an `account` goal's), it answers `goalMismatch`. Both change nothing. With `null`, a booking without a tag is left as it is. Pending entries cannot be tagged. Tags survive every sync.
-- `GET /api/goals/:id/bookings` lists the bookings tagged to a goal, newest first by booking date, then by descending booking ID: `{ "bookings": [{ "id", "account": { "id", "displayName" }, "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "source" }], "total" }`. `amountMinor` is the booking's own amount, `categoryId` your own category or `null`, and `source` `user` for a tag you set or confirmed and `rule` for an automatic one. `limit` takes 1 to 50 (default 10) and `page` 1 to 10000 (default 1); `total` counts all of the goal's bookings, and a page past the end answers an empty `bookings`. A `balance` goal has none.
-- `POST /api/goals/:id/match` tags the bookings that match the goal now, by the rule under [Automatic goal tags](#automatic-goal-tags), and answers `{ "tagged" }` with their number. It needs no body. An archived or `balance` goal answers `goalMismatch`.
-- `GET /api/accounts/:id/shares`, `GET /api/depots/:id/shares` and `GET /api/manual-accounts/:id/shares` list everyone with access to an item you own, you included, ordered by `grantedAt`, then username: `{ "shares": [{ "userId", "username", "displayName", "role", "holder", "sharedBy", "grantedAt" }] }`. `holder` is `true` only for the user whose bank login syncs the account; `sharedBy` is `{ "username", "displayName" }` of the user who granted the row, or `null`. `POST /api/accounts/:id/shares`, `POST /api/depots/:id/shares` and `POST /api/manual-accounts/:id/shares` share the item with `{ "username", "role" }` and answer `201` with the new share. `role` is `viewer` or, for an account only, `owner`. `PUT /api/accounts/:id/shares/:userId`, `PUT /api/depots/:id/shares/:userId` and `PUT /api/manual-accounts/:id/shares/:userId` change a role with `{ "role" }`, and `DELETE /api/accounts/:id/shares/:userId`, `DELETE /api/depots/:id/shares/:userId` and `DELETE /api/manual-accounts/:id/shares/:userId` revoke a share and need no body; both answer `204` without a body. A `PUT` with the role the user already has answers `204` and changes nothing. `owner` for a depot or a manual account answers `invalidRequest`. Only an owner of the item may use these routes; anyone else gets `notFound`. A `:userId` without a row on the item answers `notFound`.
-- `GET /api/users/lookup` answers `{ "username", "displayName" }` of the enabled user whose username equals the `username` query parameter regardless of case, else `userNotFound`. A missing or empty `username` answers `invalidRequest`.
+#### `GET /api/setup`
+
+- **Answer:** `{ "needed" }`, which says whether the first admin is still missing.
+
+#### `POST /api/setup`
+
+Creates the first admin and signs in.
+
+- **Request:** `{ "username", "password", "displayName"? }`.
+- **Answer:** `201` with `{ "user" }`.
+- **Refusals:** `setupClosed`, `usernameInvalid`, `passwordInvalid`, `displayNameInvalid`, `tooManyAttempts`.
+
+#### `GET /api/auth/options`
+
+- **Answer:** `{ "registration", "oidc" }`: whether registration and OIDC are available. `oidc` holds the `label` of the sign-in button, or is `null`.
+
+#### `POST /api/auth/login`
+
+- **Request:** `{ "username", "password" }`.
+- **Answer:** `{ "user" }`.
+- **Refusals:** `credentialsRejected`, `accountDisabled`, `tooManyAttempts`.
+
+#### `POST /api/auth/register`
+
+Creates a local user and signs in.
+
+- **Request:** `{ "username", "password", "displayName"? }`.
+- **Answer:** `201` with `{ "user" }`.
+- **Refusals:** `registrationClosed`, `usernameInvalid`, `usernameTaken`, `passwordInvalid`, `displayNameInvalid`, `tooManyAttempts`.
+
+#### `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`
+
+Sign in through the OIDC provider. Open the first one in the browser; the provider sends the browser back to the second, which also finishes [linking an identity](#post-apiauthoidclink).
+
+- **Answer:** `302` to the provider or to `/`. A failure is no JSON answer here; it sends the browser to `/?error=<reason>`.
+
+### Your user
+
+#### `GET /api/auth/me`
+
+- **Answer:** `{ "user", "hasPhoto", "preferences" }`. `hasPhoto` says whether you uploaded a profile photo, and `preferences` holds all seven [preferences](#preferences-and-page-options), stored or default.
+- **Rules:** the `user` here and in the answers of setup, sign-in, registration and `PATCH /api/profile` also shows `passwordChangedAt`, the time of the last password change. It is `null` when the user has no password or the time is unknown.
+
+#### `POST /api/auth/logout`
+
+Signs you out.
+
+- **Request:** no body.
+- **Answer:** `204`.
+
+#### `POST /api/auth/password`
+
+Changes your password and ends all your other sessions.
+
+- **Request:** `{ "current"?, "next" }`. `current` is the present password. A user without a password does not need it, nor does a user whose password an admin reset.
+- **Answer:** `204`.
+- **Refusals:** `currentPasswordRejected`, `passwordInvalid`, `tooManyAttempts`.
+
+#### `POST /api/auth/oidc/link`
+
+Starts linking your OIDC identity.
+
+- **Request:** `{ "current"? }`, the present password. A user without a password sends `{}`.
+- **Answer:** `{ "url" }`, the provider address to open in the browser.
+- **Refusals:** `currentPasswordRejected` for a wrong or missing password, which counts like a failed sign-in; `tooManyAttempts`, `oidcNotConfigured`, `oidcDiscoveryFailed`.
+
+#### `DELETE /api/auth/oidc/link`
+
+Unlinks the identity.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `lastSignInMethod`.
+
+#### `PATCH /api/profile`
+
+Changes your display name.
+
+- **Request:** `{ "displayName" }`, under the rules of registration.
+- **Answer:** `{ "user" }`.
+- **Refusals:** `displayNameInvalid`.
+
+#### `GET /api/profile/photo`
+
+- **Answer:** your photo with its content type and `Content-Disposition: inline`. Nobody can read another user's photo.
+- **Refusals:** `notFound` when you have none.
+
+#### `PUT /api/profile/photo`
+
+Saves your profile photo.
+
+- **Request:** `{ "contentType", "data" }`.
+  - `contentType` is `image/png` or `image/jpeg` and must match the image.
+  - `data` is the image as standard base64 with padding, without a `data:` prefix, line breaks or spaces.
+  - The image holds 1 to 2,097,152 bytes. The whole request body may hold up to 3 MiB instead of the usual 64 KiB.
+- **Answer:** `204`.
+- **Rules:** the image is stored as uploaded, metadata included.
+- **Refusals:** `photoInvalid`, `photoTooLarge`.
+
+#### `DELETE /api/profile/photo`
+
+- **Request:** no body.
+- **Answer:** `204`, also when there was no photo.
+
+### Preferences and page options
+
+| Preference | Values | Default |
+| --- | --- | --- |
+| `locale` | `en-DE`, `en-GB`, `en-US`, `de-DE` | `en-DE` |
+| `weekStart` | `monday`, `sunday` | `monday` |
+| `theme` | `system`, `light`, `dark` | `system` |
+| `colourScheme` | `mono`, `kanagawa`, `catppuccin`, `nord`, `gruvbox`, `rose-pine`, `petrol` | `mono` |
+| `startPage` | `dashboard`, `categories`, `forecast` | `dashboard` |
+| `hideAmounts` | `true`, `false` | `false` |
+| `compactTables` | `true`, `false` | `false` |
+
+#### `PATCH /api/preferences`
+
+- **Request:** one or more of the seven preferences, for example `{ "theme": "dark" }`. Fields you leave out keep their values.
+- **Answer:** `{ "preferences" }` with all seven.
+- **Refusals:** `preferencesInvalid`.
+
+#### `GET /api/preferences/views/:page`
+
+- **Request:** `:page` is `dashboard`, `categories` or `forecast`.
+- **Answer:** `{ "options", "defaultLayout" }`: the saved [view options](#view-options) of the page and its default [card layout](#card-layout).
+- **Rules:** a field that is missing or no longer valid comes back at its default.
+- **Refusals:** `notFound` for any other page.
+
+#### `PUT /api/preferences/views/:page`
+
+Replaces the view options of the page.
+
+- **Request:** the whole object with every field of the page.
+- **Answer:** `{ "options" }` as saved.
+- **Refusals:** `viewOptionsInvalid`; `notFound` for another page, for a trend account you cannot see, and for a card on an account you do not own, a depot you cannot see or a category that is not yours or is the built-in Transfer.
+
+#### `DELETE /api/preferences/views/:page`
+
+Resets the page to its defaults.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound` for any other page.
+
+#### View options
+
+Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, see [Card layout](#card-layout)). The other fields are:
+
+| Page | Field | Values | Default |
+| --- | --- | --- | --- |
+| `dashboard` | `showProjection`, `shadeWeekends`, `countInvestments`, `subtractCreditCards` | `true`, `false` | `true` |
+| `dashboard` | `showPreviousMonth` | `true`, `false` | `false` |
+| `dashboard` | `history` | `6m`, `12m`, `24m` or `all`, which means 36 months | `12m` |
+| `dashboard` | `trendAccounts` | `null` for the owned checking accounts, as in `GET /api/cash-balance`, or 1 to 20 IDs of accounts you can see, all in one currency | `null` |
+| `categories` | `groupSmallShares` | `true`, `false` | `true` |
+| `categories` | `includePending` | `true`, `false` | `false` |
+| `forecast` | `horizon` | The months the forecast lists after the current one, a whole number from 1 to 36 | `12` |
+| `forecast` | `calendarEntries` | The booked entries the calendar shows: `recurring` or `all` | `recurring` |
+
+- `trendAccounts` are saved lowercased and once each. A read leaves out accounts you can no longer see, and answers `null` when none is left.
+- A `compareLastMonth` that Fylgja 1.0 saved is ignored.
+
+#### Card layout
+
+`layout` is `null` for the page's default layout, which `defaultLayout` gives. A page whose layout was never edited keeps `null` and follows later changes of the default. Otherwise it is `{ "cards", "narrow" }`:
+
+- `cards` holds up to 24 cards. A card that is not in `cards` is hidden.
+- `narrow` lists the same ids once each in their one-column order.
+
+| Field of a card | Values |
+| --- | --- |
+| `id` | 1 to 40 of `a-z`, `0-9` and `-`, unique on the page. |
+| `type` | A type the page has, see below. |
+| `x` | The column, 0 to 9. |
+| `y` | The row slot, 0 to 23: an order rather than a height. |
+| `w` | The width in columns, 1 to 10. `x + w` is at most 10. |
+| `step` | The size, 0 to 2. |
+| `account`, `depot`, `category` | Only on a card of that type: the ID of the item it shows, saved lowercased. |
+
+| Page | Card types |
+| --- | --- |
+| `dashboard` | `cashBalance`, `netWorth`, `banks`, `comingUp`, `recentTransactions`, `account`, `depot`, `monthSpending`, `category`, `toSort`, `netWorthForecast` |
+| `categories` | `spendingCharts`, `transactions` |
+| `forecast` | `summary`, `months`, `calendar` |
+
+- Two cards in the same row slot may not share a column.
+- Each type shows at most once, except `account`, `depot` and `category`: up to 10 cards of each, every one on a different item.
+- `account` takes a bank account you own, `depot` a depot you can see and `category` one of your own categories, but not the built-in Transfer.
+- A card on any other account, depot or category answers `notFound`, and so does one on Transfer. Anything else that breaks these rules answers `viewOptionsInvalid`.
+
+A read repairs what no longer fits:
+
+- It leaves out cards of a type the page no longer has, and cards on an account you no longer own, a depot you can no longer see or a category that no longer exists, from `cards` and `narrow` alike.
+- It reads a stored layout that is no longer valid as `null`.
+- Options that Fylgja 1.0 saved with `sections` read as the default dashboard layout without Recent transactions or Coming up where 1.0 had switched them off. A write with `sections` answers `viewOptionsInvalid`.
+
+### Bank logins
+
+Every signed-in user can list and add bank logins. Only the holder of a login can use the routes with its `:id`; everyone else gets `notFound`. [Banking and sync](banking-and-sync.md) walks through the tasks and explains the [state of a login](banking-and-sync.md#state-of-a-bank-login) and the [run results](banking-and-sync.md#run-results).
+
+#### `GET /api/bank-logins`
+
+- **Answer:** `{ "logins" }`, your bank logins, each as in `GET /api/bank-logins/:id`.
+
+#### `GET /api/bank-logins/:id`
+
+- **Answer:** the login with its current run, its last run, its online banking sign-in state `webSignIn`, its automatic sync `"sync": { "enabled", "time" }` and its tracked accounts and depots. The username and PIN never appear.
+- **Refusals:** `notFound`.
+
+#### `POST /api/bank-logins`
+
+Adds a bank login.
+
+- **Request:** `{ "bank": "ing", "label", "username", "pin", "sync"? }`. `sync` needs both fields: `enabled`, and `time` as a daily time `HH:MM` from `00:00` to `23:59` in Europe/Berlin wall time. Without it the login starts with `{ "enabled": false, "time": "06:00" }`.
+- **Answer:** `201` with the login.
+- **Rules:** the server stores the username and PIN sealed and never returns them. A user holds at most 20 bank logins.
+- **Refusals:** `bankUnsupported`, `labelInvalid`, `credentialsInvalid`, `loginDuplicate`, `loginLimitReached`.
+
+#### `PATCH /api/bank-logins/:id`
+
+Renames the login, changes its automatic sync, or both.
+
+- **Request:** `{ "label"?, "sync"? }` with at least one of the two. `sync` is `{ "enabled"?, "time"? }` with at least one of its fields. A field you leave out stays as it is.
+- **Answer:** `200` with the login.
+- **Refusals:** `notFound`, `labelInvalid`. A `sync` with a wrong or extra field, one that is not an object and a body with neither `label` nor `sync` answer `invalidRequest`.
+
+#### `PUT /api/bank-logins/:id/credentials`
+
+Replaces the username and PIN and lifts an authentication halt.
+
+- **Request:** `{ "username", "pin" }`.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `credentialsInvalid`, `loginDuplicate`, `runInProgress`, `syncRunning`.
+
+#### `DELETE /api/bank-logins/:id`
+
+Deletes the login with its depots and its accounts and their history, except accounts that another user co-owns. [Delete a bank login](banking-and-sync.md#delete-a-bank-login) lists what goes.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `runInProgress`, `syncRunning`.
+
+#### `POST /api/bank-logins/:id/listing` and `POST /api/bank-logins/:id/sync`
+
+Start a listing or a sync in the background.
+
+- **Request:** no body.
+- **Answer:** `202` with the login. Poll `GET /api/bank-logins/:id` until `run` is `null`.
+- **Refusals:** `notFound`, `runInProgress`.
+
+#### `GET /api/bank-logins/:id/listing`
+
+Shows the accounts and depots of the last listing.
+
+- **Answer:** `{ "listedAt", "entries" }`. Before the first listing it is `{ "listedAt": null, "entries": [] }`. Each entry shows its IBAN or depot number, its currency, the kind the bank gave (`bankKind`), whether the app supports it and whether you already track it.
+- **Rules:** an entry counts as tracked when you own an account with that IBAN that a bank login syncs, or own a depot with that number.
+- **Refusals:** `notFound`.
+
+#### `POST /api/bank-logins/:id/accounts`
+
+Tracks an account of the last listing.
+
+- **Request:** `{ "iban", "displayName", "kind"? }`. `kind` is `checking`, `savings` or `creditCard`. For a new account it is required when the bank gave none, and ING gives none today.
+- **Answer:** `201` with `{ "id" }`.
+- **Rules:**
+  - A login holds at most 10 accounts.
+  - The next sync reads a newly tracked account from 88 days before today, one day inside ING's 90-day lookback, which counts today.
+  - If you own an account with that IBAN and bank code that no bank login syncs any more, tracking [attaches that account](#sync-a-detached-account-again) instead of adding a new one.
+- **Refusals:** `notFound`, `notInListing`, `entryUnsupported`, `kindRequired`, `kindInvalid`, `displayNameInvalid`, `alreadyTracked`, `trackLimitReached`, `runInProgress`, `syncRunning`.
+
+#### `POST /api/bank-logins/:id/depots`
+
+Tracks a depot of the last listing.
+
+- **Request:** `{ "depotNumber", "displayName" }`.
+- **Answer:** `201` with `{ "id" }`.
+- **Rules:** a login holds at most 10 depots.
+- **Refusals:** `notFound`, `notInListing`, `entryUnsupported`, `displayNameInvalid`, `alreadyTracked`, `trackLimitReached`, `runInProgress`, `syncRunning`.
+
+#### `POST /api/bank-logins/:id/web-sign-in`
+
+This is Done: it confirms that you signed in to ING online banking, restarts the 90-day timer in `webSignIn` and lifts an authentication halt.
+
+- **Request:** no body.
+- **Answer:** `200` with the login.
+- **Refusals:** `notFound`, `runInProgress`, `syncRunning`.
+
+#### `POST /api/bank-logins/:id/recover`
+
+Closes an interrupted run. The login then stays halted until you sign in at ing.de and press Done with [`POST /api/bank-logins/:id/web-sign-in`](#post-apibank-loginsidweb-sign-in), or save the username and PIN again. [Interrupted runs](banking-and-sync.md#interrupted-runs) gives the steps.
+
+- **Request:** no body.
+- **Answer:** `{ "result" }`, `recovered` or `notNeeded`.
+- **Refusals:** `notFound`, `runInProgress`, `syncRunning`, `recoveryFailed`.
+
+### Accounts and depots
+
+#### `GET /api/accounts`
+
+Lists the accounts and depots you can see.
+
+- **Answer:** `{ "items" }`. Every item shows:
+
+  | Field | Meaning |
+  | --- | --- |
+  | `displayName` | The name, or the internal key until you name the item. |
+  | `role` | `owner` or `viewer`. |
+  | `sharedBy` | `{ "username", "displayName" }` of the user who shared the item with you, or `null` for an item you track yourself or whose sharer was deleted. |
+  | `synced` | `false` for an account that no bank login syncs any more, and always `true` for a depot. |
+  | `loginId` | The ID of the bank login that syncs the item, but only when you hold that login; otherwise `null`. |
+  | `accountKind` | Accounts only: `checking`, `savings`, `creditCard` or `null`. |
+
+#### `GET /api/accounts/:id/bookings`
+
+- **Request:** `from` and `to` (each optional, both included), `limit` (1 to 500, default 100) and `cursor`, the `nextCursor` of the page before. A `from` after `to` answers `invalidRequest`.
+- **Answer:** `{ "bookings", "nextCursor" }`, the booked bookings, newest first. `nextCursor` is `null` on the last page. Each shows your `categoryId`, which is `null` when you gave it none or only view the account.
+- **Refusals:** `notFound`.
+
+#### `GET /api/accounts/:id/pending`
+
+- **Answer:** `{ "pending" }`, the pending entries of the last read.
+- **Refusals:** `notFound`.
+
+#### `GET /api/accounts/:id/balances`
+
+- **Request:** `from` and `to` (each optional, both included), compared with the UTC day of `observedAt`. A `from` after `to` answers `invalidRequest`.
+- **Answer:** `{ "balances" }`, the booked balances, oldest first.
+- **Refusals:** `notFound`.
+
+#### `GET /api/accounts/:id/runs`
+
+- **Request:** `limit` (1 to 100, default 20).
+- **Answer:** `{ "runs" }`, the recent runs, newest first. An import has `kind` `import`, a sync `sync`.
+- **Refusals:** `notFound`.
+
+#### `PATCH /api/accounts/:id`
+
+Renames an account or sets its kind. The new name or kind shows for everyone with access.
+
+- **Request:** `{ "displayName"?, "kind"? }`.
+- **Answer:** `204`.
+- **Rules:** only an owner may change an account, so co-owners may.
+- **Refusals:** `notFound` for viewers and everyone else, admins included; `displayNameInvalid`, `kindInvalid`.
+
+#### `DELETE /api/accounts/:id`
+
+Removes an account for you.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Rules:**
+  - While another user co-owns the account, only your access and your categories and goal tags on its bookings go. Your goals on it lose their account. If your bank login syncs the account, it is also [detached from that login](#joint-accounts-and-their-bank-login).
+  - The last owner's call deletes the account with all of its bookings, balances and runs, for its viewers too.
+- **Refusals:** `notFound` for viewers and everyone else, admins included; `runInProgress`, `syncRunning`.
+
+#### `POST /api/accounts/:id/import`
+
+Imports your bank's export file of an account that a bank login you hold syncs. Only ING account CSV exports are read. [Import rules](banking-and-sync.md#import-rules) says what the server stores and where the file must end.
+
+- **Request:** `{ "file" }`, the raw file as standard base64 with padding, at most 2 MiB (2,097,152 bytes) once decoded. The whole request body may hold up to 3 MiB.
+- **Answer:** `200` with `{ "added", "skipped", "from", "to" }`: the bookings added, the file rows not stored, and the first and last day stored. Both days are `null` when nothing was stored, as when the same file comes again.
+- **Refusals:** `notFound` for everyone who does not hold the login, `importFormatUnsupported`, `importTooLarge`, `importUnreadable`, `importAccountMismatch`, `importCurrencyMismatch`, `importGap`, `importBalanceMismatch`, `importFailed`, `runInProgress`, `syncRunning`. A request body over 3 MiB answers `invalidRequest`.
+
+#### `GET /api/depots/:id/statements`
+
+- **Request:** `limit` (1 to 100, default 20).
+- **Answer:** `{ "statements" }`, the saved snapshots of the depot, newest first.
+- **Refusals:** `notFound`.
+
+#### `GET /api/depots/:id/statements/:statementId` and `GET /api/depots/:id/latest`
+
+- **Answer:** `{ "statement", "holdings" }`, one snapshot with its holdings. `latest` shows the newest one, or `"statement": null` without holdings before the first.
+- **Refusals:** `notFound`.
+
+#### `PATCH /api/depots/:id`
+
+Renames a depot for everyone with access.
+
+- **Request:** `{ "displayName"? }`.
+- **Answer:** `204`.
+- **Refusals:** `notFound` unless you own it; `displayNameInvalid`.
+
+#### `DELETE /api/depots/:id`
+
+Stops tracking a depot and deletes its snapshots, for its viewers too.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound` unless you own it; `runInProgress`, `syncRunning`.
+
+### Net worth and balances
+
+#### `GET /api/overview`
+
+Groups your items by bank login and sums your net worth.
+
+- **Request:** `investments` and `liabilities`, each `true` (default) or `false`. `false` leaves that bucket out of the totals, the split and the subtotals; its items stay listed with `counted: false`.
+- **Answer:** `{ "banks", "shared", "manual", "netWorth" }`, as the tables below describe. A missing figure is `null`, never zero.
+
+The groups:
+
+| Group | What it holds |
+| --- | --- |
+| `banks`, per bank login you hold | The login state as in `GET /api/bank-logins/:id` without its `accounts` and `depots` lists, `lastCompleteSync` (the oldest last complete sync among its items, `null` when one of them never synced or the group has no items), `subtotals` per currency and its `items`. |
+| `banks`, for a login of yours that the bank login list leaves out, such as one of a bank the app does not support | `{ "id", "login": null, "lastCompleteSync", "subtotals", "items" }`. |
+| `banks`, per bank code, for items you own that no bank login of yours syncs | `{ "id": null, "login": null, "bankCode", "lastCompleteSync", "subtotals", "items" }`, after the login groups. Examples are a joint account that another user syncs and an account that no login syncs any more. |
+| `shared`, per user who shared items with you | `{ "sharedBy", "items" }` for the accounts, depots and manual accounts you only view, ordered by username, with `"sharedBy": null` (a deleted sharer) last. They never count. |
+| `manual`, per manual bank | `bank` as `{ "id", "name" }`, `lastEntryDay` (the newest entry day in the group, `null` without entries), `subtotals` and `items`. The banks stand in creation order, those without accounts included. When you have accounts under no listed bank, one group with `"bank": null` follows. |
+
+The items:
+
+| Item | Fields |
+| --- | --- |
+| Every item | `role` and `sharedBy` as in `GET /api/accounts`. |
+| Account and depot | `lastCompleteSync`, `null` before the first one. |
+| Account | `balance`, the booked balance the bank gave at its last read (it includes that day's bookings), with `observedAt`; `afterPending`, that balance plus every pending entry stored at its last read whatever the entry's date (`null` when it has none); `monthChange` since the end of last month; `through`; `coveredFrom`, the first day of the fully read range that ends at `through` (`null` before its first read); `synced` as in `GET /api/accounts`. |
+| Depot | `value` with `statementDate`, `paidIn`, `gain` and `monthChange`. |
+| Manual account | `accountKind`; `balance` from its newest entry with that entry's `day`; `paidIn` and `gain` for `securities` only; `monthChange`, which counts an unchanged balance as zero. |
+
+`netWorth` is `{ "totals", "missing", "changeMissing" }`. `totals` has one entry per currency:
+
+| Field | Meaning |
+| --- | --- |
+| `total` | The sum of every counted item. All items you own count, manual accounts like your own bank accounts, so the bank and manual subtotals add up to it. |
+| `afterPending` | The total plus the pending entries of the counted accounts in that currency, `null` when none of them has any. |
+| `changeSinceMonthEnd` | The change since the end of last month. |
+| `split` | The total by `cash`, `savings`, `investments`, `liabilities` and `other`. |
+
+The two lists hold item IDs:
+
+- `missing`: counted items without a current figure.
+- `changeMissing`: counted items without a figure now or at the last month end, or a depot not read since then.
+
+#### `GET /api/net-worth/history`
+
+- **Request:** `months` (1 to 36, default 12), and `investments` and `liabilities` as for the overview.
+- **Answer:** `{ "points": [{ "day", "totals": [{ "currency", "amountMinor" }], "missing" }] }`: the net worth at the end of each of the last `months` months, oldest first, and today as the last point.
+- **Rules:** a counted item without a figure for a point is listed in `missing`:
+
+  | Item | At a month end | Today |
+  | --- | --- | --- |
+  | Account | The day lies outside the days that its syncs and imports cover without a gap. | It has no current balance. |
+  | Depot | Its newest statement from that day or the 6 days before is missing or has no value. | Its newest statement is missing or has no value. |
+  | Manual account | It has no entry on or before that day. | It has no entries. |
+
+#### `GET /api/cash-balance`
+
+The summed end-of-day balance of the chosen accounts.
+
+- **Request:** `month` (default the current month) and `accounts`, which defaults to your own checking accounts.
+- **Answer:** `{ "month", "currency", "days", "previousDays", "current" }`.
+  - `days` has each day of `month`, and `previousDays` each day of the month before. A day is `null` when any chosen account has no balance for it.
+  - `current` is the sum of the current balances with the oldest `observedAt`, or `null` when any chosen account has no current balance.
+  - `afterPendingMinor` of `current` adds the stored pending entries of those accounts, and is `null` when none of them has any. `days` and `previousDays` never include pending entries.
+  - With no account chosen, `currency`, `current` and every day are `null`.
+- **Refusals:** `notFound` for an account ID you cannot read. Accounts in more than one currency answer `invalidRequest`.
+
+### Transactions and export
+
+#### `GET /api/transactions`
+
+Lists the booked and pending entries of the accounts you own or co-own, one page at a time. Accounts you only view and manual accounts are left out.
+
+- **Request:**
+
+  | Parameter | Values |
+  | --- | --- |
+  | `from`, `to` | Both or neither, both included, at most 366 days. Without them every day counts. |
+  | `accounts` | Accounts you own or co-own. Without it every such account counts. |
+  | `search` | 1 to 100 characters after trimming. Keeps the entries whose description contains it, ignoring case and taking `%`, `_` and `\` literally. An entry without a description never matches. |
+  | `filter` | `all` (default), `uncategorized` (booked entries you have not put into a category; Transfer counts as a category) or `pending`. |
+  | `sort` | `newest` (default) or `oldest`. |
+  | `limit` | 1 to 50, default 10. |
+  | `page` | 1 to 10000, default 1. A page past the end answers an empty `transactions`. |
+
+- **Answer:** `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "pending" } }`.
+  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "goal" }`. `categoryId` is your own category or `null`, and `goal` the savings goal you have it tagged to as `{ "id", "source" }` or `null`.
+  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. One of its two dates can be `null`, but not both.
+  - `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are. `all` includes pending entries.
+  - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that you have not put into a category, whatever the other parameters are.
+- **Rules:**
+  - A booked entry's day is its booking date. A pending entry counts on today in Europe/Berlin, whatever its booking or value date, and the answer keeps both dates as the bank gave them. A period that does not hold today therefore lists no pending entry.
+  - The order is by day. On the same day, pending entries come first for `newest`. Further ties list booked entries by descending booking ID and pending entries by account ID, then position. `oldest` is the exact reverse of `newest`.
+- **Refusals:** `notFound` for an account ID you do not own.
+
+#### `GET /api/export/bookings`
+
+Downloads the booked bookings of every account you own or co-own. Accounts you only view, pending entries and manual accounts are left out.
+
+- **Answer:** `fylgja-bookings-<YYYY-MM-DD>.csv`, named after today in Europe/Berlin, with `Content-Type: text/csv; charset=utf-8`. Without owned accounts the file holds the header row only.
+- **Rules:**
+  - The file is UTF-8 with a byte order mark, separates fields with commas, ends lines with CRLF and quotes every field.
+  - Its columns are `account,iban,booking_date,value_date,amount,currency,description,bank_reference,category`.
+  - `iban` is the full IBAN.
+  - `amount` is a decimal with a point and as many places as the currency has: `-12.34` EUR, `1234` JPY, `1.234` KWD.
+  - `category` is the name of your own category, or empty when you assigned none. Another owner's categories never appear.
+  - A text field that starts with a tab, a carriage return or a line feed, or whose first non-whitespace character is `=`, `+`, `-`, `@` or their fullwidth forms `＝`, `＋`, `－`, `＠`, gets a leading `'`, so a spreadsheet does not run it as a formula.
+
+### Categories and spending
+
+Categories belong to you alone: co-owners of an account sort its bookings separately, and nobody else sees them.
+
+#### `GET /api/categories`
+
+- **Answer:** `{ "categories": [{ "id", "name", "hue", "builtIn" }] }`: the built-in Transfer (`"builtIn": "transfer"`) first, then your own by name.
+
+#### `POST /api/categories`
+
+- **Request:** `{ "name", "hue" }`.
+  - `name` follows the rules of a display name and must differ from your other category names regardless of case. It cannot be `Transfer` or `Uncategorized`.
+  - `hue` is a whole number from 0 to 359, the hue of the category's colour. The theme picks its lightness and chroma.
+- **Answer:** `201` with `{ "id" }`.
+- **Rules:** you hold at most 100 categories of your own.
+- **Refusals:** `categoryNameInvalid`, `categoryNameTaken`, `colourInvalid`, `categoryLimitReached`.
+
+#### `PATCH /api/categories/:id`
+
+- **Request:** `{ "name"?, "hue"? }`, at least one of the two.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `categoryNameInvalid`, `categoryNameTaken`, `colourInvalid`; `categoryBuiltIn` for Transfer, which cannot be changed.
+
+#### `DELETE /api/categories/:id`
+
+Deletes the category and returns its bookings to Uncategorized.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`; `categoryBuiltIn` for Transfer, which cannot be deleted.
+
+#### `PUT /api/categories/assignments`
+
+Puts bookings into one of your categories.
+
+- **Request:** `{ "bookings": ["<booking ID>", …], "categoryId" }` with 1 to 500 booking IDs, each counted even when repeated. `"categoryId": null` returns the bookings to Uncategorized.
+- **Answer:** `204`.
+- **Rules:** the bookings must be on accounts you own. Pending entries cannot be categorised. Assignments survive every sync.
+- **Refusals:** `notFound` when one booking or the category is not yours; nothing changes then.
+
+#### `GET /api/spending`
+
+What your own accounts spent per category in a period, placed by booking date.
+
+- **Request:**
+
+  | Parameter | Values |
+  | --- | --- |
+  | `from`, `to` | Both required and both included, at most 366 days. |
+  | `accounts` | Accounts you own. Without it the totals cover every account you own. |
+  | `pending` | `false` (default) or `true`, which adds pending entries. |
+
+- **Answer:** `{ "totals": [{ "currency", "categoryId", "pending", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "pending", "incomeMinor", "count" }] }`.
+  - `spentMinor` is the net outflow of a category, so a refund reduces it.
+  - `"categoryId": null` is Uncategorized and counts only outgoing bookings.
+  - `count` is the number of bookings, and with `pending=true` of pending entries, summed into the total; for Uncategorized only the outgoing ones.
+  - `uncategorizedIncome` holds what Uncategorized leaves out: per currency and `pending`, the sum of incoming uncategorised bookings as a positive `incomeMinor`, and as `count` the number of those bookings with an amount above zero. It is sorted by currency with booked before pending, and it is always present, `[]` when nothing came in.
+- **Rules:**
+  - Transfer is left out everywhere, and so is a sum of zero. Categorised inflows stay in their category's net.
+  - Totals are per currency and never converted.
+  - With `pending=true`, outgoing pending entries are added as Uncategorized totals with `"pending": true`, and incoming ones to `uncategorizedIncome` with `"pending": true`.
+  - A pending entry counts on today in Europe/Berlin, whatever its booking or value date, so only a period or month that holds today includes pending entries.
+- **Refusals:** `notFound` for an account ID you do not own.
+
+#### `GET /api/spending/monthly`
+
+The same totals for each month of a range.
+
+- **Request:** `from` and `to` as `YYYY-MM` (at most 36 months), and `accounts` and `pending` as for `GET /api/spending`.
+- **Answer:** `{ "months": [{ "month", "totals" }] }` with every month of the range in order, an empty one with `"totals": []`. It has no `uncategorizedIncome`.
+- **Refusals:** `notFound` for an account ID you do not own.
+
+### Manual banks and accounts
+
+A manual account holds balances that you enter yourself, for a bank the app cannot read.
+
+#### `GET /api/manual-accounts`
+
+- **Answer:** `{ "banks": [{ "id", "name" }], "accounts": [{ "id", "role", "sharedBy", "bankId", "displayName", "kind", "currency", "latest" }] }`: your manual banks and the manual accounts you own or view, each in creation order.
+  - `role` and `sharedBy` are as in `GET /api/accounts`.
+  - `bankId` is `null` for an account under no bank and for an account you only view.
+  - `latest` is the newest entry as `{ "day", "amountMinor", "paidInMinor" }`, or `null` before the first one.
+
+#### `POST /api/manual-banks`
+
+- **Request:** `{ "name" }`, under the rules of a display name. Two banks may share a name.
+- **Answer:** `201` with `{ "id" }`.
+- **Rules:** you hold at most 20 manual banks.
+- **Refusals:** `nameInvalid`, `manualLimitReached`.
+
+#### `PATCH /api/manual-banks/:id`
+
+- **Request:** `{ "name" }`.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `nameInvalid`.
+
+#### `DELETE /api/manual-banks/:id`
+
+Deletes the bank with its accounts and their entries.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`.
+
+#### `PUT /api/manual-banks/:id/balances`
+
+Saves the balances of several accounts of one manual bank for one day.
+
+- **Request:** `{ "day", "entries": [{ "accountId", "amountMinor", "paidInMinor"? }] }` with 1 to 50 entries and each account at most once.
+- **Answer:** `204`.
+- **Rules:** it saves all of them or none. Amounts and days follow the rules of [one entry](#put-apimanual-accountsidentriesday).
+- **Refusals:** `notFound`, also for an account outside that bank; `amountInvalid`, `dayInvalid`, `manualLimitReached`.
+
+#### `POST /api/manual-accounts`
+
+- **Request:** `{ "bankId"?, "displayName", "kind", "currency" }`.
+  - `bankId` is the ID of one of your manual banks, or `null` or absent for no bank.
+  - `kind` is `checking`, `savings`, `securities`, `creditCard` or `cash`.
+  - `currency` is a code of three capital letters such as `EUR`.
+- **Answer:** `201` with `{ "id" }`.
+- **Rules:** you own at most 50 manual accounts.
+- **Refusals:** `notFound`, `displayNameInvalid`, `kindInvalid`, `currencyInvalid`, `manualLimitReached`.
+
+#### `PATCH /api/manual-accounts/:id`
+
+- **Request:** `{ "displayName"?, "kind"? }`.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `displayNameInvalid`, `kindInvalid`.
+
+#### `DELETE /api/manual-accounts/:id`
+
+Deletes the account with its entries.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`.
+
+#### `GET /api/manual-accounts/:id/entries`
+
+- **Answer:** `{ "entries": [{ "day", "amountMinor", "paidInMinor" }] }`, every entry, newest first.
+- **Refusals:** `notFound`.
+
+#### `PUT /api/manual-accounts/:id/entries/:day`
+
+Saves the balance on that day and replaces an entry of the same day.
+
+- **Request:** `{ "amountMinor", "paidInMinor"? }`.
+  - `amountMinor` is a string of minor units without leading zeros, `+` or `-0`, at most 10^15 in absolute value.
+  - `paidInMinor`, the amount you paid in, follows the same rule and must not be negative. It is only taken for `securities`.
+- **Answer:** `204`.
+- **Rules:** the day must lie between 1900-01-01 and today in Europe/Berlin. An account holds at most 2000 entries.
+- **Refusals:** `amountInvalid`; `dayInvalid` for a well-formed `:day` outside that range; `notFound`, also for a malformed `:id` or `:day`; `manualLimitReached`.
+
+#### `DELETE /api/manual-accounts/:id/entries/:day`
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, also for a malformed `:id` or `:day`, for a day outside 1900-01-01 to today and for a day without an entry.
+
+### Forecast
+
+The forecast is computed from your booked history, your monthly payments, your planned events and your assumptions. Nothing of it is stored; every answer uses your data at that moment.
+
+These rules hold for `GET /api/forecast`, `GET /api/forecast/days` and `GET /api/forecast/upcoming`:
+
+- **Cash accounts** are the `accounts` you name, by default the checking accounts you own that a bank login syncs. An ID you cannot read answers `notFound`. An account you only view, an account no login syncs any more and accounts in more than one currency answer `invalidRequest`.
+- **Currency:** the currency of the cash accounts is the forecast's. Bookings, items and planned events in other currencies are left out.
+- **Complete month:** a month before the current one that every cash account was read through from its first to its last day.
+- **History:** the newest run of complete months, at most 12. With fewer than 2, all three answer `{ "status": "notEnoughHistory", "completeMonths", "requiredMonths": 2 }`.
+- **Income and spending** come from the booked entries of the accounts you own or co-own that a login syncs, each only in the months it was read through from the first to the last day, with your own categories and without Transfer. A category's net counts as income when positive and as spending when negative; an uncategorised inflow counts as income and an uncategorised outflow as spending.
+
+#### `GET /api/forecast`
+
+Forecasts your net worth and cash month by month.
+
+- **Request:** `months` (1 to 36, default 12) and `accounts`; `investments` and `liabilities` count as in `GET /api/overview`.
+- **Answer:** `{ "status": "ready", "currency", "today", "firstMonth", "start", "missing", "bases", "basis", "assumptions", "incomeMinor", "spendingMinor", "savedMinor", "months", "summary", "recurring", "plannedEvents" }`.
+- **Refusals:** `notFound` for an account ID you cannot read.
+
+| Field | Meaning |
+| --- | --- |
+| `firstMonth` | `YYYY-MM`: the month of the earliest day from which a cash account was read without a gap, and the earliest month `GET /api/forecast/days` takes. |
+| `start` | `{ "netWorthMinor", "cashMinor", "investmentsMinor" }`: today's net worth in the forecast currency as the overview counts it, the cash accounts' current balance and the investments, `"0"` with `investments=false`. |
+| `missing` | The IDs of items in the forecast currency without an amount, which `start` leaves out. |
+| `bases` | `lastMonth`, `3m` and `12m` as `{ "basis", "available", "incomeMinor", "spendingMinor" }`: the averages over the newest 1, 3 or 12 history months, `null` with fewer months. |
+| `basis` | The one used: your `spendingBasis`, or else the longest available one. |
+| `incomeMinor` | Your `monthlyIncomeMinor`, or else the basis income. |
+| `spendingMinor`, `savedMinor` | The basis spending, and income minus spending. |
+| `months` | The current month (`"current": true`, from today to its end) and the next `months` months, see below. |
+| `summary` | `{ "netWorthMinor", "changeMinor", "lowMinor", "highMinor", "savedPerMonthMinor", "investmentGrowthMinor", "lowestCash" }` at the last month's end, with the lowest cash day of the whole forecast. |
+| `recurring` | The monthly entries found, see below. |
+| `plannedEvents` | Your planned events, as in `GET /api/forecast/events`. |
+
+Each of the `months`:
+
+| Field | Meaning |
+| --- | --- |
+| `month`, `current` | The month, and whether it is the current one. |
+| `netWorthMinor`, `changeMinor` | The net worth at the month end and its change over the month. |
+| `lowMinor`, `highMinor` | A likely range from the spread of the monthly history. |
+| `investmentGrowthMinor` | The growth of today's investments at `investmentReturn`, compounded monthly. |
+| `cashStartMinor`, `cashEndMinor` | The cash at the month's start and end. |
+| `cashByDayMinor` | The cash at the end of each projected day of the month, oldest first: the days after today in the current month, so none on its last day. |
+| `cashLow` | `{ "day", "amountMinor" }`, the earliest lowest day. |
+| `belowWarning` | Whether that day is below `cashWarningMinor`. |
+| `plannedEvents` | The number of planned events in the forecast currency in the month, in the current month only those after today. |
+
+Each of the `recurring` entries is `{ "id", "accountId", "kind", "name", "amountMinor", "dayOfMonth", "cash" }`:
+
+- An entry stands for bookings of the [same payment](#automatic-goal-tags), once a month for at least the last 3 months, with similar amounts and days, seen this month or last month.
+- `kind` is `transfer` when any of them is in Transfer, else `income` or `payment`.
+- `cash` tells whether the entry is on a cash account.
+
+#### `GET /api/forecast/days`
+
+Lists every day of one month with its cash and entries.
+
+- **Request:** `month` (`YYYY-MM`, default the current month) and `accounts`. The month lies between `firstMonth` of `GET /api/forecast` and 36 months ahead; any other answers `invalidRequest`.
+- **Answer:** `{ "status": "ready", "currency", "month", "startMinor", "days": [{ "day", "booked", "cashMinor", "entries" }], "lowest" }`.
+  - `startMinor` is the cash at the end of the day before the month, `null` when unknown.
+  - `booked` is `true` up to and including today.
+  - `cashMinor` is the cash at the end of the day. Before today it is the booked balance as in `GET /api/cash-balance`, `null` when one of the cash accounts has none for that day. Today it is the accounts' current balance, `cashMinor` of `start`. After today it is the projected cash.
+  - `entries` lists, up to today, the booked entries of the cash accounts in the forecast currency on their booking date and the planned events of the day; after today, the [entries](#forecast-entries) expected that day.
+  - `lowest` is `{ "day", "amountMinor" }` of the earliest day with the lowest known cash, in the current month only of the days after today, or `null`.
+- **Refusals:** `notFound` for an account ID you cannot read.
+
+#### `GET /api/forecast/upcoming`
+
+- **Request:** `limit` (1 to 20, default 5) and `accounts`.
+- **Answer:** `{ "status": "ready", "currency", "entries", "nextIncome" }`: the next `limit` [entries](#forecast-entries) from tomorrow on, and the first `income` entry of the next 36 months, or `null`. Planned events never count as income.
+- **Refusals:** `notFound` for an account ID you cannot read.
+
+#### Forecast entries
+
+An entry is `{ "day", "kind", "name", "amountMinor", "accountId", "sourceId" }`:
+
+| Entry | `kind` | `name` | `accountId` | `sourceId` |
+| --- | --- | --- | --- | --- |
+| A monthly entry on a cash account | its own `kind` | its own `name` | its account | the ID of the `recurring` entry |
+| A planned event | `planned` | its name | `null` | the ID of the planned event |
+| A booked entry | that of the monthly entry it belongs to, or `other` | the counterparty, else the description, else an empty text | its account | the ID of the booking |
+
+- A booked entry has its own amount. Only `GET /api/forecast/days` answers booked entries.
+- The kind of a booked entry is the one found at the end of its month, at the end of one of the next two months or today: `transfer` when it is one at any of these times, else the kind found first. It is `other` when the booking belongs to no monthly entry.
+
+#### `GET /api/forecast/events`
+
+- **Answer:** `{ "events": [{ "id", "name", "day", "amountMinor", "currency", "repeat" }] }`, by `day`, then `name`, then `id`. A planned event is an amount you expect once or every year, such as a tax refund or an insurance premium. It belongs to you alone: co-owners and viewers never see it.
+
+#### `POST /api/forecast/events`
+
+- **Request:** `{ "name", "day", "amountMinor", "currency", "repeat" }`.
+  - `name` follows the rules of a display name.
+  - `day` is a date from 1900-01-01 on.
+  - `amountMinor` is a string of minor units in canonical form, not zero and at most 10^12 in absolute value, negative for money that leaves.
+  - `currency` is a code of three capital letters.
+  - `repeat` is `once` or `yearly`. A yearly event repeats on the same month and day from `day` on, and on 28 February in years without a 29 February.
+- **Answer:** `201` with `{ "event" }`.
+- **Rules:** you hold at most 200 planned events.
+- **Refusals:** `nameInvalid`, `dayInvalid`, `amountInvalid`, `currencyInvalid`, `eventLimitReached`. An unknown field and a `repeat` outside its list answer `invalidRequest`.
+
+#### `PATCH /api/forecast/events/:id`
+
+- **Request:** one or more of the fields of a new event; the others stay.
+- **Answer:** `200` with `{ "event" }`.
+- **Refusals:** `notFound`, `nameInvalid`, `dayInvalid`, `amountInvalid`, `currencyInvalid`. An unknown field, a `repeat` outside its list and a change of nothing answer `invalidRequest`.
+
+#### `DELETE /api/forecast/events/:id`
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`.
+
+#### `GET /api/forecast/assumptions`
+
+- **Answer:** `{ "assumptions": { "spendingBasis", "monthlyIncomeMinor", "investmentReturn", "cashWarningMinor" } }`, stored or default.
+
+#### `PUT /api/forecast/assumptions`
+
+Replaces your assumptions.
+
+- **Request:** all four fields. The amounts are in the currency of the forecast.
+
+  | Field | Values | Default |
+  | --- | --- | --- |
+  | `spendingBasis` | `lastMonth`, `3m` or `12m` | `3m` |
+  | `monthlyIncomeMinor` | A string of minor units from 0 to 10^12, or `null` to take the income of the spending basis | `null` |
+  | `investmentReturn` | The nominal yearly return in percent as a decimal string in canonical form, without leading or trailing zeros, `+` or `-0`, from -50 to 50 with at most two decimal places, for example `"5.25"` | `"0"` |
+  | `cashWarningMinor` | A string of minor units from 0 to 10^12, or `null` for no warning | `null` |
+
+- **Answer:** `200` with the assumptions exactly as saved.
+- **Refusals:** `amountInvalid` for a wrong or missing amount. Any other wrong, missing or unknown field answers `invalidRequest`.
+
+### Savings goals
+
+Goals belong to you alone: co-owners and viewers of an account never see them. Only the goal, its tags and the bookings you took off it are stored; every figure is computed from your bookings and balances at that moment, and one that does not apply is `null`.
+
+| Kind | What counts |
+| --- | --- |
+| `balance` | The booked balance of one bank or manual account you own. |
+| `account` | `startingMinor` plus the tagged bookings on one bank account you own. |
+| `elsewhere` | `startingMinor` plus the tagged payments on any bank account you own. Money that leaves an account adds, and money that comes in subtracts. |
+
+#### `GET /api/goals`
+
+- **Answer:** `{ "goals": [{ "id", "name", "kind", "currency", "targetMinor", "targetDay", "startingMinor", "createdDay", "archived", "account", "status", "savedMinor", "remainingMinor", "thisMonthMinor", "neededPerMonthMinor", "paceMinor", "shortfallMinor", "reachMonth", "planMinor", "tags", "rule" }] }`, active ones first, then by name regardless of case, then by `id`.
+
+| Field | Meaning |
+| --- | --- |
+| `account` | `{ "id", "displayName", "source" }` with `source` `bank` or `manual`, or `null` for `elsewhere` and once you no longer own the account. |
+| `status` | See below. |
+| `savedMinor` | What counts now. |
+| `remainingMinor` | What is missing to the target, never negative. |
+| `thisMonthMinor` | The change since the end of last month, `0` when that balance is not known. |
+| `neededPerMonthMinor` | What to save each month, from the end of last month (from today's amount when the balance then is not known), over the current month and every later one that ends by `targetDay`, rounded up. `null` without a target day, after it and once the goal is reached. |
+| `paceMinor` | The average change per month over the last three complete months, rounded half away from zero. With tagged bookings it starts with the month of the goal's creation or of its first tagged booking, whichever is earlier; for a balance it takes the months whose start and end balance are known. `null` without such a month. |
+| `planMinor` | Where the plan stood at the end of last month, see below. |
+| `shortfallMinor` | Only for a goal that is `behind` and has a pace: what is missing on `targetDay` at that pace. |
+| `reachMonth` | Only for an `open` goal with a positive pace: the first month (`YYYY-MM`) that ends with the target reached at that pace, or `null` when that is more than 100 years away. |
+| `tags` | The number of tagged bookings as `{ "user", "rule" }`, by who tagged them. `null` for `balance`. |
+| `rule` | `active` once you tagged two bookings of the [same payment](#automatic-goal-tags), and `notEnoughTags` before. While it is `active` and the goal is not archived, matching bookings are tagged for you. `null` for `balance`. |
+
+The first `status` that applies counts:
+
+| `status` | When |
+| --- | --- |
+| `unavailable` | The account is gone, or a `balance` goal's account has no balance yet. Every figure is then `null`. |
+| `reached` | `savedMinor` is at least `targetMinor`. |
+| `overdue` | `targetDay` has passed. |
+| `behind` | The goal had saved less than `planMinor` by the end of last month. |
+| `onTrack` | The goal has a target day and is not `behind`. |
+| `open` | The goal has no target day. |
+
+How `planMinor` is computed:
+
+- It lies on a straight line, by days, from the amount on the day before `createdDay` to the target on `targetDay`, taken at the end of last month and rounded down.
+- When that first amount is not known, the line starts on the first later day with a known one.
+- When that amount was already above the target, the plan is the target itself.
+- It is `null`, and the goal `onTrack`, while the goal has not existed for all of last month or the balance at its end is not known.
+
+#### `POST /api/goals`
+
+- **Request:** the body depends on the kind:
+
+  | Kind | Body |
+  | --- | --- |
+  | `balance` | `{ "kind": "balance", "accountId", "name", "targetMinor", "targetDay" }` |
+  | `account` | `{ "kind": "account", "accountId", "startingMinor", "name", "targetMinor", "targetDay" }` |
+  | `elsewhere` | `{ "kind": "elsewhere", "currency", "startingMinor", "name", "targetMinor", "targetDay" }` |
+
+  - `name` follows the rules of a display name.
+  - `targetMinor` is a string of minor units from 1 to 10^12.
+  - `startingMinor`, what you saved already, is one from 0 to 10^12.
+  - `targetDay` is a day from today in Europe/Berlin to 2099-12-31, or `null` for none.
+  - `currency` is a code of three capital letters. The other two kinds take the currency of their account.
+- **Answer:** `201` with `{ "id" }`.
+- **Rules:** you hold at most 50 goals, archived ones included.
+- **Refusals:** `notFound` for an account you do not own and for a manual account with `account`; `nameInvalid`, `amountInvalid`, `dayInvalid`, `currencyInvalid`, `goalLimitReached`.
+
+#### `PATCH /api/goals/:id`
+
+- **Request:** one or more of `name`, `targetMinor`, `targetDay`, `startingMinor`, `archived` and `accountId`; the others stay.
+- **Answer:** `204`.
+- **Rules:**
+  - A `targetDay` that has passed is only taken when the goal already has it.
+  - `accountId` moves a `balance` goal to another account you own, bank or manual, and gives an `account` goal another bank account once its own is gone.
+- **Refusals:** `notFound`, also for an account you do not own and for a manual account with an `account` goal; `nameInvalid`, `amountInvalid`, `dayInvalid`; `currencyInvalid` for an account in another currency. These answer `invalidRequest`: `startingMinor` for a `balance` goal, `accountId` for an `elsewhere` goal, another `accountId` for an `account` goal that still has its account, an unknown field and a change of nothing.
+
+#### `DELETE /api/goals/:id`
+
+Deletes the goal with its tags and keeps the bookings.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`.
+
+#### `PUT /api/goals/tags`
+
+Tags bookings to one of your goals.
+
+- **Request:** `{ "bookings": ["<booking ID>", …], "goalId" }` with 1 to 500 booking IDs, each counted even when repeated. `"goalId": null` takes the bookings off their goals.
+- **Answer:** `204`.
+- **Rules:**
+  - The bookings must be on accounts you own. Pending entries cannot be tagged. Tags survive every sync.
+  - A booking counts towards one of your goals at most, so tagging it to another goal moves it. Tagging it to the same goal again turns an automatic tag into your own.
+  - A booking that leaves a goal this way is remembered as rejected for that goal until you tag it there again.
+  - With `null`, a booking without a tag is left as it is.
+- **Refusals:** `notFound` when one booking or the goal is not yours; `goalMismatch` when one booking does not fit the goal: an archived goal, a `balance` goal, another currency, or another account than an `account` goal's. Both change nothing.
+
+#### `GET /api/goals/:id/bookings`
+
+Lists the bookings tagged to a goal, newest first by booking date, then by descending booking ID.
+
+- **Request:** `limit` (1 to 50, default 10) and `page` (1 to 10000, default 1).
+- **Answer:** `{ "bookings": [{ "id", "account": { "id", "displayName" }, "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "source" }], "total" }`.
+  - `amountMinor` is the booking's own amount, and `categoryId` your own category or `null`.
+  - `source` is `user` for a tag you set or confirmed and `rule` for an automatic one.
+  - `total` counts all of the goal's bookings. A page past the end answers an empty `bookings`, and a `balance` goal has none.
+- **Refusals:** `notFound`.
+
+#### `POST /api/goals/:id/match`
+
+Tags the bookings that match the goal now, by the rule under [Automatic goal tags](#automatic-goal-tags).
+
+- **Request:** no body.
+- **Answer:** `{ "tagged" }`, their number.
+- **Refusals:** `notFound`; `goalMismatch` for an archived or `balance` goal.
+
+### Shares
+
+Only an owner of the item may use the routes under `/:id/shares`; anyone else gets `notFound`. `GET /api/users/lookup` is open to every signed-in user. [Sharing](#sharing) explains the roles and what a share changes.
+
+#### `GET /api/accounts/:id/shares`, `GET /api/depots/:id/shares` and `GET /api/manual-accounts/:id/shares`
+
+List everyone with access to an item you own, you included, ordered by `grantedAt`, then username.
+
+- **Answer:** `{ "shares": [{ "userId", "username", "displayName", "role", "holder", "sharedBy", "grantedAt" }] }`.
+  - `holder` is `true` only for the user whose bank login syncs the account.
+  - `sharedBy` is `{ "username", "displayName" }` of the user who granted the row, or `null`.
+- **Refusals:** `notFound`.
+
+#### `POST /api/accounts/:id/shares`
+
+Shares the account.
+
+- **Request:** `{ "username", "role" }`. The username counts regardless of case. `role` is `viewer` or `owner`.
+- **Answer:** `201` with the new share.
+- **Refusals:** `notFound`, `userNotFound`, `selfAction`, `alreadyShared`, `ibanTracked`, `shareLimitReached`.
+
+#### `POST /api/depots/:id/shares` and `POST /api/manual-accounts/:id/shares`
+
+Share the depot or manual account.
+
+- **Request:** `{ "username", "role" }`. The username counts regardless of case. `role` is `viewer`; `owner` answers `invalidRequest`.
+- **Answer:** `201` with the new share.
+- **Refusals:** `notFound`, `userNotFound`, `selfAction`, `alreadyShared`, `shareLimitReached`.
+
+#### `PUT /api/accounts/:id/shares/:userId`
+
+Changes a role.
+
+- **Request:** `{ "role" }`.
+- **Answer:** `204`. The role the user already has changes nothing.
+- **Refusals:** `notFound`, also for a `:userId` without a row on the item; `userNotFound`, `selfAction`, `holderAccess`, `ibanTracked`.
+
+#### `PUT /api/depots/:id/shares/:userId` and `PUT /api/manual-accounts/:id/shares/:userId`
+
+Change a role. Only `viewer` exists here, so they change nothing; `owner` answers `invalidRequest`.
+
+- **Request:** `{ "role" }`.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, also for a `:userId` without a row on the item; `selfAction`.
+
+#### `DELETE /api/accounts/:id/shares/:userId`
+
+Revokes a share.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, also for a `:userId` without a row on the item; `selfAction`, `holderAccess`.
+
+#### `DELETE /api/depots/:id/shares/:userId` and `DELETE /api/manual-accounts/:id/shares/:userId`
+
+Revoke a share.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, also for a `:userId` without a row on the item; `selfAction`.
+
+#### `GET /api/users/lookup`
+
+Finds the user you are about to share with.
+
+- **Request:** `username`. A missing or empty one, or one over 64 characters after trimming, answers `invalidRequest`.
+- **Answer:** `{ "username", "displayName" }` of the enabled user whose username equals it regardless of case.
+- **Refusals:** `userNotFound`.
 
 ### Admin only
 
-These routes need an admin session:
+These routes need an admin session.
 
-- `GET /api/admin/settings` and `PUT /api/admin/settings` show and change the settings in [`config.yaml`](configuration.md). `GET` answers `registrationOpen`, `oidc` with `clientSecretSet` instead of the secret, `productId` and the `publicUrl` from `.env`. The change takes `{ "registrationOpen"?, "oidc"?, "productId"? }`. `productId` is the FinTS product ID or `null`. `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }` or `null` to switch OIDC off. `clientSecret` is required on the first save and whenever the issuer or the client ID changes, and after a change of the [session passphrase](deployment.md#the-session-passphrase); otherwise, without it, the saved secret is kept. An unknown field or one invalid part answers `invalidRequest` and changes nothing. A saved change answers `204` without a body and applies without a restart.
-- `GET /api/admin/users` lists the users.
-- `POST /api/admin/users/:id/admin`, `POST /api/admin/users/:id/disable`, `POST /api/admin/users/:id/enable`, `POST /api/admin/users/:id/password-reset` and `DELETE /api/admin/users/:id` carry out the admin actions listed under [Users and sign-in](#users-and-sign-in). The admin role change takes `{ "admin": true }` or `{ "admin": false }`.
+#### `GET /api/admin/settings`
+
+Shows the settings in [`config.yaml`](configuration.md).
+
+- **Answer:** `registrationOpen`, `oidc` with `clientSecretSet` instead of the secret, `productId` and the `publicUrl` from `.env`.
+
+#### `PUT /api/admin/settings`
+
+- **Request:** `{ "registrationOpen"?, "oidc"?, "productId"? }`.
+  - `productId` is the FinTS product ID or `null`.
+  - `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }`, or `null` to switch OIDC off.
+  - `clientSecret` is required on the first save, whenever the issuer or the client ID changes, and after a change of the [session passphrase](deployment.md#the-session-passphrase). Otherwise, without it, the saved secret is kept.
+- **Answer:** `204`. The change applies without a restart.
+- **Refusals:** `publicUrlMissing`, `oidcDiscoveryFailed`, `settingsWriteFailed`. An unknown field or one invalid part answers `invalidRequest`. All of them change nothing.
+
+#### `GET /api/admin/users`
+
+- **Answer:** `{ "users" }`, every user.
+
+#### `POST /api/admin/users/:id/admin`
+
+- **Request:** `{ "admin": true }` or `{ "admin": false }`.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `lastAdmin`.
+
+#### `POST /api/admin/users/:id/disable`
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `selfAction`, `lastAdmin`.
+
+#### `POST /api/admin/users/:id/enable`
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`.
+
+#### `POST /api/admin/users/:id/password-reset`
+
+- **Request:** no body.
+- **Answer:** `{ "temporaryPassword" }`, shown only this once.
+- **Refusals:** `notFound`.
+
+#### `DELETE /api/admin/users/:id`
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound`, `selfAction`, `lastAdmin`; `syncRunning` while a run or another change uses one of the user's bank logins or an account the deletion would remove.
 
 ## Sharing
 
-You can share an account, a depot or a manual account that you own with another enabled user of the app. A share gives that user one of two roles:
+You can share an account, a depot or a manual account that you own with another enabled user of the app, using the [share routes](#shares). To check whom you are about to share with, `GET /api/users/lookup` shows that user's display name.
 
-- `viewer` lets them read the item: the bookings, pending entries, balances and runs of an account, the snapshots of a depot, or the entries of a manual account. They cannot rename, categorise, share or delete it; those requests answer `notFound`. A viewed item never counts in their net worth or spending.
-- `owner` makes them a co-owner, which turns an account into a joint account. Only accounts take this role. A co-owner reads, renames, categorises, shares and removes the account like you do, and it counts in their net worth and spending like an account they track themselves. Categories stay per user: each co-owner sorts the bookings separately.
+### Roles
 
-Every owner of an item can list its shares and grant, change and revoke them with the routes under `/:id/shares` in the [routes list](#with-a-session). The body names the other user by username, regardless of case. To check whom you are about to share with, `GET /api/users/lookup` shows that user's display name. Nobody can share an item with themselves, or change or revoke their own share (`selfAction`). Nobody can change or revoke the share of the holder, the user whose bank login syncs the account (`holderAccess`). Apart from that, a co-owner can also demote or revoke another co-owner. A viewer cannot leave a share; an owner has to revoke it. An item holds at most 20 users with access, owners included (`shareLimitReached`). A user who already has access answers `alreadyShared`; change their role with `PUT` instead. You cannot make a user a co-owner while they own another account with the same IBAN, for example one their own bank login tracks (`ibanTracked`). You can still give them a viewer share; they then see that IBAN twice, and only their own account counts. Making a disabled user a co-owner answers `userNotFound`, as sharing with one does. When a co-owner is demoted to viewer or revoked, their categories and goal tags on that account's bookings are deleted, and their goals on it lose their account. Every change applies from the user's next request on.
+| | `viewer` | `owner` |
+| --- | --- | --- |
+| Items | Accounts, depots and manual accounts | Accounts only. It makes the user a co-owner and the account a joint account. |
+| May read | The bookings, pending entries, balances and runs of an account, the snapshots of a depot, or the entries of a manual account | The same |
+| May change | Nothing: renaming, categorising, sharing and deleting answer `notFound` | Renames, categorises, shares and removes the account like you do |
+| Counts in their net worth and spending | Never | Like an account they track themselves |
 
-A shared item appears for the recipient in `GET /api/accounts`, `GET /api/manual-accounts` and `GET /api/overview` with its `role` and `sharedBy`. Recipients never see the bank login that syncs a shared account, co-owners included: `loginId` is `null` for them, the bank login routes answer `notFound`, and they can neither see its username or PIN nor start, recover or confirm its runs. They do see how the account's runs ended: `lastRun` and `GET /api/accounts/:id/runs` carry each run's result and reason, including reasons that describe the login, such as `loginRejected` and `approvalRequired`. A viewer of a manual account sees none of the owner's manual banks: `bankId` is `null`, and `banks` lists only the viewer's own.
+Categories stay per user: each co-owner sorts the bookings separately.
 
-When the holder removes a joint account with `DELETE /api/accounts/:id`, deletes the bank login that syncs it, or is deleted by an admin, the account stays with the other co-owners. It keeps its bookings, balances, checkpoint and their categories, goals and goal tags, but it is detached: no bank login syncs it, no run reads it, its `synced` is `false`, and an unfinished run of it is closed as interrupted. A co-owner who removes the account only loses their own access and their categories and goal tags on its bookings, and their goals on it lose their account. The account is deleted with its history only when its last owner removes it, deletes its bank login or is deleted; viewers do not keep it. Deleting a user also deletes every detached account that user was the last owner of. Depots and manual accounts have one owner, so deleting them, their bank login or their owner deletes them for their viewers too. A share whose sharer was deleted stays, with `sharedBy: null`.
+### Who can change a share
 
-To sync a detached account again, list your own bank login at the same bank and track the account's IBAN with `POST /api/bank-logins/:id/accounts`. If you own a detached account with that IBAN and bank code, tracking attaches it to your login instead of adding a new account. The answer carries that account's `id`; its name, kind, history and checkpoint stay, and the `displayName` and `kind` of the request are ignored. If you own several, the oldest one is attached. It counts toward the 10 accounts of the login, and the next sync continues from its checkpoint. While a bank login syncs an account you own with that IBAN, for example a joint account that another co-owner syncs, the listing shows the entry as tracked and tracking answers `alreadyTracked`.
+- Every owner of an item can list its shares and grant, change and revoke them. A co-owner can also demote or revoke another co-owner.
+- Nobody can share an item with themselves, or change or revoke their own share (`selfAction`).
+- Nobody can change or revoke the share of the holder, the user whose bank login syncs the account (`holderAccess`).
+- A viewer cannot leave a share; an owner has to revoke it.
+- An item holds at most 20 users with access, owners included (`shareLimitReached`).
+- A user who already has access answers `alreadyShared`. Change their role with `PUT` instead.
+- You cannot make a user a co-owner while they own another account with the same IBAN, for example one their own bank login tracks (`ibanTracked`). You can still give them a viewer share; they then see that IBAN twice, and only their own account counts.
+- Making a disabled user a co-owner answers `userNotFound`, as sharing with one does.
 
-Known limits:
+When a co-owner is demoted to viewer or revoked, their categories and goal tags on that account's bookings are deleted, and their goals on it lose their account. Every change applies from the user's next request on.
+
+### What a recipient sees
+
+- A shared item appears in `GET /api/accounts`, `GET /api/manual-accounts` and `GET /api/overview` with its `role` and `sharedBy`.
+- Recipients never see the bank login that syncs a shared account, co-owners included: `loginId` is `null` for them, and the bank login routes answer `notFound`. They can neither see its username or PIN nor start, recover or confirm its runs.
+- They do see how the account's runs ended: `lastRun` and `GET /api/accounts/:id/runs` carry each run's result and reason, including reasons that describe the login, such as `loginRejected` and `approvalRequired`.
+- A viewer of a manual account sees none of the owner's manual banks: `bankId` is `null`, and `banks` lists only the viewer's own.
+
+### Joint accounts and their bank login
+
+| What happens | What becomes of the joint account |
+| --- | --- |
+| The holder removes it with `DELETE /api/accounts/:id`, deletes the bank login that syncs it, or is deleted by an admin | It stays with the other co-owners and is detached. |
+| A co-owner who is not the holder removes it | They lose their own access and their categories and goal tags on its bookings, and their goals on it lose their account. The account stays as it is. |
+| Its last owner removes it, deletes its bank login or is deleted | It is deleted with its history; viewers do not keep it. |
+
+- **A detached account** keeps its bookings, balances, checkpoint and its co-owners' categories, goals and goal tags. No bank login syncs it, no run reads it and its `synced` is `false`. An unfinished run of it is closed as interrupted.
+- **Deleting a user** also deletes every detached account that user was the last owner of.
+- **Depots and manual accounts** have one owner, so deleting them, their bank login or their owner deletes them for their viewers too.
+- **A share whose sharer was deleted** stays, with `sharedBy: null`.
+
+### Sync a detached account again
+
+1. List your own bank login at the same bank with `POST /api/bank-logins/:id/listing`, and poll `GET /api/bank-logins/:id` until `run` is `null`.
+2. Track the account's IBAN with `POST /api/bank-logins/:id/accounts`. If you own a detached account with that IBAN and bank code, tracking attaches it to your login instead of adding a new account. If you own several, the oldest one is attached.
+
+What to expect:
+
+- The answer carries that account's `id`. Its name, kind, history and checkpoint stay, and the `displayName` and `kind` of the request change nothing, though both must still be valid.
+- It counts toward the 10 accounts of the login. The next sync continues from its checkpoint, as long as that lies at most 88 days before today.
+- While a bank login syncs an account you own with that IBAN, for example a joint account that another co-owner syncs, the listing shows the entry as tracked and tracking answers `alreadyTracked`.
+
+### Known limits of sharing
 
 - Any signed-in user can find out whether a username exists, with `GET /api/users/lookup`.
 - A detached account is attached again only when you track it; a listing alone does not do that.
-- A sync reads at most 88 days back, one day inside ING's 90-day lookback, which counts today. If an account stays detached for longer, its history keeps a gap. The app records which days the bank reads covered and counts back only through days without a gap, so the net worth history lists the account as missing for month ends in or before the gap rather than giving a wrong figure.
+- A sync reads at most 88 days back. An account that stays detached for longer [cannot be synced any more](banking-and-sync.md#known-limits).
 - Like other changes of a bank login, removing a joint account is kept apart from runs of its login only inside one server process, so run one API server per database.
 
 ## Automatic goal tags
 
-A goal on tagged bookings recognises a payment once you tagged two bookings of it to that goal yourself: bookings on the same account, in the same direction and with the same counterparty, or the same description where the bank names none, ignoring case, digits and punctuation. After every sync that ends `complete` or `partial`, and on `POST /api/goals/:id/match`, the app then tags each of your booked bookings of such a payment that
+A goal on tagged bookings recognises a payment once you tagged two bookings of it to that goal yourself. Bookings are the same payment when they are on the same account, in the same direction and with the same counterparty, or the same description where the bank names none. The comparison ignores case, digits and punctuation and looks at the first 60 characters that remain.
 
-- is not tagged yet and was not taken off that goal before,
-- has the goal's currency and is dated on or after the first booking of the payment that you tagged yourself, and
+After every sync that ends `complete` or `partial`, and on `POST /api/goals/:id/match`, the app tags each of your booked bookings of such a payment that:
+
+- is not tagged yet and was not taken off that goal before;
+- has the goal's currency and is dated on or after the first booking of the payment that you tagged yourself;
 - is within 20 %, or 100 minor units if that is more, of the usual amount, which is the lower median of the amounts you tagged yourself.
 
-A booking that matches two of your goals stays untagged, also when you match only one of them. Archived goals and `balance` goals take no part. A sync does this for every owner of the login's accounts, each by their own tags and for their own goals, before the run shows as finished. If the tagging fails, the result of the sync stays the same, and the next sync tags what was left. An import of a bank export file tags nothing itself; the next sync does.
+What it leaves alone:
+
+- A booking that matches two of your goals stays untagged, also when you match only one of them.
+- Archived goals and `balance` goals take no part.
+- An import of a bank export file tags nothing itself; the next sync does.
+
+A sync does this for every owner of the login's accounts, each by their own tags and for their own goals, before the run shows as finished. If the tagging fails, the result of the sync stays the same, and the next sync tags what was left.
 
 ## Reasons
 
-A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
+A failure answers `{ "error": "<reason>" }` with one of these fixed reasons. The two OIDC browser routes send the browser to `/?error=<reason>` instead.
 
 | Reason | Meaning |
 | --- | --- |
@@ -138,8 +1223,8 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `adminRequired` | The route is for admins only. |
 | `passwordChangeRequired` | The user must change the temporary password first. |
 | `originRejected` | The `Origin` header does not match the app's address. |
-| `invalidRequest` | The body is not JSON or a field or query parameter is invalid. |
-| `notFound` | The route or item does not exist, you have no access to the item, or you only view it and the route needs an owner. |
+| `invalidRequest` | The body is too large, not JSON or not sent as `application/json`, a field or query parameter is invalid, or the chosen accounts do not fit the request. |
+| `notFound` | The route or item does not exist, you have no access to the item, you only view it and the route needs an owner, or the route needs the holder of its bank login. |
 | `methodNotAllowed` | The route does not take this method. |
 | `setupClosed` | The first admin already exists. |
 | `registrationClosed` | Registration is switched off. |
@@ -153,7 +1238,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `displayNameInvalid` | The display name is empty or longer than 100 characters, or the name of an account or depot holds control characters. |
 | `lastAdmin` | The action would leave no enabled admin. |
 | `selfAction` | Admins cannot disable or delete themselves, and nobody can share an item with themselves or change or revoke their own share. |
-| `syncRunning` | Another change is using the bank login or the same account, or a run or another change is using one of the bank logins of the user being deleted. |
+| `syncRunning` | Something else holds the lock of the bank login or the account in the database, or a run or another change is using a bank login or an account of the user being deleted. |
 | `oidcNotConfigured` | OIDC sign-in is not set up. |
 | `oidcDiscoveryFailed` | The provider's discovery document could not be read; nothing was saved. |
 | `oidcFlowInvalid` | The OIDC sign-in expired, was already used or started in another browser. |
@@ -187,7 +1272,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `eventLimitReached` | You already have 200 planned events. |
 | `goalLimitReached` | You already have 50 savings goals, archived ones included. |
 | `goalMismatch` | The goal takes no bookings, because it is archived or counts a balance, or a booking does not fit it: the booking has another currency or is on another account than the goal's. |
-| `userNotFound` | No enabled user has this username. |
+| `userNotFound` | No enabled user has this username, or the user you make a co-owner is disabled. |
 | `alreadyShared` | The user already has access to this item; change the role instead. |
 | `ibanTracked` | The user already owns another account with this IBAN, so they cannot become an owner of this one. |
 | `holderAccess` | The share of the user whose bank login syncs the account cannot be changed or revoked. |
@@ -196,7 +1281,7 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 | `photoInvalid` | The photo is not valid standard base64, is empty, is not a PNG or JPEG, or its `contentType` does not match the image. |
 | `photoTooLarge` | The decoded photo is larger than 2 MiB (2,097,152 bytes). |
 | `preferencesInvalid` | The preference change is empty, names an unknown preference, or holds a value outside its list or a switch that is not `true` or `false`. |
-| `viewOptionsInvalid` | The view options miss a field, hold an unknown field or a value of the wrong kind, or the chosen `trendAccounts` have more than one currency. |
+| `viewOptionsInvalid` | The view options miss a field, hold an unknown field or a value of the wrong kind or outside its range, the `layout` breaks a layout rule, or the chosen `trendAccounts` have more than one currency. |
 | `importFormatUnsupported` | The app reads no export file of this account's bank; only ING account exports are read. |
 | `importUnreadable` | The file is not valid standard base64, or it is not an export the app can read: wrong header or metadata, a malformed row, a date or amount it cannot read, rows out of order or outside the period, or running balances that do not add up. |
 | `importAccountMismatch` | The IBAN in the file is not the IBAN of this account. |
@@ -209,15 +1294,59 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons:
 
 ## Security headers and access log
 
-The API runs on Hono. Every API response, including the JSON 404 and 405 answers, carries browser security headers: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Strict-Transport-Security: max-age=15552000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy` set to `same-origin`. Browsers ignore the `Strict-Transport-Security` header over plain `http://localhost`. Every API response also carries `Cache-Control: no-store`. Each API response also carries an `X-Request-Id` header with a fresh UUID. The only exception is the last-resort `{ "error": "internalError" }` answer that Bun sends when an error escapes the Hono app; it has no request ID. The server never takes over a request ID that the client sends.
+### Headers of API responses
 
-The pages and files of the web app, which the server sends for `GET` and `HEAD` requests outside `/api/`, carry their own headers instead and no `X-Request-Id`. Each page has a `Content-Security-Policy` with a fresh nonce per request and `Cache-Control: no-store`. Files under `/assets/` are cached for a year, because their names change with their content, and other files carry `Cache-Control: no-cache`. Both carry every security header of the API responses apart from their `Content-Security-Policy`, with the same values: the ones listed above, and `Origin-Agent-Cluster: ?1`, `X-DNS-Prefetch-Control: off`, `X-Download-Options: noopen`, `X-Permitted-Cross-Domain-Policies: none` and `X-XSS-Protection: 0`, which API responses carry too.
+The API runs on Hono. Every API response, including the JSON 404 and 405 answers, carries these headers:
 
-The server writes one access log line per request to standard output. The line holds the method, the route pattern, the status, the duration and the request ID, for example `GET /api/accounts/:id/bookings 200 12ms 0b6e1c2a-5d4f-4e3a-9c8b-7a6f5e4d3c2b`. A request that matches no route logs the pattern `-`, and so does every page or file of the web app. If a log line cannot be written, the response stays the same and standard error gets `Access log write failed: <request ID>`. The log never contains the real path, query values, headers, cookies or bodies. An unexpected error also writes `Request failed: <method> <route pattern> <request ID>` to standard error, so the request ID leads you to the matching access log line.
+| Header | Value |
+| --- | --- |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'` |
+| `X-Frame-Options` | `DENY` |
+| `Strict-Transport-Security` | `max-age=15552000; includeSubDomains`. Browsers ignore it over plain `http://localhost`. |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Cross-Origin-Resource-Policy`, `Cross-Origin-Opener-Policy` | `same-origin` |
+| `Origin-Agent-Cluster` | `?1` |
+| `X-DNS-Prefetch-Control` | `off` |
+| `X-Download-Options` | `noopen` |
+| `X-Permitted-Cross-Domain-Policies` | `none` |
+| `X-XSS-Protection` | `0` |
+| `Cache-Control` | `no-store` |
+| `X-Request-Id` | A fresh UUID. The server never takes over a request ID that the client sends. |
+
+The only exception for the request ID is the last-resort `{ "error": "internalError" }` answer that Bun sends when an error escapes the Hono app; it has none.
+
+### Headers of the web app
+
+The server sends the pages and files of the web app for `GET` and `HEAD` requests outside `/api/`. They carry the security headers above with the same values, apart from these:
+
+- **No `X-Request-Id`.**
+- **Pages** have a `Content-Security-Policy` with a fresh nonce per request, and `Cache-Control: no-store`.
+- **Files under `/assets/`** carry no `Content-Security-Policy` and are cached for a year, because their names change with their content.
+- **Other files** carry no `Content-Security-Policy` either, and `Cache-Control: no-cache`.
+
+### Access log
+
+The server writes one access log line per request to standard output, with the method (an unusual one as `OTHER`), the route pattern, the status, the duration and the request ID:
+
+```text
+GET /api/accounts/:id/bookings 200 12ms 0b6e1c2a-5d4f-4e3a-9c8b-7a6f5e4d3c2b
+```
+
+- A request that matches no route logs the pattern `-`, and so does every page or file of the web app.
+- The log never contains the real path, query values, headers, cookies or bodies.
+- The last-resort answer without a request ID writes no line.
+- If a log line cannot be written, the response stays the same and standard error gets `Access log write failed: <request ID>`.
+- An unexpected error also writes `Request failed: <method> <route pattern> <request ID>` to standard error, so the request ID leads you to the matching access log line.
 
 ## OpenAPI and the typed client
 
-The OpenAPI 3.1 description of the API is in `backend/openapi/openapi.json`. It is generated from the same zod schemas that the server uses to check requests; the server itself does not serve it. To regenerate it after a route change, see [Development](development.md#openapi-file). A TypeScript client uses Hono's typed client `hc<AppType>` from `hono/client`, with `AppType` exported by `backend/src/http/api.ts`. Clients in other languages, such as Kotlin for the planned Android app, can be generated from the OpenAPI file. The typed client knows only the failures that a route's handler returns itself. Failures from the shared checks that run before the handler, such as the session, admin, `Origin`, content type, body size and parameter checks, are in the OpenAPI file but not in the client's response types, so treat any `{ "error": "<reason>" }` body as a possible answer.
+`backend/openapi/openapi.json` is the OpenAPI 3.1 description of the API. It is generated from the same zod schemas that the server uses to check requests; the server itself does not serve it. After a route change, [regenerate it](development.md#openapi-file).
+
+- **TypeScript:** use Hono's typed client `hc<AppType>` from `hono/client`, with `AppType` exported by `backend/src/http/api.ts`.
+- **Other languages,** such as Kotlin for the planned Android app, can generate a client from the OpenAPI file.
+
+The typed client knows only the failures that a route's handler returns itself. Failures from the shared checks that run before the handler, such as the session, admin, `Origin`, content type, body size and parameter checks, are in the OpenAPI file but not in the client's response types. Treat any `{ "error": "<reason>" }` body as a possible answer.
 
 The typed client sets `Content-Type: application/json` only for calls with a `json` body. For a write without a body, pass the header through the `headers` option:
 
