@@ -663,7 +663,7 @@ Shows the switch for [automatic categories](#automatic-categories) and how your 
 
     | `model` | Meaning |
     | --- | --- |
-    | `notEnough` | You have sorted fewer than 20 payees, or all of them into one category. The model did not run. |
+    | `notEnough` | The model did not run, because the payees it learns from are fewer than 20 or all in one category. |
     | `learning` | The model ran but was not sure enough to set or suggest anything. |
     | `suggests` | It was sure enough to suggest categories, but not to set them. |
     | `sets` | It was sure enough to set categories itself. |

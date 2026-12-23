@@ -437,7 +437,7 @@ You need bookings that you sorted by hand in at least two months.
 
 - The first percentage is the share of all bookings that you sorted yourself after your first month. The second one says how many of the line's bookings got the category you chose, rounded down.
 - `none` means that the line has no booking. `(fewer than 20 bookings)` warns you that a single booking changes the percentage a lot.
-- The check does not ask the model about a month when you had sorted fewer than 20 payees, or only one category, before it. It also does not ask when the month has only bookings of known payees.
+- The check does not ask the model about a month when the model would have fewer than 20 payees, or only one category, from the months before to learn from. It also does not ask when the month has only bookings of known payees.
 - The check learns once a month, but the app learns after every sync. Known payees are therefore rarer in the check than they will be in the app.
 - If something stops the check, it prints one line that says why, and no percentages.
 
