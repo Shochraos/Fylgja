@@ -1,4 +1,5 @@
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { api } from './api';
 import { apiError } from './api-errors';
 import { forecastQueryKey } from './dashboard-reads';
@@ -24,24 +25,41 @@ const jsonHeaders = { headers: { 'Content-Type': 'application/json' } };
 
 const choiceWriteKey = ['recurring-choice'] as const;
 
-/** Saves a choice, one at a time, so the later of two quick ones on a payment stays. */
+interface ChoiceFailure {
+  /** The ID of the payment whose choice was not saved. */
+  readonly id: string;
+  readonly error: Error;
+}
+
+/**
+ * Saves a choice, one at a time, so the later of two quick ones on a payment stays. `error` is that of the newest failed
+ * write since the list opened, until a later choice on the same payment is saved.
+ */
 export function useChoosePayment() {
   const queryClient = useQueryClient();
-  return useMutation({
+  const [failure, setFailure] = useState<ChoiceFailure | null>(null);
+  const { mutateAsync } = useMutation({
     mutationKey: choiceWriteKey,
     scope: { id: 'recurring-choice' },
     mutationFn: async ({ id, choice }: ChoiceWrite): Promise<void> => {
       const payment = api.api.forecast.recurring[':id'];
       const response =
         choice === null ? await payment.$delete({ param: { id } }, jsonHeaders) : await payment.$put({ param: { id }, json: { choice } });
-      if (response.status !== 204) throw await apiError(response);
+      if (response.status === 204) return;
+      const error = await apiError(response);
+      // Without a stored choice there is nothing to take back, which is what the user asked for.
+      if (choice === null && error.reason === 'notFound') return;
+      throw error;
     },
+    onSuccess: (_data, { id }) => setFailure((current) => (current?.id === id ? null : current)),
+    onError: (error, { id }) => setFailure({ id, error }),
     onSettled: (_data, error) => {
       const read = queryClient.invalidateQueries({ queryKey: forecastQueryKey });
       // The write stays pending until the forecast has answered with the choice; a failure shows at once.
       return error === null ? read : undefined;
     },
   });
+  return { choose: mutateAsync, error: failure?.error ?? null };
 }
 
 /** `payments` with the choices still being saved in place. */

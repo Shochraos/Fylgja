@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { formatAmount } from '../src/lib/format';
 import { fixtureMe, fixturePayments } from './support/fixtures';
-import { type ForecastModelApiOptions, forecastModelApi } from './support/forecast-model-api';
+import { type ForecastModelApi, type ForecastModelApiOptions, forecastModelApi } from './support/forecast-model-api';
 import { type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The panel's monthly payments: the list, the choices on it and what follows
@@ -28,11 +28,24 @@ const choices = (writes: readonly MockRequest[]) =>
     .filter(({ path }) => path.startsWith('/api/forecast/recurring/'))
     .map(({ method, path, body }) => [method, path.split('/').at(-1), body]);
 
-async function openPanel(page: Page, options: Partial<ForecastModelApiOptions> = {}, overrides: MockApi = {}) {
+/** A wait that lasts until the test releases it. */
+function hold() {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release: () => release() };
+}
+
+async function openPanel(
+  page: Page,
+  options: Partial<ForecastModelApiOptions> = {},
+  overrides: MockApi | ((api: ForecastModelApi) => MockApi) = {},
+) {
   const api = forecastModelApi({ today, ...options });
   await page.clock.setFixedTime(now);
   await page.setViewportSize({ width: 1440, height: 1200 });
-  const { writes } = await mockApi(page, { ...api.handlers, ...overrides });
+  const { writes } = await mockApi(page, { ...api.handlers, ...(typeof overrides === 'function' ? overrides(api) : overrides) });
   await page.goto('/forecast');
   await expect(section(page)).toBeVisible();
   return { api, writes };
@@ -136,26 +149,55 @@ test('a payment that leaves the list with its choice hands the focus to the next
   await expect(menuOf(page, insurance)).toBeFocused();
 });
 
-test('a choice shows at once and goes back with its message when the write fails', async ({ page }) => {
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await openPanel(
-    page,
-    {},
-    {
-      'PUT /api/forecast/recurring/:id': async () => {
+/** Holds the write that dismisses Rent until `release`; it then fails while `failing`. */
+function heldRent() {
+  const { held, release } = hold();
+  const state = { failing: true };
+  const overrides = ({ handlers }: ForecastModelApi): MockApi => ({
+    'PUT /api/forecast/recurring/:id': async (request) => {
+      if (request.params.id === idOf('Rent') && state.failing) {
         await held;
         return internalError;
-      },
+      }
+      return handlers['PUT /api/forecast/recurring/:id']?.(request) ?? internalError;
     },
-  );
+  });
+  return { state, release, overrides };
+}
+
+test('a choice shows at once and goes back with its message when the write fails, until that payment is saved', async ({ page }) => {
+  const { state, release, overrides } = heldRent();
+  const { api } = await openPanel(page, {}, overrides);
+  const alert = section(page).getByRole('alert');
+  const saved = (name: string) => api.payments().find((payment) => payment.name === name)?.choice;
   await choose(page, 'Rent', 'Dismiss');
   await expect(names(page)).toHaveText([insurance, 'Salary', 'Rent', 'Old gym']);
+  // This one waits behind the dismissal and succeeds after it has failed.
+  await choose(page, insurance, 'Confirm');
   release();
-  await expect(section(page).getByRole('alert')).toHaveText(messageFor('internalError'));
+  await expect(alert).toHaveText(messageFor('internalError'));
+  await expect.poll(() => saved(insurance)).toBe('confirmed');
   await expect(names(page)).toHaveText(['Rent', insurance, 'Salary', 'Old gym']);
+  await expect(row(page, 'Rent').getByText('Day 1', { exact: true })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(alert).toHaveText(messageFor('internalError'));
+
+  state.failing = false;
+  await choose(page, 'Rent', 'Dismiss');
+  await expect.poll(() => saved('Rent')).toBe('dismissed');
+  await expect(alert).toHaveCount(0);
+});
+
+test('Restore right after a dismissal that fails leaves no choice and no message', async ({ page }) => {
+  const { release, overrides } = heldRent();
+  const { writes } = await openPanel(page, {}, overrides);
+  await choose(page, 'Rent', 'Dismiss');
+  await expect(row(page, 'Rent').getByText('Dismissed', { exact: true })).toBeVisible();
+  await choose(page, 'Rent', 'Restore');
+  release();
+  await expect.poll(() => choices(writes).map(([method]) => method)).toEqual(['PUT', 'DELETE']);
+  await page.waitForTimeout(300);
+  await expect(section(page).getByRole('alert')).toHaveCount(0);
   await expect(row(page, 'Rent').getByText('Day 1', { exact: true })).toBeVisible();
   await expect(menuOf(page, 'Rent')).toBeFocused();
 });

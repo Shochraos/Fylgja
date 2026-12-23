@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils';
 export function MonthlyPayments({ forecast }: { readonly forecast: ReadyForecast }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const { mutateAsync, error } = useChoosePayment();
+  const { choose, error } = useChoosePayment();
   const payments = useShownPayments(forecast.recurring.filter(({ cash }) => cash));
   const listed = [...payments.filter(({ choice }) => choice !== 'dismissed'), ...payments.filter(({ choice }) => choice === 'dismissed')];
   const follow = useMenuFocus(
@@ -42,7 +42,7 @@ export function MonthlyPayments({ forecast }: { readonly forecast: ReadyForecast
               key={payment.id}
               payment={payment}
               currency={forecast.currency}
-              onChoose={(choice) => follow(payment.id, mutateAsync({ id: payment.id, choice }))}
+              onChoose={(choice) => follow(payment.id, choose({ id: payment.id, choice }))}
             />
           ))}
         </ul>
