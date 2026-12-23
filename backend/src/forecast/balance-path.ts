@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { addDays, daysBetween } from '../dates/calendar-month';
 
 /** The days after its last balance day that a path covers. */
 export const pathDays = 180;
@@ -25,6 +26,18 @@ export interface StoredBalanceForecast {
   readonly historyFrom: string;
   readonly path: BalancePath;
   readonly accuracy: { readonly forecasts: number; readonly averageMissMinor: bigint } | null;
+}
+
+/** The last day that the path covers. */
+export function pathEnd({ through }: BalancePath): string {
+  return addDays(through, pathDays);
+}
+
+const daysPerMonth = 30.4375;
+
+/** How many months of balances the model read, rounded. */
+export function historyLengthMonths({ historyFrom, path }: StoredBalanceForecast): number {
+  return Math.round((daysBetween(historyFrom, path.through) + 1) / daysPerMonth);
 }
 
 /** Stands for a set of accounts, whatever their order and case, without naming one. */

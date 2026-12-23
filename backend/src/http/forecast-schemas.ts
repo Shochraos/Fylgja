@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isCalendarMonth } from '../dates/calendar-month';
+import { maxPathReplays } from '../forecast/balance-path';
 import { eventRepeats, forecastMonths, spendingBases, spendingBasisChoices } from '../forecast/forecast-types';
 import { upcomingLimit } from '../read-api/forecast-reads';
 import { accountIds } from './net-worth-schemas';
@@ -103,12 +104,27 @@ const recurringEntry = z.object({
   cash: z.boolean(),
 });
 
+/** What makes the cash forecast: the model, or the averages while it is off, another basis is chosen or no path of it fits. */
+const cashForecast = z.discriminatedUnion('method', [
+  z.object({
+    method: z.literal('model'),
+    model: z.string(),
+    madeAt: z.iso.datetime(),
+    through: calendarDate,
+    until: calendarDate,
+    historyMonths: z.number().int(),
+    accuracy: z.object({ forecasts: z.number().int().min(1).max(maxPathReplays), averageMissMinor: amountMinor }).nullable(),
+  }),
+  z.object({ method: z.literal('rules'), reason: z.enum(['off', 'basisChosen', 'none']) }),
+]);
+
 const readyForecast = z.object({
   status: z.literal('ready'),
   currency: z.string(),
   today: calendarDate,
   firstMonth: z.string(),
   start: z.object({ netWorthMinor: amountMinor, cashMinor: amountMinor, investmentsMinor: amountMinor }),
+  cash: cashForecast,
   missing: z.array(z.string()),
   bases: z.array(basis),
   basis: z.enum(spendingBases),
@@ -132,14 +148,23 @@ const readyForecast = z.object({
 
 export const forecastResponse = z.discriminatedUnion('status', [notEnoughHistory, readyForecast]);
 
+const forecastDay = z.object({
+  day: calendarDate,
+  booked: z.boolean(),
+  cashMinor: amountMinor.nullable(),
+  range: z.object({ lowMinor: amountMinor, highMinor: amountMinor }).nullable(),
+  entries: z.array(dayEntry),
+});
+
 export const daysResponse = z.discriminatedUnion('status', [
   notEnoughHistory,
   z.object({
     status: z.literal('ready'),
     currency: z.string(),
     month: z.string(),
+    cash: cashForecast,
     startMinor: amountMinor.nullable(),
-    days: z.array(z.object({ day: calendarDate, booked: z.boolean(), cashMinor: amountMinor.nullable(), entries: z.array(dayEntry) })),
+    days: z.array(forecastDay),
     lowest: dayAmount.nullable(),
   }),
 ]);

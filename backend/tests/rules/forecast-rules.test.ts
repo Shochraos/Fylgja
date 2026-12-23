@@ -195,6 +195,7 @@ function composedInput(): ForecastInput {
     ],
     events: [],
     assumptions: { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null },
+    model: { enabled: true, stored: null, balanceAtAnchor: null },
     netWorthMinor: 2000000n,
     investmentsMinor: 0n,
     missing: [],

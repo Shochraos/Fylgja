@@ -12098,6 +12098,100 @@
                           ],
                           "type": "string"
                         },
+                        "cash": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "accuracy": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "averageMissMinor": {
+                                          "pattern": "^(0|-?[1-9][0-9]*)$",
+                                          "type": "string"
+                                        },
+                                        "forecasts": {
+                                          "maximum": 6,
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "forecasts",
+                                        "averageMissMinor"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "historyMonths": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "madeAt": {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "const": "model",
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "through": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                },
+                                "until": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "model",
+                                "madeAt",
+                                "through",
+                                "until",
+                                "historyMonths",
+                                "accuracy"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "method": {
+                                  "const": "rules",
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "off",
+                                    "basisChosen",
+                                    "none"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
                         "currency": {
                           "type": "string"
                         },
@@ -12400,6 +12494,7 @@
                         "today",
                         "firstMonth",
                         "start",
+                        "cash",
                         "missing",
                         "bases",
                         "basis",
@@ -12900,6 +12995,100 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "cash": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "accuracy": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "averageMissMinor": {
+                                          "pattern": "^(0|-?[1-9][0-9]*)$",
+                                          "type": "string"
+                                        },
+                                        "forecasts": {
+                                          "maximum": 6,
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "forecasts",
+                                        "averageMissMinor"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "historyMonths": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "madeAt": {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "const": "model",
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "through": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                },
+                                "until": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "model",
+                                "madeAt",
+                                "through",
+                                "until",
+                                "historyMonths",
+                                "accuracy"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "method": {
+                                  "const": "rules",
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "off",
+                                    "basisChosen",
+                                    "none"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
                         "currency": {
                           "type": "string"
                         },
@@ -12973,12 +13162,38 @@
                                   "type": "object"
                                 },
                                 "type": "array"
+                              },
+                              "range": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "highMinor": {
+                                        "pattern": "^(0|-?[1-9][0-9]*)$",
+                                        "type": "string"
+                                      },
+                                      "lowMinor": {
+                                        "pattern": "^(0|-?[1-9][0-9]*)$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "lowMinor",
+                                      "highMinor"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
                               "day",
                               "booked",
                               "cashMinor",
+                              "range",
                               "entries"
                             ],
                             "type": "object"
@@ -13034,6 +13249,7 @@
                         "status",
                         "currency",
                         "month",
+                        "cash",
                         "startMinor",
                         "days",
                         "lowest"

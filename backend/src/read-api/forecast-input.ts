@@ -1,29 +1,12 @@
 import type { CashAccount, CoveredAccount, ForecastInput } from '../forecast/forecast-types';
+import { lastReadDay } from '../forecast/last-read-day';
+import { cashSeries } from '../net-worth/cash-series';
 import type { NetWorthOptions } from '../net-worth/figures';
 import { netWorth } from '../net-worth/net-worth-total';
 import type { ForecastSnapshot } from '../storage/postgres-forecast-reads';
 import type { AccountFigures } from '../storage/postgres-net-worth-reads';
+import { cashAccountsOf, type InputRefusal, isHistoryAccount } from './cash-accounts';
 import { figureNow, netWorthItems } from './net-worth-items';
-
-export type InputRefusal = 'notFound' | 'invalidRequest';
-
-/** An account gives history when the user owns it and its login still syncs it (B1). */
-function isHistoryAccount(account: AccountFigures): boolean {
-  return account.role === 'owner' && account.synced;
-}
-
-/** The chosen cash accounts: each readable, owned and synced, all in one currency; by default the owned, synced checking accounts (B1). */
-function cashAccountsOf(accounts: readonly AccountFigures[], ids: readonly string[] | undefined): AccountFigures[] | InputRefusal {
-  const history = accounts.filter(isHistoryAccount);
-  let chosen = history.filter((account) => account.accountKind === 'checking');
-  if (ids !== undefined) {
-    const picked = [...new Set(ids.map((id) => id.toLowerCase()))].map((id) => accounts.find((account) => account.id === id));
-    if (picked.some((account) => account === undefined)) return 'notFound';
-    chosen = picked.filter((account): account is AccountFigures => account !== undefined);
-    if (!chosen.every(isHistoryAccount)) return 'invalidRequest';
-  }
-  return new Set(chosen.map((account) => account.currency)).size > 1 ? 'invalidRequest' : chosen;
-}
 
 function covered({ id, currency, coveredFrom, through }: AccountFigures): CoveredAccount {
   return { id, currency, coveredFrom, through };
@@ -46,11 +29,19 @@ function netWorthStart(snapshot: ForecastSnapshot, currency: string | undefined,
   };
 }
 
+/** The cash accounts' summed balance at the end of the last day through which every one of them was read. */
+function balanceAtAnchor(chosen: readonly AccountFigures[], today: string): bigint | null {
+  const histories = chosen.map((account) => account.history);
+  return cashSeries(histories, [lastReadDay(chosen, today)])[0] ?? null;
+}
+
 export interface InputRequest {
   readonly today: string;
   readonly months: number;
   readonly accounts: readonly string[] | undefined;
   readonly options: NetWorthOptions;
+  /** Whether the instance forecasts the cash with the model. */
+  readonly modelEnabled: boolean;
 }
 
 /** The rules' input from one snapshot, or the refusal of the chosen cash accounts. */
@@ -66,6 +57,11 @@ export function forecastInput(snapshot: ForecastSnapshot, request: InputRequest)
     bookings: snapshot.bookings,
     events: snapshot.events,
     assumptions: snapshot.assumptions,
+    model: {
+      enabled: request.modelEnabled,
+      stored: snapshot.balanceForecast,
+      balanceAtAnchor: balanceAtAnchor(chosen, request.today),
+    },
     ...netWorthStart(snapshot, chosen[0]?.currency, request.options),
   };
 }

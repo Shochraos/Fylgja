@@ -616,6 +616,9 @@ function bookedDayEntries(month: string, today: string): ReadonlyMap<string, Day
   return byDay;
 }
 
+/** The averages make the fixtures' cash, as before the first run of the model. */
+const fixtureCashMethod: ReadyForecastResponse['cash'] = { method: 'rules', reason: 'none' };
+
 /**
  * The days of `month` for the default trend accounts, seen on `today`: up to today the balance of `fixtureCashBalance`
  * (`trendAccountsTotal` today) with the bookings of `fixtureEntries`, then the cash those balances would reach, with
@@ -628,14 +631,16 @@ export function fixtureForecastDays(month: string, today: string = todayInBerlin
   const booked = bookedDayEntries(month, today);
   const days = daysOf(month).map((day): ForecastDay => {
     const expected = day.endsWith('-27') ? [salaryOn(day)] : [];
-    return { day, booked: day <= today, cashMinor: cashOn(day), entries: day > today ? expected : (booked.get(day) ?? []) };
+    const entries = day > today ? expected : (booked.get(day) ?? []);
+    return { day, booked: day <= today, cashMinor: cashOn(day), range: null, entries };
   });
   let lowest: { day: string; amountMinor: string } | null = null;
   for (const { day, booked: past, cashMinor } of days) {
     if (cashMinor === null || (past && month === today.slice(0, 7))) continue;
     if (lowest === null || BigInt(cashMinor) < BigInt(lowest.amountMinor)) lowest = { day, amountMinor: cashMinor };
   }
-  return { status: 'ready', currency: 'EUR', month, startMinor: cashOn(shiftedDay(`${month}-01`, -1)), days, lowest };
+  const startMinor = cashOn(shiftedDay(`${month}-01`, -1));
+  return { status: 'ready', currency: 'EUR', month, cash: fixtureCashMethod, startMinor, days, lowest };
 }
 
 /** The next five salaries from tomorrow on, the first of them the next income. */
@@ -841,6 +846,7 @@ export function fixtureForecast(
       cashMinor: trendAccountsTotal.toString(),
       investmentsMinor: startInvestments.toString(),
     },
+    cash: fixtureCashMethod,
     missing: [],
     bases: fixtureBases,
     basis,

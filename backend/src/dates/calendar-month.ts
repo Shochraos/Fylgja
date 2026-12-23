@@ -5,6 +5,11 @@ export function addDays(day: string, n: number): string {
   return new Date(start + n * dayMillis).toISOString().slice(0, 10);
 }
 
+/** How many days `to` lies after `from`. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / dayMillis);
+}
+
 export function monthOf(day: string): string {
   return day.slice(0, 7);
 }

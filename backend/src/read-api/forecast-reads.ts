@@ -2,12 +2,19 @@ import { accountDay } from '../banking/fints/checks';
 import { isCalendarMonth, monthOf, monthRange } from '../dates/calendar-month';
 import { bookedEntries } from '../forecast/booked-entries';
 import { forecast } from '../forecast/forecast-projection';
-import { type ForecastInput, type ForecastResult, forecastMonths, type ScheduledEntry } from '../forecast/forecast-types';
+import {
+  type CashForecast,
+  type ForecastInput,
+  type ForecastResult,
+  forecastMonths,
+  type ScheduledEntry,
+} from '../forecast/forecast-types';
 import { type MonthDays, monthDays } from '../forecast/month-days';
 import { detectionSince } from '../forecast/recurring-payments';
 import type { NetWorthOptions } from '../net-worth/figures';
 import type { ForecastSnapshot, PostgresForecastReads } from '../storage/postgres-forecast-reads';
-import { forecastInput, type InputRefusal, type InputRequest } from './forecast-input';
+import type { InputRefusal } from './cash-accounts';
+import { forecastInput, type InputRequest } from './forecast-input';
 
 type Snapshots = Pick<PostgresForecastReads, 'snapshot'>;
 
@@ -42,6 +49,7 @@ export type DaysForecast =
       readonly status: 'ready';
       readonly currency: string;
       readonly month: string;
+      readonly cash: CashForecast;
     });
 
 export type UpcomingForecast =
@@ -85,10 +93,12 @@ function daysFrom(snapshot: ForecastSnapshot, input: ForecastInput, result: Read
 export class ForecastReads {
   readonly #snapshots: Snapshots;
   readonly #clock: () => Date;
+  readonly #modelEnabled: () => boolean;
 
-  constructor(snapshots: Snapshots, clock: () => Date) {
+  constructor(snapshots: Snapshots, clock: () => Date, modelEnabled: () => boolean) {
     this.#snapshots = snapshots;
     this.#clock = clock;
+    this.#modelEnabled = modelEnabled;
   }
 
   forecast(userId: string, { months, accounts, ...options }: ForecastQuery): Promise<ForecastResult | InputRefusal> {
@@ -101,12 +111,13 @@ export class ForecastReads {
     const months = monthsAhead(today, month);
     if (months === undefined) return 'invalidRequest';
     const snapshot = await this.#snapshots.snapshot(userId, detectionSince(month < monthOf(today) ? `${month}-01` : today));
-    const input = inputFrom(snapshot, { today, months, accounts: query.accounts, options: everythingCounted });
+    const request = { today, months, accounts: query.accounts, options: everythingCounted, modelEnabled: this.#modelEnabled() };
+    const input = inputFrom(snapshot, request);
     if (typeof input === 'string') return input;
     const result = forecast(input);
     if (result.status === 'notEnoughHistory') return result;
     if (month < result.firstMonth) return 'invalidRequest';
-    return { status: 'ready', currency: result.currency, month, ...daysFrom(snapshot, input, result, month) };
+    return { status: 'ready', currency: result.currency, month, cash: result.cash, ...daysFrom(snapshot, input, result, month) };
   }
 
   async upcoming(userId: string, query: UpcomingQuery): Promise<UpcomingForecast | InputRefusal> {
@@ -129,7 +140,7 @@ export class ForecastReads {
     options: NetWorthOptions,
   ): Promise<ForecastResult | InputRefusal> {
     const snapshot = await this.#snapshots.snapshot(userId, detectionSince(today));
-    const input = forecastInput(snapshot, { today, months, accounts, options });
+    const input = forecastInput(snapshot, { today, months, accounts, options, modelEnabled: this.#modelEnabled() });
     return typeof input === 'string' ? input : forecast(input);
   }
 }

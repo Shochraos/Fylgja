@@ -1,3 +1,5 @@
+import type { StoredBalanceForecast } from './balance-path';
+
 export const spendingBases = ['lastMonth', '3m', '12m'] as const;
 export type SpendingBasis = (typeof spendingBases)[number];
 /** What a user can store: `automatic` takes the longest available average, and the model for the cash. */
@@ -61,6 +63,19 @@ export interface HistoryBooking {
   readonly transfer: boolean;
 }
 
+/** What makes the cash forecast: the model's stored path, or the averages and why. */
+export type CashForecast =
+  | { readonly method: 'model'; readonly forecast: StoredBalanceForecast }
+  | { readonly method: 'rules'; readonly reason: 'off' | 'basisChosen' | 'none' };
+
+/** What the model brings to a forecast. */
+export interface ModelInput {
+  readonly enabled: boolean;
+  readonly stored: StoredBalanceForecast | null;
+  /** The cash at the end of the last day through which every cash account was read; null when unknown. */
+  readonly balanceAtAnchor: bigint | null;
+}
+
 export interface ForecastInput {
   readonly today: string;
   readonly months: number;
@@ -70,6 +85,7 @@ export interface ForecastInput {
   readonly bookings: readonly HistoryBooking[];
   readonly events: readonly PlannedEvent[];
   readonly assumptions: Assumptions;
+  readonly model: ModelInput;
   readonly netWorthMinor: bigint;
   readonly investmentsMinor: bigint;
   readonly missing: readonly string[];
@@ -106,9 +122,16 @@ export interface BasisFigures {
   readonly spendingMinor: bigint | null;
 }
 
+export interface CashRange {
+  readonly lowMinor: bigint;
+  readonly highMinor: bigint;
+}
+
 export interface ForecastDay {
   readonly day: string;
   readonly cashMinor: bigint;
+  /** The model's likely range of the cash; null on the days that the rules project. */
+  readonly range: CashRange | null;
   readonly netWorthMinor: bigint;
   readonly entries: readonly ScheduledEntry[];
 }
@@ -139,6 +162,7 @@ export type ForecastResult =
       /** The month of the earliest day a cash account is covered from, `YYYY-MM`. */
       readonly firstMonth: string;
       readonly anchor: string;
+      readonly cash: CashForecast;
       readonly start: { readonly netWorthMinor: bigint; readonly cashMinor: bigint; readonly investmentsMinor: bigint };
       readonly missing: readonly string[];
       readonly bases: readonly BasisFigures[];

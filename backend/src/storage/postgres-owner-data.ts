@@ -2,7 +2,9 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { union } from 'drizzle-orm/pg-core';
 import type { Transaction } from './database';
 import {
+  accountAccess,
   accounts,
+  balanceForecasts,
   bookingCategories,
   bookings,
   categoryRefusals,
@@ -44,8 +46,9 @@ async function removeBookingData(tx: Transaction, userId: string, accountId: str
 
 /**
  * Removes what the user keeps on an account only as its owner: their category assignments, category suggestions and
- * refusals, goal tags and goal rejections on its bookings, and the account of their goals on it. Every path that ends an
- * ownership and keeps the account calls it with the account and the user's access row locked.
+ * refusals, goal tags and goal rejections on its bookings, the account of their goals on it, and the model's forecast of
+ * their cash, whatever accounts it covers. Every path that ends an ownership and keeps the account calls it with the
+ * account and the user's access row locked.
  */
 export async function removeOwnerDataOnAccount(tx: Transaction, userId: string, accountId: string): Promise<void> {
   await tx
@@ -53,6 +56,16 @@ export async function removeOwnerDataOnAccount(tx: Transaction, userId: string, 
     .set({ accountId: null })
     .where(and(eq(savingsGoals.userId, userId), eq(savingsGoals.accountId, accountId)));
   await removeBookingData(tx, userId, accountId);
+  await tx.delete(balanceForecasts).where(eq(balanceForecasts.userId, userId));
+}
+
+/** Removes the model's forecasts of the owners of accounts that are about to be deleted, with their access rows locked. */
+export async function removeForecastsOfOwners(tx: Transaction, accountIds: readonly string[]): Promise<void> {
+  const owners = tx
+    .select({ id: accountAccess.userId })
+    .from(accountAccess)
+    .where(and(inArray(accountAccess.accountId, [...accountIds]), eq(accountAccess.role, 'owner')));
+  await tx.delete(balanceForecasts).where(inArray(balanceForecasts.userId, owners));
 }
 
 /** Removes what a deleted user keeps on single bookings of every account. */

@@ -1,7 +1,7 @@
 import { addDays, daysOfMonth, monthOf } from '../dates/calendar-month';
 import { cashSeries } from '../net-worth/cash-series';
 import type { AccountHistory } from '../net-worth/figures';
-import type { DayEntry, ForecastDay } from './forecast-types';
+import type { CashRange, DayEntry, ForecastDay } from './forecast-types';
 import { earliestLowest } from './lowest-cash';
 
 export interface MonthDay {
@@ -10,6 +10,8 @@ export interface MonthDay {
   readonly booked: boolean;
   /** The cash at the end of the day; null on a past day without a balance of every cash account. */
   readonly cashMinor: bigint | null;
+  /** The model's likely range of the cash; null on a booked day and on the days that the rules project. */
+  readonly range: CashRange | null;
   readonly entries: readonly DayEntry[];
 }
 
@@ -40,10 +42,11 @@ export function monthDays({ month, today, todayMinor, histories, projected, book
   const balances = cashSeries(histories, dates);
   const [before, ...days] = dates.map((day, index): MonthDay => {
     if (day > today) {
-      const { cashMinor = null, entries = [] } = projection.get(day) ?? {};
-      return { day, booked: false, cashMinor, entries };
+      const { cashMinor = null, range = null, entries = [] } = projection.get(day) ?? {};
+      return { day, booked: false, cashMinor, range, entries };
     }
-    return { day, booked: true, cashMinor: day === today ? todayMinor : (balances[index] ?? null), entries: booked.get(day) ?? [] };
+    const cashMinor = day === today ? todayMinor : (balances[index] ?? null);
+    return { day, booked: true, cashMinor, range: null, entries: booked.get(day) ?? [] };
   });
   const compared = month === monthOf(today) ? days.filter((day) => !day.booked) : days;
   return { startMinor: before?.cashMinor ?? null, days, lowest: earliestLowest(compared) ?? null };

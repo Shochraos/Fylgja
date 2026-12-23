@@ -1,6 +1,7 @@
 import { addDays, daysOfMonth, monthOf } from '../dates/calendar-month';
 import { compoundedValue } from '../net-worth/decimal-product';
 import { appendToGroup } from './append-to-group';
+import { forecastCash } from './cash-forecast';
 import { compareDayEntries } from './day-entry-order';
 import { spreadOverDays } from './day-spread';
 import { rangeHalfWidth } from './forecast-range';
@@ -16,6 +17,7 @@ import type {
   SpendingBasis,
 } from './forecast-types';
 import { historyMonths, monthEnd } from './history-months';
+import { lastReadDay } from './last-read-day';
 import { earliestLowest } from './lowest-cash';
 import { cashMonthlyNet, monthlyFlows } from './monthly-flows';
 import { expandEvents } from './planned-events';
@@ -31,6 +33,8 @@ interface FlowFigures {
   readonly spendingMinor: bigint;
   readonly savedMinor: bigint;
   readonly cashFlowMinor: bigint;
+  /** What the income assumption adds to the basis income. */
+  readonly incomeChangeMinor: bigint;
   readonly netFlows: readonly bigint[];
 }
 
@@ -57,7 +61,7 @@ export function forecast(input: ForecastInput): ForecastResult {
   if (history.length < requiredMonths || currency === undefined) {
     return { status: 'notEnoughHistory', completeMonths: history.length, requiredMonths };
   }
-  const anchor = input.cashAccounts.map((account) => account.through ?? input.today).sort()[0] ?? input.today;
+  const anchor = lastReadDay(input.cashAccounts, input.today);
   const months = listedMonths(input.today, input.months);
   const lastDay = monthEnd(months.at(-1) ?? monthOf(input.today));
   const historyIds = new Set(input.historyAccounts.map((account) => account.id));
@@ -75,7 +79,12 @@ export function forecast(input: ForecastInput): ForecastResult {
     ...expandEvents(input.events, input.today, lastDay, currency),
   ];
   const projection: Projection = { today: input.today, months, start, cashIds, recurring, entries, figures };
-  const days = projectedDays(projection);
+  const { cash, days } = forecastCash(input, {
+    anchor,
+    days: projectedDays(projection),
+    events: expandEvents(input.events, anchor, lastDay, currency),
+    incomeChangeMinor: figures.incomeChangeMinor,
+  });
   const monthList = monthFigures(input, projection, days);
   const horizon = monthList.at(-1);
   if (!horizon) throw new RangeError('a forecast lists at least the current month');
@@ -85,6 +94,7 @@ export function forecast(input: ForecastInput): ForecastResult {
     today: input.today,
     firstMonth: firstCoveredMonth(input),
     anchor,
+    cash,
     start,
     missing: input.missing,
     bases: figures.bases,
@@ -129,6 +139,7 @@ function flowFigures(input: ForecastInput, history: readonly string[], currency:
   const basisIncome = chosen?.incomeMinor ?? 0n;
   const spendingMinor = chosen?.spendingMinor ?? 0n;
   const incomeMinor = input.assumptions.monthlyIncomeMinor ?? basisIncome;
+  const incomeChangeMinor = incomeMinor - basisIncome;
   const cashNet = averageMinor(cashMonthlyNet(input.sums, input.cashAccounts, basisItems(basis, history), currency));
   return {
     bases,
@@ -136,12 +147,13 @@ function flowFigures(input: ForecastInput, history: readonly string[], currency:
     incomeMinor,
     spendingMinor,
     savedMinor: incomeMinor - spendingMinor,
-    cashFlowMinor: cashNet + incomeMinor - basisIncome,
+    cashFlowMinor: cashNet + incomeChangeMinor,
+    incomeChangeMinor,
     netFlows: flows.map((flow) => flow.incomeMinor - flow.spendingMinor),
   };
 }
 
-/** Cash and net worth (without investment growth) at the end of each day after today (R7, R8). */
+/** The rules' cash and net worth (without investment growth) at the end of each day after today (R7, R8). */
 function projectedDays(projection: Projection): readonly ForecastDay[] {
   const { today, start, cashIds, figures } = projection;
   const onCash = (entry: ScheduledEntry) => entry.kind === 'planned' || (entry.accountId !== null && cashIds.has(entry.accountId));
@@ -160,7 +172,7 @@ function projectedDays(projection: Projection): readonly ForecastDay[] {
       const entries = entriesByDay.get(day) ?? [];
       cashMinor += (cashShares[index] ?? 0n) + sumOf(entries.filter(onCash));
       netWorthMinor += (netWorthShares[index] ?? 0n) + sumOf(entries.filter((entry) => entry.kind !== 'transfer'));
-      days.push({ day, cashMinor, netWorthMinor, entries: entries.filter(onCash).sort(compareDayEntries) });
+      days.push({ day, cashMinor, range: null, netWorthMinor, entries: entries.filter(onCash).sort(compareDayEntries) });
     });
   }
   return days;

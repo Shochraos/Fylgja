@@ -12,6 +12,7 @@ import { RunQueue } from '../ml/run-queue';
 import type { Database } from '../storage/database';
 import { PostgresAccessStore } from '../storage/postgres-access';
 import { PostgresAccountReads } from '../storage/postgres-account-reads';
+import { PostgresBalanceForecasts } from '../storage/postgres-balance-forecasts';
 import { PostgresBankCredentials } from '../storage/postgres-bank-credentials';
 import { PostgresBankLogins } from '../storage/postgres-bank-logins';
 import { PostgresBookingExport } from '../storage/postgres-booking-export';
@@ -80,6 +81,7 @@ export interface AppContext {
   readonly sorter: CategorySorter;
   readonly forecastSettings: PostgresForecastSettings;
   readonly forecastReads: PostgresForecastReads;
+  readonly balanceForecasts: PostgresBalanceForecasts;
   readonly goals: PostgresGoals;
   readonly goalReads: PostgresGoalReads;
   readonly goalTags: PostgresGoalTags;
@@ -185,6 +187,7 @@ export function createAppContext(
     sorter,
     forecastSettings: new PostgresForecastSettings(db),
     forecastReads: new PostgresForecastReads(db),
+    balanceForecasts: new PostgresBalanceForecasts(db),
     goals: new PostgresGoals(db),
     goalReads: new PostgresGoalReads(db),
     goalTags: new PostgresGoalTags(db),
