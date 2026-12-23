@@ -6,13 +6,21 @@ import { controlSelector, type FocusTarget } from './card-edit';
 // made an edit once the grid has re-rendered, and out of the grid when edit
 // mode ends.
 
-/** Focuses the control `target` inside `frame`, or Add card when the target's card has gone. */
+/** Where the focus goes when its target has gone: to Add card, which can bring a deleted card back, else to Done, which always shows. */
+const fallbacks: readonly FocusTarget[] = [
+  { card: null, control: 'add' },
+  { card: null, control: 'done' },
+];
+
+/** Focuses the control `target` inside `frame`, or the first fallback that shows. */
 function focusIn(frame: HTMLElement | null, target: FocusTarget): void {
   if (frame === null) return;
-  const element =
-    frame.querySelector<HTMLElement>(controlSelector(target)) ??
-    frame.querySelector<HTMLElement>(controlSelector({ card: null, control: 'add' }));
-  if (element !== null && element !== document.activeElement) element.focus();
+  for (const candidate of [target, ...fallbacks]) {
+    const element = frame.querySelector<HTMLElement>(controlSelector(candidate));
+    if (element === null) continue;
+    if (element !== document.activeElement) element.focus();
+    return;
+  }
 }
 
 export interface GridFocus {
@@ -20,7 +28,7 @@ export interface GridFocus {
   readonly frame: RefObject<HTMLDivElement | null>;
   /** Keeps the focus on `target` once the grid has re-rendered after an edit. */
   readonly keep: (target: FocusTarget) => void;
-  /** Focuses `target` now, or Add card when its card has gone. */
+  /** Focuses `target` now, or a button of the toolbar when it has gone. */
   readonly focus: (target: FocusTarget) => void;
 }
 

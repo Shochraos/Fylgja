@@ -660,6 +660,84 @@ test('at 390 px the menu and dragging change only the one-column order', async (
   expect(layout?.narrow).toEqual(['recent-transactions', 'cash-balance', 'banks', 'net-worth', 'coming-up']);
 });
 
+test.describe('Add card shows only while a card can be added', () => {
+  const addCard = (page: Page) => toolbar(page).getByRole('button', { name: 'Add card' });
+
+  for (const { path, name } of [
+    { path: '/categories', name: 'Transactions' },
+    { path: '/forecast', name: 'Month by month' },
+  ]) {
+    test(`${path} holds every card by default: the button comes with a delete and goes with the add`, async ({ page }) => {
+      await mockApi(page, storedViews());
+      await page.setViewportSize({ width: 1440, height: 1400 });
+      await page.goto(path);
+      await expect(main(page).getByRole('region', { name })).toBeVisible();
+      await panel(page).getByRole('button', { name: 'Edit layout' }).click();
+      await expect(toolbar(page)).toBeVisible();
+      await expect(addCard(page)).toHaveCount(0);
+
+      await optionsButton(page, name).click();
+      await page.getByRole('menuitem', { name: 'Delete' }).click();
+      await expect(moveHandle(page, name)).toHaveCount(0);
+      await expect(addCard(page)).toBeFocused();
+
+      await addCard(page).click();
+      await page.getByRole('dialog', { name: 'Add a card' }).getByRole('button', { name, exact: true }).click();
+      await expect(liveRegion(page)).toHaveText(`${name} added.`);
+      await expect(addCard(page)).toHaveCount(0);
+      await expect(optionsButton(page, name)).toBeFocused();
+    });
+  }
+
+  test('on the dashboard it waits for the categories once they are all that is left, and keeps the focus off the page body', async ({
+    page,
+  }) => {
+    // Every single card and every account and depot stands on the page, and one category has a card.
+    const [group] = fixtureOverview.banks;
+    const account = group?.items.find((item) => item.kind === 'account');
+    const [category] = fixtureCategories.categories.filter(({ builtIn }) => builtIn === null);
+    if (group === undefined || account === undefined || category === undefined) throw new Error('The fixtures hold a bank and a category.');
+    const { cards, narrow } = fixtureDefaultLayouts.dashboard;
+    const added = [
+      { id: 'account-1', type: 'account' as const, x: 0, w: 5, step: 0, account: account.id },
+      { id: 'month-spending', type: 'monthSpending' as const, x: 0, w: 5, step: 0 },
+      { id: 'to-sort', type: 'toSort' as const, x: 0, w: 4, step: 0 },
+      { id: 'net-worth-forecast', type: 'netWorthForecast' as const, x: 0, w: 5, step: 0 },
+    ].map((card, y) => ({ ...card, y }));
+    const layout = {
+      cards: [...added, ...cards.map((card) => ({ ...card, y: card.y + added.length }))],
+      narrow: [...added.map(({ id }) => id), ...narrow],
+    };
+    let answer = () => {};
+    const read = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await mockApi(page, {
+      ...storedViews({ dashboard: layout }),
+      'GET /api/overview': () => ({ status: 200, json: { ...fixtureOverview, banks: [{ ...group, items: [account] }], shared: [] } }),
+      'GET /api/categories': async () => {
+        await read;
+        return { status: 200, json: { categories: [category] } };
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 1400 });
+    await page.goto('/');
+    await expect(banksRegion(page)).toBeVisible();
+    await panel(page).getByRole('button', { name: 'Edit layout' }).click();
+    await expect(toolbar(page)).toBeVisible();
+    await expect(addCard(page)).toHaveCount(0);
+
+    answer();
+    await expect(addCard(page)).toBeVisible();
+    await addCard(page).click();
+    await page.getByRole('dialog', { name: 'Add a card' }).getByRole('button', { name: 'Category', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Choose a category' }).getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(liveRegion(page)).toHaveText(`${category.name} added.`);
+    await expect(addCard(page)).toHaveCount(0);
+    await expect(optionsButton(page, category.name)).toBeFocused();
+  });
+});
+
 test.describe('Edit layout is unavailable', () => {
   test('during the first run', async ({ page }) => {
     await mockApi(page, { 'GET /api/overview': () => ({ status: 200, json: fixtureEmptyOverview }) });

@@ -1,7 +1,7 @@
-import { type ReactElement, useState } from 'react';
-import { freeItems, type ItemChoices } from '@/lib/card-layout/card-items';
+import { type ReactElement, useRef, useState } from 'react';
+import { type CatalogueContext, hasCardToAdd } from '@/lib/card-layout/card-catalogue';
+import { freeItems } from '@/lib/card-layout/card-items';
 import { addCard, changeItem, type NameOf } from '@/lib/card-layout/layout-edits';
-import type { ViewPage } from '@/lib/view-options';
 import type { BoundType, CardLayout } from '../../../../backend/src/preferences/card-layout';
 import { AddCardDialog } from './AddCardDialog';
 import { ChangeItemDialog } from './ChangeItemDialog';
@@ -11,20 +11,18 @@ import type { CardEditing, ChangeItem, FocusTarget } from './card-edit';
 // item for a bound card from its menu.
 
 interface GridDialogsOptions {
-  readonly page: ViewPage;
+  /** The page and what decides which cards the user may add to it. */
+  readonly catalogue: CatalogueContext;
   /** The draft, clamped. */
   readonly draft: CardLayout;
-  readonly ownsBankAccount: boolean;
   readonly nameOf: NameOf;
-  /** The items the page offers per bound type. */
-  readonly items: ItemChoices;
   readonly onEdit: CardEditing['onEdit'];
   readonly focus: (target: FocusTarget) => void;
 }
 
 export interface GridDialogs {
-  /** Opens Add card. */
-  readonly openAdd: () => void;
+  /** Opens Add card; `null` while no card is left to add. */
+  readonly openAdd: (() => void) | null;
   /** Another item for a bound card, for the card menus. */
   readonly changeItem: ChangeItem;
   /** The dialogs, which the grid renders while it is in edit mode. */
@@ -37,8 +35,12 @@ interface ChangingCard {
   readonly open: boolean;
 }
 
-export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, items, onEdit, focus }: GridDialogsOptions): GridDialogs {
+export function useGridDialogs({ catalogue, draft, nameOf, onEdit, focus }: GridDialogsOptions): GridDialogs {
+  const { items } = catalogue;
   const [adding, setAdding] = useState(false);
+  // The card added last, whose menu takes the focus when Add card has gone with it.
+  const added = useRef<string | null>(null);
+  const canAdd = hasCardToAdd(catalogue, draft);
   // The bound card whose item the picker changes; the last one stays, so the focus can go back to its menu.
   const [changing, setChanging] = useState<ChangingCard | null>(null);
 
@@ -47,14 +49,18 @@ export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, items, on
       <AddCardDialog
         open={adding}
         onOpenChange={setAdding}
-        page={page}
+        catalogue={catalogue}
         draft={draft}
-        ownsBankAccount={ownsBankAccount}
-        items={items}
         onAdd={(type, item) => {
           setAdding(false);
-          onEdit((current) => addCard(page, current, type, item), null);
+          onEdit((current) => {
+            const edit = addCard(catalogue.page, current, type, item);
+            // A new card heads the one-column order.
+            added.current = edit.layout.narrow[0] ?? null;
+            return edit;
+          }, null);
         }}
+        onClosed={() => focus(canAdd ? { card: null, control: 'add' } : { card: added.current, control: 'menu' })}
       />
       {changing === null ? null : (
         <ChangeItemDialog
@@ -73,7 +79,7 @@ export function useGridDialogs({ page, draft, ownsBankAccount, nameOf, items, on
     </>
   );
   return {
-    openAdd: () => setAdding(true),
+    openAdd: canAdd ? () => setAdding(true) : null,
     changeItem: {
       available: (type) => freeItems(items, draft, type).length > 0,
       open: (id, type) => setChanging({ id, type, open: true }),

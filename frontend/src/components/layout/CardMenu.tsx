@@ -80,7 +80,7 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
   const { onEdit, changeItem } = editing;
   const { type } = card;
   const trigger = useRef<HTMLButtonElement | null>(null);
-  // The menu gives the focus back itself when it closes: to its trigger, or to Add card once the card has gone.
+  // The menu gives the focus back itself when it closes: to its trigger, or to the toolbar once the card has gone.
   const run = (edit: Edit) => onEdit(edit, null);
   const groups = menuGroups(card, editing);
 

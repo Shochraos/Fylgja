@@ -71,7 +71,13 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
   );
 
   const nameOf: NameOf = (card) => cardName(card, itemLabel(items, card));
-  const { openAdd, changeItem, dialogs } = useGridDialogs({ page, draft: clamped, ownsBankAccount, nameOf, items, onEdit, focus });
+  const { openAdd, changeItem, dialogs } = useGridDialogs({
+    catalogue: { page, ownsBankAccount, items },
+    draft: clamped,
+    nameOf,
+    onEdit,
+    focus,
+  });
 
   const finish = () => {
     if (editor === undefined) return;
