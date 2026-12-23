@@ -1,7 +1,7 @@
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import type { InferRequestType } from 'hono/client';
 import { type Api, api } from './api';
-import { ApiError, apiError } from './api-errors';
+import { apiError } from './api-errors';
 import { goalsQueryKey, transactionsQueryKey } from './dashboard-reads';
 
 // The writes on savings goals. Each one stays busy until the goals are read
@@ -55,7 +55,7 @@ export function useDeleteGoal() {
 }
 
 /** A tag changes the goals with their bookings and the goal that a transaction names. */
-async function readTagsAgain(queryClient: QueryClient): Promise<void> {
+export async function readTagsAgain(queryClient: QueryClient): Promise<void> {
   await Promise.all([goalsQueryKey, transactionsQueryKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
@@ -89,35 +89,5 @@ export function useUnsettledTags(): readonly GoalTag[] {
   return useMutationState({
     filters: { mutationKey: tagWriteKey, status: 'pending' },
     select: (mutation) => mutation.state.variables as GoalTag,
-  });
-}
-
-/** How often the state of a run is read while it goes. */
-const runPollMilliseconds = 1_000;
-
-/** Waits for the end of the run asked for on the goal `id`; answers how many bookings it tagged. */
-async function endedMatch(id: string): Promise<number> {
-  for (;;) {
-    const response = await api.api.goals[':id'].match.$get({ param: { id } });
-    if (response.status !== 200) throw await apiError(response);
-    const { running, tagged } = await response.json();
-    // Without a number the run failed, or the server has started again since.
-    if (!running && tagged === null) throw new ApiError('unknown');
-    if (!running && tagged !== null) return tagged;
-    await new Promise((resolve) => setTimeout(resolve, runPollMilliseconds));
-  }
-}
-
-/** Tags more bookings like those the user tagged to the goal `id`; answers how many, once the run has ended. */
-export function useMatchGoal() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (id: string): Promise<number> => {
-      const response = await api.api.goals[':id'].match.$post({ param: { id } }, jsonHeaders);
-      const status: number = response.status;
-      if (status !== 202) throw await apiError(response);
-      return endedMatch(id);
-    },
-    onSettled: () => readTagsAgain(queryClient),
   });
 }

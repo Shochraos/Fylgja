@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuT
 import { todayInBerlin } from '@/lib/berlin-day';
 import { formatDay, formatMonth } from '@/lib/format';
 import { goalBasis, goalLines, savedPercent } from '@/lib/goal-figures';
+import { useFollowGoalMatch } from '@/lib/goal-match';
 import type { Goal } from '@/lib/goal-reads';
 import { useLocale } from '@/lib/locale';
 import { useAmountsHidden, useShownAmount } from '@/lib/shown-amount';
@@ -43,6 +44,8 @@ export function GoalCard({ goal, level, refocus, onRefocused, onAction }: GoalCa
   const shown = useShownAmount();
   const today = todayInBerlin();
   const menu = useRef<HTMLButtonElement>(null);
+  // Here and not in the dialog that asks for a run, because the dialog can close while the run goes.
+  useFollowGoalMatch(goal.id);
   useEffect(() => {
     if (!refocus) return;
     // Only a dropped focus: the user may have gone on to something else while the goal was saved.

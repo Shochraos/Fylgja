@@ -6,11 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
-import { reasonOf } from '@/lib/api-errors';
+import { type FailureReason, reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { countedMinor } from '@/lib/goal-figures';
+import { useGoalMatch, useRequestGoalMatch } from '@/lib/goal-match';
 import { type Goal, type GoalBooking, goalBookingsPerPage, useGoalBookings } from '@/lib/goal-reads';
-import { useMatchGoal, useTagBookings } from '@/lib/goal-writes';
+import { useTagBookings } from '@/lib/goal-writes';
 import { GoalBookingRow, type TagAction } from './GoalBookingRow';
 
 // The bookings tagged to one goal, a page at a time. Automatic tags can be
@@ -50,12 +51,11 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
   const [page, setPage] = useState(1);
   const bookings = useGoalBookings(goal.id, page);
   const tag = useTagBookings();
-  const match = useMatchGoal();
+  const searching = useSearch(goal);
   const title = useRef<HTMLHeadingElement>(null);
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const pressed = useRef<Pressed | null>(null);
   const { data } = bookings;
-  const busy = tag.isPending || match.isPending;
 
   // Removing the last page's only row leaves a page less; the previous answer still shows while the new page loads.
   const pages = data === undefined ? 1 : pageCount(data.total, goalBookingsPerPage);
@@ -76,7 +76,7 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
   }, [data, page]);
 
   const change = (booking: GoalBooking, index: number, action: TagAction) => {
-    match.reset();
+    searching.forget();
     pressed.current = { id: booking.id, index, page };
     tag.mutate({ bookings: [booking.id], goalId: action === 'confirm' ? goal.id : null });
   };
@@ -88,7 +88,7 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
     if (button === null) removeButtons.current.delete(id);
     else removeButtons.current.set(id, button);
   };
-  const failed = tag.error ?? match.error;
+  const failed = tag.error === null ? searching.failure : reasonOf(tag.error);
 
   const list = () => {
     if (data === undefined && bookings.isError) {
@@ -111,7 +111,7 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
               booking={booking}
               countedMinor={countedMinor(goal, booking)}
               onAction={goal.archived ? null : (action) => change(booking, index, action)}
-              busy={busy}
+              busy={tag.isPending}
               running={running(booking)}
               removeRef={holdRemove(booking.id)}
             />
@@ -134,16 +134,16 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
       {goal.archived ? null : (
         <FindMatches
           known={goal.automatic === 'active'}
-          busy={busy}
-          running={match.isPending}
-          found={match.data}
+          busy={tag.isPending || searching.running}
+          running={searching.running}
+          found={searching.found}
           onFind={() => {
             tag.reset();
-            match.mutate(goal.id);
+            searching.start();
           }}
         />
       )}
-      {failed === null ? null : <FailureAlert message={messageFor(reasonOf(failed))} />}
+      {failed === null ? null : <FailureAlert message={messageFor(failed)} />}
       {list()}
       <DialogFooter>
         <DialogClose asChild>
@@ -152,6 +152,46 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
       </DialogFooter>
     </div>
   );
+}
+
+interface Search {
+  readonly running: boolean;
+  /** How many bookings the search tagged; `undefined` before its end, after a failure and once forgotten. */
+  readonly found: number | undefined;
+  readonly failure: FailureReason | null;
+  readonly start: () => void;
+  /** Takes the result or failure of the last search off the dialog. */
+  readonly forget: () => void;
+}
+
+/** The searches for more bookings that this dialog has started or found going. Older ones are no news to it. */
+function useSearch(goal: Goal): Search {
+  const { data, error } = useGoalMatch(goal.id, !goal.archived && goal.automatic === 'active');
+  const request = useRequestGoalMatch(goal.id);
+  const [followed, setFollowed] = useState(false);
+  const going = data?.running === true;
+  if (going && !followed) setFollowed(true);
+  const running = request.isPending || going;
+  const ended = followed && !running && request.error === null ? data : undefined;
+  const failure = () => {
+    if (request.error !== null) return reasonOf(request.error);
+    // Without a number the run failed, or the server has started again since.
+    if (ended?.tagged === null) return 'unknown';
+    return going && error !== null ? reasonOf(error) : null;
+  };
+  return {
+    running,
+    found: ended?.tagged ?? undefined,
+    failure: failure(),
+    start: () => {
+      setFollowed(true);
+      request.mutate();
+    },
+    forget: () => {
+      setFollowed(false);
+      request.reset();
+    },
+  };
 }
 
 interface FindMatchesProps {

@@ -222,6 +222,85 @@ test('finding matching bookings reports how many were tagged and is inactive whi
   await expect(report(page)).toHaveText('');
 });
 
+test('a run goes on when its dialog closes: the card follows it, and the dialog shows it again without asking twice', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  const matches = { [fund]: [fixtureGoalBooking({ id: 'new', description: 'New payment', source: 'model' })] };
+  const api = await open(page, goalApi({ goals, bookings: { [fund]: payments(2) }, matches, runningReads: 3 }).handlers);
+  await find(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await expect(opener(page)).toBeFocused();
+  await opener(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  await find(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(report(page)).toHaveText('1 booking tagged');
+  expect(api.writes).toHaveLength(1);
+  await expect(page.getByText('Tagged payments · 3 tagged')).toBeVisible();
+
+  // An old result is no news to a dialog that opens later.
+  await page.keyboard.press('Escape');
+  await opener(page).click();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(report(page)).toHaveText('');
+});
+
+test('the card counts what a run tagged after its dialog closed, and leaving the page ends the reads', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  const matches = { [fund]: [fixtureGoalBooking({ id: 'new', source: 'model' })] };
+  const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) }, matches, runningReads: 1 });
+  const answer = handlers['GET /api/goals/:id/match'];
+  let endless = false;
+  let reads = 0;
+  await open(page, {
+    ...handlers,
+    'GET /api/goals/:id/match': (request) => {
+      reads += 1;
+      return endless || answer === undefined ? { status: 200, json: { running: true, tagged: null } } : answer(request);
+    },
+  });
+  await find(page).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Tagged payments · 3 tagged', { exact: true })).toBeVisible();
+
+  // A run that another tab has asked for shows as well.
+  endless = true;
+  await opener(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  const before = reads;
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await page.getByRole('link', { name: 'Forecast' }).first().click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Forecast' })).toBeVisible();
+  const left = reads;
+  await page.waitForTimeout(1_500);
+  expect(reads).toBe(left);
+});
+
+test('a state of the run that cannot be read once does not end it', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) }, runningReads: 1 });
+  const answer = handlers['GET /api/goals/:id/match'];
+  let asked = false;
+  let failures = 1;
+  await open(page, {
+    ...handlers,
+    'POST /api/goals/:id/match': (request) => {
+      asked = true;
+      return handlers['POST /api/goals/:id/match']?.(request) ?? internalError;
+    },
+    'GET /api/goals/:id/match': (request) => {
+      if (!asked || failures === 0) return answer?.(request) ?? internalError;
+      failures -= 1;
+      return internalError;
+    },
+  });
+  await find(page).click();
+  await expect(report(page)).toHaveText('No new matches', { timeout: 10_000 });
+  await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+  expect(failures).toBe(0);
+});
+
 test('a run that failed or was lost shows a failure, and the next one can start', async ({ page }) => {
   const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
   const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) } });
