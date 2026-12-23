@@ -6,7 +6,7 @@ import type { UntaggedBooking } from '../goals/tagged-payments';
 import { type ReadyGoal, readyGoals } from '../goals/tagging-places';
 import type { Database, Transaction } from './database';
 import { ownerOf } from './postgres-booking-locks';
-import { taggedBookingsIn } from './postgres-goal-reads';
+import { handTagsIn } from './postgres-goal-reads';
 import { accountAccess, bookings, goalBookings, goalRejections, savingsGoals } from './schema';
 import { isUuid } from './uuid-text';
 
@@ -81,8 +81,7 @@ export class PostgresGoalTaggingReads {
     return this.#db.transaction(async (tx) => {
       const goals = (await goalsIn(tx, userId)).filter(takesBookings);
       if (goals.length === 0) return nothingToTag;
-      const taking = new Set(goals.map(({ id }) => id));
-      const handTagged = (await taggedBookingsIn(tx, userId)).filter(({ source, goalId }) => source === 'user' && taking.has(goalId));
+      const handTagged = await handTagsIn(tx, userId, goals);
       const ready = readyGoals(goals, handTagged);
       if (ready.length === 0) return nothingToTag;
       const since = earliestDay(

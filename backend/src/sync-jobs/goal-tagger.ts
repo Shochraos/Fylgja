@@ -76,6 +76,11 @@ export class GoalTagger {
     return { running, tagged };
   }
 
+  /** Drops what is known about the last run on a goal that has been deleted. */
+  forget(goalId: string): void {
+    this.#matches.delete(goalId.toLowerCase());
+  }
+
   async #runRequested(userId: string, goalIds: GoalIds): Promise<void> {
     const counts = await this.#run(userId, goalIds);
     for (const goalId of goalIds) {
@@ -90,21 +95,20 @@ export class GoalTagger {
     try {
       const counts = await this.#deps.queue.add((signal) => {
         if (this.#waiting.get(userId) === goalIds) this.#waiting.delete(userId);
-        return this.#tagByModel(userId, goalIds, signal);
+        return this.#tag(userId, goalIds, signal);
       });
-      if (counts === 'dropped') return undefined;
-      return counts === 'useRule' ? await this.#tagByRule(userId, goalIds) : counts;
+      return counts === 'dropped' ? undefined : counts;
     } catch {
       this.#deps.log(goalRunNotSaved);
       return undefined;
     }
   }
 
-  async #tagByModel(userId: string, goalIds: GoalIds | null, signal: AbortSignal): Promise<TagCounts | 'useRule' | undefined> {
+  async #tag(userId: string, goalIds: GoalIds | null, signal: AbortSignal): Promise<TagCounts | undefined> {
     const { reads, writes, model, clock } = this.#deps;
     const found = await goalTaggingOutcome(await reads.input(userId, accountDay(clock())), model, signal);
     if (signal.aborted) return undefined;
-    if (found === 'useRule') return found;
+    if (found === 'useRule') return this.#tagByRule(userId, goalIds);
     return countsOf(await writes.store(userId, goalIds === null ? found : found.filter(({ goalId }) => goalIds.has(goalId))));
   }
 

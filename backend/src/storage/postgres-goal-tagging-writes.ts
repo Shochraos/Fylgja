@@ -1,34 +1,30 @@
-import { sql } from 'drizzle-orm';
-import { goalTakes } from '../goals/goal-fit';
+import { takesBookings } from '../goals/goal-fit';
 import { type RuleTag, ruleTags } from '../goals/goal-rule';
+import { mayTag, readyGoals } from '../goals/tagging-places';
 import type { Database } from './database';
+import { type LockTimeoutOptions, limitLockWaits, runLockTimeoutMs } from './lock-timeout';
 import { insertAutomaticTags, rejectionsAmong } from './postgres-automatic-goal-tags';
 import { lockBookingOwnership, lockOwnedBookings } from './postgres-booking-locks';
 import { lockGoals, lockUser } from './postgres-goal-locks';
+import { handTagsIn } from './postgres-goal-reads';
 import { requireReadCommitted } from './read-committed';
 import { isUuid } from './uuid-text';
 
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
-const storeLockTimeoutMs = 10_000;
-
-export interface GoalTaggingWritesOptions {
-  readonly lockTimeoutMs?: number;
-}
-
 export class PostgresGoalTaggingWrites {
   readonly #db: Database;
   readonly #lockTimeoutMs: number;
 
-  constructor(db: Database, { lockTimeoutMs = storeLockTimeoutMs }: GoalTaggingWritesOptions = {}) {
+  constructor(db: Database, { lockTimeoutMs = runLockTimeoutMs }: LockTimeoutOptions = {}) {
     this.#db = db;
     this.#lockTimeoutMs = lockTimeoutMs;
   }
 
   /**
-   * Stores the model's tags as far as they still hold and returns those it stored. The locks are those of a tag write, so
-   * what the user did since the run has read stays: a booking they tagged, one they took off the goal, a goal they archived.
-   * Throws when it has to wait too long for a lock.
+   * Stores the model's tags as far as the model may still set them and returns those it stored. The locks are those of a tag
+   * write, so what the user did since the run has read counts: a booking they tagged or took off the goal, a goal they
+   * archived, and the tags of their own that let the model tag for a goal. Throws when it has to wait too long for a lock.
    */
   async store(rawUserId: string, tags: readonly RuleTag[]): Promise<readonly RuleTag[]> {
     if (!isUuid(rawUserId) || tags.length === 0) return [];
@@ -36,17 +32,17 @@ export class PostgresGoalTaggingWrites {
     const bookingIds = [...new Set(tags.map(({ bookingId }) => bookingId))].sort();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      // The runs of all users go one after another, so a run gives up rather than wait for one locked row.
-      await tx.execute(sql`select set_config('lock_timeout', ${`${this.#lockTimeoutMs}ms`}, true)`);
+      await limitLockWaits(tx, this.#lockTimeoutMs);
       if (!(await lockUser(tx, userId))) return [];
       await lockBookingOwnership(tx, userId, bookingIds);
-      const goals = new Map((await lockGoals(tx, userId)).map((goal) => [goal.id, goal]));
+      const goals = (await lockGoals(tx, userId)).filter(takesBookings);
       const owned = new Map((await lockOwnedBookings(tx, userId, bookingIds)).map((booking) => [booking.id, booking]));
-      const fitting = tags.filter(({ bookingId, goalId }) => {
-        const [goal, booking] = [goals.get(goalId), owned.get(bookingId)];
-        return goal !== undefined && booking !== undefined && goalTakes(goal, booking);
+      const ready = new Map(readyGoals(goals, await handTagsIn(tx, userId, goals)).map((each) => [each.goal.id, each]));
+      const allowed = tags.filter(({ bookingId, goalId }) => {
+        const [goal, booking] = [ready.get(goalId), owned.get(bookingId)];
+        return goal !== undefined && booking !== undefined && mayTag(goal, booking);
       });
-      return insertAutomaticTags(tx, userId, ruleTags(fitting, await rejectionsAmong(tx, fitting)), 'model');
+      return insertAutomaticTags(tx, userId, ruleTags(allowed, await rejectionsAmong(tx, allowed)), 'model');
     }, readCommitted);
   }
 }

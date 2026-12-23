@@ -110,6 +110,12 @@ export function taggedBookingsIn(tx: Transaction, userId: string): Promise<Tagge
     .where(countedTags(userId));
 }
 
+/** The bookings that the user tagged by hand to one of these goals. */
+export async function handTagsIn(tx: Transaction, userId: string, goals: readonly { readonly id: string }[]): Promise<TaggedBooking[]> {
+  const wanted = new Set(goals.map(({ id }) => id));
+  return (await taggedBookingsIn(tx, userId)).filter(({ source, goalId }) => source === 'user' && wanted.has(goalId));
+}
+
 async function snapshotIn(tx: Transaction, userId: string, today: string): Promise<GoalSnapshot> {
   const goals = await goalsOf(tx, userId);
   if (goals.length === 0) return { goals, tagged: [], accounts: [], manual: [] };

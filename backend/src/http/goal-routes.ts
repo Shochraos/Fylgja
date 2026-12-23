@@ -168,9 +168,12 @@ export function createGoalRoutes(context: AppContext) {
       signedIn,
       goalId,
       async (c) => {
-        const removed = await context.goals.remove(c.var.user.id, c.req.valid('param').id);
+        const { id } = c.req.valid('param');
+        const removed = await context.goals.remove(c.var.user.id, id);
         if (removed === 'userMissing') return fail(c, 'signInRequired');
-        return removed === 'done' ? c.body(null, 204) : fail(c, removed);
+        if (removed !== 'done') return fail(c, removed);
+        context.goalTagger.forget(id);
+        return c.body(null, 204);
       },
     );
 }

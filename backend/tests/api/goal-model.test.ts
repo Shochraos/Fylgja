@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { PostgresGoalRule } from '../../src/storage/postgres-goal-rule';
 import { PostgresGoalTaggingWrites } from '../../src/storage/postgres-goal-tagging-writes';
 import { goalRunNotSaved } from '../../src/sync-jobs/goal-tagger';
 import { type ApiServer, type ApiServerOptions, withServer } from '../fixtures/api-server';
 import { changed, created, endedMatch, fund, listed, matched, seedSavings, tag } from '../fixtures/goal-data';
 import { heldGoalModel } from '../fixtures/held-goal-model';
+import { waitingForLocks } from '../fixtures/held-transaction-race';
 import { call, expectAnswer, missing } from '../fixtures/manual-api';
 import { type Member, member } from '../fixtures/net-worth-data';
 import { seedRun } from '../fixtures/read-api-data';
@@ -318,6 +320,73 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
         expect(await tagsOf(fixture)).toEqual({});
       },
       { goalModel: held.model, log: (line) => lines.push(line) },
+    );
+  });
+
+  test('tags that the user takes away while the model works no longer count for what it may tag', async () => {
+    const held = heldGoalModel();
+    await withAccounts(
+      async (fixture) => {
+        const { server, alice, giro, add } = fixture;
+        await seedShops(fixture, giro);
+        const emptied = await seedHoliday(fixture);
+        const later = await created(server, alice, { ...fund, name: 'Later' });
+        await add(
+          giro,
+          ...['2026-08-05', '2026-09-05', '2026-10-05'].map((day, index) => transfer(`later-${index}`, day, -200n, 'Later')),
+          transfer('for-emptied', '2026-11-03', -15_000n),
+          transfer('before-later', '2026-08-06', -200n, 'Later'),
+          transfer('for-later', '2026-11-05', -200n, 'Later'),
+        );
+        await chosen(fixture, ['later-0', 'later-1', 'later-2'], later);
+
+        const ended = server.app.goalTagger.afterSync([alice.userId]);
+        const asked = await held.nextCall();
+        expect(asked.bookingIds).toEqual(expect.arrayContaining(['for-emptied', 'before-later', 'for-later']));
+        await chosen(fixture, ['tag-1', 'later-0'], null);
+        asked.answer((id) => ({ label: id === 'for-emptied' ? emptied : id.endsWith('later') ? later : 'none', confidence: 1 }));
+        await ended;
+        expect(await tagsOf(fixture)).toEqual({ 'for-later': later });
+      },
+      { goalModel: held.model },
+    );
+  });
+
+  test('the rule has its turn in the queue as the model does, and gives up on a user whose row stays locked', async () => {
+    const lines: string[] = [];
+    await withAccounts(
+      async (fixture) => {
+        const { server, alice, giro, add } = fixture;
+        const { app, sql } = server;
+        const goal = await seedHoliday(fixture);
+        await add(giro, transfer('next', '2026-11-03', -15_000n));
+        const impatient = new PostgresGoalRule(app.db, { lockTimeoutMs: 500 });
+        const match = app.goalRule.match;
+        app.goalRule.match = impatient.match.bind(impatient);
+        let followed = false;
+        try {
+          await sql.begin(async (holder) => {
+            await holder`select 1 from users where id = ${alice.userId} for update`;
+            app.goalTagger.match(alice.userId, goal);
+            void app.modelRuns.add(async () => {
+              followed = true;
+            });
+            await waitingForLocks(sql, 1);
+            const whileWaiting = followed;
+            for (let attempt = 0; attempt < 500 && app.goalTagger.matchOf(goal).running; attempt += 1) await Bun.sleep(10);
+            expect(whileWaiting).toBe(false);
+            expect(app.goalTagger.matchOf(goal)).toEqual({ running: false, tagged: null });
+          });
+        } finally {
+          app.goalRule.match = match;
+        }
+        expect(lines).toEqual([goalRunNotSaved]);
+        expect(await matched(server, alice, goal)).toBe(1);
+        expect(followed).toBe(true);
+        await expectAnswer(await call(server, 'DELETE', `/api/goals/${goal}`, alice.cookie), 204);
+        expect(app.goalTagger.matchOf(goal)).toEqual({ running: false, tagged: null });
+      },
+      { log: (line) => lines.push(line) },
     );
   });
 });
