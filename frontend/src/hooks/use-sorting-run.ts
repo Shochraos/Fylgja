@@ -44,8 +44,13 @@ export function useSortingRun(enabled: boolean): void {
       if (request.status === 'success') asked.current = request;
       else if (!isSessionReason(reasonOf(request.error))) showToast(notSorted);
     }
-    // A visit starts with its first own read; the state kept from an earlier one says nothing about it.
-    if (data === undefined || !isFetchedAfterMount) return;
+    if (data === undefined) return;
+    // A visit starts with its first own read. The state kept from an earlier one only tells whether a run was going, which
+    // can end while this page reads.
+    if (!isFetchedAfterMount) {
+      running.current = data.running;
+      return;
+    }
     // The request counts as a run from the start, so the page cannot miss the end of one it asked for.
     const ended = !data.running && (running.current || asked.current !== null);
     const stored = ranAt.current !== undefined && data.ranAt !== ranAt.current;

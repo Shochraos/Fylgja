@@ -226,6 +226,29 @@ test.describe('beside the docked panel', () => {
     expect(await toast(page).count()).toBe(0);
   });
 
+  test('a run that ends while the dashboard opens still refreshes it', async ({ page }) => {
+    let holding = false;
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { api, writes } = await openPage(page, {}, ({ handlers }) => ({
+      ...toSortDashboard,
+      'GET /api/categories/sorting': async (request) => {
+        if (holding) await released;
+        return handlers['GET /api/categories/sorting']?.(request) ?? internalError;
+      },
+    }));
+    await askForRun(page, writes);
+    await expect(busyButton(page)).toBeVisible();
+    holding = true;
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Dashboard' }).click();
+    await expectToSort(page, 9);
+    api.endRun(rentSet);
+    release();
+    await expectToSort(page, 8);
+  });
+
   test('Sort older bookings asks first, and a run that ended before the first read still tells its result', async ({ page }) => {
     const { writes } = await openPage(page, {}, (api) => ({
       'POST /api/categories/sorting/run': async (request) => {
@@ -363,9 +386,10 @@ test.describe('beside the docked panel', () => {
     await views.getByRole('link', { name: 'Categories' }).click();
     await expect(rent(page).getByText('Automatic', { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(sortButton(page)).toBeVisible();
-    // The page has read the bookings on its way in; its first read of the state asks for them no second time.
+    // Once on the way in and once more, because the run was still going when the page was left.
+    await expect.poll(() => listReads).toBe(2);
     await page.waitForTimeout(500);
-    expect(listReads).toBe(1);
+    expect(listReads).toBe(2);
     expect(await toast(page).count()).toBe(0);
   });
 });
