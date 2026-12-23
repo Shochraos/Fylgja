@@ -51,24 +51,35 @@ export function MonthlyPayments({ forecast }: { readonly forecast: ReadyForecast
   );
 }
 
+interface Followed {
+  readonly index: number;
+  /** The row's menu button. */
+  readonly control: HTMLElement;
+}
+
 /**
  * Keeps the focus in the list when a choice takes its row away: the menu button of the row in its place or of the nearest
- * one gets it, else the heading. The returned function follows a row until `write` ends.
+ * one gets it, else the heading. The returned function follows a row until its menu button has gone or `write` ends.
  */
 function useMenuFocus(heading: RefObject<HTMLElement | null>, list: RefObject<HTMLElement | null>, listed: readonly string[]) {
-  const followed = useRef<{ readonly index: number } | null>(null);
+  const followed = useRef<Followed | null>(null);
+
+  const menuButtonOf = (id: string) => list.current?.querySelector<HTMLElement>(`[data-payment="${CSS.escape(id)}"]`) ?? null;
 
   useLayoutEffect(() => {
     const from = followed.current;
+    if (from === null || from.control.isConnected) return;
+    followed.current = null;
     const dropped = document.activeElement === null || document.activeElement === document.body;
-    if (from === null || !dropped) return;
+    if (!dropped) return;
     const nearest = listed[from.index] ?? listed.at(-1);
-    const button = nearest === undefined ? null : list.current?.querySelector<HTMLElement>(`[data-payment="${CSS.escape(nearest)}"]`);
+    const button = nearest === undefined ? null : menuButtonOf(nearest);
     (button ?? heading.current)?.focus();
   });
 
   return (id: string, write: Promise<unknown>) => {
-    const from = { index: listed.indexOf(id) };
+    const control = menuButtonOf(id);
+    const from = control === null ? null : { index: listed.indexOf(id), control };
     followed.current = from;
     // React Query shows the end of a write in a task of its own, which comes before this one.
     const release = () =>

@@ -149,6 +149,27 @@ test('a payment that leaves the list with its choice hands the focus to the next
   await expect(menuOf(page, insurance)).toBeFocused();
 });
 
+test('a user who clicks elsewhere while a choice is being saved keeps the focus there', async ({ page }) => {
+  const { held, release } = hold();
+  const { api } = await openPanel(page, {}, ({ handlers }) => ({
+    'DELETE /api/forecast/recurring/:id': async (request) => {
+      await held;
+      return handlers['DELETE /api/forecast/recurring/:id']?.(request) ?? internalError;
+    },
+  }));
+  const menuFocused = () => page.evaluate(() => document.activeElement?.getAttribute('data-payment') ?? null);
+  await choose(page, 'Salary', 'Undo confirmation');
+  await expect(row(page, 'Salary').getByText('Day 27', { exact: true })).toBeVisible();
+  await expect(menuOf(page, 'Salary')).toBeFocused();
+  // Plain text takes no focus itself, so the page's body has it.
+  await row(page, 'Rent').getByText('Day 1', { exact: true }).click();
+  expect(await menuFocused()).toBeNull();
+  release();
+  await expect.poll(() => api.payments().find(({ name }) => name === 'Salary')?.choice).toBeNull();
+  await page.waitForTimeout(500);
+  expect(await menuFocused()).toBeNull();
+});
+
 /** Holds the write that dismisses Rent until `release`; it then fails while `failing`. */
 function heldRent() {
   const { held, release } = hold();
