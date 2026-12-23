@@ -14,7 +14,7 @@ Fylgja is a personal finance app for ING Deutschland accounts. It reads your acc
 - **Dashboard:** your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, on cards you can move, resize, hide and add.
 - **Categories:** sort your bookings and see where the money goes, in five charts. Fylgja sorts new bookings by what you taught it.
 - **Forecast:** net worth and cash for up to 36 months ahead, from your average spending, the monthly payments it recognises, planned events and your assumptions. A ready-trained model that runs on your server forecasts the cash of about the next six months, with a likely range.
-- **Savings goals:** follow the balance of an account or the bookings you tag, and see what to save each month.
+- **Savings goals:** follow the balance of an account or the bookings you tag, and see what to save each month. Fylgja tags further bookings by those you tagged.
 - **Sync:** press Sync now, or switch on automatic sync for a bank login, and the server reads it once a day at the time you choose. Both have completed against a real ING account.
 - **Older history and other banks:** import ING's CSV exports, and enter the balances of banks the app cannot read by hand.
 - **Several users:** everyone has their own data and can share an account or a depot. Sign-in works with a password or your own OpenID Connect provider.
@@ -90,7 +90,7 @@ When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains 
 - **Bank reader:** the Bun backend reads account data through `lib-fints`. The ING transport and an offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint.
 - **Database:** bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM. The SQL migrations in `backend/drizzle` run on every start.
 - **Server:** one container serves the JSON API and the web app on the same port. The web app is a mobile-first TanStack Start frontend, built from `frontend/`.
-- **Automatic categories and cash forecast:** the server starts small Python programs from `ml/`. One learns from the categories you chose, the other asks the ready-trained model Chronos-3 mini how your balance is likely to go on. Your data stays on the server.
+- **Automatic categories, goal tags and cash forecast:** the server starts small Python programs from `ml/`. Two learn from the categories and goal tags you set, and one asks the ready-trained model Chronos-3 mini how your balance is likely to go on. Your data stays on the server.
 - **Deployment:** Docker Compose runs the server in one container and PostgreSQL in another, unless you use your own database server.
 - **Settings:** what an admin changes lives in `config.yaml` on a volume of the app container.
 
@@ -106,7 +106,7 @@ When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains 
 | Frontend | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) | |
 | Tooling | Biome (format and lint), Oxlint with the `@shadcn/lint` rules, `bun test`, Playwright, Nix flake with direnv | |
 | Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions, images on the GitHub Container Registry | |
-| Machine learning | Python with scikit-learn for categories and the ready-trained Chronos-3 mini on PyTorch for the cash forecast, started by the server for each run | |
+| Machine learning | Python with scikit-learn for categories and goal tags, and the ready-trained Chronos-3 mini on PyTorch for the cash forecast, started by the server for each run | |
 
 ## License
 

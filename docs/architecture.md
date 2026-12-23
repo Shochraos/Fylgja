@@ -111,6 +111,8 @@ Exceptions:
 4. The bookings by id
 5. Their tags by booking id
 
+The store of the model's tags (`postgres-goal-tagging-writes.ts`) takes the same locks up to the bookings. It then inserts only tags of bookings that have none.
+
 A deletion of a goal locks the accounts of the goal and of its tagged and rejected bookings before the goal, because an account's deletion clears the goal's account column last.
 
 **The holder's owner row** (`postgres-ownership-rows.ts`) takes the holder's `users` row `for key share`, then the item row `for share`, the order the deletions use.
@@ -121,7 +123,7 @@ A deletion of a goal locks the accounts of the goal and of its tagged and reject
 
 ### Transaction rules
 
-- **Read-only repeatable-read transactions:** the spending, transaction, booking export, manual account, goal, forecast and import-baseline reads, the input of a sorting run, the input of a run of the balance model and the sorting state each use one. The net worth reads use one for the accounts and one for the depots.
+- **Read-only repeatable-read transactions:** the spending, transaction, booking export, manual account, goal, forecast and import-baseline reads, the inputs of a goal tagging run, of a sorting run and of a run of the balance model, and the sorting state each use one. The net worth reads use one for the accounts and one for the depots.
 - **Writes that need read committed** check it through `read-committed.ts`: first-run setup, session creation, the holder's ownership grant, credential save, Done, the bank-login change, category creation and assignment, the sorting writes, the manual writes, share writes, tracking, item removal, user administration, login and user deletion, profile rename, the forecast settings writes, the balance forecast, the choices on monthly payments, the savings goal writes and the settings writes.
 - **UUIDs:** the sharing, tracking, removal, manual-entry, user-admin, settings, export, profile-rename, forecast-settings, balance-forecast, payment-choice, sorting and savings goal stores, the category assignment and the import reads lowercase incoming UUIDs before any comparison in JavaScript and any lock key. The bank-login stores require lowercase login IDs instead (`isStoredUuid` in `uuid-text.ts`).
 - **PostgreSQL errors** are matched by SQLSTATE and constraint in `postgres-errors.ts`.
@@ -245,10 +247,13 @@ Each user's settings live in tables that cascade from `users`:
 | `postgres-goal-locks.ts` | The locks of goals, in the order under [Lock order](#lock-order). |
 | `postgres-goal-tags.ts` | Tags bookings by hand, moves them and takes them off a goal, and remembers what leaves a goal as rejected. |
 | `postgres-goal-rule.ts` | Runs the goal rule for one user in one transaction, and names the owners of the accounts on a bank login. |
+| `postgres-goal-tagging-reads.ts` | What a run of the goal model decides on: the goals that it may tag for, the hand-made tags of all goals that take bookings, and the bookings without a goal on accounts the user owns. It reads no untagged booking when the model may tag for no goal. |
+| `postgres-goal-tagging-writes.ts` | Stores the model's tags as far as they still hold. It fails after 10 seconds of waiting for a lock, because the runs of all users go one after another. |
+| `postgres-automatic-goal-tags.ts` | What the rule and the model share: the rejections among their matches, and the insert of their tags, 1,000 per statement. |
 | `postgres-goal-reads.ts` | Loads a user's goals, their tagged bookings on accounts the user still owns and the account and manual figures, or one page of the bookings of a goal, each in one read-only repeatable-read transaction. |
 
 - **A tag write** locks, beside the goal that takes the bookings, every goal they leave, because a rejection refers to that goal.
-- **A rule run** locks the accounts of the user's tagged bookings with the owner rows and all of the user's goals. It then reads the hand-made tags. Only when a goal knows a payment does it also read the untagged bookings on the accounts of the known payments, from their first hand-made tag on, and then the rejections of the goals and bookings that match. It inserts the rule's tags 1,000 per statement.
+- **A rule run** locks the accounts of the user's tagged bookings with the owner rows and all of the user's goals. It then reads the hand-made tags. Only when a goal knows a payment does it also read the untagged bookings on the accounts of the known payments, from their first hand-made tag on, and then the rejections of the goals and bookings that match.
 
 ### Manual accounts
 
@@ -330,8 +335,12 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `goal-progress.ts` | The status and figures of a goal on a day, and the first day they need a balance for. |
 | `payment-group.ts` | The payments of which the user's own tags hold two or more. |
 | `goal-rule.ts` | Which untagged booking goes to which goal, by the known groups and the forecast's typical amount. |
+| `tagging-places.ts` | The accounts and directions in which the user has tagged two bookings to a goal, and which bookings the model may tag there. |
+| `tagged-payments.ts` | Which bookings without a goal show the model what belongs to none. |
+| `goal-examples.ts` | What the model learns from: at most 500 examples in a fixed order. |
+| `model-tags.ts` | The tags that the model's answers give, from a confidence of 0.7 on. |
 
-`payments/payment-key.ts` says which bookings are payments of one kind: account, direction and normalised counterparty, else description. The forecast uses it, with its hash as entry ids, and so do the savings goals. Without the account it is the payee, by which automatic categories sort.
+`payments/payment-key.ts` says which bookings are payments of one kind: account, direction and normalised counterparty, else description. The forecast uses it, with its hash as entry ids, and so do the savings goals. Without the account it is the payee, by which automatic categories sort. `payments/booking-question.ts` says what a model sees of a booking.
 
 ### Preferences and card layouts (`preferences/`)
 
@@ -394,8 +403,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `login-job.ts` | Runs one job, see below. |
 | `login-stores.ts` | Loads the stores of one login for a run, recovery and the bank export import. |
 | `login-recovery.ts` | Closes an interrupted run. |
-| `after-sync.ts` | The `afterSync` of the app context: tags payments to goals, then sorts bookings, and last queues the runs of the cash forecast, for which it does not wait. None stops when another fails. |
-| `goal-tagging.ts` | Runs the goal rule for each owner of the login's accounts, one after the other, on one connection at a time. |
+| `after-sync.ts` | The `afterSync` of the app context: queues the runs of the goal tags, then those of the sorting, waits for both together, and last queues the runs of the cash forecast, for which it does not wait. None stops when another fails. |
 | `run-trace-recorder.ts`, `run-trace.ts` | The debug trace of a run, see below. |
 
 **Waiting and stopping:** the runner lets further runs wait in start order while they count as running. On shutdown it waits for running runs, drops the waiting ones and starts none afterwards. It also lets the scheduled sync wait for one run.
@@ -460,38 +468,59 @@ A run that holds the login answers `runInProgress`, a store `busy` answers `sync
 
 ## Models and the Python part
 
-Two models work on a user's data, in runs of one user each: one [sorts bookings](#automatic-categories), the other [forecasts the cash](#cash-forecast). Both are programs of the Python package in `ml/`, which the server starts when a run needs the model.
+Three programs of the Python package in `ml/` work on a user's data, in runs of one user each: one [tags bookings to savings goals](#automatic-goal-tags), one [sorts bookings](#automatic-categories) and one [forecasts the cash](#cash-forecast). The first two share a learner. The server starts a program when a run needs it.
 
 ### The shared queue and the Python call
 
 | Module under `backend/src/` | What it does |
 | --- | --- |
-| `ml/run-queue.ts` | Runs work one after the other for the whole process, because each piece may start Python. The app context gives both kinds of runs the same queue. On stop it drops the waiting work and ends the piece in progress. |
-| `ml/category-model.ts`, `ml/balance-model.ts` | One per model: writes the request and checks the answer against a strict schema. An answer that fails the check counts as none. |
-| `ml/python-model.ts` | The options that both models take, and the reading of their JSON. |
+| `ml/run-queue.ts` | Runs work one after the other for the whole process, because each piece may start Python. The app context gives all three kinds of runs the same queue. On stop it drops the waiting work and ends the piece in progress. |
+| `ml/goal-model.ts`, `ml/category-model.ts`, `ml/balance-model.ts` | One per program: writes the request and checks the answer against a strict schema. An answer that fails the check counts as none. |
+| `ml/booking-labels.ts` | The request that the first two share, and which answer belongs to which booking. |
+| `ml/python-model.ts` | The options that all three take, and the reading of their JSON. |
 | `ml/python-call.ts` | Runs one Python module as a child process, see below. |
 | `ml/bounded-wait.ts` | Waits for work, but at most for a given time. |
-| `sync-jobs/user-runs.ts` | Remembers in memory which users have a run and whose last one failed, for each model on its own. |
+| `sync-jobs/user-runs.ts` | Remembers in memory which users have a run and whose last one failed, for the sorting and the forecast each on its own. |
 
-**The Python call** runs `$ML_PYTHON -I -B -m` with the module `fylgja_ml.categories` or `fylgja_ml.balances`:
+**The Python call** runs `$ML_PYTHON -I -B -m` with the module `fylgja_ml.goals`, `fylgja_ml.categories` or `fylgja_ml.balances`:
 
 - The request goes to standard input and the answer comes from standard output, both as JSON. The arguments hold no booking text and no balance.
 - The environment holds only `PATH`, `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS`. Without that list, Bun would pass on the server's own environment with its secrets.
 - Standard error is discarded.
-- The server kills the program after 60 seconds for categories or 120 seconds for balances, after 8 MiB of output, or when it stops itself. The same time limit and stop end the wait for output that a process of an ended program keeps open.
-- The program limits its own address space, to 1.5 GiB for categories and 2 GiB for balances, or keeps a lower limit from outside. When it needs more, it ends with an error and without an answer.
+- The server kills the program after 60 seconds for goals and categories or 120 seconds for balances, after 8 MiB of output, or when it stops itself. The same time limit and stop end the wait for output that a process of an ended program keeps open.
+- The program limits its own address space, to 1.5 GiB for goals and categories and 2 GiB for balances, or keeps a lower limit from outside. When it needs more, it ends with an error and without an answer.
 - When the model does not answer, the server writes one fixed line to its own standard error, unless it is stopping or `ML_PYTHON` is unset.
 
 | Module under `ml/src/fylgja_ml/` | What it does |
 | --- | --- |
-| `requests.py` | What both programs share: the check of a field's type and the memory limit. |
-| `categories.py` | The program for categories: checks the request and writes the answer. |
+| `requests.py` | What all programs share: the check of a field's type and the memory limit. |
+| `learning_request.py` | The request that `goals.py` and `categories.py` share: the bookings with a label and those to answer for. |
+| `goals.py` | The program for savings goals: writes the likeliest goal, or none, for each booking. |
+| `categories.py` | The program for categories: writes the likeliest category for each booking, and the limits. |
 | `category_learner.py` | What counts of a booking (words, parts of words, direction, size of the amount), and the model: TF-IDF weights and a logistic regression from scikit-learn. |
 | `confidence_limits.py` | The set limit and the suggest limit, from the answers for payees held back in five groups by name. |
 | `balances.py` | The program for balances: checks the request, 1 to 200 series of 60 to 1,024 days, and writes the answer. |
 | `balance_paths.py` | Asks Chronos-3 mini for a low, a middle and a high change on each of the next 180 days, for every series on its own. |
 
 **The model file** of Chronos-3 mini comes from `ml/fetch-model.sh`, which pins the revision and the checksums for the image, CI and development. It lies in the Python environment under `share/chronos-3-mini`, and nothing is downloaded at runtime.
+
+### Automatic goal tags
+
+The [API guide](api.md#automatic-goal-tags) gives the rules.
+
+| Module under `backend/src/` | What it does |
+| --- | --- |
+| `sync-jobs/goal-tagger.ts` | Queues the runs, after a sync for all goals of each owner, or for the goals a user asks about. A sync waits at most 15 seconds for its runs. It remembers in memory how the last requested run on a goal ended. |
+| `sync-jobs/goal-tagging-outcome.ts` | Decides one run: the questions, the examples, and the tags or that the rule has to run. |
+
+**One run:**
+
+1. It reads its input in one transaction. It ends here when the model may tag for no goal, or no booking is left to ask about.
+2. It asks the model, unless too few payees show what belongs to no goal. It holds no database connection meanwhile.
+3. It stores the tags in one transaction, unless the server is stopping. A requested run stores only those of the goals it was asked about. It skips a booking or a goal that has gone since the read, a goal that no longer takes the booking, and a booking that the user has tagged or taken off the goal meanwhile.
+4. When the model was not asked or did not answer, the rule runs in its own transaction, outside the queue.
+
+One user has at most one requested run waiting. It takes along the goals the user asks about before it starts.
 
 ### Automatic categories
 
@@ -535,7 +564,7 @@ The [API guide](api.md#cash-forecast) gives the rules. A run only stores the mod
 | `server-settings.ts` | Reads the server's settings from the environment. |
 | `server-messages.ts` | The fixed start messages that the server and the verifier print. |
 | `server-app.ts` | The global middleware (request ID, no-store, secure headers, the access log, client address) and the 404/405/500 answers. |
-| `app-context.ts` | Builds the stores, the read-only `SettingsStore` over the config store, the process-local `LoginRunner`, `CategorySorter` and `BalanceForecaster`, the queue that the last two share, both models, whether the balance model is enabled, and the bank transport, which tests replace with the simulated bank. |
+| `app-context.ts` | Builds the stores, the read-only `SettingsStore` over the config store, the process-local `LoginRunner`, `GoalTagger`, `CategorySorter` and `BalanceForecaster`, the queue that the last three share, the three models, whether the balance model is enabled, and the bank transport, which tests replace with the simulated bank. |
 | `api.ts` | Mounts one chained sub-app per area (`*-routes.ts`, with zod schemas in `*-schemas.ts`) and exports `AppType` for `hc`. |
 | `frontend-pages.ts` | Loads the built frontend's `server/server.js` from `FRONTEND_DIR` and, after the API routes, hands only non-API `GET` and `HEAD` requests to it. |
 | `trusted-proxy.ts` | Takes the client address from `X-Forwarded-For` only on connections from a trusted proxy, and reads entries with brackets or a port. |
@@ -751,7 +780,7 @@ The last two read the other page's options themselves, so the dashboard does not
 
 ### Goals page
 
-The board shows the active and the archived goals with their cards. Dialogs add, change and delete them, and one lists a goal's bookings, confirms and removes their tags and runs the goal rule.
+The board shows the active and the archived goals with their cards. Dialogs add, change and delete them, and one lists a goal's bookings, confirms and removes their tags and starts a run that tags more. `useMatchGoal` in `lib/goal-writes.ts` then reads the state of the run every second until it ends.
 
 ### Settings and administration
 
