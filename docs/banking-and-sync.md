@@ -48,8 +48,9 @@ A sync does this:
 2. If the accounts ended `complete` or `partial`, it reads the tracked depots.
 3. If it ends `complete` or `partial`, it tags the payments that belong to your savings goals: [Automatic goal tags](api.md#automatic-goal-tags).
 4. After the same results it sorts the new bookings into your categories: [Automatic categories](api.md#automatic-categories). It waits at most 15 seconds for that. Longer sorting goes on in the background.
+5. After the same results it starts a new forecast of your cash with the model, for every owner of the accounts: [Cash forecast](api.md#cash-forecast). It does not wait for that.
 
-The run shows as finished only after these steps. Neither the tags nor the categories change its result.
+The run shows as finished only after these steps. Neither the tags, the categories nor the forecast change its result.
 
 A failure that concerns the whole login stops the run, and what comes after it is not read. [Run results](#run-results) explains how a run can end. A second start while a run of the same login is in progress answers `runInProgress`.
 
@@ -333,6 +334,7 @@ How imported history shows:
 
 - Imported bookings show wherever synced ones do. An import never changes the account's pending entries.
 - `GET /api/accounts/:id/runs` lists each stored import as a run with `kind` `import`. An import that stores nothing records no run.
+- An import starts no run of the [cash forecast's model](api.md#when-the-model-runs). The next run reads the imported days.
 - An import does not count as a sync. `lastRun`, the account's `lastResult` and `lastReason` in the bank login, and `lastCompleteSync` in the overview look at syncs only. An account whose only read is an import shows no sync until its first one.
 - If the file has no day to add, for example because it is the same file a second time, the import stores nothing and answers with `added` 0.
 

@@ -2,7 +2,7 @@
 
 This guide is for the person who runs Fylgja with Docker or Podman. The settings that an admin changes in the running app are in [App settings in config.yaml](configuration.md).
 
-- **Steps:** [first start](#first-start), [database password](#change-the-database-password), [updates and other images](#images), [own PostgreSQL server](#own-postgresql-server), [another host port](#another-host-port), [another user](#run-as-another-user), [reverse proxy](#reverse-proxy), [backups](#backups), [check automatic categories](#check-automatic-categories-on-your-own-data), [a lost passphrase](#if-the-passphrase-is-lost-or-changed).
+- **Steps:** [first start](#first-start), [database password](#change-the-database-password), [updates and other images](#images), [own PostgreSQL server](#own-postgresql-server), [another host port](#another-host-port), [another user](#run-as-another-user), [reverse proxy](#reverse-proxy), [backups](#backups), [check automatic categories](#check-automatic-categories-on-your-own-data) and [the cash forecast](#check-the-cash-forecast-on-your-own-data) on your own data, [a lost passphrase](#if-the-passphrase-is-lost-or-changed).
 - **Reference:** [settings in .env](#settings-in-env), [start and stop](#start-and-stop), [containers and volumes](#containers-and-volumes).
 - **Background:** [the session passphrase](#the-session-passphrase).
 
@@ -73,7 +73,7 @@ Everything else reaches the app unchanged: letters, digits, `@`, `:`, `/`, `#`, 
 - **FinTS product ID, registration and OIDC** live in [`config.yaml`](configuration.md). An admin changes them under Administration in the app or through the API.
 - **Your ING username and PIN** are stored in the database, encrypted with `SESSION_KEY`, when you [add a bank login](banking-and-sync.md#add-a-bank-login).
 - **`FRONTEND_DIR`** names the built web app. The image sets it itself.
-- **`ML_PYTHON`** names the Python interpreter for [automatic categories](api.md#automatic-categories). The image sets it itself. With an empty value the app sorts only bookings of known payees.
+- **`ML_PYTHON`** names the Python interpreter for [automatic categories](api.md#automatic-categories) and the [cash forecast](api.md#cash-forecast). The image sets it itself. With an empty value the app sorts only bookings of known payees and forecasts the cash from averages.
 - **`NODE_TLS_REJECT_UNAUTHORIZED`** switches off the certificate checks for the connections to the bank and the OIDC provider. The server does not start while it is set to anything other than `1` or an empty value.
 
 ## Start and stop
@@ -93,6 +93,8 @@ At every start the server does this in order:
 | A message that names `config.yaml` | The file has a problem, and the server stopped. See [Start errors](configuration.md#start-errors). |
 | `Automatic categories: the model did not answer, so only known payees were sorted.` | The Python program failed, needed more than 1.5 GiB of memory or took longer than 60 seconds. The server goes on, and the next run asks the model again. |
 | `Automatic categories: a run could not be saved.` | A run that sorts bookings ended with an error, for example because the database was not reachable or another write held the user's data for more than 10 seconds. It stored nothing, and the server goes on. |
+| `Cash forecast: the model did not answer, so the last forecast or the averages are used.` | The Python program failed, needed more than 2 GiB of address space or took longer than 120 seconds. The server goes on, and the next run asks the model again. The last forecast stays in use [as long as it fits](api.md#when-the-model-makes-the-cash). |
+| `Cash forecast: a run could not be saved.` | A run that forecasts the cash ended with an error, for example because the database was not reachable or another write held the user's data for more than 10 seconds. It stored nothing, and the server goes on. |
 
 If `DATABASE_PASSWORD` is missing or empty, Compose itself refuses to start with `Set DATABASE_PASSWORD in .env`.
 
@@ -101,7 +103,7 @@ To print a FinTS trace of every bank run to this log, start the server with `--d
 When you run `docker compose stop`:
 
 - The server finishes open requests before it exits.
-- It ends a run that sorts bookings, which then stores nothing. If the run is already saving, the server waits up to 5 seconds for it.
+- It ends a run that sorts bookings or forecasts the cash, which then stores nothing. If the run is already saving, the server waits up to 5 seconds for it.
 - It waits up to 30 seconds for running listings and syncs to finish, scheduled ones included. Compose gives the container 40 seconds (`stop_grace_period: 40s`) before it kills it.
 - A run that is still going after that counts as interrupted. See [Interrupted runs](banking-and-sync.md#interrupted-runs).
 
@@ -113,7 +115,10 @@ The `app` container:
 - Compose publishes it only on `127.0.0.1:8080` of your machine. You can choose [another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy).
 - It runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. It can write only to `/tmp` and to the `config` volume.
 - A small init process passes the stop signal to the server.
-- For [automatic categories](api.md#automatic-categories) the server starts a Python program for a short time. The program limits its own memory to 1.5 GiB. With 200 payees in 15 categories and 5,000 bookings with long texts it took about 190 MB.
+- For [automatic categories](api.md#automatic-categories) and the [cash forecast](api.md#cash-forecast) the server starts a Python program for a short time, never two at once:
+  - The one for automatic categories limits its own memory to 1.5 GiB. With 200 payees in 15 categories and 5,000 bookings with long texts it took about 190 MB.
+  - The one for the cash forecast limits its own address space to 2 GiB and may take up to 120 seconds. On a fast disk a run took about 4 seconds and 700 MB of memory.
+- If the machine cannot spare that memory, an admin can switch the cash forecast's model off under Administration → Instance settings.
 
 The `postgres` container:
 
@@ -146,7 +151,10 @@ The PostgreSQL container reads `DATABASE_PASSWORD` only when it creates the volu
 
 ## Images
 
-GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.io/shochraos/fylgja` only after all backend and frontend checks have passed. It contains the backend, its production dependencies with the patched `lib-fints`, the database migrations, the built web app, and Python with the packages for automatic categories. Unpacked, it is about 315 MB larger than the image of release 1.1.
+GitHub Actions builds the app image for `linux/amd64` and publishes it to `ghcr.io/shochraos/fylgja` only after all backend and frontend checks have passed. It contains the backend, its production dependencies with the patched `lib-fints`, the database migrations, the built web app, and Python with the packages for automatic categories and the cash forecast.
+
+- **The model** of the cash forecast is part of the image, so the server downloads nothing when it runs. It is Chronos-3 mini by Amazon (`amazon/chronos-3-mini` on Hugging Face) at the revision `beab35ff4ac40b6a0c1c814cc2911c87af64cc2f`, under the Apache License 2.0. The image carries the text of that license with the library `chronos-forecasting`.
+- **The size** has grown since release 1.1 by about 1.5 GB unpacked and 470 MB to download. The cash forecast accounts for 1.15 GB and 372 MB of that.
 
 | Tag | Image |
 | --- | --- |
@@ -173,6 +181,10 @@ services:
    docker compose pull app
    docker compose up -d
    ```
+
+An update probably downloads the whole Python part of the image again, about 436 MB, even when nothing in it changed.
+
+To go back to an older version, [restore](#restore) the database and `config.yaml` from a backup of that version, because no version undoes the migrations of a newer one. Release 1.1 also refuses a `config.yaml` that a newer version wrote, because it does not know the key `forecast`.
 
 ### Use a private package
 
@@ -445,17 +457,55 @@ You need bookings that you sorted by hand in at least two months.
 - The check learns once a month, but the app learns after every sync. Known payees are therefore rarer in the check than they will be in the app.
 - If something stops the check, it prints one line that says why, and no percentages.
 
-### Check before you update
+## Check the cash forecast on your own data
 
-A server on release 1.1 has no automatic categories yet. You can run the check from a newer image beside it:
+This check shows how well the model of the [cash forecast](api.md#cash-forecast) would have forecast your own past. It goes back to earlier days, forecasts from what the app knew on each of them, and compares the result with what came. It prints percentages only and changes nothing in the database, and your server can keep running.
 
-1. Choose a tag that has automatic categories and that your Compose file does not use, for example `latest` when it names `release`. Your server then keeps its own image.
+You need at least 3 complete months of history and 30 known days after them on the cash accounts, which are those that the [runs of the model](api.md#when-the-model-runs) read.
+
+1. Run the check with your username in place of `alice`:
+
+   ```sh
+   docker compose run --rm --no-deps --entrypoint bun app run --no-env-file scripts/check-forecast.ts alice
+   ```
+
+2. Read the lines, for example:
+
+   ```text
+   Compared on 24 days of your history. A miss is given in percent of a month's spending.
+   Lowest balance in 30 days: model 23 %, rules 35 %, unchanged balance 28 %
+   Balance in 30 days: model 40 %, rules 42 %, unchanged balance 45 %
+   Balance in 90 days: model 68 %, rules 71 %, unchanged balance 67 %
+   Balance in 180 days: model 79 %, rules 90 %, unchanged balance 77 %
+   ```
+
+3. Look at the line `Lowest balance in 30 days`. If the model does not miss by less than the rules there, switch off **Forecast with the Chronos model** under Administration → Instance settings. The switch holds for all users of the server.
+
+| Forecast | How it is made |
+| --- | --- |
+| `model` | The model's cash, as the app would have shown it. After its 180 days it continues with the rules. |
+| `rules` | The cash of the rules with the longest average that was available on that day. |
+| `unchanged balance` | The last known balance, as if nothing happened. |
+
+- The check compares the 1st, 11th and 21st of each month that have 3 complete months before them and 30 known days after them, at most the newest 36. It leaves out a day before which no money left the accounts.
+- Each percentage is the average miss, too high or too low alike, in relation to the money that left the cash accounts in an average month before that day, transfers included, over at most 12 complete months. The model's is rounded up and the others down.
+- `(fewer than 5 days)` warns you that the line rests on little data. `not enough history` means that no compared day has a known balance that far ahead.
+- The check ignores your assumptions and your choices on monthly payments. It counts a planned event only on days after you entered it, and it uses your categories as they are now.
+- If something stops the check, it prints one line that says why, and no percentages.
+
+## Check before you update
+
+A server on release 1.1 has neither automatic categories nor the model for the cash forecast. You can run both checks from a newer image beside it:
+
+1. Choose a tag that has both and that your Compose file does not use, for example `latest` when it names `release`. Your server then keeps its own image.
 2. Find the network on which the app reaches the database. For the PostgreSQL container, `docker network ls` lists it. Compose names it after the project, for example `fylgja_default`.
-3. Run the check from the folder that holds your `.env`, with your tag, network and username:
+3. Run a check from the folder that holds your `.env`, with your tag, network and username:
 
    ```sh
    docker run --rm --pull always --network fylgja_default --env-file .env --entrypoint bun ghcr.io/shochraos/fylgja:latest run --no-env-file scripts/check-categories.ts alice
    ```
+
+   For the cash forecast, put `scripts/check-forecast.ts` in place of `scripts/check-categories.ts`.
 
    The command reads only `.env`. If your Compose file sets a `DATABASE_` value under `environment`, add it, for example `--env DATABASE_HOST=my-postgres`.
 

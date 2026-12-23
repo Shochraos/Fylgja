@@ -4,7 +4,7 @@
 
 - **Before your first request:** [conventions](#conventions), [users and sign-in](#users-and-sign-in), [the typed client](#openapi-and-the-typed-client).
 - **Routes:** [sign-in](#setup-and-sign-in-routes), [your user](#your-user), [preferences and page options](#preferences-and-page-options), [bank logins](#bank-logins), [accounts and depots](#accounts-and-depots), [net worth and balances](#net-worth-and-balances), [transactions and export](#transactions-and-export), [categories and spending](#categories-and-spending), [manual banks and accounts](#manual-banks-and-accounts), [forecast](#forecast), [savings goals](#savings-goals), [shares](#shares), [admin only](#admin-only).
-- **Rules behind several routes:** [sharing](#sharing), [automatic goal tags](#automatic-goal-tags), [automatic categories](#automatic-categories).
+- **Rules behind several routes:** [sharing](#sharing), [automatic goal tags](#automatic-goal-tags), [automatic categories](#automatic-categories), [the model behind the cash forecast](#cash-forecast).
 - **Lookup:** [reasons](#reasons), [headers and access log](#security-headers-and-access-log).
 
 ## Conventions
@@ -14,7 +14,7 @@
 - All routes are under `/api/`. They answer with JSON, or with `204` and no body. The exceptions are:
   - `GET /api/profile/photo`, which answers the image itself;
   - `GET /api/export/bookings`, which answers a CSV file;
-  - `POST /api/categories/sorting/run`, which answers `202` and no body;
+  - `POST /api/categories/sorting/run` and `POST /api/forecast/model/run`, which answer `202` and no body;
   - `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, which redirect the browser.
 - Every `POST`, `PUT`, `PATCH` and `DELETE` request must send `Content-Type: application/json` and an `Origin` header equal to `PUBLIC_URL`. This also holds for writes without a body.
 - Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`.
@@ -261,7 +261,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 | `forecast` | `horizon` | The months the forecast lists after the current one, a whole number from 1 to 36 | `12` |
 | `forecast` | `calendarEntries` | The booked entries the calendar shows: `recurring` or `all` | `recurring` |
 
-- `trendAccounts` are saved lowercased and once each. A read leaves out accounts you can no longer see, and answers `null` when none is left.
+- `trendAccounts` are saved lowercased and once each. A read leaves out accounts you can no longer see, and answers `null` when none is left. A write that changes them starts a run of the [cash forecast](#when-the-model-runs) while the model is enabled.
 - A `compareLastMonth` that Fylgja 1.0 saved is ignored.
 
 #### Card layout
@@ -453,8 +453,9 @@ Removes an account for you.
 - **Request:** no body.
 - **Answer:** `204`.
 - **Rules:**
-  - While another user co-owns the account, only your access and your categories, category suggestions and goal tags on its bookings go. Your goals on it lose their account. If your bank login syncs the account, it is also [detached from that login](#joint-accounts-and-their-bank-login).
+  - While another user co-owns the account, only your access, your categories, category suggestions and goal tags on its bookings, and your choices on its monthly payments go. Your goals on it lose their account. If your bank login syncs the account, it is also [detached from that login](#joint-accounts-and-their-bank-login).
   - The last owner's call deletes the account with all of its bookings, balances and runs, for its viewers too.
+  - Either way your stored [cash forecast](#where-your-balances-go) goes too.
 - **Refusals:** `notFound` for viewers and everyone else, admins included; `runInProgress`, `syncRunning`.
 
 #### `POST /api/accounts/:id/import`
@@ -810,7 +811,10 @@ Saves the balance on that day and replaces an entry of the same day.
 
 ### Forecast
 
-The forecast is computed from your booked history, your monthly payments, your planned events and your assumptions. Nothing of it is stored; every answer uses your data at that moment.
+The rules compute the forecast from your booked history, your monthly payments, your planned events and your assumptions, with your data at the moment of the request. For up to 180 days, a ready-trained model makes the cash instead, when it has a forecast that fits: [Cash forecast](#cash-forecast).
+
+- **Stored** are your planned events, your assumptions, your choices on monthly payments and the model's newest forecast of your cash. No answer of the rules is stored.
+- **The rules always make** net worth, income, spending and investment growth, and the cash after the model's 180 days.
 
 These rules hold for `GET /api/forecast`, `GET /api/forecast/days` and `GET /api/forecast/upcoming`:
 
@@ -825,22 +829,42 @@ These rules hold for `GET /api/forecast`, `GET /api/forecast/days` and `GET /api
 Forecasts your net worth and cash month by month.
 
 - **Request:** `months` (1 to 36, default 12) and `accounts`; `investments` and `liabilities` count as in `GET /api/overview`.
-- **Answer:** `{ "status": "ready", "currency", "today", "firstMonth", "start", "missing", "bases", "basis", "assumptions", "incomeMinor", "spendingMinor", "savedMinor", "months", "summary", "recurring", "plannedEvents" }`.
+- **Answer:** `{ "status": "ready", "currency", "today", "firstMonth", "start", "cash", "missing", "bases", "basis", "assumptions", "incomeMinor", "spendingMinor", "savedMinor", "months", "summary", "recurring", "plannedEvents" }`.
 - **Refusals:** `notFound` for an account ID you cannot read.
 
 | Field | Meaning |
 | --- | --- |
 | `firstMonth` | `YYYY-MM`: the month of the earliest day from which a cash account was read without a gap, and the earliest month `GET /api/forecast/days` takes. |
 | `start` | `{ "netWorthMinor", "cashMinor", "investmentsMinor" }`: today's net worth in the forecast currency as the overview counts it, the cash accounts' current balance and the investments, `"0"` with `investments=false`. |
+| `cash` | What makes the cash after today, the model or the rules, see below. |
 | `missing` | The IDs of items in the forecast currency without an amount, which `start` leaves out. |
 | `bases` | `lastMonth`, `3m` and `12m` as `{ "basis", "available", "incomeMinor", "spendingMinor" }`: the averages over the newest 1, 3 or 12 history months, `null` with fewer months. |
-| `basis` | The one used: your `spendingBasis`, or else the longest available one. |
+| `basis` | The one used: the average that your `spendingBasis` names, or the longest available one when that is `automatic` or not available. |
 | `incomeMinor` | Your `monthlyIncomeMinor`, or else the basis income. |
 | `spendingMinor`, `savedMinor` | The basis spending, and income minus spending. |
 | `months` | The current month (`"current": true`, from today to its end) and the next `months` months, see below. |
 | `summary` | `{ "netWorthMinor", "changeMinor", "lowMinor", "highMinor", "savedPerMonthMinor", "investmentGrowthMinor", "lowestCash" }` at the last month's end, with the lowest cash day of the whole forecast. |
-| `recurring` | The monthly entries found, see below. |
+| `recurring` | The monthly entries found, the dismissed ones too, see below. |
 | `plannedEvents` | Your planned events, as in `GET /api/forecast/events`. |
+
+`cash` has the `method` `model` or `rules`. With `rules`, it holds only a `reason`:
+
+| `reason` | Why the rules make the cash |
+| --- | --- |
+| `off` | An admin has switched the model off, or the server has no Python interpreter for it. |
+| `basisChosen` | Your `spendingBasis` is not `automatic`. |
+| `none` | There is no stored forecast that [fits](#when-the-model-makes-the-cash). |
+
+With `model`, it holds these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `model` | The model and the start of its revision, for example `chronos-3-mini@beab35ff`. |
+| `madeAt` | When the forecast was made. |
+| `through` | The last day of the balances that the model read. |
+| `until` | The last day that the model forecasts, 180 days after `through`. |
+| `historyMonths` | The length of the balances that the model read, in months, rounded. |
+| `accuracy` | `{ "forecasts", "averageMissMinor" }`: the [average miss](#how-accurate-it-is) and the number of replayed forecasts behind it, 1 to 6. It is `null` when the model read fewer than 90 days. |
 
 Each of the `months`:
 
@@ -856,21 +880,24 @@ Each of the `months`:
 | `belowWarning` | Whether that day is below `cashWarningMinor`. |
 | `plannedEvents` | The number of planned events in the forecast currency in the month, in the current month only those after today. |
 
-Each of the `recurring` entries is `{ "id", "accountId", "kind", "name", "amountMinor", "dayOfMonth", "cash" }`:
+Each of the `recurring` entries is `{ "id", "accountId", "kind", "name", "amountMinor", "dayOfMonth", "cash", "choice" }`:
 
 - An entry stands for bookings of the [same payment](#automatic-goal-tags), once a month for at least the last 3 months, with similar amounts and days, seen this month or last month.
 - `kind` is `transfer` when any of them is in Transfer, else `income` or `payment`.
 - `cash` tells whether the entry is on a cash account.
+- `choice` is `confirmed`, `dismissed` or `null`, as you [chose](#put-apiforecastrecurringid) for the entry. An entry with a choice stays in the list even when its bookings no longer meet the first rule, until the current month and the two months before it hold no booking of it.
 
 #### `GET /api/forecast/days`
 
 Lists every day of one month with its cash and entries.
 
 - **Request:** `month` (`YYYY-MM`, default the current month) and `accounts`. The month lies between `firstMonth` of `GET /api/forecast` and 36 months ahead; any other answers `invalidRequest`.
-- **Answer:** `{ "status": "ready", "currency", "month", "startMinor", "days": [{ "day", "booked", "cashMinor", "entries" }], "lowest" }`.
+- **Answer:** `{ "status": "ready", "currency", "month", "cash", "startMinor", "days": [{ "day", "booked", "cashMinor", "range", "entries" }], "lowest" }`.
+  - `cash` says what makes the cash after today, as in `GET /api/forecast`.
   - `startMinor` is the cash at the end of the day before the month, `null` when unknown.
   - `booked` is `true` up to and including today.
   - `cashMinor` is the cash at the end of the day. Before today it is the booked balance as in `GET /api/cash-balance`, `null` when one of the cash accounts has none for that day. Today it is the accounts' current balance, `cashMinor` of `start`. After today it is the projected cash.
+  - `range` is `{ "lowMinor", "highMinor" }`, the model's likely [range](#how-the-cash-of-a-day-is-made) of the cash. It is `null` up to today and on every day whose cash the rules make.
   - `entries` lists, up to today, the booked entries of the cash accounts in the forecast currency on their booking date and the planned events of the day; after today, the [entries](#forecast-entries) expected that day.
   - `lowest` is `{ "day", "amountMinor" }` of the earliest day with the lowest known cash, in the current month only of the days after today, or `null`.
 - **Refusals:** `notFound` for an account ID you cannot read.
@@ -893,6 +920,49 @@ An entry is `{ "day", "kind", "name", "amountMinor", "accountId", "sourceId" }`:
 
 - A booked entry has its own amount. Only `GET /api/forecast/days` answers booked entries.
 - The kind of a booked entry is the one found at the end of its month, at the end of one of the next two months or today: `transfer` when it is one at any of these times, else the kind found first. It is `other` when the booking belongs to no monthly entry.
+
+#### `GET /api/forecast/model`
+
+Shows whether the model can forecast your cash and how your last run ended.
+
+- **Answer:** `{ "enabled", "running", "failed" }`.
+  - `enabled` is `false` while an admin has switched the model off or the server has no Python interpreter for it.
+  - `running` is `true` while one of your runs is in progress or waits.
+  - `failed` is `true` after a run in which the model did not answer or that could not be saved, until your next run ends.
+- **Rules:** the server keeps `running` and `failed` in memory, so a restart clears them.
+
+#### `POST /api/forecast/model/run`
+
+Forecasts your cash with the model again.
+
+- **Request:** no body.
+- **Answer:** `202` without a body. Poll `GET /api/forecast/model` until `running` is `false`.
+- **Rules:**
+  - A request while one of your runs is waiting adds none. A request during your run queues one more behind it.
+  - While the model is not enabled, the request starts nothing and still answers `202`.
+
+#### `PUT /api/forecast/recurring/:id`
+
+Confirms or dismisses a monthly payment.
+
+- **Request:** `{ "choice" }`, `confirmed` or `dismissed`. `:id` is the `id` of a `recurring` entry.
+- **Answer:** `204`.
+- **Rules:** the choice replaces an earlier one and belongs to you alone. Co-owners of the account make their own.
+
+  | Choice | Effect |
+  | --- | --- |
+  | `confirmed` | The payment stays a monthly one when its amount or day changes more than the rule for `recurring` allows, and with fewer than 3 months in a row. |
+  | `dismissed` | The payment is not expected any more, and its bookings do not count as monthly in `GET /api/forecast/days`. The rules spread its amount over the days of a month, like that of any other booking. It stays in `recurring`, so that you can take the choice back. |
+
+- **Refusals:** `notFound` for a payment that is not in your `recurring` list.
+
+#### `DELETE /api/forecast/recurring/:id`
+
+Takes back your choice on a monthly payment.
+
+- **Request:** no body.
+- **Answer:** `204`.
+- **Refusals:** `notFound` without a choice on this payment.
 
 #### `GET /api/forecast/events`
 
@@ -934,12 +1004,16 @@ Replaces your assumptions.
 
   | Field | Values | Default |
   | --- | --- | --- |
-  | `spendingBasis` | `lastMonth`, `3m` or `12m` | `3m` |
+  | `spendingBasis` | `automatic`, `lastMonth`, `3m` or `12m` | `automatic` |
   | `monthlyIncomeMinor` | A string of minor units from 0 to 10^12, or `null` to take the income of the spending basis | `null` |
   | `investmentReturn` | The nominal yearly return in percent as a decimal string in canonical form, without leading or trailing zeros, `+` or `-0`, from -50 to 50 with at most two decimal places, for example `"5.25"` | `"0"` |
   | `cashWarningMinor` | A string of minor units from 0 to 10^12, or `null` for no warning | `null` |
 
 - **Answer:** `200` with the assumptions exactly as saved.
+- **Rules:**
+  - `automatic` takes the [model](#cash-forecast) for the cash and the longest available average for everything else.
+  - With `lastMonth`, `3m` or `12m`, the rules make the cash too.
+  - A `3m` saved with release 1.1 became `automatic` in the update, because 1.1 saved its default `3m` with every change of an assumption. Choose `3m` again if you want it.
 - **Refusals:** `amountInvalid` for a wrong or missing amount. Any other wrong, missing or unknown field answers `invalidRequest`.
 
 ### Savings goals
@@ -1134,12 +1208,13 @@ These routes need an admin session.
 
 Shows the settings in [`config.yaml`](configuration.md).
 
-- **Answer:** `registrationOpen`, `oidc` with `clientSecretSet` instead of the secret, `productId` and the `publicUrl` from `.env`.
+- **Answer:** `registrationOpen`, `oidc` with `clientSecretSet` instead of the secret, `productId`, `forecastModel` and the `publicUrl` from `.env`.
 
 #### `PUT /api/admin/settings`
 
-- **Request:** `{ "registrationOpen"?, "oidc"?, "productId"? }`.
+- **Request:** `{ "registrationOpen"?, "oidc"?, "productId"?, "forecastModel"? }`.
   - `productId` is the FinTS product ID or `null`.
+  - `forecastModel` is `true` or `false`: whether the [model](#cash-forecast) forecasts the cash of all users.
   - `oidc` is `{ "issuer", "clientId", "clientSecret"?, "label" }`, or `null` to switch OIDC off.
   - `clientSecret` is required on the first save, whenever the issuer or the client ID changes, and after a change of the [session passphrase](deployment.md#the-session-passphrase). Otherwise, without it, the saved secret is kept.
 - **Answer:** `204`. The change applies without a restart.
@@ -1206,7 +1281,7 @@ Categories stay per user: each co-owner sorts the bookings separately.
 - You cannot make a user a co-owner while they own another account with the same IBAN, for example one their own bank login tracks (`ibanTracked`). You can still give them a viewer share; they then see that IBAN twice, and only their own account counts.
 - Making a disabled user a co-owner answers `userNotFound`, as sharing with one does.
 
-When a co-owner is demoted to viewer or revoked, their categories, category suggestions and goal tags on that account's bookings are deleted, and their goals on it lose their account. Every change applies from the user's next request on.
+When a co-owner is demoted to viewer or revoked, their categories, category suggestions and goal tags on that account's bookings, their choices on its monthly payments and their stored [cash forecast](#where-your-balances-go) are deleted, and their goals on it lose their account. Every change applies from the user's next request on.
 
 ### What a recipient sees
 
@@ -1220,7 +1295,7 @@ When a co-owner is demoted to viewer or revoked, their categories, category sugg
 | What happens | What becomes of the joint account |
 | --- | --- |
 | The holder removes it with `DELETE /api/accounts/:id`, deletes the bank login that syncs it, or is deleted by an admin | It stays with the other co-owners and is detached. |
-| A co-owner who is not the holder removes it | They lose their own access and their categories, category suggestions and goal tags on its bookings, and their goals on it lose their account. The account stays as it is. |
+| A co-owner who is not the holder removes it | They lose their own access, their categories, category suggestions and goal tags on its bookings, their choices on its monthly payments and their stored cash forecast, and their goals on it lose their account. The account stays as it is. |
 | Its last owner removes it, deletes its bank login or is deleted | It is deleted with its history; viewers do not keep it. |
 
 - **A detached account** keeps its bookings, balances, checkpoint and its co-owners' categories, goals and goal tags. No bank login syncs it, no run reads it and its `synced` is `false`. An unfinished run of it is closed as interrupted.
@@ -1308,7 +1383,7 @@ The model learns only from categories you chose or confirmed yourself, never fro
 | Time to answer | 60 seconds. After that the run goes on with known payees alone. |
 | Memory of the program | 1.5 GiB. If it needs more, the run goes on with known payees alone. |
 
-The server works on one run at a time, for all users together.
+The server works on one run at a time, for all users and together with the runs of the [cash forecast](#cash-forecast).
 
 ### What your own choice does
 
@@ -1334,6 +1409,79 @@ The server works on one run at a time, for all users together.
 - Only a run brings new suggestions. After you sort a payee, its other bookings can show an old suggestion until the next one.
 - Nothing undoes a whole run of `POST /api/categories/sorting/run`. You can only change or remove its categories, up to 500 bookings per request.
 - If you confirm an automatic category and then remove it, a later run can set it again.
+
+## Cash forecast
+
+The server can forecast your cash with Chronos-3 mini, a ready-trained model by Amazon. The model reads the past daily balances of your cash accounts and continues them for 180 days. It is not trained on your data. Everything else in the [forecast](#forecast) comes from the rules, and so does the cash when the model has no forecast that fits.
+
+### When the model makes the cash
+
+All of these must hold. Otherwise the rules make the cash, and `reason` in `cash` says why.
+
+- The model is enabled: an admin has not switched it off ([`forecast.model`](configuration.md#keys)), and the server has a Python interpreter for it.
+- Your `spendingBasis` is `automatic`.
+- The stored forecast was made for exactly the cash accounts of the request.
+- The balances it was made from end at most 7 days before the last day through which all these accounts were read, and its 180 days reach past today.
+
+### How the cash of a day is made
+
+The model gives three changes of the balance for each of the 180 days: a low, a middle and a high one. The cash at the end of a day after today is the sum of:
+
+1. the balance of the cash accounts at the end of the last day through which all of them were read;
+2. the model's middle change from that day to the forecast day;
+3. your planned events after that day, up to the forecast day;
+4. with a `monthlyIncomeMinor`, its difference from the average income, spread over the days after today.
+
+What follows from this:
+
+- **The range** of a day comes from the model too. It is an 80 % range: the model expects one balance in ten below it and one in ten above it.
+- **Monthly payments** stay in the lists of entries but add nothing to the cash up to `until`, because the model already continues them.
+- **After `until`** the cash goes on from the model's last day with the daily changes of the rules, and has no range.
+- **Bookings of today** that the bank already counts are in today's balance, but not in the cash of the days after it, until a sync has read through today.
+
+### When the model runs
+
+- **After a sync** that ends `complete` or `partial`, a run starts for every owner of the login's accounts, once goals are tagged and bookings are sorted. The sync does not wait for it.
+- **After a change of `trendAccounts`** in the options of the dashboard, a run starts for you.
+- **On request** with `POST /api/forecast/model/run`.
+- **An import** of a bank export file starts no run. The next run reads the imported days.
+
+A run reads the accounts in `trendAccounts` when the forecast takes them: you own them, a bank login syncs them, and they have one currency. Otherwise it reads the default cash accounts. It asks nothing and changes nothing when there are none, when they have more than one currency, or when they have fewer than 2 complete months or fewer than 60 days of balances.
+
+| Bound | Value |
+| --- | --- |
+| Balances it reads | One for each day, the sum of the accounts, from the first day that all of them cover to the last day through which all were read. At most the newest 1,024 days, because a longer history made the model less accurate. |
+| Time to answer | 120 seconds |
+| Memory of the program | 2 GiB of address space |
+
+- The server works on one run at a time, for all users and together with the runs of [automatic categories](#automatic-categories).
+- When the model does not answer or a run cannot be saved, the run stores nothing. Your last forecast stays in use as long as it fits.
+
+### How accurate it is
+
+**The average miss** in `accuracy` is not a record of old forecasts, because the server keeps none. Each run asks the model again about older versions of today's history:
+
+- The versions end 30, 60 and up to 180 days earlier. Each holds at least 60 days.
+- For each one, the run takes the model's balance 30 days later, adds the planned events of these days as you have entered them now, and compares the result with the real balance.
+- `averageMissMinor` is the average distance between the two, whether the forecast was too high or too low.
+
+**In a public test** on 1,000 Czech accounts with 12 months of history, the model missed the lowest balance of the next 30 days by 23 % of a month's spending on average, and the rules with their 12-month average by 35 %. After 90 and 180 days it beat the rules, but was slightly worse than a balance that stays the same. No German account and no sum of several accounts was tested.
+
+You can [check the forecast on your own data](deployment.md#check-the-cash-forecast-on-your-own-data).
+
+### Where your balances go
+
+- Your balances and the model stay on your server. The model is part of the image, and the server downloads nothing for it.
+- The model runs in a Python program that the server starts for a run and that ends with it. The program gets the daily balances on its standard input, without dates, names, IBANs or booking texts.
+- The server stores one forecast per user, the newest: the changes for the 180 days, the days its balances begin and end, the time, the model's name, the average miss, and a hash that stands for the accounts.
+- When you stop owning one of your accounts, the server deletes your stored forecast, whatever accounts it was for. The rules make the cash until the next run.
+- The server's log holds no balance. When the model does not answer or a run cannot be saved, it gets a [fixed line](deployment.md#start-and-stop).
+
+### Known limits of the cash forecast
+
+- The model cannot know what your past balances do not show. Add a planned event for it.
+- In the public test the model's lowest balance was still too high on average.
+- Net worth and cash follow different methods, so their curves can differ. Income minus spending does not add up to the change of the cash either.
 
 ## Reasons
 

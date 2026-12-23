@@ -13,7 +13,7 @@ Fylgja is a personal finance app for ING Deutschland accounts. It reads your acc
 
 - **Dashboard:** your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, on cards you can move, resize, hide and add.
 - **Categories:** sort your bookings and see where the money goes, in five charts. Fylgja sorts new bookings by what you taught it.
-- **Forecast:** net worth and cash for up to 36 months ahead, from your average spending, the monthly payments it recognises, planned events and your assumptions.
+- **Forecast:** net worth and cash for up to 36 months ahead, from your average spending, the monthly payments it recognises, planned events and your assumptions. A ready-trained model that runs on your server forecasts the cash of about the next six months, with a likely range.
 - **Savings goals:** follow the balance of an account or the bookings you tag, and see what to save each month.
 - **Sync:** press Sync now, or switch on automatic sync for a bank login, and the server reads it once a day at the time you choose. Both have completed against a real ING account.
 - **Older history and other banks:** import ING's CSV exports, and enter the balances of banks the app cannot read by hand.
@@ -66,7 +66,7 @@ Compose publishes the server only on `127.0.0.1:8080`, so other machines reach i
 | Add a savings goal | Goals |
 | Change your name, photo, language or password | Settings → Profile |
 | Change the theme, the colour scheme and the display, export your bookings | Settings → Site settings |
-| Manage users, registration and single sign-on | Administration in the account menu, for admins |
+| Manage users, registration, the forecast model and single sign-on | Administration in the account menu, for admins |
 | Share an account, a depot or a manual account | Only through the API so far: [Sharing](docs/api.md#sharing) |
 
 Everything the web app shows also comes from the JSON API under `/api/`, described in `backend/openapi/openapi.json` and the [API guide](docs/api.md).
@@ -77,8 +77,8 @@ When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains 
 
 | Guide | Read it to |
 | --- | --- |
-| [Deployment](docs/deployment.md) | run the app: settings, updates, reverse proxy, your own PostgreSQL server, backups and the session passphrase |
-| [App settings](docs/configuration.md) | change the FinTS product ID, registration and single sign-on in `config.yaml` |
+| [Deployment](docs/deployment.md) | run the app: settings, updates, reverse proxy, your own PostgreSQL server, backups, checks of the models on your own data and the session passphrase |
+| [App settings](docs/configuration.md) | change the FinTS product ID, registration, the forecast model and single sign-on in `config.yaml` |
 | [Banking and sync](docs/banking-and-sync.md) | use a bank login, fix a failed sync and import a bank export |
 | [API](docs/api.md) | write a client: conventions, routes, sharing, failure reasons and the typed TypeScript client |
 | [Development](docs/development.md) | work on the code, run the tests and check the bank reader [without contacting ING](docs/development.md#offline-verifier) |
@@ -90,7 +90,7 @@ When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains 
 - **Bank reader:** the Bun backend reads account data through `lib-fints`. The ING transport and an offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint.
 - **Database:** bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM. The SQL migrations in `backend/drizzle` run on every start.
 - **Server:** one container serves the JSON API and the web app on the same port. The web app is a mobile-first TanStack Start frontend, built from `frontend/`.
-- **Automatic categories:** the server starts a small Python program from `ml/` that learns from the categories you chose. Your bookings stay on the server.
+- **Automatic categories and cash forecast:** the server starts small Python programs from `ml/`. One learns from the categories you chose, the other asks the ready-trained model Chronos-3 mini how your balance is likely to go on. Your data stays on the server.
 - **Deployment:** Docker Compose runs the server in one container and PostgreSQL in another, unless you use your own database server.
 - **Settings:** what an admin changes lives in `config.yaml` on a volume of the app container.
 
@@ -106,11 +106,12 @@ When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains 
 | Frontend | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) | |
 | Tooling | Biome (format and lint), Oxlint with the `@shadcn/lint` rules, `bun test`, Playwright, Nix flake with direnv | |
 | Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions, images on the GitHub Container Registry | |
-| Machine learning | Python with scikit-learn, started by the server when it sorts bookings | A cash forecast with the ready-trained Chronos model |
+| Machine learning | Python with scikit-learn for categories and the ready-trained Chronos-3 mini on PyTorch for the cash forecast, started by the server for each run | |
 
 ## License
 
 [GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later) for the code of Fylgja.
 
 - **`lib-fints`:** the [local patch](backend/patches/lib-fints@1.5.3.patch) modifies Robert Weber's `lib-fints` 1.5.3 and retains its [LGPL-2.1-or-later license](backend/patches/COPYING.lib-fints). Bun applies the patch on install: it requires an injected transport, keeps wire data out of error output, and preserves exact booking amounts.
+- **Chronos-3 mini:** the app image contains this forecast model by Amazon under the Apache License 2.0. [Images](docs/deployment.md#images) names its source and revision.
 - **Other third-party dependencies** retain their own licenses.
