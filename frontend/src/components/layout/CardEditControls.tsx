@@ -70,12 +70,13 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
         <span className={cn('min-w-0 flex-1 truncate text-sm font-medium', !narrow && 'leading-8')}>{name}</span>
         <CardMenu card={card} draft={draft} name={name} editing={editing} />
       </div>
+      {/* Round the bar and its card, so the bar belongs to the card below it; on the wide grid a hair below the card above. */}
       <div
         aria-hidden="true"
         data-card-frame=""
         className={cn(
           'pointer-events-none absolute inset-x-0 bottom-0 z-10 rounded-xl border-2 border-dashed border-primary/50',
-          narrow ? 'top-11 pointer-coarse:top-12' : 'top-8',
+          narrow ? 'top-0' : 'top-1',
         )}
       />
     </>

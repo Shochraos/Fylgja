@@ -736,10 +736,10 @@
       bottom: 2rem;
     }
   }
-  /* While the wide grid is edited, a card's bar stands in the gap above it and no gap below, so the mark starts below
-     the bar and ends with the item. */
+  /* While the wide grid is edited, a card's bar stands in the gap above it and no gap below, so the mark covers the
+     card's dashed frame (CardEditControls.tsx). */
   .card-grid-bars > .react-grid-item.react-grid-placeholder::before {
-    inset: 2rem 0 0;
+    inset: 0.25rem 0 0;
   }
   /* The library glides its placeholder; not for a user who asks for reduced motion. */
   @media (prefers-reduced-motion: reduce) {

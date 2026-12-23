@@ -58,12 +58,13 @@ function CardScroll({ labelledBy, children }: CardScrollProps) {
 
   return (
     // The padding keeps the focus rings of the first and the last control clear of the clip; the negative margins take
-    // the top one back and let the content scroll to the card's bottom edge.
+    // the top one back and let the content scroll to the card's bottom edge. Nothing scrolls sideways: a chart is wider
+    // than its card for the frame in which a scrollbar appears.
     <div
       ref={scroll}
       data-card-scroll=""
       {...(scrolls ? { tabIndex: 0, role: 'group', 'aria-labelledby': labelledBy } : {})}
-      className="contents set-height:-mt-1 set-height:-mb-5 set-height:flex set-height:min-h-0 set-height:flex-1 set-height:flex-col set-height:overflow-y-auto set-height:rounded-b-xl set-height:pt-1 set-height:pb-5 set-height:focus-visible:-outline-offset-2"
+      className="contents set-height:-mt-1 set-height:-mb-5 set-height:flex set-height:min-h-0 set-height:flex-1 set-height:flex-col set-height:overflow-x-hidden set-height:overflow-y-auto set-height:rounded-b-xl set-height:pt-1 set-height:pb-5 set-height:focus-visible:-outline-offset-2"
     >
       <div ref={content} className="contents set-height:flex set-height:shrink-0 set-height:grow set-height:flex-col set-height:gap-4">
         <CardRoomContext value={room}>{children}</CardRoomContext>

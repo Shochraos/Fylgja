@@ -7,7 +7,7 @@ import { createContext, useContext } from 'react';
 export interface CardRoom {
   /** The pixels the scrolling part shows at once. */
   readonly height: number;
-  /** The width of the scrolling part, with its scrollbar. */
+  /** The width of the scrolling part. This and the height count in its scrollbars, so none of them changes the form. */
   readonly width: number;
   /** The pixels of the content without the parts only the full form has, whether those show or not. */
   readonly rest: number;
@@ -42,7 +42,7 @@ function addedBy(part: HTMLElement): number {
 export function measureRoom(scroll: HTMLElement, content: HTMLElement): CardRoom | null {
   const first = content.firstElementChild;
   const last = content.lastElementChild;
-  if (scroll.clientHeight === 0 || first === null || last === null) return null;
+  if (scroll.offsetHeight === 0 || first === null || last === null) return null;
   const { paddingTop, paddingBottom } = getComputedStyle(scroll);
   const { scrollTop } = scroll;
   // Read without a scrollbar: it narrows the content, so a form that scrolls would otherwise measure a larger rest than
@@ -54,7 +54,7 @@ export function measureRoom(scroll: HTMLElement, content: HTMLElement): CardRoom
   scroll.style.overflowY = '';
   scroll.scrollTop = scrollTop;
   return {
-    height: scroll.clientHeight - Number.parseFloat(paddingTop) - Number.parseFloat(paddingBottom),
+    height: scroll.offsetHeight - Number.parseFloat(paddingTop) - Number.parseFloat(paddingBottom),
     width: scroll.offsetWidth,
     rest,
   };

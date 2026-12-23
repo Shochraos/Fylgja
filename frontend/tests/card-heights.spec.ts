@@ -20,6 +20,17 @@ import { storedViews } from './support/stored-views';
 // form that does not fit gives way to a shorter one, and nothing that a card
 // loads changes its height. How a height is set is in layout-edit.spec.ts.
 
+// The test browser hides scrollbars. Here they show and take their width, as in many desktop browsers: a card that
+// starts to scroll gets narrower content.
+test.use({
+  launchOptions: [
+    async ({ launchOptions }, use) => {
+      await use({ ...launchOptions, ignoreDefaultArgs: ['--hide-scrollbars'] });
+    },
+    { scope: 'worker' },
+  ],
+});
+
 /** A row of the wide grid in pixels: the gap between cards there. */
 const row = 32;
 const now = new Date('2026-12-14T10:00:00+01:00');
@@ -53,6 +64,7 @@ function layoutOf(...cards: readonly PlacedCard[]): CardLayout {
   return { cards: placed, narrow: placed.map(({ id }) => id) } as CardLayout;
 }
 
+/** Opens the page with `layout`; a second call replaces the answers of the first. */
 async function open(page: Page, viewPage: ViewPage, layout: CardLayout, overrides: MockApi = {}, width = narrowestWide) {
   await page.clock.setFixedTime(now);
   await mockApi(page, {
@@ -183,7 +195,6 @@ test.describe('charts take the height that is left', () => {
     test(`${card.type}${tab === undefined ? '' : `, ${tab}`}, ${card.w} columns wide`, async ({ page }) => {
       const drawn: { readonly frame: number; readonly picture: number }[] = [];
       for (const h of [30, 36]) {
-        await page.unrouteAll();
         await open(page, viewPage, layoutOf({ ...card, h }), {}, 1440);
         if (tab !== undefined) await main(page).getByRole('tab', { name: tab }).click();
         const chart = main(page).getByRole('img', { name });
@@ -204,7 +215,6 @@ test.describe('charts take the height that is left', () => {
     const chart = main(page).getByRole('img', { name: /^Cash balance in / });
     const heights: number[] = [];
     for (const h of [8, 10]) {
-      await page.unrouteAll();
       await open(page, 'dashboard', layoutOf({ type: 'cashBalance', w: 5, h }));
       await expect(chart).toBeVisible();
       heights.push(await heightOf(chart));
@@ -253,6 +263,16 @@ test.describe('a form that does not fit gives way to a shorter one', () => {
       full: (page) => gridCard(page, 'calendar').getByRole('list', { name: 'December 2026' }),
     },
   ];
+  test('Net worth keeps to one form at every height between its two forms', async ({ page }) => {
+    for (const h of [12, 13, 14, 15]) {
+      await open(page, 'dashboard', layoutOf({ type: 'netWorth', w: 4, h }), {}, 1440);
+      await expect(loading(page)).toHaveCount(0);
+      await expect(main(page).getByRole('list', { name: 'Totals' })).toBeVisible();
+      expect(await scroll(page, 'networth').evaluate((part) => part.scrollWidth <= part.clientWidth)).toBe(true);
+      expect(await heightOf(face(page, 'networth'))).toBe(h * row);
+    }
+  });
+
   for (const { page: viewPage, card, low, high, full } of forms) {
     test(card.type, async ({ page }) => {
       const id = card.type.toLowerCase();
@@ -260,7 +280,6 @@ test.describe('a form that does not fit gives way to a shorter one', () => {
         [high, 1],
         [low, 0],
       ] as const) {
-        await page.unrouteAll();
         await open(page, viewPage, layoutOf({ ...card, h }), {}, 1440);
         await expect(loading(page)).toHaveCount(0);
         await expect(full(page)).toHaveCount(count);
@@ -321,7 +340,6 @@ test('a set height loads the largest lists, once for the cards that share a read
   await expect(loading(page)).toHaveCount(0);
   await gridAtRest(page);
   const oneColumn = await Promise.all(cards.map(({ id }) => heightOf(face(page, id))));
-  await page.unrouteAll();
   await open(page, 'dashboard', { cards, narrow }, {}, 390);
   await expect(loading(page)).toHaveCount(0);
   expect(await Promise.all(cards.map(({ id }) => heightOf(face(page, id))))).toEqual(oneColumn);
