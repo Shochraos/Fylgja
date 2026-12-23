@@ -469,14 +469,14 @@ You need at least 3 complete months of history and 30 known days after them on t
    docker compose run --rm --no-deps --entrypoint bun app run --no-env-file scripts/check-forecast.ts alice
    ```
 
-2. Read the lines, for example:
+2. Read the lines. They look like this example, whose figures are invented:
 
    ```text
    Compared on 24 days of your history. A miss is given in percent of a month's spending.
-   Lowest balance in 30 days: model 23 %, rules 35 %, unchanged balance 28 %
-   Balance in 30 days: model 40 %, rules 42 %, unchanged balance 45 %
-   Balance in 90 days: model 68 %, rules 71 %, unchanged balance 67 %
-   Balance in 180 days: model 79 %, rules 90 %, unchanged balance 77 %
+   Lowest balance in 30 days: model 31 %, rules 38 %, unchanged balance 36 %
+   Balance in 30 days: model 47 %, rules 52 %, unchanged balance 50 %
+   Balance in 90 days: model 74 %, rules 83 %, unchanged balance 72 %
+   Balance in 180 days: model 88 %, rules 104 %, unchanged balance 85 %
    ```
 
 3. Look at the line `Lowest balance in 30 days`. If the model does not miss by less than the rules there, switch off **Forecast with the Chronos model** under Administration → Instance settings. The switch holds for all users of the server.

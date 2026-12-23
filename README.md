@@ -62,7 +62,7 @@ Compose publishes the server only on `127.0.0.1:8080`, so other machines reach i
 | Add your ING login, choose accounts and depots, sync, import a CSV export | Settings → Banks and sync, explained in [Banking and sync](docs/banking-and-sync.md) |
 | Add a bank the app cannot read and enter its balances | Settings → Banks and sync → Add manual bank |
 | Sort bookings into categories and tag them to a goal | Categories |
-| Set assumptions and planned events | Forecast |
+| Set assumptions and planned events, confirm or dismiss monthly payments | Forecast |
 | Add a savings goal | Goals |
 | Change your name, photo, language or password | Settings → Profile |
 | Change the theme, the colour scheme and the display, export your bookings | Settings → Site settings |

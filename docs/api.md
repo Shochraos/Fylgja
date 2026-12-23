@@ -1465,9 +1465,13 @@ A run reads the accounts in `trendAccounts` when the forecast takes them: you ow
 - For each one, the run takes the model's balance 30 days later, adds the planned events of these days as you have entered them now, and compares the result with the real balance.
 - `averageMissMinor` is the average distance between the two, whether the forecast was too high or too low.
 
-**In a public test** on 1,000 Czech accounts with 12 months of history, the model missed the lowest balance of the next 30 days by 23 % of a month's spending on average, and the rules with their 12-month average by 35 %. After 90 and 180 days it beat the rules, but was slightly worse than a balance that stays the same. No German account and no sum of several accounts was tested.
+**In a public test** on Czech accounts with 12 months of history, forecasts were made on six days spread over the month, for 400 accounts each:
 
-You can [check the forecast on your own data](deployment.md#check-the-cash-forecast-on-your-own-data).
+- **Lowest balance of the next 30 days:** the model missed it by 25 % of a month's spending on average, and the rules with their 12-month average by 34 %. The model was better on each of the six days.
+- **Balance after 90 and 180 days:** the model beat the rules, but was no better than a balance that stays the same.
+- **Not tested:** German accounts and sums of several accounts.
+
+On one account the result can go either way: of 15 single accounts, the model had the smaller miss of the lowest balance on 12. You can therefore [check the forecast on your own data](deployment.md#check-the-cash-forecast-on-your-own-data).
 
 ### Where your balances go
 
@@ -1480,7 +1484,7 @@ You can [check the forecast on your own data](deployment.md#check-the-cash-forec
 ### Known limits of the cash forecast
 
 - The model cannot know what your past balances do not show. Add a planned event for it.
-- In the public test the model's lowest balance was still too high on average.
+- The model's lowest balance can be too optimistic. In a test on the same public accounts, with forecasts made only on the 11th of a month, it was too high on average.
 - Net worth and cash follow different methods, so their curves can differ. Income minus spending does not add up to the change of the cash either.
 
 ## Reasons

@@ -662,7 +662,7 @@ The frontend takes backend types only by `import type`: `AppType` from `backend/
 | --- | --- | --- |
 | Dashboard | `components/dashboard/` | `dashboard-reads.ts`, `view-options.ts` |
 | Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (assigning, confirming and Undo with their toasts), `category-sorting.ts` (the switch and the runs of automatic categories), `goal-tagging.ts`, `spending-flow.ts` |
-| Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `day-transactions.ts`, and `dashboard-reads.ts` for the calendar's days; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `forecast-tile-line.ts`, `forecast-entry-keys.ts`, `forecast-currency.ts`, `forecast-amount-input.ts`, `return-input.ts`, `event-form.ts` and `event-occurrence.ts` |
+| Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `forecast-model.ts` (the state of the model's runs and the request for one), `recurring-choices.ts` (the choices on monthly payments), `day-transactions.ts`, and `dashboard-reads.ts` for the calendar's days; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `forecast-tile-line.ts`, `forecast-entry-keys.ts`, `forecast-currency.ts`, `forecast-amount-input.ts`, `return-input.ts`, `event-form.ts` and `event-occurrence.ts` |
 | Goals | `components/goals/` | `goal-reads.ts`, `goal-writes.ts`; without I/O `goal-accounts.ts`, `goal-form.ts` and `goal-figures.ts` |
 | Settings | `components/settings/` | See [Settings and administration](#settings-and-administration) |
 | Administration | `components/admin/` | See [Settings and administration](#settings-and-administration) |
@@ -743,7 +743,11 @@ The last two read the other page's options themselves, so the dashboard does not
 
 - **Cards:** the summary with the net worth chart, the month tiles and the calendar of the chosen month read the dashboard's trend accounts. The summary and the tiles also use its counted buckets.
 - **Calendar:** it goes back to the forecast's `firstMonth`. A day opens `ForecastDayDialog`, which reads every transaction of a day up to today through `lib/day-transactions.ts` while it is open.
-- **Right panel:** `ForecastPanel` holds the horizon, the spending basis, the assumptions and the planned events. The horizon, the calendar's choice of entries and the panel state are saved through `lib/view-options.ts`.
+- **Right panel:** `ForecastPanel` holds the horizon, the spending basis with Update forecast, the assumptions, the monthly payments and the planned events. The horizon, the calendar's choice of entries and the panel state are saved through `lib/view-options.ts`.
+- **Monthly payments:** a choice shows at once. When its write ends, the page reads the forecast, the calendar and Coming up again.
+- **Runs of the forecast model:** `hooks/use-forecast-run.ts` follows them on this page and on the dashboard. It lives on the page, because the panel can close while a run goes. While one goes, `lib/forecast-model.ts` reads the state again every second. When a run has ended, the page reads the forecast again.
+- **Result of a run:** a toast follows only a run that was asked for on this visit of the page. The API does not say when the last run ended, so a server restart during such a run also ends in "Forecast updated".
+- **Runs that the page did not ask for:** the page reads the state again after a bank run (`hooks/use-refresh-after-runs.ts`) and after a saved change of the dashboard's trend accounts, because the server then starts a run of the model.
 
 ### Goals page
 
@@ -784,7 +788,9 @@ The board shows the active and the archived goals with their cards. Dialogs add,
 
 ### Focus
 
-`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended.
+`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board.
+
+The forecast panel's `MonthlyPayments` moves the focus itself when a choice takes a row away. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended.
 
 ### Colours
 

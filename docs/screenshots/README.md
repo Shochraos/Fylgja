@@ -20,7 +20,7 @@ On a phone:
 
 ## Forecast
 
-![The Forecast page: projected net worth, month tiles, the calendar of one month and the assumptions](forecast.png)
+![The Forecast page: projected net worth, month tiles, the calendar of one month, and the panel with the spending basis, the assumptions, the monthly payments and the planned events](forecast.png)
 
 ## Goals
 
@@ -44,7 +44,7 @@ On a phone:
 
 ### Instance settings
 
-![The Instance settings tab: FinTS product ID, registration and single sign-on](admin-instance.png)
+![The Instance settings tab: FinTS product ID, registration, the forecast model and single sign-on](admin-instance.png)
 
 ### Users
 
