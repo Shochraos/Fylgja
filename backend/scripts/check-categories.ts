@@ -18,7 +18,8 @@ const messages = {
 
 const connectionTimeoutSeconds = 5;
 
-const fewBookings = 20;
+/** Of fewer payees or bookings than this, a single one moves a percentage a lot. */
+const few = 20;
 
 function refused(message: string, code: number): number {
   process.stderr.write(`${message}\n`);
@@ -35,24 +36,33 @@ function percentRight({ count, right }: Sorted): string {
   return `${Math.floor((100 * right) / count)} %`;
 }
 
-/** Says when a percentage is taken of so few bookings that one of them moves it a lot. */
-function note(bookings: number): string {
-  return bookings < fewBookings ? ` (fewer than ${fewBookings} bookings)` : '';
+function fewNote(count: number, text: string): string {
+  return count < few ? ` (${text})` : '';
 }
 
 function sortedLine(label: string, sorted: Sorted, total: number): string {
-  const { count } = sorted;
+  const { count, payees } = sorted;
   if (count === 0) return `${label}: none`;
-  return `${label}: ${percent(count, total)} of bookings, ${percentRight(sorted)} right${note(count)}`;
+  const share = `${percent(count, total)} of bookings, ${percentRight(sorted)} right`;
+  return `${label}: ${share}${fewNote(payees, `fewer than ${few} payees`)}`;
 }
 
-function checkLines({ total, modelAsked, payee, model, suggested }: CategoryCheck): readonly string[] {
+/** Also warns when the model sorted nothing but was hardly asked, because that says little about it. */
+function modelLine(label: string, sorted: Sorted, total: number, askedPayees: number): string {
+  const line = sortedLine(label, sorted, total);
+  return sorted.count === 0 ? `${line}${fewNote(askedPayees, `asked about fewer than ${few} payees`)}` : line;
+}
+
+function checkLines({ total, askedPayees, payee, model, suggested }: CategoryCheck): readonly string[] {
   const left = total - payee.count - model.count - suggested.count;
-  const modelLines = [sortedLine('Model, sorted by itself', model, total), sortedLine('Suggestions', suggested, total)];
+  const modelLines = [
+    modelLine('Model, sorted by itself', model, total, askedPayees),
+    modelLine('Suggestions', suggested, total, askedPayees),
+  ];
   return [
     sortedLine('Known payees', payee, total),
-    ...(modelAsked ? modelLines : ['Model: not asked in any month']),
-    left === 0 ? 'Not sorted: none' : `Not sorted: ${percent(left, total)} of bookings${note(total)}`,
+    ...(askedPayees > 0 ? modelLines : ['Model: not asked in any month']),
+    left === 0 ? 'Not sorted: none' : `Not sorted: ${percent(left, total)} of bookings${fewNote(total, `fewer than ${few} bookings`)}`,
   ];
 }
 

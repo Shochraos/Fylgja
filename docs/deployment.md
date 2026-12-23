@@ -421,7 +421,7 @@ You need bookings that you sorted by hand in at least two months.
    ```text
    Known payees: 84 % of bookings, 97 % right
    Model, sorted by itself: 6 % of bookings, 96 % right
-   Suggestions: 5 % of bookings, 44 % right (fewer than 20 bookings)
+   Suggestions: 5 % of bookings, 44 % right (fewer than 20 payees)
    Not sorted: 5 % of bookings
    ```
 
@@ -436,7 +436,11 @@ You need bookings that you sorted by hand in at least two months.
 | `Model: not asked in any month` | None. This line replaces the two lines `Model, sorted by itself` and `Suggestions` when the check never asked the model. |
 
 - The first percentage is the share of all bookings that you sorted yourself after your first month. The second one says how many of the line's bookings got the category you chose, rounded down.
-- `none` means that the line has no booking. `(fewer than 20 bookings)` warns you that a single booking changes the percentage a lot.
+- `none` means that the line has no booking.
+- A note in brackets warns you that the line rests on little data:
+  - `(fewer than 20 payees)`: a single payee can move the share that was right a lot, however many bookings it has.
+  - `(asked about fewer than 20 payees)`: the model had few chances to sort anything, so `none` says little about it.
+  - `(fewer than 20 bookings)`: you sorted few bookings in all after your first month.
 - The check does not ask the model about a month when the model would have fewer than 20 payees, or only one category, from the months before to learn from. It also does not ask when the month has only bookings of known payees.
 - The check learns once a month, but the app learns after every sync. Known payees are therefore rarer in the check than they will be in the app.
 - If something stops the check, it prints one line that says why, and no percentages.

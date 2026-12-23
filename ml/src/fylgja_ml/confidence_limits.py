@@ -14,6 +14,7 @@ GROUPS = 5
 SET_SHARE = 0.99
 SUGGEST_SHARE = 0.7
 LEAST_WEIGHT = 20
+LEAST_CATEGORIES = 2
 # Sums of weights such as a third miss the exact number by less than this.
 ROUNDING = 1e-9
 
@@ -34,43 +35,50 @@ def find_limits(examples: Sequence[Example]) -> Limits:
 
 def limit(
     sure: Sequence[float],
-    right: Sequence[bool],
+    right: Sequence[str | None],
     weight: Sequence[float],
     share: float,
     least: float,
 ) -> float | None:
     """The lowest confidence from which on up at least `share` of the answers are right.
 
-    Those answers must have a total weight of at least `least`. Answers with the same confidence count together.
+    `right` holds the category of a right answer, and None for a wrong one. The answers must have a total weight of at
+    least `least` and be right in two categories. Otherwise a user who has sorted almost only groceries would get a limit
+    from a model that answers groceries to everything. Answers with the same confidence count together.
     """
     lowest = None
     total = total_right = 0.0
+    categories = set()
     ranked = sorted(zip(sure, right, weight, strict=True), key=_confidence, reverse=True)
     for confidence, equally_sure in groupby(ranked, key=_confidence):
-        for _, is_right, counts in equally_sure:
+        for _, category, counts in equally_sure:
             total += counts
-            total_right += counts if is_right else 0
-        if total >= least - ROUNDING and total_right >= share * total - ROUNDING:
+            if category is not None:
+                total_right += counts
+                categories.add(category)
+        enough = total >= least - ROUNDING and len(categories) >= LEAST_CATEGORIES
+        if enough and total_right >= share * total - ROUNDING:
             lowest = confidence
     return lowest
 
 
-def _confidence(answer: tuple[float, bool, float]) -> float:
+def _confidence(answer: tuple[float, str | None, float]) -> float:
     return answer[0]
 
 
 def _answers_for_unseen_payees(
     examples: Sequence[Example],
-) -> tuple[list[float], list[bool], list[float]]:
+) -> tuple[list[float], list[str | None], list[float]]:
     sure, right, weight = [], [], []
     for group in range(GROUPS):
         asked = [each for each in examples if _group(each.payee) == group]
         training = [each for each in examples if _group(each.payee) != group]
         if not asked or len({each.label for each in training}) < 2:
+            # The model needs two categories to learn from. The other groups then hold one only, so that no limit is found.
             continue
         answers = CategoryLearner(training).ask([each.booking for each in asked])
         sure += [answer.confidence for answer in answers]
-        right += [a.label == e.label for a, e in zip(answers, asked, strict=True)]
+        right += [e.label if a.label == e.label else None for a, e in zip(answers, asked, strict=True)]
         weight += [each.weight for each in asked]
     return sure, right, weight
 

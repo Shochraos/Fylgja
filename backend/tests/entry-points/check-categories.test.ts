@@ -10,7 +10,7 @@ import { seedBareUser } from '../fixtures/held-data';
 import { seedBankAccount } from '../fixtures/net-worth-data';
 import { withClient } from '../fixtures/postgres-store';
 import { seedRun } from '../fixtures/read-api-data';
-import { seedAssigned, seedCategory, seedNamed } from '../fixtures/sorting-data';
+import { type NamedBooking, seedAssigned, seedCategory, seedNamed } from '../fixtures/sorting-data';
 import { databaseAvailable } from '../fixtures/test-database';
 import { unusedDatabase } from '../fixtures/unused-database';
 
@@ -46,8 +46,8 @@ const kinds = [
 ];
 
 /**
- * Alice sorted 24 payees by hand in January. In February she sorted 40 bookings: 36 of these payees, 3 of them differently,
- * two new shops like the known ones, 1 of them unlike them, a new savings account and a booking without a name.
+ * Alice sorted 24 payees by hand in January. In February she sorted 59 bookings: 36 of these payees, 3 of them differently,
+ * 20 of one new shop, 1 of another that she put into an unlikely category, a new savings account and a booking without a name.
  */
 async function seedTwoMonths(
   sql: SQL,
@@ -80,17 +80,17 @@ async function seedTwoMonths(
           index === 0 && kind === 'bakery' ? 'Energy' : category,
         );
     }
-  await add('shop-like', '2026-02-06', 'Bakery Riverside', -470n, 'Food');
+  for (let visit = 0; visit < 20; visit += 1) await add(`shop-like-${visit}`, '2026-02-06', 'Bakery Riverside', -470n, 'Food');
   await add('shop-unlike', '2026-02-07', 'Bakery Lakeview', -470n, 'Energy');
   await add('savings-new', '2026-02-08', 'Savings deposit Riverside', -90_100n, 'Transfer');
   await add('nameless', '2026-02-09', '4711', -480n, 'Food');
   return { accountId, userId, runId, sort };
 }
 
-const figures = `Known payees: 90 % of bookings, 91 % right
-Model, sorted by itself: 5 % of bookings, 50 % right (fewer than 20 bookings)
-Suggestions: 3 % of bookings, 100 % right (fewer than 20 bookings)
-Not sorted: 3 % of bookings
+const figures = `Known payees: 61 % of bookings, 91 % right
+Model, sorted by itself: 36 % of bookings, 95 % right (fewer than 20 payees)
+Suggestions: 2 % of bookings, 100 % right (fewer than 20 payees)
+Not sorted: 2 % of bookings
 `;
 
 /** Dora sorted one shop in January, and in February the same one and another. */
@@ -106,9 +106,30 @@ async function seedOnePayee(sql: SQL): Promise<void> {
   for (const id of ['dora-january', 'dora-february', 'dora-new']) await seedAssigned(sql, userId, id, food, 'user');
 }
 
-const withoutModel = `Known payees: 50 % of bookings, 100 % right (fewer than 20 bookings)
+const withoutModel = `Known payees: 50 % of bookings, 100 % right (fewer than 20 payees)
 Model: not asked in any month
 Not sorted: 50 % of bookings (fewer than 20 bookings)
+`;
+
+/** Erin sorted 26 shops and one power company in January, too one-sided for a limit, and in February her salary. */
+async function seedOneSided(sql: SQL): Promise<void> {
+  const userId = await seedBareUser(sql, 'erin');
+  const accountId = await seedBankAccount(sql, userId, { loginId: null, key: 'erin' });
+  const runId = await seedRun(sql, accountId);
+  const categoryIds = { food: await seedCategory(sql, userId, 'Food'), other: await seedCategory(sql, userId, 'Other') };
+  const add = async (id: string, booking: Omit<NamedBooking, 'id'>, category: keyof typeof categoryIds) => {
+    await seedNamed(sql, accountId, runId, [{ id, ...booking }]);
+    await seedAssigned(sql, userId, id, categoryIds[category], 'user');
+  };
+  for (const letter of 'abcdefghijklmnopqrstuvwxyz') await add(`erin-${letter}`, { counterparty: `Shop ${letter}` }, 'food');
+  await add('erin-power', { counterparty: 'Powerworks electricity' }, 'other');
+  await add('erin-salary', { counterparty: 'Employer', day: '2026-02-05', amountMinor: 250_000n }, 'other');
+}
+
+const barelyAsked = `Known payees: none
+Model, sorted by itself: none (asked about fewer than 20 payees)
+Suggestions: none (asked about fewer than 20 payees)
+Not sorted: 100 % of bookings (fewer than 20 bookings)
 `;
 
 async function readOnly(sql: SQL, { name }: DatabaseSettings): Promise<void> {
@@ -145,6 +166,7 @@ describe.skipIf(!databaseAvailable)('the check of the categories on real data', 
       await withClient(database, async (sql) => {
         await seedBareUser(sql, 'bob');
         await seedOnePayee(sql);
+        await seedOneSided(sql);
         const { accountId, runId, sort } = await seedTwoMonths(sql);
         await seedNamed(sql, accountId, runId, [{ id: 'automatic', counterparty: 'Bakery Oldtown', day: '2026-02-10' }]);
         await sort('automatic', 'Energy');
@@ -155,6 +177,7 @@ describe.skipIf(!databaseAvailable)('the check of the categories on real data', 
         expect(await checked(database, ['carol'])).toEqual({ code: 1, stdout: '', stderr: unknownUser });
         expect(await checked(database, ['bob'])).toEqual({ code: 1, stdout: '', stderr: tooFew });
         expect(await checked(database, ['dora'], { ML_PYTHON: '/nowhere/python' })).toEqual({ code: 0, stdout: withoutModel, stderr: '' });
+        expect(await checked(database, ['erin'])).toEqual({ code: 0, stdout: barelyAsked, stderr: '' });
       });
     });
   }, 60_000);
