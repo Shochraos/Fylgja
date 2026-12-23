@@ -92,8 +92,11 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
   // Measured when the menu opens, so Fit to content is disabled while the card already fits. The menu is controlled,
   // because only then the measurement runs in the event that opens it.
   const [open, setOpen] = useState(false);
+  // The same without waiting for a render, for the late focus return of a menu that has closed.
+  const isOpen = useRef(false);
   const [contentRows, setContentRows] = useState<number | null>(null);
   const onOpenChange = (next: boolean) => {
+    isOpen.current = next;
     if (next && !editing.narrow) setContentRows(editing.rowsForContent(card.id));
     setOpen(next);
   };
@@ -115,9 +118,11 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
           const target = event.detail.originalEvent.target;
           if (target instanceof Node && trigger.current?.contains(target) === true) event.preventDefault();
         }}
+        // This comes a moment after the menu has gone. When the menu is open again by then, it has the focus and would
+        // close if it lost it.
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          editing.focus({ card: card.id, control: 'menu' });
+          if (!isOpen.current) editing.focus({ card: card.id, control: 'menu' });
         }}
       >
         {groups.map((entries, index) => (

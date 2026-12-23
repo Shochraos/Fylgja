@@ -224,6 +224,26 @@ test.describe('on the wide grid', () => {
     await expect(liveRegion(page)).toHaveText(`Net worth is ${rows - 1} rows high.`);
   });
 
+  test('the card menu stays open when it opens again in the moment the last one has gone', async ({ page }) => {
+    await editDashboard(page);
+    await optionsButton(page, 'Net worth').click();
+    // A closed menu gives the focus back a moment after it has gone. Its button is pressed before that.
+    await optionsButton(page, 'Net worth').evaluate((button) => {
+      window.addEventListener('animationend', function press({ target }) {
+        if (!(target instanceof Element) || !target.matches('[role="menu"][data-state="closed"]')) return;
+        window.removeEventListener('animationend', press);
+        button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+        setTimeout(() => document.body.setAttribute('data-pressed-again', ''), 200);
+      });
+    });
+    await page.getByRole('menuitem', { name: 'Taller' }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-pressed-again', '');
+    await expect(page.getByRole('menu')).toHaveAttribute('data-state', 'open');
+    // The focus comes back once the menu closes for good.
+    await page.keyboard.press('Escape');
+    await expect(optionsButton(page, 'Net worth')).toBeFocused();
+  });
+
   test('edit mode starts with each card at its height, to the next row, and Cancel puts the old one back', async ({ page }) => {
     await mockApi(page, storedViews());
     await page.setViewportSize({ width: 1440, height: 1400 });
