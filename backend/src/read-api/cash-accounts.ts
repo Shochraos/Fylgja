@@ -1,3 +1,4 @@
+import type { CashAccount, CoveredAccount } from '../forecast/forecast-types';
 import type { AccountFigures } from '../storage/postgres-net-worth-reads';
 
 export type InputRefusal = 'notFound' | 'invalidRequest';
@@ -18,4 +19,12 @@ export function cashAccountsOf(accounts: readonly AccountFigures[], ids: readonl
     if (!chosen.every(isHistoryAccount)) return 'invalidRequest';
   }
   return new Set(chosen.map((account) => account.currency)).size > 1 ? 'invalidRequest' : chosen;
+}
+
+export function coveredAccount({ id, currency, coveredFrom, through }: AccountFigures): CoveredAccount {
+  return { id, currency, coveredFrom, through };
+}
+
+export function cashAccount(account: AccountFigures): CashAccount {
+  return { ...coveredAccount(account), currentMinor: account.current?.amountMinor ?? null };
 }

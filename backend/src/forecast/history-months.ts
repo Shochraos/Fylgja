@@ -3,6 +3,9 @@ import type { CashAccount, CoveredAccount } from './forecast-types';
 
 const maxHistoryMonths = 12;
 
+/** The complete months without which nothing is forecast. */
+export const requiredHistoryMonths = 2;
+
 export function monthEnd(month: string): string {
   return lastDayOfPreviousMonth(addDays(`${month}-01`, 31));
 }

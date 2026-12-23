@@ -7,6 +7,7 @@ import { SignInThrottle } from '../auth/sign-in-throttle';
 import { createIngTransport } from '../banking/fints/ing-transport';
 import { ConfigSettingsStore } from '../config/config-settings-store';
 import type { ConfigStore } from '../config/config-store';
+import { type BalanceModel, pythonBalanceModel } from '../ml/balance-model';
 import { type CategoryModel, pythonCategoryModel } from '../ml/category-model';
 import { RunQueue } from '../ml/run-queue';
 import type { Database } from '../storage/database';
@@ -48,7 +49,8 @@ import { PostgresUserPhotos } from '../storage/postgres-user-photos';
 import { PostgresUserPreferences } from '../storage/postgres-user-preferences';
 import { PostgresUserStore } from '../storage/postgres-users';
 import { PostgresViewOptions } from '../storage/postgres-view-options';
-import { tagAndSort } from '../sync-jobs/after-sync';
+import { tagSortAndForecast } from '../sync-jobs/after-sync';
+import { BalanceForecaster } from '../sync-jobs/balance-forecaster';
 import { CategorySorter } from '../sync-jobs/category-sorter';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
@@ -84,6 +86,11 @@ export interface AppContext {
   readonly forecastReads: PostgresForecastReads;
   readonly balanceForecasts: PostgresBalanceForecasts;
   readonly recurringChoices: PostgresRecurringChoices;
+  readonly forecaster: BalanceForecaster;
+  /** Whether the model forecasts the cash: an admin has it switched on, and the server has a Python for it. */
+  readonly forecastModelEnabled: () => boolean;
+  /** Everything that starts Python, one after another. */
+  readonly modelRuns: RunQueue;
   readonly goals: PostgresGoals;
   readonly goalReads: PostgresGoalReads;
   readonly goalTags: PostgresGoalTags;
@@ -112,8 +119,9 @@ export interface AppContextOptions {
   readonly debug?: (block: string) => void;
   /** Writes one line to standard error. */
   readonly log?: (line: string) => void;
-  /** Answers instead of the Python interpreter of the settings. */
+  /** Answers instead of the Python interpreter of the settings, as `balanceModel` does. */
   readonly categoryModel?: CategoryModel;
+  readonly balanceModel?: BalanceModel;
   /** How long a sync waits for its sorting. */
   readonly sortingWaitMs?: number;
 }
@@ -141,14 +149,26 @@ export function createAppContext(
   const sortingReads = new PostgresSortingReads(db);
   const sortingWrites = new PostgresSortingWrites(db);
   const log = options.log ?? standardError;
+  const modelRuns = new RunQueue();
   const sorter = new CategorySorter({
     reads: sortingReads,
     writes: sortingWrites,
     model: options.categoryModel ?? pythonCategoryModel(settings.mlPython, { log }),
-    queue: new RunQueue(),
+    queue: modelRuns,
     clock,
     log,
     ...(options.sortingWaitMs === undefined ? {} : { waitMs: options.sortingWaitMs }),
+  });
+  const balanceForecasts = new PostgresBalanceForecasts(db);
+  const balanceModel = options.balanceModel ?? pythonBalanceModel(settings.mlPython, { log });
+  const forecastModelEnabled = () => balanceModel.available && config.current().forecastModel;
+  const forecaster = new BalanceForecaster({
+    store: balanceForecasts,
+    model: balanceModel,
+    queue: modelRuns,
+    enabled: forecastModelEnabled,
+    clock,
+    log,
   });
   const jobDeps = {
     db,
@@ -158,7 +178,7 @@ export function createAppContext(
     productId: () => config.current().productId,
     transport: bankTransport,
     newestRun: () => sortingReads.newestRun(),
-    afterSync: (loginId: string, afterRun: number | null) => tagAndSort({ goalRule, sorter }, loginId, afterRun),
+    afterSync: (loginId: string, afterRun: number | null) => tagSortAndForecast({ goalRule, sorter, forecaster }, loginId, afterRun),
     clock,
     ...(options.debug === undefined ? {} : { debug: options.debug }),
   };
@@ -189,7 +209,10 @@ export function createAppContext(
     sorter,
     forecastSettings: new PostgresForecastSettings(db),
     forecastReads: new PostgresForecastReads(db),
-    balanceForecasts: new PostgresBalanceForecasts(db),
+    balanceForecasts,
+    forecaster,
+    forecastModelEnabled,
+    modelRuns,
     recurringChoices: new PostgresRecurringChoices(db),
     goals: new PostgresGoals(db),
     goalReads: new PostgresGoalReads(db),

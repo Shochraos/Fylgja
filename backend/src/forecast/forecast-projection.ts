@@ -16,15 +16,13 @@ import type {
   ScheduledEntry,
   SpendingBasis,
 } from './forecast-types';
-import { historyMonths, monthEnd } from './history-months';
+import { historyMonths, monthEnd, requiredHistoryMonths } from './history-months';
 import { lastReadDay } from './last-read-day';
 import { earliestLowest } from './lowest-cash';
 import { cashMonthlyNet, monthlyFlows } from './monthly-flows';
 import { expandEvents } from './planned-events';
 import { detectRecurring, isMonthly, scheduleRecurring } from './recurring-payments';
 import { averageMinor, basisItems, chosenBasis, spendingBases } from './spending-bases';
-
-const requiredMonths = 2;
 
 interface FlowFigures {
   readonly bases: readonly BasisFigures[];
@@ -59,8 +57,8 @@ interface Projection {
 export function forecast(input: ForecastInput): ForecastResult {
   const history = historyMonths(input.cashAccounts, input.today);
   const currency = input.cashAccounts[0]?.currency;
-  if (history.length < requiredMonths || currency === undefined) {
-    return { status: 'notEnoughHistory', completeMonths: history.length, requiredMonths };
+  if (history.length < requiredHistoryMonths || currency === undefined) {
+    return { status: 'notEnoughHistory', completeMonths: history.length, requiredMonths: requiredHistoryMonths };
   }
   const anchor = lastReadDay(input.cashAccounts, input.today);
   const months = listedMonths(input.today, input.months);

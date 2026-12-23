@@ -26,7 +26,7 @@ export interface ServerSettings {
   readonly trustedProxies: readonly ParsedCidr[];
   readonly configPath: string;
   readonly frontendDir?: string;
-  /** The Python interpreter with the category model; without it only known payees are sorted. */
+  /** The Python interpreter with the models; without it only known payees are sorted, and averages forecast the cash. */
   readonly mlPython?: string;
 }
 

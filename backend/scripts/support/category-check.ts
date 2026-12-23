@@ -1,22 +1,38 @@
 import type { SortedBooking } from '../../src/categories/sorted-payees';
 import { monthOf } from '../../src/dates/calendar-month';
 import type { CategoryModel } from '../../src/ml/category-model';
+import { payeeKey } from '../../src/payments/payment-key';
 import { sortingOutcome } from '../../src/sync-jobs/sorting-outcome';
 import type { CategoryHistory } from './category-history';
 
 export interface Sorted {
   readonly count: number;
   readonly right: number;
+  /** The different payees among these bookings. Another booking of the same one shows nothing new. */
+  readonly payees: number;
 }
 
 export interface CategoryCheck {
   /** The bookings of every month but the first. */
   readonly total: number;
-  /** Whether any month had enough sorted payees before it and a booking left to ask about. */
-  readonly modelAsked: boolean;
+  /** The different payees that the model was asked about. A month asks it only after enough sorted payees and about unknown ones. */
+  readonly askedPayees: number;
   readonly payee: Sorted;
   readonly model: Sorted;
   readonly suggested: Sorted;
+}
+
+interface Decided {
+  readonly payee: string | undefined;
+  readonly right: boolean;
+}
+
+function sortedFrom(decided: readonly Decided[]): Sorted {
+  return {
+    count: decided.length,
+    right: decided.filter(({ right }) => right).length,
+    payees: new Set(decided.map(({ payee }) => payee)).size,
+  };
 }
 
 function newestFirst(left: SortedBooking, right: SortedBooking): number {
@@ -43,22 +59,33 @@ function byMonth(sorted: readonly SortedBooking[]): readonly (readonly SortedBoo
 export async function categoryCheck({ sorted, transferId }: CategoryHistory, model: CategoryModel): Promise<CategoryCheck | 'unavailable'> {
   const [first = [], ...months] = byMonth(sorted);
   const known = [...first];
-  const counts = { payee: { count: 0, right: 0 }, model: { count: 0, right: 0 }, suggested: { count: 0, right: 0 } };
+  const payees = new Map(sorted.map((booking) => [booking.id, payeeKey(booking)]));
+  const decided: Record<'payee' | 'model' | 'suggested', Decided[]> = { payee: [], model: [], suggested: [] };
+  const asked = new Set<string | undefined>();
+  const recordingModel: CategoryModel = {
+    ask: (examples, questions, signal) => {
+      for (const { id } of questions) asked.add(payees.get(id));
+      return model.ask(examples, questions, signal);
+    },
+  };
   let total = 0;
-  let modelAsked = false;
   for (const month of months) {
     const chosen = new Map(month.map(({ id, categoryId }) => [id, categoryId]));
     const open = month.map((booking) => ({ ...booking, maySet: true }));
-    const outcome = await sortingOutcome({ sorted: known, open, transferId }, model, new AbortController().signal);
+    const outcome = await sortingOutcome({ sorted: known, open, transferId }, recordingModel, new AbortController().signal);
     if (outcome.model === 'unavailable') return 'unavailable';
-    if (outcome.model !== null && outcome.model !== 'notEnough') modelAsked = true;
     const { set, suggested } = outcome.decisions;
     for (const { bookingId, categoryId, source } of [...set, ...suggested.map((row) => ({ ...row, source: 'suggested' as const }))]) {
-      counts[source].count += 1;
-      if (chosen.get(bookingId) === categoryId) counts[source].right += 1;
+      decided[source].push({ payee: payees.get(bookingId), right: chosen.get(bookingId) === categoryId });
     }
     total += month.length;
     for (const booking of month) known.push(booking);
   }
-  return { total, modelAsked, ...counts };
+  return {
+    total,
+    askedPayees: asked.size,
+    payee: sortedFrom(decided.payee),
+    model: sortedFrom(decided.model),
+    suggested: sortedFrom(decided.suggested),
+  };
 }

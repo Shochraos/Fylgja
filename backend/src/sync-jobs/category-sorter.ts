@@ -4,6 +4,7 @@ import type { RunQueue } from '../ml/run-queue';
 import type { PostgresSortingReads, SortingScope } from '../storage/postgres-sorting-reads';
 import type { PostgresSortingWrites } from '../storage/postgres-sorting-writes';
 import { sortingOutcome } from './sorting-outcome';
+import { UserRuns } from './user-runs';
 
 export const runNotSaved = 'Automatic categories: a run could not be saved.';
 
@@ -19,15 +20,11 @@ export interface CategorySorterDeps {
   readonly waitMs?: number;
 }
 
-/**
- * Sorts the bookings of one user at a time, from the read to the write. Which users have a run and whose last one failed is
- * known only until the server stops.
- */
+/** Sorts the bookings of one user at a time, from the read to the write. */
 export class CategorySorter {
   readonly #deps: CategorySorterDeps;
-  readonly #runs = new Map<string, number>();
+  readonly #runs = new UserRuns();
   readonly #waitingForOlder = new Set<string>();
-  readonly #failed = new Set<string>();
 
   constructor(deps: CategorySorterDeps) {
     this.#deps = deps;
@@ -48,35 +45,27 @@ export class CategorySorter {
 
   /** Whether a run of the user goes on or waits. */
   running(userId: string): boolean {
-    return this.#runs.has(userId);
+    return this.#runs.running(userId);
   }
 
   /** Whether the user's last run could not be saved. */
   failed(userId: string): boolean {
-    return this.#failed.has(userId);
+    return this.#runs.failed(userId);
   }
 
-  /** Drops the waiting runs and ends the one in progress, which stores nothing unless its write has begun. */
-  stop(timeoutMs: number): Promise<void> {
-    return this.#deps.queue.stop(timeoutMs);
-  }
-
-  async #run(userId: string, scope: SortingScope): Promise<void> {
-    this.#runs.set(userId, (this.#runs.get(userId) ?? 0) + 1);
-    try {
-      await this.#deps.queue.add((signal) => {
-        if (scope.kind === 'older') this.#waitingForOlder.delete(userId);
-        return this.#sort(userId, scope, signal);
-      });
-      this.#failed.delete(userId);
-    } catch {
-      this.#failed.add(userId);
-      this.#deps.log(runNotSaved);
-    } finally {
-      const left = (this.#runs.get(userId) ?? 1) - 1;
-      if (left === 0) this.#runs.delete(userId);
-      else this.#runs.set(userId, left);
-    }
+  #run(userId: string, scope: SortingScope): Promise<void> {
+    return this.#runs.track(userId, async () => {
+      try {
+        await this.#deps.queue.add((signal) => {
+          if (scope.kind === 'older') this.#waitingForOlder.delete(userId);
+          return this.#sort(userId, scope, signal);
+        });
+        return 'ended';
+      } catch {
+        this.#deps.log(runNotSaved);
+        return 'failed';
+      }
+    });
   }
 
   async #sort(userId: string, scope: SortingScope, signal: AbortSignal): Promise<void> {

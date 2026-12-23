@@ -15,7 +15,7 @@ import { ScheduledSync, type SyncTimer } from '../src/sync-jobs/scheduled-sync';
 
 export const serverPort = 8080;
 
-const sorterSettleMs = 5_000;
+const modelSettleMs = 5_000;
 const runSettleMs = 30_000;
 const debugFlag = '--debug';
 const usage = 'Usage: serve.ts [--debug]';
@@ -96,7 +96,7 @@ export async function serve(
   await signal.stopped;
   await stopScheduler();
   await server.stop();
-  await context.sorter.stop(sorterSettleMs);
+  await context.modelRuns.stop(modelSettleMs);
   await context.runner.stop(runSettleMs);
   return 0;
 }

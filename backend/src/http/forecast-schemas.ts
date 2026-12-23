@@ -53,6 +53,9 @@ export const upcomingQuery = z.object({ limit: count(upcomingLimit), accounts: a
 /** The ID that the forecast answers for a monthly payment. */
 export const paymentIdParam = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/) });
 
+/** `enabled` is false while an admin has switched the model off or the server has no Python for it. */
+export const forecastModelResponse = z.object({ enabled: z.boolean(), running: z.boolean(), failed: z.boolean() });
+
 export const recurringChoiceBody = z.strictObject({ choice: z.enum(recurringChoices) });
 
 const calendarDate = z.iso.date();

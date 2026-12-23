@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PayeeExample, Question } from '../categories/sorted-payees';
 import type { ModelAnswers } from '../categories/sorting-decisions';
 import { callPython } from './python-call';
+import { type PythonModelOptions, parsedJson } from './python-model';
 
 export interface AskedBooking {
   readonly id: string;
@@ -11,11 +12,6 @@ export interface AskedBooking {
 export interface CategoryModel {
   /** Learns from the examples and answers for every question. The signal ends the call without an answer. */
   ask(examples: readonly PayeeExample[], questions: readonly AskedBooking[], signal: AbortSignal): Promise<ModelAnswers | 'unavailable'>;
-}
-
-export interface PythonModelOptions {
-  readonly log: (line: string) => void;
-  readonly timeoutMs?: number;
 }
 
 export const modelDidNotAnswer = 'Automatic categories: the model did not answer, so only known payees were sorted.';
@@ -38,14 +34,6 @@ function requestText(examples: readonly PayeeExample[], questions: readonly Aske
     examples: examples.map(({ payee, text, out, size, label, weight }) => ({ payee, text, out, size, label, weight })),
     questions: questions.map(({ question: { text, out, size } }) => ({ text, out, size })),
   });
-}
-
-function parsedJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 function answersFrom(output: string, examples: readonly PayeeExample[], questions: readonly AskedBooking[]): ModelAnswers | undefined {

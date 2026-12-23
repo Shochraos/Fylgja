@@ -1,20 +1,12 @@
-import type { CashAccount, CoveredAccount, ForecastInput } from '../forecast/forecast-types';
+import type { ForecastInput } from '../forecast/forecast-types';
 import { lastReadDay } from '../forecast/last-read-day';
 import { cashSeries } from '../net-worth/cash-series';
 import type { NetWorthOptions } from '../net-worth/figures';
 import { netWorth } from '../net-worth/net-worth-total';
 import type { ForecastSnapshot } from '../storage/postgres-forecast-reads';
 import type { AccountFigures } from '../storage/postgres-net-worth-reads';
-import { cashAccountsOf, type InputRefusal, isHistoryAccount } from './cash-accounts';
+import { cashAccount, cashAccountsOf, coveredAccount, type InputRefusal, isHistoryAccount } from './cash-accounts';
 import { figureNow, netWorthItems } from './net-worth-items';
-
-function covered({ id, currency, coveredFrom, through }: AccountFigures): CoveredAccount {
-  return { id, currency, coveredFrom, through };
-}
-
-function cash(account: AccountFigures): CashAccount {
-  return { ...covered(account), currentMinor: account.current?.amountMinor ?? null };
-}
 
 /** Today's net worth and investments bucket in the forecast currency, with its items left out for having no amount (R8). */
 function netWorthStart(snapshot: ForecastSnapshot, currency: string | undefined, options: NetWorthOptions) {
@@ -51,8 +43,8 @@ export function forecastInput(snapshot: ForecastSnapshot, request: InputRequest)
   return {
     today: request.today,
     months: request.months,
-    cashAccounts: chosen.map(cash),
-    historyAccounts: snapshot.accounts.filter(isHistoryAccount).map(covered),
+    cashAccounts: chosen.map(cashAccount),
+    historyAccounts: snapshot.accounts.filter(isHistoryAccount).map(coveredAccount),
     sums: snapshot.sums,
     bookings: snapshot.bookings,
     events: snapshot.events,

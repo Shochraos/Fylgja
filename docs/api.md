@@ -1296,7 +1296,7 @@ The model learns only from categories you chose or confirmed yourself, never fro
 
 - **What it sees of a booking:** the words of the counterparty and the description without digits and punctuation, the direction, and the size of the amount in steps of a factor of two. It sees neither the date nor the account.
 - **How it is tested:** each run splits your payees into five groups by name, so the purchases and refunds of a shop are in the same one. It holds back one group after the other from the learning and asks the model about it.
-- **The set limit** is the lowest certainty from which on at least 99 % of these answers were right, for at least 20 payees. When there is none, the model sets nothing.
+- **The set limit** is the lowest certainty from which on at least 99 % of these answers were right, for at least 20 payees and in at least 2 categories. When there is none, the model sets nothing. There is never one while all your payees but one are in the same category.
 - **The suggest limit** is the same with 70 %. When there is none, the model suggests nothing.
 - **A payee you sorted into several categories** counts for each of them by its share of the payee's bookings.
 

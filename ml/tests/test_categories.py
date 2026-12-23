@@ -117,13 +117,13 @@ class CategoriesTest(unittest.TestCase):
                 answer = self.ask(rest + both, [question("department store")])
                 self.assertEqual(answer["answers"][0]["label"], likelier)
 
-    def test_a_group_whose_training_part_has_one_category_gives_no_answers(self):
+    def test_a_group_that_holds_all_of_the_second_category_leaves_no_limit(self):
         names = [f"payee {number}" for number in range(200)]
-        inside = [name for name in names if group(name) == 0][:6]
-        outside = [name for name in names if group(name) != 0][:19]
-        examples = [example(name, name, "groceries") for name in inside[1:] + outside]
-        examples.append(example(inside[0], inside[0], "energy"))
-        # The 19 answers of the other groups are too few for a limit. Six more would be enough for one.
+        inside = next(name for name in names if group(name) == 0)
+        outside = [name for name in names if group(name) != 0][:30]
+        examples = [example(name, name, "groceries") for name in outside]
+        examples.append(example(inside, inside, "energy"))
+        # The model cannot be asked about that group, because the others hold one category. Being right about those proves nothing.
         answer = self.ask(examples, [question("payee")])
         self.assertEqual(answer["limits"], {"set": None, "suggest": None})
         self.assertEqual(len(answer["answers"]), 1)
@@ -159,29 +159,40 @@ class CategoriesTest(unittest.TestCase):
                 self.assertNotIn("No module named", done.stderr)
 
 
+def two_category_limit(sure: list[float], right: list[bool], weight: list[float], share: float) -> float | None:
+    """The limit for answers from two categories by turns."""
+    return limit(sure, [str(number % 2) if is_right else None for number, is_right in enumerate(right)], weight, share, 20)
+
+
 class LimitTest(unittest.TestCase):
     """The limit has more cases than a request can bring about on purpose."""
+
+    def test_right_answers_in_one_category_alone_give_no_limit(self):
+        sure = [1 - number / 1000 for number in range(41)]
+        self.assertIsNone(limit(sure[:40], ["groceries"] * 40, [1] * 40, 0.99, 20))
+        self.assertIsNone(limit(sure, [*["groceries"] * 40, None], [1] * 41, 0.7, 20))
+        self.assertEqual(limit(sure, [*["groceries"] * 40, "energy"], [1] * 41, 0.99, 20), sure[40])
 
     def test_the_wrong_answer_may_be_the_last_of_a_hundred(self):
         sure = [1 - number / 1000 for number in range(101)]
         right = [True] * 99 + [False, False]
-        self.assertEqual(limit(sure, right, [1] * 101, 0.99, 20), sure[99])
+        self.assertEqual(two_category_limit(sure, right, [1] * 101, 0.99), sure[99])
 
     def test_answers_with_the_same_confidence_stand_or_fall_together(self):
         sure = [0.9] * 20 + [0.5, 0.5]
         for pair in ([True, False], [False, True]):
             right = [True] * 20 + pair
-            self.assertEqual(limit(sure, right, [1] * 22, 0.99, 20), 0.9)
-            self.assertEqual(limit(sure, right, [1] * 22, 0.95, 20), 0.5)
+            self.assertEqual(two_category_limit(sure, right, [1] * 22, 0.99), 0.9)
+            self.assertEqual(two_category_limit(sure, right, [1] * 22, 0.95), 0.5)
 
     def test_answers_count_by_their_weight(self):
         sure = [1 - number / 1000 for number in range(60)]
         right = [True] * 60
-        self.assertEqual(limit(sure[:40], right[:40], [0.5] * 40, 0.99, 20), sure[39])
-        self.assertIsNone(limit(sure[:39], right[:39], [0.5] * 39, 0.99, 20))
-        self.assertEqual(limit(sure, right, [1 / 3] * 60, 0.99, 20), sure[59])
+        self.assertEqual(two_category_limit(sure[:40], right[:40], [0.5] * 40, 0.99), sure[39])
+        self.assertIsNone(two_category_limit(sure[:39], right[:39], [0.5] * 39, 0.99))
+        self.assertEqual(two_category_limit(sure, right, [1 / 3] * 60, 0.99), sure[59])
         half_wrong = [True] * 20 + [False]
-        self.assertEqual(limit(sure[:21], half_wrong, [1] * 20 + [0.2], 0.99, 20), sure[20])
+        self.assertEqual(two_category_limit(sure[:21], half_wrong, [1] * 20 + [0.2], 0.99), sure[20])
 
 
 if __name__ == "__main__":

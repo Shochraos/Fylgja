@@ -18,6 +18,7 @@ import {
   through,
   upcomingOf,
 } from '../fixtures/forecast-data';
+import { heldBalanceModel } from '../fixtures/held-balance-model';
 import {
   expectRefusal,
   type Member,
@@ -121,7 +122,7 @@ function lowestKnown(days: readonly DayJson[]): DaysJson['lowest'] {
 }
 
 describe.skipIf(!databaseAvailable)('forecast reads', () => {
-  const shared = sharedServer({ clock: () => forecastNow });
+  const shared = sharedServer({ clock: () => forecastNow, balanceModel: heldBalanceModel().model });
 
   test('one complete month answers notEnoughHistory on all three routes', async () => {
     const server = shared();

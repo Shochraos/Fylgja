@@ -146,6 +146,7 @@
               nixWrapper
               pkgs.nodejs
               pkgs.bun
+              pkgs.curl
               pkgs.postgresql_18
               pkgs.python313
               pkgs.ruff
