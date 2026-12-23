@@ -165,6 +165,26 @@ test.describe('instance settings', () => {
     await expect(card(page, 'Registration').getByRole('alert')).toHaveText(messageFor('settingsWriteFailed'));
   });
 
+  test('the forecast model is switched off, and a failed save turns the switch back and says why', async ({ page }) => {
+    let failing = false;
+    const api = await mockApi(
+      page,
+      adminSettingsApi({}, () => (failing ? { status: 500, json: { error: 'settingsWriteFailed' } } : { status: 204 })).handlers,
+    );
+    await openInstanceSettings(page);
+    const control = card(page, 'Forecast').getByRole('switch', { name: 'Forecast with the Chronos model' });
+    await expect(control).toBeChecked();
+    await expect(control).toHaveAccessibleDescription('Needs about 700 MB of free memory while it runs. Without it, Fylgja uses averages.');
+    await control.click();
+    await expect(control).not.toBeChecked();
+    await expect.poll(() => settingsWrites(api)).toEqual([{ forecastModel: false }]);
+
+    failing = true;
+    await control.click();
+    await expect(card(page, 'Forecast').getByRole('alert')).toHaveText(messageFor('settingsWriteFailed'));
+    await expect(control).not.toBeChecked();
+  });
+
   test('shows the redirect URI to register with the provider', async ({ page }) => {
     await mockApi(page, adminSettingsApi().handlers);
     await openInstanceSettings(page);
