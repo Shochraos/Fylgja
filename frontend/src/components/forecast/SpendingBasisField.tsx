@@ -5,7 +5,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { useAssumptionChange } from '@/lib/forecast-assumption-change';
-import { type Assumptions, type ReadyForecast, useForecastAssumptions } from '@/lib/forecast-reads';
+import { type ReadyForecast, useForecastAssumptions } from '@/lib/forecast-reads';
 import { useShownAmount } from '@/lib/shown-amount';
 
 // The panel's spending basis: one choice card per basis with its spending a
@@ -13,7 +13,7 @@ import { useShownAmount } from '@/lib/shown-amount';
 // figures use, which falls back to a shorter one while the stored basis lacks
 // history; a choice saves the stored basis.
 
-type Basis = Assumptions['spendingBasis'];
+type Basis = ReadyForecast['basis'];
 
 const basisLabels: Readonly<Record<Basis, string>> = {
   lastMonth: 'Last month',

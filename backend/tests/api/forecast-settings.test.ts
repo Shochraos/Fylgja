@@ -21,7 +21,7 @@ interface PlannedEventJson {
 
 const missing = '00000000-0000-4000-8000-000000000000';
 const rent = { name: ' Rent ', day: '2027-03-01', amountMinor: '-120000', currency: 'EUR', repeat: 'once' };
-const defaults = { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null };
+const defaults = { spendingBasis: 'automatic', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null };
 const assumptions = { spendingBasis: '12m', monthlyIncomeMinor: '350000', investmentReturn: '5.25', cashWarningMinor: '200000' };
 
 async function call(server: ApiServer, method: Method, path: string, cookie?: string, body?: unknown): Promise<Response> {

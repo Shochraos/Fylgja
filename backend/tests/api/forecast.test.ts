@@ -278,7 +278,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
         { basis: '12m', available: false, incomeMinor: null, spendingMinor: null },
       ],
       basis: '3m',
-      assumptions: { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null },
+      assumptions: { spendingBasis: 'automatic', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null },
       incomeMinor: '300500',
       spendingMinor: '145000',
       savedMinor: '155500',
@@ -336,7 +336,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     });
   });
 
-  test('an account synced last in September keeps the sums of its twelve history months before the 13 months', async () => {
+  test('an account synced last in September keeps the sums of its twelve history months before the 13 months, and automatic averages them all', async () => {
     const server = shared();
     const sam = await person(server, 's-sam');
     const loginId = await seedLogin(server.sql, sam.userId, 's-sam-login');
@@ -355,7 +355,11 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
         { basis: '3m', available: true, incomeMinor: '300000', spendingMinor: '100000' },
         { basis: '12m', available: true, incomeMinor: '300000', spendingMinor: '100000' },
       ],
+      basis: '12m',
     });
+    const assumptions = { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null };
+    expect((await server.send('PUT', '/api/forecast/assumptions', assumptions, sam.cookie)).status).toBe(200);
+    expect(await forecastOf(server, sam.cookie, '?months=1')).toMatchObject({ basis: '3m', assumptions });
   });
 
   test('a recurring transfer with an uncategorised newest occurrence stays a transfer and does not lower net worth', async () => {

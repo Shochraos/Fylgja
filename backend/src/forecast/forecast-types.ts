@@ -1,5 +1,8 @@
 export const spendingBases = ['lastMonth', '3m', '12m'] as const;
 export type SpendingBasis = (typeof spendingBases)[number];
+/** What a user can store: `automatic` takes the longest available average, and the model for the cash. */
+export const spendingBasisChoices = ['automatic', ...spendingBases] as const;
+export type SpendingBasisChoice = (typeof spendingBasisChoices)[number];
 export const eventRepeats = ['once', 'yearly'] as const;
 export type EventRepeat = (typeof eventRepeats)[number];
 export type EntryKind = 'income' | 'payment' | 'transfer' | 'planned';
@@ -10,7 +13,7 @@ export type DayEntryKind = EntryKind | 'other';
 export const forecastMonths = { min: 1, max: 36, fallback: 12 } as const;
 
 export interface Assumptions {
-  readonly spendingBasis: SpendingBasis;
+  readonly spendingBasis: SpendingBasisChoice;
   readonly monthlyIncomeMinor: bigint | null;
   readonly investmentReturn: string;
   readonly cashWarningMinor: bigint | null;

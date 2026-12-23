@@ -17,6 +17,7 @@ import { databaseAvailable, withTestDatabase } from '../fixtures/test-database';
 const tables = [
   'account_access',
   'accounts',
+  'balance_forecasts',
   'balance_snapshots',
   'bank_login_listing',
   'bank_logins',
@@ -41,6 +42,7 @@ const tables = [
   'oidc_flows',
   'pending_bookings',
   'planned_events',
+  'recurring_choices',
   'savings_goals',
   'sessions',
   'sync_runs',
@@ -170,7 +172,7 @@ describe.skipIf(!databaseAvailable)('PostgreSQL schema', () => {
         expect(schemaTables.map((table): string => getTableName(table)).sort()).toEqual(tables);
         expect(await listTables()).toEqual(tables);
         const indexes = schemaTables.flatMap((table) => getTableConfig(table).indexes.map((index) => index.config.name ?? '')).sort();
-        expect(indexes.length).toBe(21);
+        expect(indexes.length).toBe(22);
         expect(
           (
             (await sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ${sql(indexes)} order by indexname`) as {

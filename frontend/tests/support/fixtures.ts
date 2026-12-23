@@ -692,9 +692,9 @@ const fixtureBases: ReadyForecastResponse['bases'] = [
 ];
 
 /** The basis the stored one falls back to when it lacks history: the longest available, as the API chooses. */
-function effectiveBasis(stored: ForecastAssumptions['spendingBasis']): ForecastAssumptions['spendingBasis'] {
+function effectiveBasis(stored: ForecastAssumptions['spendingBasis']): ReadyForecastResponse['basis'] {
   const available = fixtureBases.filter(({ available }) => available).map(({ basis }) => basis);
-  return available.includes(stored) ? stored : (available.at(-1) ?? 'lastMonth');
+  return available.find((basis) => basis === stored) ?? available.at(-1) ?? 'lastMonth';
 }
 
 /** The days of the planned events after `today` through `lastDay`, as the API repeats them. */

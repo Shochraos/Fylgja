@@ -12019,6 +12019,7 @@
                             },
                             "spendingBasis": {
                               "enum": [
+                                "automatic",
                                 "lastMonth",
                                 "3m",
                                 "12m"
@@ -12544,6 +12545,7 @@
                         },
                         "spendingBasis": {
                           "enum": [
+                            "automatic",
                             "lastMonth",
                             "3m",
                             "12m"
@@ -12651,6 +12653,7 @@
                   },
                   "spendingBasis": {
                     "enum": [
+                      "automatic",
                       "lastMonth",
                       "3m",
                       "12m"
@@ -12707,6 +12710,7 @@
                         },
                         "spendingBasis": {
                           "enum": [
+                            "automatic",
                             "lastMonth",
                             "3m",
                             "12m"

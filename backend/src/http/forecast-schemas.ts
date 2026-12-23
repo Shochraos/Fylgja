@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isCalendarMonth } from '../dates/calendar-month';
-import { eventRepeats, forecastMonths, spendingBases } from '../forecast/forecast-types';
+import { eventRepeats, forecastMonths, spendingBases, spendingBasisChoices } from '../forecast/forecast-types';
 import { upcomingLimit } from '../read-api/forecast-reads';
 import { accountIds } from './net-worth-schemas';
 import { firstValue } from './read-query';
@@ -21,7 +21,7 @@ export const plannedEventsResponse = z.object({ events: z.array(plannedEventResp
 export const changedEventResponse = z.object({ event: plannedEventResponse });
 
 export const assumptionsResponse = z.object({
-  spendingBasis: z.enum(spendingBases),
+  spendingBasis: z.enum(spendingBasisChoices),
   monthlyIncomeMinor: amountMinor.nullable(),
   investmentReturn: z.string(),
   cashWarningMinor: amountMinor.nullable(),

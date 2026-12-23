@@ -601,7 +601,7 @@ function eventReason(body: Record<string, unknown>): string | undefined {
 function assumptionsReason(body: Record<string, unknown>): string | undefined {
   const keys = Object.keys(body);
   if (keys.some((key) => !assumptionFields.includes(key)) || assumptionFields.some((key) => !(key in body))) return 'invalidRequest';
-  if (!['lastMonth', '3m', '12m'].includes(String(body.spendingBasis))) return 'invalidRequest';
+  if (!['automatic', 'lastMonth', '3m', '12m'].includes(String(body.spendingBasis))) return 'invalidRequest';
   if (body.monthlyIncomeMinor !== null && !isForecastAmount(body.monthlyIncomeMinor, 0n)) return 'amountInvalid';
   if (!isReturn(body.investmentReturn)) return 'invalidRequest';
   if (body.cashWarningMinor !== null && !isForecastAmount(body.cashWarningMinor, 0n)) return 'amountInvalid';

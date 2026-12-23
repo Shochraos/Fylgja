@@ -1,5 +1,5 @@
 import { roundHalfAwayFromZero } from '../net-worth/decimal-product';
-import { type BasisFigures, spendingBases as basisNames, type SpendingBasis } from './forecast-types';
+import { type BasisFigures, spendingBases as basisNames, type SpendingBasis, type SpendingBasisChoice } from './forecast-types';
 import type { MonthFlow } from './monthly-flows';
 
 const basisMonthCounts: Readonly<Record<SpendingBasis, number>> = { lastMonth: 1, '3m': 3, '12m': 12 };
@@ -31,9 +31,9 @@ export function spendingBases(flows: readonly MonthFlow[]): readonly BasisFigure
   });
 }
 
-/** The stored basis when available, else the longest available one. */
-export function chosenBasis(bases: readonly BasisFigures[], stored: SpendingBasis): SpendingBasis {
+/** The stored average when available, else the longest available one, which `automatic` always takes. */
+export function chosenBasis(bases: readonly BasisFigures[], stored: SpendingBasisChoice): SpendingBasis {
   const available = bases.filter((figures) => figures.available).map((figures) => figures.basis);
-  if (available.includes(stored)) return stored;
+  if (stored !== 'automatic' && available.includes(stored)) return stored;
   return [...basisNames].reverse().find((basis) => available.includes(basis)) ?? 'lastMonth';
 }

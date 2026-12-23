@@ -24,7 +24,9 @@ import { readKinds } from '../banking/read-kind';
 import { runKinds } from '../banking/run-kind';
 import { builtInCategories, maxHue } from '../categories/category-rules';
 import { assignmentSources, sortingModels } from '../categories/sorting-kinds';
-import { eventRepeats, spendingBases } from '../forecast/forecast-types';
+import { maxPathReplays, pathDays } from '../forecast/balance-path';
+import { eventRepeats, spendingBasisChoices } from '../forecast/forecast-types';
+import { recurringChoices } from '../forecast/recurring-choices';
 import { goalKinds, maxGoalAmount, tagSources } from '../goals/goal-kinds';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
 import { maxAmountMagnitude } from '../manual-accounts/manual-limits';
@@ -666,12 +668,61 @@ export const forecastAssumptions = pgTable(
     userId: uuid('user_id')
       .primaryKey()
       .references(() => users.id, { onDelete: 'cascade' }),
-    spendingBasis: text('spending_basis', { enum: spendingBases }).notNull(),
+    spendingBasis: text('spending_basis', { enum: spendingBasisChoices }).notNull(),
     monthlyIncomeMinor: bigint('monthly_income_minor', { mode: 'bigint' }),
     investmentReturn: numeric('investment_return').notNull(),
     cashWarningMinor: bigint('cash_warning_minor', { mode: 'bigint' }),
   },
-  (table) => [check('forecast_assumptions_spending_basis_check', sql`${table.spendingBasis} in (${quotedList(spendingBases)})`)],
+  (table) => [check('forecast_assumptions_spending_basis_check', sql`${table.spendingBasis} in (${quotedList(spendingBasisChoices)})`)],
+);
+
+const allPathDays = sql.raw(String(pathDays));
+
+/** The newest cash forecast of the model for each user: per day after `through`, the change of their cash accounts' balance since then. */
+export const balanceForecasts = pgTable(
+  'balance_forecasts',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    accountsKey: text('accounts_key').notNull(),
+    model: text('model').notNull(),
+    madeAt: timestamptz('made_at').notNull(),
+    historyFrom: day('history_from').notNull(),
+    through: day('through').notNull(),
+    lowMinor: bigint('low_minor', { mode: 'bigint' }).array().notNull(),
+    middleMinor: bigint('middle_minor', { mode: 'bigint' }).array().notNull(),
+    highMinor: bigint('high_minor', { mode: 'bigint' }).array().notNull(),
+    missCount: integer('miss_count').notNull(),
+    missMinor: bigint('miss_minor', { mode: 'bigint' }),
+  },
+  (table) => [
+    check('balance_forecasts_low_check', sql`cardinality(${table.lowMinor}) = ${allPathDays}`),
+    check('balance_forecasts_middle_check', sql`cardinality(${table.middleMinor}) = ${allPathDays}`),
+    check('balance_forecasts_high_check', sql`cardinality(${table.highMinor}) = ${allPathDays}`),
+    check('balance_forecasts_miss_count_check', sql`${table.missCount} between 0 and ${sql.raw(String(maxPathReplays))}`),
+    check('balance_forecasts_miss_check', sql`(${table.missCount} = 0) = (${table.missMinor} is null)`),
+  ],
+);
+
+/** What the user said about detected monthly payments. The payment ID is the hash that the forecast answers. */
+export const recurringPaymentChoices = pgTable(
+  'recurring_choices',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    paymentId: text('payment_id').notNull(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    choice: text('choice', { enum: recurringChoices }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.paymentId] }),
+    check('recurring_choices_choice_check', sql`${table.choice} in (${quotedList(recurringChoices)})`),
+    index('recurring_choices_account_id_idx').on(table.accountId),
+  ],
 );
 
 const maxGoal = sql.raw(String(maxGoalAmount));
