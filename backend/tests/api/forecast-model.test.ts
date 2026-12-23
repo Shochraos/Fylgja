@@ -13,6 +13,7 @@ import {
   seedCovered,
   through,
 } from '../fixtures/forecast-data';
+import { heldBalanceModel } from '../fixtures/held-balance-model';
 import { type Member, seedBankAccount, seedLogin } from '../fixtures/net-worth-data';
 import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
@@ -75,7 +76,7 @@ function withoutCash({ cash: _, months, summary, ...rest }: ForecastJson) {
 }
 
 describe.skipIf(!databaseAvailable)('forecast with a stored balance path', () => {
-  const shared = sharedServer({ clock: () => forecastNow });
+  const shared = sharedServer({ clock: () => forecastNow, balanceModel: heldBalanceModel().model });
 
   /** One checking account with 5,000 euros on the last read day, a salary on the 15th and a rent on the 3rd. */
   async function seedSaver(
@@ -251,7 +252,7 @@ describe.skipIf(!databaseAvailable)('forecast with a stored balance path', () =>
 
 describe.skipIf(!databaseAvailable)('forecast with a stored balance path on the last day of a month', () => {
   const lastOfYear = new Date('2026-12-31T10:00:00.000Z');
-  const shared = sharedServer({ clock: () => lastOfYear });
+  const shared = sharedServer({ clock: () => lastOfYear, balanceModel: heldBalanceModel().model });
 
   async function seedReadUpTo(server: ApiServer, name: string, from: string, lastDay: string): Promise<Member> {
     const member = await person(server, name, lastOfYear);

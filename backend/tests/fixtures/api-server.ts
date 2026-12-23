@@ -9,6 +9,7 @@ import type { ApiEnv } from '../../src/http/api-env';
 import { type AppContext, createAppContext } from '../../src/http/app-context';
 import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
+import type { BalanceModel } from '../../src/ml/balance-model';
 import type { CategoryModel } from '../../src/ml/category-model';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
@@ -31,11 +32,12 @@ export interface ApiServerOptions {
   readonly oidcClient?: OidcClient;
   readonly bankTransport?: () => FinTSTransport;
   readonly categoryModel?: CategoryModel;
+  readonly balanceModel?: BalanceModel;
   readonly sortingWaitMs?: number;
   readonly log?: (line: string) => void;
 }
 
-const sorterSettleMs = 5_000;
+const modelSettleMs = 5_000;
 const runSettleMs = 30_000;
 
 export interface ApiServer {
@@ -70,14 +72,15 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-type SorterOptions = Pick<ApiServerOptions, 'categoryModel' | 'sortingWaitMs' | 'log'>;
+type ModelOptions = Pick<ApiServerOptions, 'categoryModel' | 'balanceModel' | 'sortingWaitMs' | 'log'>;
 
-type AppContextOptions = SorterOptions &
+type AppContextOptions = ModelOptions &
   Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'configWrite' | 'oidcClient' | 'bankTransport'>;
 
-function sorterOptions({ categoryModel, sortingWaitMs, log }: SorterOptions): SorterOptions {
+function modelOptions({ categoryModel, balanceModel, sortingWaitMs, log }: ModelOptions): ModelOptions {
   return {
     ...(categoryModel === undefined ? {} : { categoryModel }),
+    ...(balanceModel === undefined ? {} : { balanceModel }),
     ...(sortingWaitMs === undefined ? {} : { sortingWaitMs }),
     ...(log === undefined ? {} : { log }),
   };
@@ -106,12 +109,12 @@ async function withContext(
       options.clock ?? (() => apiServerStart),
       options.oidcClient,
       options.bankTransport ?? offlineBankTransport,
-      sorterOptions(options),
+      modelOptions(options),
     );
     try {
       await run(app, database, configPath);
     } finally {
-      await app.sorter.stop(sorterSettleMs);
+      await app.modelRuns.stop(modelSettleMs);
       await app.runner.stop(runSettleMs);
       await closeDatabase(db);
     }
