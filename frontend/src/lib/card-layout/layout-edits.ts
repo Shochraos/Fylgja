@@ -98,8 +98,8 @@ export function stepCard(layout: CardLayout, id: string, delta: number, nameOf: 
   return { layout: { cards, narrow: layout.narrow }, announcement: `${nameOf(card)} set to size ${stepName(card.type, step)}.` };
 }
 
-/** Takes card `id` off the page: out of the wide grid and the one-column order alike. */
-export function hideCard(layout: CardLayout, id: string, nameOf: NameOf = defaultName): LayoutEdit {
+/** Takes card `id` off the page: out of the wide grid and the one-column order alike. What it shows stays as it is. */
+export function deleteCard(layout: CardLayout, id: string, nameOf: NameOf = defaultName): LayoutEdit {
   const card = layout.cards.find((item) => item.id === id);
   if (card === undefined) return unchanged(layout);
   return {
@@ -107,7 +107,8 @@ export function hideCard(layout: CardLayout, id: string, nameOf: NameOf = defaul
       cards: compactSlots(layout.cards.filter((item) => item.id !== id)),
       narrow: layout.narrow.filter((item) => item !== id),
     },
-    announcement: `${nameOf(card)} hidden.`,
+    // A bound card has the name of its item, so the word "card" says that only the card is gone.
+    announcement: `${nameOf(card)} card deleted.`,
   };
 }
 

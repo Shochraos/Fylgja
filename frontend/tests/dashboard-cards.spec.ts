@@ -660,14 +660,14 @@ test.describe('To sort', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
-  test('the table starts with All once it was hidden and added again after the visit', async ({ page }) => {
+  test('the table starts with All once it was deleted and added again after the visit', async ({ page }) => {
     await openDashboard(page, null);
     await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto('/categories?filter=uncategorized');
     await expectAtTable(page);
     await startEditing(page);
-    await chooseInMenu(page, 'Transactions', 'Hide');
-    await expect(liveRegion(page)).toHaveText('Transactions hidden.');
+    await chooseInMenu(page, 'Transactions', 'Delete');
+    await expect(liveRegion(page)).toHaveText('Transactions card deleted.');
     await toolbar(page).getByRole('button', { name: 'Add card' }).click();
     await page.getByRole('dialog', { name: 'Add a card' }).getByRole('button', { name: 'Transactions', exact: true }).click();
     await expect(liveRegion(page)).toHaveText('Transactions added.');

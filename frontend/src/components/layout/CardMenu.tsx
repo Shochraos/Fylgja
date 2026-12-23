@@ -4,11 +4,11 @@ import {
   ArrowRightIcon,
   ArrowUpIcon,
   EllipsisIcon,
-  EyeOffIcon,
   FoldHorizontalIcon,
   FoldVerticalIcon,
   type LucideIcon,
   RepeatIcon,
+  Trash2Icon,
   UnfoldHorizontalIcon,
   UnfoldVerticalIcon,
 } from 'lucide-react';
@@ -22,7 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { boundCardTexts, isBoundType } from '@/lib/card-layout/card-types';
-import { hideCard, type LayoutEdit, moveCard, moveNarrow, resizeCard, stepCard } from '@/lib/card-layout/layout-edits';
+import { deleteCard, type LayoutEdit, moveCard, moveNarrow, resizeCard, stepCard } from '@/lib/card-layout/layout-edits';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import type { CardEditing } from './card-edit';
 
@@ -115,9 +115,9 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
             {boundCardTexts[type].change}
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem onSelect={() => run((layout) => hideCard(layout, card.id, editing.nameOf))}>
-          <EyeOffIcon aria-hidden="true" strokeWidth={1.75} />
-          Hide
+        <DropdownMenuItem variant="destructive" onSelect={() => run((layout) => deleteCard(layout, card.id, editing.nameOf))}>
+          <Trash2Icon aria-hidden="true" strokeWidth={1.75} />
+          Delete
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

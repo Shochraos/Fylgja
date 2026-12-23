@@ -61,7 +61,7 @@ export function AddCardDialog({ open, onOpenChange, page, draft, ownsBankAccount
         {full ? (
           <DialogHeader>
             <DialogTitle>Add a card</DialogTitle>
-            <DialogDescription>This page is full. Hide a card to add another.</DialogDescription>
+            <DialogDescription>This page is full. Delete a card to add another.</DialogDescription>
           </DialogHeader>
         ) : picking !== null && pickable.length > 0 ? (
           <ItemPicker

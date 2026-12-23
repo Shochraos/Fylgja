@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { CardLayout, LayoutCard } from '../../backend/src/preferences/card-layout';
 import { cardName, stepName } from '../src/lib/card-layout/card-types';
 import { clampLayout } from '../src/lib/card-layout/clamp';
-import { addCard, changeItem, hideCard, moveCard, moveNarrow, resizeCard, stepCard } from '../src/lib/card-layout/layout-edits';
+import { addCard, changeItem, deleteCard, moveCard, moveNarrow, resizeCard, stepCard } from '../src/lib/card-layout/layout-edits';
 import { toGridItems, toSlots } from '../src/lib/card-layout/slots';
 import { fixtureDefaultLayouts } from './support/mock-api';
 
@@ -168,17 +168,17 @@ test.describe('edits on the wide grid', () => {
   });
 });
 
-test.describe('hiding and adding', () => {
-  test('hiding removes a card from both lists', () => {
-    const { layout, announcement } = hideCard(dashboard, 'banks');
-    expect(announcement).toBe('Banks and accounts hidden.');
+test.describe('deleting and adding', () => {
+  test('deleting removes a card from both lists', () => {
+    const { layout, announcement } = deleteCard(dashboard, 'banks');
+    expect(announcement).toBe('Banks and accounts card deleted.');
     expect(layout.cards.map((item) => item.id)).not.toContain('banks');
     expect(layout.narrow).toEqual(['cash-balance', 'net-worth', 'coming-up', 'recent-transactions']);
     expect(valid(layout)).toBe(true);
   });
 
   test('a new card goes to the top of both lists at its default size', () => {
-    const without = hideCard(dashboard, 'coming-up').layout;
+    const without = deleteCard(dashboard, 'coming-up').layout;
     const added = addCard('dashboard', without, 'comingUp');
     expect(added.announcement).toBe('Coming up added.');
     expect(added.layout.cards[0]).toEqual({ id: 'coming-up', type: 'comingUp', x: 0, y: 0, w: 4, step: 1 });

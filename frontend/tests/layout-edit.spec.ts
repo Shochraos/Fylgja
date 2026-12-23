@@ -152,9 +152,12 @@ test.describe('on the wide grid', () => {
     await editDashboard(page);
     await optionsButton(page, 'Net worth').click();
     const menu = page.getByRole('menu');
-    for (const name of ['Move up', 'Move down', 'Move left', 'Move right', 'Wider', 'Narrower', 'Taller', 'Shorter', 'Hide']) {
+    for (const name of ['Move up', 'Move down', 'Move left', 'Move right', 'Wider', 'Narrower', 'Taller', 'Shorter', 'Delete']) {
       await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
     }
+    // Delete is the last entry, in the destructive colour.
+    await expect(menu.getByRole('menuitem').last()).toHaveText('Delete');
+    await expect(menu.getByRole('menuitem').last()).toHaveAttribute('data-variant', 'destructive');
     // At column 1 and its narrowest width, Net worth cannot move left or get narrower.
     await expect(menu.getByRole('menuitem', { name: 'Move left' })).toHaveAttribute('aria-disabled', 'true');
     await expect(menu.getByRole('menuitem', { name: 'Narrower' })).toHaveAttribute('aria-disabled', 'true');
@@ -221,11 +224,11 @@ test.describe('on the wide grid', () => {
     expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'net-worth').step).toBe(2);
   });
 
-  test('Hide takes a card off and Add card brings it back', async ({ page }) => {
+  test('Delete takes a card off and Add card brings it back', async ({ page }) => {
     const api = await editDashboard(page);
     await optionsButton(page, 'Net worth').click();
-    await page.getByRole('menuitem', { name: 'Hide' }).click();
-    await expect(liveRegion(page)).toHaveText('Net worth hidden.');
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect(liveRegion(page)).toHaveText('Net worth card deleted.');
     await expect(moveHandle(page, 'Net worth')).toHaveCount(0);
 
     await toolbar(page).getByRole('button', { name: 'Add card' }).click();
@@ -287,7 +290,7 @@ test.describe('on the wide grid', () => {
     await expect(liveRegion(page)).toHaveText('Housing added.');
   });
 
-  test('Add card says when the page is full, and lists the cards again once one is hidden', async ({ page }) => {
+  test('Add card says when the page is full, and lists the cards again once one is deleted', async ({ page }) => {
     const [depot] = sharedDepotGroup().items;
     const [category] = fixtureCategories.categories.filter(({ builtIn }) => builtIn === null);
     if (depot === undefined || category === undefined) throw new Error('The fixtures hold a depot and a category.');
@@ -327,13 +330,13 @@ test.describe('on the wide grid', () => {
     await expect(main(page).locator('[data-card-id]')).toHaveCount(24);
 
     await addCard.click();
-    await expect(dialog).toHaveAccessibleDescription('This page is full. Hide a card to add another.');
+    await expect(dialog).toHaveAccessibleDescription('This page is full. Delete a card to add another.');
     await expect(dialog.getByRole('listitem')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
 
     await optionsButton(page, 'To sort').click();
-    await page.getByRole('menuitem', { name: 'Hide' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
     await addCard.click();
     await expect(dialog.getByRole('button', { name: 'To sort', exact: true })).toBeVisible();
     await expect(dialog.getByText('This page is full.', { exact: false })).toHaveCount(0);
@@ -633,7 +636,7 @@ test('at 390 px the menu and dragging change only the one-column order', async (
 
   await optionsButton(page, 'Banks and accounts').click();
   const menu = page.getByRole('menu');
-  for (const name of ['Move up', 'Move down', 'Taller', 'Shorter', 'Hide']) {
+  for (const name of ['Move up', 'Move down', 'Taller', 'Shorter', 'Delete']) {
     await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
   }
   for (const name of ['Move left', 'Move right', 'Wider', 'Narrower']) {
