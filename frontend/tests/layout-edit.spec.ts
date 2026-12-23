@@ -404,6 +404,25 @@ test.describe('on the wide grid', () => {
     await expect.poll(() => heightsOf(page)).toEqual(heights);
   });
 
+  test('an edit on one column saves no heights, also when the page was wide before and after it', async ({ page }) => {
+    const api = await editDashboard(page);
+    await expect(main(page).locator('[data-card-id][data-set-height]')).toHaveCount(5);
+    await page.setViewportSize({ width: 390, height: 1400 });
+    await expect(page.getByRole('slider')).toHaveCount(0);
+    await optionsButton(page, 'Banks and accounts').click();
+    await page.getByRole('menuitem', { name: 'Move up' }).click();
+    await expect(liveRegion(page)).toHaveText(/^Banks and accounts moved to position /);
+    await page.setViewportSize({ width: 1440, height: 1400 });
+    await expect(main(page).locator('[data-card-id][data-set-height]')).toHaveCount(5);
+    await gridAtRest(page);
+
+    await toolbar(page).getByRole('button', { name: 'Done' }).click();
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    const layout = sentLayout(viewWrites(api.writes)[0]);
+    expect(layout?.cards.map(({ id, h }) => [id, h])).toEqual(fixtureDefaultLayouts.dashboard.cards.map(({ id }) => [id, undefined]));
+    await expect(main(page).locator('[data-set-height]')).toHaveCount(0);
+  });
+
   test('Delete takes a card off and Add card brings it back', async ({ page }) => {
     const api = await editDashboard(page);
     await optionsButton(page, 'Net worth').click();

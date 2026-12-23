@@ -1,6 +1,6 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Card } from '@/components/ui/card';
-import { type CardRoom, CardRoomContext, measureRoom, sameRoom } from './card-room';
+import { type CardRoom, CardRoomContext, FollowsContentContext, measureRoom, sameRoom } from './card-room';
 
 // The shell of every card on the card grid. While the card follows its content
 // it is a plain card. At a set height the header stays in place and the rest
@@ -39,6 +39,7 @@ function CardScroll({ labelledBy, children }: CardScrollProps) {
   const content = useRef<HTMLDivElement | null>(null);
   const [room, setRoom] = useState<CardRoom | null>(null);
   const [scrolls, setScrolls] = useState(false);
+  const followsContent = useContext(FollowsContentContext);
 
   const measure = useRef(() => {
     if (scroll.current === null || content.current === null) return;
@@ -67,7 +68,7 @@ function CardScroll({ labelledBy, children }: CardScrollProps) {
       className="contents set-height:-mt-1 set-height:-mb-5 set-height:flex set-height:min-h-0 set-height:flex-1 set-height:flex-col set-height:overflow-x-hidden set-height:overflow-y-auto set-height:rounded-b-xl set-height:pt-1 set-height:pb-5 set-height:focus-visible:-outline-offset-2"
     >
       <div ref={content} className="contents set-height:flex set-height:shrink-0 set-height:grow set-height:flex-col set-height:gap-4">
-        <CardRoomContext value={room}>{children}</CardRoomContext>
+        <CardRoomContext value={followsContent ? null : room}>{children}</CardRoomContext>
       </div>
     </div>
   );

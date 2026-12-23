@@ -32,7 +32,7 @@ export interface CardEditing {
   /** Focuses `target` now, or a button of the toolbar when it has gone. */
   readonly focus: (target: FocusTarget) => void;
   readonly changeItem: ChangeItem;
-  /** The rows that hold what the card `id` shows now; `null` when the grid does not show it. */
+  /** The rows that hold all that card `id` can show; `null` when the grid does not show it. Only for event handlers. */
   readonly rowsForContent: (id: string) => number | null;
 }
 

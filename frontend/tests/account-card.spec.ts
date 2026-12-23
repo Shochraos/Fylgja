@@ -230,6 +230,8 @@ test('Change account switches the card to another owned account that no card sho
   await expect(accountRegion(page, 'Alpha Everyday Account').getByRole('listitem')).toHaveCount(5);
   await startEditing(page);
   await optionsButton(page, 'Alpha Everyday Account').click();
+  // Delete stands apart from Change account.
+  await expect(page.getByRole('menu').locator('[role="separator"]:has(+ [role="menuitem"]:last-child)')).toHaveCount(1);
   await page.getByRole('menuitem', { name: 'Change account' }).click();
 
   const picker = page.getByRole('dialog', { name: 'Choose an account' });

@@ -1,9 +1,9 @@
-import { type ReactElement, useCallback, useMemo, useRef } from 'react';
+import { type ReactElement, useCallback, useMemo, useRef, useState } from 'react';
 import { useOfferLayoutEdit } from '@/components/shell/page-layout-edit';
 import { type ItemChoices, itemLabel } from '@/lib/card-layout/card-items';
 import { cardName } from '@/lib/card-layout/card-types';
 import { clampLayout } from '@/lib/card-layout/clamp';
-import type { LayoutEdit, NameOf } from '@/lib/card-layout/layout-edits';
+import { type LayoutEdit, type NameOf, withHeights } from '@/lib/card-layout/layout-edits';
 import { shownCard } from '@/lib/card-layout/shown-card';
 import { toSlots } from '@/lib/card-layout/slots';
 import type { LayoutEditor } from '@/lib/card-layout/use-layout-editor';
@@ -48,6 +48,7 @@ interface CardGridProps {
 }
 
 const noItems: ItemChoices = {};
+const noRows: ReadonlyMap<string, number> = new Map();
 
 export function CardGrid({ page, layout, render, editor, ownsBankAccount = true, items = noItems }: CardGridProps) {
   const draft = editor?.draft ?? null;
@@ -56,7 +57,10 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
   const { geometry, probeRef } = useGridGeometry(frame);
   const wide = geometry?.wide === true;
 
-  const source = draft ?? layout;
+  // The heights edit mode measured for the cards without one. They show at once, but reach the draft only with an edit
+  // on the wide grid: whoever edits the one-column order alone has set no height, and Done saves none.
+  const [measuredRows, setMeasuredRows] = useState(noRows);
+  const source = useMemo(() => (draft === null ? layout : withHeights(draft, measuredRows)), [draft, layout, measuredRows]);
   const clamped = useMemo(() => clampLayout(page, source), [page, source]);
   const asShown = clamped.cards.map((card) => shownCard(card, wide));
   const shown = asShown.flatMap((card): ShownCard[] => {
@@ -67,7 +71,11 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
   const shownCards = clamped.cards.filter(({ id }) => shownIds.has(id));
   // Edit mode starts from the cards the page shows: a card with nothing to show for this user is not offered,
   // and leaves the stored layout on Done.
-  const start = () => editor?.start({ cards: shownCards, narrow: narrowOf(shownCards, clamped.narrow) });
+  const start = () => {
+    setMeasuredRows(noRows);
+    editor?.start({ cards: shownCards, narrow: narrowOf(shownCards, clamped.narrow) });
+  };
+  const onMeasured = useCallback((rows: ReadonlyMap<string, number>) => setMeasuredRows((current) => new Map([...current, ...rows])), []);
   useOfferLayoutEdit(editor !== undefined, editor?.available === true && !editing, start);
 
   const rendered = useRef<RenderedGrid | null>(null);
@@ -75,10 +83,10 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
   const onEdit = useCallback(
     (edit: (current: CardLayout) => LayoutEdit, target: FocusTarget | null) => {
       if (editor === undefined) return;
-      const changed = editor.apply(edit);
+      const changed = editor.apply(wide ? (current) => edit(withHeights(current, measuredRows)) : edit);
       if (changed !== null && target !== null) keep(target);
     },
-    [editor, keep],
+    [editor, keep, wide, measuredRows],
   );
 
   const nameOf: NameOf = (card) => cardName(card, itemLabel(items, card));
@@ -91,10 +99,11 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
   });
 
   const finish = () => {
-    if (editor === undefined) return;
+    if (editor === undefined || draft === null) return;
     const grid = rendered.current;
+    const kept = clampLayout(page, draft).cards.filter(({ id }) => shownIds.has(id));
     // The slots the cards show at on the wide grid, from their rendered places; the one-column order changes no slot.
-    const cards = grid?.wide === true ? toSlots(grid.items, shownCards) : shownCards;
+    const cards = grid?.wide === true ? toSlots(grid.items, kept) : kept;
     editor.done({ cards, narrow: narrowOf(cards, clamped.narrow) });
   };
 
@@ -118,7 +127,7 @@ export function CardGrid({ page, layout, render, editor, ownsBankAccount = true,
           narrow={clamped.narrow}
           geometry={geometry}
           rendered={rendered}
-          edit={editing ? { draft: clamped, nameOf, onEdit, settle: editor.settle, focus, changeItem } : null}
+          edit={editing ? { draft: clamped, nameOf, onEdit, onMeasured, focus, changeItem } : null}
         />
       )}
       {editing ? dialogs : null}

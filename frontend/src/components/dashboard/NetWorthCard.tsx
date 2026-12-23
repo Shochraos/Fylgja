@@ -144,7 +144,7 @@ function History({ options, currency, today, tall }: HistoryProps) {
   }
   if (history.isError) {
     return (
-      <div data-full-form="">
+      <div data-full-form="" className="set-height:grow">
         <ErrorAlert
           title="Net worth history could not be loaded"
           message={messageFor(reasonOf(history.error))}

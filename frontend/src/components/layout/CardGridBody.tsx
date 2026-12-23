@@ -2,18 +2,19 @@ import { type ReactElement, type Ref, type RefObject, useCallback, useLayoutEffe
 import { type EventCallback, GridLayout, type Layout, type ResizeHandleAxis } from 'react-grid-layout';
 import { gridBounds, MAX_GRID_ROWS, minMaxSize } from 'react-grid-layout/core';
 import { cardTypeInfo, gridColumns, maxRows } from '@/lib/card-layout/card-types';
-import { type NameOf, withHeights } from '@/lib/card-layout/layout-edits';
+import type { NameOf } from '@/lib/card-layout/layout-edits';
 import { toGridItems } from '@/lib/card-layout/slots';
-import type { LayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { cn } from '@/lib/utils';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import { CardEditControls } from './CardEditControls';
 import { CardEditContext, type CardEditing, type ChangeItem, type FocusTarget } from './card-edit';
-import { contentRows, setHeightAttribute } from './content-rows';
+import { FollowsContentContext } from './card-room';
+import { setHeightAttribute } from './content-rows';
 import { defaultNameOf, droppedEdit, heightEdit, reorderedEdit, widthEdit } from './grid-edits';
 import { spanOfRows, wholeRows } from './grid-rows';
 import { MeasuredCard } from './MeasuredCard';
 import { ResizeHandle } from './ResizeHandle';
+import { useContentRows } from './use-content-rows';
 import type { GridGeometry } from './use-grid-geometry';
 import { useSettledHeights } from './use-settled-heights';
 
@@ -74,11 +75,12 @@ function withLimits(item: Layout[number], type: string, row: number): Layout[num
 
 /** The edit-mode wiring of the grid; `null` outside edit mode. */
 interface GridEdit {
-  /** The draft, clamped. */
+  /** The draft as it shows: clamped, with the measured heights. */
   readonly draft: CardLayout;
   readonly nameOf: NameOf;
   readonly onEdit: CardEditing['onEdit'];
-  readonly settle: LayoutEditor['settle'];
+  /** Called on the wide grid with the measured rows of the cards that have no height. */
+  readonly onMeasured: (rows: ReadonlyMap<string, number>) => void;
   readonly focus: (target: FocusTarget) => void;
   readonly changeItem: ChangeItem;
 }
@@ -147,7 +149,7 @@ export function CardGridBody({ shown, narrow, geometry, rendered, edit }: CardGr
     container,
     cards: resizable ? placedLayout : noCards,
     geometry,
-    onMeasured: (rows) => edit?.settle((draft) => withHeights(draft, rows)),
+    onMeasured: (rows) => edit?.onMeasured(rows),
   });
 
   const columns = wide ? gridColumns : 1;
@@ -183,6 +185,7 @@ export function CardGridBody({ shown, narrow, geometry, rendered, edit }: CardGr
     else if (before.h !== after.h) edit.onEdit(heightEdit(layout, after.i, gap, nameOf), { card: after.i, control: 'height' });
   };
 
+  const { measuring, rowsForContent } = useContentRows(container, gap);
   const editingValue: CardEditing | null = useMemo(
     () =>
       edit === null
@@ -194,12 +197,9 @@ export function CardGridBody({ shown, narrow, geometry, rendered, edit }: CardGr
             onEdit: edit.onEdit,
             focus: edit.focus,
             changeItem: edit.changeItem,
-            rowsForContent: (id) => {
-              const item = container.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(id)}"]`);
-              return item == null ? null : contentRows(item, gap);
-            },
+            rowsForContent,
           },
-    [edit, wide, gap],
+    [edit, wide, rowsForContent],
   );
 
   return (
@@ -230,19 +230,19 @@ export function CardGridBody({ shown, narrow, geometry, rendered, edit }: CardGr
                 <div
                   key={card.id}
                   data-card-id={card.id}
-                  {...(card.h === undefined ? {} : { [setHeightAttribute]: '' })}
+                  {...(card.h === undefined || card.id === measuring ? {} : { [setHeightAttribute]: '' })}
                   // In edit mode nothing clips, so the width handle can straddle the card's edge.
                   className={cn(
                     'card-grid-item @container/card',
                     editing ? 'overflow-visible motion-reduce:transition-none' : 'transition-none',
                   )}
                 >
-                  <MeasuredCard id={card.id} gapBelow={!resizable} onHeight={onHeight}>
+                  <MeasuredCard id={card.id} gapBelow={!resizable} followsContent={card.h === undefined} onHeight={onHeight}>
                     {edit === null ? null : (
                       <CardEditControls card={edit.draft.cards.find((item) => item.id === card.id) ?? card} draft={edit.draft} />
                     )}
                     <div inert={editing} className="set-height:min-h-0 set-height:flex-1">
-                      {content}
+                      <FollowsContentContext value={card.id === measuring}>{content}</FollowsContentContext>
                     </div>
                   </MeasuredCard>
                 </div>

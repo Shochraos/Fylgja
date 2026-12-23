@@ -40,7 +40,7 @@ interface MenuEntry {
 
 /**
  * The menu's groups of entries: moves and, on the wide grid only, widths and heights. `contentRows` are the rows that
- * hold what the card shows; `null` leaves its height as it is.
+ * hold all that the card can show; `null` leaves its height as it is.
  */
 function menuGroups(card: LayoutCard, { nameOf, narrow }: CardEditing, contentRows: number | null): MenuEntry[][] {
   const { id } = card;
@@ -89,12 +89,18 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   // The menu gives the focus back itself when it closes: to its trigger, or to the toolbar once the card has gone.
   const run = (edit: Edit) => onEdit(edit, null);
-  // Measured when the menu opens, so Fit to content is disabled while the card already fits.
+  // Measured when the menu opens, so Fit to content is disabled while the card already fits. The menu is controlled,
+  // because only then the measurement runs in the event that opens it.
+  const [open, setOpen] = useState(false);
   const [contentRows, setContentRows] = useState<number | null>(null);
+  const onOpenChange = (next: boolean) => {
+    if (next && !editing.narrow) setContentRows(editing.rowsForContent(card.id));
+    setOpen(next);
+  };
   const groups = menuGroups(card, editing, contentRows);
 
   return (
-    <DropdownMenu modal={false} onOpenChange={(open) => (open ? setContentRows(editing.rowsForContent(card.id)) : undefined)}>
+    <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size="icon-sm" ref={trigger} aria-label={`${name} options`} data-layout-control="menu">
           <EllipsisIcon aria-hidden="true" strokeWidth={1.75} />
@@ -117,13 +123,16 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
         {groups.map((entries, index) => (
           <MenuGroup key={entries[0]?.label} separated={index > 0} entries={entries} draft={draft} onRun={run} />
         ))}
-        <DropdownMenuSeparator />
         {isBoundType(type) ? (
-          <DropdownMenuItem disabled={!changeItem.available(type)} onSelect={() => changeItem.open(card.id, type)}>
-            <RepeatIcon aria-hidden="true" strokeWidth={1.75} />
-            {boundCardTexts[type].change}
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={!changeItem.available(type)} onSelect={() => changeItem.open(card.id, type)}>
+              <RepeatIcon aria-hidden="true" strokeWidth={1.75} />
+              {boundCardTexts[type].change}
+            </DropdownMenuItem>
+          </>
         ) : null}
+        <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => run((layout) => deleteCard(layout, card.id, editing.nameOf))}>
           <Trash2Icon aria-hidden="true" strokeWidth={1.75} />
           Delete

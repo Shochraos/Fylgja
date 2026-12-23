@@ -133,6 +133,8 @@ function problems(item: Element, figure: string): string[] {
   if (top + Math.min(shown.getBoundingClientRect().height, 40) > view.bottom) found.push('the main figure is below the fold');
   if (view.bottom > edge.bottom + 1) found.push('the scrolling part leaves the card');
   if (part.scrollWidth > part.clientWidth || item.scrollWidth > item.clientWidth) found.push('it scrolls sideways');
+  const tabs = item.querySelector('[role="tablist"]');
+  if (tabs !== null && tabs.scrollWidth > tabs.clientWidth) found.push('the tabs do not fit');
   part.scrollTop = part.scrollHeight;
   const last = part.firstElementChild?.lastElementChild?.getBoundingClientRect();
   if (last !== undefined && last.bottom > view.bottom + 1) found.push('the end cannot be reached');
@@ -159,6 +161,18 @@ for (const viewPage of ['dashboard', 'categories', 'forecast'] as const) {
   });
 }
 
+test('every chart of Where the money went can be read and reached at the smallest width and height', async ({ page }) => {
+  const type = 'spendingCharts';
+  const info = pageCardType('categories', type);
+  await open(page, 'categories', layoutOf({ type, w: info?.widths.min ?? 0, h: info?.rows.min ?? 0 }));
+  await expect(loading(page)).toHaveCount(0);
+  for (const tab of ['Share', 'Ranking', 'Over time', 'Map', 'Flow']) {
+    await main(page).getByRole('tab', { name: tab }).click();
+    await expect(main(page).getByRole('tabpanel', { name: tab })).toBeVisible();
+    await expect.poll(() => gridCard(page, 'spendingcharts').evaluate(problems, '[role="tabpanel"]'), { message: tab }).toEqual([]);
+  }
+});
+
 test('the keyboard scrolls a card whose content is higher, under a header that stays, and skips one that fits', async ({ page }) => {
   await open(page, 'dashboard', layoutOf({ type: 'comingUp', w: 5, h: 8 }, { type: 'toSort', w: 5, h: 30 }));
   await expect(loading(page)).toHaveCount(0);
@@ -182,6 +196,7 @@ test.describe('charts take the height that is left', () => {
   const charts: readonly { readonly page: ViewPage; readonly card: PlacedCard; readonly name: RegExp; readonly tab?: string }[] = [
     { page: 'dashboard', card: { type: 'cashBalance', w: 10 }, name: /^Cash balance in / },
     { page: 'dashboard', card: { type: 'netWorth', w: 5 }, name: /^Net worth history/ },
+    { page: 'dashboard', card: { type: 'account', w: 5, account: fixtureBookingAccounts[0]?.id ?? '' }, name: / in December 2026/ },
     { page: 'dashboard', card: { type: 'category', w: 5, category: category?.id ?? '' }, name: / spending by month/ },
     { page: 'dashboard', card: { type: 'monthSpending', w: 5 }, name: /^Share of spending/ },
     { page: 'dashboard', card: { type: 'netWorthForecast', w: 5 }, name: /The forecast reaches/ },
@@ -268,8 +283,16 @@ test.describe('a form that does not fit gives way to a shorter one', () => {
       await open(page, 'dashboard', layoutOf({ type: 'netWorth', w: 4, h }), {}, 1440);
       await expect(loading(page)).toHaveCount(0);
       await expect(main(page).getByRole('list', { name: 'Totals' })).toBeVisible();
-      expect(await scroll(page, 'networth').evaluate((part) => part.scrollWidth <= part.clientWidth)).toBe(true);
       expect(await heightOf(face(page, 'networth'))).toBe(h * row);
+      const forms = await gridCard(page, 'networth').evaluate(async (item) => {
+        const seen = new Set<number>();
+        for (let frame = 0; frame < 10; frame += 1) {
+          await new Promise(requestAnimationFrame);
+          seen.add(item.querySelectorAll('[data-full-form]').length);
+        }
+        return seen.size;
+      });
+      expect(forms, `${h} rows`).toBe(1);
     }
   });
 
@@ -285,6 +308,19 @@ test.describe('a form that does not fit gives way to a shorter one', () => {
         await expect(full(page)).toHaveCount(count);
         expect(await heightOf(face(page, id))).toBe(h * row);
       }
+
+      // Fit to content brings the full form back, at the height that all of it needs.
+      const name = pageCardType(viewPage, card.type)?.name ?? '';
+      await page.getByRole('complementary', { name: 'Page settings' }).getByRole('button', { name: 'Edit layout' }).click();
+      await gridAtRest(page);
+      const menu = main(page).getByRole('button', { name: `${name} options` });
+      await menu.click();
+      await page.getByRole('menuitem', { name: 'Fit to content' }).click();
+      await expect(full(page)).toHaveCount(1);
+      await gridAtRest(page);
+      expect(await scroll(page, id).evaluate((part) => part.scrollHeight - part.clientHeight)).toBeLessThanOrEqual(1);
+      await menu.click();
+      await expect(page.getByRole('menuitem', { name: 'Fit to content' })).toHaveAttribute('aria-disabled', 'true');
     });
   }
 });
@@ -299,7 +335,7 @@ test('loading, a failed read, the figures and another month leave the height of 
   const read = cash ?? (await import('./support/mock-api')).defaultMockApi['GET /api/cash-balance'];
   const balance: MockHandler = async (request): Promise<MockReply> => {
     await held;
-    if (fail) return { status: 400, json: { reason: 'invalidRequest' } };
+    if (fail) return { status: 400, json: { error: 'invalidRequest' } };
     return (await read?.(request)) ?? { status: 500, json: {} };
   };
   await open(page, 'dashboard', layoutOf({ type: 'cashBalance', w: 5, h: 14 }, { type: 'recentTransactions', w: 5, h: 11 }), {

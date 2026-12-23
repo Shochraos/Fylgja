@@ -13,6 +13,9 @@ export interface CardRoom {
   readonly rest: number;
 }
 
+/** Whether the card around is measured as if it followed its content (`use-content-rows.ts`): then no room limits its form. */
+export const FollowsContentContext = createContext(false);
+
 /** `null` in a card that follows its content. */
 export const CardRoomContext = createContext<CardRoom | null>(null);
 

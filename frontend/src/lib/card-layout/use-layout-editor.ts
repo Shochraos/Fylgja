@@ -33,8 +33,6 @@ export interface LayoutEditor {
   readonly done: (rendered: CardLayout) => void;
   /** Saves `layout: null` (the page's default) at once and leaves edit mode. */
   readonly resetLayout: () => void;
-  /** Changes the draft without an edit of the user: nothing is announced, and Done has nothing more to save. */
-  readonly settle: (change: (draft: CardLayout) => CardLayout) => void;
   /** Applies `edit` to the draft; answers the new draft, or `null` when the edit could not apply. */
   readonly apply: (edit: (draft: CardLayout) => LayoutEdit) => CardLayout | null;
 }
@@ -65,13 +63,6 @@ export function useLayoutEditor<P extends ViewPage>(page: P): LayoutEditor {
   useEffect(() => {
     if (resetting) setDraft(null);
   }, [resetting, setDraft]);
-
-  const settle = useCallback(
-    (change: (current: CardLayout) => CardLayout) => {
-      if (latest.current !== null) setDraft(change(latest.current));
-    },
-    [setDraft],
-  );
 
   const apply = useCallback(
     (edit: (current: CardLayout) => LayoutEdit): CardLayout | null => {
@@ -108,7 +99,6 @@ export function useLayoutEditor<P extends ViewPage>(page: P): LayoutEditor {
       saveLayout(change, null);
       setDraft(null);
     },
-    settle,
     apply,
   };
 }
