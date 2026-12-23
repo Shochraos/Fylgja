@@ -110,8 +110,8 @@ export function NetWorthHistoryChart({ bars, currency, today, heightClassName }:
   const label = historyFinding({ bars, day, amount: (minor) => (hidden ? null : shown(minor, currency)) });
 
   return (
-    <div role="img" aria-label={label}>
-      <ChartContainer config={config} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
+    <div role="img" aria-label={label} className="set-height:flex set-height:grow set-height:flex-col">
+      <ChartContainer fill config={config} aria-hidden="true" className={cn('aspect-auto w-full set-height:min-h-24', heightClassName)}>
         <BarChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: 0 }} barCategoryGap="20%" accessibilityLayer={false}>
           <XAxis
             dataKey="day"

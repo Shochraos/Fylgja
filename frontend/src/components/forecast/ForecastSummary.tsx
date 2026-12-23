@@ -2,7 +2,8 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { useId } from 'react';
 import { HeadlineAmount } from '@/components/dashboard/HeadlineAmount';
 import { NotCountedNote } from '@/components/dashboard/NotCountedNote';
-import { Card, CardContent } from '@/components/ui/card';
+import { GridCard } from '@/components/layout/GridCard';
+import { CardContent } from '@/components/ui/card';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { compactAmount } from '@/lib/compact-amount';
 import type { CountedBuckets, Overview } from '@/lib/dashboard-reads';
@@ -17,8 +18,8 @@ import { ForecastWithHistory } from './ForecastWithHistory';
 
 // The forecast page's summary: the net worth at the horizon with its change
 // from today, the basis and assumptions behind it, the stats, the horizon
-// toggle and the chart of past and forecast net worth. The size step sets the
-// chart's height.
+// toggle and the chart of past and forecast net worth. The size step, or the
+// room at a set height, sets the chart's height.
 
 /** The horizons the toggle offers; the panel's slider reaches every month from 1 to 36. */
 const horizons = [3, 6, 12, 24, 36] as const;
@@ -46,8 +47,10 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
   const months = forecast.months.length - 1;
 
   return (
-    <section aria-labelledby={headingId} aria-busy={busy || undefined}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      busy={busy}
+      header={
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5">
           {/* Grows from 16rem, so the horizon stays beside the title while the description wraps beside it. */}
           <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
@@ -58,21 +61,22 @@ export function ForecastSummary({ forecast, horizon, onHorizon, busy, buckets, o
           </div>
           <HorizonToggle horizon={horizon} onHorizon={onHorizon} />
         </div>
-        <CardContent>
-          <div className="flex flex-col gap-5">
-            <div className="flex flex-col gap-4 @5xl/card:flex-row @5xl/card:items-end @5xl/card:justify-between">
-              <div className="shrink-0">
-                <HeadlineAmount amountMinor={summary.netWorthMinor} currency={currency} />
-                <ForecastChange forecast={forecast} />
-              </div>
-              <Stats forecast={forecast} />
+      }
+    >
+      <CardContent className="set-height:flex set-height:grow set-height:flex-col">
+        <div className="flex flex-col gap-5 set-height:grow">
+          <div className="flex flex-col gap-4 @5xl/card:flex-row @5xl/card:items-end @5xl/card:justify-between">
+            <div className="shrink-0">
+              <HeadlineAmount amountMinor={summary.netWorthMinor} currency={currency} />
+              <ForecastChange forecast={forecast} />
             </div>
-            <NotCountedNote overview={overview} missing={forecast.missing} />
-            <ForecastWithHistory forecast={forecast} buckets={buckets} step={step} />
+            <Stats forecast={forecast} />
           </div>
-        </CardContent>
-      </Card>
-    </section>
+          <NotCountedNote overview={overview} missing={forecast.missing} />
+          <ForecastWithHistory forecast={forecast} buckets={buckets} step={step} />
+        </div>
+      </CardContent>
+    </GridCard>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useId } from 'react';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
@@ -38,8 +39,9 @@ export function DepotCard({ depot, step }: DepotCardProps) {
   const day = value?.statementDate ?? latest.data?.statement?.statementDate;
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold wrap-anywhere">
             {depot.label}
@@ -48,35 +50,36 @@ export function DepotCard({ depot, step }: DepotCardProps) {
             <DetailParts parts={depot.detailParts} />
           </CardDescription>
         </CardHeader>
-        {day === undefined ? null : (
-          <CardContent>
-            <div className="flex flex-col gap-2">
-              {value === null ? null : <HeadlineAmount amountMinor={value.amountMinor} currency={value.currency} />}
-              <p className="text-sm text-muted-foreground">as of {formatDay(day, locale, today)}</p>
-            </div>
-          </CardContent>
-        )}
-        {latest.data !== undefined ? (
-          <Holdings latest={latest.data} limit={atStep(holdingLimits, step)} />
-        ) : latest.isError ? (
-          <CardContent>
-            <ErrorAlert
-              title="Holdings could not be loaded"
-              message={messageFor(reasonOf(latest.error))}
-              onRetry={() => void latest.refetch()}
-            />
-          </CardContent>
-        ) : (
-          <CardContent>
-            <div role="status" aria-busy="true" aria-label={`${depot.label}, loading`} className="flex flex-col gap-3">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          </CardContent>
-        )}
-      </Card>
-    </section>
+      }
+    >
+      {day === undefined ? null : (
+        <CardContent>
+          <div className="flex flex-col gap-2">
+            {value === null ? null : <HeadlineAmount amountMinor={value.amountMinor} currency={value.currency} />}
+            <p className="text-sm text-muted-foreground">as of {formatDay(day, locale, today)}</p>
+          </div>
+        </CardContent>
+      )}
+      {latest.data !== undefined ? (
+        <Holdings latest={latest.data} limit={atStep(holdingLimits, step)} />
+      ) : latest.isError ? (
+        <CardContent>
+          <ErrorAlert
+            title="Holdings could not be loaded"
+            message={messageFor(reasonOf(latest.error))}
+            onRetry={() => void latest.refetch()}
+          />
+        </CardContent>
+      ) : (
+        <CardContent>
+          <div role="status" aria-busy="true" aria-label={`${depot.label}, loading`} className="flex flex-col gap-3">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        </CardContent>
+      )}
+    </GridCard>
   );
 }
 

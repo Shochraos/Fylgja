@@ -10,7 +10,7 @@ import type { BoundType, CardLayout, LayoutCard } from '../../../../backend/src/
 export interface FocusTarget {
   /** The card whose control it is; `null` for the toolbar. */
   readonly card: string | null;
-  readonly control: 'move' | 'menu' | 'resize' | 'add' | 'done';
+  readonly control: 'move' | 'menu' | 'width' | 'height' | 'add' | 'done';
 }
 
 /** Points a bound card at another item. */
@@ -32,6 +32,8 @@ export interface CardEditing {
   /** Focuses `target` now, or a button of the toolbar when it has gone. */
   readonly focus: (target: FocusTarget) => void;
   readonly changeItem: ChangeItem;
+  /** The rows that hold what the card `id` shows now; `null` when the grid does not show it. */
+  readonly rowsForContent: (id: string) => number | null;
 }
 
 export const CardEditContext = createContext<CardEditing | null>(null);

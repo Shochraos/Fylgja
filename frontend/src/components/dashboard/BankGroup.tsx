@@ -24,8 +24,8 @@ import { AccountItem, type OverviewItem } from './AccountItem';
 // The groups of the dashboard's banks card: a bank login the user holds (its
 // sync state and next action), a bank group without such a login (read-only),
 // a manual bank (Update balances) and the items another user shares. At the
-// banks card's small size step each group shows its header, notice and action
-// without its account rows.
+// banks card's small size step, or without room for the rows, each group shows
+// its header, notice and action without its account rows.
 
 type Amount = { readonly amountMinor: string; readonly currency: string };
 
@@ -76,7 +76,7 @@ function GroupFrame({ label, mark, badge, byline, subtotals, action, notice, ite
       </div>
       {notice === undefined || notice === null ? null : <div className="px-5">{notice}</div>}
       {items.length === 0 ? null : (
-        <ul className="flex flex-col px-2">
+        <ul data-full-form="" className="flex flex-col px-2">
           {items.map((item) => (
             <AccountItem key={item.id} item={item} />
           ))}
@@ -98,7 +98,7 @@ type BankGroupData = Overview['banks'][number];
 
 /** What every group takes: whether it lists its account rows. */
 interface GroupRows {
-  /** `false` at the banks card's small size step: the group shows its header, notice and action only. */
+  /** `false` where the banks card shows no account rows: the group shows its header, notice and action only. */
   readonly rows: boolean;
 }
 

@@ -1,5 +1,6 @@
 import { useId, useMemo } from 'react';
-import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { GridCard } from '@/components/layout/GridCard';
+import { CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { shortMonthCount } from '@/lib/card-layout/card-steps';
 import type { ReadyForecast } from '@/lib/forecast-reads';
 import { tileScale } from '@/lib/forecast-tile-line';
@@ -25,8 +26,9 @@ export function ForecastMonthGrid({ forecast, selected, onSelect, step }: Foreca
   const scale = useMemo(() => tileScale(months), [months]);
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             Month by month
@@ -35,22 +37,23 @@ export function ForecastMonthGrid({ forecast, selected, onSelect, step }: Foreca
             Net worth at each month end, the change in that month and the lowest cash balance. Pick a month to see its days.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <ol className="grid grid-cols-2 gap-3 @xl/card:grid-cols-3 @3xl/card:grid-cols-4 @5xl/card:grid-cols-6">
-            {months.map((figures) => (
-              <li key={figures.month}>
-                <ForecastMonthTile
-                  figures={figures}
-                  currency={forecast.currency}
-                  scale={scale}
-                  pressed={figures.month === selected}
-                  onSelect={() => onSelect(figures.month)}
-                />
-              </li>
-            ))}
-          </ol>
-        </CardContent>
-      </Card>
-    </section>
+      }
+    >
+      <CardContent>
+        <ol className="grid grid-cols-2 gap-3 @xl/card:grid-cols-3 @3xl/card:grid-cols-4 @5xl/card:grid-cols-6">
+          {months.map((figures) => (
+            <li key={figures.month}>
+              <ForecastMonthTile
+                figures={figures}
+                currency={forecast.currency}
+                scale={scale}
+                pressed={figures.month === selected}
+                onSelect={() => onSelect(figures.month)}
+              />
+            </li>
+          ))}
+        </ol>
+      </CardContent>
+    </GridCard>
   );
 }

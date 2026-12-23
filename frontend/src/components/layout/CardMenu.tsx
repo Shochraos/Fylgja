@@ -7,12 +7,13 @@ import {
   FoldHorizontalIcon,
   FoldVerticalIcon,
   type LucideIcon,
+  MoveVerticalIcon,
   RepeatIcon,
   Trash2Icon,
   UnfoldHorizontalIcon,
   UnfoldVerticalIcon,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -22,7 +23,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { boundCardTexts, isBoundType } from '@/lib/card-layout/card-types';
-import { deleteCard, type LayoutEdit, moveCard, moveNarrow, resizeCard, stepCard } from '@/lib/card-layout/layout-edits';
+import { changeHeight, deleteCard, type LayoutEdit, moveCard, moveNarrow, resizeCard, setHeight } from '@/lib/card-layout/layout-edits';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import type { CardEditing } from './card-edit';
 
@@ -37,20 +38,18 @@ interface MenuEntry {
   readonly edit: Edit;
 }
 
-/** The menu's groups of entries: moves, widths (wide grid only), size steps. */
-function menuGroups(card: LayoutCard, { nameOf, narrow }: CardEditing): MenuEntry[][] {
+/**
+ * The menu's groups of entries: moves and, on the wide grid only, widths and heights. `contentRows` are the rows that
+ * hold what the card shows; `null` leaves its height as it is.
+ */
+function menuGroups(card: LayoutCard, { nameOf, narrow }: CardEditing, contentRows: number | null): MenuEntry[][] {
   const { id } = card;
-  const steps: MenuEntry[] = [
-    { label: 'Taller', icon: UnfoldVerticalIcon, edit: (draft) => stepCard(draft, id, 1, nameOf) },
-    { label: 'Shorter', icon: FoldVerticalIcon, edit: (draft) => stepCard(draft, id, -1, nameOf) },
-  ];
   if (narrow) {
     return [
       [
         { label: 'Move up', icon: ArrowUpIcon, edit: (draft) => moveNarrow(draft, id, 'up', nameOf) },
         { label: 'Move down', icon: ArrowDownIcon, edit: (draft) => moveNarrow(draft, id, 'down', nameOf) },
       ],
-      steps,
     ];
   }
   return [
@@ -64,7 +63,15 @@ function menuGroups(card: LayoutCard, { nameOf, narrow }: CardEditing): MenuEntr
       { label: 'Wider', icon: UnfoldHorizontalIcon, edit: (draft) => resizeCard(draft, id, 1, nameOf) },
       { label: 'Narrower', icon: FoldHorizontalIcon, edit: (draft) => resizeCard(draft, id, -1, nameOf) },
     ],
-    steps,
+    [
+      { label: 'Taller', icon: UnfoldVerticalIcon, edit: (draft) => changeHeight(draft, id, 1, nameOf) },
+      { label: 'Shorter', icon: FoldVerticalIcon, edit: (draft) => changeHeight(draft, id, -1, nameOf) },
+      {
+        label: 'Fit to content',
+        icon: MoveVerticalIcon,
+        edit: (draft) => (contentRows === null ? { layout: draft, announcement: null } : setHeight(draft, id, contentRows, nameOf)),
+      },
+    ],
   ];
 }
 
@@ -82,10 +89,12 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   // The menu gives the focus back itself when it closes: to its trigger, or to the toolbar once the card has gone.
   const run = (edit: Edit) => onEdit(edit, null);
-  const groups = menuGroups(card, editing);
+  // Measured when the menu opens, so Fit to content is disabled while the card already fits.
+  const [contentRows, setContentRows] = useState<number | null>(null);
+  const groups = menuGroups(card, editing, contentRows);
 
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu modal={false} onOpenChange={(open) => (open ? setContentRows(editing.rowsForContent(card.id)) : undefined)}>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size="icon-sm" ref={trigger} aria-label={`${name} options`} data-layout-control="menu">
           <EllipsisIcon aria-hidden="true" strokeWidth={1.75} />

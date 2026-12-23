@@ -1,11 +1,13 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
-import { useId, useRef } from 'react';
+import { type ReactNode, useId, useRef } from 'react';
 import { CoverageNote } from '@/components/categories/CoverageNote';
 import { SuggestionChip } from '@/components/categories/SuggestionChip';
+import { useFullForm } from '@/components/layout/card-room';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useRowFocus } from '@/hooks/use-row-focus';
 import { reasonOf } from '@/lib/api-errors';
@@ -23,7 +25,8 @@ import { TransactionEntries } from './TransactionEntries';
 
 // The dashboard's To sort card: how many of this month's bookings have no
 // category, as the Categories table counts them, with a link to that table. The
-// large size also lists the newest of them, each with its suggested category.
+// large size also lists the newest of them, each with its suggested category,
+// and so does a set height with room for the list.
 
 /** The bookings the large size lists. */
 const listedBookings = 5;
@@ -74,8 +77,9 @@ export function ToSortCard({ overview, step }: ToSortCardProps) {
   };
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           {/* The scroll margin keeps the card's top edge below the page header. */}
           <h2 id={headingId} ref={heading} tabIndex={-1} className="scroll-mt-24 text-base leading-snug font-semibold outline-none">
@@ -92,38 +96,57 @@ export function ToSortCard({ overview, step }: ToSortCardProps) {
             </CardAction>
           )}
         </CardHeader>
-        <CardContent>
-          {count !== undefined ? (
-            <div className="flex flex-col gap-3">
-              {count === 0 ? (
-                <p className="text-sm text-muted-foreground">Every booking has a category</p>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  <span className="text-3xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
-                    {new Intl.NumberFormat(locale).format(count)}
-                  </span>{' '}
-                  {count === 1 ? 'booking' : 'bookings'} without a category
-                </p>
-              )}
-              <CoverageNote coverage={coverage(ownedBankAccounts(overview), month, today)} today={today} />
-            </div>
-          ) : bookings.isError ? (
-            <ErrorAlert
-              title="Bookings to sort could not be loaded"
-              message={messageFor(reasonOf(bookings.error))}
-              onRetry={() => void bookings.refetch()}
-            />
-          ) : (
-            <div role="status" aria-busy="true" aria-label="To sort, loading" className="flex flex-col gap-3">
-              <Skeleton className="h-8 w-48" />
-              {large ? <Skeleton className="h-64 w-full" /> : null}
-            </div>
-          )}
-        </CardContent>
-        {large && bookings.data !== undefined && bookings.data.transactions.length > 0 ? (
-          <TransactionEntries entries={bookings.data.transactions} categories={null} synced below={suggestionOf} />
-        ) : null}
-      </Card>
-    </section>
+      }
+    >
+      <CardContent>
+        {count !== undefined ? (
+          <div className="flex flex-col gap-3">
+            {count === 0 ? (
+              <p className="text-sm text-muted-foreground">Every booking has a category</p>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                <span className="text-3xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
+                  {new Intl.NumberFormat(locale).format(count)}
+                </span>{' '}
+                {count === 1 ? 'booking' : 'bookings'} without a category
+              </p>
+            )}
+            <CoverageNote coverage={coverage(ownedBankAccounts(overview), month, today)} today={today} />
+          </div>
+        ) : bookings.isError ? (
+          <ErrorAlert
+            title="Bookings to sort could not be loaded"
+            message={messageFor(reasonOf(bookings.error))}
+            onRetry={() => void bookings.refetch()}
+          />
+        ) : (
+          <div role="status" aria-busy="true" aria-label="To sort, loading" className="flex flex-col gap-3">
+            <Skeleton className="h-8 w-48" />
+            {large ? <Skeleton className="h-64 w-full set-height:hidden" /> : null}
+          </div>
+        )}
+      </CardContent>
+      {large && bookings.data !== undefined && bookings.data.transactions.length > 0 ? (
+        <NewestBookings entries={bookings.data.transactions} below={suggestionOf} />
+      ) : null}
+    </GridCard>
+  );
+}
+
+interface NewestBookingsProps {
+  readonly entries: readonly TransactionEntry[];
+  /** A booking's suggested category. */
+  readonly below: (entry: TransactionEntry) => ReactNode;
+}
+
+/** The list below the count, while the card has room for its first two rows. */
+function NewestBookings({ entries, below }: NewestBookingsProps) {
+  // The gap above the list, and the height of a row of one line and its day, in pixels.
+  const fits = useFullForm(16 + Math.min(entries.length, 2) * 56);
+  if (!fits) return null;
+  return (
+    <div data-full-form="">
+      <TransactionEntries entries={entries} categories={null} synced below={below} />
+    </div>
   );
 }

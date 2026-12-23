@@ -2,6 +2,7 @@ import { GripVerticalIcon } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { type Direction, moveCard, moveNarrow } from '@/lib/card-layout/layout-edits';
+import { cn } from '@/lib/utils';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import { CardMenu } from './CardMenu';
 import { useCardEditing } from './card-edit';
@@ -10,11 +11,13 @@ import { useCardEditing } from './card-edit';
 // movable, and a bar above the card with its name, the move handle (drag the
 // grip, or use the arrow keys on it) and the card menu (every edit by single
 // taps). Only the grip drags and blocks touch scrolling, so a swipe that
-// starts elsewhere on the bar scrolls the page. The bar sits in the flow above
-// the card's inert content, one touch target high on every card, so it hides
-// no part of the card and the bars of cards side by side line up. The resize
-// handle (`ResizeHandle.tsx`) starts below the bar, so keep the two heights
-// together.
+// starts elsewhere on the bar scrolls the page. The bar stands above the card,
+// so it hides no part of it. On the wide grid it takes the row that is the gap
+// above the card outside edit mode (`h-8`, as high as `gap-8`), so cards that
+// line up while editing still do after Done; under a coarse pointer its buttons
+// reach down over the card, whose content is inert. On one column it is one
+// touch target high. The width handle (`ResizeHandle.tsx`) starts below the bar
+// of the wide grid, so keep the two heights together.
 
 const arrowDirections: Readonly<Record<string, Direction>> = {
   ArrowUp: 'up',
@@ -50,7 +53,7 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
 
   return (
     <>
-      <div className="flex h-11 items-center gap-1 px-1.5 pointer-coarse:h-12">
+      <div className={cn('flex shrink-0 gap-1 px-1.5', narrow ? 'h-11 items-center pointer-coarse:h-12' : 'relative z-20 h-8 items-start')}>
         {/* The grid starts a drag only from the element marked as the move handle. */}
         <Button
           type="button"
@@ -64,13 +67,16 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
         >
           <GripVerticalIcon aria-hidden="true" strokeWidth={1.75} />
         </Button>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+        <span className={cn('min-w-0 flex-1 truncate text-sm font-medium', !narrow && 'leading-8')}>{name}</span>
         <CardMenu card={card} draft={draft} name={name} editing={editing} />
       </div>
       <div
         aria-hidden="true"
         data-card-frame=""
-        className="pointer-events-none absolute inset-0 z-10 rounded-xl border-2 border-dashed border-primary/50"
+        className={cn(
+          'pointer-events-none absolute inset-x-0 bottom-0 z-10 rounded-xl border-2 border-dashed border-primary/50',
+          narrow ? 'top-11 pointer-coarse:top-12' : 'top-8',
+        )}
       />
     </>
   );

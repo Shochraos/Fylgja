@@ -1,7 +1,9 @@
 import { ArrowDownRightIcon, ArrowUpRightIcon } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
+import { useFullForm } from '@/components/layout/card-room';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
@@ -23,7 +25,7 @@ import { NotCountedNote } from './NotCountedNote';
 // The dashboard's net worth: the total per currency with its change since the
 // last month end, the month-end history of the first currency, the assets'
 // allocation and the breakdown by bucket. The smallest size step leaves the
-// history out.
+// history out, and so does a set height without room for it.
 
 const historyMonths = { '6m': 6, '12m': 12, '24m': 24, all: 36 } as const satisfies Record<DashboardViewOptions['history'], HistoryMonths>;
 
@@ -43,37 +45,38 @@ export function NetWorthCard({ options, overview, step }: NetWorthCardProps) {
   const [first] = totals;
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             Net worth
           </h2>
         </CardHeader>
-        <CardContent>
-          <div className="flex flex-col gap-5">
-            {first === undefined ? (
-              <p className="text-sm text-muted-foreground">No balance yet.</p>
-            ) : (
-              <ul aria-label="Totals" className="flex flex-col gap-3">
-                {totals.map((total) => (
-                  <li key={total.currency}>
-                    <Headline total={total} since={formatDay(previousMonthEnd(today), locale, today)} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            <NotCountedNote overview={overview} missing={missing} />
-            {first === undefined || step <= 0 ? null : (
-              <History options={options} currency={first.currency} today={today} tall={step > 1} />
-            )}
-            {totals.map((total) => (
-              <Breakdown key={total.currency} total={total} overview={overview} named={totals.length > 1} />
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    </section>
+      }
+    >
+      {/* Grows for the history alone: without it the height that is left stays below the breakdown. */}
+      <CardContent className="set-height:flex set-height:flex-col set-height:has-data-full-form:grow">
+        <div className="flex flex-col gap-5 set-height:has-data-full-form:grow">
+          {first === undefined ? (
+            <p className="text-sm text-muted-foreground">No balance yet.</p>
+          ) : (
+            <ul aria-label="Totals" className="flex flex-col gap-3">
+              {totals.map((total) => (
+                <li key={total.currency}>
+                  <Headline total={total} since={formatDay(previousMonthEnd(today), locale, today)} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <NotCountedNote overview={overview} missing={missing} />
+          {first === undefined || step <= 0 ? null : <History options={options} currency={first.currency} today={today} tall={step > 1} />}
+          {totals.map((total) => (
+            <Breakdown key={total.currency} total={total} overview={overview} named={totals.length > 1} />
+          ))}
+        </div>
+      </CardContent>
+    </GridCard>
   );
 }
 
@@ -115,31 +118,46 @@ interface HistoryProps {
   readonly tall: boolean;
 }
 
-/** The month-end history of `currency`, with its own loading and error states. */
+/** The smallest history chart (`min-h-24`) and the gap beside it, in pixels. */
+const historyRoom = 96 + 20;
+
+/** The month-end history of `currency` while the card has room for it, with its own loading and error states. */
 function History({ options, currency, today, tall }: HistoryProps) {
   const history = useNetWorthHistory(historyMonths[options.history], {
     investments: options.countInvestments,
     liabilities: options.subtractCreditCards,
   });
+  const fits = useFullForm(historyRoom);
+  if (!fits) return null;
   if (history.isPending) {
     return (
-      <div role="status" aria-busy="true" aria-label="Net worth history, loading">
-        <Skeleton className={tall ? 'h-48 w-full' : 'h-32 w-full'} />
+      <div
+        data-full-form=""
+        role="status"
+        aria-busy="true"
+        aria-label="Net worth history, loading"
+        className="set-height:flex set-height:grow set-height:flex-col"
+      >
+        <Skeleton className={cn('w-full set-height:h-auto set-height:min-h-24 set-height:grow', tall ? 'h-48' : 'h-32')} />
       </div>
     );
   }
   if (history.isError) {
     return (
-      <ErrorAlert
-        title="Net worth history could not be loaded"
-        message={messageFor(reasonOf(history.error))}
-        onRetry={() => void history.refetch()}
-      />
+      <div data-full-form="">
+        <ErrorAlert
+          title="Net worth history could not be loaded"
+          message={messageFor(reasonOf(history.error))}
+          onRetry={() => void history.refetch()}
+        />
+      </div>
     );
   }
   const bars = historyBars(history.data.points, currency);
   return bars.length === 0 ? null : (
-    <NetWorthHistoryChart bars={bars} currency={currency} today={today} heightClassName={tall ? 'h-48' : 'h-32'} />
+    <div data-full-form="" className="set-height:flex set-height:grow set-height:flex-col">
+      <NetWorthHistoryChart bars={bars} currency={currency} today={today} heightClassName={tall ? 'h-48' : 'h-32'} />
+    </div>
   );
 }
 

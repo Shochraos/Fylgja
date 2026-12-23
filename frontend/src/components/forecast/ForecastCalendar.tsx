@@ -1,9 +1,11 @@
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { useId, useState } from 'react';
+import { type CardRoom, useCardRoom } from '@/components/layout/card-room';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Card, CardAction, CardContent, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
@@ -13,6 +15,7 @@ import { calendarWeeks, monthsFrom } from '@/lib/forecast-calendar';
 import type { ReadyForecast } from '@/lib/forecast-reads';
 import { formatMonth, formatWeekday } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
+import { cn } from '@/lib/utils';
 import { CalendarEntriesSwitch } from './CalendarEntriesSwitch';
 import { CalendarLegend } from './CalendarLegend';
 import { ForecastAgenda } from './ForecastAgenda';
@@ -25,8 +28,8 @@ import { MonthDescription } from './MonthDescription';
 // entries of each day up to today and the projected cash and the expected
 // entries after it, the lowest day marked, and below `@5xl` a list of the
 // entries. Previous and next move from the first covered month to the last one
-// the forecast lists. A day opens a dialog with all of it. The small size step
-// shows only the list.
+// the forecast lists. A day opens a dialog with all of it. The small size step,
+// and a set height without room for the grid, show only the list.
 
 type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
 
@@ -59,8 +62,9 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
   const dialogDay = ready?.days.find(({ day }) => day === chosenDay);
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             {title}
@@ -97,31 +101,32 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
             </ButtonGroup>
           </CardAction>
         </CardHeader>
-        <CardContent>
-          {ready !== undefined ? (
-            <MonthEntries
-              days={ready}
-              today={forecast.today}
-              headingId={headingId}
-              mode={entriesMode}
-              onMode={onEntriesMode}
-              onOpenDay={(day) => {
-                setChosenDay(day);
-                setDayOpen(true);
-              }}
-              step={step}
-            />
-          ) : days.data?.status === 'notEnoughHistory' ? (
-            <p className="text-sm text-muted-foreground">Not enough history yet</p>
-          ) : days.isError ? (
-            <ErrorAlert title="Month could not be loaded" message={messageFor(reasonOf(days.error))} onRetry={() => void days.refetch()} />
-          ) : (
-            <div role="status" aria-busy="true" aria-label={`${title}, loading`}>
-              <Skeleton className={step > 0 ? 'h-80 w-full @3xl/card:h-176' : 'h-40 w-full'} />
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      }
+    >
+      <CardContent>
+        {ready !== undefined ? (
+          <MonthEntries
+            days={ready}
+            today={forecast.today}
+            headingId={headingId}
+            mode={entriesMode}
+            onMode={onEntriesMode}
+            onOpenDay={(day) => {
+              setChosenDay(day);
+              setDayOpen(true);
+            }}
+            step={step}
+          />
+        ) : days.data?.status === 'notEnoughHistory' ? (
+          <p className="text-sm text-muted-foreground">Not enough history yet</p>
+        ) : days.isError ? (
+          <ErrorAlert title="Month could not be loaded" message={messageFor(reasonOf(days.error))} onRetry={() => void days.refetch()} />
+        ) : (
+          <div role="status" aria-busy="true" aria-label={`${title}, loading`}>
+            <Skeleton className={cn('w-full set-height:h-40', step > 0 ? 'h-80 @3xl/card:h-176' : 'h-40')} />
+          </div>
+        )}
+      </CardContent>
       {dialogDay === undefined ? null : (
         <ForecastDayDialog
           day={dialogDay}
@@ -132,7 +137,7 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
           onOpenChange={setDayOpen}
         />
       )}
-    </section>
+    </GridCard>
   );
 }
 
@@ -148,11 +153,22 @@ interface MonthEntriesProps {
   readonly step: number;
 }
 
+/**
+ * Whether the day grid fits: the legend, the weekdays and four weeks, in pixels. A month has four to six weeks, so the
+ * form does not change with the month; what is more than four scrolls. Cells are taller from 48rem of the card's width,
+ * two pixels of which are its border (`cell` in ForecastDay.tsx).
+ */
+function fitsDayGrid({ height, width }: CardRoom): boolean {
+  const cell = width >= 48 * 16 - 2 ? 112 : 64;
+  return height >= 32 + 16 + 22 + 4 * (cell + 1);
+}
+
 /** The legend with the switch, the day grid and the list, all of the entries the switch lets through. */
 function MonthEntries({ days, today, headingId, mode, onMode, onOpenDay, step }: MonthEntriesProps) {
   const { month, currency, lowest } = days;
   const shownDays = days.days.map((day) => ({ ...day, entries: [...entriesInMode(day.entries, mode)] }));
-  const grid = step > 0;
+  const room = useCardRoom();
+  const grid = step > 0 && (room === null || fitsDayGrid(room));
 
   return (
     <div className="flex flex-col gap-4">

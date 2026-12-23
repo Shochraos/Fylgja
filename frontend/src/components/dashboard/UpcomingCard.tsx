@@ -1,9 +1,10 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
 import { useId } from 'react';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
@@ -36,8 +37,9 @@ export function UpcomingCard({ overview, trendAccounts, limit }: UpcomingCardPro
   const upcoming = useForecastUpcoming(accounts ?? [], accounts !== null, limit);
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             Coming up
@@ -52,33 +54,34 @@ export function UpcomingCard({ overview, trendAccounts, limit }: UpcomingCardPro
             </Button>
           </CardAction>
         </CardHeader>
-        {accounts === null || upcoming.data?.status === 'notEnoughHistory' ? (
-          <OneLine text="Not enough history yet" />
-        ) : upcoming.data !== undefined ? (
-          upcoming.data.entries.length === 0 ? (
-            <OneLine text="Nothing expected" />
-          ) : (
-            <Entries entries={upcoming.data.entries} currency={upcoming.data.currency} overview={overview} />
-          )
-        ) : upcoming.isError ? (
-          <CardContent>
-            <ErrorAlert
-              title="Coming up could not be loaded"
-              message={messageFor(reasonOf(upcoming.error))}
-              onRetry={() => void upcoming.refetch()}
-            />
-          </CardContent>
+      }
+    >
+      {accounts === null || upcoming.data?.status === 'notEnoughHistory' ? (
+        <OneLine text="Not enough history yet" />
+      ) : upcoming.data !== undefined ? (
+        upcoming.data.entries.length === 0 ? (
+          <OneLine text="Nothing expected" />
         ) : (
-          <CardContent>
-            <div role="status" aria-busy="true" aria-label="Coming up, loading" className="flex flex-col gap-3">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          </CardContent>
-        )}
-      </Card>
-    </section>
+          <Entries entries={upcoming.data.entries} currency={upcoming.data.currency} overview={overview} />
+        )
+      ) : upcoming.isError ? (
+        <CardContent>
+          <ErrorAlert
+            title="Coming up could not be loaded"
+            message={messageFor(reasonOf(upcoming.error))}
+            onRetry={() => void upcoming.refetch()}
+          />
+        </CardContent>
+      ) : (
+        <CardContent>
+          <div role="status" aria-busy="true" aria-label="Coming up, loading" className="flex flex-col gap-3">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        </CardContent>
+      )}
+    </GridCard>
   );
 }
 

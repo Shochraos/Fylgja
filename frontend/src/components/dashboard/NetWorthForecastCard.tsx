@@ -4,9 +4,10 @@ import { useId } from 'react';
 import { ForecastChange } from '@/components/forecast/ForecastChange';
 import { ForecastWithHistory } from '@/components/forecast/ForecastWithHistory';
 import { NoForecast } from '@/components/forecast/NoForecast';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
@@ -14,6 +15,7 @@ import type { CountedBuckets, Overview } from '@/lib/dashboard-reads';
 import { horizonTitle } from '@/lib/forecast-figures';
 import { type ReadyForecast, useForecast } from '@/lib/forecast-reads';
 import { forecastAccounts } from '@/lib/month-trend';
+import { cn } from '@/lib/utils';
 import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 import { HeadlineAmount } from './HeadlineAmount';
 import { NotCountedNote } from './NotCountedNote';
@@ -61,8 +63,10 @@ export function NetWorthForecastCard({ options, overview, step }: NetWorthForeca
 
   return (
     // Another horizon or other accounts keep the previous answer on screen until theirs arrives.
-    <section aria-labelledby={headingId} aria-busy={(ready !== null && forecast.isPlaceholderData) || undefined}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      busy={ready !== null && forecast.isPlaceholderData}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             {title}
@@ -76,9 +80,10 @@ export function NetWorthForecastCard({ options, overview, step }: NetWorthForeca
             </Button>
           </CardAction>
         </CardHeader>
-        <CardContent>{body()}</CardContent>
-      </Card>
-    </section>
+      }
+    >
+      <CardContent className="set-height:flex set-height:grow set-height:flex-col">{body()}</CardContent>
+    </GridCard>
   );
 }
 
@@ -91,7 +96,7 @@ interface FiguresProps {
 
 function Figures({ forecast, overview, buckets, step }: FiguresProps) {
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 set-height:grow">
       <div>
         <HeadlineAmount amountMinor={forecast.summary.netWorthMinor} currency={forecast.currency} />
         <ForecastChange forecast={forecast} />
@@ -108,9 +113,14 @@ function Failure({ error, onRetry }: { readonly error: Error | null; readonly on
 
 function Loading({ title, step }: { readonly title: string; readonly step: number }) {
   return (
-    <div role="status" aria-busy="true" aria-label={`${title}, loading`} className="flex flex-col gap-5">
+    <div role="status" aria-busy="true" aria-label={`${title}, loading`} className="flex flex-col gap-5 set-height:grow">
       <Skeleton className="h-14 w-48" />
-      <Skeleton className={step <= 0 ? 'h-48 w-full' : step === 1 ? 'h-60 w-full @2xl/card:h-72' : 'h-72 w-full @2xl/card:h-88'} />
+      <Skeleton
+        className={cn(
+          'w-full set-height:h-auto set-height:min-h-40 set-height:grow',
+          step <= 0 ? 'h-48' : step === 1 ? 'h-60 @2xl/card:h-72' : 'h-72 @2xl/card:h-88',
+        )}
+      />
     </div>
   );
 }

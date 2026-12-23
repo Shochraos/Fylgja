@@ -10,6 +10,7 @@ import {
   fixtureSharedGroup,
   type OverviewResponse,
 } from './support/fixtures';
+import { gridAtRest } from './support/grid-at-rest';
 import { fixtureDefaultLayouts, type MockApi, mockApi } from './support/mock-api';
 import { cardOf, overlapping, sentLayout, storedViews, viewWrites } from './support/stored-views';
 
@@ -24,7 +25,8 @@ const liveRegion = (page: Page) => toolbar(page).getByRole('status');
 const gridCard = (page: Page, id: string) => main(page).locator(`[data-card-id="${id}"]`);
 const moveHandle = (page: Page, name: string) => main(page).getByRole('button', { name: `Move ${name}`, exact: true });
 const optionsButton = (page: Page, name: string) => main(page).getByRole('button', { name: `${name} options`, exact: true });
-const resizeHandle = (page: Page, name: string) => main(page).getByRole('slider', { name: `Resize ${name}`, exact: true });
+const widthHandle = (page: Page, name: string) => main(page).getByRole('slider', { name: `Width of ${name}`, exact: true });
+const heightHandle = (page: Page, name: string) => main(page).getByRole('slider', { name: `Height of ${name}`, exact: true });
 
 const netWorthRegion = (page: Page) => main(page).getByRole('region', { name: 'Net worth' });
 const banksRegion = (page: Page) => main(page).getByRole('region', { name: 'Banks and accounts' });
@@ -63,6 +65,35 @@ async function dragBy(page: Page, locator: Locator, dx: number, dy: number) {
   await page.mouse.up();
 }
 
+/** A row of the wide grid: the gap between cards there. */
+const row = 32;
+
+interface Sizes {
+  readonly [id: string]: { readonly width: number; readonly height: number };
+}
+
+/** The width and height of every card on the grid itself, without its edit bar and the gap, in whole pixels. */
+function sizesOf(page: Page): Promise<Sizes> {
+  return main(page)
+    .locator('[data-card-id]')
+    .evaluateAll((items) =>
+      Object.fromEntries(
+        items.map((item) => {
+          const { width, height } = item.querySelector('[data-slot="card"]')?.getBoundingClientRect() ?? { width: 0, height: 0 };
+          return [item.getAttribute('data-card-id') ?? '', { width: Math.round(width), height: Math.round(height) }];
+        }),
+      ),
+    );
+}
+
+const heightsOf = async (page: Page) => Object.fromEntries(Object.entries(await sizesOf(page)).map(([id, { height }]) => [id, height]));
+const widthsOf = async (page: Page) => Object.fromEntries(Object.entries(await sizesOf(page)).map(([id, { width }]) => [id, width]));
+
+/** The rows the height handle of the card called `name` says. */
+async function rowsOf(page: Page, name: string): Promise<number> {
+  return Number(await heightHandle(page, name).getAttribute('aria-valuenow'));
+}
+
 /** Waits until the dashboard's cards show their figures, so measured heights hold still. */
 async function dashboardSettled(page: Page) {
   await expect(main(page).getByRole('region', { name: 'Coming up' }).getByRole('listitem')).toHaveCount(5);
@@ -88,6 +119,7 @@ async function editDashboard(page: Page, overrides: Partial<MockApi> = {}) {
   await dashboardSettled(page);
   await panel(page).getByRole('button', { name: 'Edit layout' }).click();
   await expect(toolbar(page)).toBeVisible();
+  await gridAtRest(page);
   return api;
 }
 
@@ -102,9 +134,10 @@ test.describe('on the wide grid', () => {
     for (const name of ['Cash balance', 'Net worth', 'Banks and accounts', 'Coming up', 'Recent transactions']) {
       await expect(moveHandle(page, name)).toBeVisible();
       await expect(optionsButton(page, name)).toBeVisible();
-      await expect(resizeHandle(page, name)).toBeVisible();
+      await expect(widthHandle(page, name)).toBeVisible();
+      await expect(heightHandle(page, name)).toHaveAttribute('aria-valuetext', /^\d+ rows$/);
     }
-    await expect(resizeHandle(page, 'Net worth')).toHaveAttribute('aria-valuetext', '4 of 10 columns, size Medium');
+    await expect(widthHandle(page, 'Net worth')).toHaveAttribute('aria-valuetext', '4 of 10 columns');
     // The card's own controls are inert.
     expect(await gridCard(page, 'banks').locator('[inert]').count()).toBe(1);
     await expect(panel(page).getByRole('button', { name: 'Edit layout' })).toHaveAttribute('aria-disabled', 'true');
@@ -152,7 +185,18 @@ test.describe('on the wide grid', () => {
     await editDashboard(page);
     await optionsButton(page, 'Net worth').click();
     const menu = page.getByRole('menu');
-    for (const name of ['Move up', 'Move down', 'Move left', 'Move right', 'Wider', 'Narrower', 'Taller', 'Shorter', 'Delete']) {
+    for (const name of [
+      'Move up',
+      'Move down',
+      'Move left',
+      'Move right',
+      'Wider',
+      'Narrower',
+      'Taller',
+      'Shorter',
+      'Fit to content',
+      'Delete',
+    ]) {
       await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
     }
     // Delete is the last entry, in the destructive colour.
@@ -175,53 +219,189 @@ test.describe('on the wide grid', () => {
     await optionsButton(page, 'Net worth').click();
 
     await expect(openMenu).toHaveCount(1);
+    const rows = await rowsOf(page, 'Net worth');
     await openMenu.getByRole('menuitem', { name: 'Shorter' }).click();
-    await expect(liveRegion(page)).toHaveText('Net worth set to size Medium.');
+    await expect(liveRegion(page)).toHaveText(`Net worth is ${rows - 1} rows high.`);
   });
 
-  test('dragging the resize handle changes the width in columns', async ({ page }) => {
+  test('edit mode starts with each card at its height, to the next row, and Cancel puts the old one back', async ({ page }) => {
+    await mockApi(page, storedViews());
+    await page.setViewportSize({ width: 1440, height: 1400 });
+    await page.goto('/');
+    await dashboardSettled(page);
+    const before = await heightsOf(page);
+    await panel(page).getByRole('button', { name: 'Edit layout' }).click();
+    await expect(toolbar(page)).toBeVisible();
+    await gridAtRest(page);
+
+    const started = await heightsOf(page);
+    for (const [id, height] of Object.entries(before)) {
+      expect(started[id], id).toBe(Math.ceil(height / row) * row);
+    }
+    await toolbar(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => heightsOf(page)).toEqual(before);
+  });
+
+  test('dragging the right edge changes the width in columns and no height, at every moment of the drag', async ({ page }) => {
     const api = await editDashboard(page);
     const trend = await box(gridCard(page, 'cash-balance'));
     const netWorth = await box(gridCard(page, 'net-worth'));
     const banks = await box(gridCard(page, 'banks'));
     const gap = banks.left - netWorth.right;
     const column = (trend.width - 9 * gap) / 10;
+    const heights = await heightsOf(page);
 
-    await dragBy(page, resizeHandle(page, 'Net worth'), 2 * (column + gap), 0);
+    // Over the whole range to the right, back past the start to the smallest width, then to 6 columns.
+    const start = await center(widthHandle(page, 'Net worth'));
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    let from = 0;
+    for (const columns of [6, -2, 2]) {
+      for (let step = 1; step <= 6; step += 1) {
+        await page.mouse.move(start.x + (from + ((columns - from) * step) / 6) * (column + gap), start.y);
+        expect(await heightsOf(page)).toEqual(heights);
+      }
+      from = columns;
+    }
+    await page.mouse.up();
 
     await expect(liveRegion(page)).toHaveText('Net worth is 6 of 10 columns wide.');
-    await expect(resizeHandle(page, 'Net worth')).toHaveAttribute('aria-valuetext', '6 of 10 columns, size Medium');
+    await expect(widthHandle(page, 'Net worth')).toHaveAttribute('aria-valuetext', '6 of 10 columns');
+    await expect(widthHandle(page, 'Net worth')).toBeFocused();
+    await expect.poll(() => heightsOf(page)).toEqual(heights);
     await toolbar(page).getByRole('button', { name: 'Done' }).click();
     await expect.poll(() => viewWrites(api.writes).length).toBe(1);
     const layout = sentLayout(viewWrites(api.writes)[0]);
     expect(cardOf(layout, 'net-worth').w).toBe(6);
+    expect(Object.fromEntries((layout?.cards ?? []).map(({ id, h = 0 }) => [id, h * row]))).toEqual(heights);
     expect(overlapping(layout)).toBe(false);
+    await expect.poll(() => heightsOf(page)).toEqual(heights);
   });
 
-  test('arrow keys on the resize handle change the width and the size step', async ({ page }) => {
-    await editDashboard(page);
-    const handle = resizeHandle(page, 'Net worth');
-    await handle.focus();
-
-    await page.keyboard.press('ArrowRight');
-    await expect(liveRegion(page)).toHaveText('Net worth is 5 of 10 columns wide.');
-    await expect(handle).toHaveAttribute('aria-valuetext', '5 of 10 columns, size Medium');
-    await expect(handle).toBeFocused();
-
-    await page.keyboard.press('ArrowUp');
-    await expect(liveRegion(page)).toHaveText('Net worth set to size Large.');
-    await expect(handle).toHaveAttribute('aria-valuetext', '5 of 10 columns, size Large');
-  });
-
-  test('Taller in the card menu moves the size step', async ({ page }) => {
+  test('dragging the bottom edge changes the height in rows and no width, and it is the same after a reload', async ({ page }) => {
     const api = await editDashboard(page);
-    await optionsButton(page, 'Net worth').click();
-    await page.getByRole('menuitem', { name: 'Taller' }).click();
+    const before = await sizesOf(page);
+    const rows = await rowsOf(page, 'Net worth');
 
-    await expect(liveRegion(page)).toHaveText('Net worth set to size Large.');
+    // 90 px are three rows, to the nearest one.
+    await dragBy(page, heightHandle(page, 'Net worth'), 40, 90);
+
+    await expect(liveRegion(page)).toHaveText(`Net worth is ${rows + 3} rows high.`);
+    await expect(heightHandle(page, 'Net worth')).toHaveAttribute('aria-valuetext', `${rows + 3} rows`);
+    await expect(heightHandle(page, 'Net worth')).toBeFocused();
+    const resized = { ...before, 'net-worth': { width: before['net-worth']?.width, height: (rows + 3) * row } };
+    await expect.poll(() => sizesOf(page)).toEqual(resized);
+
     await toolbar(page).getByRole('button', { name: 'Done' }).click();
     await expect.poll(() => viewWrites(api.writes).length).toBe(1);
-    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'net-worth').step).toBe(2);
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'net-worth')).toMatchObject({ w: 4, h: rows + 3 });
+    await expect.poll(() => sizesOf(page)).toEqual(resized);
+    await page.reload();
+    await expect(netWorthRegion(page).getByRole('img', { name: /^Net worth history/ })).toBeVisible();
+    await expect.poll(() => sizesOf(page)).toEqual(resized);
+  });
+
+  test('arrow keys move the edge of the focused handle: the width or the height, not both', async ({ page }) => {
+    await editDashboard(page);
+    const heights = await heightsOf(page);
+    await widthHandle(page, 'Net worth').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(liveRegion(page)).toHaveText('Net worth is 5 of 10 columns wide.');
+    await expect(widthHandle(page, 'Net worth')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await gridAtRest(page);
+    expect(await heightsOf(page)).toEqual(heights);
+
+    const rows = await rowsOf(page, 'Net worth');
+    const widths = await widthsOf(page);
+    await heightHandle(page, 'Net worth').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(liveRegion(page)).toHaveText(`Net worth is ${rows + 1} rows high.`);
+    await expect(heightHandle(page, 'Net worth')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await expect(liveRegion(page)).toHaveText(`Net worth is ${rows - 1} rows high.`);
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(() => widthsOf(page)).toEqual(widths);
+    await expect.poll(() => heightsOf(page)).toEqual({ ...heights, 'net-worth': (rows - 1) * row });
+  });
+
+  test('the card menu changes one size at a time, and Fit to content takes the height the content needs', async ({ page }) => {
+    const api = await editDashboard(page);
+    const heights = await heightsOf(page);
+    const widths = await widthsOf(page);
+    const rows = await rowsOf(page, 'Banks and accounts');
+    const choose = async (entry: string) => {
+      await optionsButton(page, 'Banks and accounts').click();
+      await page.getByRole('menuitem', { name: entry, exact: true }).click();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+    };
+    await optionsButton(page, 'Banks and accounts').click();
+    // The card starts at the height of its content.
+    await expect(page.getByRole('menuitem', { name: 'Fit to content' })).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Escape');
+    await expect(optionsButton(page, 'Banks and accounts')).toBeFocused();
+
+    await choose('Taller');
+    await expect(liveRegion(page)).toHaveText(`Banks and accounts is ${rows + 1} rows high.`);
+    await expect.poll(() => widthsOf(page)).toEqual(widths);
+    await choose('Narrower');
+    await expect(liveRegion(page)).toHaveText('Banks and accounts is 5 of 10 columns wide.');
+    await choose('Wider');
+    await expect.poll(() => heightsOf(page)).toEqual({ ...heights, banks: (rows + 1) * row });
+    for (let count = 0; count < 3; count += 1) await choose('Shorter');
+    await expect(liveRegion(page)).toHaveText(`Banks and accounts is ${rows - 2} rows high.`);
+    await choose('Fit to content');
+    await expect(liveRegion(page)).toHaveText(`Banks and accounts is ${rows} rows high.`);
+    await expect.poll(() => heightsOf(page)).toEqual(heights);
+
+    await toolbar(page).getByRole('button', { name: 'Done' }).click();
+    await expect.poll(() => viewWrites(api.writes).length).toBe(1);
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'banks')).toMatchObject({ w: 6, h: rows });
+  });
+
+  test('two cards on top of each other end level with the one beside them, while editing and after Done', async ({ page }) => {
+    const { cards, narrow } = fixtureDefaultLayouts.dashboard;
+    const rows: Readonly<Record<string, number>> = { 'net-worth': 12, 'coming-up': 9, banks: 22 };
+    const layout = { cards: cards.map((card) => ({ ...card, h: rows[card.id] ?? 16 })), narrow };
+    await mockApi(page, storedViews({ dashboard: layout }));
+    await page.setViewportSize({ width: 1440, height: 1400 });
+    await page.goto('/');
+    const bottoms = async () => {
+      const [banks, comingUp] = await Promise.all(['banks', 'coming-up'].map((id) => box(cardFace(page, id))));
+      return Math.round((banks?.bottom ?? 0) - (comingUp?.bottom ?? 1000));
+    };
+    await expect.poll(bottoms).toBe(0);
+    await panel(page).getByRole('button', { name: 'Edit layout' }).click();
+    await expect(toolbar(page)).toBeVisible();
+    await expect.poll(bottoms).toBe(0);
+    await heightHandle(page, 'Net worth').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(bottoms).toBe(-row);
+    await toolbar(page).getByRole('button', { name: 'Done' }).click();
+    await expect(toolbar(page)).toHaveCount(0);
+    await expect.poll(bottoms).toBe(-row);
+  });
+
+  test('the cards take heights once the grid turns wide while editing', async ({ page }) => {
+    await mockApi(page, storedViews());
+    await page.setViewportSize({ width: 390, height: 1400 });
+    await page.goto('/');
+    await dashboardSettled(page);
+    await page.getByRole('button', { name: 'Toggle page settings' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Edit layout' }).click();
+    await expect(toolbar(page)).toBeVisible();
+    await expect(heightHandle(page, 'Net worth')).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1440, height: 1400 });
+    await expect(heightHandle(page, 'Net worth')).toBeVisible();
+    await expect(main(page).locator('[data-card-id][data-set-height]')).toHaveCount(5);
+    // As high as edit mode makes them when it starts on the wide grid.
+    await gridAtRest(page);
+    const heights = await heightsOf(page);
+    await toolbar(page).getByRole('button', { name: 'Cancel' }).click();
+    await panel(page).getByRole('button', { name: 'Edit layout' }).click();
+    await expect.poll(() => heightsOf(page)).toEqual(heights);
   });
 
   test('Delete takes a card off and Add card brings it back', async ({ page }) => {
@@ -471,10 +651,11 @@ const cardFace = (page: Page, id: string) => gridCard(page, id).locator('[data-s
 for (const coarse of [false, true]) {
   test.describe(coarse ? 'under a coarse pointer' : 'under a fine pointer', () => {
     test.use({ hasTouch: coarse });
-    const barHeight = coarse ? 48 : 44;
+    /** On one column, where the bar has no gap to stand in. */
+    const narrowBar = coarse ? 48 : 44;
 
     /** Per card, whether its edit bar is `barHeight` high and ends above the card itself. */
-    async function barsAboveCards(page: Page) {
+    async function barsAboveCards(page: Page, barHeight: number) {
       const placed: Record<string, boolean> = {};
       for (const id of Object.keys(dashboardCardNames)) {
         const [bar, face] = await Promise.all([box(editBar(page, id)), box(cardFace(page, id))]);
@@ -484,9 +665,9 @@ for (const coarse of [false, true]) {
     }
     const everyCard = Object.fromEntries(Object.keys(dashboardCardNames).map((id) => [id, true]));
 
-    test(`every edit bar is ${barHeight} px high and stands above its card, so no header hides under it`, async ({ page }) => {
+    test('every edit bar stands above its card, in the gap on the wide grid, so no header hides under it', async ({ page }) => {
       await editDashboard(page);
-      await expect.poll(() => barsAboveCards(page)).toEqual(everyCard);
+      await expect.poll(() => barsAboveCards(page, row)).toEqual(everyCard);
       // Cards side by side show their bars in one line.
       await expect
         .poll(async () => {
@@ -496,17 +677,42 @@ for (const coarse of [false, true]) {
         .toBeLessThan(0.5);
 
       await page.setViewportSize({ width: 390, height: 1400 });
-      await expect(resizeHandle(page, 'Net worth')).toHaveCount(0);
-      await expect.poll(() => barsAboveCards(page)).toEqual(everyCard);
+      await expect(page.getByRole('slider')).toHaveCount(0);
+      await expect.poll(() => barsAboveCards(page, narrowBar)).toEqual(everyCard);
     });
 
-    test('no resize handle overlaps the edit bar of its card', async ({ page }) => {
+    test('no resize handle reaches into an edit bar, and every control takes the pointer over its whole target', async ({ page }) => {
       await editDashboard(page);
-      for (const [id, name] of Object.entries(dashboardCardNames)) {
-        const [bar, handle] = await Promise.all([box(editBar(page, id)), box(resizeHandle(page, name))]);
-        const overlap =
-          handle.left < bar.right && bar.left < handle.right && handle.top < bar.bottom - 0.5 && bar.top < handle.bottom - 0.5;
-        expect(overlap, `${name}: handle ${JSON.stringify(handle)}, bar ${JSON.stringify(bar)}`).toBe(false);
+      const target = coarse ? 44 : 24;
+      const bars = await Promise.all(Object.keys(dashboardCardNames).map((id) => box(editBar(page, id))));
+      for (const name of Object.values(dashboardCardNames)) {
+        for (const handle of [widthHandle(page, name), heightHandle(page, name)]) {
+          const edge = await box(handle);
+          const met = bars.filter(
+            (bar) => edge.left < bar.right && bar.left < edge.right && edge.top < bar.bottom - 0.5 && bar.top < edge.bottom - 0.5,
+          );
+          expect(met, `${name}: ${JSON.stringify(edge)}`).toEqual([]);
+        }
+      }
+      for (const name of Object.values(dashboardCardNames)) {
+        for (const control of [moveHandle(page, name), optionsButton(page, name), widthHandle(page, name), heightHandle(page, name)]) {
+          await control.scrollIntoViewIfNeeded();
+          // From the middle of what the pointer meets, half a target to each side and, for the bar's buttons, down.
+          const reached = await control.evaluate((element, size) => {
+            const catcher = element.getAttribute('role') === 'slider' ? (element.firstElementChild ?? element) : element;
+            const { left, right, top, bottom } = catcher.getBoundingClientRect();
+            const x = (left + right) / 2;
+            const y = (top + bottom) / 2;
+            const half = size / 2 - 1;
+            return [
+              [x - half, y],
+              [x + half, y],
+              [x, y - half],
+              [x, y + half],
+            ].map(([px = 0, py = 0]) => element.contains(document.elementFromPoint(px, py)));
+          }, target);
+          expect(reached, `${name}: ${await control.getAttribute('data-layout-control')}`).toEqual([true, true, true, true]);
+        }
       }
     });
   });
@@ -553,6 +759,22 @@ test.describe('on a touch screen', () => {
 
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 100);
     await expect(liveRegion(page)).not.toContainText('moved');
+  });
+
+  test("a touch drag on a card's edge changes that size only", async ({ page }) => {
+    await editDashboard(page);
+    const before = await sizesOf(page);
+    const rows = await rowsOf(page, 'Net worth');
+    const bottom = await center(heightHandle(page, 'Net worth'));
+    await touchDrag(page, bottom, { x: bottom.x + 60, y: bottom.y - 2 * row });
+    await expect(liveRegion(page)).toHaveText(`Net worth is ${rows - 2} rows high.`);
+    const lower = { ...before, 'net-worth': { width: before['net-worth']?.width, height: (rows - 2) * row } };
+    await expect.poll(() => sizesOf(page)).toEqual(lower);
+
+    const right = await center(widthHandle(page, 'Net worth'));
+    await touchDrag(page, right, { x: right.x + 90, y: right.y + 60 });
+    await expect(liveRegion(page)).toHaveText('Net worth is 5 of 10 columns wide.');
+    await expect.poll(async () => (await sizesOf(page))['net-worth']?.height).toBe((rows - 2) * row);
   });
 
   test('a touch drag on the grip moves the card in the one-column order', async ({ page }) => {
@@ -611,7 +833,7 @@ test('a user without an own bank account saves only the cards the page shows', a
   // Done saves only after an edit.
   await optionsButton(page, 'Net worth').click();
   await page.getByRole('menuitem', { name: 'Taller' }).click();
-  await expect(liveRegion(page)).toHaveText('Net worth set to size Large.');
+  await expect(liveRegion(page)).toHaveText(/^Net worth is \d+ rows high\.$/);
 
   await toolbar(page).getByRole('button', { name: 'Done' }).click();
 
@@ -632,16 +854,12 @@ test('at 390 px the menu and dragging change only the one-column order', async (
   await page.getByRole('dialog').getByRole('button', { name: 'Edit layout' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(toolbar(page)).toBeVisible();
-  await expect(resizeHandle(page, 'Net worth')).toHaveCount(0);
+  await expect(page.getByRole('slider')).toHaveCount(0);
 
   await optionsButton(page, 'Banks and accounts').click();
   const menu = page.getByRole('menu');
-  for (const name of ['Move up', 'Move down', 'Taller', 'Shorter', 'Delete']) {
-    await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
-  }
-  for (const name of ['Move left', 'Move right', 'Wider', 'Narrower']) {
-    await expect(menu.getByRole('menuitem', { name, exact: true })).toHaveCount(0);
-  }
+  // Cards follow their content on one column, so nothing there changes a size.
+  await expect(menu.getByRole('menuitem')).toHaveText(['Move up', 'Move down', 'Delete']);
   await menu.getByRole('menuitem', { name: 'Move up' }).click();
   await expect(liveRegion(page)).toHaveText('Banks and accounts moved to position 2 of 5.');
 
@@ -770,7 +988,7 @@ test.describe('Edit layout is unavailable', () => {
     await edit.click();
     await optionsButton(page, 'Forecast summary').click();
     await page.getByRole('menuitem', { name: 'Taller' }).click();
-    await expect(liveRegion(page)).toHaveText('Forecast summary set to size Large.');
+    await expect(liveRegion(page)).toHaveText(/^Forecast summary is \d+ rows high\.$/);
     await toolbar(page).getByRole('button', { name: 'Done' }).click();
     await expect.poll(() => viewWrites(api.writes).length).toBe(1);
     expect(sentLayout(viewWrites(api.writes)[0])?.cards.map(({ id }) => id)).toEqual(['summary', 'months', 'calendar']);

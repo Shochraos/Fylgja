@@ -16,7 +16,7 @@ interface CategoryDonutChartProps {
   readonly shape: SpendingShape;
   /** The period as the headline names it: "from 1 to 18 November". */
   readonly period: string;
-  /** The card's size step: the donut's size. */
+  /** The card's size step: the donut's size, unless the card has a set height. */
   readonly step: number;
 }
 
@@ -47,14 +47,22 @@ export function CategoryDonutChart({ shape, period, step }: CategoryDonutChartPr
       : `Share of spending ${period}: ${largest.label} is the largest at ${shareText(largest.share, locale)}. Total ${total}.`;
 
   return (
-    <div className="flex flex-col items-center gap-6 @2xl/card:flex-row @2xl/card:gap-10">
-      {/* The largest donut is wider than the narrowest card's content and shrinks with it. */}
+    <div className="flex flex-col items-center gap-6 set-height:grow @2xl/card:flex-row @2xl/card:gap-10">
+      {/* The largest donut is wider than the narrowest card's content and shrinks with it. At a set height the donut is as
+          large as fits into the room above the legend or, in a wide card, beside it. */}
       <div
         role="img"
         aria-label={label}
-        className={cn('relative shrink-0', step <= 0 ? 'size-40' : step === 1 ? 'size-52' : 'aspect-square w-full max-w-72')}
+        className={cn(
+          'relative shrink-0 set-height:size-auto set-height:min-h-40 set-height:w-full set-height:grow set-height:basis-0 set-height:@2xl/card:w-2/5 set-height:@2xl/card:flex-none set-height:@2xl/card:self-stretch',
+          step <= 0 ? 'size-40' : step === 1 ? 'size-52' : 'aspect-square w-full max-w-72',
+        )}
       >
-        <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className="aspect-square size-full">
+        <ChartContainer
+          config={sliceConfig(slices)}
+          aria-hidden="true"
+          className="aspect-square size-full set-height:absolute set-height:inset-0 set-height:aspect-auto"
+        >
           <PieChart accessibilityLayer={false}>
             <Pie
               data={data}
@@ -91,13 +99,13 @@ export function CategoryDonutChart({ shape, period, step }: CategoryDonutChartPr
             />
           </PieChart>
         </ChartContainer>
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+        <div className="donut-ring pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           {/* A six-digit total in euros fits inside the ring at every size; a currency with a longer symbol needs more room. */}
-          <span className={cn('font-semibold tracking-tight tabular-nums', step <= 0 ? 'text-sm' : 'text-xl')}>{total}</span>
+          <span className={cn('donut-total font-semibold tracking-tight tabular-nums', step <= 0 ? 'text-sm' : 'text-xl')}>{total}</span>
           <span className="text-xs text-muted-foreground">spent</span>
         </div>
       </div>
-      <ul className="w-full min-w-0 flex-1 gap-x-10 text-sm @2xl/card:max-w-md @5xl/card:max-w-none @5xl/card:columns-2">
+      <ul className="w-full min-w-0 flex-1 gap-x-10 text-sm set-height:flex-none set-height:@2xl/card:flex-1 @2xl/card:max-w-md @5xl/card:max-w-none @5xl/card:columns-2">
         {slices.map((slice) => (
           <li key={slice.key} className="flex break-inside-avoid items-center gap-2.5 py-1.5">
             <span

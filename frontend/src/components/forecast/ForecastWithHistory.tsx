@@ -5,6 +5,7 @@ import { messageFor } from '@/lib/auth-messages';
 import { type CountedBuckets, useNetWorthHistory } from '@/lib/dashboard-reads';
 import type { ReadyForecast } from '@/lib/forecast-reads';
 import { historyBars } from '@/lib/net-worth-figures';
+import { cn } from '@/lib/utils';
 import { NetWorthForecastChart } from './NetWorthForecastChart';
 
 /** How far back the chart's actual line reaches, in month ends. */
@@ -23,8 +24,18 @@ export function ForecastWithHistory({ forecast, buckets, step }: ForecastWithHis
   const history = useNetWorthHistory(pastMonths, buckets);
   if (history.isPending) {
     return (
-      <div role="status" aria-busy="true" aria-label="Net worth forecast chart, loading">
-        <Skeleton className={step <= 0 ? 'h-48 w-full' : step === 1 ? 'h-52 w-full @2xl/card:h-64' : 'h-72 w-full @2xl/card:h-88'} />
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Net worth forecast chart, loading"
+        className="set-height:flex set-height:grow set-height:flex-col"
+      >
+        <Skeleton
+          className={cn(
+            'w-full set-height:h-auto set-height:min-h-40 set-height:grow',
+            step <= 0 ? 'h-48' : step === 1 ? 'h-52 @2xl/card:h-64' : 'h-72 @2xl/card:h-88',
+          )}
+        />
       </div>
     );
   }

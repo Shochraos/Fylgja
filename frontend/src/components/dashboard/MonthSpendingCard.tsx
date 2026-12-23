@@ -5,9 +5,10 @@ import { CategoryDonutChart } from '@/components/categories/CategoryDonutChart';
 import { CoverageNote } from '@/components/categories/CoverageNote';
 import { NoSpending } from '@/components/categories/NoSpending';
 import { SpendingRanking } from '@/components/categories/SpendingRanking';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { usePeriodSpending } from '@/hooks/use-period-spending';
@@ -18,11 +19,13 @@ import type { Overview } from '@/lib/dashboard-reads';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
 import { coverage } from '@/lib/spending-coverage';
 import { periodRange } from '@/lib/spending-periods';
+import { cn } from '@/lib/utils';
 import { type CategoriesViewOptions, useViewOptions } from '@/lib/view-options';
 
 // The dashboard's Spending this month card: the Share and the Ranking of the
 // Categories page for the current month, with that page's stored options, so
-// both show the same figures. The size step sets the donut's size.
+// both show the same figures. The size step, or the room at a set height, sets
+// the donut's size.
 
 const cardTitle = 'Spending this month';
 
@@ -65,14 +68,14 @@ function MonthSpending({ overview, options, step }: MonthSpendingProps) {
   }
   return (
     <CardFrame description={description}>
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-5 set-height:grow">
         <CoverageNote coverage={covered} today={today} />
-        <Tabs defaultValue="share">
+        <Tabs defaultValue="share" className="set-height:grow">
           <TabsList aria-label="Chart type" className="w-full @2xl/card:w-fit">
             <TabsTrigger value="share">Share</TabsTrigger>
             <TabsTrigger value="ranking">Ranking</TabsTrigger>
           </TabsList>
-          <TabsContent value="share">
+          <TabsContent value="share" className="set-height:flex set-height:flex-col">
             {shape.slices.length > 0 ? (
               <CategoryDonutChart shape={shape} period={period} step={step} />
             ) : (
@@ -99,8 +102,9 @@ function MonthSpending({ overview, options, step }: MonthSpendingProps) {
 function CardFrame({ description, children }: { readonly description: string | null; readonly children: ReactNode }) {
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             {cardTitle}
@@ -115,9 +119,10 @@ function CardFrame({ description, children }: { readonly description: string | n
             </Button>
           </CardAction>
         </CardHeader>
-        <CardContent>{children}</CardContent>
-      </Card>
-    </section>
+      }
+    >
+      <CardContent className="set-height:flex set-height:grow set-height:flex-col">{children}</CardContent>
+    </GridCard>
   );
 }
 
@@ -127,10 +132,12 @@ function Failure({ error, onRetry }: { readonly error: Error | null; readonly on
 
 function Loading({ step }: { readonly step: number }) {
   return (
-    <div role="status" aria-busy="true" aria-label={`${cardTitle}, loading`} className="flex flex-col gap-5">
+    <div role="status" aria-busy="true" aria-label={`${cardTitle}, loading`} className="flex flex-col gap-5 set-height:grow">
       <Skeleton className="h-9 w-full @2xl/card:w-80" />
-      <Skeleton className={step <= 0 ? 'h-40 w-full' : step === 1 ? 'h-52 w-full' : 'h-72 w-full'} />
-      <Skeleton className="h-32 w-full" />
+      <Skeleton
+        className={cn('w-full set-height:h-auto set-height:min-h-40 set-height:grow', step <= 0 ? 'h-40' : step === 1 ? 'h-52' : 'h-72')}
+      />
+      <Skeleton className="h-32 w-full set-height:hidden" />
     </div>
   );
 }

@@ -228,9 +228,9 @@ export function NetWorthForecastChart({ history, forecast, heightClassName }: Ne
   const start = forecast.start.netWorthMinor;
 
   return (
-    <div className="flex flex-col gap-3">
-      <div role="img" aria-label={label}>
-        <ChartContainer config={config} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
+    <div className="flex flex-col gap-3 set-height:grow">
+      <div role="img" aria-label={label} className="set-height:flex set-height:grow set-height:flex-col">
+        <ChartContainer fill config={config} aria-hidden="true" className={cn('aspect-auto w-full set-height:min-h-40', heightClassName)}>
           <ComposedChart data={points} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} accessibilityLayer={false}>
             <CartesianGrid vertical={false} stroke="var(--border)" />
             {end === undefined || end.time === todayTime ? null : (
