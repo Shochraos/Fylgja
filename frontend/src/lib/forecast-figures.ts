@@ -21,9 +21,14 @@ export function basisPhrase(basis: SpendingBasis): string {
   return basisPhrases[basis];
 }
 
+/** A length of `months`: `"1 month"`, `"14 months"`. */
+export function monthsText(months: number): string {
+  return months === 1 ? '1 month' : `${months} months`;
+}
+
 /** The summary title for a horizon of `months`: `"Net worth in 12 months"`, `"Net worth in 1 month"`. */
 export function horizonTitle(months: number): string {
-  return months === 1 ? 'Net worth in 1 month' : `Net worth in ${months} months`;
+  return `Net worth in ${monthsText(months)}`;
 }
 
 /**

@@ -17,7 +17,8 @@ import { type CalendarDay, entryKinds, entryName, type ForecastEntry, KindIcon }
 // One day of the forecast calendar in full, whatever the calendar's switch
 // shows. Up to today: the balance, every transaction of the forecast's cash
 // accounts, read while the dialog is open and named as in the calendar, and
-// the planned events. After today: the projected balance and what is scheduled.
+// the planned events. After today: the projected balance, its likely range
+// where the model gives one, and what is scheduled.
 // Only the entries scroll, so the day, its balance and Close stay in view, and
 // long bank text wraps in full.
 
@@ -36,7 +37,7 @@ interface ForecastDayDialogProps {
 export function ForecastDayDialog({ day, today, currency, accounts, open, onOpenChange }: ForecastDayDialogProps) {
   const locale = useLocale();
   const shown = useShownAmount();
-  const { booked, cashMinor, entries } = day;
+  const { booked, cashMinor, range, entries } = day;
   const isToday = day.day === today;
   const words = !booked ? 'Projected balance' : isToday ? 'Balance today' : 'Balance at the end of the day';
   // Today has a balance whether or not the bank was read today.
@@ -52,7 +53,14 @@ export function ForecastDayDialog({ day, today, currency, accounts, open, onOpen
               'No balance for this day.'
             ) : (
               <>
-                {words} <span className="font-medium text-foreground tabular-nums">{shown(cashMinor, currency)}</span>
+                <span className="block">
+                  {words} <span className="font-medium text-foreground tabular-nums">{shown(cashMinor, currency)}</span>
+                </span>
+                {range === null ? null : (
+                  <span className="block tabular-nums">
+                    Likely between {shown(range.lowMinor, currency)} and {shown(range.highMinor, currency)}
+                  </span>
+                )}
               </>
             )}
           </DialogDescription>

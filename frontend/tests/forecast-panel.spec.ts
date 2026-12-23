@@ -157,9 +157,12 @@ test('the slider and the toggle show one horizon, and a slider step or drag save
   await expect(toggle(page).getByRole('radio', { checked: true })).toHaveCount(0);
 });
 
+/** The fixture's assumptions with an average that the user chose. */
+const threeMonthBasis = { ...fixtureAssumptions(today), spendingBasis: '3m' as const };
+
 test('the spending basis lists each basis with its spending and saves a choice with the full assumptions', async ({ page }) => {
   const reads = summaryReads(page);
-  const api = await mockApi(page, forecastApi({ today }).handlers);
+  const api = await mockApi(page, forecastApi({ today, assumptions: threeMonthBasis }).handlers);
   await page.goto('/forecast');
 
   const basis = section(page, 'Spending basis');
@@ -190,7 +193,7 @@ test('the spending basis lists each basis with its spending and saves a choice w
 });
 
 test('a stored basis the history cannot fill shows the basis the figures use', async ({ page }) => {
-  const forecast = fixtureForecast(12, today);
+  const forecast = fixtureForecast(12, today, { assumptions: threeMonthBasis, events: [] });
   // Only one complete month: the stored three months fall back to last month.
   const fallback = {
     ...forecast,
@@ -199,7 +202,7 @@ test('a stored basis the history cannot fill shows the basis the figures use', a
     ),
     basis: 'lastMonth' as const,
   };
-  await mockApi(page, { ...forecastApi({ today }).handlers, 'GET /api/forecast': () => ok(fallback) });
+  await mockApi(page, { ...forecastApi({ today, assumptions: threeMonthBasis }).handlers, 'GET /api/forecast': () => ok(fallback) });
   await page.goto('/forecast');
 
   await expect(basisGroup(page).getByRole('radio', { name: 'Last month', exact: true })).toBeChecked();

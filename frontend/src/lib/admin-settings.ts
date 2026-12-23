@@ -4,7 +4,7 @@ import { api } from './api';
 import { apiError } from './api-errors';
 
 // The instance settings an admin reads and changes: the FinTS product ID,
-// registration and the OIDC provider. A change names only the parts it saves;
+// registration, the forecast model and the OIDC provider. A change names only the parts it saves;
 // the server keeps the rest. A client secret lives only in the variables of the
 // save, which leave the mutation cache as soon as no form shows them (`gcTime: 0`).
 
@@ -23,6 +23,7 @@ export interface OidcInput {
 export interface SettingsChange {
   readonly registrationOpen?: boolean;
   readonly productId?: string;
+  readonly forecastModel?: boolean;
   /** `null` turns OIDC off. */
   readonly oidc?: OidcInput | null;
 }

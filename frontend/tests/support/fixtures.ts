@@ -269,6 +269,7 @@ export const fixtureManualListing: ManualListingResponse = {
 // month it is asked for, so specs that open `/` on any real day get a chart.
 
 const everydayAccountId = '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a';
+const savingsAccountId = 'a2b3c4d5-6e7f-4a8b-9c0d-1e2f3a4b5c6d';
 const lastObserved = '2026-12-14T05:00:30.000Z';
 const lastSynced = '2026-12-14T05:00:40.000Z';
 const eur = (amountMinor: string) => ({ amountMinor, currency: 'EUR' });
@@ -307,7 +308,7 @@ export function fixtureLoginGroup(state: FixtureLoginState = 'synced'): Overview
       {
         ...owned,
         kind: 'account',
-        id: 'a2b3c4d5-6e7f-4a8b-9c0d-1e2f3a4b5c6d',
+        id: savingsAccountId,
         accountKind: 'savings',
         displayName: 'Alpha Savings Account',
         iban: 'DE02120300000000202051',
@@ -564,7 +565,7 @@ export function fixtureFlatCashBalance(month: string, amountMinor: string): Cash
 }
 
 /** The salary the forecast expects on the 27th: the inflow `movementOn` books that day. */
-const salarySourceId = '7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918';
+const salarySourceId = '7e6d5c4b3a294180';
 
 function salaryOn(day: string): ForecastEntry {
   return { day, kind: 'income', name: 'Salary', amountMinor: '210000', accountId: everydayAccountId, sourceId: salarySourceId };
@@ -616,23 +617,56 @@ function bookedDayEntries(month: string, today: string): ReadonlyMap<string, Day
   return byDay;
 }
 
-/** The averages make the fixtures' cash, as before the first run of the model. */
-const fixtureCashMethod: ReadyForecastResponse['cash'] = { method: 'rules', reason: 'none' };
+type CashMethod = ReadyForecastResponse['cash'];
+
+/** The days a path of the model reaches after its last balance day. */
+const pathDays = 180;
+
+/** The model's path from the three months of balances up to the day before `today`, replayed once. */
+export function fixtureModelCash(today: string = todayInBerlin()): Extract<CashMethod, { method: 'model' }> {
+  const through = shiftedDay(today, -1);
+  return {
+    method: 'model',
+    model: 'chronos-3-mini@beab35ff',
+    madeAt: `${today}T04:00:00.000Z`,
+    through,
+    until: shiftedDay(through, pathDays),
+    historyMonths: 3,
+    accuracy: { forecasts: 1, averageMissMinor: '18000' },
+  };
+}
+
+/** What makes the cash under the stored `basis`: the model, or the averages when the user chose one. */
+function cashMethodOf(basis: ForecastAssumptions['spendingBasis'], today: string): CashMethod {
+  return basis === 'automatic' ? fixtureModelCash(today) : { method: 'rules', reason: 'basisChosen' };
+}
+
+/** The likely range around the projected cash of `day`: €6 a day below and €9 above; none without a path or after its end. */
+function rangeOn(day: string, today: string, cash: CashMethod): ForecastDay['range'] {
+  if (cash.method !== 'model' || day > cash.until) return null;
+  const middle = BigInt(projectedOn(day, today));
+  const age = BigInt(dayNumberOf(day) - dayNumberOf(cash.through));
+  return { lowMinor: (middle - 600n * age).toString(), highMinor: (middle + 900n * age).toString() };
+}
 
 /**
  * The days of `month` for the default trend accounts, seen on `today`: up to today the balance of `fixtureCashBalance`
  * (`trendAccountsTotal` today) with the bookings of `fixtureEntries`, then the cash those balances would reach, with
  * the salary on the 27th. `lowest` is the earliest lowest day, after today in today's month. Because `fixtureEntries`
  * moves the later days of today's month to today, today holds far more than five bookings unless the month is nearly
- * over; no other day holds more than two.
+ * over; no other day holds more than two. `cash` says what projects the days, by default the model with its range.
  */
-export function fixtureForecastDays(month: string, today: string = todayInBerlin()): ForecastDaysResponse {
+export function fixtureForecastDays(
+  month: string,
+  today: string = todayInBerlin(),
+  cash: CashMethod = fixtureModelCash(today),
+): ForecastDaysResponse {
   const cashOn = (day: string) => (day > today ? projectedOn(day, today) : balanceOn(day, today));
   const booked = bookedDayEntries(month, today);
   const days = daysOf(month).map((day): ForecastDay => {
     const expected = day.endsWith('-27') ? [salaryOn(day)] : [];
     const entries = day > today ? expected : (booked.get(day) ?? []);
-    return { day, booked: day <= today, cashMinor: cashOn(day), range: null, entries };
+    return { day, booked: day <= today, cashMinor: cashOn(day), range: day > today ? rangeOn(day, today, cash) : null, entries };
   });
   let lowest: { day: string; amountMinor: string } | null = null;
   for (const { day, booked: past, cashMinor } of days) {
@@ -640,7 +674,7 @@ export function fixtureForecastDays(month: string, today: string = todayInBerlin
     if (lowest === null || BigInt(cashMinor) < BigInt(lowest.amountMinor)) lowest = { day, amountMinor: cashMinor };
   }
   const startMinor = cashOn(shiftedDay(`${month}-01`, -1));
-  return { status: 'ready', currency: 'EUR', month, cash: fixtureCashMethod, startMinor, days, lowest };
+  return { status: 'ready', currency: 'EUR', month, cash, startMinor, days, lowest };
 }
 
 /** The next five salaries from tomorrow on, the first of them the next income. */
@@ -798,6 +832,63 @@ function projectedMonths(months: number, today: string, settings: FixtureForecas
 /** The month of the earliest day a trend account is covered from: the first one the calendar reaches. */
 const fixtureFirstMonth = (trendAccounts.flatMap(({ coveredFrom }) => coveredFrom ?? []).sort()[0] ?? '').slice(0, 7);
 
+/** The salary as the forecast lists it: the one monthly payment of the default fixture. */
+const salaryPayment: ReadyForecastResponse['recurring'][number] = {
+  id: salarySourceId,
+  accountId: everydayAccountId,
+  kind: 'income',
+  name: 'Salary',
+  amountMinor: '210000',
+  dayOfMonth: 27,
+  cash: true,
+  choice: null,
+};
+
+/** Monthly payments in the API's order, with a long payee name, a dismissed one and one that leaves an account outside the cash. */
+export const fixturePayments: ReadyForecastResponse['recurring'] = [
+  {
+    id: '1f0e9d8c7b6a5948',
+    accountId: everydayAccountId,
+    kind: 'payment',
+    name: 'Rent',
+    amountMinor: '-90000',
+    dayOfMonth: 1,
+    cash: true,
+    choice: null,
+  },
+  {
+    id: '2a1b0c9d8e7f6a5b',
+    accountId: everydayAccountId,
+    kind: 'payment',
+    name: 'Old gym',
+    amountMinor: '-2500',
+    dayOfMonth: 3,
+    cash: true,
+    choice: 'dismissed',
+  },
+  {
+    id: '3b2c1d0e9f8a7b6c',
+    accountId: savingsAccountId,
+    kind: 'payment',
+    name: 'Savings plan',
+    amountMinor: '-15000',
+    dayOfMonth: 5,
+    cash: false,
+    choice: null,
+  },
+  {
+    id: '4c3d2e1f0a9b8c7d',
+    accountId: everydayAccountId,
+    kind: 'payment',
+    name: 'Testversicherung Household and Liability Insurance AG',
+    amountMinor: '-4210',
+    dayOfMonth: 20,
+    cash: true,
+    choice: null,
+  },
+  { ...salaryPayment, choice: 'confirmed' },
+];
+
 /** What the forecast reads besides the movement: the stored assumptions and planned events. */
 export interface FixtureForecastSettings {
   readonly assumptions: ForecastAssumptions;
@@ -805,12 +896,12 @@ export interface FixtureForecastSettings {
 }
 
 /**
- * The default assumptions seen on `today`: the stored default basis (3 months), no income set, a 5 % return, and a
+ * The default assumptions seen on `today`: the automatic basis, no income set, a 5 % return, and a
  * cash warning on the next €100 above the lowest cash of the current and the next month, so exactly the month with
  * that low (each later month's low lies higher) is below the warning.
  */
 export function fixtureAssumptions(today: string = todayInBerlin()): ForecastAssumptions {
-  const base: ForecastAssumptions = { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '5', cashWarningMinor: null };
+  const base: ForecastAssumptions = { spendingBasis: 'automatic', monthlyIncomeMinor: null, investmentReturn: '5', cashWarningMinor: null };
   const lows = projectedMonths(1, today, { assumptions: base, events: [] }).months.map(({ cashLow }) => BigInt(cashLow.amountMinor));
   let low = trendAccountsTotal;
   for (const [index, amount] of lows.entries()) if (index === 0 || amount < low) low = amount;
@@ -846,7 +937,7 @@ export function fixtureForecast(
       cashMinor: trendAccountsTotal.toString(),
       investmentsMinor: startInvestments.toString(),
     },
-    cash: fixtureCashMethod,
+    cash: cashMethodOf(assumptions.spendingBasis, today),
     missing: [],
     bases: fixtureBases,
     basis,
@@ -864,18 +955,7 @@ export function fixtureForecast(
       investmentGrowthMinor: horizon.investmentGrowthMinor,
       lowestCash: projected.lowest ?? { day: today, amountMinor: trendAccountsTotal.toString() },
     },
-    recurring: [
-      {
-        id: salarySourceId,
-        accountId: everydayAccountId,
-        kind: 'income',
-        name: 'Salary',
-        amountMinor: '210000',
-        dayOfMonth: 27,
-        cash: true,
-        choice: null,
-      },
-    ],
+    recurring: [salaryPayment],
     plannedEvents: [...events].sort(byDayThenName),
   };
 }
@@ -930,7 +1010,7 @@ export type UncategorizedIncome = SpendingResponse['uncategorizedIncome'][number
 export type MonthlySpendingResponse = InferResponseType<Api['api']['spending']['monthly']['$get'], 200>;
 
 const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' };
-const savings = { id: 'a2b3c4d5-6e7f-4a8b-9c0d-1e2f3a4b5c6d', displayName: 'Alpha Savings Account' };
+const savings = { id: savingsAccountId, displayName: 'Alpha Savings Account' };
 const joint = { id: 'c4d5e6f7-8a9b-4c0d-9e2f-3a4b5c6d7e8f', displayName: 'Alpha Joint Account' };
 
 /**

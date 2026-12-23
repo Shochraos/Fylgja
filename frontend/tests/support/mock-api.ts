@@ -1,6 +1,7 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import { todayInBerlin } from '../../src/lib/berlin-day';
 import type { CategorySorting } from '../../src/lib/category-sorting';
+import type { ForecastModel } from '../../src/lib/forecast-model';
 import type { HistoryImport } from '../../src/lib/history-import';
 import type { CategoriesViewOptions, DashboardViewOptions, ForecastViewOptions } from '../../src/lib/view-options';
 import {
@@ -186,6 +187,7 @@ export const defaultMockApi: MockApi = {
   'GET /api/net-worth/history': () => ok(fixtureNetWorthHistory satisfies NetWorthHistoryResponse),
   'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? todayInBerlin().slice(0, 7))),
   'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming()),
+  'GET /api/forecast/model': () => ok({ enabled: true, running: false, failed: false } satisfies ForecastModel),
   'GET /api/categories/sorting': () =>
     ok({
       enabled: true,
