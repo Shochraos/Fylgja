@@ -737,7 +737,7 @@ Every card stands in the same shell, `GridCard.tsx`. At a set height its header 
 
 **Edit mode** keeps a draft that the page holds while it is mounted:
 
-- **Start** on the ten columns gives each card without a height the rows that hold it (`use-settled-heights.ts`), so from then on a new width leaves its height alone. In one column the cards get no heights.
+- **Start** on the ten columns gives each card without a height the rows that hold it (`use-settled-heights.ts`), so from then on a new width leaves its height alone. In one column the cards get no heights. The measured heights reach the draft only with the first edit on the ten columns, so an edit of the one-column order alone saves none.
 - **Done** after an edit saves the cards the grid shows, in the row slots they show at, with the whole view options once through `lib/view-options.ts`. Without an edit it only leaves edit mode, so a never-edited page keeps `layout: null`.
 - **Reset layout** saves `layout: null` at once.
 - **Cancel** or leaving the page drops the draft.
@@ -750,7 +750,7 @@ The controls of edit mode, in `components/layout/` unless a path is given:
 | `LayoutToolbar.tsx` | Holds Add card, Reset layout, Cancel, Done and the live region. Add card shows only while the page has a card left to add, also when the page is full; the dialog then says that a card has to go first. |
 | `CardEditControls.tsx` | Puts a bar with the move handle and the `CardMenu.tsx` menu above each card, whose content is inert. On the ten columns the bar stands in the gap above the card, so cards that line up while editing still do after Done. |
 | `ResizeHandle.tsx` | The two handles on the ten columns. The one on the right edge changes only the width (drag, or Left and Right), the one on the bottom edge only the height (drag, or Up and Down). |
-| `content-rows.ts` | Measures how many rows a card's content needs, for Fit to content in the menu and for the start of edit mode. |
+| `use-content-rows.ts` | Measures how many rows a card needs to show everything, for Fit to content in the menu. The card renders once in its full form for that, before the browser paints. |
 | `grid-edits.ts` | Turns drags into edits. |
 | `use-grid-dialogs.tsx` | Holds Add card (`AddCardDialog.tsx`) and the dialog that changes a bound card's item (`ChangeItemDialog.tsx`). Both choose an item with `ItemPicker.tsx`. |
 | `card-edit.ts` | What the edit controls share: the cards being edited, their names and the way an edit reaches the draft. |
