@@ -66,6 +66,7 @@ export const fixtureAdminSettings: AdminSettingsResponse = {
   registrationOpen: false,
   oidc: null,
   productId: 'FYLGJA-TEST',
+  forecastModel: true,
   publicUrl: 'https://finance.example.test',
 };
 

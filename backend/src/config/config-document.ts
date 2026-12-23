@@ -1,7 +1,7 @@
 import type { OidcSettings } from '../auth/auth-store';
 import { parseOidcClientId, parseOidcIssuer, parseOidcLabel } from '../auth/oidc-fields';
 import { isValidProductId } from '../banking/fints/ing-profile';
-import type { AppConfig } from './app-config';
+import { type AppConfig, defaultAppConfig } from './app-config';
 
 export type ConfigPath =
   | 'version'
@@ -9,6 +9,8 @@ export type ConfigPath =
   | 'fints.productId'
   | 'registration'
   | 'registration.open'
+  | 'forecast'
+  | 'forecast.model'
   | 'oidc'
   | 'oidc.issuer'
   | 'oidc.clientId'
@@ -30,6 +32,7 @@ const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]
 const sectionKeys: Readonly<Record<string, readonly string[]>> = {
   fints: ['productId'],
   registration: ['open'],
+  forecast: ['model'],
   oidc: ['issuer', 'clientId', 'label', 'clientSecret'],
 };
 const topLevelKeys = ['version', ...Object.keys(sectionKeys)];
@@ -59,7 +62,7 @@ function required<T>(value: T | undefined, path: ConfigPath): T {
   return value;
 }
 
-function section(document: Mapping, path: 'fints' | 'registration'): Mapping {
+function section(document: Mapping, path: 'fints' | 'registration' | 'forecast'): Mapping {
   const value = document[path];
   if (!isMapping(value)) throw new InvalidValue(path);
   return value;
@@ -94,10 +97,16 @@ function oidcSettings(document: Mapping): OidcSettings | null {
   return { issuer, clientId, clientSecretCiphertext, label };
 }
 
+/** Release 1.1 wrote files without this section. */
+function forecastModel(document: Mapping): boolean {
+  if (!('forecast' in document)) return defaultAppConfig.forecastModel;
+  return booleanAt(section(document, 'forecast'), 'model', 'forecast.model');
+}
+
 function appConfig(document: Mapping): AppConfig {
   const fintsProductId = productId(document);
   const registrationOpen = booleanAt(section(document, 'registration'), 'open', 'registration.open');
-  return { productId: fintsProductId, registrationOpen, oidc: oidcSettings(document) };
+  return { productId: fintsProductId, registrationOpen, forecastModel: forecastModel(document), oidc: oidcSettings(document) };
 }
 
 function parsedYaml(text: string): unknown {
@@ -128,6 +137,7 @@ export function serializeConfigDocument(config: AppConfig): string {
     version: supportedVersion,
     fints: { productId: config.productId },
     registration: { open: config.registrationOpen },
+    forecast: { model: config.forecastModel },
     oidc:
       oidc === null
         ? null

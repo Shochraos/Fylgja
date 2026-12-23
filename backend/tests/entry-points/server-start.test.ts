@@ -25,7 +25,7 @@ import { unusedDatabase } from '../fixtures/unused-database';
 
 const script = fileURLToPath(new URL('../../scripts/serve.ts', import.meta.url));
 const requestIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const canonicalDefault = 'version: 1\nfints:\n  productId: null\nregistration:\n  open: false\noidc: null\n';
+const canonicalDefault = 'version: 1\nfints:\n  productId: null\nregistration:\n  open: false\nforecast:\n  model: true\noidc: null\n';
 
 let folder: string;
 let configPath: string;

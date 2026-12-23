@@ -15,6 +15,7 @@ export const settingsBody = z.strictObject({
   registrationOpen: z.boolean().optional(),
   oidc: oidcBody.nullable().optional(),
   productId: z.string().nullable().optional(),
+  forecastModel: z.boolean().optional(),
 });
 
 export const adminUserResponse = z.object({
@@ -36,5 +37,6 @@ export const adminSettingsResponse = z.object({
   registrationOpen: z.boolean(),
   oidc: z.object({ issuer: z.string(), clientId: z.string(), label: z.string(), clientSecretSet: z.boolean() }).nullable(),
   productId: z.string().nullable(),
+  forecastModel: z.boolean(),
   publicUrl: z.string().nullable(),
 });

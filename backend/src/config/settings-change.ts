@@ -3,6 +3,7 @@ import type { AppConfig } from './app-config';
 
 export interface SettingsChange {
   readonly registrationOpen?: boolean;
+  readonly forecastModel?: boolean;
   readonly oidc?: OidcPlan;
   readonly productId?: string | null;
 }
@@ -17,6 +18,7 @@ export async function changedConfig(
   return {
     productId: change.productId === undefined ? current.productId : change.productId,
     registrationOpen: change.registrationOpen ?? current.registrationOpen,
+    forecastModel: change.forecastModel ?? current.forecastModel,
     oidc,
   };
 }

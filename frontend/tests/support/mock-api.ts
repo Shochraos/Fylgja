@@ -710,6 +710,7 @@ export function adminSettingsApi(
       const change = body as {
         registrationOpen?: boolean;
         productId?: string;
+        forecastModel?: boolean;
         oidc?: { issuer: string; clientId: string; label: string; clientSecret?: string } | null;
       };
       const oidc =
@@ -722,6 +723,7 @@ export function adminSettingsApi(
         ...settings,
         ...(change.registrationOpen === undefined ? {} : { registrationOpen: change.registrationOpen }),
         ...(change.productId === undefined ? {} : { productId: change.productId }),
+        ...(change.forecastModel === undefined ? {} : { forecastModel: change.forecastModel }),
         oidc,
       };
       return reply;

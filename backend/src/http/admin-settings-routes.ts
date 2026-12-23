@@ -19,11 +19,12 @@ interface SettingsUpdate {
   readonly registrationOpen?: boolean;
   readonly oidc?: OidcUpdate | null;
   readonly productId?: string | null;
+  readonly forecastModel?: boolean;
 }
 
 type Body = Readonly<Record<string, unknown>>;
 
-const updatableKeys = new Set(['registrationOpen', 'oidc', 'productId']);
+const updatableKeys = new Set(['registrationOpen', 'oidc', 'productId', 'forecastModel']);
 
 function parseProductId(value: unknown): string | null | 'invalidRequest' {
   if (value === null) return null;
@@ -32,8 +33,9 @@ function parseProductId(value: unknown): string | null | 'invalidRequest' {
 
 export function parseSettingsUpdate(body: Body): SettingsUpdate | 'invalidRequest' {
   if (Object.keys(body).some((key) => !updatableKeys.has(key))) return 'invalidRequest';
-  const { registrationOpen } = body;
+  const { registrationOpen, forecastModel } = body;
   if (registrationOpen !== undefined && typeof registrationOpen !== 'boolean') return 'invalidRequest';
+  if (forecastModel !== undefined && typeof forecastModel !== 'boolean') return 'invalidRequest';
   const oidc = body.oidc === undefined ? undefined : parseOidcUpdate(body.oidc);
   const productId = body.productId === undefined ? undefined : parseProductId(body.productId);
   if (oidc === 'invalidRequest' || productId === 'invalidRequest') return 'invalidRequest';
@@ -41,6 +43,7 @@ export function parseSettingsUpdate(body: Body): SettingsUpdate | 'invalidReques
     ...(registrationOpen === undefined ? {} : { registrationOpen }),
     ...(oidc === undefined ? {} : { oidc }),
     ...(productId === undefined ? {} : { productId }),
+    ...(forecastModel === undefined ? {} : { forecastModel }),
   };
 }
 
@@ -83,6 +86,7 @@ export function createAdminSettingsRoutes(context: AppContext) {
             registrationOpen: config.registrationOpen,
             oidc: await oidcJson(context, config.oidc),
             productId: config.productId,
+            forecastModel: config.forecastModel,
             publicUrl: context.settings.publicUrl?.origin ?? null,
           },
           200,
@@ -92,7 +96,7 @@ export function createAdminSettingsRoutes(context: AppContext) {
     .put(
       '/',
       describeRoute({
-        summary: 'Change registration, the OIDC provider and the FinTS product ID',
+        summary: 'Change registration, the OIDC provider, the FinTS product ID and the switch for the forecast model',
         requestBody: requiredJsonBody,
         responses: {
           204: { description: 'Settings saved' },

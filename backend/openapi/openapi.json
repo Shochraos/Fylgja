@@ -2517,6 +2517,9 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "forecastModel": {
+                      "type": "boolean"
+                    },
                     "oidc": {
                       "anyOf": [
                         {
@@ -2568,6 +2571,7 @@
                     "registrationOpen",
                     "oidc",
                     "productId",
+                    "forecastModel",
                     "publicUrl"
                   ],
                   "type": "object"
@@ -2632,6 +2636,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "forecastModel": {
+                    "type": "boolean"
+                  },
                   "oidc": {
                     "anyOf": [
                       {
@@ -2796,7 +2803,7 @@
             "description": "oidcDiscoveryFailed"
           }
         },
-        "summary": "Change registration, the OIDC provider and the FinTS product ID"
+        "summary": "Change registration, the OIDC provider, the FinTS product ID and the switch for the forecast model"
       }
     },
     "/api/admin/users": {
