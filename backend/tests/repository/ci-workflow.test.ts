@@ -37,6 +37,8 @@ const containerJobs = ['docker', 'podman'];
 const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
 const askCategoryModel = `-c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.categories' < ml/tests/category-request.json)"`;
 const seeThreeAnswers = `jq -e '.answers | length == 3' <<<"$answer"`;
+const askBalanceModel = `-c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.balances' < ml/tests/balance-request.json)"`;
+const seeTwoPaths = `jq -e '.paths | length == 2 and all(.middle | length == 180)' <<<"$answer"`;
 const stepsOf = (name: string) => workflow.jobs[name]?.steps ?? [];
 const runOf = (name: string, step: string) => stepsOf(name).find((item) => item.name === step)?.run ?? '';
 const linesOf = (name: string, step: string) => runOf(name, step).split('\n');
@@ -133,6 +135,7 @@ test('the backend job checks the Python part in its locked environment before th
   const python = steps.filter((step) => step['working-directory'] === 'ml');
   expect(python.map((step) => step.run)).toEqual([
     'uv sync --locked',
+    './fetch-model.sh .venv/share/chronos-3-mini',
     'uv run --locked ruff format --check .',
     'uv run --locked ruff check .',
     'uv run --locked python -m unittest discover -s tests -t .',
@@ -209,14 +212,21 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(run).not.toMatch(/\bcat\b|--verbose|--trace|\bset -[a-z]*x|\bcurl\b[^\n]* -[a-zA-Z]*v\b/);
   });
 
-  test('asks the category model right after the image is built and gets every answer', () => {
+  test('asks both models right after the image is built and gets every answer', () => {
+    const steps = ['Build the image', 'Ask the category model in the image', 'Ask the balance model in the image'];
     const names = stepsOf(name).map((step) => step.name);
-    expect(names.indexOf('Ask the category model in the image')).toBe(names.indexOf('Build the image') + 1);
-    expect(linesOf(name, 'Ask the category model in the image').filter((line) => line !== '')).toEqual([
-      'set -euo pipefail',
-      `answer="$(${name} compose run --rm -T --no-deps --entrypoint sh app ${askCategoryModel}`,
-      seeThreeAnswers,
-    ]);
+    const start = names.indexOf('Build the image');
+    expect(names.slice(start, start + steps.length)).toEqual(steps);
+    for (const [step, ask, see] of [
+      [steps[1], askCategoryModel, seeThreeAnswers],
+      [steps[2], askBalanceModel, seeTwoPaths],
+    ]) {
+      expect(linesOf(name, step ?? '').filter((line) => line !== '')).toEqual([
+        'set -euo pipefail',
+        `answer="$(${name} compose run --rm -T --no-deps --entrypoint sh app ${ask}`,
+        see ?? '',
+      ]);
+    }
   });
 
   test('starts the API server on the empty database right after the image checks and sees no account after setup', () => {
@@ -274,7 +284,14 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(runOf(name, steps[2] ?? '')).toContain(
       `test "$(${name} compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100\ntest -d user-postgres/18`,
     );
-    expect(runOf(name, steps[2] ?? '')).toContain(`answer="$(${name} compose exec -T app sh ${askCategoryModel}\n${seeThreeAnswers}`);
+    expect(runOf(name, steps[2] ?? '').trimEnd()).toEndWith(
+      [
+        `answer="$(${name} compose exec -T app sh ${askCategoryModel}`,
+        seeThreeAnswers,
+        `answer="$(${name} compose exec -T app sh ${askBalanceModel}`,
+        seeTwoPaths,
+      ].join('\n'),
+    );
   });
 
   test('starts its own PostgreSQL server from the pinned image with the password passed through the environment', () => {

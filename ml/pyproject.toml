@@ -1,9 +1,9 @@
 [project]
 name = "fylgja-ml"
 version = "0.0.0"
-description = "Fylgja's category model, started by the backend for one run at a time"
+description = "Fylgja's category and balance models, started by the backend for one run at a time"
 requires-python = "==3.13.*"
-dependencies = ["numpy==2.5.5", "scikit-learn==1.10.0"]
+dependencies = ["chronos-forecasting==3.0.0", "numpy==2.5.5", "scikit-learn==1.10.0", "torch==2.16.0"]
 
 [dependency-groups]
 dev = ["ruff==0.17.4"]
@@ -12,8 +12,17 @@ dev = ["ruff==0.17.4"]
 requires = ["uv_build>=0.13.7,<0.14"]
 build-backend = "uv_build"
 
+# PyPI's torch for Linux brings the CUDA libraries, which nothing here uses.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
 [tool.uv]
-# The backend starts Python with -B, so an environment without bytecode would compile scikit-learn again in every run.
+# The backend starts Python with -B, so an environment without bytecode would compile the libraries again in every run.
 compile-bytecode = true
 
 [tool.ruff]
