@@ -1,13 +1,10 @@
 import { CheckIcon, EllipsisIcon, RotateCcwIcon, Undo2Icon, XIcon } from 'lucide-react';
 import { type RefObject, useId, useLayoutEffect, useRef } from 'react';
-import { FailureAlert } from '@/components/auth/FailureAlert';
 import { RowMenuAction } from '@/components/settings/banks/RowMenuAction';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item';
-import { reasonOf } from '@/lib/api-errors';
-import { messageFor } from '@/lib/auth-messages';
 import type { ReadyForecast } from '@/lib/forecast-reads';
 import { type MonthlyPayment, type RecurringChoice, useChoosePayment, useShownPayments } from '@/lib/recurring-choices';
 import { useShownChange } from '@/lib/shown-amount';
@@ -21,7 +18,7 @@ import { cn } from '@/lib/utils';
 export function MonthlyPayments({ forecast }: { readonly forecast: ReadyForecast }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const { choose, error } = useChoosePayment();
+  const { mutateAsync } = useChoosePayment();
   const payments = useShownPayments(forecast.recurring.filter(({ cash }) => cash));
   const listed = [...payments.filter(({ choice }) => choice !== 'dismissed'), ...payments.filter(({ choice }) => choice === 'dismissed')];
   const follow = useMenuFocus(
@@ -32,7 +29,6 @@ export function MonthlyPayments({ forecast }: { readonly forecast: ReadyForecast
 
   return (
     <PagePanelSection title="Monthly payments" headingRef={heading}>
-      {error === null ? null : <FailureAlert message={messageFor(reasonOf(error))} />}
       {listed.length === 0 ? (
         <p className="text-sm text-muted-foreground">No monthly payments found</p>
       ) : (
@@ -42,7 +38,7 @@ export function MonthlyPayments({ forecast }: { readonly forecast: ReadyForecast
               key={payment.id}
               payment={payment}
               currency={forecast.currency}
-              onChoose={(choice) => follow(payment.id, choose({ id: payment.id, choice }))}
+              onChoose={(choice) => follow(payment.id, mutateAsync({ id: payment.id, name: paymentName(payment), choice }))}
             />
           ))}
         </ul>
@@ -90,6 +86,11 @@ function useMenuFocus(heading: RefObject<HTMLElement | null>, list: RefObject<HT
   };
 }
 
+/** What the list calls a payment. */
+function paymentName({ name }: MonthlyPayment): string {
+  return name === '' ? 'No description' : name;
+}
+
 /** What a row says under the payment's name. */
 function paymentLine({ dayOfMonth, choice }: MonthlyPayment): string {
   if (choice === 'dismissed') return 'Dismissed';
@@ -106,7 +107,7 @@ function PaymentRow({ payment, currency, onChoose }: PaymentRowProps) {
   const titleId = useId();
   const shownChange = useShownChange();
   const { amountMinor, choice } = payment;
-  const name = payment.name === '' ? 'No description' : payment.name;
+  const name = paymentName(payment);
   const dismissed = choice === 'dismissed';
   return (
     <li aria-labelledby={titleId}>

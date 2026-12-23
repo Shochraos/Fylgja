@@ -1,9 +1,11 @@
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { api } from './api';
-import { apiError } from './api-errors';
+import { apiError, reasonOf } from './api-errors';
+import { messageFor } from './auth-messages';
 import { forecastQueryKey } from './dashboard-reads';
 import type { ReadyForecast } from './forecast-reads';
+import { isSessionReason } from './session';
+import { showToast } from './toast';
 
 // The user's choices on the monthly payments that the forecast detected. Each
 // one reads every forecast read again, so the calendar, Coming up and the
@@ -15,6 +17,8 @@ export type RecurringChoice = MonthlyPayment['choice'];
 interface ChoiceWrite {
   /** The ID of the payment. */
   readonly id: string;
+  /** The payment as the list calls it. */
+  readonly name: string;
   /** `null` takes the choice back. */
   readonly choice: RecurringChoice;
 }
@@ -25,20 +29,10 @@ const jsonHeaders = { headers: { 'Content-Type': 'application/json' } };
 
 const choiceWriteKey = ['recurring-choice'] as const;
 
-interface ChoiceFailure {
-  /** The ID of the payment whose choice was not saved. */
-  readonly id: string;
-  readonly error: Error;
-}
-
-/**
- * Saves a choice, one at a time, so the later of two quick ones on a payment stays. `error` is that of the newest failed
- * write since the list opened, until a later choice on the same payment is saved.
- */
+/** Saves a choice, one at a time, so the later of two quick ones on a payment stays. A failure shows as a toast. */
 export function useChoosePayment() {
   const queryClient = useQueryClient();
-  const [failure, setFailure] = useState<ChoiceFailure | null>(null);
-  const { mutateAsync } = useMutation({
+  return useMutation({
     mutationKey: choiceWriteKey,
     scope: { id: 'recurring-choice' },
     mutationFn: async ({ id, choice }: ChoiceWrite): Promise<void> => {
@@ -51,15 +45,17 @@ export function useChoosePayment() {
       if (choice === null && error.reason === 'notFound') return;
       throw error;
     },
-    onSuccess: (_data, { id }) => setFailure((current) => (current?.id === id ? null : current)),
-    onError: (error, { id }) => setFailure({ id, error }),
+    onError: (error, { name }) => {
+      const reason = reasonOf(error);
+      if (isSessionReason(reason)) return;
+      showToast({ title: `${name} was not changed. ${messageFor(reason)}`, tone: 'failure' });
+    },
     onSettled: (_data, error) => {
       const read = queryClient.invalidateQueries({ queryKey: forecastQueryKey });
       // The write stays pending until the forecast has answered with the choice; a failure shows at once.
       return error === null ? read : undefined;
     },
   });
-  return { choose: mutateAsync, error: failure?.error ?? null };
 }
 
 /** `payments` with the choices still being saved in place. */

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { formatAmount } from '../src/lib/format';
-import { fixtureMe, fixturePayments } from './support/fixtures';
+import { fixtureMe, fixtureModelCash, fixturePayments } from './support/fixtures';
 import { type ForecastModelApi, type ForecastModelApiOptions, forecastModelApi } from './support/forecast-model-api';
 import { type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
@@ -27,6 +27,15 @@ const choices = (writes: readonly MockRequest[]) =>
   writes
     .filter(({ path }) => path.startsWith('/api/forecast/recurring/'))
     .map(({ method, path, body }) => [method, path.split('/').at(-1), body]);
+
+const toast = (page: Page) => page.getByRole('region', { name: /^Notifications/ }).getByRole('listitem');
+
+/** Gives the forecast a new path, so that the page shows when it has read the forecast again after a write. */
+function changeForecast(api: ForecastModelApi) {
+  api.startSyncRun();
+  api.endRun({ ...fixtureModelCash(today), historyMonths: 14 });
+}
+const forecastReadAgain = (page: Page) => expect(panel(page).getByText('Model from 14 months of balances', { exact: true })).toBeVisible();
 
 /** A wait that lasts until the test releases it. */
 function hold() {
@@ -151,10 +160,11 @@ test('a payment that leaves the list with its choice hands the focus to the next
 
 test('a user who clicks elsewhere while a choice is being saved keeps the focus there', async ({ page }) => {
   const { held, release } = hold();
-  const { api } = await openPanel(page, {}, ({ handlers }) => ({
+  const { api } = await openPanel(page, {}, (model) => ({
     'DELETE /api/forecast/recurring/:id': async (request) => {
       await held;
-      return handlers['DELETE /api/forecast/recurring/:id']?.(request) ?? internalError;
+      changeForecast(model);
+      return model.handlers['DELETE /api/forecast/recurring/:id']?.(request) ?? internalError;
     },
   }));
   const menuFocused = () => page.evaluate(() => document.activeElement?.getAttribute('data-payment') ?? null);
@@ -165,60 +175,54 @@ test('a user who clicks elsewhere while a choice is being saved keeps the focus 
   await row(page, 'Rent').getByText('Day 1', { exact: true }).click();
   expect(await menuFocused()).toBeNull();
   release();
-  await expect.poll(() => api.payments().find(({ name }) => name === 'Salary')?.choice).toBeNull();
-  await page.waitForTimeout(500);
+  await forecastReadAgain(page);
+  expect(api.payments().find(({ name }) => name === 'Salary')?.choice).toBeNull();
   expect(await menuFocused()).toBeNull();
 });
 
-/** Holds the write that dismisses Rent until `release`; it then fails while `failing`. */
+/** Holds the write that dismisses Rent until `release`; it then fails. */
 function heldRent() {
   const { held, release } = hold();
-  const state = { failing: true };
-  const overrides = ({ handlers }: ForecastModelApi): MockApi => ({
+  const overrides = (model: ForecastModelApi): MockApi => ({
     'PUT /api/forecast/recurring/:id': async (request) => {
-      if (request.params.id === idOf('Rent') && state.failing) {
-        await held;
-        return internalError;
-      }
-      return handlers['PUT /api/forecast/recurring/:id']?.(request) ?? internalError;
+      if (request.params.id !== idOf('Rent')) return model.handlers['PUT /api/forecast/recurring/:id']?.(request) ?? internalError;
+      await held;
+      return internalError;
+    },
+    'DELETE /api/forecast/recurring/:id': (request) => {
+      changeForecast(model);
+      return model.handlers['DELETE /api/forecast/recurring/:id']?.(request) ?? internalError;
     },
   });
-  return { state, release, overrides };
+  return { release, overrides };
 }
+const rentFailed = `Rent was not changed. ${messageFor('internalError')}`;
 
-test('a choice shows at once and goes back with its message when the write fails, until that payment is saved', async ({ page }) => {
-  const { state, release, overrides } = heldRent();
+test('a choice shows at once and goes back with a toast when the write fails, also with another choice behind it', async ({ page }) => {
+  const { release, overrides } = heldRent();
   const { api } = await openPanel(page, {}, overrides);
-  const alert = section(page).getByRole('alert');
-  const saved = (name: string) => api.payments().find((payment) => payment.name === name)?.choice;
   await choose(page, 'Rent', 'Dismiss');
   await expect(names(page)).toHaveText([insurance, 'Salary', 'Rent', 'Old gym']);
   // This one waits behind the dismissal and succeeds after it has failed.
   await choose(page, insurance, 'Confirm');
   release();
-  await expect(alert).toHaveText(messageFor('internalError'));
-  await expect.poll(() => saved(insurance)).toBe('confirmed');
+  await expect(toast(page).getByText(rentFailed, { exact: true })).toBeVisible();
   await expect(names(page)).toHaveText(['Rent', insurance, 'Salary', 'Old gym']);
   await expect(row(page, 'Rent').getByText('Day 1', { exact: true })).toBeVisible();
-  await page.waitForTimeout(300);
-  await expect(alert).toHaveText(messageFor('internalError'));
-
-  state.failing = false;
-  await choose(page, 'Rent', 'Dismiss');
-  await expect.poll(() => saved('Rent')).toBe('dismissed');
-  await expect(alert).toHaveCount(0);
+  await expect.poll(() => api.payments().find(({ name }) => name === insurance)?.choice).toBe('confirmed');
 });
 
-test('Restore right after a dismissal that fails leaves no choice and no message', async ({ page }) => {
+test('Restore right after a dismissal that fails reports the dismissal only and leaves no choice', async ({ page }) => {
   const { release, overrides } = heldRent();
   const { writes } = await openPanel(page, {}, overrides);
   await choose(page, 'Rent', 'Dismiss');
   await expect(row(page, 'Rent').getByText('Dismissed', { exact: true })).toBeVisible();
   await choose(page, 'Rent', 'Restore');
   release();
-  await expect.poll(() => choices(writes).map(([method]) => method)).toEqual(['PUT', 'DELETE']);
-  await page.waitForTimeout(300);
-  await expect(section(page).getByRole('alert')).toHaveCount(0);
+  await expect(toast(page).getByText(rentFailed, { exact: true })).toBeVisible();
+  await forecastReadAgain(page);
+  expect(choices(writes).map(([method]) => method)).toEqual(['PUT', 'DELETE']);
+  await expect(toast(page).getByText(messageFor('notFound'))).toHaveCount(0);
   await expect(row(page, 'Rent').getByText('Day 1', { exact: true })).toBeVisible();
   await expect(menuOf(page, 'Rent')).toBeFocused();
 });
