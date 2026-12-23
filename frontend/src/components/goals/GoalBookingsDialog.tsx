@@ -13,9 +13,9 @@ import { type Goal, type GoalBooking, goalBookingsPerPage, useGoalBookings } fro
 import { useMatchGoal, useTagBookings } from '@/lib/goal-writes';
 import { GoalBookingRow, type TagAction } from './GoalBookingRow';
 
-// The bookings tagged to one goal, a page at a time. Tags the rule set can be
-// confirmed, every tag can be removed, and the rule can be run by hand. An
-// archived goal takes no tags, so its bookings are only listed.
+// The bookings tagged to one goal, a page at a time. Automatic tags can be
+// confirmed, every tag can be removed, and more bookings can be searched for.
+// An archived goal takes no tags, so its bookings are only listed.
 
 interface GoalBookingsDialogProps {
   readonly goal: Goal;
@@ -133,7 +133,7 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
       </DialogHeader>
       {goal.archived ? null : (
         <FindMatches
-          known={goal.rule === 'active'}
+          known={goal.automatic === 'active'}
           busy={busy}
           running={match.isPending}
           found={match.data}
@@ -155,7 +155,7 @@ function GoalBookings({ goal }: { readonly goal: Goal }) {
 }
 
 interface FindMatchesProps {
-  /** The rule knows a payment from the user's own tags. */
+  /** The user has tagged enough bookings for more to be found. */
   readonly known: boolean;
   readonly busy: boolean;
   readonly running: boolean;
@@ -169,7 +169,7 @@ function foundText(found: number): string {
   return `${found} ${found === 1 ? 'booking' : 'bookings'} tagged`;
 }
 
-/** Runs the rule by hand and says what it found, or says what the rule needs first. */
+/** Searches for more bookings and says how many it tagged, or says what the search needs first. */
 function FindMatches({ known, busy, running, found, onFind }: FindMatchesProps) {
   if (!known) {
     return <p className="text-sm text-muted-foreground">Tag two payments of the same kind, and the next ones are tagged for you.</p>;

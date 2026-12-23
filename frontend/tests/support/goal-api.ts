@@ -33,8 +33,8 @@ export function fixtureGoal(change: Partial<GoalFixture> = {}): GoalFixture {
     shortfallMinor: null,
     reachMonth: null,
     planMinor: null,
-    tags: { user: 2, rule: 1 },
-    rule: 'active',
+    tags: { user: 2, rule: 1, model: 0 },
+    automatic: 'active',
     ...change,
   };
 }
@@ -74,7 +74,7 @@ export const fixtureGoals: readonly GoalFixture[] = [
     paceMinor: '12000',
     shortfallMinor: '48000',
     planMinor: '90000',
-    tags: { user: 5, rule: 3 },
+    tags: { user: 5, rule: 3, model: 0 },
   }),
   fixtureGoal({
     id: goalId(2),
@@ -88,7 +88,7 @@ export const fixtureGoals: readonly GoalFixture[] = [
     paceMinor: '25000',
     reachMonth: '2027-10',
     tags: null,
-    rule: null,
+    automatic: null,
   }),
   fixtureGoal({
     id: goalId(3),
@@ -102,7 +102,7 @@ export const fixtureGoals: readonly GoalFixture[] = [
     neededPerMonthMinor: '32480',
     paceMinor: '32000',
     planMinor: '380000',
-    tags: { user: 2, rule: 10 },
+    tags: { user: 2, rule: 10, model: 0 },
   }),
   fixtureGoal({
     id: goalId(4),
@@ -119,7 +119,7 @@ export const fixtureGoals: readonly GoalFixture[] = [
     paceMinor: '30000',
     planMinor: '430000',
     tags: null,
-    rule: null,
+    automatic: null,
   }),
   fixtureGoal({
     id: goalId(5),
@@ -131,7 +131,7 @@ export const fixtureGoals: readonly GoalFixture[] = [
     remainingMinor: null,
     thisMonthMinor: null,
     tags: null,
-    rule: null,
+    automatic: null,
   }),
   fixtureGoal({
     id: goalId(6),
@@ -142,8 +142,8 @@ export const fixtureGoals: readonly GoalFixture[] = [
     savedMinor: '56000',
     remainingMinor: '14000',
     paceMinor: '9000',
-    tags: { user: 1, rule: 0 },
-    rule: 'notEnoughTags',
+    tags: { user: 1, rule: 0, model: 0 },
+    automatic: 'notEnoughTags',
   }),
   fixtureGoal({
     id: goalId(7),
@@ -153,7 +153,7 @@ export const fixtureGoals: readonly GoalFixture[] = [
     targetMinor: '140000',
     savedMinor: '143500',
     remainingMinor: '0',
-    tags: { user: 4, rule: 0 },
+    tags: { user: 4, rule: 0, model: 0 },
   }),
 ];
 
@@ -196,8 +196,10 @@ export interface GoalApiOptions {
   readonly today?: string;
   /** The tagged bookings by goal ID, newest first; a goal listed here counts its tags from them. */
   readonly bookings?: Readonly<Record<string, readonly GoalBookingFixture[]>>;
-  /** What the rule finds for a goal, by its ID; found once. */
+  /** What a run finds for a goal, by its ID; found once. */
   readonly matches?: Readonly<Record<string, readonly GoalBookingFixture[]>>;
+  /** How often the state of a run is read before it has ended. */
+  readonly runningReads?: number;
 }
 
 export function goalApi({
@@ -205,16 +207,19 @@ export function goalApi({
   today = '2026-12-14',
   bookings = {},
   matches = {},
+  runningReads = 0,
 }: GoalApiOptions = {}): GoalApi {
   let goals = initial.map((goal) => ({ ...goal }));
   let created = 0;
   const tagged = new Map(Object.entries(bookings));
   const found = new Map(Object.entries(matches));
+  const runs = new Map<string, { reads: number; tagged: number | null }>();
   const counted = (goal: GoalFixture): GoalFixture => {
     const own = tagged.get(goal.id);
     if (own === undefined) return goal;
-    const user = own.filter(({ source }) => source === 'user').length;
-    return { ...goal, tags: { user, rule: own.length - user }, rule: user < 2 ? 'notEnoughTags' : 'active' };
+    const by = (wanted: GoalBookingFixture['source']) => own.filter(({ source }) => source === wanted).length;
+    const tags = { user: by('user'), rule: by('rule'), model: by('model') };
+    return { ...goal, tags, automatic: tags.user < 2 ? 'notEnoughTags' : 'active' };
   };
   const sorted = () => [...goals].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, 'en'));
   const accountOf = (id: unknown): GoalFixture['account'] =>
@@ -243,7 +248,9 @@ export function goalApi({
         account: fields.kind === 'elsewhere' ? null : accountOf(fields.accountId),
         savedMinor: starting,
         remainingMinor: String(BigInt(String(fields.targetMinor)) - BigInt(starting)),
-        ...(fields.kind === 'balance' ? { tags: null, rule: null } : { tags: { user: 0, rule: 0 }, rule: 'notEnoughTags' }),
+        ...(fields.kind === 'balance'
+          ? { tags: null, automatic: null }
+          : { tags: { user: 0, rule: 0, model: 0 }, automatic: 'notEnoughTags' }),
       });
       goals.push(goal);
       return { status: 201, json: { id: goal.id } };
@@ -293,11 +300,24 @@ export function goalApi({
       return { status: 204 };
     },
     'POST /api/goals/:id/match': ({ params }) => {
+      runs.set(params.id ?? '', { reads: runningReads, tagged: null });
+      return { status: 202 };
+    },
+    'GET /api/goals/:id/match': ({ params }) => {
       const id = params.id ?? '';
-      const fresh = found.get(id) ?? [];
-      found.delete(id);
-      tagged.set(id, [...fresh, ...(tagged.get(id) ?? [])]);
-      return { status: 200, json: { tagged: fresh.length } };
+      const run = runs.get(id);
+      if (run === undefined) return { status: 200, json: { running: false, tagged: null } };
+      if (run.reads > 0) {
+        run.reads -= 1;
+        return { status: 200, json: { running: true, tagged: null } };
+      }
+      if (run.tagged === null) {
+        const fresh = found.get(id) ?? [];
+        found.delete(id);
+        tagged.set(id, [...fresh, ...(tagged.get(id) ?? [])]);
+        run.tagged = fresh.length;
+      }
+      return { status: 200, json: { running: false, tagged: run.tagged } };
     },
     'DELETE /api/goals/:id': ({ params }) => {
       if (!goals.some(({ id }) => id === params.id)) return refused(404, 'notFound');

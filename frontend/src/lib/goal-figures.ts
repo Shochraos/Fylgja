@@ -64,9 +64,9 @@ function basisOf({ kind, account }: Goal): string {
   return account === null ? 'Account balance' : `Balance of ${account.displayName}`;
 }
 
-/** The bookings tagged to the goal, by hand or by the rule; `null` for a goal on a balance. */
+/** The bookings tagged to the goal, by hand or automatically; `null` for a goal on a balance. */
 export function tagCount({ tags }: Goal): number | null {
-  return tags === null ? null : tags.user + tags.rule;
+  return tags === null ? null : tags.user + tags.rule + tags.model;
 }
 
 /** What counts towards the goal and how many bookings are tagged to it. */
