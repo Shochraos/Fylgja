@@ -319,6 +319,27 @@ test('at 10 Account cards Add card no longer lists Account, while Change account
   await expect(picker.getByRole('radio', { name: 'Alpha Joint Account' })).toBeVisible();
 });
 
+test('an account that goes away while the menu of its card is open leaves the focus on the toolbar', async ({ page }) => {
+  const group = fixtureLoginGroup();
+  const without = [{ ...group, items: group.items.filter(({ id }) => id !== everyday.id) }, ...fixtureOverview.banks.slice(1)];
+  let gone = false;
+  await openDashboard(page, {
+    ...storedViews({ dashboard: layoutWith({ account: everyday.id }) }),
+    ...accountReads().handlers,
+    'GET /api/overview': () => ok(gone ? ({ ...fixtureOverview, banks: without } satisfies OverviewResponse) : fixtureOverview),
+  });
+  await expect(gridCard(page, 'account-1')).toBeVisible();
+  await startEditing(page);
+  await optionsButton(page, 'Alpha Everyday Account').click();
+  await expect(page.getByRole('menu')).toBeVisible();
+
+  // The page reads the overview again when its window comes back to the front.
+  gone = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(gridCard(page, 'account-1')).toHaveCount(0);
+  await expect(toolbar(page).getByRole('button', { name: 'Add card' })).toBeFocused();
+});
+
 test('an account not synced yet says so, and a synced one without entries has none yet', async ({ page }) => {
   const group = fixtureLoginGroup();
   const [first] = group.items;

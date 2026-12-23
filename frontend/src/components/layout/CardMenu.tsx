@@ -13,7 +13,7 @@ import {
   UnfoldHorizontalIcon,
   UnfoldVerticalIcon,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -94,6 +94,13 @@ export function CardMenu({ card, draft, name, editing }: CardMenuProps) {
   const [open, setOpen] = useState(false);
   // The same without waiting for a render, for the late focus return of a menu that has closed.
   const isOpen = useRef(false);
+  // A card can go while its menu is open, when a new read no longer has its item. Nothing closes the menu then.
+  useEffect(
+    () => () => {
+      isOpen.current = false;
+    },
+    [],
+  );
   const [contentRows, setContentRows] = useState<number | null>(null);
   const onOpenChange = (next: boolean) => {
     isOpen.current = next;
