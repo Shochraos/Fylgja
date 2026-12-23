@@ -110,17 +110,33 @@ export function createGoalRoutes(context: AppContext) {
     .post(
       '/:id/match',
       describeRoute({
-        summary: 'Tag the bookings that match the payments you tagged to one of your savings goals',
+        summary: 'Start a run that tags the bookings like those you tagged to one of your savings goals, or queue it',
         description: bodylessWrite,
-        responses: { 200: describedJson('Number of bookings tagged', goalMatchResponse), ...failureResponses(...tagFailures) },
+        responses: { 202: { description: 'Run started or queued' }, ...failureResponses(...tagFailures) },
       }),
       writes,
       signedIn,
       goalId,
       async (c) => {
-        const matched = await context.goalRule.match(c.var.user.id, c.req.valid('param').id);
-        if (matched === 'userMissing') return fail(c, 'signInRequired');
-        return typeof matched === 'string' ? fail(c, matched) : c.json({ tagged: matched.tagged }, 200);
+        const { id } = c.req.valid('param');
+        const taking = await context.goalReads.taking(c.var.user.id, id);
+        if (taking !== 'yes') return fail(c, taking);
+        context.goalTagger.match(c.var.user.id, id);
+        return c.body(null, 202);
+      },
+    )
+    .get(
+      '/:id/match',
+      describeRoute({
+        summary: 'Show whether a run you asked for on one of your savings goals goes on, and how many bookings it tagged',
+        responses: { 200: describedJson('The last run', goalMatchResponse), ...failureResponses(...signedInFailures, 'notFound') },
+      }),
+      signedIn,
+      goalId,
+      async (c) => {
+        const { id } = c.req.valid('param');
+        if ((await context.goalReads.taking(c.var.user.id, id)) === 'notFound') return fail(c, 'notFound');
+        return c.json(context.goalTagger.matchOf(id), 200);
       },
     )
     .patch(
@@ -152,9 +168,12 @@ export function createGoalRoutes(context: AppContext) {
       signedIn,
       goalId,
       async (c) => {
-        const removed = await context.goals.remove(c.var.user.id, c.req.valid('param').id);
+        const { id } = c.req.valid('param');
+        const removed = await context.goals.remove(c.var.user.id, id);
         if (removed === 'userMissing') return fail(c, 'signInRequired');
-        return removed === 'done' ? c.body(null, 204) : fail(c, removed);
+        if (removed !== 'done') return fail(c, removed);
+        context.goalTagger.forget(id);
+        return c.body(null, 204);
       },
     );
 }

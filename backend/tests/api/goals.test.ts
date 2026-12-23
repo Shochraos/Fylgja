@@ -67,7 +67,7 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
         reachMonth: null,
         planMinor: '128668',
         tags: null,
-        rule: null,
+        automatic: null,
       },
       {
         id: jar,
@@ -86,7 +86,7 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
         remainingMinor: '0',
         thisMonthMinor: '10000',
         tags: null,
-        rule: null,
+        automatic: null,
       },
     ]);
   });
@@ -120,8 +120,8 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
       thisMonthMinor: '5000',
       paceMinor: '10000',
       reachMonth: '2027-03',
-      tags: { user: 1, rule: 1 },
-      rule: 'notEnoughTags',
+      tags: { user: 1, rule: 1, model: 0 },
+      automatic: 'notEnoughTags',
     });
     // The first tag is in October, so the pace takes October and November.
     expect(second).toMatchObject({
@@ -134,8 +134,8 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
       thisMonthMinor: '0',
       neededPerMonthMinor: '80000',
       paceMinor: '10000',
-      tags: { user: 3, rule: 0 },
-      rule: 'active',
+      tags: { user: 3, rule: 0, model: 0 },
+      automatic: 'active',
     });
   });
 
@@ -257,13 +257,13 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
     await expectAnswer(await call(server, 'DELETE', `/api/accounts/${removed}`, alice.cookie), 204);
     await expectAnswer(await call(server, 'DELETE', `/api/manual-accounts/${cash}`, alice.cookie), 204);
     const [goneBalance, goneAccount] = await listed(server, alice);
-    expect(goneBalance).toMatchObject({ status: 'unavailable', account: null, ...noFigures, tags: null, rule: null });
+    expect(goneBalance).toMatchObject({ status: 'unavailable', account: null, ...noFigures, tags: null, automatic: null });
     expect(goneAccount).toMatchObject({
       status: 'unavailable',
       account: null,
       ...noFigures,
-      tags: { user: 0, rule: 0 },
-      rule: 'notEnoughTags',
+      tags: { user: 0, rule: 0, model: 0 },
+      automatic: 'notEnoughTags',
     });
 
     const jar = await newAccount(server, alice.cookie, { displayName: 'Jar 2' });
@@ -298,8 +298,8 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
 
     const [first, second, third] = await listed(server, alice);
     for (const goal of [first, second]) expect(goal).toMatchObject({ status: 'unavailable', account: null, ...noFigures });
-    expect(second).toMatchObject({ tags: { user: 0, rule: 0 } });
-    expect(third).toMatchObject({ status: 'open', savedMinor: '0', tags: { user: 0, rule: 0 } });
+    expect(second).toMatchObject({ tags: { user: 0, rule: 0, model: 0 } });
+    expect(third).toMatchObject({ status: 'open', savedMinor: '0', tags: { user: 0, rule: 0, model: 0 } });
     for (const goal of [balance, account]) {
       await refused(server, alice, goal, { accountId: joint }, 404, 'notFound');
       await changed(server, alice, goal, { accountId: next });
@@ -357,7 +357,7 @@ describe.skipIf(!databaseAvailable)('savings goals', () => {
       await server.sql`insert into goal_rejections (goal_id, booking_id, user_id) values (${id}, ${other ?? ''}, ${user.userId})`;
     await expectAnswer(await call(server, 'DELETE', `/api/admin/users/${alice.userId}`, await signedIn(server.app, root.id)), 204);
     expect(await goalCount(server.sql, alice.userId)).toBe(0);
-    expect(await listed(server, bob)).toMatchObject([{ id: kept, savedMinor: '15000', tags: { user: 1, rule: 0 } }]);
+    expect(await listed(server, bob)).toMatchObject([{ id: kept, savedMinor: '15000', tags: { user: 1, rule: 0, model: 0 } }]);
     expect(await server.sql`select goal_id from goal_rejections where booking_id = ${other ?? ''}`).toEqual([{ goal_id: kept }]);
     const { goals, goalTags } = server.app;
     const input = { ...fund, kind: 'elsewhere', targetMinor: 1n, startingMinor: 0n } as const;

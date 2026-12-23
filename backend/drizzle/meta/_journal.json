@@ -162,6 +162,13 @@
       "when": 1797991332534,
       "tag": "0022_flashy_supernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798034877386,
+      "tag": "0023_fancy_shiver_man",
+      "breakpoints": true
     }
   ]
 }

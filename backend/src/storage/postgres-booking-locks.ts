@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, type SQLWrapper } from 'drizzle-orm';
+import type { KeyedBooking } from '../payments/payment-key';
 import type { Transaction } from './database';
 import { accountAccess, accounts, bookings } from './schema';
 
@@ -30,16 +31,24 @@ export async function lockBookingOwnership(tx: Transaction, userId: string, book
     .for('share');
 }
 
-export interface OwnedBooking {
+export interface OwnedBooking extends KeyedBooking {
   readonly id: string;
-  readonly accountId: string;
   readonly currency: string;
+  readonly day: string;
 }
 
 /** Locks and returns those of the bookings that are on accounts the user owns. */
 export function lockOwnedBookings(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<OwnedBooking[]> {
   return tx
-    .select({ id: bookings.id, accountId: bookings.accountId, currency: bookings.currency })
+    .select({
+      id: bookings.id,
+      accountId: bookings.accountId,
+      currency: bookings.currency,
+      day: bookings.bookingDate,
+      amountMinor: bookings.amountMinor,
+      counterparty: bookings.counterparty,
+      description: bookings.description,
+    })
     .from(bookings)
     .innerJoin(accountAccess, and(eq(accountAccess.accountId, bookings.accountId), ownerOf(userId)))
     .where(inArray(bookings.id, [...bookingIds]))

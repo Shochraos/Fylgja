@@ -73,7 +73,7 @@ Everything else reaches the app unchanged: letters, digits, `@`, `:`, `/`, `#`, 
 - **FinTS product ID, registration and OIDC** live in [`config.yaml`](configuration.md). An admin changes them under Administration in the app or through the API.
 - **Your ING username and PIN** are stored in the database, encrypted with `SESSION_KEY`, when you [add a bank login](banking-and-sync.md#add-a-bank-login).
 - **`FRONTEND_DIR`** names the built web app. The image sets it itself.
-- **`ML_PYTHON`** names the Python interpreter for [automatic categories](api.md#automatic-categories) and the [cash forecast](api.md#cash-forecast). The image sets it itself. With an empty value the app sorts only bookings of known payees and forecasts the cash from averages.
+- **`ML_PYTHON`** names the Python interpreter for [automatic goal tags](api.md#automatic-goal-tags), [automatic categories](api.md#automatic-categories) and the [cash forecast](api.md#cash-forecast). The image sets it itself. With an empty value the app tags payments to goals by a rule, sorts only bookings of known payees and forecasts the cash from averages.
 - **`NODE_TLS_REJECT_UNAUTHORIZED`** switches off the certificate checks for the connections to the bank and the OIDC provider. The server does not start while it is set to anything other than `1` or an empty value.
 
 ## Start and stop
@@ -91,6 +91,8 @@ At every start the server does this in order:
 | `Waiting up to 30 seconds for the database.` | The database is not reachable yet. After 30 seconds the server reports that the database is unavailable and stops. |
 | A message that names one or more settings of `.env` | A setting is missing or invalid, and the server stopped. Fix the value and run `docker compose up -d` again. |
 | A message that names `config.yaml` | The file has a problem, and the server stopped. See [Start errors](configuration.md#start-errors). |
+| `Savings goals: the model did not answer, so the rule tagged the bookings.` | The Python program failed, needed more than 1.5 GiB of memory or took longer than 60 seconds. The [rule](api.md#when-the-rule-tags-instead) took its place, and the next run asks the model again. |
+| `Savings goals: a run could not be saved.` | A run that tags bookings to savings goals ended with an error, for example because the database was not reachable or another write held the user's data for more than 10 seconds. The server goes on, and the next run tags what was left. |
 | `Automatic categories: the model did not answer, so only known payees were sorted.` | The Python program failed, needed more than 1.5 GiB of memory or took longer than 60 seconds. The server goes on, and the next run asks the model again. |
 | `Automatic categories: a run could not be saved.` | A run that sorts bookings ended with an error, for example because the database was not reachable or another write held the user's data for more than 10 seconds. It stored nothing, and the server goes on. |
 | `Cash forecast: the model did not answer, so the last forecast or the averages are used.` | The Python program failed, needed more than 2 GiB of address space or took longer than 120 seconds. The server goes on, and the next run asks the model again. The last forecast stays in use [as long as it fits](api.md#when-the-model-makes-the-cash). |
@@ -115,8 +117,8 @@ The `app` container:
 - Compose publishes it only on `127.0.0.1:8080` of your machine. You can choose [another host port](#another-host-port). Other machines reach it through your [reverse proxy](#reverse-proxy).
 - It runs as an unprivileged user with a read-only file system, no Linux capabilities and no privilege escalation. It can write only to `/tmp` and to the `config` volume.
 - A small init process passes the stop signal to the server.
-- For [automatic categories](api.md#automatic-categories) and the [cash forecast](api.md#cash-forecast) the server starts a Python program for a short time, never two at once:
-  - The one for automatic categories limits its own memory to 1.5 GiB. With 200 payees in 15 categories and 5,000 bookings with long texts it took about 190 MB.
+- For [automatic goal tags](api.md#automatic-goal-tags), [automatic categories](api.md#automatic-categories) and the [cash forecast](api.md#cash-forecast) the server starts a Python program for a short time, never two at once:
+  - Those for goal tags and for categories limit their own memory to 1.5 GiB. With 200 payees in 15 categories and 5,000 bookings with long texts, the sorting took about 190 MB.
   - The one for the cash forecast limits its own address space to 2 GiB and may take up to 120 seconds. On a fast disk a run took about 4 seconds and 700 MB of memory.
 - If the machine cannot spare that memory, an admin can switch the cash forecast's model off under Administration → Instance settings.
 

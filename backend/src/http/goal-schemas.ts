@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { goalKinds, goalRuleStates, goalStatuses, maxTaggedBookings, tagSources } from '../goals/goal-kinds';
+import { automaticTagStates, goalKinds, goalStatuses, maxTaggedBookings, tagSources } from '../goals/goal-kinds';
 import { limit, pageNumber } from './read-query';
 
 const amountMinor = z.string().regex(/^(0|-?[1-9][0-9]*)$/);
@@ -26,8 +26,8 @@ const goalResponse = z.object({
   shortfallMinor: figure,
   reachMonth: z.string().nullable(),
   planMinor: figure,
-  tags: z.object({ user: z.number().int(), rule: z.number().int() }).nullable(),
-  rule: z.enum(goalRuleStates).nullable(),
+  tags: z.object({ user: z.number().int(), rule: z.number().int(), model: z.number().int() }).nullable(),
+  automatic: z.enum(automaticTagStates).nullable(),
 });
 
 export const goalsResponse = z.object({ goals: z.array(goalResponse) });
@@ -58,4 +58,4 @@ export const goalBookingsResponse = z.object({
   total: z.number().int(),
 });
 
-export const goalMatchResponse = z.object({ tagged: z.number().int() });
+export const goalMatchResponse = z.object({ running: z.boolean(), tagged: z.number().int().nullable() });

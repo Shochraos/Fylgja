@@ -3,9 +3,10 @@ import type { SQL } from 'bun';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
+import { goalRunNotSaved } from '../../src/sync-jobs/goal-tagger';
 import type { ApiServer } from '../fixtures/api-server';
 import { createdLogin, settled, trackedAccount, member as userOf, withBankHarness } from '../fixtures/bank-login-api';
-import { changed, created, fund, listed, onAccount, onBalance, seedSavings } from '../fixtures/goal-data';
+import { changed, created, fund, listed, matched, onAccount, onBalance, seedSavings } from '../fixtures/goal-data';
 import { call, expectAnswer, missing } from '../fixtures/manual-api';
 import { type Member, member } from '../fixtures/net-worth-data';
 import { seedBookings, seedRun } from '../fixtures/read-api-data';
@@ -14,13 +15,6 @@ import { databaseAvailable } from '../fixtures/test-database';
 
 async function tagged(server: ApiServer, user: Member, bookings: readonly string[], goalId: string | null): Promise<void> {
   await expectAnswer(await call(server, 'PUT', '/api/goals/tags', user.cookie, { bookings, goalId }), 204);
-}
-
-async function matched(server: ApiServer, user: Member, goalId: string): Promise<number> {
-  const response = await call(server, 'POST', `/api/goals/${goalId}/match`, user.cookie);
-  const text = await response.text();
-  expect(`${response.status} ${text}`).toMatch(/^200 \{"tagged":\d+\}$/);
-  return (JSON.parse(text) as { tagged: number }).tagged;
 }
 
 const through = '2026-01-05';
@@ -56,7 +50,11 @@ describe.skipIf(!databaseAvailable)('automatic goal tags', () => {
     await tagged(server, alice, [second], holiday);
     expect(await matched(server, alice, holiday.toUpperCase())).toBe(2);
     expect(await ruleTagged(server.sql, alice.userId, ids)).toEqual([3, 6]);
-    expect((await listed(server, alice))[0]).toMatchObject({ tags: { user: 2, rule: 2 }, rule: 'active', savedMinor: '46000' });
+    expect((await listed(server, alice))[0]).toMatchObject({
+      tags: { user: 2, rule: 2, model: 0 },
+      automatic: 'active',
+      savedMinor: '46000',
+    });
 
     await tagged(server, alice, [taken], null);
     expect(await matched(server, alice, holiday)).toBe(0);
@@ -110,53 +108,58 @@ describe.skipIf(!databaseAvailable)('automatic goal tags', () => {
   }, 20_000);
 
   test("a sync tags the next payment to each owner's goal before its run is recorded as finished, also after one owner's failed", async () => {
-    await withBankHarness(async (harness) => {
-      const { app, sql } = harness.server;
-      const alice = await userOf(harness, 'alice');
-      const bob = await userOf(harness, 'bob');
-      const carol = await userOf(harness, 'carol');
-      const login = await createdLogin(harness, alice.cookie);
-      const account = await trackedAccount(harness, login.id, alice.id);
-      for (const user of [bob, carol])
-        await sql`insert into account_access (account_id, user_id, role) values (${account.id}, ${user.id}, 'owner')`;
-      const ids = await seedBookings(sql, account.id, [
-        { bookingDate: '2025-11-06', amountMinor: -1300n },
-        { bookingDate: '2025-12-06', amountMinor: -1300n },
-      ]);
-      await sql`insert into sync_state (account_id, window_from, window_to, through, updated_at)
+    const lines: string[] = [];
+    await withBankHarness(
+      async (harness) => {
+        const { app, sql } = harness.server;
+        const alice = await userOf(harness, 'alice');
+        const bob = await userOf(harness, 'bob');
+        const carol = await userOf(harness, 'carol');
+        const login = await createdLogin(harness, alice.cookie);
+        const account = await trackedAccount(harness, login.id, alice.id);
+        for (const user of [bob, carol])
+          await sql`insert into account_access (account_id, user_id, role) values (${account.id}, ${user.id}, 'owner')`;
+        const ids = await seedBookings(sql, account.id, [
+          { bookingDate: '2025-11-06', amountMinor: -1300n },
+          { bookingDate: '2025-12-06', amountMinor: -1300n },
+        ]);
+        await sql`insert into sync_state (account_id, window_from, window_to, through, updated_at)
         values (${account.id}, '2025-11-01', ${through}, ${through}, now())`;
-      await sql`insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
+        await sql`insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
         select ${account.id}, 'booked', 10000, 'EUR', '2026-01-06T06:00:00Z', max(id) from sync_runs where account_id = ${account.id}`;
-      await sql`update bookings set counterparty = 'Fixture Merchant 4711' where account_id = ${account.id}`;
-      for (const user of [alice, bob, carol]) {
-        const goal = (await (await harness.call('POST', '/api/goals', user.cookie, fund)).json()) as { id: string };
-        const saved = await harness.call('PUT', '/api/goals/tags', user.cookie, { bookings: ids, goalId: goal.id });
-        expect(saved.status).toBe(204);
-      }
-      // The owners are tagged in the order of their IDs, so the first one fails before the others' turn.
-      const [failing = '', ...others] = [alice.id, bob.id, carol.id].sort();
-      const match = app.goalRule.match.bind(app.goalRule);
-      const matching = spyOn(app.goalRule, 'match').mockImplementation((userId, goalId) =>
-        userId === failing ? Promise.reject(new Error('tagging failed')) : match(userId, goalId),
-      );
-      const byRule = () =>
-        sql`select user_id, count(*)::int as n from goal_bookings where source = 'rule' group by user_id order by user_id`;
-      const atFinish: unknown[] = [];
-      const finish = app.loginRuns.finish.bind(app.loginRuns);
-      const finishing = spyOn(app.loginRuns, 'finish').mockImplementation(async (...run) => {
-        atFinish.push(await byRule());
-        await finish(...run);
-      });
-      try {
-        const window = { accountKey: fakeIng.accountKey, ...syncWindow(through, accountDay(fakeNow())) };
-        harness.use(fakeIngBank('initial', 'mt940', window).exchange);
-        expect((await harness.call('POST', `/api/bank-logins/${login.id}/sync`, alice.cookie)).status).toBe(202);
-        expect((await settled(harness, login.id, alice.cookie)).lastRun).toMatchObject({ result: 'complete', reason: null });
-      } finally {
-        finishing.mockRestore();
-        matching.mockRestore();
-      }
-      expect(atFinish).toEqual([others.map((user_id) => ({ user_id, n: 2 }))]);
-    });
+        await sql`update bookings set counterparty = 'Fixture Merchant 4711' where account_id = ${account.id}`;
+        for (const user of [alice, bob, carol]) {
+          const goal = (await (await harness.call('POST', '/api/goals', user.cookie, fund)).json()) as { id: string };
+          const saved = await harness.call('PUT', '/api/goals/tags', user.cookie, { bookings: ids, goalId: goal.id });
+          expect(saved.status).toBe(204);
+        }
+        // The owners are tagged in the order of their IDs, so the first one fails before the others' turn.
+        const [failing = '', ...others] = [alice.id, bob.id, carol.id].sort();
+        const match = app.goalRule.match.bind(app.goalRule);
+        const matching = spyOn(app.goalRule, 'match').mockImplementation((userId, goalId) =>
+          userId === failing ? Promise.reject(new Error('tagging failed')) : match(userId, goalId),
+        );
+        const byRule = () =>
+          sql`select user_id, count(*)::int as n from goal_bookings where source = 'rule' group by user_id order by user_id`;
+        const atFinish: unknown[] = [];
+        const finish = app.loginRuns.finish.bind(app.loginRuns);
+        const finishing = spyOn(app.loginRuns, 'finish').mockImplementation(async (...run) => {
+          atFinish.push(await byRule());
+          await finish(...run);
+        });
+        try {
+          const window = { accountKey: fakeIng.accountKey, ...syncWindow(through, accountDay(fakeNow())) };
+          harness.use(fakeIngBank('initial', 'mt940', window).exchange);
+          expect((await harness.call('POST', `/api/bank-logins/${login.id}/sync`, alice.cookie)).status).toBe(202);
+          expect((await settled(harness, login.id, alice.cookie)).lastRun).toMatchObject({ result: 'complete', reason: null });
+        } finally {
+          finishing.mockRestore();
+          matching.mockRestore();
+        }
+        expect(atFinish).toEqual([others.map((user_id) => ({ user_id, n: 2 }))]);
+        expect(lines).toEqual([goalRunNotSaved]);
+      },
+      { log: (line) => lines.push(line) },
+    );
   });
 });

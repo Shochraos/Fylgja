@@ -33,7 +33,7 @@ const buffer = fixtureGoal({
   kind: 'balance',
   account: savingsAccount,
   tags: null,
-  rule: null,
+  automatic: null,
 });
 const laptop = fixtureGoal({ id: '2d000000-0000-4000-8000-000000000005', name: 'Laptop', archived: true });
 const everyGoal = [holiday, bicycle, dollars, buffer, laptop];
@@ -162,7 +162,7 @@ test.describe('goals in the transactions table', () => {
   });
 
   test('an automatic tag looks like any other, and picking its goal again confirms it once', async ({ page }) => {
-    const tags = { [rent.id]: { id: holiday.id, source: 'rule' }, [pizzeria.id]: { id: holiday.id, source: 'user' } } as const;
+    const tags = { [rent.id]: { id: holiday.id, source: 'model' }, [pizzeria.id]: { id: holiday.id, source: 'user' } } as const;
     const api = taggingApi({ today, goals: [holiday], tags });
     const { writes } = await openPage(page, api.handlers);
     await expect(control(page, 'Rent November')).toHaveText('Holiday');

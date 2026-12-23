@@ -55,7 +55,7 @@ export function useDeleteGoal() {
 }
 
 /** A tag changes the goals with their bookings and the goal that a transaction names. */
-async function readTagsAgain(queryClient: QueryClient): Promise<void> {
+export async function readTagsAgain(queryClient: QueryClient): Promise<void> {
   await Promise.all([goalsQueryKey, transactionsQueryKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
@@ -89,18 +89,5 @@ export function useUnsettledTags(): readonly GoalTag[] {
   return useMutationState({
     filters: { mutationKey: tagWriteKey, status: 'pending' },
     select: (mutation) => mutation.state.variables as GoalTag,
-  });
-}
-
-/** Tags the bookings that match the goal `id` now; answers how many. */
-export function useMatchGoal() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (id: string): Promise<number> => {
-      const response = await api.api.goals[':id'].match.$post({ param: { id } }, jsonHeaders);
-      if (response.status !== 200) throw await apiError(response);
-      return (await response.json()).tagged;
-    },
-    onSettled: () => readTagsAgain(queryClient),
   });
 }

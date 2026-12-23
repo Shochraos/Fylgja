@@ -11,6 +11,7 @@ import { startServer } from '../../src/http/server';
 import type { ServerSettings } from '../../src/http/server-settings';
 import type { BalanceModel } from '../../src/ml/balance-model';
 import type { CategoryModel } from '../../src/ml/category-model';
+import type { GoalModel } from '../../src/ml/goal-model';
 import { closeDatabase, openDatabase } from '../../src/storage/database';
 import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { offlineBankTransport } from './api-routes';
@@ -32,8 +33,9 @@ export interface ApiServerOptions {
   readonly oidcClient?: OidcClient;
   readonly bankTransport?: () => FinTSTransport;
   readonly categoryModel?: CategoryModel;
+  readonly goalModel?: GoalModel;
   readonly balanceModel?: BalanceModel;
-  readonly sortingWaitMs?: number;
+  readonly modelWaitMs?: number;
   readonly log?: (line: string) => void;
 }
 
@@ -72,16 +74,17 @@ function clients(base: string, origin: string, texts: string[]): Pick<ApiServer,
   return { get, post, send };
 }
 
-type ModelOptions = Pick<ApiServerOptions, 'categoryModel' | 'balanceModel' | 'sortingWaitMs' | 'log'>;
+type ModelOptions = Pick<ApiServerOptions, 'categoryModel' | 'goalModel' | 'balanceModel' | 'modelWaitMs' | 'log'>;
 
 type AppContextOptions = ModelOptions &
   Pick<ApiServerOptions, 'clock' | 'settings' | 'config' | 'configWrite' | 'oidcClient' | 'bankTransport'>;
 
-function modelOptions({ categoryModel, balanceModel, sortingWaitMs, log }: ModelOptions): ModelOptions {
+function modelOptions({ categoryModel, goalModel, balanceModel, modelWaitMs, log }: ModelOptions): ModelOptions {
   return {
     ...(categoryModel === undefined ? {} : { categoryModel }),
+    ...(goalModel === undefined ? {} : { goalModel }),
     ...(balanceModel === undefined ? {} : { balanceModel }),
-    ...(sortingWaitMs === undefined ? {} : { sortingWaitMs }),
+    ...(modelWaitMs === undefined ? {} : { modelWaitMs }),
     ...(log === undefined ? {} : { log }),
   };
 }

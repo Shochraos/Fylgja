@@ -32,7 +32,7 @@ export function GoalBookingRow({ booking, countedMinor, onAction, busy, running,
   const signed = useShownChange();
   const description = booking.description ?? 'No description';
   const day = formatDay(booking.bookingDate, locale, todayInBerlin());
-  const automatic = booking.source === 'rule';
+  const automatic = booking.source !== 'user';
   // Payments of one kind share their text, so the day tells the buttons apart.
   const named = `${description}, ${day}`;
   return (

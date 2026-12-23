@@ -1,4 +1,5 @@
-import { normalisedIdentity, type PayeeBooking, payeeKey, payeeName } from '../payments/payment-key';
+import { type LabelledExample, questionOf } from '../payments/booking-question';
+import { type PayeeBooking, payeeKey, payeeName } from '../payments/payment-key';
 import { neededPayees } from './sorting-kinds';
 
 const neededCategories = 2;
@@ -13,20 +14,8 @@ export interface SortedBooking extends PayeeBooking {
   readonly categoryId: string;
 }
 
-/** What the model sees of a booking: its texts, whether money leaves, and the bit length of the amount. */
-export interface Question {
-  readonly text: string;
-  readonly out: boolean;
-  readonly size: number;
-}
-
 /** One category of one payee. The weights of a payee's examples add up to 1. */
-export interface PayeeExample extends Question {
-  /** The name without the direction, so that the model is not tested on a shop whose purchase or refund it has learned. */
-  readonly payee: string;
-  readonly label: string;
-  readonly weight: number;
-}
+export type PayeeExample = LabelledExample;
 
 export interface SortedPayees {
   /** All payees, also those that the model does not learn from. */
@@ -45,16 +34,6 @@ interface Bookings {
 interface Payee extends Bookings {
   readonly key: string;
   readonly categories: Map<string, Bookings>;
-}
-
-function bitLength(amountMinor: bigint): number {
-  if (amountMinor === 0n) return 0;
-  return (amountMinor < 0n ? -amountMinor : amountMinor).toString(2).length;
-}
-
-export function questionOf({ amountMinor, counterparty, description }: PayeeBooking): Question {
-  const texts = [counterparty, description].map((text) => normalisedIdentity(text ?? ''));
-  return { text: texts.filter((text) => text !== '').join(' '), out: amountMinor < 0n, size: bitLength(amountMinor) };
 }
 
 function byCodeUnits(left: string, right: string): number {

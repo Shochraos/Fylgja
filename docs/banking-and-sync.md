@@ -46,8 +46,8 @@ A sync does this:
 
 1. It reads the tracked accounts of the login one after the other, each from its own checkpoint day to yesterday. An account without a checkpoint is read from 88 days before today.
 2. If the accounts ended `complete` or `partial`, it reads the tracked depots.
-3. If it ends `complete` or `partial`, it tags the payments that belong to your savings goals: [Automatic goal tags](api.md#automatic-goal-tags).
-4. After the same results it sorts the new bookings into your categories: [Automatic categories](api.md#automatic-categories). It waits at most 15 seconds for that. Longer sorting goes on in the background.
+3. If it ends `complete` or `partial`, it tags the bookings that belong to your savings goals: [Automatic goal tags](api.md#automatic-goal-tags).
+4. After the same results it sorts the new bookings into your categories: [Automatic categories](api.md#automatic-categories). It waits at most 15 seconds for the tags and the sorting together. Longer runs go on in the background.
 5. After the same results it starts a new forecast of your cash with the model, for every owner of the accounts: [Cash forecast](api.md#cash-forecast). It does not wait for that.
 
 The run shows as finished only after these steps. Neither the tags, the categories nor the forecast change its result.

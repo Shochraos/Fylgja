@@ -3,6 +3,7 @@ import type { NewGoal } from '../../src/goals/goal-input';
 import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
 import { PostgresCategories } from '../../src/storage/postgres-categories';
 import { PostgresGoalRule } from '../../src/storage/postgres-goal-rule';
+import { PostgresGoalTaggingWrites } from '../../src/storage/postgres-goal-tagging-writes';
 import { PostgresGoalTags } from '../../src/storage/postgres-goal-tags';
 import { PostgresGoals } from '../../src/storage/postgres-goals';
 import { PostgresShares } from '../../src/storage/postgres-shares';
@@ -362,6 +363,70 @@ describe.skipIf(!databaseAvailable)('goal locks under a repeatable read default'
       );
       expect(outcomes(results)).toEqual(['done', { tagged: 0 }]);
       expect(await tagsOf(race, bob.userId)).toEqual([]);
+    });
+  });
+
+  test("storing the model's tags while their account is removed stores none", async () => {
+    await withRace('model-remove', async (race, alice) => {
+      const { accountId } = alice.held;
+      const [bookingId = ''] = await seedBookings(race.sql, accountId, days);
+      const goalId = await seedGoal(race, alice.userId, fund);
+      const results = await raceWhileHeld(
+        race,
+        (holder) => holder`select 1 from bookings where id = ${bookingId} for update`,
+        (db) => new PostgresTrackedItemEdits(db).removeAccount(alice.userId, accountId),
+        (db) => new PostgresGoalTaggingWrites(db).store(alice.userId, [{ bookingId, goalId }]),
+        'commit',
+        waitsOn(race.sql, [
+          'delete bookings (transactionid) behind the holder',
+          'select accounts for key share (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', []]);
+    });
+  });
+
+  test("storing the model's tags while the co-owner becomes a viewer stores none", async () => {
+    await withRace('model-demote', async (race, alice) => {
+      const { accountId } = alice.held;
+      const bob = await seedReader(shared().app, race.sql, 'model-demote-bob');
+      await race.sql`insert into account_access (account_id, user_id, role) values (${accountId}, ${bob.userId}, 'owner')`;
+      const [tagged = '', bookingId = ''] = await seedBookings(race.sql, accountId, days);
+      const goalId = await seedGoal(race, bob.userId, fund);
+      expect(await new PostgresGoalTags(race.db).tag(bob.userId, [tagged], goalId)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        holdTag(tagged),
+        (db) => new PostgresShares(db).change('account', alice.userId, accountId, bob.userId, 'viewer'),
+        (db) => new PostgresGoalTaggingWrites(db).store(bob.userId, [{ bookingId, goalId }]),
+        'commit',
+        waitsOn(race.sql, [
+          'select goal_bookings for update (transactionid) behind the holder',
+          'select account_access for share (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', []]);
+      expect(await tagsOf(race, bob.userId)).toEqual([]);
+    });
+  });
+
+  test("storing the model's tags while their goal is deleted stores none", async () => {
+    await withRace('model-goal', async (race, alice) => {
+      const [tagged = '', bookingId = ''] = await seedBookings(race.sql, alice.held.accountId, days);
+      const goalId = await seedGoal(race, alice.userId, fund);
+      expect(await new PostgresGoalTags(race.db).tag(alice.userId, [tagged], goalId)).toBe('done');
+      const results = await raceWhileHeld(
+        race,
+        holdTag(tagged),
+        (db) => new PostgresGoals(db).remove(alice.userId, goalId),
+        (db) => new PostgresGoalTaggingWrites(db).store(alice.userId.toUpperCase(), [{ bookingId, goalId }]),
+        'commit',
+        waitsOn(race.sql, [
+          'select goal_bookings for update (transactionid) behind the holder',
+          'select users for no key update (transactionid) behind a waiter',
+        ]),
+      );
+      expect(outcomes(results)).toEqual(['done', []]);
     });
   });
 });

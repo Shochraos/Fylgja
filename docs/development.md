@@ -25,7 +25,7 @@ This guide is for people who work on the code: the development shell, running th
    bun install --no-env-file --frozen-lockfile --ignore-scripts
    ```
 
-4. Install the Python environment for automatic categories and the cash forecast, and fetch the model of the cash forecast into it. The backend tests need both:
+4. Install the Python environment for automatic goal tags, automatic categories and the cash forecast, and fetch the model of the cash forecast into it. The backend tests need both:
 
    ```sh
    cd ../ml
@@ -58,7 +58,7 @@ These steps run the server in the development shell without a reverse proxy.
    | `SESSION_KEY` | A passphrase of 20 to 1024 characters |
    | `CONFIG_FILE` | A path in an existing directory that you can write, for example `$HOME/.local/state/fylgja/config.yaml`. The default `/config/config.yaml` exists only in the container. |
    | `PUBLIC_URL` | Unset, or `http://localhost:8080` |
-   | `ML_PYTHON` | The shell sets it. Without `ml/.venv` the app sorts only bookings of known payees and forecasts the cash from averages. |
+   | `ML_PYTHON` | The shell sets it. Without `ml/.venv` the app tags payments to goals by a rule, sorts only bookings of known payees and forecasts the cash from averages. |
 
 2. Run `bun run --no-env-file scripts/serve.ts` from `backend/`. Add `--debug` to print the [FinTS trace](banking-and-sync.md#debug-trace) of every bank run.
 3. The server now answers the API on `http://localhost:8080`. For the setup page and the other pages, start the [frontend dev server](#work-on-the-pages) beside it, or stop it and [serve the built web app](#serve-the-built-web-app) instead. Open them under `localhost`: browsers keep the secure session cookie for it, but not every browser does so for `127.0.0.1`.
@@ -92,7 +92,7 @@ Run these from `ml/` in the development shell, which brings `ruff`:
 | --- | --- |
 | `ruff format --check .` | Checks the formatting. |
 | `ruff check .` | Runs the lint rules. |
-| `"$ML_PYTHON" -m unittest discover -s tests -t .` | Runs the tests of both models. Those of the balance model need the fetched model file. |
+| `"$ML_PYTHON" -m unittest discover -s tests -t .` | Runs the tests of the Python programs. Those of the balance model need the fetched model file. |
 
 Outside the shell, run the same checks through `uv`, as CI does. `fetch-model.sh` needs `curl` there:
 

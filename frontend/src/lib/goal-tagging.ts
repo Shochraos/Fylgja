@@ -47,7 +47,7 @@ function tagOf({ id, goal }: TaggableBooking, unsettled: readonly GoalTag[]): Ta
 
 /** Whether choosing `goal` changes the tag; choosing an automatic tag's own goal confirms it. */
 function changes(tag: TaggableBooking['goal'], goal: Goal | null): boolean {
-  return goal === null ? tag !== null : tag?.id !== goal.id || tag.source === 'rule';
+  return goal === null ? tag !== null : tag?.id !== goal.id || tag.source !== 'user';
 }
 
 /**

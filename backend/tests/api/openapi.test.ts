@@ -64,7 +64,7 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/goals/:id/bookings': ['limit', 'page'],
 };
 
-const runRoutes = ['POST /api/categories/sorting/run', 'POST /api/forecast/model/run'];
+const runRoutes = ['POST /api/categories/sorting/run', 'POST /api/forecast/model/run', 'POST /api/goals/:id/match'];
 
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];
 

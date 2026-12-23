@@ -1,3 +1,4 @@
+import type { LabelledAnswers } from '../payments/booking-question';
 import { type PayeeBooking, payeeKey } from '../payments/payment-key';
 import type { SortedPayees } from './sorted-payees';
 import type { AutomaticSource } from './sorting-kinds';
@@ -11,7 +12,7 @@ export interface OpenBooking extends PayeeBooking {
 /** The model's category per booking ID, and the confidences from which on it may set or suggest; null means never. */
 export interface ModelAnswers {
   readonly limits: { readonly set: number | null; readonly suggest: number | null };
-  readonly answers: ReadonlyMap<string, { readonly label: string; readonly confidence: number }>;
+  readonly answers: LabelledAnswers;
 }
 
 export interface SortingDecisions {

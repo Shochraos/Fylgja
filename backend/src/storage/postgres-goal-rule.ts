@@ -1,30 +1,20 @@
 import { and, asc, eq, gte, inArray, isNull } from 'drizzle-orm';
 import { takesBookings } from '../goals/goal-fit';
-import {
-  type GoalRejection,
-  goalMatches,
-  type KnownPayment,
-  knownPayments,
-  type RuleCandidate,
-  type RuleTag,
-  ruleTags,
-} from '../goals/goal-rule';
+import { goalMatches, type KnownPayment, knownPayments, type RuleCandidate, ruleTags } from '../goals/goal-rule';
 import { earliestDay } from '../goals/saved-amounts';
 import type { Database, Transaction } from './database';
+import { type LockTimeoutOptions, limitLockWaits, runLockTimeoutMs } from './lock-timeout';
+import { insertAutomaticTags, rejectionsAmong } from './postgres-automatic-goal-tags';
 import { lockBookingOwnership, ownerOf } from './postgres-booking-locks';
 import { lockGoals, lockUser } from './postgres-goal-locks';
 import { taggedBookingsIn } from './postgres-goal-reads';
 import { requireReadCommitted } from './read-committed';
-import { accountAccess, accounts, bookings, goalBookings, goalRejections } from './schema';
+import { accountAccess, accounts, bookings, goalBookings } from './schema';
 import { isUuid } from './uuid-text';
 
 export type MatchResult = { readonly tagged: number } | 'userMissing' | 'notFound' | 'goalMismatch';
 
 const readCommitted = { isolationLevel: 'read committed' } as const;
-
-const tagsPerInsert = 1000;
-
-const bookingsPerRead = 1000;
 
 /** The user's untagged bookings on the accounts of the known payments, from the first hand-made tag of any of them on. */
 function untaggedBookings(tx: Transaction, userId: string, known: readonly KnownPayment[], since: string): Promise<RuleCandidate[]> {
@@ -54,48 +44,21 @@ function untaggedBookings(tx: Transaction, userId: string, known: readonly Known
     .orderBy(asc(bookings.id));
 }
 
-/** The rejections of the goals and bookings that match; a user can have very many others, which the rule cannot use. */
-async function rejectionsAmong(tx: Transaction, matches: readonly RuleTag[]): Promise<GoalRejection[]> {
-  const goalIds = [...new Set(matches.map(({ goalId }) => goalId))];
-  const bookingIds = [...new Set(matches.map(({ bookingId }) => bookingId))];
-  const rejected: GoalRejection[] = [];
-  for (let start = 0; start < bookingIds.length; start += bookingsPerRead) {
-    const rows = await tx
-      .select({ goalId: goalRejections.goalId, bookingId: goalRejections.bookingId })
-      .from(goalRejections)
-      .where(
-        and(inArray(goalRejections.goalId, goalIds), inArray(goalRejections.bookingId, bookingIds.slice(start, start + bookingsPerRead))),
-      );
-    for (const row of rows) rejected.push(row);
-  }
-  return rejected;
-}
-
-async function insertRuleTags(tx: Transaction, userId: string, tags: readonly RuleTag[]): Promise<number> {
-  let inserted = 0;
-  for (let start = 0; start < tags.length; start += tagsPerInsert) {
-    const rows = await tx
-      .insert(goalBookings)
-      .values(tags.slice(start, start + tagsPerInsert).map((tag) => ({ ...tag, userId, source: 'rule' as const })))
-      .onConflictDoNothing()
-      .returning({ id: goalBookings.bookingId });
-    inserted += rows.length;
-  }
-  return inserted;
-}
-
 export class PostgresGoalRule {
   readonly #db: Database;
+  readonly #lockTimeoutMs: number;
 
-  constructor(db: Database) {
+  constructor(db: Database, { lockTimeoutMs = runLockTimeoutMs }: LockTimeoutOptions = {}) {
     this.#db = db;
+    this.#lockTimeoutMs = lockTimeoutMs;
   }
 
   /**
    * Tags the bookings that the rule finds for one of the user's goals, or for all of them when it is null. Every goal of
    * the user takes part either way, so a booking that two goals match stays untagged. Locking the user's row `for no key
    * update` keeps a tag write from changing the tags or rejections that the rule has read. The candidates need no lock,
-   * because only an account's deletion removes bookings and the accounts are locked.
+   * because only an account's deletion removes bookings and the accounts are locked. Throws when it has to wait too long for a
+   * lock.
    */
   async match(rawUserId: string, rawGoalId: string | null): Promise<MatchResult> {
     if (!isUuid(rawUserId)) return 'userMissing';
@@ -104,6 +67,7 @@ export class PostgresGoalRule {
     const goalId = rawGoalId === null ? null : rawGoalId.toLowerCase();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
+      await limitLockWaits(tx, this.#lockTimeoutMs);
       if (!(await lockUser(tx, userId))) return 'userMissing';
       const tagged = tx.select({ id: goalBookings.bookingId }).from(goalBookings).where(eq(goalBookings.userId, userId));
       await lockBookingOwnership(tx, userId, tagged);
@@ -119,7 +83,8 @@ export class PostgresGoalRule {
       if (first === undefined) return { tagged: 0 };
       const matches = goalMatches(known, await untaggedBookings(tx, userId, known, earliestDay(first, others)));
       const found = ruleTags(matches, await rejectionsAmong(tx, matches));
-      return { tagged: await insertRuleTags(tx, userId, goalId === null ? found : found.filter((tag) => tag.goalId === goalId)) };
+      const chosen = goalId === null ? found : found.filter((tag) => tag.goalId === goalId);
+      return { tagged: (await insertAutomaticTags(tx, userId, chosen, 'rule')).length };
     }, readCommitted);
   }
 

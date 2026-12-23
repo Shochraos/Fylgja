@@ -2,14 +2,17 @@
 export const goalKinds = ['balance', 'account', 'elsewhere'] as const;
 export type GoalKind = (typeof goalKinds)[number];
 
-export const tagSources = ['user', 'rule'] as const;
+/** Who tagged a booking to a goal: the user, the rule or the model. */
+export const tagSources = ['user', 'rule', 'model'] as const;
 export type TagSource = (typeof tagSources)[number];
+export type AutomaticTagSource = Exclude<TagSource, 'user'>;
 
 export const goalStatuses = ['unavailable', 'reached', 'overdue', 'behind', 'onTrack', 'open'] as const;
 export type GoalStatus = (typeof goalStatuses)[number];
 
-export const goalRuleStates = ['notEnoughTags', 'active'] as const;
-export type GoalRuleState = (typeof goalRuleStates)[number];
+/** Whether the user has tagged enough bookings to a goal for more to be tagged automatically. */
+export const automaticTagStates = ['notEnoughTags', 'active'] as const;
+export type AutomaticTagState = (typeof automaticTagStates)[number];
 
 export const maxGoalsPerUser = 50;
 

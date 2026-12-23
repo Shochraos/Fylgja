@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PayeeExample } from '../../src/categories/sorted-payees';
 import { modelDidNotAnswer, pythonCategoryModel } from '../../src/ml/category-model';
+import { goalModelDidNotAnswer, pythonGoalModel } from '../../src/ml/goal-model';
 import { callPython, type PythonCall } from '../../src/ml/python-call';
 
 const callFile = fileURLToPath(new URL('../../src/ml/python-call.ts', import.meta.url));
@@ -172,4 +173,24 @@ test('without an interpreter, or once the server stops, the model is unavailable
     'unavailable',
   );
   expect(lines).toEqual([]);
+});
+
+test('the goal model answers without limits, and is unavailable with its own line for an answer with them', async () => {
+  const lines: string[] = [];
+  const ask = async (output: unknown) =>
+    pythonGoalModel(await program(`cat > /dev/null; cat <<'END'\n${JSON.stringify(output)}\nEND`), { log: (line) => lines.push(line) }).ask(
+      examples,
+      questions,
+      new AbortController().signal,
+    );
+  const { version, answers } = good;
+  expect(await ask({ version, answers })).toEqual(
+    new Map([
+      ['first', { label: 'food', confidence: 0.9 }],
+      ['second', { label: 'rent', confidence: 0.4 }],
+    ]),
+  );
+  expect(lines).toEqual([]);
+  expect([await ask(good), await ask({ version, answers: answers.slice(1) })]).toEqual(['unavailable', 'unavailable']);
+  expect(lines).toEqual([goalModelDidNotAnswer, goalModelDidNotAnswer]);
 });

@@ -176,7 +176,7 @@ describe.skipIf(!databaseAvailable)('forecasting the cash after a sync', () => {
         (await categories.nextCall(2)).answer(food);
         await ended(fixture);
       },
-      { balanceModel: balances.model, categoryModel: categories.model, sortingWaitMs: 50 },
+      { balanceModel: balances.model, categoryModel: categories.model, modelWaitMs: 50 },
     );
   });
 

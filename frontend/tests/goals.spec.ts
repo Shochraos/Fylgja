@@ -144,7 +144,7 @@ test('a goal shows its status, what is saved of the target and what to do next',
 test('a goal without its account or its first balance says so, and each goal names what counts', async ({ page }) => {
   const nothing = { status: 'unavailable', savedMinor: null, remainingMinor: null, thisMonthMinor: null } as const;
   const goals = [
-    fixtureGoal({ id: '1', name: 'Gone', kind: 'account', ...nothing, tags: { user: 0, rule: 0 } }),
+    fixtureGoal({ id: '1', name: 'Gone', kind: 'account', ...nothing, tags: { user: 0, rule: 0, model: 0 } }),
     fixtureGoal({ id: '2', name: 'New', kind: 'balance', account: savingsAccount, ...nothing, tags: null }),
     fixtureGoal({ id: '3', name: 'Tagged', kind: 'account', account: savingsAccount }),
   ];
@@ -433,8 +433,8 @@ test('archiving moves a goal to its own section and restoring brings it back, wi
 test('deleting asks first and names what goes, stays open on a failure and returns the focus to the page', async ({ page }) => {
   const goals = [
     fixtureGoal({ id: '1', name: 'Many' }),
-    fixtureGoal({ id: '2', name: 'One', tags: { user: 1, rule: 0 } }),
-    fixtureGoal({ id: '3', name: 'None', tags: { user: 0, rule: 0 } }),
+    fixtureGoal({ id: '2', name: 'One', tags: { user: 0, rule: 0, model: 1 } }),
+    fixtureGoal({ id: '3', name: 'None', tags: { user: 0, rule: 0, model: 0 } }),
     fixtureGoal({ id: '4', name: 'Balance', kind: 'balance', account: savingsAccount, tags: null }),
   ];
   const { refusing, handlers } = refusable(goals, 'DELETE /api/goals/:id', internalError);

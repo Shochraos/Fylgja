@@ -1,4 +1,4 @@
-"""Learns the user's categories from bookings with a label and answers for others."""
+"""Learns what the user does with their bookings, by label, from bookings with a label and answers for others."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass

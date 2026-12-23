@@ -30,14 +30,14 @@ const remove = (row: Locator) => row.getByRole('button', { name: /^Remove / });
 const confirm = (row: Locator) => row.getByRole('button', { name: /^Confirm / });
 const bodies = (api: MockedApi) => api.writes.map(({ method, path, body }) => ({ method, path, body }));
 
-/** `count` monthly payments, newest first, named `Payment 1` and on; the first `automatic` are from the rule. */
+/** `count` monthly payments, newest first, named `Payment 1` and on; the first `automatic` are tagged by rule and model in turn. */
 function payments(count: number, automatic = 0): GoalBookingFixture[] {
   return Array.from({ length: count }, (_, index) =>
     fixtureGoalBooking({
       id: `booking-${index + 1}`,
       description: `Payment ${index + 1}`,
       bookingDate: `2026-11-${String(28 - index).padStart(2, '0')}`,
-      source: index < automatic ? 'rule' : 'user',
+      source: index >= automatic ? 'user' : index % 2 === 0 ? 'model' : 'rule',
     }),
   );
 }
@@ -77,7 +77,7 @@ test('a row shows the day, the account and the amount as it counts, and names au
     fixtureGoal({ id: 'account', name: 'Holiday', kind: 'account', account: savingsAccount }),
   ];
   const list = [
-    fixtureGoalBooking({ id: 'a', source: 'rule' }),
+    fixtureGoalBooking({ id: 'a', source: 'model' }),
     fixtureGoalBooking({ id: 'b', bookingDate: '2026-11-02', amountMinor: '2500', description: null }),
     fixtureGoalBooking({ id: 'c', bookingDate: '2026-10-01', amountMinor: '-7500' }),
   ];
@@ -108,7 +108,7 @@ test('a row shows the day, the account and the amount as it counts, and names au
 
 test('a goal on a balance has no bookings, and an archived one only lists them', async ({ page }) => {
   const goals = [
-    fixtureGoal({ id: 'balance', name: 'Buffer', kind: 'balance', account: savingsAccount, tags: null, rule: null }),
+    fixtureGoal({ id: 'balance', name: 'Buffer', kind: 'balance', account: savingsAccount, tags: null, automatic: null }),
     fixtureGoal({ id: fund, name: 'Fund', archived: true }),
   ];
   await open(page, goalApi({ goals, bookings: { [fund]: payments(3, 1) } }).handlers);
@@ -138,7 +138,7 @@ test('confirming keeps the row and moves the focus to its Remove, removing moves
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText(['Payment 1']);
   await expect(remove(rows(page).first())).toBeFocused();
-  // One tag of the user's own is left, too few for the rule.
+  // One tag of the user's own is left, too few for more automatic ones.
   await expect(find(page)).toHaveCount(0);
   await pressFocused(page);
   await expect(dialog(page).getByText('No bookings tagged yet', { exact: true })).toBeVisible();
@@ -199,15 +199,16 @@ test('while a tag is saved no other can start, and a refusal shows and keeps the
 
 test('finding matching bookings reports how many were tagged and is inactive while it runs', async ({ page }) => {
   const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
-  const matches = { [fund]: [fixtureGoalBooking({ id: 'new', description: 'New payment', source: 'rule' })] };
-  const { handlers, release } = held(goalApi({ goals, bookings: { [fund]: payments(2) }, matches }).handlers, 'POST /api/goals/:id/match');
-  const api = await open(page, handlers);
+  const matches = { [fund]: [fixtureGoalBooking({ id: 'new', description: 'New payment', source: 'model' })] };
+  const api = await open(page, goalApi({ goals, bookings: { [fund]: payments(2) }, matches, runningReads: 2 }).handlers);
   await expect(report(page)).toHaveText('');
   await expect(report(page)).toHaveRole('status');
   await expect(report(page)).toHaveAttribute('aria-live', 'polite');
   await find(page).click();
   await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
-  release();
+  await expect(find(page).locator('svg')).toHaveCount(1);
+  await expect(report(page)).toHaveText('');
+  await expect(rows(page)).toHaveCount(2);
   await expect(report(page)).toHaveText('1 booking tagged');
   await expect(find(page)).toBeFocused();
   await expect(rows(page).first()).toContainText('New payment');
@@ -221,7 +222,130 @@ test('finding matching bookings reports how many were tagged and is inactive whi
   await expect(report(page)).toHaveText('');
 });
 
-test('without two tags of one payment the dialog says what the rule needs in place of the button', async ({ page }) => {
+test('a run goes on when its dialog closes: the card follows it, and the dialog shows it again without asking twice', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  const matches = { [fund]: [fixtureGoalBooking({ id: 'new', description: 'New payment', source: 'model' })] };
+  const api = await open(page, goalApi({ goals, bookings: { [fund]: payments(2) }, matches, runningReads: 3 }).handlers);
+  await find(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await expect(opener(page)).toBeFocused();
+  await opener(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  await find(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(report(page)).toHaveText('1 booking tagged');
+  expect(api.writes).toHaveLength(1);
+  await expect(page.getByText('Tagged payments · 3 tagged')).toBeVisible();
+
+  // An old result is no news to a dialog that opens later.
+  await page.keyboard.press('Escape');
+  await opener(page).click();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(report(page)).toHaveText('');
+});
+
+test('the card counts what a run tagged after its dialog closed, and leaving the page ends the reads', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  const matches = { [fund]: [fixtureGoalBooking({ id: 'new', source: 'model' })] };
+  const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) }, matches, runningReads: 1 });
+  const answer = handlers['GET /api/goals/:id/match'];
+  let endless = false;
+  let reads = 0;
+  await open(page, {
+    ...handlers,
+    'GET /api/goals/:id/match': (request) => {
+      reads += 1;
+      return endless || answer === undefined ? { status: 200, json: { running: true, tagged: null } } : answer(request);
+    },
+  });
+  await find(page).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Tagged payments · 3 tagged', { exact: true })).toBeVisible();
+
+  // A run that another tab has asked for shows as well.
+  endless = true;
+  await opener(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  const before = reads;
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await page.getByRole('link', { name: 'Forecast' }).first().click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Forecast' })).toBeVisible();
+  const left = reads;
+  await page.waitForTimeout(1_500);
+  expect(reads).toBe(left);
+});
+
+test('a state of the run that cannot be read once does not end it', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) }, runningReads: 1 });
+  const answer = handlers['GET /api/goals/:id/match'];
+  let asked = false;
+  let failures = 1;
+  await open(page, {
+    ...handlers,
+    'POST /api/goals/:id/match': (request) => {
+      asked = true;
+      return handlers['POST /api/goals/:id/match']?.(request) ?? internalError;
+    },
+    'GET /api/goals/:id/match': (request) => {
+      if (!asked || failures === 0) return answer?.(request) ?? internalError;
+      failures -= 1;
+      return internalError;
+    },
+  });
+  await find(page).click();
+  await expect(report(page)).toHaveText('No new matches', { timeout: 10_000 });
+  await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+  expect(failures).toBe(0);
+});
+
+test('a goal that another tab deletes while its run goes leaves the page, and its run is read no more', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' }), fixtureGoal({ id: 'other', name: 'Other' })];
+  const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) }, runningReads: 1_000 });
+  let deleted = false;
+  let readsAfter = 0;
+  await open(page, {
+    ...handlers,
+    'GET /api/goals': (request) =>
+      deleted ? { status: 200, json: { goals: goals.slice(1) } } : (handlers['GET /api/goals']?.(request) ?? internalError),
+    'GET /api/goals/:id/match': (request) => {
+      if (!deleted) return handlers['GET /api/goals/:id/match']?.(request) ?? internalError;
+      readsAfter += 1;
+      return { status: 404, json: { error: 'notFound' } };
+    },
+  });
+  await find(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  deleted = true;
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Other' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Fund' })).toHaveCount(0);
+  await page.waitForTimeout(1_500);
+  expect(readsAfter).toBe(1);
+});
+
+test('a run that failed or was lost shows a failure, and the next one can start', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
+  const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) } });
+  const answer = handlers['GET /api/goals/:id/match'];
+  let failing = true;
+  await open(page, {
+    ...handlers,
+    'GET /api/goals/:id/match': (request) =>
+      failing || answer === undefined ? { status: 200, json: { running: false, tagged: null } } : answer(request),
+  });
+  await find(page).click();
+  await expect(dialog(page).getByRole('alert')).toHaveText(messageFor('unknown'));
+  await expect(report(page)).toHaveText('');
+  failing = false;
+  await find(page).click();
+  await expect(report(page)).toHaveText('No new matches');
+  await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+});
+
+test('without two tags of one payment the dialog says what is needed in place of the button', async ({ page }) => {
   const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
   await open(page, goalApi({ goals, bookings: { [fund]: payments(1) } }).handlers);
   await expect(rows(page)).toHaveCount(1);

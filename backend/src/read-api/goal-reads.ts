@@ -1,8 +1,8 @@
 import { accountDay } from '../banking/fints/checks';
-import type { GoalRuleState, TagSource } from '../goals/goal-kinds';
+import type { AutomaticTagState, TagSource } from '../goals/goal-kinds';
 import { type GoalProgress, goalProgress } from '../goals/goal-progress';
-import { knownPaymentGroups } from '../goals/payment-group';
 import { bankAmounts, manualAmounts, type SavedAmounts, taggedAmounts } from '../goals/saved-amounts';
+import { taggingPlaces } from '../goals/tagging-places';
 import type { GoalRecord, GoalSnapshot, PostgresGoalReads, TaggedBooking } from '../storage/postgres-goal-reads';
 
 export interface GoalAccount {
@@ -16,7 +16,7 @@ export interface GoalView {
   readonly account: GoalAccount | null;
   readonly progress: GoalProgress;
   readonly tags: Readonly<Record<TagSource, number>> | null;
-  readonly rule: GoalRuleState | null;
+  readonly automatic: AutomaticTagState | null;
 }
 
 /** The account a goal names, while the user owns it, with its balance. */
@@ -47,12 +47,13 @@ function savedFor(goal: GoalRecord, owned: OwnedAccount | null, tagged: readonly
 function goalView(goal: GoalRecord, snapshot: GoalSnapshot, today: string): GoalView {
   const owned = ownedAccount(snapshot, goal);
   const tagged = snapshot.tagged.filter((booking) => booking.goalId === goal.id);
-  const byUser = tagged.filter((booking) => booking.source === 'user');
   const progress = goalProgress(goal, savedFor(goal, owned, tagged), today);
   const base = { goal, account: owned?.account ?? null, progress };
-  if (goal.kind === 'balance') return { ...base, tags: null, rule: null };
-  const tags = { user: byUser.length, rule: tagged.length - byUser.length };
-  return { ...base, tags, rule: knownPaymentGroups(byUser).size > 0 ? 'active' : 'notEnoughTags' };
+  if (goal.kind === 'balance') return { ...base, tags: null, automatic: null };
+  const taggedBy = (source: TagSource) => tagged.filter((booking) => booking.source === source);
+  const byUser = taggedBy('user');
+  const tags = { user: byUser.length, rule: taggedBy('rule').length, model: taggedBy('model').length };
+  return { ...base, tags, automatic: taggingPlaces(byUser).size > 0 ? 'active' : 'notEnoughTags' };
 }
 
 /** Composes one snapshot and the goal rules for the goals of one user. */

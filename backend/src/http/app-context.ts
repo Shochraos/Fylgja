@@ -9,6 +9,7 @@ import { ConfigSettingsStore } from '../config/config-settings-store';
 import type { ConfigStore } from '../config/config-store';
 import { type BalanceModel, pythonBalanceModel } from '../ml/balance-model';
 import { type CategoryModel, pythonCategoryModel } from '../ml/category-model';
+import { type GoalModel, pythonGoalModel } from '../ml/goal-model';
 import { RunQueue } from '../ml/run-queue';
 import type { Database } from '../storage/database';
 import { PostgresAccessStore } from '../storage/postgres-access';
@@ -23,6 +24,8 @@ import { PostgresForecastReads } from '../storage/postgres-forecast-reads';
 import { PostgresForecastSettings } from '../storage/postgres-forecast-settings';
 import { PostgresGoalReads } from '../storage/postgres-goal-reads';
 import { PostgresGoalRule } from '../storage/postgres-goal-rule';
+import { PostgresGoalTaggingReads } from '../storage/postgres-goal-tagging-reads';
+import { PostgresGoalTaggingWrites } from '../storage/postgres-goal-tagging-writes';
 import { PostgresGoalTags } from '../storage/postgres-goal-tags';
 import { PostgresGoals } from '../storage/postgres-goals';
 import { PostgresIdentityStore } from '../storage/postgres-identities';
@@ -52,6 +55,7 @@ import { PostgresViewOptions } from '../storage/postgres-view-options';
 import { tagSortAndForecast } from '../sync-jobs/after-sync';
 import { BalanceForecaster } from '../sync-jobs/balance-forecaster';
 import { CategorySorter } from '../sync-jobs/category-sorter';
+import { GoalTagger } from '../sync-jobs/goal-tagger';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
 import { maxConcurrentRuns } from '../sync-jobs/run-capacity';
@@ -95,6 +99,9 @@ export interface AppContext {
   readonly goalReads: PostgresGoalReads;
   readonly goalTags: PostgresGoalTags;
   readonly goalRule: PostgresGoalRule;
+  readonly goalTaggingReads: PostgresGoalTaggingReads;
+  readonly goalTaggingWrites: PostgresGoalTaggingWrites;
+  readonly goalTagger: GoalTagger;
   readonly spendingReads: PostgresSpendingReads;
   readonly transactionReads: PostgresTransactionReads;
   readonly shares: PostgresShares;
@@ -119,11 +126,12 @@ export interface AppContextOptions {
   readonly debug?: (block: string) => void;
   /** Writes one line to standard error. */
   readonly log?: (line: string) => void;
-  /** Answers instead of the Python interpreter of the settings, as `balanceModel` does. */
+  /** Answers instead of the Python interpreter of the settings, as `goalModel` and `balanceModel` do. */
   readonly categoryModel?: CategoryModel;
+  readonly goalModel?: GoalModel;
   readonly balanceModel?: BalanceModel;
-  /** How long a sync waits for its sorting. */
-  readonly sortingWaitMs?: number;
+  /** How long a sync waits for its goal tags and its sorting. */
+  readonly modelWaitMs?: number;
 }
 
 function standardError(line: string): void {
@@ -150,6 +158,19 @@ export function createAppContext(
   const sortingWrites = new PostgresSortingWrites(db);
   const log = options.log ?? standardError;
   const modelRuns = new RunQueue();
+  const modelWait = options.modelWaitMs === undefined ? {} : { waitMs: options.modelWaitMs };
+  const goalTaggingReads = new PostgresGoalTaggingReads(db);
+  const goalTaggingWrites = new PostgresGoalTaggingWrites(db);
+  const goalTagger = new GoalTagger({
+    reads: goalTaggingReads,
+    writes: goalTaggingWrites,
+    rule: goalRule,
+    model: options.goalModel ?? pythonGoalModel(settings.mlPython, { log }),
+    queue: modelRuns,
+    clock,
+    log,
+    ...modelWait,
+  });
   const sorter = new CategorySorter({
     reads: sortingReads,
     writes: sortingWrites,
@@ -157,7 +178,7 @@ export function createAppContext(
     queue: modelRuns,
     clock,
     log,
-    ...(options.sortingWaitMs === undefined ? {} : { waitMs: options.sortingWaitMs }),
+    ...modelWait,
   });
   const balanceForecasts = new PostgresBalanceForecasts(db);
   const balanceModel = options.balanceModel ?? pythonBalanceModel(settings.mlPython, { log });
@@ -178,7 +199,8 @@ export function createAppContext(
     productId: () => config.current().productId,
     transport: bankTransport,
     newestRun: () => sortingReads.newestRun(),
-    afterSync: (loginId: string, afterRun: number | null) => tagSortAndForecast({ goalRule, sorter, forecaster }, loginId, afterRun),
+    afterSync: (loginId: string, afterRun: number | null) =>
+      tagSortAndForecast({ goalRule, tagger: goalTagger, sorter, forecaster }, loginId, afterRun),
     clock,
     ...(options.debug === undefined ? {} : { debug: options.debug }),
   };
@@ -218,6 +240,9 @@ export function createAppContext(
     goalReads: new PostgresGoalReads(db),
     goalTags: new PostgresGoalTags(db),
     goalRule,
+    goalTaggingReads,
+    goalTaggingWrites,
+    goalTagger,
     spendingReads: new PostgresSpendingReads(db),
     transactionReads: new PostgresTransactionReads(db),
     shares: new PostgresShares(db),

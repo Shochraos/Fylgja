@@ -1,8 +1,9 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { StoredBalanceForecast } from '../forecast/balance-path';
 import type { PlannedEvent } from '../forecast/forecast-types';
 import { readViewOptions } from '../preferences/view-options';
 import type { Database, Transaction } from './database';
+import { type LockTimeoutOptions, limitLockWaits, runLockTimeoutMs } from './lock-timeout';
 import { eventsOf } from './postgres-forecast-settings';
 import { type AccountFigures, accountFiguresIn } from './postgres-net-worth-reads';
 import { lockOwnedAccounts } from './postgres-owned-account-locks';
@@ -18,14 +19,8 @@ export interface BalanceForecastSource {
   readonly trendAccounts: readonly string[] | null;
 }
 
-export interface BalanceForecastsOptions {
-  readonly lockTimeoutMs?: number;
-}
-
 const readCommitted = { isolationLevel: 'read committed' } as const;
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
-
-const storeLockTimeoutMs = 10_000;
 
 const noLayoutItems = { account: new Set<string>(), depot: new Set<string>(), category: new Set<string>() };
 
@@ -76,7 +71,7 @@ export class PostgresBalanceForecasts {
   readonly #db: Database;
   readonly #lockTimeoutMs: number;
 
-  constructor(db: Database, { lockTimeoutMs = storeLockTimeoutMs }: BalanceForecastsOptions = {}) {
+  constructor(db: Database, { lockTimeoutMs = runLockTimeoutMs }: LockTimeoutOptions = {}) {
     this.#db = db;
     this.#lockTimeoutMs = lockTimeoutMs;
   }
@@ -104,8 +99,7 @@ export class PostgresBalanceForecasts {
     const ids = [...new Set(accountIds.map((id) => id.toLowerCase()))];
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      // The runs of all users go one after another, so a run gives up rather than wait for one locked row.
-      await tx.execute(sql`select set_config('lock_timeout', ${`${this.#lockTimeoutMs}ms`}, true)`);
+      await limitLockWaits(tx, this.#lockTimeoutMs);
       const owned = await lockOwnedAccounts(tx, userId, ids);
       if (owned === undefined) return 'userMissing';
       if (!ids.every((id) => owned.has(id))) return 'notOwned';

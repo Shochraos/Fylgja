@@ -14,7 +14,7 @@
 - All routes are under `/api/`. They answer with JSON, or with `204` and no body. The exceptions are:
   - `GET /api/profile/photo`, which answers the image itself;
   - `GET /api/export/bookings`, which answers a CSV file;
-  - `POST /api/categories/sorting/run` and `POST /api/forecast/model/run`, which answer `202` and no body;
+  - `POST /api/categories/sorting/run`, `POST /api/forecast/model/run` and `POST /api/goals/:id/match`, which answer `202` and no body;
   - `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, which redirect the browser.
 - Every `POST`, `PUT`, `PATCH` and `DELETE` request must send `Content-Type: application/json` and an `Origin` header equal to `PUBLIC_URL`. This also holds for writes without a body.
 - Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`.
@@ -583,7 +583,7 @@ Lists the booked and pending entries of the accounts you own or co-own, one page
     - `categoryId` is your own category or `null`.
     - `categorySource` says who set it: `user`, or `payee` or `model` for an [automatic category](#automatic-categories). It is `null` without a category.
     - `suggestedCategoryId` is the category the app suggests, or `null`. It is always `null` while the booking has a category.
-    - `goal` is the savings goal you have it tagged to as `{ "id", "source" }`, or `null`.
+    - `goal` is the savings goal it is tagged to as `{ "id", "source" }`, or `null`. `source` is `user`, or `model` or `rule` for an [automatic tag](#automatic-goal-tags).
   - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. One of its two dates can be `null`, but not both.
   - `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are. `all` includes pending entries.
   - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that have no category, whatever the other parameters are.
@@ -882,7 +882,7 @@ Each of the `months`:
 
 Each of the `recurring` entries is `{ "id", "accountId", "kind", "name", "amountMinor", "dayOfMonth", "cash", "choice" }`:
 
-- An entry stands for bookings of the [same payment](#automatic-goal-tags), once a month for at least the last 3 months, with similar amounts and days, seen this month or last month.
+- An entry stands for bookings of the [same payment](#when-the-rule-tags-instead), once a month for at least the last 3 months, with similar amounts and days, seen this month or last month.
 - `kind` is `transfer` when any of them is in Transfer, else `income` or `payment`.
 - `cash` tells whether the entry is on a cash account.
 - `choice` is `confirmed`, `dismissed` or `null`, as you [chose](#put-apiforecastrecurringid) for the entry. An entry with a choice stays in the list even when its bookings no longer meet the first rule, until the current month and the two months before it hold no booking of it.
@@ -1028,7 +1028,7 @@ Goals belong to you alone: co-owners and viewers of an account never see them. O
 
 #### `GET /api/goals`
 
-- **Answer:** `{ "goals": [{ "id", "name", "kind", "currency", "targetMinor", "targetDay", "startingMinor", "createdDay", "archived", "account", "status", "savedMinor", "remainingMinor", "thisMonthMinor", "neededPerMonthMinor", "paceMinor", "shortfallMinor", "reachMonth", "planMinor", "tags", "rule" }] }`, active ones first, then by name regardless of case, then by `id`.
+- **Answer:** `{ "goals": [{ "id", "name", "kind", "currency", "targetMinor", "targetDay", "startingMinor", "createdDay", "archived", "account", "status", "savedMinor", "remainingMinor", "thisMonthMinor", "neededPerMonthMinor", "paceMinor", "shortfallMinor", "reachMonth", "planMinor", "tags", "automatic" }] }`, active ones first, then by name regardless of case, then by `id`.
 
 | Field | Meaning |
 | --- | --- |
@@ -1042,8 +1042,8 @@ Goals belong to you alone: co-owners and viewers of an account never see them. O
 | `planMinor` | Where the plan stood at the end of last month, see below. |
 | `shortfallMinor` | Only for a goal that is `behind` and has a pace: what is missing on `targetDay` at that pace. |
 | `reachMonth` | Only for an `open` goal with a positive pace: the first month (`YYYY-MM`) that ends with the target reached at that pace, or `null` when that is more than 100 years away. |
-| `tags` | The number of tagged bookings as `{ "user", "rule" }`, by who tagged them. `null` for `balance`. |
-| `rule` | `active` once you tagged two bookings of the [same payment](#automatic-goal-tags), and `notEnoughTags` before. While it is `active` and the goal is not archived, matching bookings are tagged for you. `null` for `balance`. |
+| `tags` | The number of tagged bookings as `{ "user", "rule", "model" }`, by who tagged them. `null` for `balance`. |
+| `automatic` | `active` once you tagged two bookings on the same account and in the same direction, and `notEnoughTags` before. While it is `active` and the goal is not archived, the app [tags more bookings](#automatic-goal-tags) for you. `null` for `balance`. |
 
 The first `status` that applies counts:
 
@@ -1119,17 +1119,27 @@ Lists the bookings tagged to a goal, newest first by booking date, then by desce
 - **Request:** `limit` (1 to 50, default 10) and `page` (1 to 10000, default 1).
 - **Answer:** `{ "bookings": [{ "id", "account": { "id", "displayName" }, "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "source" }], "total" }`.
   - `amountMinor` is the booking's own amount, and `categoryId` your own category or `null`.
-  - `source` is `user` for a tag you set or confirmed and `rule` for an automatic one.
+  - `source` is `user` for a tag you set or confirmed, and `model` or `rule` for an [automatic one](#automatic-goal-tags).
   - `total` counts all of the goal's bookings. A page past the end answers an empty `bookings`, and a `balance` goal has none.
 - **Refusals:** `notFound`.
 
 #### `POST /api/goals/:id/match`
 
-Tags the bookings that match the goal now, by the rule under [Automatic goal tags](#automatic-goal-tags).
+Starts a run that tags more bookings to the goal, see [Automatic goal tags](#automatic-goal-tags).
 
 - **Request:** no body.
-- **Answer:** `{ "tagged" }`, their number.
+- **Answer:** `202` without a body. Poll `GET /api/goals/:id/match` until `running` is `false`.
+- **Rules:** at most one of these runs of yours waits at a time. It takes along every goal you ask about before it starts.
 - **Refusals:** `notFound`; `goalMismatch` for an archived or `balance` goal.
+
+#### `GET /api/goals/:id/match`
+
+Shows the last run that you started for the goal with `POST /api/goals/:id/match`.
+
+- **Answer:** `{ "running", "tagged" }`.
+  - `running` is `true` while the run goes on or waits.
+  - `tagged` is the number of bookings it tagged to the goal. It is `null` while the run goes on, when it failed, and as long as none has ended since the server started.
+- **Refusals:** `notFound`.
 
 ### Shares
 
@@ -1324,21 +1334,66 @@ What to expect:
 
 ## Automatic goal tags
 
-A goal on tagged bookings recognises a payment once you tagged two bookings of it to that goal yourself. Bookings are the same payment when they are on the same account, in the same direction and with the same counterparty, or the same description where the bank names none. The comparison ignores case, digits and punctuation and looks at the first 60 characters that remain.
+Once you have tagged two bookings to a goal on the same account and in the same direction, the app tags more bookings to it. A small model decides which ones. It learns from your own tags, with the same method as [automatic categories](#automatic-categories). Where the model cannot run, [a rule](#when-the-rule-tags-instead) tags instead.
 
-After every sync that ends `complete` or `partial`, and on `POST /api/goals/:id/match`, the app tags each of your booked bookings of such a payment that:
+### When bookings are tagged
+
+- **After every sync** that ends `complete` or `partial`, for every owner of the login's accounts, each by their own tags and for all their own goals.
+- **On request** with `POST /api/goals/:id/match`, for that goal alone.
+
+An import of a bank export file tags nothing itself; the next sync does.
+
+A sync waits at most 15 seconds for the goal tags and the automatic categories together. Longer runs go on in the background. If the tagging fails, the result of the sync stays the same, and the next sync tags what was left.
+
+### What the model tags
+
+For each of your booked bookings without a goal, the model answers with the likeliest goal, or with none, and how sure it is. The booking gets the tag when all of this holds:
+
+- The model is at least 70 % sure.
+- You have tagged two bookings to this goal yourself, on the same account and in the same direction. The other side of a transfer to an account of your own therefore stays untagged.
+- The booking has the goal's currency and, for an `account` goal, is on its account.
+- It is dated on or after the first booking you tagged to the goal.
+- You have not taken it off this goal before.
+- Its amount is not zero, and its counterparty, or its description where the bank names none, holds letters.
+
+Every other booking stays as it is, and the app does not suggest a goal for it. Archived goals and `balance` goals take no part. A run asks about at most 5,000 bookings, the newest first.
+
+### What the model learns from
+
+The model learns anew in every run, from bookings on accounts you own:
+
+- **What belongs to a goal:** the bookings you tagged yourself and the automatic tags you confirmed, but not those of archived goals.
+- **What belongs to no goal:** bookings without a goal, from the start of the month two years ago on, or from your first tag on if that is older. A booking that you took off a goal always counts here.
+
+These bookings without a goal teach nothing:
+
+- One that reads like a booking you tagged, with the same name and description on whatever account and in whatever direction, because it may only be waiting for its tag. It counts once you have tagged a newer one like it, if its amount is also far from every amount you tagged. Up to twice or half as much is never far, and more than four times or less than a quarter always is.
+- One from before the first booking you tagged of the same payee, because the goal did not exist then.
+
+A run learns from at most 500 examples, of which at most 250 come from your tags, the newest first. Bookings that look the same to the model make up one example. So do all bookings on one account of a payee you never tagged, except those you took off a goal.
+
+### When the rule tags instead
+
+The rule takes the place of the model in a run when fewer than 20 payees show what belongs to no goal, and when the model does not answer.
+
+The rule recognises a payment once you tagged two bookings of it to the goal yourself. Bookings are the same payment when they are on the same account, in the same direction and with the same counterparty, or the same description where the bank names none. The comparison ignores case, digits and punctuation and looks at the first 60 characters that remain.
+
+It tags each of your booked bookings of such a payment that:
 
 - is not tagged yet and was not taken off that goal before;
 - has the goal's currency and is dated on or after the first booking of the payment that you tagged yourself;
 - is within 20 %, or 100 minor units if that is more, of the usual amount, which is the lower median of the amounts you tagged yourself.
 
-What it leaves alone:
+A booking that matches two of your goals stays untagged, also when you match only one of them.
 
-- A booking that matches two of your goals stays untagged, also when you match only one of them.
-- Archived goals and `balance` goals take no part.
-- An import of a bank export file tags nothing itself; the next sync does.
+### What happens to your bookings
 
-A sync does this for every owner of the login's accounts, each by their own tags and for their own goals, before the run shows as finished. If the tagging fails, the result of the sync stays the same, and the next sync tags what was left.
+What holds for [automatic categories](#where-your-bookings-go) holds here too: the bookings stay on your server, and the server stores neither the model nor what it learned. Of a run it stores only the tags.
+
+### Known limits of automatic goal tags
+
+- When payments to one payee belong to different goals, or only some of them to a goal, and nothing but the amount tells them apart, some of them get a wrong tag.
+- With few payees, for example with only a savings account in the app, the rule does all the tagging. It cannot tell two transfers to the same name with similar amounts apart, so a tag that you remove comes back on the next such booking.
 
 ## Automatic categories
 
@@ -1383,7 +1438,7 @@ The model learns only from categories you chose or confirmed yourself, never fro
 | Time to answer | 60 seconds. After that the run goes on with known payees alone. |
 | Memory of the program | 1.5 GiB. If it needs more, the run goes on with known payees alone. |
 
-The server works on one run at a time, for all users and together with the runs of the [cash forecast](#cash-forecast).
+The server works on one run at a time, for all users and together with the runs of the [automatic goal tags](#automatic-goal-tags) and the [cash forecast](#cash-forecast).
 
 ### What your own choice does
 

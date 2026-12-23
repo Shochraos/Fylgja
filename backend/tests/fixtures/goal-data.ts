@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
 import type { SQL } from 'bun';
+import type { TagSource } from '../../src/goals/goal-kinds';
 import type { ApiServer } from './api-server';
 import { call, createdId, expectAnswer } from './manual-api';
 import { type Member, seedBankAccount, seedBankRead, seedLogin } from './net-worth-data';
@@ -68,12 +69,30 @@ export async function seedSavings(sql: SQL, userId: string, key: string, currenc
   return accountId;
 }
 
+/** Asks for a run on the goal and waits for its end. */
+export async function matched(server: ApiServer, user: Member, goalId: string): Promise<number | null> {
+  await expectAnswer(await call(server, 'POST', `/api/goals/${goalId}/match`, user.cookie), 202);
+  return endedMatch(server, user, goalId);
+}
+
+/** How many bookings the last run on the goal tagged, once it has ended. */
+export async function endedMatch(server: ApiServer, user: Member, goalId: string): Promise<number | null> {
+  for (let attempt = 0; attempt < 1_500; attempt += 1) {
+    const response = await call(server, 'GET', `/api/goals/${goalId}/match`, user.cookie);
+    expect(response.status).toBe(200);
+    const state = (await response.json()) as { running: boolean; tagged: number | null };
+    if (!state.running) return state.tagged;
+    await Bun.sleep(20);
+  }
+  throw new Error('the run did not end');
+}
+
 export async function tag(
   sql: SQL,
   user: Member,
   goalId: string,
   bookingId: string | undefined,
-  source: 'user' | 'rule' = 'user',
+  source: TagSource = 'user',
 ): Promise<void> {
   if (bookingId === undefined) throw new Error('no booking');
   await sql`insert into goal_bookings (user_id, booking_id, goal_id, source) values (${user.userId}, ${bookingId}, ${goalId}, ${source})`;

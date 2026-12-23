@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { SortingDecisions } from '../categories/sorting-decisions';
 import type { SortingModel } from '../categories/sorting-kinds';
 import type { Database, Transaction } from './database';
+import { type LockTimeoutOptions, limitLockWaits, runLockTimeoutMs } from './lock-timeout';
 import { type LockedSorting, lockSorting } from './postgres-sorting-locks';
 import { type SortingScope, sortingEnabled } from './postgres-sorting-reads';
 import { requireReadCommitted } from './read-committed';
@@ -11,8 +12,6 @@ import { isUuid } from './uuid-text';
 const readCommitted = { isolationLevel: 'read committed' } as const;
 
 const rowsPerStatement = 1000;
-
-const storeLockTimeoutMs = 10_000;
 
 function* batchesOf<T>(rows: readonly T[]): Generator<readonly T[]> {
   for (let start = 0; start < rows.length; start += rowsPerStatement) yield rows.slice(start, start + rowsPerStatement);
@@ -78,15 +77,11 @@ async function replaceSuggestions(tx: Transaction, userId: string, suggested: So
   return inserted;
 }
 
-export interface SortingWritesOptions {
-  readonly lockTimeoutMs?: number;
-}
-
 export class PostgresSortingWrites {
   readonly #db: Database;
   readonly #lockTimeoutMs: number;
 
-  constructor(db: Database, { lockTimeoutMs = storeLockTimeoutMs }: SortingWritesOptions = {}) {
+  constructor(db: Database, { lockTimeoutMs = runLockTimeoutMs }: LockTimeoutOptions = {}) {
     this.#db = db;
     this.#lockTimeoutMs = lockTimeoutMs;
   }
@@ -107,8 +102,7 @@ export class PostgresSortingWrites {
     const userId = rawUserId.toLowerCase();
     return this.#db.transaction(async (tx) => {
       await requireReadCommitted(tx);
-      // The runs of all users go one after another, so a run gives up rather than wait for one locked row.
-      await tx.execute(sql`select set_config('lock_timeout', ${`${this.#lockTimeoutMs}ms`}, true)`);
+      await limitLockWaits(tx, this.#lockTimeoutMs);
       const locked = await lockSorting(tx, userId);
       if (locked === undefined) return 'userMissing';
       const enabled = await sortingEnabled(tx, userId);
