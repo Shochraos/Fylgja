@@ -113,7 +113,7 @@ function PaymentRow({ payment, currency, onChoose }: PaymentRowProps) {
       <Item size="dense">
         <ItemContent>
           <ItemTitle id={titleId} title={name}>
-            {dismissed ? <span className="text-muted-foreground">{name}</span> : name}
+            {dismissed ? <span className="block truncate text-muted-foreground">{name}</span> : name}
           </ItemTitle>
           <ItemDescription>{paymentLine(payment)}</ItemDescription>
         </ItemContent>
