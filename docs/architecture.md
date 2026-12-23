@@ -518,7 +518,7 @@ The [API guide](api.md#automatic-goal-tags) gives the rules.
 1. It reads its input in one transaction. It ends here when the model may tag for no goal, or no booking is left to ask about.
 2. It asks the model, unless too few payees show what belongs to no goal. It holds no database connection meanwhile.
 3. It stores the tags in one transaction, unless the server is stopping. A requested run stores only those of the goals it was asked about. The store checks again what the user may have changed meanwhile: whether the booking and the goal still exist, whether the goal still has enough tags of the user's own and takes the booking, and whether the user has tagged the booking or taken it off the goal.
-4. When the model was not asked or did not answer, the rule runs instead, in the same turn of the queue and in a transaction of its own. It does not run when the server is stopping.
+4. When the model was not asked or did not answer, the rule runs instead, in the same turn of the queue: once for all goals after a sync, and once for each goal that a requested run was asked about, each time in a transaction of its own. It does not run when the server is stopping.
 
 One user has at most one requested run waiting. It takes along the goals the user asks about before it starts.
 
