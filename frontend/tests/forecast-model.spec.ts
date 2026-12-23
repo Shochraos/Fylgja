@@ -1,8 +1,15 @@
 import { expect, type Page, test } from '@playwright/test';
 import { formatAmount } from '../src/lib/format';
-import { type ForecastDaysResponse, fixtureAssumptions, fixtureForecastDays, fixtureMe, fixtureModelCash } from './support/fixtures';
-import { type ForecastModelApiOptions, forecastModelApi } from './support/forecast-model-api';
-import { type MockApi, type MockReply, mockApi } from './support/mock-api';
+import {
+  type ForecastDaysResponse,
+  fixtureAssumptions,
+  fixtureForecastDays,
+  fixtureLogin,
+  fixtureMe,
+  fixtureModelCash,
+} from './support/fixtures';
+import { type ForecastModelApi, type ForecastModelApiOptions, forecastModelApi } from './support/forecast-model-api';
+import { defaultMockApi, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // The cash forecast of the model on the pages: what it is made from, its
 // likely range and its runs.
@@ -30,9 +37,13 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(now);
 });
 
-async function openForecast(page: Page, options: Partial<ForecastModelApiOptions> = {}, overrides: MockApi = {}) {
+async function openForecast(
+  page: Page,
+  options: Partial<ForecastModelApiOptions> = {},
+  overrides: MockApi | ((api: ForecastModelApi) => MockApi) = {},
+) {
   const api = forecastModelApi({ today, ...options });
-  const { writes } = await mockApi(page, { ...api.handlers, ...overrides });
+  const { writes } = await mockApi(page, { ...api.handlers, ...(typeof overrides === 'function' ? overrides(api) : overrides) });
   await page.goto('/forecast');
   await expect(summary(page)).toBeVisible();
   return { api, writes };
@@ -104,5 +115,228 @@ test.describe('the likely range of a day', () => {
     await openForecast(page, {}, hiddenAmounts);
     const dialog = await openDay(page, /^27 December: /);
     await expect(dialog.getByText('Likely between •••• and ••••', { exact: true })).toBeVisible();
+  });
+});
+
+const basis = (page: Page) => page.getByRole('region', { name: 'Spending basis' });
+const choice = (page: Page, name: string) => basis(page).getByRole('radio', { name, exact: true });
+const updateButton = (page: Page) => basis(page).getByRole('button', { name: 'Update forecast', exact: true });
+const busyButton = (page: Page) => basis(page).getByRole('button', { name: 'Updating forecast', exact: true });
+const noAnswer = (page: Page) => basis(page).getByText('The model did not answer', { exact: true });
+
+test.describe('the automatic basis', () => {
+  test('Automatic stands first and says what makes the cash forecast; an average takes the model and its button away', async ({ page }) => {
+    const { api } = await openForecast(page, { path: { ...path, historyMonths: 14 } });
+    await expect(basis(page).getByRole('radio')).toHaveCount(4);
+    await expect(basis(page).getByRole('radio').first()).toHaveAccessibleName('Automatic');
+    await expect(choice(page, 'Automatic')).toBeChecked();
+    await expect(choice(page, 'Automatic')).toHaveAccessibleDescription('Model from 14 months of balances');
+    await expect(updateButton(page)).toBeVisible();
+
+    await choice(page, 'Last month').click();
+    await expect(choice(page, 'Last month')).toBeChecked();
+    await expect(updateButton(page)).toHaveCount(0);
+    await expect(summary(page).getByText('Cash history')).toHaveCount(0);
+    expect(api.forecast.assumptions().spendingBasis).toBe('lastMonth');
+    // Without the model's path in the answer, Automatic names the longest average.
+    await expect(choice(page, 'Automatic')).toHaveAccessibleDescription('Average of the last 3 months');
+
+    await choice(page, 'Automatic').click();
+    await expect(choice(page, 'Automatic')).toBeChecked();
+    await expect(choice(page, 'Automatic')).toHaveAccessibleDescription('Model from 14 months of balances');
+    await expect(updateButton(page)).toBeVisible();
+  });
+
+  test('while the model is off, Automatic uses the longest average and offers no run', async ({ page }) => {
+    await openForecast(page, { state: { enabled: false, failed: true } });
+    await expect(choice(page, 'Automatic')).toBeChecked();
+    await expect(choice(page, 'Automatic')).toHaveAccessibleDescription('Average of the last 3 months');
+    await expect(summary(page).locator('dt')).toHaveCount(4);
+    await page.waitForLoadState('networkidle');
+    await expect(updateButton(page)).toHaveCount(0);
+    await expect(noAnswer(page)).toHaveCount(0);
+  });
+});
+
+test.describe('the runs', () => {
+  const toast = (page: Page) => page.getByRole('region', { name: /^Notifications/ }).getByRole('listitem');
+  const expectToast = (page: Page, text: string) => expect(toast(page).getByText(text, { exact: true })).toBeVisible();
+  const runs = (writes: readonly MockRequest[]) => writes.filter((write) => write.path === '/api/forecast/model/run').length;
+  const longer = { ...path, historyMonths: 14 };
+  /** Every read of `pathname` that the page sends from now on. */
+  const readsOf = (page: Page, pathname: string) => {
+    const reads: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'GET' && new URL(request.url()).pathname === pathname) reads.push(pathname);
+    });
+    return reads;
+  };
+  /** The state is read every second while a run goes. After it, neither the state nor the forecast is read any more. */
+  const expectQuiet = async (page: Page, ...reads: readonly (readonly string[])[]) => {
+    await page.waitForTimeout(300);
+    const before = reads.map(({ length }) => length);
+    await page.waitForTimeout(2_500);
+    expect(reads.map(({ length }) => length)).toEqual(before);
+  };
+  /** Asks for a run and waits until the API has taken `count` requests. */
+  const askForRun = async (page: Page, writes: readonly MockRequest[], count = 1) => {
+    await updateButton(page).click();
+    await expect.poll(() => runs(writes)).toBe(count);
+  };
+  /** A sync of the fixture login that ends when the test says so. */
+  const syncOf = () => {
+    let syncing = true;
+    const handlers: MockApi = {
+      'GET /api/bank-logins': () => ({ status: 200, json: { logins: [fixtureLogin(syncing ? 'syncing' : 'synced')] } }),
+    };
+    return {
+      handlers,
+      end: () => {
+        syncing = false;
+      },
+    };
+  };
+
+  test('Update forecast stays busy until the run ends, then the page reads the forecast once and says so', async ({ page }) => {
+    const states = readsOf(page, '/api/forecast/model');
+    const forecasts = readsOf(page, '/api/forecast');
+    const { api, writes } = await openForecast(page);
+    await askForRun(page, writes);
+    await expect(busyButton(page)).toHaveAttribute('aria-disabled', 'true');
+    await expect(busyButton(page)).toBeFocused();
+    expect(await toast(page).count()).toBe(0);
+    const before = forecasts.length;
+    api.endRun(longer);
+    await expectToast(page, 'Forecast updated');
+    await expect(stat(page, 'Cash history')).toHaveText('14 months');
+    await expect(updateButton(page)).toBeFocused();
+    await expectQuiet(page, states, forecasts);
+    expect(forecasts.length).toBe(before + 1);
+  });
+
+  test('a run that fails and a request that is refused both say so, and the next good run clears the line', async ({ page }) => {
+    let refusing = false;
+    const { api, writes } = await openForecast(page, {}, ({ handlers }) => ({
+      'POST /api/forecast/model/run': (request) =>
+        refusing
+          ? { status: 500, json: { error: 'internalError' } }
+          : (handlers['POST /api/forecast/model/run']?.(request) ?? { status: 500 }),
+    }));
+    await expect(updateButton(page)).toBeVisible();
+    await expect(noAnswer(page)).toHaveCount(0);
+    await askForRun(page, writes);
+    api.endRun('failed');
+    await expectToast(page, 'Forecast could not be updated');
+    await expect(noAnswer(page)).toBeVisible();
+    // The last path stays in use.
+    await expect(stat(page, 'Cash history')).toHaveText('3 months');
+
+    await askForRun(page, writes, 2);
+    api.endRun(longer);
+    await expectToast(page, 'Forecast updated');
+    await expect(noAnswer(page)).toHaveCount(0);
+
+    refusing = true;
+    await askForRun(page, writes, 3);
+    await expectToast(page, 'Forecast could not be updated');
+    await expect(updateButton(page)).not.toHaveAttribute('aria-disabled');
+  });
+
+  test('a request after an admin has switched the model off fails and takes the button away', async ({ page }) => {
+    const { api, writes } = await openForecast(page);
+    await expect(updateButton(page)).toBeVisible();
+    api.switchOff();
+    await askForRun(page, writes);
+    await expectToast(page, 'Forecast could not be updated');
+    await expect(updateButton(page)).toHaveCount(0);
+    await expect(summary(page).getByText('Cash history')).toHaveCount(0);
+  });
+
+  test('on a phone the sheet can close during the run, and its end still updates the page', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { api, writes } = await openForecast(page);
+    await page.getByRole('button', { name: 'Toggle page settings' }).click();
+    await askForRun(page, writes);
+    await expect(busyButton(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Close page settings' }).click();
+    await expect(basis(page)).toHaveCount(0);
+    api.endRun(longer);
+    await expectToast(page, 'Forecast updated');
+    await expect(stat(page, 'Cash history')).toHaveText('14 months');
+  });
+
+  test('a run asked for on an earlier visit ends without a toast, on the dashboard and back on the Forecast page', async ({ page }) => {
+    const upcoming = readsOf(page, '/api/forecast/upcoming');
+    const views = page.getByRole('navigation', { name: 'Views' });
+    const { api, writes } = await openForecast(page);
+    await askForRun(page, writes);
+    await expect(busyButton(page)).toBeVisible();
+    await views.getByRole('link', { name: 'Dashboard' }).click();
+    await expect(main(page).getByRole('region', { name: 'Coming up' }).getByRole('listitem').first()).toBeVisible();
+    const before = upcoming.length;
+    api.endRun(path);
+    await expect.poll(() => upcoming.length).toBe(before + 1);
+
+    await views.getByRole('link', { name: 'Forecast' }).click();
+    await askForRun(page, writes, 2);
+    await expect(busyButton(page)).toBeVisible();
+    await views.getByRole('link', { name: 'Goals' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Goals');
+    api.endRun(longer);
+    await views.getByRole('link', { name: 'Forecast' }).click();
+    await expect(stat(page, 'Cash history')).toHaveText('14 months');
+    await expect(updateButton(page)).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await toast(page).count()).toBe(0);
+  });
+
+  test('the Forecast page follows the run after a sync without a toast', async ({ page }) => {
+    const sync = syncOf();
+    const { api } = await openForecast(page, { path: null }, sync.handlers);
+    await expect(updateButton(page)).toBeVisible();
+    await expect(summary(page).getByText('Cash history')).toHaveCount(0);
+    api.startSyncRun();
+    sync.end();
+    await expect(busyButton(page)).toBeVisible({ timeout: 10_000 });
+    api.endRun(longer);
+    await expect(stat(page, 'Cash history')).toHaveText('14 months');
+    expect(await toast(page).count()).toBe(0);
+  });
+
+  test('the dashboard follows the run after a sync, and one after a change of the trend accounts, without a toast', async ({ page }) => {
+    const sync = syncOf();
+    const api = forecastModelApi({ today });
+    const states = readsOf(page, '/api/forecast/model');
+    const upcoming = readsOf(page, '/api/forecast/upcoming');
+    const saveView = defaultMockApi['PUT /api/preferences/views/:page'];
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    await mockApi(page, {
+      ...api.handlers,
+      ...sync.handlers,
+      'PUT /api/preferences/views/:page': (request) => {
+        api.startSyncRun();
+        return saveView?.(request) ?? { status: 500 };
+      },
+    });
+    await page.goto('/');
+    await expect(main(page).getByRole('region', { name: 'Coming up' }).getByRole('listitem').first()).toBeVisible();
+    await expect.poll(() => states.length).toBe(1);
+    api.startSyncRun();
+    sync.end();
+    // The read after the sync and two of the polling: the forecast has been read again by then.
+    await expect.poll(() => states.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
+    const afterSync = upcoming.length;
+    api.endRun(longer);
+    await expect.poll(() => upcoming.length).toBe(afterSync + 1);
+    await expectQuiet(page, states, upcoming);
+
+    const before = states.length;
+    await page.getByRole('group', { name: 'Accounts in the trend' }).getByRole('checkbox', { name: 'Alpha Savings Account' }).click();
+    await expect.poll(() => states.length).toBeGreaterThanOrEqual(before + 2);
+    const afterChange = upcoming.length;
+    api.endRun(longer);
+    await expect.poll(() => upcoming.length).toBe(afterChange + 1);
+    await expectQuiet(page, states, upcoming);
+    expect(await toast(page).count()).toBe(0);
   });
 });

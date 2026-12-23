@@ -1,3 +1,4 @@
+import type { ForecastModel } from '../../src/lib/forecast-model';
 import {
   type ForecastAssumptions,
   type ForecastEntry,
@@ -25,7 +26,7 @@ export interface ForecastModelApiOptions {
   /** The path of the last run; `null` before the first one. Default `fixtureModelCash(today)`. */
   readonly path?: StoredPath | null;
   /** What the runs' state answers at the start: by default on, and the last run did not fail. */
-  readonly state?: { readonly enabled?: boolean; readonly failed?: boolean };
+  readonly state?: Partial<Omit<ForecastModel, 'running'>>;
   /** The monthly payments at the start; default `fixturePayments`. */
   readonly payments?: readonly Payment[];
   /** The payments that today's rule no longer finds: they are listed only while the user has a choice on them. */
@@ -39,6 +40,8 @@ export interface ForecastModelApi {
   payments(): Payment[];
   /** Starts a run as a sync does, without a request of the page. */
   startSyncRun(): void;
+  /** Turns the model off, as an admin does. */
+  switchOff(): void;
   /** Ends the oldest open run with the path it made, or with `'failed'`. Throws while no run is open: wait for its request first. */
   endRun(result: StoredPath | 'failed'): void;
 }
@@ -57,13 +60,14 @@ export function forecastModelApi({
   assumptions = fixtureAssumptions(today),
   events,
   path: initialPath = fixtureModelCash(today),
-  state: { enabled = true, failed: initiallyFailed = false } = {},
+  state: { enabled: initiallyEnabled = true, failed: initiallyFailed = false } = {},
   payments: initialPayments = fixturePayments,
   keptByChoice = [],
 }: ForecastModelApiOptions): ForecastModelApi {
   const forecast = forecastApi({ today, assumptions, ...(events === undefined ? {} : { events }) });
   const choices = new Map(initialPayments.map(({ id, choice }) => [id, choice]));
   let path = initialPath;
+  let enabled = initiallyEnabled;
   let failed = initiallyFailed;
   let open: ('sync' | 'request')[] = [];
 
@@ -111,7 +115,7 @@ export function forecastModelApi({
       const nextIncome = entries.find(({ kind }) => kind === 'income') ?? null;
       return { status: 200, json: { status: 'ready', currency: 'EUR', entries: entries.slice(0, Number(query.limit ?? '5')), nextIncome } };
     },
-    'GET /api/forecast/model': () => ({ status: 200, json: { enabled, running: open.length > 0, failed } }),
+    'GET /api/forecast/model': () => ({ status: 200, json: { enabled, running: open.length > 0, failed } satisfies ForecastModel }),
     'POST /api/forecast/model/run': () => {
       // One that still waits behind another run serves this request too.
       if (enabled && !open.slice(1).includes('request')) open.push('request');
@@ -137,6 +141,9 @@ export function forecastModelApi({
     forecast,
     payments,
     startSyncRun: () => void open.push('sync'),
+    switchOff: () => {
+      enabled = false;
+    },
     endRun: (result) => {
       if (open.length === 0) throw new Error('No forecast run is open.');
       open = open.slice(1);
