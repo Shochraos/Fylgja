@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { accountDay } from '../../src/banking/fints/checks';
 import { fakeIng, fakeIngBank, fakeNow } from '../../src/banking/fints/fake-ing-bank';
 import { syncWindow } from '../../src/banking/sync-window';
+import { monthRange } from '../../src/dates/calendar-month';
 import { type BalanceModel, balanceModelDidNotAnswer, pythonBalanceModel } from '../../src/ml/balance-model';
 import { forecastNotSaved } from '../../src/sync-jobs/balance-forecaster';
 import type { ApiServerOptions } from '../fixtures/api-server';
@@ -9,16 +10,21 @@ import { type BankHarness, createdLogin, type Member, member, settled, trackedAc
 import { heldBalanceModel, pathsBy } from '../fixtures/held-balance-model';
 import { heldModel } from '../fixtures/held-model';
 import { seedBankAccount, seedBankRead } from '../fixtures/net-worth-data';
+import { seedBookings } from '../fixtures/read-api-data';
 import { withProgram } from '../fixtures/shell-program';
 import { seedCategory, seedSortedPayees } from '../fixtures/sorting-data';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const through = '2026-01-05';
 
+/** The real model needs seconds to load, and much longer from a network folder. */
+const realModelMs = 120_000;
+
 const complete = { result: 'complete', reason: null };
 
 interface Synced {
   readonly harness: BankHarness;
+  readonly accountId: string;
   /** The owners in the order of their IDs, which is the order of their runs. */
   readonly owners: readonly [Member, Member];
   readonly sync: () => Promise<Record<string, unknown> | null>;
@@ -49,13 +55,13 @@ function withJointAccount(run: (fixture: Synced) => Promise<void>, options: ApiS
       expect((await harness.call('POST', `/api/bank-logins/${login.id}/sync`, alice.cookie)).status).toBe(202);
       return (await settled(harness, login.id, alice.cookie)).lastRun;
     };
-    await run({ harness, owners: alice.id < bob.id ? [alice, bob] : [bob, alice], sync });
+    await run({ harness, accountId, owners: alice.id < bob.id ? [alice, bob] : [bob, alice], sync });
   }, options);
 }
 
-async function ended({ harness, owners }: Synced): Promise<void> {
+async function ended({ harness, owners }: Synced, withinMs = 10_000): Promise<void> {
   const { forecaster } = harness.server.app;
-  for (let attempt = 0; attempt < 1_000 && owners.some(({ id }) => forecaster.running(id)); attempt += 1) await Bun.sleep(10);
+  for (let waitedMs = 0; waitedMs < withinMs && owners.some(({ id }) => forecaster.running(id)); waitedMs += 10) await Bun.sleep(10);
   expect(owners.map(({ id }) => forecaster.running(id))).toEqual([false, false]);
 }
 
@@ -104,6 +110,45 @@ describe.skipIf(!databaseAvailable)('forecasting the cash after a sync', () => {
       { balanceModel: held.model },
     );
   });
+
+  test(
+    'the real model forecasts an account with a salary and a rent over 14 months, the same path from the same balances',
+    async () => {
+      const lines: string[] = [];
+      await withJointAccount(
+        async (fixture) => {
+          const { harness, accountId, owners, sync } = fixture;
+          const { sql } = harness.server;
+          await sql`update sync_runs set window_from = '2024-12-02' where account_id = ${accountId}`;
+          const months = monthRange('2024-12', '2025-12');
+          await seedBookings(sql, accountId, [
+            ...months.map((month) => ({ bookingDate: `${month}-27`, amountMinor: 250_000n })),
+            ...months.map((month) => ({ bookingDate: `${month}-03`, amountMinor: -110_000n })),
+            ...months.flatMap((month) =>
+              ['07', '14', '21', '28'].map((day) => ({ bookingDate: `${month}-${day}`, amountMinor: -33_000n })),
+            ),
+          ]);
+          expect(await sync()).toMatchObject(complete);
+          await ended(fixture, realModelMs);
+          expect(lines).toEqual([]);
+          const paths: { low: string; middle: string; high: string; model: string; history_from: string; miss_count: number }[] = await sql`
+          select low_minor::text as low, middle_minor::text as middle, high_minor::text as high, model, history_from::text, miss_count
+          from balance_forecasts`;
+          expect(paths).toHaveLength(2);
+          expect(paths[0]).toMatchObject({ model: 'chronos-3-mini@beab35ff', history_from: '2024-12-02', miss_count: 6 });
+          expect(paths[1]).toEqual(paths[0] ?? paths[1]);
+          for (const owner of owners)
+            expect((await cashOf(fixture, owner)).cash).toMatchObject({
+              method: 'model',
+              model: 'chronos-3-mini@beab35ff',
+              historyMonths: 14,
+            });
+        },
+        { log: (line) => lines.push(line) },
+      );
+    },
+    realModelMs,
+  );
 
   test('sorting and forecasting never ask their models at the same time', async () => {
     const [balances, categories] = [heldBalanceModel(), heldModel()];

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { describeRoute, validator } from 'hono-openapi';
 import type { ZodType } from 'zod';
+import { accountsKey } from '../forecast/balance-path';
 import { boundItems, defaultLayout, type LayoutItems } from '../preferences/card-layout';
 import { parsePreferenceChange, preferenceChangeSchema } from '../preferences/preference-change';
 import { checkTrendAccounts } from '../preferences/trend-accounts';
@@ -39,6 +40,22 @@ const noItems: LayoutItems = { account: new Set(), depot: new Set(), category: n
 /** The items the page's cards may show; only the dashboard has cards bound to one. */
 async function layoutItems(context: AppContext, page: ViewPage, userId: string): Promise<LayoutItems> {
   return page === 'dashboard' ? context.layoutItems.of(userId) : noItems;
+}
+
+/** The accounts of the dashboard's trend that the forecast's runs would read now, whatever their order; null for the default ones. */
+async function trendAccountsKey(context: AppContext, userId: string): Promise<string | null> {
+  const [stored, readable] = await Promise.all([context.viewOptions.read(userId, 'dashboard'), readableIds(context, 'dashboard', userId)]);
+  const { trendAccounts } = readViewOptions('dashboard', stored, readable, noItems);
+  return trendAccounts === null ? null : accountsKey(trendAccounts);
+}
+
+/** Runs a write of the page's options, and has the cash forecast again when it really changed the accounts of the trend. */
+async function withForecastOfTrend<T>(context: AppContext, page: ViewPage, userId: string, write: () => Promise<T>): Promise<T> {
+  if (page !== 'dashboard' || !context.forecastModelEnabled()) return write();
+  const before = await trendAccountsKey(context, userId);
+  const written = await write();
+  if ((await trendAccountsKey(context, userId)) !== before) context.forecaster.request(userId);
+  return written;
 }
 
 export function createPreferenceRoutes(context: AppContext) {
@@ -116,7 +133,9 @@ export function createPreferenceRoutes(context: AppContext) {
           const items = await layoutItems(context, page, userId);
           if (shown.some(({ type, id }) => !items[type].has(id))) return fail(c, 'notFound');
         }
-        const saved = await context.viewOptions.replace(userId, page, parsed.options, context.clock());
+        const saved = await withForecastOfTrend(context, page, userId, () =>
+          context.viewOptions.replace(userId, page, parsed.options, context.clock()),
+        );
         return saved === 'saved' ? c.json({ options: parsed.options }, 200) : fail(c, 'signInRequired');
       },
     )
@@ -131,7 +150,9 @@ export function createPreferenceRoutes(context: AppContext) {
       signedIn,
       viewPage,
       async (c) => {
-        await context.viewOptions.reset(c.var.user.id, c.req.valid('param').page);
+        const { page } = c.req.valid('param');
+        const userId = c.var.user.id;
+        await withForecastOfTrend(context, page, userId, () => context.viewOptions.reset(userId, page));
         return c.body(null, 204);
       },
     );
