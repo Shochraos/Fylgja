@@ -29,7 +29,7 @@ export interface StoredBalanceForecast {
 }
 
 /** The last day that the path covers. */
-export function pathEnd({ through }: BalancePath): string {
+export function pathEnd({ through }: Pick<BalancePath, 'through'>): string {
   return addDays(through, pathDays);
 }
 

@@ -1421,7 +1421,7 @@ All of these must hold. Otherwise the rules make the cash, and `reason` in `cash
 - The model is enabled: an admin has not switched it off ([`forecast.model`](configuration.md#keys)), and the server has a Python interpreter for it.
 - Your `spendingBasis` is `automatic`.
 - The stored forecast was made for exactly the cash accounts of the request.
-- The balances it was made from end at most 7 days before the last day through which all these accounts were read, and its 180 days reach past today.
+- The balances it was made from end today or earlier, and at most 7 days before the last day through which all these accounts were read. Its 180 days reach past today.
 
 ### How the cash of a day is made
 
@@ -1446,7 +1446,7 @@ What follows from this:
 - **On request** with `POST /api/forecast/model/run`.
 - **An import** of a bank export file starts no run. The next run reads the imported days.
 
-A run reads the accounts in `trendAccounts` when the forecast takes them: you own them, a bank login syncs them, and they have one currency. Otherwise it reads the default cash accounts. It asks nothing and changes nothing when there are none, when they have more than one currency, or when they have fewer than 2 complete months or fewer than 60 days of balances.
+A run reads the accounts in `trendAccounts` when the forecast takes them: you own them, a bank login syncs them, and they have one currency. Otherwise it reads the default cash accounts. It asks nothing and changes nothing when there are none, when they have more than one currency, when they have fewer than 2 complete months or fewer than 60 days of balances, or when the last day through which all were read is 180 days ago or more.
 
 | Bound | Value |
 | --- | --- |

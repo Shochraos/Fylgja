@@ -18,6 +18,8 @@ const idle = { enabled: true, running: false, failed: false };
 describe.skipIf(!databaseAvailable)('runs of the balance model', () => {
   const held = heldBalanceModel();
   const shared = sharedServer({ clock: () => forecastNow, balanceModel: held.model });
+  const march = new Date('2027-03-05T10:00:00.000Z');
+  const sharedInMarch = sharedServer({ clock: () => march, balanceModel: held.model });
 
   interface Saver {
     readonly server: ApiServer;
@@ -27,9 +29,8 @@ describe.skipIf(!databaseAvailable)('runs of the balance model', () => {
     readonly account: (kind: string, from: string, balance: bigint, upTo?: string, currency?: string) => Promise<string>;
   }
 
-  async function saver(name: string): Promise<Saver> {
-    const server = shared();
-    const member = await person(server, name);
+  async function saver(name: string, server = shared(), at = forecastNow): Promise<Saver> {
+    const member = await person(server, name, at);
     const loginId = await seedLogin(server.sql, member.userId, `${name}-login`);
     let accounts = 0;
     const account: Saver['account'] = async (kind, from, balance, upTo = through, currency = 'EUR') => {
@@ -143,7 +144,7 @@ describe.skipIf(!databaseAvailable)('runs of the balance model', () => {
     expect(await cashOf(user)).toMatchObject({ accuracy: { forecasts: 2, averageMissMinor: '2997' } });
   });
 
-  test('61 days are asked about once, and with too little history, no cash account or two currencies a run ends without a question', async () => {
+  test('61 days are asked about once, and with too little or too old a history, no cash account or two currencies a run ends without a question', async () => {
     const short = await saver('r-dora');
     await short.account('checking', '2026-10-01', 100_000n, '2026-11-30');
     expect((await answered(short, 1n)).map((balances) => balances.length)).toEqual([61]);
@@ -152,12 +153,20 @@ describe.skipIf(!databaseAvailable)('runs of the balance model', () => {
     const oneMonth = await saver('r-emil');
     await oneMonth.account('checking', '2026-10-05', 100_000n);
     // Two complete months, but one day less than the model takes.
-    const february = await saver('r-emma');
-    await february.account('checking', '2026-01-01', 100_000n, '2026-02-28');
-    for (const user of [oneMonth, february]) {
+    const february = await saver('r-emma', sharedInMarch(), march);
+    await february.account('checking', '2027-01-01', 100_000n, '2027-02-28');
+    // Its 180 days would end today.
+    const stale = await saver('r-enno');
+    await stale.account('checking', '2026-03-01', 100_000n, '2026-06-20');
+    for (const user of [oneMonth, february, stale]) {
       expect(await nextQuestion(user)).toBeUndefined();
       expect(await state(user)).toEqual(idle);
     }
+
+    const oneDayLeft = await saver('r-erna');
+    await oneDayLeft.account('checking', '2026-03-01', 100_000n, '2026-06-21');
+    await answered(oneDayLeft, 1n);
+    expect(await cashOf(oneDayLeft)).toMatchObject({ method: 'model', until: '2026-12-18' });
 
     const { server, member, account } = short;
     (await nextQuestion(short))?.refuse();

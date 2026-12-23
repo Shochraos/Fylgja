@@ -17,11 +17,11 @@ export interface ForecastCash {
   readonly days: readonly ForecastDay[];
 }
 
-/** A path holds for exactly the accounts it was made for, up to 7 days after its last balance day, while it reaches past today. */
+/** A path holds for exactly the accounts it was made for, up to 7 days after its last balance day, while its days begin by tomorrow and reach past today. */
 function isUsable({ accountsKey: madeFor, path }: StoredBalanceForecast, input: ForecastInput, anchor: string): boolean {
   if (madeFor !== accountsKey(input.cashAccounts.map(({ id }) => id))) return false;
   const age = daysBetween(path.through, anchor);
-  return age >= 0 && age <= maxPathAgeDays && pathEnd(path) > input.today;
+  return age >= 0 && age <= maxPathAgeDays && path.through <= input.today && pathEnd(path) > input.today;
 }
 
 /** The projected days with the cash of the model where it may be used, else as the rules have them, with the reason. */

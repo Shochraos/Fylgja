@@ -75,7 +75,8 @@ export class BalanceForecaster {
     const today = accountDay(clock());
     const source = await store.source(userId, addDays(today, -daysRead));
     const outcome = await balanceForecastOutcome(source, model, today, signal);
-    if (signal.aborted || outcome === 'nothingToAsk') return 'ended';
+    // Switched off while the model was thinking, its answer is not wanted and its silence no failure.
+    if (signal.aborted || !enabled() || outcome === 'nothingToAsk') return 'ended';
     if (outcome === 'unavailable') return 'failed';
     // An account or a user that is gone by now is no failure: the store keeps nothing of them.
     await store.store(userId, outcome.accountIds, { ...outcome.forecast, madeAt: clock() });

@@ -278,7 +278,7 @@ describe.skipIf(!databaseAvailable)('forecast with a stored balance path on the 
     expect((await daysOf(server, member.cookie)).lowest).toBeNull();
   });
 
-  test('a path without a day after today is not used', async () => {
+  test('a path without a day after today, or from balances after it, is not used', async () => {
     const server = shared();
     const cashWith = async (name: string, lastDay: string) => {
       const member = await seedReadUpTo(server, name, '2026-03-01', lastDay);
@@ -287,5 +287,7 @@ describe.skipIf(!databaseAvailable)('forecast with a stored balance path on the 
     expect(await cashWith('l-jan', '2026-07-03')).toEqual(byRules('none'));
     expect(await cashWith('l-kim', '2026-07-04')).toEqual(byRules('none'));
     expect(await cashWith('l-leo', '2026-07-05')).toMatchObject({ method: 'model', until: '2027-01-01' });
+    // The server's clock was set back after the run.
+    expect(await cashWith('l-mia', '2027-01-03')).toEqual(byRules('none'));
   });
 });

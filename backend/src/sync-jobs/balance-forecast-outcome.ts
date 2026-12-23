@@ -1,5 +1,5 @@
 import { averageMiss, type Replay } from '../forecast/average-miss';
-import { accountsKey, type StoredBalanceForecast } from '../forecast/balance-path';
+import { accountsKey, pathEnd, type StoredBalanceForecast } from '../forecast/balance-path';
 import { balanceSeries, minSeriesDays, olderVersions } from '../forecast/balance-series';
 import { historyMonths, requiredHistoryMonths } from '../forecast/history-months';
 import { lastReadDay } from '../forecast/last-read-day';
@@ -36,7 +36,7 @@ export async function balanceForecastOutcome(
   const histories = accounts.map(({ history }) => history);
   const series = balanceSeries(histories, lastReadDay(accounts, today));
   // January and February are two complete months of 59 days.
-  if (series === undefined || series.balances.length < minSeriesDays) return 'nothingToAsk';
+  if (series === undefined || series.balances.length < minSeriesDays || pathEnd(series) <= today) return 'nothingToAsk';
   const versions = olderVersions(series);
   const asked = [series, ...versions].map(({ balances }) => balances);
   const answer = await model.ask(asked, signal);

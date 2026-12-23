@@ -224,7 +224,7 @@ describe.skipIf(!databaseAvailable)('forecasting the cash after a sync', () => {
     );
   });
 
-  test('switched off or without Python nothing asks the model, and switching it off also stops the runs that wait', async () => {
+  test('switched off or without Python nothing asks the model, and switching it off also stops the runs that wait and drops the answer of the one that goes on', async () => {
     const held = heldBalanceModel();
     await withJointAccount(
       async (fixture) => {
@@ -244,6 +244,14 @@ describe.skipIf(!databaseAvailable)('forecasting the cash after a sync', () => {
         call.answer(1n);
         await ended(fixture);
         expect(held.asked).toHaveLength(1);
+        expect(await stored(fixture)).toEqual([]);
+        await switched(true);
+        app.forecaster.request(first.id);
+        const refused = await held.nextCall(2);
+        await switched(false);
+        refused.refuse();
+        await ended(fixture);
+        expect(app.forecaster.failed(first.id)).toBe(false);
         expect((await cashOf(fixture, first)).cash).toEqual({ method: 'rules', reason: 'off' });
       },
       { balanceModel: held.model },
