@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { questionOf, type SortedBooking, type SortedPayees, sortedPayees } from '../../src/categories/sorted-payees';
+import { type SortedBooking, type SortedPayees, sortedPayees } from '../../src/categories/sorted-payees';
 import { type ModelAnswers, type OpenBooking, sortingDecisions } from '../../src/categories/sorting-decisions';
 import type { CategoryModel } from '../../src/ml/category-model';
+import { questionOf } from '../../src/payments/booking-question';
 import { sortingOutcome } from '../../src/sync-jobs/sorting-outcome';
 
 const [food, rent, transfer] = ['category-food', 'category-rent', 'category-transfer'];

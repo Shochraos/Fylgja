@@ -1,6 +1,7 @@
 import type { PayeeExample } from '../../src/categories/sorted-payees';
 import type { ModelAnswers } from '../../src/categories/sorting-decisions';
-import type { AskedBooking, CategoryModel } from '../../src/ml/category-model';
+import type { CategoryModel } from '../../src/ml/category-model';
+import type { AskedBooking } from '../../src/payments/booking-question';
 
 interface Asked {
   readonly examples: readonly PayeeExample[];

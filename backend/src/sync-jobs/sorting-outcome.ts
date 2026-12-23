@@ -1,7 +1,8 @@
-import { questionOf, type SortedPayees, sortedPayees } from '../categories/sorted-payees';
+import { type SortedPayees, sortedPayees } from '../categories/sorted-payees';
 import { type ModelAnswers, type SortingDecisions, sortingDecisions } from '../categories/sorting-decisions';
 import type { SortingModel } from '../categories/sorting-kinds';
-import type { AskedBooking, CategoryModel } from '../ml/category-model';
+import type { CategoryModel } from '../ml/category-model';
+import { type AskedBooking, questionOf } from '../payments/booking-question';
 import { payeeKey } from '../payments/payment-key';
 import type { SortingInput } from '../storage/postgres-sorting-reads';
 
