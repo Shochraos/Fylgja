@@ -6,7 +6,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { compactAmount } from '@/lib/compact-amount';
 import type { CountedBuckets, Overview } from '@/lib/dashboard-reads';
-import { horizonTitle, summaryDescription } from '@/lib/forecast-figures';
+import { horizonTitle, monthsText, summaryDescription } from '@/lib/forecast-figures';
 import type { ReadyForecast } from '@/lib/forecast-reads';
 import { formatMonth } from '@/lib/format';
 import { useLocale } from '@/lib/locale';
@@ -16,7 +16,7 @@ import { ForecastChange } from './ForecastChange';
 import { ForecastWithHistory } from './ForecastWithHistory';
 
 // The forecast page's summary: the net worth at the horizon with its change
-// from today, the basis and assumptions behind it, four stats, the horizon
+// from today, the basis and assumptions behind it, the stats, the horizon
 // toggle and the chart of past and forecast net worth. The size step sets the
 // chart's height.
 
@@ -105,25 +105,37 @@ function HorizonToggle({ horizon, onHorizon }: HorizonToggleProps) {
   );
 }
 
-/** Likely range, saved per month, investment growth and the lowest cash with its month. */
+/**
+ * Likely range, saved per month, investment growth and the lowest cash with its month; while the model makes the cash
+ * forecast, also the length of the balances it read and how far it missed the past.
+ */
 function Stats({ forecast }: { readonly forecast: ReadyForecast }) {
   const locale = useLocale();
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
   const signed = useShownChange();
-  const { currency, summary } = forecast;
+  const { currency, summary, cash } = forecast;
   const compact = (minor: string) => (hidden ? hiddenAmount : compactAmount(minor, currency, locale));
   const { lowestCash } = summary;
   // The lowest cash of the horizon is its month's low, so that month says whether it falls below the warning.
   const warns = forecast.months.find(({ month }) => lowestCash.day.startsWith(month))?.belowWarning === true;
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm @xl/card:grid-cols-4 @5xl/card:gap-x-8 @5xl/card:whitespace-nowrap">
+    <dl
+      className={cn(
+        'grid grid-cols-2 gap-x-6 gap-y-3 text-sm @5xl/card:gap-x-8 @5xl/card:whitespace-nowrap',
+        cash.method === 'model' ? '@xl/card:grid-cols-3' : '@xl/card:grid-cols-4',
+      )}
+    >
       <Stat label="Likely range">{`${compact(summary.lowMinor)} to ${compact(summary.highMinor)}`}</Stat>
       <Stat label="Saved per month">{signed(summary.savedPerMonthMinor, currency)}</Stat>
       <Stat label="Investment growth">{signed(summary.investmentGrowthMinor, currency)}</Stat>
       <Stat label={`Lowest cash, ${formatMonth(lowestCash.day, locale, 'short')}`} warns={warns}>
         {shown(lowestCash.amountMinor, currency)}
       </Stat>
+      {cash.method === 'model' ? <Stat label="Cash history">{monthsText(cash.historyMonths)}</Stat> : null}
+      {cash.method === 'model' && cash.accuracy !== null ? (
+        <Stat label="Average miss after 30 days">{shown(cash.accuracy.averageMissMinor, currency)}</Stat>
+      ) : null}
     </dl>
   );
 }

@@ -186,6 +186,7 @@ export const defaultMockApi: MockApi = {
   'GET /api/net-worth/history': () => ok(fixtureNetWorthHistory satisfies NetWorthHistoryResponse),
   'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? todayInBerlin().slice(0, 7))),
   'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming()),
+  'GET /api/forecast/model': () => ok({ enabled: true, running: false, failed: false }),
   'GET /api/categories/sorting': () =>
     ok({
       enabled: true,
