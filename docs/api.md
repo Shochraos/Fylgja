@@ -1468,7 +1468,7 @@ A run reads the accounts in `trendAccounts` when the forecast takes them: you ow
 **In a public test** on Czech accounts with 12 months of history, forecasts were made on six days spread over the month, for 400 accounts each:
 
 - **Lowest balance of the next 30 days:** the model missed it by 25 % of a month's spending on average, and the rules with their 12-month average by 34 %. The model was better on each of the six days.
-- **Balance after 90 and 180 days:** the model beat the rules, but was no better than a balance that stays the same.
+- **Balance after 90 and 180 days:** the model beat the rules, but was about as far off as assuming that the balance stays the same.
 - **Not tested:** German accounts and sums of several accounts.
 
 On one account the result can go either way: of 15 single accounts, the model had the smaller miss of the lowest balance on 12. You can therefore [check the forecast on your own data](deployment.md#check-the-cash-forecast-on-your-own-data).
@@ -1484,7 +1484,7 @@ On one account the result can go either way: of 15 single accounts, the model ha
 ### Known limits of the cash forecast
 
 - The model cannot know what your past balances do not show. Add a planned event for it.
-- The model's lowest balance can be too optimistic. In a test on the same public accounts, with forecasts made only on the 11th of a month, it was too high on average.
+- The model's lowest balance can be too optimistic. In the [public test](#how-accurate-it-is) it was too high on average on each of the six days, by 11 to 27 % of a month's spending.
 - Net worth and cash follow different methods, so their curves can differ. Income minus spending does not add up to the change of the cash either.
 
 ## Reasons
