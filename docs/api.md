@@ -1350,7 +1350,7 @@ A sync waits at most 15 seconds for the goal tags and the automatic categories t
 For each of your booked bookings without a goal, the model answers with the likeliest goal, or with none, and how sure it is. The booking gets the tag when all of this holds:
 
 - The model is at least 70 % sure.
-- You have tagged two bookings to this goal on the same account and in the same direction. The other side of a transfer to an account of your own therefore stays untagged.
+- You have tagged two bookings to this goal yourself, on the same account and in the same direction. The other side of a transfer to an account of your own therefore stays untagged.
 - The booking has the goal's currency and, for an `account` goal, is on its account.
 - It is dated on or after the first booking you tagged to the goal.
 - You have not taken it off this goal before.
@@ -1370,7 +1370,7 @@ These bookings without a goal teach nothing:
 - One that reads like a booking you tagged, with the same name and description on whatever account and in whatever direction, because it may only be waiting for its tag. It counts once you have tagged a newer one like it, if its amount is also far from every amount you tagged. Up to twice or half as much is never far, and more than four times or less than a quarter always is.
 - One from before the first booking you tagged of the same payee, because the goal did not exist then.
 
-A run learns from at most 500 examples, of which at most 250 come from your tags, the newest first. Bookings that look the same to the model make up one example, and so do all bookings on one account of a payee you never tagged.
+A run learns from at most 500 examples, of which at most 250 come from your tags, the newest first. Bookings that look the same to the model make up one example. So do all bookings on one account of a payee you never tagged, except those you took off a goal.
 
 ### When the rule tags instead
 

@@ -111,7 +111,7 @@ Exceptions:
 4. The bookings by id
 5. Their tags by booking id
 
-The store of the model's tags (`postgres-goal-tagging-writes.ts`) takes the same locks up to the bookings. It then inserts only tags of bookings that have none.
+The store of the model's tags (`postgres-goal-tagging-writes.ts`) takes the same locks up to the bookings. It then reads the user's own tags and inserts only tags of bookings that have none.
 
 A deletion of a goal locks the accounts of the goal and of its tagged and rejected bookings before the goal, because an account's deletion clears the goal's account column last.
 
@@ -246,9 +246,9 @@ Each user's settings live in tables that cascade from `users`:
 | `postgres-goals.ts` | Creates, changes and deletes goals in read committed. |
 | `postgres-goal-locks.ts` | The locks of goals, in the order under [Lock order](#lock-order). |
 | `postgres-goal-tags.ts` | Tags bookings by hand, moves them and takes them off a goal, and remembers what leaves a goal as rejected. |
-| `postgres-goal-rule.ts` | Runs the goal rule for one user in one transaction, and names the owners of the accounts on a bank login. |
+| `postgres-goal-rule.ts` | Runs the goal rule for one user in one transaction, and names the owners of the accounts on a bank login. Its run fails after 10 seconds of waiting for a lock, as the store below does. |
 | `postgres-goal-tagging-reads.ts` | What a run of the goal model decides on: the goals that it may tag for, the hand-made tags of all goals that take bookings, and the bookings without a goal on accounts the user owns. It reads no untagged booking when the model may tag for no goal. |
-| `postgres-goal-tagging-writes.ts` | Stores the model's tags as far as they still hold. It fails after 10 seconds of waiting for a lock, because the runs of all users go one after another. |
+| `postgres-goal-tagging-writes.ts` | Stores the model's tags as far as the model may still set them. It fails after 10 seconds of waiting for a lock, because the runs of all users go one after another. |
 | `postgres-automatic-goal-tags.ts` | What the rule and the model share: the rejections among their matches, and the insert of their tags, 1,000 per statement. |
 | `postgres-goal-reads.ts` | Loads a user's goals, their tagged bookings on accounts the user still owns and the account and manual figures, or one page of the bookings of a goal, each in one read-only repeatable-read transaction. |
 
@@ -510,15 +510,15 @@ The [API guide](api.md#automatic-goal-tags) gives the rules.
 
 | Module under `backend/src/` | What it does |
 | --- | --- |
-| `sync-jobs/goal-tagger.ts` | Queues the runs, after a sync for all goals of each owner, or for the goals a user asks about. A sync waits at most 15 seconds for its runs. It remembers in memory how the last requested run on a goal ended. |
+| `sync-jobs/goal-tagger.ts` | Queues the runs, after a sync for all goals of each owner, or for the goals a user asks about. A sync waits at most 15 seconds for its runs. It remembers in memory how the last requested run on a goal ended, until the goal is deleted. |
 | `sync-jobs/goal-tagging-outcome.ts` | Decides one run: the questions, the examples, and the tags or that the rule has to run. |
 
 **One run:**
 
 1. It reads its input in one transaction. It ends here when the model may tag for no goal, or no booking is left to ask about.
 2. It asks the model, unless too few payees show what belongs to no goal. It holds no database connection meanwhile.
-3. It stores the tags in one transaction, unless the server is stopping. A requested run stores only those of the goals it was asked about. It skips a booking or a goal that has gone since the read, a goal that no longer takes the booking, and a booking that the user has tagged or taken off the goal meanwhile.
-4. When the model was not asked or did not answer, the rule runs in its own transaction, outside the queue.
+3. It stores the tags in one transaction, unless the server is stopping. A requested run stores only those of the goals it was asked about. The store checks again what the user may have changed meanwhile: whether the booking and the goal still exist, whether the goal still has enough tags of the user's own and takes the booking, and whether the user has tagged the booking or taken it off the goal.
+4. When the model was not asked or did not answer, the rule runs instead, in the same turn of the queue and in a transaction of its own. It does not run when the server is stopping.
 
 One user has at most one requested run waiting. It takes along the goals the user asks about before it starts.
 
@@ -692,7 +692,7 @@ The frontend takes backend types only by `import type`: `AppType` from `backend/
 | Dashboard | `components/dashboard/` | `dashboard-reads.ts`, `view-options.ts` |
 | Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (assigning, confirming and Undo with their toasts), `category-sorting.ts` (the switch and the runs of automatic categories), `goal-tagging.ts`, `spending-flow.ts` |
 | Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `forecast-model.ts` (the state of the model's runs and the request for one), `recurring-choices.ts` (the choices on monthly payments), `day-transactions.ts`, and `dashboard-reads.ts` for the calendar's days; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `forecast-tile-line.ts`, `forecast-entry-keys.ts`, `forecast-currency.ts`, `forecast-amount-input.ts`, `return-input.ts`, `event-form.ts` and `event-occurrence.ts` |
-| Goals | `components/goals/` | `goal-reads.ts`, `goal-writes.ts`; without I/O `goal-accounts.ts`, `goal-form.ts` and `goal-figures.ts` |
+| Goals | `components/goals/` | `goal-reads.ts`, `goal-writes.ts`, `goal-match.ts`; without I/O `goal-accounts.ts`, `goal-form.ts` and `goal-figures.ts` |
 | Settings | `components/settings/` | See [Settings and administration](#settings-and-administration) |
 | Administration | `components/admin/` | See [Settings and administration](#settings-and-administration) |
 
@@ -780,7 +780,9 @@ The last two read the other page's options themselves, so the dashboard does not
 
 ### Goals page
 
-The board shows the active and the archived goals with their cards. Dialogs add, change and delete them, and one lists a goal's bookings, confirms and removes their tags and starts a run that tags more. `useMatchGoal` in `lib/goal-writes.ts` then reads the state of the run every second until it ends.
+The board shows the active and the archived goals with their cards. Dialogs add, change and delete them, and one lists a goal's bookings, confirms and removes their tags and starts a run that tags more.
+
+The state of the last run on a goal lies in the query cache (`lib/goal-match.ts`). While one goes, the goal's card reads it every second, because the dialog can close meanwhile. The read that finds it ended first reads the goals and the transactions again.
 
 ### Settings and administration
 
