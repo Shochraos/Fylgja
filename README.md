@@ -11,7 +11,7 @@
 
 Fylgja is a personal finance app for ING Deutschland accounts. It reads your accounts and securities depots, on request or once a day, and shows your cash balance, net worth, spending, a forecast and your savings goals in one place. It differs from other finance apps in two ways: you host it yourself, and it reads ING directly over FinTS with read-only access instead of going through an account aggregation service.
 
-- **Dashboard:** your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, on cards you can move, resize, hide and add.
+- **Dashboard:** your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, on cards you can move, resize, delete and add.
 - **Categories:** sort your bookings and see where the money goes, in five charts. Fylgja sorts new bookings by what you taught it.
 - **Forecast:** net worth and cash for up to 36 months ahead, from your average spending, the monthly payments it recognises, planned events and your assumptions. A ready-trained model that runs on your server forecasts the cash of about the next six months, with a likely range.
 - **Savings goals:** follow the balance of an account or the bookings you tag, and see what to save each month. Fylgja tags further bookings by those you tagged.

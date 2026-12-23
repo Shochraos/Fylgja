@@ -268,7 +268,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 
 `layout` is `null` for the page's default layout, which `defaultLayout` gives. A page whose layout was never edited keeps `null` and follows later changes of the default. Otherwise it is `{ "cards", "narrow" }`:
 
-- `cards` holds up to 24 cards. A card that is not in `cards` is hidden.
+- `cards` holds up to 24 cards. The page shows only the cards in `cards`.
 - `narrow` lists the same ids once each in their one-column order.
 
 | Field of a card | Values |
@@ -278,7 +278,8 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 | `x` | The column, 0 to 9. |
 | `y` | The row slot, 0 to 23: an order rather than a height. |
 | `w` | The width in columns, 1 to 10. `x + w` is at most 10. |
-| `step` | The size, 0 to 2. |
+| `step` | The size of a card that follows its content, 0 to 2: how many entries it shows or how high its chart is. |
+| `h` | Optional: the height in rows, 1 to 300. |
 | `account`, `depot`, `category` | Only on a card of that type: the ID of the item it shows, saved lowercased. |
 
 | Page | Card types |
@@ -287,6 +288,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 | `categories` | `spendingCharts`, `transactions` |
 | `forecast` | `summary`, `months`, `calendar` |
 
+- A card with `h` is `h` rows high where the page has ten columns, whatever it shows. Without `h`, and always in one column, a card is as high as what it shows at `step`. A row is as high as the gap between cards. Layouts that Fylgja 1.1 saved have no `h`.
 - Two cards in the same row slot may not share a column.
 - Each type shows at most once, except `account`, `depot` and `category`: up to 10 cards of each, every one on a different item.
 - `account` takes a bank account you own, `depot` a depot you can see and `category` one of your own categories, but not the built-in Transfer.

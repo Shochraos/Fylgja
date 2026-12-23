@@ -67,6 +67,16 @@ The width of a card controls what the card shows:
 
 With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs, toggle items, menu items and sidebar items grow to a 44px target. Checkboxes and switches keep their size and get a hit area of that size. One control misses the rule today: the button that sorts the transactions table by date.
 
+### Cards of a set height
+
+From 48rem of `main`, the user can give a card a height, so a card has to work at any height from its smallest one (`rows` in `lib/card-layout/card-types.ts`):
+
+- Build a card with `GridCard`: the title and the controls beside it go into `header`, everything else into the children, which scroll.
+- Style what differs at a set height with the `set-height:` variant. Without it the card must look as it does on a page that was never edited.
+- Let a chart grow: `fill` on `ChartContainer` with a `set-height:min-h-*`, and `set-height:flex set-height:grow set-height:flex-col` on each element between it and the card.
+- Choose the smallest height so that the title and the main figure show without scrolling at the card's smallest width.
+- Loading, empty and error states need nothing: the card keeps its height.
+
 ## Component inventory
 
 `frontend/src/components/ui/` holds the shadcn/ui components. This table lists what differs from the stock component; the comment at the top of each file gives the exact classes. A component without a row has no design change. Keep these changes when you update a component with the shadcn CLI.
@@ -93,7 +103,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `toast` | Confirmation after an action, with Undo where it can be undone, the result of a sorting run or a forecast run, and a failed change that showed at once | Built on Radix Toast instead of sonner, because sonner injects a `<style>` element without a nonce, which the page CSP refuses. |
 | `avatar` | The user | Initials on `bg-secondary`, and an `xl` size for the profile form. Banks have a square `rounded-md` mark with initials instead; use bank logos only if they are licensed. |
 | `pagination` | Transactions table, goal bookings dialog | Previous and Next are small outline buttons that always show their text. |
-| `chart` | Every chart drawn with Recharts | Series colours reach the chart through the container's `style` attribute instead of a `<style>` element, which the page CSP refuses. |
+| `chart` | Every chart drawn with Recharts | Series colours reach the chart through the container's `style` attribute instead of a `<style>` element, which the page CSP refuses. Added `fill`: the chart takes the height that is left in a card of a set height. |
 
 Before you add a component or a library, check that it does not inject a `<style>` element: the page's `style-src` allows only the app's own files and elements with the page's nonce.
 
@@ -102,7 +112,7 @@ Before you add a component or a library, check that it does not inject a `<style
 | Component | Notes |
 | --- | --- |
 | `PagePanel`, `PagePanelSection`, `PagePanelTrigger` | A docked `aside` from 1280px, a sheet below that. The pages that have one fill it (`DashboardPanel`, `CategoriesPanel`, `ForecastPanel`), and the first section starts the layout's edit mode. |
-| `CardGrid` and the parts in `components/layout/` | The cards of the Dashboard, Categories and Forecast pages, which the user can move, resize, hide and add. [Architecture](architecture.md#web-app) describes how it works. |
+| `CardGrid` and the parts in `components/layout/` | The cards of the Dashboard, Categories and Forecast pages, which the user can move, resize, delete and add. While the layout is edited, a dashed frame holds each card and its bar. The bar has the grip, the name and the menu, and stands in the gap above the card. The pill on the right edge changes the width, the one on the bottom edge the height. Delete is the last entry of the menu, in the destructive colour, and asks for no confirmation, because Cancel brings the card back. [Architecture](architecture.md#card-grid) describes how it works. |
 | `AccountCard`, `DepotCard`, `CategoryCard`, `MonthSpendingCard`, `ToSortCard`, `NetWorthForecastCard` | The dashboard's cards that only Add card offers. A figure that another page or card shows too comes from the same code there and here, so the two never disagree. The first three show one item each, which the user picks when adding the card and changes from its menu. |
 | `SyncStatusMenu`, `SyncSummary`, `SyncStateBadge`, `SyncDot` | The same sync state in the header, the sidebar, the dashboard and Settings. |
 | `BalanceTrendChart`, `DayRuler` | A stepped line (`stepAfter`), because an account balance changes in steps. Solid up to today, dashed for the projection, dotted for the month before. The y axis starts at zero, or at the lowest balance below it. Do not truncate it: the chart shows how empty the account is getting. The day ruler is the x axis, with one cell under each day's column. |
