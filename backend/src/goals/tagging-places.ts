@@ -1,5 +1,5 @@
 import { type KeyedBooking, payeeKey } from '../payments/payment-key';
-import { goalTakes, takesBookings } from './goal-fit';
+import { goalTakes } from './goal-fit';
 import type { HandTag, RuleCandidate, RuleGoal } from './goal-rule';
 import { earliestDay } from './saved-amounts';
 
@@ -29,8 +29,9 @@ export function taggingPlaces(userTagged: readonly KeyedBooking[]): ReadonlySet<
   return new Set([...counts].filter(([, count]) => count >= neededTags).map(([place]) => place));
 }
 
+/** Those of the goals, all of which take bookings, that the user has tagged enough for. */
 export function readyGoals(goals: readonly RuleGoal[], handTagged: readonly HandTag[]): readonly ReadyGoal[] {
-  return goals.filter(takesBookings).flatMap((goal) => {
+  return goals.flatMap((goal) => {
     const own = handTagged.filter(({ goalId }) => goalId === goal.id);
     const places = taggingPlaces(own);
     const [first, ...others] = own.map(({ day }) => day);

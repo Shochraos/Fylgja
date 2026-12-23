@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { PostgresGoalTaggingWrites } from '../../src/storage/postgres-goal-tagging-writes';
 import { goalRunNotSaved } from '../../src/sync-jobs/goal-tagger';
 import { type ApiServer, type ApiServerOptions, withServer } from '../fixtures/api-server';
-import { changed, created, endedMatch, fund, listed, matched, onAccount, seedSavings, tag } from '../fixtures/goal-data';
+import { changed, created, endedMatch, fund, listed, matched, seedSavings, tag } from '../fixtures/goal-data';
 import { heldGoalModel } from '../fixtures/held-goal-model';
 import { call, expectAnswer, missing } from '../fixtures/manual-api';
 import { type Member, member } from '../fixtures/net-worth-data';
@@ -114,7 +114,7 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
         const [once, old, kept] = [
           await created(server, alice, { ...fund, name: 'Once' }),
           await created(server, alice, { ...fund, name: 'Old' }),
-          await created(server, alice, onAccount(savings, { name: 'Kept' })),
+          await created(server, alice, { ...fund, name: 'Kept' }),
         ];
         await add(
           giro,
@@ -139,6 +139,16 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
           transfer('kept-2', '2026-10-07', 300n, 'Kept'),
         );
         await sql`update bookings set currency = 'USD' where id = 'dollars'`;
+        // Bookings of a shared account and from more than two years before the month teach nothing.
+        const bob = await member(server, 'bob');
+        const shared = await seedSavings(sql, bob.userId, 'shared');
+        await sql`insert into account_access (account_id, user_id, role) values (${shared}, ${alice.userId}, 'viewer')`;
+        await add(shared, { id: 'seen', counterparty: 'Seen Shop', day: '2026-10-01', amountMinor: -100n });
+        await add(
+          giro,
+          { id: 'too-old', counterparty: 'Ancient Shop', day: '2024-11-30', amountMinor: -100n },
+          { id: 'oldest', counterparty: 'Oldest Shop', day: '2024-12-01', amountMinor: -100n },
+        );
         for (const [booking, own] of [
           ['once-1', once],
           ['old-1', old],
@@ -151,7 +161,7 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
         await chosen(fixture, ['taken-off'], null);
         await changed(server, alice, old, { archived: true });
 
-        await expectAnswer(await call(server, 'POST', `/api/goals/${goal}/match`, alice.cookie), 202);
+        const ended = server.app.goalTagger.afterSync([alice.userId]);
         const asked = await held.nextCall();
         // Nothing that no goal may take is asked about, and the archived goal teaches nothing.
         const shops = Array.from({ length: 20 }, (_, index) => `shop-${index}`);
@@ -159,12 +169,14 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
           ['first-day', 'for-kept', 'for-old', 'for-once', 'taken-off', 'unsure', ...shops].sort(),
         );
         expect([...new Set(asked.examples.map(({ label }) => label))].sort()).toEqual([goal, once, kept, 'none'].sort());
+        const payees = new Set(asked.examples.map(({ payee }) => payee));
+        expect(['seen shop', 'ancient shop', 'oldest shop'].map((payee) => payees.has(payee))).toEqual([false, false, true]);
         const others: Record<string, string> = { 'for-once': once, 'for-old': old, 'for-kept': kept };
         asked.answer((id) => ({
           label: id.startsWith('shop') ? 'none' : (others[id] ?? goal),
           confidence: id === 'unsure' ? 0.699 : id === 'first-day' ? 0.7 : 1,
         }));
-        expect(await endedMatch(server, alice, goal)).toBe(1);
+        await ended;
         expect(await tagsOf(fixture)).toEqual({ 'first-day': goal });
       },
       { goalModel: held.model },
@@ -211,7 +223,7 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
         const open = ['moved', 'taken-off', 'left', 'for-archived'];
         await add(giro, ...open.map((id) => transfer(id, '2026-11-03', -15_000n)));
 
-        const [ended] = [server.app.goalTagger.afterSync([alice.userId])];
+        const ended = server.app.goalTagger.afterSync([alice.userId]);
         const asked = await held.nextCall();
         await chosen(fixture, ['moved'], other);
         await chosen(fixture, ['taken-off'], goal);

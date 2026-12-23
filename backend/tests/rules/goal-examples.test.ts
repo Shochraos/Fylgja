@@ -2,6 +2,9 @@ import { expect, test } from 'bun:test';
 import { goalExamples, noGoal } from '../../src/goals/goal-examples';
 import type { HandTag } from '../../src/goals/goal-rule';
 import type { UntaggedBooking } from '../../src/goals/tagged-payments';
+import { readyGoals } from '../../src/goals/tagging-places';
+import type { GoalModel } from '../../src/ml/goal-model';
+import { goalTaggingOutcome } from '../../src/sync-jobs/goal-tagging-outcome';
 
 function handTag(day: string, amountMinor: bigint, change: Partial<HandTag> = {}): HandTag {
   return { goalId: 'holiday', accountId: 'giro', day, amountMinor, counterparty: 'Jane Doe', description: 'Holiday', ...change };
@@ -73,4 +76,22 @@ test('at most 500 examples: the newest 250 of tags and the newest others', () =>
   ];
   expect([...texts].sort()).toEqual(expected.sort());
   expect(goalExamples(own.slice(0, 1), shops).examples).toHaveLength(301);
+});
+
+test('at most 5,000 bookings are asked about, the newest first', async () => {
+  const goal = { id: 'holiday', kind: 'elsewhere', currency: 'EUR', accountId: null, archived: false } as const;
+  const shops = Array.from({ length: 20 }, (_, index) =>
+    untagged(`shop-${index}`, '2026-06-02', -500n, { counterparty: `Shop ${String.fromCharCode(97 + index)}` }),
+  );
+  const open = [...shops, ...Array.from({ length: 5_000 }, (_, index) => untagged(`open-${index}`, '2026-06-01', -10_000n))];
+  const asked: string[] = [];
+  const model: GoalModel = {
+    ask: async (_, questions) => {
+      asked.push(...questions.map(({ id }) => id));
+      return new Map();
+    },
+  };
+  const input = { ready: readyGoals([goal], tags), handTagged: tags, untagged: open };
+  expect(await goalTaggingOutcome(input, model, new AbortController().signal)).toEqual([]);
+  expect(asked).toEqual(open.slice(0, 5_000).map(({ id }) => id));
 });
