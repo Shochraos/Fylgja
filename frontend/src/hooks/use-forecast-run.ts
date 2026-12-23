@@ -57,7 +57,8 @@ export function useForecastRun(enabled: boolean, trendAccounts: readonly string[
 
 /**
  * Expects a run once a change of the dashboard's trend accounts is saved. A change that is taken back while its save waits
- * counts too, because the server saw it. `running` is what the page last knew of the runs: the answer that ends a short run
+ * counts too, because the server saw it, and so does a save that was under way when the page opened, whose change the page
+ * cannot tell. `running` is what the page last knew of the runs: the answer that ends a short run
  * can come before the page has shown that one goes.
  */
 function useRunAfterTrendChange(trendAccounts: readonly string[] | null, running: RefObject<boolean>): void {
@@ -65,7 +66,7 @@ function useRunAfterTrendChange(trendAccounts: readonly string[] | null, running
   const saving = useViewOptionsSaving('dashboard');
   const accounts = trendAccounts?.join(',') ?? null;
   const saved = useRef(accounts);
-  const changed = useRef(false);
+  const changed = useRef(saving);
 
   useEffect(() => {
     if (accounts !== saved.current) changed.current = true;

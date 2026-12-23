@@ -360,6 +360,7 @@ test.describe('the runs', () => {
       await savings(page).click();
       await expect.poll(() => saves.waiting.length).toBe(1);
       await expectQuiet(page, states);
+      expect(states.length).toBe(1);
       api.startSyncRun();
       const before = states.length;
       release();
@@ -389,6 +390,30 @@ test.describe('the runs', () => {
       await expect.poll(() => upcoming.length).toBe(before + 1);
     });
 
+    test('a save that is still under way when the user opens the Forecast page is followed there', async ({ page }) => {
+      const readView = defaultMockApi['GET /api/preferences/views/:page'];
+      let changed = false;
+      const { api, saves, release, states } = await openDashboard(page, () => ({
+        // The Forecast page's own read of the options is still open when the save ends.
+        'GET /api/preferences/views/:page': (request) =>
+          changed && request.params.page === 'dashboard' ? new Promise<MockReply>(() => {}) : (readView?.(request) ?? { status: 500 }),
+      }));
+      saves.holding = true;
+      changed = true;
+      await savings(page).click();
+      await expect.poll(() => saves.waiting.length).toBe(1);
+      await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Forecast' }).click();
+      await expect(updateButton(page)).toBeVisible();
+      // The page's own first read of the state must not be the one that sees the run.
+      await expectQuiet(page, states);
+      api.startSyncRun();
+      const before = states.length;
+      release();
+      await expect.poll(() => states.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + 2);
+      api.endRun(longer);
+      await expect(stat(page, 'Cash history')).toHaveText('14 months');
+    });
+
     test('a change that is taken back while its save waits counts too, and another option does not', async ({ page }) => {
       const { saves, release, states, upcoming } = await openDashboard(page);
       await page.getByRole('switch', { name: 'Shade weekends' }).click();
@@ -396,9 +421,11 @@ test.describe('the runs', () => {
       await expectQuiet(page, states, upcoming);
       expect(states.length).toBe(1);
 
-      // The first change stores the accounts by name, so that the later two end where they began.
+      // The first change stores the accounts by name, so that the later two end where they began. Coming up is read for the
+      // new accounts at once and again after the save.
+      const beforeChange = upcoming.length;
       await savings(page).click();
-      await expect.poll(() => saves.answered).toBe(2);
+      await expect.poll(() => upcoming.length).toBe(beforeChange + 2);
       await expectQuiet(page, states, upcoming);
 
       saves.holding = true;
