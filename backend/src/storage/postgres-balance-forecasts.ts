@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { StoredBalanceForecast } from '../forecast/balance-path';
 import type { PlannedEvent } from '../forecast/forecast-types';
 import { readViewOptions } from '../preferences/view-options';

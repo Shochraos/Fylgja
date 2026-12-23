@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { SortingDecisions } from '../categories/sorting-decisions';
 import type { SortingModel } from '../categories/sorting-kinds';
 import type { Database, Transaction } from './database';

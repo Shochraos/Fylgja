@@ -131,6 +131,7 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
           transfer('for-kept', '2026-11-06', -15_000n),
           transfer('unsure', '2026-11-07', -15_000n),
           transfer('once-1', '2026-09-05', -100n, 'Once'),
+          transfer('once-2', '2026-10-05', -100n, 'Once'),
           transfer('old-1', '2026-09-06', -200n, 'Old'),
           transfer('old-2', '2026-10-06', -200n, 'Old'),
         );
@@ -159,6 +160,7 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
           ['kept-2', kept],
         ] as const)
           await tag(sql, alice, own, booking);
+        await tag(sql, alice, once, 'once-2', 'model');
         await chosen(fixture, ['taken-off'], goal);
         await chosen(fixture, ['taken-off'], null);
         await changed(server, alice, old, { archived: true });
@@ -173,13 +175,17 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
         expect([...new Set(asked.examples.map(({ label }) => label))].sort()).toEqual([goal, once, kept, 'none'].sort());
         const payees = new Set(asked.examples.map(({ payee }) => payee));
         expect(['seen shop', 'ancient shop', 'oldest shop'].map((payee) => payees.has(payee))).toEqual([false, false, true]);
+        // A booking taken off a goal teaches that it belongs to none, although it reads like the tagged ones.
+        expect(
+          asked.examples.filter(({ label, text, size }) => label === 'none' && text === 'jane doe holiday' && size === 14),
+        ).toHaveLength(1);
         const others: Record<string, string> = { 'for-once': once, 'for-old': old, 'for-kept': kept };
         asked.answer((id) => ({
           label: id.startsWith('shop') ? 'none' : (others[id] ?? goal),
           confidence: id === 'unsure' ? 0.699 : id === 'first-day' ? 0.7 : 1,
         }));
         await ended;
-        expect(await tagsOf(fixture)).toEqual({ 'first-day': goal });
+        expect(await tagsOf(fixture)).toEqual({ 'first-day': goal, 'once-2': once });
       },
       { goalModel: held.model },
     );
@@ -206,6 +212,14 @@ describe.skipIf(!databaseAvailable)('goal tags by the model', () => {
         expect(await endedMatch(server, alice, goal)).toBe(1);
         expect(await tagsOf(fixture, 'rule')).toEqual({ 'same-1': goal, 'same-2': goal });
         expect(await tagsOf(fixture)).toEqual({});
+
+        // The model does not answer a server that stops either, and then nothing tags.
+        await add(giro, transfer('same-3', '2026-11-08', -15_000n));
+        await expectAnswer(await call(server, 'POST', `/api/goals/${goal}/match`, alice.cookie), 202);
+        await held.nextCall();
+        await server.app.modelRuns.stop(5_000);
+        expect(await endedMatch(server, alice, goal)).toBeNull();
+        expect(await tagsOf(fixture, 'rule')).toEqual({ 'same-1': goal, 'same-2': goal });
       },
       { goalModel: held.model },
     );
