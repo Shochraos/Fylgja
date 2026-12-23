@@ -1,4 +1,5 @@
 import type { StoredBalanceForecast } from './balance-path';
+import type { RecurringChoice } from './recurring-choices';
 
 export const spendingBases = ['lastMonth', '3m', '12m'] as const;
 export type SpendingBasis = (typeof spendingBases)[number];
@@ -86,6 +87,8 @@ export interface ForecastInput {
   readonly events: readonly PlannedEvent[];
   readonly assumptions: Assumptions;
   readonly model: ModelInput;
+  /** The user's choices by payment ID. */
+  readonly choices: ReadonlyMap<string, RecurringChoice>;
   readonly netWorthMinor: bigint;
   readonly investmentsMinor: bigint;
   readonly missing: readonly string[];
@@ -99,6 +102,7 @@ export interface RecurringEntry {
   readonly amountMinor: bigint;
   readonly dayOfMonth: number;
   readonly newestMonth: string;
+  readonly choice: RecurringChoice | null;
 }
 
 export interface ScheduledEntry {

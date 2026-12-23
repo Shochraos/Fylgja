@@ -175,6 +175,7 @@ test('every JSON request body is required with its schema and every body-less wr
       'POST /api/forecast/events',
       'PATCH /api/forecast/events/:id',
       'PUT /api/forecast/assumptions',
+      'PUT /api/forecast/recurring/:id',
       'POST /api/goals',
       'PATCH /api/goals/:id',
       'PUT /api/goals/tags',

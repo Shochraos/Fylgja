@@ -11,6 +11,7 @@ import {
   categorySuggestions,
   goalBookings,
   goalRejections,
+  recurringPaymentChoices,
   savingsGoals,
 } from './schema';
 
@@ -46,9 +47,9 @@ async function removeBookingData(tx: Transaction, userId: string, accountId: str
 
 /**
  * Removes what the user keeps on an account only as its owner: their category assignments, category suggestions and
- * refusals, goal tags and goal rejections on its bookings, the account of their goals on it, and the model's forecast of
- * their cash, whatever accounts it covers. Every path that ends an ownership and keeps the account calls it with the
- * account and the user's access row locked.
+ * refusals, goal tags and goal rejections on its bookings, the account of their goals on it, their choices on its monthly
+ * payments, and the model's forecast of their cash, whatever accounts it covers. Every path that ends an ownership and
+ * keeps the account calls it with the account and the user's access row locked.
  */
 export async function removeOwnerDataOnAccount(tx: Transaction, userId: string, accountId: string): Promise<void> {
   await tx
@@ -56,6 +57,9 @@ export async function removeOwnerDataOnAccount(tx: Transaction, userId: string, 
     .set({ accountId: null })
     .where(and(eq(savingsGoals.userId, userId), eq(savingsGoals.accountId, accountId)));
   await removeBookingData(tx, userId, accountId);
+  await tx
+    .delete(recurringPaymentChoices)
+    .where(and(eq(recurringPaymentChoices.userId, userId), eq(recurringPaymentChoices.accountId, accountId)));
   await tx.delete(balanceForecasts).where(eq(balanceForecasts.userId, userId));
 }
 

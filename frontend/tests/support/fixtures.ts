@@ -873,6 +873,7 @@ export function fixtureForecast(
         amountMinor: '210000',
         dayOfMonth: 27,
         cash: true,
+        choice: null,
       },
     ],
     plannedEvents: [...events].sort(byDayThenName),

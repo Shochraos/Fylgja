@@ -34,6 +34,7 @@ import { PostgresManualReads } from '../storage/postgres-manual-reads';
 import { PostgresNetWorthReads } from '../storage/postgres-net-worth-reads';
 import { PostgresOidcFlowStore } from '../storage/postgres-oidc-flows';
 import { PostgresReadableAccounts } from '../storage/postgres-readable-accounts';
+import { PostgresRecurringChoices } from '../storage/postgres-recurring-choices';
 import { PostgresSessionStore } from '../storage/postgres-sessions';
 import { PostgresSetupStore } from '../storage/postgres-setup';
 import { PostgresShares } from '../storage/postgres-shares';
@@ -82,6 +83,7 @@ export interface AppContext {
   readonly forecastSettings: PostgresForecastSettings;
   readonly forecastReads: PostgresForecastReads;
   readonly balanceForecasts: PostgresBalanceForecasts;
+  readonly recurringChoices: PostgresRecurringChoices;
   readonly goals: PostgresGoals;
   readonly goalReads: PostgresGoalReads;
   readonly goalTags: PostgresGoalTags;
@@ -188,6 +190,7 @@ export function createAppContext(
     forecastSettings: new PostgresForecastSettings(db),
     forecastReads: new PostgresForecastReads(db),
     balanceForecasts: new PostgresBalanceForecasts(db),
+    recurringChoices: new PostgresRecurringChoices(db),
     goals: new PostgresGoals(db),
     goalReads: new PostgresGoalReads(db),
     goalTags: new PostgresGoalTags(db),

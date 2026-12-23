@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isCalendarMonth } from '../dates/calendar-month';
 import { maxPathReplays } from '../forecast/balance-path';
 import { eventRepeats, forecastMonths, spendingBases, spendingBasisChoices } from '../forecast/forecast-types';
+import { recurringChoices } from '../forecast/recurring-choices';
 import { upcomingLimit } from '../read-api/forecast-reads';
 import { accountIds } from './net-worth-schemas';
 import { firstValue } from './read-query';
@@ -48,6 +49,11 @@ export const forecastQuery = z.object({ months: count(forecastMonths), accounts:
 export const forecastDaysQuery = z.object({ month: firstValue.pipe(z.string().refine(isCalendarMonth)).optional(), accounts: accountIds });
 
 export const upcomingQuery = z.object({ limit: count(upcomingLimit), accounts: accountIds });
+
+/** The ID that the forecast answers for a monthly payment. */
+export const paymentIdParam = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/) });
+
+export const recurringChoiceBody = z.strictObject({ choice: z.enum(recurringChoices) });
 
 const calendarDate = z.iso.date();
 
@@ -102,6 +108,7 @@ const recurringEntry = z.object({
   amountMinor,
   dayOfMonth: z.number().int(),
   cash: z.boolean(),
+  choice: z.enum(recurringChoices).nullable(),
 });
 
 /** What makes the cash forecast: the model, or the averages while it is off, another basis is chosen or no path of it fits. */

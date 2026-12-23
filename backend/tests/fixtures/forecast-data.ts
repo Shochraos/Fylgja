@@ -61,6 +61,7 @@ export interface ForecastJson {
     readonly amountMinor: string;
     readonly dayOfMonth: number;
     readonly cash: boolean;
+    readonly choice: string | null;
   }[];
   readonly [key: string]: unknown;
 }

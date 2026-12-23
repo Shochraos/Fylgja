@@ -96,7 +96,7 @@ function readyJson(result: ReadyForecast) {
       investmentGrowthMinor: amount(summary.investmentGrowthMinor),
       lowestCash: dayAmount(summary.lowestCash),
     },
-    recurring: result.recurring.map(({ id, accountId, kind, name, amountMinor, dayOfMonth, cash }) => ({
+    recurring: result.recurring.map(({ id, accountId, kind, name, amountMinor, dayOfMonth, cash, choice }) => ({
       id,
       accountId,
       kind,
@@ -104,6 +104,7 @@ function readyJson(result: ReadyForecast) {
       amountMinor: amount(amountMinor),
       dayOfMonth,
       cash,
+      choice,
     })),
     plannedEvents: result.plannedEvents.map(plannedEventJson),
   };

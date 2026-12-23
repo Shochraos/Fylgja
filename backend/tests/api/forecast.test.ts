@@ -189,6 +189,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
       amountMinor: '-50000',
       dayOfMonth: 20,
       cash: true,
+      choice: null,
     });
     const again = await server.get('/api/forecast?months=3', member.cookie);
     expect(await again.text()).toBe(JSON.stringify(json));
@@ -242,7 +243,16 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     const { member, checking } = await seedDepotSaver(server, 't-dora');
     const json = await forecastOf(server, member.cookie, '?months=1');
     expect(json.recurring).toEqual([
-      { id: expect.any(String), accountId: checking, kind: 'transfer', name: 'Depot', amountMinor: '-31000', dayOfMonth: 20, cash: true },
+      {
+        id: expect.any(String),
+        accountId: checking,
+        kind: 'transfer',
+        name: 'Depot',
+        amountMinor: '-31000',
+        dayOfMonth: 20,
+        cash: true,
+        choice: null,
+      },
     ]);
     expect(json).toMatchObject({ savedMinor: '-31000', start: { netWorthMinor: '1500000', cashMinor: '500000' } });
     expect(json.months.map(({ changeMinor }) => changeMinor)).toEqual(['-14000', '-31000']);

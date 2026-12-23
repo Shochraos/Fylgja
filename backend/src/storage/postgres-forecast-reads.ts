@@ -2,11 +2,13 @@ import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { StoredBalanceForecast } from '../forecast/balance-path';
 import type { Assumptions, HistoryBooking, MonthCategorySum, PlannedEvent } from '../forecast/forecast-types';
 import { sumsSince } from '../forecast/history-months';
+import type { RecurringChoice } from '../forecast/recurring-choices';
 import type { Database, Transaction } from './database';
 import { balanceForecastOf } from './postgres-balance-forecasts';
 import { assumptionsOf, eventsOf } from './postgres-forecast-settings';
 import { type ManualFigures, manualFiguresIn } from './postgres-manual-reads';
 import { type AccountFigures, accountFiguresIn, type DepotFigures, depotFiguresIn } from './postgres-net-worth-reads';
+import { recurringChoicesOf } from './postgres-recurring-choices';
 import { bookingCategories, bookings, categories } from './schema';
 
 /** Everything one forecast response reads, from one database snapshot. */
@@ -19,6 +21,8 @@ export interface ForecastSnapshot {
   readonly events: readonly PlannedEvent[];
   readonly assumptions: Assumptions;
   readonly balanceForecast: StoredBalanceForecast | null;
+  /** The user's choices on monthly payments, by payment ID. */
+  readonly choices: ReadonlyMap<string, RecurringChoice>;
 }
 
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -99,6 +103,7 @@ async function snapshotIn(tx: Transaction, userId: string, since: string): Promi
     events: await eventsOf(tx, userId),
     assumptions: await assumptionsOf(tx, userId),
     balanceForecast: await balanceForecastOf(tx, userId),
+    choices: await recurringChoicesOf(tx, userId),
   };
 }
 
@@ -111,8 +116,8 @@ export class PostgresForecastReads {
 
   /**
    * The figures, booked bookings from `since`, monthly sums from `since` or 12 months before the earliest `through` of the
-   * owned, synced accounts when that is earlier, planned events, assumptions and the model's stored forecast of one user
-   * in one read-only repeatable-read transaction.
+   * owned, synced accounts when that is earlier, planned events, assumptions, the model's stored forecast and the choices
+   * on monthly payments of one user in one read-only repeatable-read transaction.
    */
   snapshot(userId: string, since: string): Promise<ForecastSnapshot> {
     const user = userId.toLowerCase();

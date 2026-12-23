@@ -10,6 +10,7 @@ import { detectRecurring, scheduleRecurring } from '../../src/forecast/recurring
 import { normalisedIdentity } from '../../src/payments/payment-key';
 
 const today = '2026-12-17';
+const noChoices: ForecastInput['choices'] = new Map();
 
 function cashAccount(id: string, coveredFrom: string, through = '2026-12-16'): CashAccount {
   return { id, currency: 'EUR', coveredFrom, through, currentMinor: 500000n };
@@ -58,7 +59,7 @@ describe('booked entries', () => {
       id: String(index),
     }));
     const start = performance.now();
-    const days = bookedEntries({ month: '2026-11', today, currency: 'EUR', bookings, events: [] });
+    const days = bookedEntries({ month: '2026-11', today, currency: 'EUR', bookings, events: [], choices: noChoices });
     const elapsed = performance.now() - start;
     expect(days.get('2026-11-05')).toHaveLength(bookings.length);
     expect(elapsed).toBeLessThan(1_000);
@@ -84,7 +85,7 @@ describe('history months', () => {
 
 describe('recurring detection', () => {
   test('finds a monthly payment by its counterparty', () => {
-    const found = detectRecurring(rent('2026-09-01', '2026-10-01', '2026-11-02'), today);
+    const found = detectRecurring(rent('2026-09-01', '2026-10-01', '2026-11-02'), today, noChoices);
     expect(found.map(({ kind, dayOfMonth, amountMinor, name }) => ({ kind, dayOfMonth, amountMinor, name }))).toEqual([
       { kind: 'payment', dayOfMonth: 1, amountMinor: -115000n, name: 'Hausverwaltung Lindner' },
     ]);
@@ -92,21 +93,21 @@ describe('recurring detection', () => {
   });
 
   test('skips a group with two occurrences in its newest month, a stopped one and dissimilar amounts', () => {
-    expect(detectRecurring(rent('2026-09-01', '2026-10-01', '2026-11-02', '2026-11-15'), today)).toEqual([]);
-    expect(detectRecurring(rent('2026-07-01', '2026-08-01', '2026-09-01'), today)).toEqual([]);
+    expect(detectRecurring(rent('2026-09-01', '2026-10-01', '2026-11-02', '2026-11-15'), today, noChoices)).toEqual([]);
+    expect(detectRecurring(rent('2026-07-01', '2026-08-01', '2026-09-01'), today, noChoices)).toEqual([]);
     const amounts = [-1299n, -1299n, -2500n];
     const subscription = ['2026-09-05', '2026-10-05', '2026-11-05'].map((day, index) =>
       booking(day, amounts[index] ?? 0n, { counterparty: 'Streaming' }),
     );
-    expect(detectRecurring(subscription, today)).toEqual([]);
+    expect(detectRecurring(subscription, today, noChoices)).toEqual([]);
   });
 
   test('measures days round the month end and falls back to the normalised description', () => {
     const salary = ['2026-09-30', '2026-10-31', '2026-11-01'].map((day) => booking(day, 342000n, { counterparty: 'Arbeitgeber GmbH' }));
-    expect(detectRecurring(salary, today).map((entry) => entry.kind)).toEqual(['income']);
+    expect(detectRecurring(salary, today, noChoices).map((entry) => entry.kind)).toEqual(['income']);
     expect(normalisedIdentity('Miete 09/2026 Whg 3')).toBe('miete whg');
     const described = ['09', '10', '11'].map((month) => booking(`2026-${month}-03`, -90000n, { description: `Miete ${month}/2026 Whg 3` }));
-    expect(detectRecurring(described, today).map((entry) => entry.name)).toEqual(['Miete 11/2026 Whg 3']);
+    expect(detectRecurring(described, today, noChoices).map((entry) => entry.name)).toEqual(['Miete 11/2026 Whg 3']);
   });
 
   test('an entry keeps its id: a hash of its account, direction and normalised counterparty, else description', () => {
@@ -114,6 +115,7 @@ describe('recurring detection', () => {
       detectRecurring(
         ['2026-09-05', '2026-10-05', '2026-11-05'].map((day) => booking(day, amountMinor, texts)),
         today,
+        noChoices,
       ).map(({ id }) => id);
     expect(idOf(-115000n, { counterparty: 'Hausverwaltung  LINDNER 7', description: 'Miete' })).toEqual(['06bd275e9c7ac1b2']);
     expect(idOf(90000n, { description: 'Miete 09/2026 Whg 3' })).toEqual(['896a4727197055b1']);
@@ -124,20 +126,20 @@ describe('recurring detection', () => {
     const moved = ['2026-09-25', '2026-10-25', '2026-11-25'].map((day, index) =>
       booking(day, -50000n, { counterparty: 'Depot', transfer: index < 2 }),
     );
-    expect(detectRecurring(moved, today).map((entry) => entry.kind)).toEqual(['transfer']);
+    expect(detectRecurring(moved, today, noChoices).map((entry) => entry.kind)).toEqual(['transfer']);
   });
 });
 
 describe('scheduling', () => {
   test('skips a current-month entry due before the anchor and keeps the next month', () => {
     const bookings = rent('2026-09-01', '2026-10-01', '2026-11-02');
-    const scheduled = scheduleRecurring(detectRecurring(bookings, today), bookings, '2026-12-16', today, '2027-01-31');
+    const scheduled = scheduleRecurring(detectRecurring(bookings, today, noChoices), bookings, '2026-12-16', today, '2027-01-31');
     expect(scheduled.map((entry) => entry.day)).toEqual(['2027-01-01']);
   });
 
   test('places an unbooked entry due after or up to 3 days before the anchor on tomorrow, and none once it is booked', () => {
     const bookings = ['2026-09-15', '2026-10-15', '2026-11-15'].map((day) => booking(day, -4999n, { counterparty: 'Stadtwerke' }));
-    const entries = detectRecurring(bookings, today);
+    const entries = detectRecurring(bookings, today, noChoices);
     expect(scheduleRecurring(entries, bookings, '2026-12-13', today, '2027-01-31').map((entry) => entry.day)).toEqual([
       '2026-12-18',
       '2027-01-15',
@@ -150,7 +152,7 @@ describe('scheduling', () => {
       ['12', ['2027-01-12']],
     ] as const) {
       const due = ['09', '10', '11'].map((month) => booking(`2026-${month}-${dayOfMonth}`, -4999n, { counterparty: 'Stadtwerke' }));
-      const scheduled = scheduleRecurring(detectRecurring(due, today), due, '2026-12-16', today, '2027-01-31');
+      const scheduled = scheduleRecurring(detectRecurring(due, today, noChoices), due, '2026-12-16', today, '2027-01-31');
       expect(scheduled.map((entry) => entry.day)).toEqual([...days]);
     }
   });
@@ -196,6 +198,7 @@ function composedInput(): ForecastInput {
     events: [],
     assumptions: { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null },
     model: { enabled: true, stored: null, balanceAtAnchor: null },
+    choices: noChoices,
     netWorthMinor: 2000000n,
     investmentsMinor: 0n,
     missing: [],

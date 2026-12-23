@@ -22,6 +22,7 @@ import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } f
 import { createOidcRoutes } from './oidc-routes';
 import { createPreferenceRoutes } from './preference-routes';
 import { createProfileRoutes } from './profile-routes';
+import { createRecurringChoiceRoutes } from './recurring-choice-routes';
 import { createSetupRoutes } from './setup-routes';
 import { createShareRoutes } from './share-routes';
 import { createSpendingRoutes } from './spending-routes';
@@ -63,6 +64,7 @@ export function createApi(context: AppContext) {
     .route('/export', createExportRoutes(context))
     .route('/forecast', createForecastReadRoutes(context))
     .route('/forecast', createForecastSettingsRoutes(context))
+    .route('/forecast/recurring', createRecurringChoiceRoutes(context))
     .route('/goals', createGoalRoutes(context));
 }
 

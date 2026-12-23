@@ -21,7 +21,7 @@ import { lastReadDay } from './last-read-day';
 import { earliestLowest } from './lowest-cash';
 import { cashMonthlyNet, monthlyFlows } from './monthly-flows';
 import { expandEvents } from './planned-events';
-import { detectRecurring, scheduleRecurring } from './recurring-payments';
+import { detectRecurring, isMonthly, scheduleRecurring } from './recurring-payments';
 import { averageMinor, basisItems, chosenBasis, spendingBases } from './spending-bases';
 
 const requiredMonths = 2;
@@ -49,7 +49,8 @@ interface Projection {
   readonly months: readonly string[];
   readonly start: Start;
   readonly cashIds: ReadonlySet<string>;
-  readonly recurring: readonly RecurringEntry[];
+  /** The recurring entries that the forecast expects every month. */
+  readonly monthly: readonly RecurringEntry[];
   readonly entries: readonly ScheduledEntry[];
   readonly figures: FlowFigures;
 }
@@ -66,7 +67,8 @@ export function forecast(input: ForecastInput): ForecastResult {
   const lastDay = monthEnd(months.at(-1) ?? monthOf(input.today));
   const historyIds = new Set(input.historyAccounts.map((account) => account.id));
   const bookings = input.bookings.filter((booking) => booking.currency === currency && historyIds.has(booking.accountId));
-  const recurring = detectRecurring(bookings, input.today);
+  const recurring = detectRecurring(bookings, input.today, input.choices);
+  const monthly = recurring.filter(isMonthly);
   const cashIds = new Set(input.cashAccounts.map((account) => account.id));
   const start = {
     netWorthMinor: input.netWorthMinor,
@@ -75,10 +77,10 @@ export function forecast(input: ForecastInput): ForecastResult {
   };
   const figures = flowFigures(input, history, currency);
   const entries = [
-    ...scheduleRecurring(recurring, bookings, anchor, input.today, lastDay),
+    ...scheduleRecurring(monthly, bookings, anchor, input.today, lastDay),
     ...expandEvents(input.events, input.today, lastDay, currency),
   ];
-  const projection: Projection = { today: input.today, months, start, cashIds, recurring, entries, figures };
+  const projection: Projection = { today: input.today, months, start, cashIds, monthly, entries, figures };
   const { cash, days } = forecastCash(input, {
     anchor,
     days: projectedDays(projection),
@@ -157,8 +159,8 @@ function flowFigures(input: ForecastInput, history: readonly string[], currency:
 function projectedDays(projection: Projection): readonly ForecastDay[] {
   const { today, start, cashIds, figures } = projection;
   const onCash = (entry: ScheduledEntry) => entry.kind === 'planned' || (entry.accountId !== null && cashIds.has(entry.accountId));
-  const cashVariable = figures.cashFlowMinor - sumOf(projection.recurring.filter((entry) => cashIds.has(entry.accountId)));
-  const netWorthVariable = figures.savedMinor - sumOf(projection.recurring.filter((entry) => entry.kind !== 'transfer'));
+  const cashVariable = figures.cashFlowMinor - sumOf(projection.monthly.filter((entry) => cashIds.has(entry.accountId)));
+  const netWorthVariable = figures.savedMinor - sumOf(projection.monthly.filter((entry) => entry.kind !== 'transfer'));
   const entriesByDay = new Map<string, ScheduledEntry[]>();
   for (const entry of projection.entries) appendToGroup(entriesByDay, entry.day, entry);
   let cashMinor = start.cashMinor;

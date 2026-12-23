@@ -62,6 +62,7 @@ export function forecastInput(snapshot: ForecastSnapshot, request: InputRequest)
       stored: snapshot.balanceForecast,
       balanceAtAnchor: balanceAtAnchor(chosen, request.today),
     },
+    choices: snapshot.choices,
     ...netWorthStart(snapshot, chosen[0]?.currency, request.options),
   };
 }

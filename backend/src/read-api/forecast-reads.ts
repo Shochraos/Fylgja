@@ -85,7 +85,7 @@ function daysFrom(snapshot: ForecastSnapshot, input: ForecastInput, result: Read
     todayMinor: result.start.cashMinor,
     histories: snapshot.accounts.filter((account) => cashIds.has(account.id)).map((account) => account.history),
     projected: result.days,
-    booked: bookedEntries({ month, today, currency, bookings, events: snapshot.events }),
+    booked: bookedEntries({ month, today, currency, bookings, events: snapshot.events, choices: snapshot.choices }),
   });
 }
 
