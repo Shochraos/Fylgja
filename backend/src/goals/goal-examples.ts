@@ -19,7 +19,7 @@ export interface GoalExamples {
   readonly otherPayees: number;
 }
 
-/** The bookings with the same account, payee, texts and amount size, or for a payee without a tag all its bookings on the account. */
+/** The bookings with the same account, payee, texts and amount size. For a payee without a tag: all its bookings on the account that the user has not taken off a goal. */
 interface Alike {
   readonly key: string;
   readonly label: string;
@@ -70,7 +70,8 @@ export function goalExamples(handTagged: readonly HandTag[], untagged: readonly 
     const payee = payeeKey(booking);
     if (payee === undefined || !payments.belongsToNone(booking, payee)) continue;
     otherPayees.add(payee);
-    const key = payments.hasPayee(payee) ? detailKey(booking, payee) : `${booking.accountId}|${payee}`;
+    const alone = booking.takenOff || payments.hasPayee(payee);
+    const key = alone ? detailKey(booking, payee) : `${booking.accountId}|${payee}`;
     add(others, `${key}|${noGoal}`, noGoal, booking, `${booking.day}|${booking.id}`);
   }
   const fromTags = [...tagged.values()].sort(newestFirst).slice(0, maxTaggedExamples);

@@ -59,6 +59,11 @@ test('tags alike count together up to five, a payee without a tag counts once, a
     { payee: 'jane doe', text: 'jane doe holiday', out: true, size: 14, label: 'house', weight: 1 },
   ]);
   expect(otherPayees).toBe(1);
+  // One that the user took off a goal teaches for itself, also beside a newer booking of its payee.
+  const removed = { ...shop('removed', '2026-05-01', 'taken off'), takenOff: true };
+  expect(goalExamples([house], [...open, removed]).examples.map(({ text }) => text)).toEqual(
+    expect.arrayContaining(['bakery newest', 'bakery taken off']),
+  );
   expect(goalExamples([house, ...many].reverse(), [...open].reverse())).toEqual({ examples, otherPayees });
 });
 

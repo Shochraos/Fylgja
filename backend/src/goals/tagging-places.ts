@@ -13,18 +13,18 @@ export interface ReadyGoal {
   readonly places: ReadonlySet<string>;
 }
 
-/** The account of a booking and the direction of its money. None for a booking that shows no payee or no direction. */
-function placeOf(booking: KeyedBooking): string | undefined {
-  if (payeeKey(booking) === undefined) return undefined;
-  return `${booking.accountId}|${booking.amountMinor > 0n ? '+' : '-'}`;
+/** The account of a booking and the direction of its money. */
+function placeOf({ accountId, amountMinor }: KeyedBooking): string {
+  return `${accountId}|${amountMinor > 0n ? '+' : '-'}`;
 }
 
-/** The places in which the user tagged two bookings or more. The other side of a transfer to an own account is another place. */
+/** The places in which the user tagged two bookings or more, without those that show no payee or no amount. The other side of a transfer to an own account is another place. */
 export function taggingPlaces(userTagged: readonly KeyedBooking[]): ReadonlySet<string> {
   const counts = new Map<string, number>();
   for (const booking of userTagged) {
+    if (payeeKey(booking) === undefined) continue;
     const place = placeOf(booking);
-    if (place !== undefined) counts.set(place, (counts.get(place) ?? 0) + 1);
+    counts.set(place, (counts.get(place) ?? 0) + 1);
   }
   return new Set([...counts].filter(([, count]) => count >= neededTags).map(([place]) => place));
 }
@@ -40,6 +40,6 @@ export function readyGoals(goals: readonly RuleGoal[], handTagged: readonly Hand
 }
 
 export function mayTag({ goal, firstDay, places }: ReadyGoal, booking: RuleCandidate): boolean {
-  const place = placeOf(booking);
-  return place !== undefined && places.has(place) && booking.day >= firstDay && goalTakes(goal, booking);
+  // Reading the payee takes the longest, so it comes last.
+  return booking.day >= firstDay && places.has(placeOf(booking)) && goalTakes(goal, booking) && payeeKey(booking) !== undefined;
 }

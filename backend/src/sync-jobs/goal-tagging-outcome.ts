@@ -11,13 +11,23 @@ export const neededOtherPayees = 20;
 
 const maxQuestions = 5000;
 
+/** The first bookings that one of the goals may take. */
+function askedAmong(ready: GoalTaggingInput['ready'], untagged: GoalTaggingInput['untagged']): GoalTaggingInput['untagged'] {
+  const asked: GoalTaggingInput['untagged'][number][] = [];
+  for (const booking of untagged) {
+    if (asked.length === maxQuestions) break;
+    if (ready.some((goal) => mayTag(goal, booking))) asked.push(booking);
+  }
+  return asked;
+}
+
 /** The model's tags, or `useRule` when it knows too little or does not answer. */
 export async function goalTaggingOutcome(
   { ready, handTagged, untagged }: GoalTaggingInput,
   model: GoalModel,
   signal: AbortSignal,
 ): Promise<readonly RuleTag[] | 'useRule'> {
-  const asked = untagged.filter((booking) => ready.some((goal) => mayTag(goal, booking))).slice(0, maxQuestions);
+  const asked = askedAmong(ready, untagged);
   if (asked.length === 0) return [];
   const { examples, otherPayees } = goalExamples(handTagged, untagged);
   if (otherPayees < neededOtherPayees) return 'useRule';
