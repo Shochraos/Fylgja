@@ -122,8 +122,8 @@ export function forecastModelApi({
       return { status: 202 };
     },
     'PUT /api/forecast/recurring/:id': ({ params, body }) => {
-      const choice = (body as { choice?: unknown } | undefined)?.choice;
-      if (choice !== 'confirmed' && choice !== 'dismissed') return invalidRequest;
+      const { choice, ...unknownFields } = (body ?? {}) as { choice?: unknown };
+      if ((choice !== 'confirmed' && choice !== 'dismissed') || Object.keys(unknownFields).length > 0) return invalidRequest;
       const payment = payments().find(({ id }) => id === params.id);
       if (payment === undefined) return notFound;
       choices.set(payment.id, choice);

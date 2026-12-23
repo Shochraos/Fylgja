@@ -785,7 +785,17 @@ function requestBody(route: Route): unknown {
   }
 }
 
-/** Installs the API mock on `page`; `overrides` replace or add handlers by key. */
+const isWrite = (method: string) => method !== 'GET' && method !== 'HEAD';
+
+/** Whether the API's write guard takes a request with these headers: every write needs a JSON content type, also one without a body. */
+function hasJsonContentType(headers: MockRequest['headers']): boolean {
+  return headers['content-type']?.split(';')[0]?.trim().toLowerCase() === 'application/json';
+}
+
+/**
+ * Installs the API mock on `page`; `overrides` replace or add handlers by key. A write without a JSON content type is
+ * refused before its handler, as the API refuses it.
+ */
 export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Promise<MockedApi> {
   const merged: MockApi = { ...defaultMockApi, ...categoryApi().handlers, ...forecastApi().handlers, ...goalApi({ goals: [] }).handlers };
   for (const [key, handler] of Object.entries(overrides)) if (handler !== undefined) merged[key] = handler;
@@ -807,8 +817,9 @@ export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Pro
         headers: route.request().headers(),
         body: requestBody(route),
       };
-      if (method !== 'GET' && method !== 'HEAD') writes.push(request);
-      const reply = await candidate.handler(request);
+      if (isWrite(method)) writes.push(request);
+      const refused = isWrite(method) && !hasJsonContentType(request.headers);
+      const reply = refused ? { status: 400, json: { error: 'invalidRequest' } } : await candidate.handler(request);
       await route.fulfill(fulfilment(reply));
       return;
     }
