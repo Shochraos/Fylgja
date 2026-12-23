@@ -17,6 +17,8 @@ const runPollMilliseconds = 1_000;
 // it itself only when a call has a `json` body.
 const jsonHeaders = { headers: { 'Content-Type': 'application/json' } };
 
+const noRun: GoalMatch = { running: false, tagged: null };
+
 /** Not under the root of the goals: what follows a run reads those again, and must not start this read over. */
 const matchQueryKey = (goalId: string) => ['goal-match', goalId] as const;
 
@@ -27,8 +29,9 @@ function matchQuery(queryClient: QueryClient, goalId: string) {
     queryKey,
     queryFn: async (): Promise<GoalMatch> => {
       const response = await api.api.goals[':id'].match.$get({ param: { id: goalId } });
-      if (response.status !== 200) throw await apiError(response);
-      const match = await response.json();
+      if (response.status !== 200 && response.status !== 404) throw await apiError(response);
+      // The run of a goal that is gone has ended for this page. Reading the goals again then takes its card away.
+      const match = response.status === 404 ? noRun : await response.json();
       if (!match.running && queryClient.getQueryData<GoalMatch>(queryKey)?.running === true) await readTagsAgain(queryClient);
       return match;
     },

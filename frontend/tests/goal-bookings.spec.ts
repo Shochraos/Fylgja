@@ -301,6 +301,31 @@ test('a state of the run that cannot be read once does not end it', async ({ pag
   expect(failures).toBe(0);
 });
 
+test('a goal that another tab deletes while its run goes leaves the page, and its run is read no more', async ({ page }) => {
+  const goals = [fixtureGoal({ id: fund, name: 'Fund' }), fixtureGoal({ id: 'other', name: 'Other' })];
+  const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) }, runningReads: 1_000 });
+  let deleted = false;
+  let readsAfter = 0;
+  await open(page, {
+    ...handlers,
+    'GET /api/goals': (request) =>
+      deleted ? { status: 200, json: { goals: goals.slice(1) } } : (handlers['GET /api/goals']?.(request) ?? internalError),
+    'GET /api/goals/:id/match': (request) => {
+      if (!deleted) return handlers['GET /api/goals/:id/match']?.(request) ?? internalError;
+      readsAfter += 1;
+      return { status: 404, json: { error: 'notFound' } };
+    },
+  });
+  await find(page).click();
+  await expect(find(page)).toHaveAttribute('aria-disabled', 'true');
+  deleted = true;
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Other' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Fund' })).toHaveCount(0);
+  await page.waitForTimeout(1_500);
+  expect(readsAfter).toBe(1);
+});
+
 test('a run that failed or was lost shows a failure, and the next one can start', async ({ page }) => {
   const goals = [fixtureGoal({ id: fund, name: 'Fund' })];
   const { handlers } = goalApi({ goals, bookings: { [fund]: payments(2) } });
