@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils';
 // so the per-theme `theme` option went with the stylesheet. Tooltip and legend
 // rows are keyed by their series key, not their position, and the legend
 // swatch takes its colour through a custom property like the tooltip's.
+// `fill` lets the chart take the height that is left in a card of a set height
+// (`set-height`, app.css); the caller gives its smallest height.
 
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
 type TooltipNameType = number | string;
@@ -56,10 +58,12 @@ function ChartContainer({
   style,
   children,
   config,
+  fill = false,
   initialDimension = INITIAL_DIMENSION,
   ...props
 }: React.ComponentProps<'div'> & {
   config: ChartConfig;
+  fill?: boolean;
   children: React.ComponentProps<typeof RechartsPrimitive.ResponsiveContainer>['children'];
   initialDimension?: {
     width: number;
@@ -76,6 +80,7 @@ function ChartContainer({
         data-chart={chartId}
         className={cn(
           "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector]:outline-hidden [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-surface]:outline-hidden",
+          fill && 'set-height:h-auto set-height:shrink-0 set-height:grow set-height:basis-0',
           className,
         )}
         // oxlint-disable-next-line shadcn/no-inline-styles -- only `--color-<key>` custom properties, whose keys come from the config.

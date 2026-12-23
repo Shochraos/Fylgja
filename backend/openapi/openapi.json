@@ -21812,6 +21812,11 @@
                               "depot": {
                                 "type": "string"
                               },
+                              "h": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
                               "id": {
                                 "type": "string"
                               },
@@ -21893,6 +21898,11 @@
                                           "account": {},
                                           "category": {},
                                           "depot": {},
+                                          "h": {
+                                            "maximum": 300,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -22034,6 +22044,11 @@
                                           "account": {},
                                           "category": {},
                                           "depot": {},
+                                          "h": {
+                                            "maximum": 300,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -22138,6 +22153,11 @@
                                           "account": {},
                                           "category": {},
                                           "depot": {},
+                                          "h": {
+                                            "maximum": 300,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -22359,6 +22379,11 @@
                                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                       "type": "string"
                                     },
+                                    "h": {
+                                      "maximum": 300,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
                                     "id": {
                                       "pattern": "^[a-z0-9-]{1,40}$",
                                       "type": "string"
@@ -22511,6 +22536,11 @@
                                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                       "type": "string"
                                     },
+                                    "h": {
+                                      "maximum": 300,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
                                     "id": {
                                       "pattern": "^[a-z0-9-]{1,40}$",
                                       "type": "string"
@@ -22626,6 +22656,11 @@
                                       "format": "uuid",
                                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
                                       "type": "string"
+                                    },
+                                    "h": {
+                                      "maximum": 300,
+                                      "minimum": 1,
+                                      "type": "integer"
                                     },
                                     "id": {
                                       "pattern": "^[a-z0-9-]{1,40}$",
@@ -22747,6 +22782,11 @@
                                           "account": {},
                                           "category": {},
                                           "depot": {},
+                                          "h": {
+                                            "maximum": 300,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -22888,6 +22928,11 @@
                                           "account": {},
                                           "category": {},
                                           "depot": {},
+                                          "h": {
+                                            "maximum": 300,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"
@@ -22992,6 +23037,11 @@
                                           "account": {},
                                           "category": {},
                                           "depot": {},
+                                          "h": {
+                                            "maximum": 300,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
                                           "id": {
                                             "pattern": "^[a-z0-9-]{1,40}$",
                                             "type": "string"

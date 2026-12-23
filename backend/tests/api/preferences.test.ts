@@ -70,6 +70,7 @@ interface Card {
   readonly y: number;
   readonly w: number;
   readonly step: number;
+  readonly h?: unknown;
   readonly account?: string;
   readonly depot?: string;
   readonly category?: string;
@@ -664,6 +665,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ['dashboard', changedCard(dashboardLayout, 'coming-up', { y: 24 })],
       ['dashboard', changedCard(dashboardLayout, 'coming-up', { step: 3 })],
       ['dashboard', changedCard(dashboardLayout, 'coming-up', { step: -1 })],
+      ...[0, -1, 1.5, 301, '12', null].map((h): [string, Layout] => ['dashboard', changedCard(dashboardLayout, 'coming-up', { h })]),
       ['dashboard', changedCard(dashboardLayout, 'coming-up', { y: 1 })],
       ['dashboard', changedCard(dashboardLayout, 'banks', { x: 3, w: 7 })],
       ['dashboard', { ...dashboardLayout, narrow: dashboardLayout.narrow.slice(1) }],
@@ -769,7 +771,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(await readOptions(server, 'dashboard', alice)).toEqual({ ...dashboard, layout: kept });
   });
 
-  test('PUT accepts a null, an empty and the default layout, cards side by side in one slot and an owned Account card, and GET reads each back', async () => {
+  test('PUT accepts a null, an empty and the default layout, set heights, cards side by side in one slot and an owned Account card, and GET reads each back', async () => {
     const server = shared();
     const alice = await seedReader(server.app, server.sql, 'layout-alice');
     const own = await accountIn(server, alice, 'layout-own');
@@ -784,6 +786,8 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ['dashboard', dashboard, null],
       ['dashboard', dashboard, { cards: [], narrow: [] }],
       ['dashboard', dashboard, dashboardLayout],
+      // Heights are optional per card: a layout may set some, and 1.1 saved none.
+      ['dashboard', dashboard, changedCard(changedCard(dashboardLayout, 'cash-balance', { h: 1 }), 'banks', { h: 300 })],
       ['categories', categories, sideBySide],
       ['forecast', forecast, forecastLayout],
     ];
@@ -859,6 +863,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       { cards: dashboardLayout.cards, narrow: [] },
       changedCard(dashboardLayout, 'coming-up', { y: 1 }),
       changedCard(dashboardLayout, 'coming-up', { step: 3 }),
+      changedCard(dashboardLayout, 'coming-up', { h: 301 }),
       changedCard(dashboardLayout, 'banks', { w: 7 }),
       withCard(dashboardLayout, { id: 'net-worth-2', type: 'netWorth', x: 0, y: 4, w: 4, step: 1 }),
       { cards: [null], narrow: [] },

@@ -353,10 +353,10 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `card-layout.ts` | The card layouts, see below. |
 | `trend-accounts.ts` | Readable accounts first, then one currency. |
 
-`card-layout.ts` owns these parts of a layout; per-type widths and size steps belong to the frontend:
+`card-layout.ts` owns these parts of a layout; per-type widths, heights and size steps belong to the frontend:
 
 - each page's card types and the default layouts, which the view-options read serves as `defaultLayout`;
-- the generic bounds: 10 columns, at most 24 cards, row slots and widths inside the grid, no two cards sharing a column in one row slot, and size steps 0 to 2. Each type shows once, except the types bound to an item, `account`, `depot` and `category`, with up to 10 cards each on different items;
+- the generic bounds: 10 columns, at most 24 cards, row slots and widths inside the grid, no two cards sharing a column in one row slot, size steps 0 to 2, and an optional height of 1 to 300 rows. Each type shows once, except the types bound to an item, `account`, `depot` and `category`, with up to 10 cards each on different items;
 - the forgiving layout read, which drops cards of types the page no longer has and cards on items the user can no longer show, and reads an invalid layout as `null`;
 - `boundItems`, the items `preference-routes.ts` checks on a write;
 - the mapping of 1.0 `sections`, read as the default dashboard layout without the cards 1.0 had switched off.
@@ -708,24 +708,36 @@ The frontend takes backend types only by `import type`: `AppType` from `backend/
 Dashboard, Categories and Forecast place their cards on the shared card grid, `components/layout/CardGrid.tsx`, built on react-grid-layout. It renders the page's stored layout or, while `layout` is `null`, the `defaultLayout` the read serves (`lib/view-options.ts`).
 
 - **Columns:** from 48rem of `main` content width the cards sit on ten columns. Below, they follow the layout's one-column order (`narrow`). `use-grid-geometry.ts` reads the grid's width from its box, and the gap and that breakpoint from a probe element styled by the page's own container queries.
-- **Heights:** rows are 1 px high with no vertical margin. `MeasuredCard.tsx` measures each card's content height plus the gap below it with a `ResizeObserver`, and that is the card's height on the grid (`CardGridBody.tsx`).
+- **Set heights:** on the ten columns, a card with a height in the layout (`h`) is that many rows high. A row is as high as the gap between cards, and each card takes one more row for the gap (`grid-rows.ts`). Two cards on top of each other therefore end level with one beside them that has their rows and one more. Neither its content nor a new width changes that height.
+- **Content heights:** a card without a height, and every card in one column, is as high as its content. `MeasuredCard.tsx` measures that height plus the gap with a `ResizeObserver`. The default layouts have no heights, so a page that was never edited follows its content.
+- **Grid units:** react-grid-layout has 1 px rows with no vertical margin, because a measured height is not a whole number of rows. `CardGridBody.tsx` turns both kinds of height into pixels.
 - **Containers:** each card is a `card` container (`@container/card`), so the cards' responsive classes follow the card's width rather than the page's.
 - **Empty cards:** a card with nothing to show for the user renders nothing and takes no room. Examples are a card on the user's own bookings without an owned bank account, such as Coming up or To sort, and a bound card whose account, depot or category is gone.
+
+Every card stands in the same shell, `GridCard.tsx`. At a set height its header stays in place and the rest scrolls below it:
+
+- **Charts** take the height that is left, down to a smallest height. Classes with the `set-height:` variant (`styles/app.css`) apply only inside a card of a set height.
+- **Lists** load as many entries as at the largest size step, and Transactions keeps its pages.
+- **Shorter forms** show while the full one does not fit (`card-room.ts`): Net worth without its history, Banks and accounts without the account rows, To sort without its list, and the calendar as a list.
+- **The keyboard** scrolls the card, because the scrolling part takes the focus while it has more than it shows.
 
 `lib/card-layout/` holds the layout model:
 
 | Module | What it holds |
 | --- | --- |
-| `card-types.ts` | The card catalogue of each page: names, width limits, size steps, and the width and step of an added card. The frontend owns it, while the backend checks only generic bounds. |
-| `clamp.ts` | Moves each stored width and step to the nearest value the catalogue allows on read, so a later, tighter limit never invalidates stored data and a save of the read layout passes the backend's checks. |
+| `card-types.ts` | The card catalogue of each page: names, limits of width and height, size steps, and the width, height and step of an added card. The frontend owns it, while the backend checks only generic bounds. |
+| `card-catalogue.ts` | Which cards can still be added to a layout. The toolbar shows Add card by it, and the dialog lists the cards by it. |
+| `shown-card.ts` | Whether a card's height counts where the grid shows it, and the size step it then shows. |
+| `clamp.ts` | Moves each stored width, height and step to the nearest value the catalogue allows on read, so a later, tighter limit never invalidates stored data and a save of the read layout passes the backend's checks. |
 | `card-items.ts` | Which of the items a page offers for its bound cards a layout still has room for, and whether the page is full, in which case Add card says so. The dashboard's items come from `lib/dashboard-card-items.ts`. |
-| `card-steps.ts` | The counts a size step sets: entries, holdings, table rows, month tiles. |
+| `card-steps.ts` | The counts a size step sets: entries, holdings, table rows, month tiles. No edit changes a step, but layouts that 1.1 saved can have any of them. |
 | `slots.ts` | The conversion, in both directions, between a stored `y`, a row slot (the card's rank from the top, not pixels), and the grid's measured, compacted positions. |
 | `layout-edits.ts` | The edits of the card menu and the keyboard on a draft, each with its live-region sentence. |
 | `use-layout-editor.ts` | Edit mode. |
 
 **Edit mode** keeps a draft that the page holds while it is mounted:
 
+- **Start** on the ten columns gives each card without a height the rows that hold it (`use-settled-heights.ts`), so from then on a new width leaves its height alone. In one column the cards get no heights. The measured heights reach the draft only with the first edit on the ten columns, so an edit of the one-column order alone saves none.
 - **Done** after an edit saves the cards the grid shows, in the row slots they show at, with the whole view options once through `lib/view-options.ts`. Without an edit it only leaves edit mode, so a never-edited page keeps `layout: null`.
 - **Reset layout** saves `layout: null` at once.
 - **Cancel** or leaving the page drops the draft.
@@ -735,14 +747,15 @@ The controls of edit mode, in `components/layout/` unless a path is given:
 | Module | What it does |
 | --- | --- |
 | `LayoutPanelSection.tsx` | The page panel's Layout section, which starts edit mode through `components/shell/page-layout-edit.ts`. |
-| `LayoutToolbar.tsx` | Holds Add card, Reset layout, Cancel, Done and the live region. |
-| `CardEditControls.tsx` | Puts a bar with the move handle and the `CardMenu.tsx` menu above each card, whose content is inert. |
-| `ResizeHandle.tsx` | The width handle on the ten-column grid (drag, or Left and Right). It changes the size step with Up and Down. |
+| `LayoutToolbar.tsx` | Holds Add card, Reset layout, Cancel, Done and the live region. Add card shows only while the page has a card left to add, also when the page is full; the dialog then says that a card has to go first. |
+| `CardEditControls.tsx` | Puts a bar with the move handle and the `CardMenu.tsx` menu above each card, whose content is inert. On the ten columns the bar stands in the gap above the card, so cards that line up while editing still do after Done. |
+| `ResizeHandle.tsx` | The two handles on the ten columns. The one on the right edge changes only the width (drag, or Left and Right), the one on the bottom edge only the height (drag, or Up and Down). |
+| `use-content-rows.ts` | Measures how many rows a card needs to show everything, for Fit to content in the menu. The card renders once in its full form for that, before the browser paints. |
 | `grid-edits.ts` | Turns drags into edits. |
 | `use-grid-dialogs.tsx` | Holds Add card (`AddCardDialog.tsx`) and the dialog that changes a bound card's item (`ChangeItemDialog.tsx`). Both choose an item with `ItemPicker.tsx`. |
 | `card-edit.ts` | What the edit controls share: the cards being edited, their names and the way an edit reaches the draft. |
 | `EmptyLayout.tsx` | A page whose layout shows no card. |
-| `use-grid-focus.ts` | Keeps the focus on the control that made an edit. When edit mode ends and the focused control has gone, it moves the focus to the docked panel's Edit layout button or the page heading. |
+| `use-grid-focus.ts` | Keeps the focus on the control that made an edit, or moves it to Add card or Done when that control has gone. After the last card was added, the focus goes to the menu of that card. When edit mode ends and the focused control has gone, it moves the focus to the docked panel's Edit layout button or the page heading. |
 
 ### Dashboard cards
 
@@ -753,7 +766,7 @@ These cards of `components/dashboard/` show data that another page or card shows
 | Account (`AccountCard.tsx`) | One owned bank account with the overview's balance (and its balance after pending while something is pending), and this month's balance line and newest entries from the dashboard's cash-balance and transactions reads for that account. |
 | Depot (`DepotCard.tsx`) | One depot of the overview, shared ones included (`lib/depot-card-depots.ts`), with the overview's value and the holdings of its newest statement. `lib/decimal-text.ts` formats their quantities from the decimal strings. |
 | Category (`CategoryCard.tsx`) | One of the user's own categories: this month's figure and the last six months, both from one `GET /api/spending/monthly`, with the Categories page's rules (`lib/spending-shape.ts`, `lib/spending-coverage.ts`) and its Over time chart for that category alone. |
-| To sort (`ToSortCard.tsx`) | Counts this month's bookings without a category from the transactions read, lists the newest five at its large size, each with its suggested category to accept, and links to `/categories?filter=uncategorized`. |
+| To sort (`ToSortCard.tsx`) | Counts this month's bookings without a category from the transactions read, lists the newest five at its large size or where they fit, each with its suggested category to accept, and links to `/categories?filter=uncategorized`. |
 | Spending this month (`MonthSpendingCard.tsx`) | Share and Ranking for the current month with the Categories page's stored options. It shares `hooks/use-period-spending.ts` (the period's figures), the donut, `SpendingRanking.tsx` (the ranking with its comparison read) and `NoSpending.tsx` with that page's `SpendingCharts.tsx`. |
 | Net worth forecast (`NetWorthForecastCard.tsx`) | The forecast at the Forecast page's stored horizon for the dashboard's trend accounts and counted buckets. It shares `ForecastChange.tsx`, `ForecastWithHistory.tsx` (the chart with its history read) and `NoForecast.tsx` with that page, and sends no forecast read for accounts the forecast refuses. |
 

@@ -32,7 +32,7 @@ import {
 import { cardOf, sentLayout, storedViews, viewWrites } from './support/stored-views';
 
 // The dashboard's cards under Add card against the mocked API on a pinned
-// 14 Dec 2026: each is added, changes its item and its size step, and shows the
+// 14 Dec 2026: each is added, changes its item, follows its size step, and shows the
 // figure of its source page, its empty, partial and error states and hidden
 // amounts.
 
@@ -170,7 +170,7 @@ test.describe('Depot', () => {
     await expect(card.getByText(/more holding/)).toHaveCount(0);
   });
 
-  test('each size step lists more of 40 holdings, and Change depot shows another depot', async ({ page }) => {
+  test('the small size lists 3 of 40 holdings, a set height all of them, and Change depot shows another depot', async ({ page }) => {
     const depot = fixtureLoginGroup().items.find((item) => item.kind === 'depot');
     if (depot?.kind !== 'depot') throw new Error('The login group holds a depot.');
     const { sharedBy } = fixtureSharedGroup;
@@ -188,11 +188,8 @@ test.describe('Depot', () => {
     await expect(holdings(page)).toHaveCount(3);
     await expect(region(page, 'Alpha Depot').getByText('37 more holdings', { exact: true })).toBeVisible();
 
+    // With a height of its own, which it takes when edit mode starts, the card holds them all and scrolls.
     await startEditing(page);
-    await chooseInMenu(page, 'Alpha Depot', 'Taller');
-    await expect(card.locator('li')).toHaveCount(8);
-    await expect(card.getByText('32 more holdings', { exact: true })).toBeVisible();
-    await chooseInMenu(page, 'Alpha Depot', 'Taller');
     await expect(card.locator('li')).toHaveCount(40);
     await expect(card.getByText(/more holding/)).toHaveCount(0);
 
@@ -203,7 +200,7 @@ test.describe('Depot', () => {
     await expect(liveRegion(page)).toHaveText('Alpha Depot changed to Beta Depot.');
     await toolbar(page).getByRole('button', { name: 'Done' }).click();
     await expect.poll(() => viewWrites(api.writes).length).toBe(1);
-    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'depot-1')).toMatchObject({ depot: sharedDepotId, step: 2 });
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'depot-1')).toMatchObject({ depot: sharedDepotId, step: 0 });
     await expect(region(page, 'Beta Depot').getByText('Depot · ••9876')).toBeVisible();
     await expect(holdings(page, 'Beta Depot')).toHaveCount(4);
   });
@@ -352,19 +349,20 @@ test.describe('Category', () => {
     await expect(region(page, 'Where the money went').getByRole('listitem').filter({ hasText: 'Groceries' })).toContainText(amount);
   });
 
-  test('Change category shows another category, and each size step draws a taller chart', async ({ page }) => {
-    const api = await openDashboard(page, layoutWith(categoryCard(0)));
-    await expect(chart(page)).toBeVisible();
-    const height = async () => (await laidOut(gridCard(page).locator('svg.recharts-surface')))[0].height;
-    const heights = [await height()];
-    await startEditing(page);
-    for (const size of ['Medium', 'Large']) {
-      await chooseInMenu(page, 'Groceries', 'Taller');
-      await expect(liveRegion(page)).toHaveText(`Groceries set to size ${size}.`);
-      await expect.poll(height).toBeGreaterThan(heights.at(-1) ?? 0);
-      heights.push(await height());
+  test('each size step draws a taller chart', async ({ page }) => {
+    const heights: number[] = [];
+    for (const step of [0, 1, 2]) {
+      await openDashboard(page, layoutWith(categoryCard(step)));
+      await expect(chart(page)).toBeVisible();
+      heights.push((await laidOut(gridCard(page).locator('svg.recharts-surface')))[0].height);
     }
+    expect(heights).toEqual([160, 208, 288]);
+  });
 
+  test('Change category shows another category', async ({ page }) => {
+    const api = await openDashboard(page, layoutWith(categoryCard()));
+    await expect(chart(page)).toBeVisible();
+    await startEditing(page);
     await chooseInMenu(page, 'Groceries', 'Change category');
     const picker = page.getByRole('dialog', { name: 'Choose a category' });
     await expect(picker.getByRole('radio', { name: 'Groceries' })).toHaveCount(0);
@@ -373,7 +371,7 @@ test.describe('Category', () => {
     await expect(liveRegion(page)).toHaveText('Groceries changed to Housing.');
     await toolbar(page).getByRole('button', { name: 'Done' }).click();
     await expect.poll(() => viewWrites(api.writes).length).toBe(1);
-    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'category-1')).toMatchObject({ category: idOf('Housing'), step: 2 });
+    expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'category-1')).toMatchObject({ category: idOf('Housing'), step: 1 });
     await expect(chart(page, 'Housing')).toHaveAccessibleName(/^Housing spending by month/);
   });
 
@@ -528,12 +526,7 @@ test.describe('To sort', () => {
   });
 
   test('the large size lists the newest five of them', async ({ page }) => {
-    await openDashboard(page, layoutWith(toSortCard()));
-    await startEditing(page);
-    await chooseInMenu(page, 'To sort', 'Taller');
-    await expect(liveRegion(page)).toHaveText('To sort set to size Large.');
-    await toolbar(page).getByRole('button', { name: 'Done' }).click();
-
+    await openDashboard(page, layoutWith(toSortCard(1)));
     const card = region(page, 'To sort');
     await expect(card.getByRole('listitem')).toHaveCount(5);
     await expect(card.getByRole('listitem').first()).toContainText('Interest Alpha Savings Account');
@@ -660,14 +653,14 @@ test.describe('To sort', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
-  test('the table starts with All once it was hidden and added again after the visit', async ({ page }) => {
+  test('the table starts with All once it was deleted and added again after the visit', async ({ page }) => {
     await openDashboard(page, null);
     await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto('/categories?filter=uncategorized');
     await expectAtTable(page);
     await startEditing(page);
-    await chooseInMenu(page, 'Transactions', 'Hide');
-    await expect(liveRegion(page)).toHaveText('Transactions hidden.');
+    await chooseInMenu(page, 'Transactions', 'Delete');
+    await expect(liveRegion(page)).toHaveText('Transactions card deleted.');
     await toolbar(page).getByRole('button', { name: 'Add card' }).click();
     await page.getByRole('dialog', { name: 'Add a card' }).getByRole('button', { name: 'Transactions', exact: true }).click();
     await expect(liveRegion(page)).toHaveText('Transactions added.');
@@ -778,33 +771,30 @@ test.describe('Spending this month', () => {
   });
 
   test('each size step draws a larger donut, as on the Categories page', async ({ page }) => {
-    const layout = layoutWith({ ...spendingCard(0), w: 10 });
-    await openDashboard(page, layout);
-    const donut = main(page).locator('[data-card-id="month-spending"]').locator('[role="img"]');
-    await expect(donut).toBeVisible();
-    const width = async () => Math.round((await laidOut(donut))[0].width);
-    expect(await width()).toBe(160);
-    await startEditing(page);
-    for (const size of [208, 288]) {
-      await chooseInMenu(page, title, 'Taller');
-      await expect.poll(width).toBe(size);
+    for (const [step, size] of [160, 208, 288].entries()) {
+      await openDashboard(page, layoutWith({ ...spendingCard(step), w: 10 }));
+      const donut = main(page).locator('[data-card-id="month-spending"]').locator('[role="img"]');
+      await expect(donut).toBeVisible();
+      expect(Math.round((await laidOut(donut))[0].width)).toBe(size);
     }
   });
 
   for (const width of [1440, 390]) {
-    test(`at ${width} px a six-digit total fits inside the ring at every size step, here and on the Categories page`, async ({ page }) => {
+    test(`at ${width} px a six-digit total fits inside the ring at every size, here and on the Categories page`, async ({ page }) => {
       const housing = fixtureCategories.categories.find(({ name }) => name === 'Housing')?.id ?? '';
       const totals = [{ currency: 'EUR', categoryId: housing, pending: false, spentMinor: '12345678', count: 1 }];
       const { categories } = fixtureDefaultLayouts;
-      let step = 0;
+      // The last one is the smallest height the card may have, which counts on the wide grid only.
+      const sizes = [{ step: 0 }, { step: 1 }, { step: 2 }, { step: 1, h: 1 }];
+      let size = sizes[0];
       await page.clock.setFixedTime(now);
       await mockApi(page, {
         ...categoryApi({ today }).handlers,
         'GET /api/spending': (request) => spendingOf(totals)?.(request) ?? failed,
         'GET /api/preferences/views/:page': async (request) => {
           const views = storedViews({
-            dashboard: layoutWith({ ...spendingCard(step), w: 4 }),
-            categories: { ...categories, cards: categories.cards.map((card) => ({ ...card, step })) },
+            dashboard: layoutWith({ ...spendingCard(), ...size, w: 4 }),
+            categories: { ...categories, cards: categories.cards.map((card) => ({ ...card, ...size, w: 6 })) },
           });
           return (await views['GET /api/preferences/views/:page']?.(request)) ?? failed;
         },
@@ -815,12 +805,12 @@ test.describe('Spending this month', () => {
         ['/', title],
         ['/categories', 'Where the money went'],
       ] as const) {
-        for (step = 0; step < 3; step += 1) {
+        for (size of sizes) {
           await page.goto(path);
           const donut = region(page, name).getByRole('img', { name: /^Share of spending/ });
           await expect(donut.getByText('€123,456.78', { exact: true })).toBeVisible();
           await expect(donut.locator('.recharts-sector')).toHaveCount(1);
-          room[`${path} at step ${step}`] = await donut.evaluate(roomInRing);
+          room[`${path} at ${JSON.stringify(size)}`] = await donut.evaluate(roomInRing);
         }
       }
       expect(Object.entries(room).filter(([, pixels]) => pixels <= 0)).toEqual([]);
@@ -973,15 +963,11 @@ test.describe('Net worth forecast', () => {
   });
 
   test('each size step draws a taller chart, as on the Forecast page', async ({ page }) => {
-    await openDashboard(page, layoutWith(forecastCard({ step: 0 })));
-    const chart = gridCard(page).locator('svg.recharts-surface').first();
-    await expect(chart).toBeVisible();
-    const height = async () => Math.round((await laidOut(chart))[0].height);
-    expect(await height()).toBe(192);
-    await startEditing(page);
-    for (const size of [240, 288]) {
-      await chooseInMenu(page, type, 'Taller');
-      await expect.poll(height).toBe(size);
+    for (const [step, size] of [192, 240, 288].entries()) {
+      await openDashboard(page, layoutWith(forecastCard({ step })));
+      const chart = gridCard(page).locator('svg.recharts-surface').first();
+      await expect(chart).toBeVisible();
+      expect(Math.round((await laidOut(chart))[0].height)).toBe(size);
     }
   });
 

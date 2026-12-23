@@ -5,9 +5,10 @@ import { NotSyncedYet } from '@/components/categories/CategoryEmpty';
 import { CategoryMark } from '@/components/categories/CategoryMark';
 import { CategoryTimelineChart, timelineOf } from '@/components/categories/CategoryTimelineChart';
 import { CoverageNote } from '@/components/categories/CoverageNote';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
@@ -49,8 +50,9 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
   const heightClassName = step <= 0 ? 'h-40' : step === 1 ? 'h-52' : 'h-72';
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <div className="flex min-w-0 items-center gap-1.5">
             {category === undefined ? null : <CategoryMark category={category} />}
@@ -67,33 +69,34 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
             </Button>
           </CardAction>
         </CardHeader>
-        <CardContent>
-          {category !== undefined && monthly.data !== undefined ? (
-            <CategoryFigures
-              category={category}
-              monthly={monthly.data}
-              range={range}
-              accounts={ownedBankAccounts(overview)}
-              today={today}
-              heightClassName={heightClassName}
-            />
-          ) : failed !== undefined ? (
-            <ErrorAlert
-              title="Category could not be loaded"
-              message={messageFor(reasonOf(failed.error))}
-              onRetry={() => {
-                for (const read of reads) if (read.isError) void read.refetch();
-              }}
-            />
-          ) : (
-            <div role="status" aria-busy="true" aria-label={`${title}, loading`} className="flex flex-col gap-4">
-              <Skeleton className="h-8 w-40" />
-              <Skeleton className={cn('w-full', heightClassName)} />
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </section>
+      }
+    >
+      <CardContent className="set-height:flex set-height:grow set-height:flex-col">
+        {category !== undefined && monthly.data !== undefined ? (
+          <CategoryFigures
+            category={category}
+            monthly={monthly.data}
+            range={range}
+            accounts={ownedBankAccounts(overview)}
+            today={today}
+            heightClassName={heightClassName}
+          />
+        ) : failed !== undefined ? (
+          <ErrorAlert
+            title="Category could not be loaded"
+            message={messageFor(reasonOf(failed.error))}
+            onRetry={() => {
+              for (const read of reads) if (read.isError) void read.refetch();
+            }}
+          />
+        ) : (
+          <div role="status" aria-busy="true" aria-label={`${title}, loading`} className="flex flex-col gap-4 set-height:grow">
+            <Skeleton className="h-8 w-40" />
+            <Skeleton className={cn('w-full set-height:h-auto set-height:min-h-40 set-height:grow', heightClassName)} />
+          </div>
+        )}
+      </CardContent>
+    </GridCard>
   );
 }
 
@@ -138,7 +141,7 @@ function CategoryFigures({ category, monthly, range, accounts, today, heightClas
   const received = income[0]?.minor;
   const timeline = timelineOf({ months }, { ...options, grouped: [] });
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 set-height:grow">
       {spent === undefined && received === undefined ? (
         nothing
       ) : (

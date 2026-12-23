@@ -1,7 +1,8 @@
 import { ChartColumnStackedIcon, ChartNoAxesColumnIcon, ChartPieIcon, DiagramSankeyIcon, LayoutPanelLeftIcon } from 'lucide-react';
 import { useId, useState } from 'react';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -32,8 +33,8 @@ import { SpendingRanking } from './SpendingRanking';
 // period belongs to the page, which the transactions table reads too; it, the
 // view and the currency reset per visit (ruling 5); grouping and pending come
 // from the page's stored view options. Charts cover every owned account,
-// whatever the transactions table shows (ruling 4). The size step sets the
-// charts' height.
+// whatever the transactions table shows (ruling 4). The size step, or the room
+// at a set height, sets the charts' height.
 
 type View = 'share' | 'ranking' | 'time' | 'map' | 'flow';
 
@@ -76,8 +77,9 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
   });
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             {cardTitle}
@@ -105,28 +107,29 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
             </CardAction>
           ) : null}
         </CardHeader>
-        <CardContent>
-          {!owns ? (
-            <NoOwnAccounts />
-          ) : figures !== undefined ? (
-            <Spending {...figures} period={period} options={options} range={range} accounts={accounts} today={today} step={step} />
-          ) : error !== null ? (
-            <ErrorAlert title={failureTitle} message={messageFor(reasonOf(error))} onRetry={retry} />
-          ) : (
-            <Loading />
-          )}
-        </CardContent>
-      </Card>
-    </section>
+      }
+    >
+      <CardContent className="set-height:flex set-height:grow set-height:flex-col">
+        {!owns ? (
+          <NoOwnAccounts />
+        ) : figures !== undefined ? (
+          <Spending {...figures} period={period} options={options} range={range} accounts={accounts} today={today} step={step} />
+        ) : error !== null ? (
+          <ErrorAlert title={failureTitle} message={messageFor(reasonOf(error))} onRetry={retry} />
+        ) : (
+          <Loading />
+        )}
+      </CardContent>
+    </GridCard>
   );
 }
 
 function Loading() {
   return (
-    <div role="status" aria-busy="true" aria-label={`${cardTitle}, loading`} className="flex flex-col gap-4">
+    <div role="status" aria-busy="true" aria-label={`${cardTitle}, loading`} className="flex flex-col gap-4 set-height:grow">
       <Skeleton className="h-8 w-40" />
       <Skeleton className="h-9 w-full @2xl/card:w-80" />
-      <Skeleton className="h-52 w-full" />
+      <Skeleton className="h-52 w-full set-height:h-auto set-height:min-h-40 set-height:grow" />
     </div>
   );
 }
@@ -162,9 +165,9 @@ function Spending({ shape, income, period, categories, options, range, accounts,
   const nothing = <NoSpending coverage={covered} range={range} today={today} noted />;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 set-height:grow">
       <CoverageNote coverage={covered} today={today} />
-      <Tabs value={view} onValueChange={(next) => setView(next as View)}>
+      <Tabs value={view} onValueChange={(next) => setView(next as View)} className="set-height:grow">
         <TabsList aria-label="Chart type" className="w-full @2xl/card:w-fit">
           {views.map(({ value, label, icon: Icon }) => (
             <TabsTrigger key={value} value={value}>
@@ -173,7 +176,9 @@ function Spending({ shape, income, period, categories, options, range, accounts,
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="share">{spends ? <CategoryDonutChart shape={shape} period={period} step={step} /> : nothing}</TabsContent>
+        <TabsContent value="share" className="set-height:flex set-height:flex-col">
+          {spends ? <CategoryDonutChart shape={shape} period={period} step={step} /> : nothing}
+        </TabsContent>
         <TabsContent value="ranking">
           <SpendingRanking
             title={cardTitle}
@@ -185,7 +190,7 @@ function Spending({ shape, income, period, categories, options, range, accounts,
             period={period}
           />
         </TabsContent>
-        <TabsContent value="time">
+        <TabsContent value="time" className="set-height:flex set-height:flex-col">
           {spends ? (
             <TimelineView
               shape={shape}
@@ -200,14 +205,14 @@ function Spending({ shape, income, period, categories, options, range, accounts,
             nothing
           )}
         </TabsContent>
-        <TabsContent value="map">
+        <TabsContent value="map" className="set-height:flex set-height:flex-col">
           {spends ? (
             <CategoryTreemap shape={shape} period={period} heightClassName={step <= 0 ? 'h-40' : step === 1 ? 'h-80' : 'h-96'} />
           ) : (
             nothing
           )}
         </TabsContent>
-        <TabsContent value="flow">
+        <TabsContent value="flow" className="set-height:flex set-height:flex-col">
           <CategoryFlowChart
             flow={shapeFlow(shape, income, { includePending: options.includePending, groupSmallShares: options.groupSmallShares })}
             currency={shape.currency}

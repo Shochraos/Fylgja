@@ -1,8 +1,9 @@
 // What each size step of a card shows, where the step changes a count the
-// card asks the API for. Step 1 of a three-step card, and step 1 of a two-step
-// card, is today's card; Recent transactions starts at step 0, today's five
-// rows. Chart heights stay literal class names at each card, where the design
-// lint can read them.
+// card asks the API for. A card that follows its content shows its stored step;
+// one of a set height shows its type's `setStep` (`shown-card.ts`) and scrolls.
+// Step 1 is the usual card, except Recent transactions, which starts at step 0,
+// five rows. Chart heights stay literal class names at each card, where the
+// design lint can read them.
 
 /** The value of `step` in `values`, held to the first and the last step. */
 export function atStep<const V extends readonly [unknown, ...unknown[]]>(values: V, step: number): V[number] {

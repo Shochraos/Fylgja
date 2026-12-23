@@ -1,8 +1,9 @@
 import { CircleCheckIcon, ClockIcon, ReceiptTextIcon, SearchXIcon, TagsIcon } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { SelectionGoalActions } from '@/components/goals/SelectionGoalActions';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
-import { Card, CardContent, CardFooter } from '@/components/ui/card';
+import { CardContent, CardFooter } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useArrival } from '@/hooks/use-arrival';
 import { useRowFocus } from '@/hooks/use-row-focus';
@@ -40,8 +41,8 @@ import { TransactionsTable } from './TransactionsTable';
 // date and paged. The account, the filter, the search and the sort reset per
 // visit (ruling 5); a change to any of them, or to the period, starts again on
 // page 1 and clears the selection. Pages hold 25 rows, 40 with compact tables
-// (ruling 7); the size step makes that 10 or 50. Without the spending charts on
-// the page, the card shows the page's period select itself.
+// (ruling 7); the size step makes that 10 or 50, and a set height 50. Without
+// the spending charts on the page, the card shows the page's period select itself.
 
 interface TransactionsCardProps {
   /** The overview the page already read: the accounts to choose from and their sync coverage. */
@@ -94,9 +95,10 @@ interface CardFrameProps {
 function CardFrame({ action, headingRef, children }: CardFrameProps) {
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
-        {/* The tools sit in one padded column, so the table can run to the card's edges. */}
+    <GridCard
+      labelledBy={headingId}
+      header={
+        // The tools sit in one padded column, so the table can run to the card's edges.
         <div className="flex flex-col gap-4 px-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             {/* The scroll margin keeps the card's top edge below the page header. */}
@@ -106,9 +108,10 @@ function CardFrame({ action, headingRef, children }: CardFrameProps) {
             {action}
           </div>
         </div>
-        {children}
-      </Card>
-    </section>
+      }
+    >
+      {children}
+    </GridCard>
   );
 }
 

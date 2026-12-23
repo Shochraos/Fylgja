@@ -1,9 +1,10 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
 import { useId } from 'react';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
@@ -30,8 +31,9 @@ export function RecentTransactionsCard({ overview, step }: RecentTransactionsCar
   const uncategorized = transactions.data?.uncategorized ?? 0;
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             Recent transactions
@@ -50,33 +52,34 @@ export function RecentTransactionsCard({ overview, step }: RecentTransactionsCar
             </>
           ) : null}
         </CardHeader>
-        {transactions.data !== undefined && categories.data !== undefined ? (
-          <TransactionEntries
-            entries={transactions.data.transactions}
-            categories={categories.data}
-            synced={ownedBankAccounts(overview).some((item) => item.lastCompleteSync !== null)}
+      }
+    >
+      {transactions.data !== undefined && categories.data !== undefined ? (
+        <TransactionEntries
+          entries={transactions.data.transactions}
+          categories={categories.data}
+          synced={ownedBankAccounts(overview).some((item) => item.lastCompleteSync !== null)}
+        />
+      ) : transactions.isError || categories.isError ? (
+        <CardContent>
+          <ErrorAlert
+            title="Recent transactions could not be loaded"
+            message={messageFor(reasonOf(transactions.error ?? categories.error))}
+            onRetry={() => {
+              if (transactions.isError) void transactions.refetch();
+              if (categories.isError) void categories.refetch();
+            }}
           />
-        ) : transactions.isError || categories.isError ? (
-          <CardContent>
-            <ErrorAlert
-              title="Recent transactions could not be loaded"
-              message={messageFor(reasonOf(transactions.error ?? categories.error))}
-              onRetry={() => {
-                if (transactions.isError) void transactions.refetch();
-                if (categories.isError) void categories.refetch();
-              }}
-            />
-          </CardContent>
-        ) : (
-          <CardContent>
-            <div role="status" aria-busy="true" aria-label="Recent transactions, loading" className="flex flex-col gap-3">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          </CardContent>
-        )}
-      </Card>
-    </section>
+        </CardContent>
+      ) : (
+        <CardContent>
+          <div role="status" aria-busy="true" aria-label="Recent transactions, loading" className="flex flex-col gap-3">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        </CardContent>
+      )}
+    </GridCard>
   );
 }

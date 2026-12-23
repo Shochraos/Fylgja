@@ -8,6 +8,9 @@
 @import "react-grid-layout/css/styles.css" layer(components);
 
 @custom-variant dark (&:is(.dark *));
+/* Inside a card of the wide grid whose height the user set (CardGridBody.tsx). The attribute selector also outweighs a
+   plain or container-query class on the same element, whatever their order. */
+@custom-variant set-height (&:is([data-set-height] *));
 
 /* Design tokens and the seven colour schemes; docs/frontend.md says what each token is for and which contrast rules
    every scheme meets. Category colours follow a hue model: `--category-l`, `--category-l-swing`, `--category-c` and
@@ -579,6 +582,24 @@
   height: calc(100dvh - --spacing(14));
 }
 
+/* The box of a Share donut and the total in its middle (CategoryDonutChart.tsx). At a set height the donut has any size,
+   so the total follows the box: small text below 13rem, where the usual size no longer fits inside the ring. */
+@utility donut-ring {
+  @variant set-height {
+    container: donut-ring / size;
+  }
+}
+@utility donut-total {
+  @variant set-height {
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+    @container donut-ring (min-width: 13rem) and (min-height: 13rem) {
+      font-size: var(--text-xl);
+      line-height: var(--text-xl--line-height);
+    }
+  }
+}
+
 /* A category's colour: its hue from `--category-hue` (set in the element's `style`) in the mode's tone.
    `categoryColour` in lib/category-colours.ts writes the same value for chart series. */
 @utility bg-category {
@@ -677,7 +698,7 @@
      grown card shows over its neighbour for that frame. The margin keeps shadows
      and focus rings at the card's edge; it applies only when both axes clip, so
      the sides clip too, where the card gap leaves room for it. Edit mode drops
-     the clip, so the resize handle can stand on the card's edge. */
+     the clip, so the width handle can stand on the card's edge. */
   .card-grid-item {
     overflow: clip;
     overflow-clip-margin: 0.25rem;
@@ -714,6 +735,11 @@
     .react-grid-item.react-grid-placeholder::before {
       bottom: 2rem;
     }
+  }
+  /* While the wide grid is edited, a card's bar stands in the gap above it and no gap below, so the mark covers the
+     card's dashed frame (CardEditControls.tsx). */
+  .card-grid-bars > .react-grid-item.react-grid-placeholder::before {
+    inset: 0.25rem 0 0;
   }
   /* The library glides its placeholder; not for a user who asks for reduced motion. */
   @media (prefers-reduced-motion: reduce) {

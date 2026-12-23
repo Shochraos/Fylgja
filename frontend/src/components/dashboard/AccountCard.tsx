@@ -1,9 +1,10 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
 import { useId } from 'react';
+import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { AccountCardAccount } from '@/lib/account-card-accounts';
 import { reasonOf } from '@/lib/api-errors';
@@ -50,8 +51,9 @@ export function AccountCard({ account, step }: AccountCardProps) {
   const failed = reads.find((read) => read.isError);
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
             {account.label}
@@ -68,35 +70,36 @@ export function AccountCard({ account, step }: AccountCardProps) {
             </Button>
           </CardAction>
         </CardHeader>
-        {cash.data !== undefined && transactions.data !== undefined && categories.data !== undefined ? (
-          <AccountBody
-            account={account}
-            cash={cash.data}
-            entries={transactions.data.transactions}
-            categories={categories.data}
-            today={today}
+      }
+    >
+      {cash.data !== undefined && transactions.data !== undefined && categories.data !== undefined ? (
+        <AccountBody
+          account={account}
+          cash={cash.data}
+          entries={transactions.data.transactions}
+          categories={categories.data}
+          today={today}
+        />
+      ) : failed !== undefined ? (
+        <CardContent>
+          <ErrorAlert
+            title="Account could not be loaded"
+            message={messageFor(reasonOf(failed.error))}
+            onRetry={() => {
+              for (const read of reads) if (read.isError) void read.refetch();
+            }}
           />
-        ) : failed !== undefined ? (
-          <CardContent>
-            <ErrorAlert
-              title="Account could not be loaded"
-              message={messageFor(reasonOf(failed.error))}
-              onRetry={() => {
-                for (const read of reads) if (read.isError) void read.refetch();
-              }}
-            />
-          </CardContent>
-        ) : (
-          <CardContent>
-            <div role="status" aria-busy="true" aria-label={`${account.label}, loading`} className="flex flex-col gap-3">
-              <Skeleton className="h-8 w-40" />
-              <Skeleton className="h-28 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          </CardContent>
-        )}
-      </Card>
-    </section>
+        </CardContent>
+      ) : (
+        <CardContent>
+          <div role="status" aria-busy="true" aria-label={`${account.label}, loading`} className="flex flex-col gap-3">
+            <Skeleton className="h-8 w-40" />
+            <Skeleton className="h-28 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        </CardContent>
+      )}
+    </GridCard>
   );
 }
 
@@ -121,8 +124,8 @@ function AccountBody({ account, cash, entries, categories, today }: AccountBodyP
   return (
     <>
       {balance === null && label === null ? null : (
-        <CardContent>
-          <div className="flex flex-col gap-4">
+        <CardContent className="set-height:flex set-height:grow set-height:flex-col">
+          <div className="flex flex-col gap-4 set-height:grow">
             {balance === null ? null : (
               <div>
                 <HeadlineAmount amountMinor={balance.amountMinor} currency={balance.currency} />

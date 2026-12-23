@@ -1,8 +1,17 @@
 import { expect, test } from '@playwright/test';
 import type { CardLayout, LayoutCard } from '../../backend/src/preferences/card-layout';
-import { cardName, stepName } from '../src/lib/card-layout/card-types';
+import { cardName, maxRows, pageCardType } from '../src/lib/card-layout/card-types';
 import { clampLayout } from '../src/lib/card-layout/clamp';
-import { addCard, changeItem, hideCard, moveCard, moveNarrow, resizeCard, stepCard } from '../src/lib/card-layout/layout-edits';
+import {
+  addCard,
+  changeItem,
+  deleteCard,
+  moveCard,
+  moveNarrow,
+  resizeCard,
+  setHeight,
+  withHeights,
+} from '../src/lib/card-layout/layout-edits';
 import { toGridItems, toSlots } from '../src/lib/card-layout/slots';
 import { fixtureDefaultLayouts } from './support/mock-api';
 
@@ -51,6 +60,21 @@ test.describe('clamping on read', () => {
     expect(card(clamped, 'cash-balance')).toEqual(stored.cards[0]);
     expect(card(clamped, 'coming-up')).toEqual(stored.cards[3]);
     expect(clamped.narrow).toEqual(stored.narrow);
+  });
+
+  test('takes the nearest allowed height, and leaves a card without one as 1.1 saved it', () => {
+    const smallest = pageCardType('dashboard', 'banks')?.rows.min ?? 0;
+    const stored: CardLayout = {
+      cards: [
+        { id: 'banks', type: 'banks', x: 0, y: 0, w: 6, step: 1, h: 1 },
+        { id: 'net-worth', type: 'netWorth', x: 6, y: 0, w: 4, step: 1, h: 20 },
+        { id: 'cash-balance', type: 'cashBalance', x: 0, y: 1, w: 10, step: 2 },
+      ],
+      narrow: ['banks', 'net-worth', 'cash-balance'],
+    };
+    const clamped = clampLayout('dashboard', stored);
+    expect(smallest).toBeGreaterThan(1);
+    expect(clamped.cards).toEqual([{ ...stored.cards[0], h: smallest }, stored.cards[1], stored.cards[2]]);
   });
 
   test('a width clamped into a neighbour saves back without overlap', () => {
@@ -156,32 +180,57 @@ test.describe('edits on the wide grid', () => {
     expect(resizeCard(layout, 'banks', 1).announcement).toBeNull();
   });
 
-  test('size steps stop at the type steps', () => {
-    expect(stepCard(dashboard, 'banks', 1)).toEqual({ layout: dashboard, announcement: null });
-    expect(stepCard(dashboard, 'banks', -1).announcement).toBe('Banks and accounts set to size Small.');
-    const larger = stepCard(dashboard, 'net-worth', 1);
-    expect(larger.announcement).toBe('Net worth set to size Large.');
-    expect(card(larger.layout, 'net-worth').step).toBe(2);
-    expect(stepCard(larger.layout, 'net-worth', 1).announcement).toBeNull();
-    expect(stepName('netWorth', 1)).toBe('Medium');
-    expect(stepName('banks', 1)).toBe('Large');
+  test('a height stops at the smallest of its type and at the largest a layout may hold, and moves no card in its slot', () => {
+    const smallest = pageCardType('dashboard', 'netWorth')?.rows.min ?? 0;
+    const taller = setHeight(dashboard, 'net-worth', 25);
+    expect(taller.announcement).toBe('Net worth is 25 rows high.');
+    expect(taller.layout.cards).toEqual(dashboard.cards.map((item) => (item.id === 'net-worth' ? { ...item, h: 25 } : item)));
+    expect(setHeight(taller.layout, 'net-worth', 25)).toEqual({ layout: taller.layout, announcement: null });
+    expect(card(setHeight(taller.layout, 'net-worth', 1).layout, 'net-worth').h).toBe(smallest);
+    expect(card(setHeight(taller.layout, 'net-worth', 9999).layout, 'net-worth').h).toBe(maxRows);
+  });
+
+  test('a new width and a move leave every height alone', () => {
+    const rows = new Map(dashboard.cards.map(({ id }, index) => [id, 20 + index]));
+    const heights = ({ cards }: CardLayout) => new Map(cards.map(({ id, h }) => [id, h]));
+    const layout = withHeights(dashboard, rows);
+    expect(heights(layout)).toEqual(rows);
+    for (const { layout: edited } of [
+      resizeCard(layout, 'net-worth', 3),
+      resizeCard(layout, 'cash-balance', -4),
+      moveCard(layout, 'net-worth', 'down'),
+      moveCard(layout, 'net-worth', 'right'),
+    ]) {
+      expect(edited).not.toEqual(layout);
+      expect(heights(edited)).toEqual(rows);
+    }
+    // Heights a card already has stay, whatever was measured.
+    expect(withHeights(layout, new Map([['net-worth', 90]]))).toEqual(layout);
   });
 });
 
-test.describe('hiding and adding', () => {
-  test('hiding removes a card from both lists', () => {
-    const { layout, announcement } = hideCard(dashboard, 'banks');
-    expect(announcement).toBe('Banks and accounts hidden.');
+test.describe('deleting and adding', () => {
+  test('deleting removes a card from both lists', () => {
+    const { layout, announcement } = deleteCard(dashboard, 'banks');
+    expect(announcement).toBe('Banks and accounts card deleted.');
     expect(layout.cards.map((item) => item.id)).not.toContain('banks');
     expect(layout.narrow).toEqual(['cash-balance', 'net-worth', 'coming-up', 'recent-transactions']);
     expect(valid(layout)).toBe(true);
   });
 
   test('a new card goes to the top of both lists at its default size', () => {
-    const without = hideCard(dashboard, 'coming-up').layout;
+    const without = deleteCard(dashboard, 'coming-up').layout;
     const added = addCard('dashboard', without, 'comingUp');
     expect(added.announcement).toBe('Coming up added.');
-    expect(added.layout.cards[0]).toEqual({ id: 'coming-up', type: 'comingUp', x: 0, y: 0, w: 4, step: 1 });
+    expect(added.layout.cards[0]).toEqual({
+      id: 'coming-up',
+      type: 'comingUp',
+      x: 0,
+      y: 0,
+      w: 4,
+      step: 1,
+      h: pageCardType('dashboard', 'comingUp')?.rows.default,
+    });
     for (const item of without.cards) expect(card(added.layout, item.id).y).toBe(item.y + 1);
     expect(added.layout.narrow).toEqual(['coming-up', ...without.narrow]);
     expect(addCard('dashboard', dashboard, 'banks')).toEqual({ layout: dashboard, announcement: null });

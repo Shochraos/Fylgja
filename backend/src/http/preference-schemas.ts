@@ -26,6 +26,7 @@ const layoutCardResponse = z.object({
   y: z.number().int(),
   w: z.number().int(),
   step: z.number().int(),
+  h: z.number().int().optional(),
   account: z.string().optional(),
   depot: z.string().optional(),
   category: z.string().optional(),

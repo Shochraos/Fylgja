@@ -101,8 +101,6 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
   const addedFailure = added === null ? undefined : choice.failureOf(added);
   const addBank = () => setAdding(true);
   const editor = useLayoutEditor('dashboard');
-  // While editing, the draft's Coming up step decides the count, so the projection keeps sharing the card's read.
-  const upcomingLimit = upcomingLimitOf(editor.draft ?? layout);
 
   return (
     <>
@@ -120,11 +118,7 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
           <FirstRun onAddBank={addBank} />
         </>
       ) : (
-        <DashboardGrid
-          layout={layout}
-          editor={editor}
-          context={{ options, overview: overview.data, onAddBank: addBank, choice, upcomingLimit }}
-        />
+        <DashboardGrid layout={layout} editor={editor} context={{ options, overview: overview.data, onAddBank: addBank, choice }} />
       )}
       <AddBankDialog
         open={adding}
@@ -146,8 +140,6 @@ interface DashboardCardContext {
   readonly overview: Overview;
   readonly onAddBank: () => void;
   readonly choice: ChooseAccounts;
-  /** Coming up's entry count, which the cash balance's projection shares. */
-  readonly upcomingLimit: number;
 }
 
 interface DashboardGridProps {
@@ -184,17 +176,17 @@ function DashboardGrid({ layout, editor, context }: DashboardGridProps) {
       editor={editor}
       ownsBankAccount={ownsAccount}
       items={dashboardCardItems(accounts, depots, categories.data)}
-      render={(card) => dashboardCard(card, context, items)}
+      render={(card, cards) => dashboardCard(card, context, items, upcomingLimitOf(cards))}
     />
   );
 }
 
 /**
- * Coming up's entry count at its size step, or the count of its default step without the card: the cash balance's
- * projection reads the same answer, so the page asks for it once.
+ * Coming up's entry count at the size step it shows, or the count of its default step without the card: the cash
+ * balance's projection reads the same answer, so the page asks for it once.
  */
-function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: string; readonly step: number }[] }): number {
-  const comingUp = layout.cards.find((card) => card.type === 'comingUp');
+function upcomingLimitOf(cards: readonly LayoutCard[]): number {
+  const comingUp = cards.find((card) => card.type === 'comingUp');
   return atStep(comingUpLimits, comingUp?.step ?? 1);
 }
 
@@ -204,8 +196,9 @@ function upcomingLimitOf(layout: { readonly cards: readonly { readonly type: str
  */
 function dashboardCard(
   card: LayoutCard,
-  { options, overview, onAddBank, choice, upcomingLimit }: DashboardCardContext,
+  { options, overview, onAddBank, choice }: DashboardCardContext,
   items: BoundCardItems,
+  upcomingLimit: number,
 ): ReactElement | null {
   switch (card.type) {
     case 'cashBalance':

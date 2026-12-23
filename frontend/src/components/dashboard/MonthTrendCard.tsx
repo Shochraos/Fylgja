@@ -1,9 +1,10 @@
 import { ArrowDownRightIcon, ArrowUpRightIcon, RefreshCwIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { useId, useState } from 'react';
+import { GridCard } from '@/components/layout/GridCard';
 import { usePagePanelOpener } from '@/components/shell/page-panel-opener';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useTrendProjection } from '@/hooks/use-trend-projection';
 import { reasonOf } from '@/lib/api-errors';
@@ -70,8 +71,9 @@ export function MonthTrendCard({ options, overview, step, upcomingLimit }: Month
   });
 
   return (
-    <section aria-labelledby={headingId}>
-      <Card>
+    <GridCard
+      labelledBy={headingId}
+      header={
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5">
           <h2 id={headingId} className="sr-only">
             Cash balance in {monthLabel(month, locale)}
@@ -84,31 +86,32 @@ export function MonthTrendCard({ options, overview, step, upcomingLimit }: Month
             />
           ) : null}
         </div>
-        <CardContent>
-          <div className="flex flex-col gap-5">
-            {cash.isPending ? (
-              <TrendSkeleton step={step} />
-            ) : cash.isError ? (
-              <ErrorAlert
-                title="Cash balance could not be loaded"
-                message={messageFor(reasonOf(cash.error))}
-                onRetry={() => void cash.refetch()}
-              />
-            ) : trend === null ? null : (
-              <TrendBody
-                cash={cash.data}
-                trend={trend}
-                today={today}
-                options={options}
-                overview={overview}
-                projection={projection}
-                step={step}
-              />
-            )}
-          </div>
-        </CardContent>
-      </Card>
-    </section>
+      }
+    >
+      <CardContent className="set-height:flex set-height:grow set-height:flex-col">
+        <div className="flex flex-col gap-5 set-height:grow">
+          {cash.isPending ? (
+            <TrendSkeleton step={step} />
+          ) : cash.isError ? (
+            <ErrorAlert
+              title="Cash balance could not be loaded"
+              message={messageFor(reasonOf(cash.error))}
+              onRetry={() => void cash.refetch()}
+            />
+          ) : trend === null ? null : (
+            <TrendBody
+              cash={cash.data}
+              trend={trend}
+              today={today}
+              options={options}
+              overview={overview}
+              projection={projection}
+              step={step}
+            />
+          )}
+        </div>
+      </CardContent>
+    </GridCard>
   );
 }
 
@@ -120,12 +123,17 @@ function monthName(month: string, locale: string): string {
 /** The loading state; the chart's place is as high as the chart at the card's size step. */
 function TrendSkeleton({ step }: { readonly step: number }) {
   return (
-    <div role="status" aria-busy="true" aria-label="Cash balance, loading" className="flex flex-col gap-5">
+    <div role="status" aria-busy="true" aria-label="Cash balance, loading" className="flex flex-col gap-5 set-height:grow">
       <div className="flex flex-col gap-3">
         <Skeleton className="h-8 w-40" />
         <Skeleton className="h-4 w-32" />
       </div>
-      <Skeleton className={step <= 0 ? 'h-40 w-full' : step === 1 ? 'h-48 w-full @2xl/card:h-60' : 'h-64 w-full @2xl/card:h-80'} />
+      <Skeleton
+        className={cn(
+          'w-full set-height:h-auto set-height:min-h-32 set-height:grow',
+          step <= 0 ? 'h-40' : step === 1 ? 'h-48 @2xl/card:h-60' : 'h-64 @2xl/card:h-80',
+        )}
+      />
     </div>
   );
 }
@@ -232,7 +240,7 @@ function Figure({ label, amountMinor, currency }: FigureProps) {
 function NoTrendAccounts() {
   const openPanel = usePagePanelOpener();
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/card:min-h-60">
+    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/card:min-h-60 set-height:min-h-0 set-height:grow">
       <p className="text-sm text-muted-foreground">Choose accounts for the trend in the page settings.</p>
       {openPanel === null ? null : (
         <Button type="button" variant="outline" size="sm" onClick={openPanel}>
@@ -253,7 +261,7 @@ interface NotSyncedProps {
 /** A month without any balance: before the first sync, or not read yet. */
 function NotSynced({ name, loginsOf }: NotSyncedProps) {
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/card:min-h-60">
+    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center @2xl/card:min-h-60 set-height:min-h-0 set-height:grow">
       <p className="text-sm text-muted-foreground">No balance for {name} yet.</p>
       {loginsOf === null ? null : <TrendSyncNow loginsOf={loginsOf} />}
     </div>

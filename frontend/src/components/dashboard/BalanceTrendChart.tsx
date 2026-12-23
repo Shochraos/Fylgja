@@ -143,8 +143,8 @@ export function BalanceTrendChart({
   } satisfies ChartConfig;
 
   return (
-    <div role="img" aria-label={label} className="flex flex-col">
-      <ChartContainer config={config} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
+    <div role="img" aria-label={label} className="flex flex-col set-height:grow">
+      <ChartContainer fill config={config} aria-hidden="true" className={cn('aspect-auto w-full set-height:min-h-28', heightClassName)}>
         <AreaChart data={points} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
           {shadeWeekends

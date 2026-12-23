@@ -114,8 +114,13 @@ export function CategoryTreemap({ shape, period, heightClassName }: CategoryTree
   };
 
   return (
-    <div role="img" aria-label={label}>
-      <ChartContainer config={sliceConfig(slices)} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
+    <div role="img" aria-label={label} className="set-height:flex set-height:grow set-height:flex-col">
+      <ChartContainer
+        fill
+        config={sliceConfig(slices)}
+        aria-hidden="true"
+        className={cn('aspect-auto w-full set-height:min-h-40', heightClassName)}
+      >
         <Treemap data={data} dataKey="value" nameKey="name" aspectRatio={4 / 3} isAnimationActive={false} content={tile} />
       </ChartContainer>
     </div>

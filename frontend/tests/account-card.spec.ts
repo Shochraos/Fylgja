@@ -20,7 +20,7 @@ import { cardOf, overlapping, sentLayout, storedViews, viewWrites } from './supp
 // The dashboard's Account card against the mocked API: one owned bank account
 // with the overview's balance, this month's balance line and its newest
 // entries; added through Add card's account picker, switched by Change
-// account, and its size step setting how many entries it asks for.
+// account, and its size setting how many entries it asks for.
 
 const now = new Date('2026-12-14T10:00:00+01:00');
 const month = '2026-12';
@@ -40,15 +40,15 @@ const gridCard = (page: Page, id: string) => main(page).locator(`[data-card-id="
 const entryRows = (page: Page, id: string) => gridCard(page, id).locator('li[aria-labelledby]');
 
 /** An Account card for `account` at the top of the default dashboard. */
-function layoutWith(...cards: { readonly account: string; readonly step?: number }[]): CardLayout {
-  const added = cards.map(({ account, step = 1 }, index) => ({
+function layoutWith(...cards: { readonly account: string; readonly step?: number; readonly h?: number }[]): CardLayout {
+  const added = cards.map((card, index) => ({
     id: `account-${index + 1}`,
     type: 'account' as const,
     x: index % 2 === 0 ? 0 : 5,
     y: Math.floor(index / 2),
     w: 5,
-    step,
-    account,
+    step: 1,
+    ...card,
   }));
   const rows = Math.ceil(added.length / 2);
   const { cards: defaults, narrow } = fixtureDefaultLayouts.dashboard;
@@ -138,7 +138,7 @@ async function startEditing(page: Page) {
   await expect(toolbar(page)).toBeVisible();
 }
 
-test('Add card adds an Account card for a chosen owned account, which shows its balance, month line and five entries', async ({ page }) => {
+test('Add card adds an Account card for a chosen owned account, which shows its balance, month line and ten entries', async ({ page }) => {
   const reads = accountReads();
   const api = await openDashboard(page, { ...storedViews(), ...reads.handlers });
   await startEditing(page);
@@ -162,7 +162,7 @@ test('Add card adds an Account card for a chosen owned account, which shows its 
   await toolbar(page).getByRole('button', { name: 'Done' }).click();
   await expect.poll(() => viewWrites(api.writes).length).toBe(1);
   const layout = sentLayout(viewWrites(api.writes)[0]);
-  expect(cardOf(layout, 'account-1')).toEqual({ id: 'account-1', type: 'account', account: everyday.id, x: 0, y: 0, w: 5, step: 1 });
+  expect(cardOf(layout, 'account-1')).toEqual({ id: 'account-1', type: 'account', account: everyday.id, x: 0, y: 0, w: 5, step: 1, h: 21 });
   expect(layout?.narrow[0]).toBe('account-1');
   expect(overlapping(layout)).toBe(false);
 
@@ -173,12 +173,12 @@ test('Add card adds an Account card for a chosen owned account, which shows its 
   await expect(main(page).getByRole('region', { name: 'Banks and accounts' }).getByText('€1,284.50', { exact: true })).toBeVisible();
   await expect(card.getByText('€7,777.00', { exact: true })).toHaveCount(0);
   await expect(card.getByRole('img', { name: /^Alpha Everyday Account in December 2026/ })).toBeVisible();
-  await expect(card.getByRole('listitem')).toHaveCount(5);
+  await expect(card.getByRole('listitem')).toHaveCount(10);
   await expect(card.getByRole('listitem').first()).toContainText('Alpha Everyday Account entry 1');
   await expect(card.getByRole('link', { name: 'All transactions' })).toHaveAttribute('href', '/categories');
 
   const transactions = transactionReads(reads).at(-1);
-  expect(transactions?.query).toEqual({ accounts: everyday.id, limit: '5' });
+  expect(transactions?.query).toEqual({ accounts: everyday.id, limit: '10' });
   const balance = reads.requests.find(({ path }) => path === '/api/cash-balance');
   expect(balance?.query).toEqual({ accounts: everyday.id, month });
 });
@@ -207,30 +207,18 @@ test('the picker leaves out accounts already on a card, and Add card leaves out 
   await expect(dialog.getByRole('button', { name: /^Account/ })).toHaveCount(0);
 });
 
-test('the size steps ask for 3, 5 and 10 entries', async ({ page }) => {
-  const reads = accountReads();
-  const api = await openDashboard(page, {
-    ...storedViews({ dashboard: layoutWith({ account: everyday.id, step: 0 }) }),
-    ...reads.handlers,
-  });
-  const card = accountRegion(page, 'Alpha Everyday Account');
-  await expect(card.getByRole('listitem')).toHaveCount(3);
-  expect(transactionReads(reads).at(-1)?.query.limit).toBe('3');
-
-  await startEditing(page);
-  await optionsButton(page, 'Alpha Everyday Account').click();
-  await page.getByRole('menuitem', { name: 'Taller' }).click();
-  await expect(liveRegion(page)).toHaveText('Alpha Everyday Account set to size Medium.');
-  await expect(entryRows(page, 'account-1')).toHaveCount(5);
-  await optionsButton(page, 'Alpha Everyday Account').click();
-  await page.getByRole('menuitem', { name: 'Taller' }).click();
-  await expect(liveRegion(page)).toHaveText('Alpha Everyday Account set to size Large.');
-  await expect(entryRows(page, 'account-1')).toHaveCount(10);
-  expect(transactionReads(reads).map(({ query }) => query.limit)).toEqual(['3', '5', '10']);
-
-  await toolbar(page).getByRole('button', { name: 'Done' }).click();
-  await expect.poll(() => viewWrites(api.writes).length).toBe(1);
-  expect(cardOf(sentLayout(viewWrites(api.writes)[0]), 'account-1').step).toBe(2);
+test('the size steps ask for 3, 5 and 10 entries, and a set height for 10', async ({ page }) => {
+  for (const [size, count] of [
+    [{ step: 0 }, 3],
+    [{ step: 1 }, 5],
+    [{ step: 2 }, 10],
+    [{ step: 0, h: 12 }, 10],
+  ] as const) {
+    const reads = accountReads();
+    await openDashboard(page, { ...storedViews({ dashboard: layoutWith({ account: everyday.id, ...size }) }), ...reads.handlers });
+    await expect(accountRegion(page, 'Alpha Everyday Account').getByRole('listitem')).toHaveCount(count);
+    expect(transactionReads(reads).map(({ query }) => query.limit)).toEqual([String(count)]);
+  }
 });
 
 test('Change account switches the card to another owned account that no card shows', async ({ page }) => {
@@ -242,6 +230,8 @@ test('Change account switches the card to another owned account that no card sho
   await expect(accountRegion(page, 'Alpha Everyday Account').getByRole('listitem')).toHaveCount(5);
   await startEditing(page);
   await optionsButton(page, 'Alpha Everyday Account').click();
+  // Delete stands apart from Change account.
+  await expect(page.getByRole('menu').locator('[role="separator"]:has(+ [role="menuitem"]:last-child)')).toHaveCount(1);
   await page.getByRole('menuitem', { name: 'Change account' }).click();
 
   const picker = page.getByRole('dialog', { name: 'Choose an account' });
@@ -329,6 +319,27 @@ test('at 10 Account cards Add card no longer lists Account, while Change account
   await expect(picker.getByRole('radio', { name: 'Alpha Joint Account' })).toBeVisible();
 });
 
+test('an account that goes away while the menu of its card is open leaves the focus on the toolbar', async ({ page }) => {
+  const group = fixtureLoginGroup();
+  const without = [{ ...group, items: group.items.filter(({ id }) => id !== everyday.id) }, ...fixtureOverview.banks.slice(1)];
+  let gone = false;
+  await openDashboard(page, {
+    ...storedViews({ dashboard: layoutWith({ account: everyday.id }) }),
+    ...accountReads().handlers,
+    'GET /api/overview': () => ok(gone ? ({ ...fixtureOverview, banks: without } satisfies OverviewResponse) : fixtureOverview),
+  });
+  await expect(gridCard(page, 'account-1')).toBeVisible();
+  await startEditing(page);
+  await optionsButton(page, 'Alpha Everyday Account').click();
+  await expect(page.getByRole('menu')).toBeVisible();
+
+  // The page reads the overview again when its window comes back to the front.
+  gone = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(gridCard(page, 'account-1')).toHaveCount(0);
+  await expect(toolbar(page).getByRole('button', { name: 'Add card' })).toBeFocused();
+});
+
 test('an account not synced yet says so, and a synced one without entries has none yet', async ({ page }) => {
   const group = fixtureLoginGroup();
   const [first] = group.items;
@@ -375,7 +386,7 @@ test('a stored Account card whose account left the overview shows nothing, and D
   // Done saves only after an edit.
   await optionsButton(page, 'Alpha Everyday Account').click();
   await page.getByRole('menuitem', { name: 'Taller' }).click();
-  await expect(liveRegion(page)).toHaveText('Alpha Everyday Account set to size Large.');
+  await expect(liveRegion(page)).toHaveText(/^Alpha Everyday Account is \d+ rows high\.$/);
   await toolbar(page).getByRole('button', { name: 'Done' }).click();
   await expect.poll(() => viewWrites(api.writes).length).toBe(1);
   const layout = sentLayout(viewWrites(api.writes)[0]);

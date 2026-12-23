@@ -1,8 +1,9 @@
 import type { Layout } from 'react-grid-layout';
 import { cardName, gridColumns } from '@/lib/card-layout/card-types';
-import type { LayoutEdit, NameOf } from '@/lib/card-layout/layout-edits';
+import { type LayoutEdit, type NameOf, setHeight } from '@/lib/card-layout/layout-edits';
 import { toSlots } from '@/lib/card-layout/slots';
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
+import { rowsOfSpan } from './grid-rows';
 
 // The grid's drags as edits of the draft, and the one-column order they keep
 // complete.
@@ -43,8 +44,8 @@ export function reorderedEdit(items: Layout, id: string, nameOf: NameOf): (draft
   };
 }
 
-/** A width drag as an edit: the cards in the slots the new width left them in. */
-export function resizedEdit(items: Layout, id: string, nameOf: NameOf): (draft: CardLayout) => LayoutEdit {
+/** A width drag as an edit: the cards in the slots the new width left them in, each as high as before. */
+export function widthEdit(items: Layout, id: string, nameOf: NameOf): (draft: CardLayout) => LayoutEdit {
   return (draft) => {
     const cards = toSlots(items, draft.cards);
     const resized = cards.find((card) => card.id === id);
@@ -53,5 +54,15 @@ export function resizedEdit(items: Layout, id: string, nameOf: NameOf): (draft: 
       layout: { cards, narrow: narrowOf(cards, draft.narrow) },
       announcement: `${nameOf(resized)} is ${resized.w} of ${gridColumns} columns wide.`,
     };
+  };
+}
+
+/** A height drag as an edit: the dragged card's new rows and the slots it left the cards in; `row` is the height of a row. */
+export function heightEdit(items: Layout, id: string, row: number, nameOf: NameOf): (draft: CardLayout) => LayoutEdit {
+  return (draft) => {
+    const dragged = items.find((item) => item.i === id);
+    if (dragged === undefined) return { layout: draft, announcement: null };
+    const cards = toSlots(items, draft.cards);
+    return setHeight({ cards, narrow: narrowOf(cards, draft.narrow) }, id, rowsOfSpan(dragged.h, row), nameOf);
   };
 }

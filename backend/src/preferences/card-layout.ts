@@ -4,9 +4,11 @@ import type { ViewPage } from './view-pages';
 // The card layout of a page's view options: which cards a page shows, where
 // on its 10-column grid (`cards`, `y` a row slot rather than pixels) and in
 // which order on one column (`narrow`). `null` stands for the page's default
-// layout, which the backend owns and serves. Writes are checked against the
-// generic bounds below only; per-type widths and steps belong to the frontend,
-// which clamps them on read. Reads are forgiving: a layout that fails the
+// layout, which the backend owns and serves. A card is `h` rows high on the
+// wide grid; without `h`, and always on one column, it is as high as what it
+// shows at its size `step`, as in the layouts Fylgja 1.1 saved. Writes are
+// checked against the generic bounds below only; per-type widths, heights and
+// steps belong to the frontend, which clamps them on read. Reads are forgiving: a layout that fails the
 // schema reads as `null`, and a card of a type the page no longer has, or one
 // bound to an item it can no longer show this user, is dropped.
 
@@ -14,6 +16,8 @@ export const gridColumns = 10;
 export const maxCards = 24;
 export const maxBoundCards = 10;
 export const maxStep = 2;
+/** Rows a card may be high; Transactions with a page of 50 rows at its narrowest width needs about half of them. */
+export const maxRows = 300;
 
 export const cardTypes = {
   dashboard: [
@@ -46,7 +50,7 @@ export type BoundType = (typeof boundTypes)[number];
 /** Per bound type, the IDs of the items its cards may show one user. */
 export type LayoutItems = Readonly<Record<BoundType, ReadonlySet<string>>>;
 
-export type LayoutCard = { id: string; type: string; x: number; y: number; w: number; step: number } & {
+export type LayoutCard = { id: string; type: string; x: number; y: number; w: number; step: number; h?: number | undefined } & {
   [T in BoundType]?: string | undefined;
 };
 
@@ -79,6 +83,7 @@ function cardSchema<const T extends readonly [string, ...string[]]>(types: T) {
       .max(maxCards - 1),
     w: z.number().int().min(1).max(gridColumns),
     step: z.number().int().min(0).max(maxStep),
+    h: z.number().int().min(1).max(maxRows).optional(),
     account: itemId,
     depot: itemId,
     category: itemId,

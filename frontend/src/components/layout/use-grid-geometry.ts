@@ -8,7 +8,7 @@ import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
 export interface GridGeometry {
   /** The grid's content width in pixels. */
   readonly width: number;
-  /** The gap between cards in pixels. */
+  /** The gap between cards in pixels, which is also the height of a row on the wide grid. */
   readonly gap: number;
   /** Whether `main` is wide enough for the ten-column grid. */
   readonly wide: boolean;
@@ -27,33 +27,31 @@ function sameGeometry(a: GridGeometry | null, b: GridGeometry): boolean {
 }
 
 /**
- * The geometry of the element `containerRef` points to, with `probeRef` inside it; `null` until measured. The first
- * measurement runs before the browser paints, so the grid never shows at a guessed width.
+ * The geometry of the element `container` points to, with the probe at `probeRef` inside it; `null` until measured. The
+ * first measurement runs before the browser paints, so the grid never shows at a guessed width.
  */
-export function useGridGeometry(): {
+export function useGridGeometry(container: RefObject<HTMLElement | null>): {
   readonly geometry: GridGeometry | null;
-  readonly containerRef: RefObject<HTMLDivElement | null>;
   readonly probeRef: RefObject<HTMLDivElement | null>;
 } {
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const probeRef = useRef<HTMLDivElement | null>(null);
   const [geometry, setGeometry] = useState<GridGeometry | null>(null);
 
   useLayoutEffect(() => {
-    const container = containerRef.current;
+    const element = container.current;
     const probe = probeRef.current;
-    if (container === null || probe === null) return;
+    if (element === null || probe === null) return;
     const update = () => {
-      const next = measure(container, probe);
+      const next = measure(element, probe);
       setGeometry((current) => (sameGeometry(current, next) ? current : next));
     };
     update();
     // The probe follows `main`'s width breakpoints; the container follows every width change.
     const observer = new ResizeObserver(update);
-    observer.observe(container);
+    observer.observe(element);
     observer.observe(probe);
     return () => observer.disconnect();
-  }, []);
+  }, [container]);
 
-  return { geometry, containerRef, probeRef };
+  return { geometry, probeRef };
 }

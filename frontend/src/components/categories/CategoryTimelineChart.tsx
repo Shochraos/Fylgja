@@ -129,9 +129,14 @@ export function CategoryTimelineChart({ timeline, currency, synced, heightClassN
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div role="img" aria-label={`${label}${partlyNote}`}>
-        <ChartContainer config={sliceConfig(series)} aria-hidden="true" className={cn('aspect-auto w-full', heightClassName)}>
+    <div className="flex flex-col gap-4 set-height:grow">
+      <div role="img" aria-label={`${label}${partlyNote}`} className="set-height:flex set-height:grow set-height:flex-col">
+        <ChartContainer
+          fill
+          config={sliceConfig(series)}
+          aria-hidden="true"
+          className={cn('aspect-auto w-full set-height:min-h-40', heightClassName)}
+        >
           <BarChart data={data} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} barCategoryGap="28%" accessibilityLayer={false}>
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis

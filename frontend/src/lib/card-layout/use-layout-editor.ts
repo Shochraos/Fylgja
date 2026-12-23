@@ -26,7 +26,7 @@ export interface LayoutEditor {
   readonly announcement: Announcement | null;
   /** Edit mode can start: the page's options are read and no page reset runs. */
   readonly available: boolean;
-  /** Starts editing `shown`: the cards the page shows now, in their clamped widths and steps. */
+  /** Starts editing `shown`: the cards the page shows now, in their clamped sizes. */
   readonly start: (shown: CardLayout) => void;
   readonly cancel: () => void;
   /** Saves `rendered`, the cards the grid shows in the slots they show at, when an edit applied; leaves edit mode. */

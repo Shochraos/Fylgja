@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Sankey, type SankeyLinkProps, type SankeyNodeProps, useChartWidth } from 'recharts';
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import { categoryColour } from '@/lib/category-colours';
@@ -17,13 +18,29 @@ import { seriesKey, slicePaint } from './slice-style';
 interface CategoryFlowChartProps {
   readonly flow: Flow;
   readonly currency: string;
-  /** The card's size step: the chart's height, as Map's. */
+  /** The card's size step: the chart's height, as Map's, unless the card has a set height. */
   readonly step: number;
 }
 
-/** The pixels of the chart's height class per step (`h-40`, `h-80`, `h-96`) at the default root size, for the node padding. */
+/** The pixels of the chart's height class per step (`h-40`, `h-80`, `h-96`) at the default root size, until the chart is measured. */
 function heightOf(step: number): number {
   return step <= 0 ? 160 : step === 1 ? 320 : 384;
+}
+
+/** The chart's own height, which the node padding needs before the chart draws. */
+function useChartBoxHeight(step: number) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const [height, setHeight] = useState(() => heightOf(step));
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    const measure = () => setHeight(element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return { box, height };
 }
 
 const nodeWidth = 8;
@@ -89,7 +106,7 @@ function flowLabel(flow: Flow, shown: (minor: string) => string): string {
 
 export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartProps) {
   const shown = useShownAmount();
-  const height = heightOf(step);
+  const { box, height } = useChartBoxHeight(step);
   const nodes = [...flow.left, flow.middle, ...flow.right];
   const middle = flow.left.length;
   // Room between the nodes for one label line, shrunk so the tallest column keeps at least half the height.
@@ -115,11 +132,17 @@ export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartPro
   const amount = (minor: bigint | string) => shown(minor.toString(), currency);
 
   return (
-    <div role="img" aria-label={flowLabel(flow, (minor) => shown(minor, currency))}>
+    <div
+      ref={box}
+      role="img"
+      aria-label={flowLabel(flow, (minor) => shown(minor, currency))}
+      className="set-height:flex set-height:grow set-height:flex-col"
+    >
       <ChartContainer
+        fill
         config={flowConfig(nodes)}
         aria-hidden="true"
-        className={cn('aspect-auto w-full', step <= 0 ? 'h-40' : step === 1 ? 'h-80' : 'h-96')}
+        className={cn('aspect-auto w-full set-height:min-h-40', step <= 0 ? 'h-40' : step === 1 ? 'h-80' : 'h-96')}
       >
         <Sankey
           data={data}

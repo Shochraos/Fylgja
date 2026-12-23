@@ -63,9 +63,19 @@ The width of a card controls what the card shows:
 | from 36rem (`@xl`) | Stat lists have four columns instead of two. The forecast summary has three while the model makes the cash, because its longest label does not fit in a quarter. Month tiles stand three in a row instead of two. The four transaction filters stand in one row and shrink to their content. Below that, they stand two by two. |
 | from 42rem (`@2xl`) | The transactions table shows its Date, Category and Goal columns. Below that, the date stands in the description cell and the controls for the category and the goal under it. In the Category column, the Automatic badge and Confirm stand under the picker. The donut and its legend stand side by side, a ranking row fits on one line, and charts get taller. |
 | from 48rem (`@3xl`) | The Automatic badge and Confirm stand beside the category picker, or only from 56rem (`@4xl`) while the table has a Goal column. Month tiles stand four in a row. Calendar days show the names of their entries instead of dots, and their balance or projected cash. The forecast's x axis shows month abbreviations instead of initials. |
-| from 64rem (`@5xl`) | The headline amount and its stat list share one row. The Category column cuts a long name off at 16rem instead of 11rem; its `title` holds the full name. Calendar chips show amounts, and the list of entries under the calendar goes; at the calendar's small size the list stands in place of the grid at every width. Month tiles stand six in a row. The donut's legend has two columns. |
+| from 64rem (`@5xl`) | The headline amount and its stat list share one row. The Category column cuts a long name off at 16rem instead of 11rem; its `title` holds the full name. Calendar chips show amounts, and the list of entries under the calendar goes; at the calendar's small size, or at a set height without room for four weeks, the list stands in place of the grid at every width. Month tiles stand six in a row. The donut's legend has two columns. |
 
 With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs, toggle items, menu items and sidebar items grow to a 44px target. Checkboxes and switches keep their size and get a hit area of that size. One control misses the rule today: the button that sorts the transactions table by date.
+
+### Cards of a set height
+
+From 48rem of `main`, the user can give a card a height, so a card has to work at any height from its smallest one (`rows` in `lib/card-layout/card-types.ts`):
+
+- Build a card with `GridCard`: the title and the controls beside it go into `header`, everything else into the children, which scroll.
+- Style what differs at a set height with the `set-height:` variant. Without it the card must look as it does on a page that was never edited.
+- Let a chart grow: `fill` on `ChartContainer` with a `set-height:min-h-*`, and `set-height:flex set-height:grow set-height:flex-col` on each element between it and the card.
+- Choose the smallest height so that the title and the main figure show without scrolling at the card's smallest width.
+- Let a skeleton that stands for a chart grow like the chart. Other loading, empty and error states need nothing, because the card keeps its height.
 
 ## Component inventory
 
@@ -78,7 +88,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `card` | Every content block | Denser: `gap-4 py-5`, `px-5` on the parts, `shadow-xs`. |
 | `badge` | Sync state, Pending, Manual, Not counted, goal status, Automatic, and You, Admin and Disabled on the Users tab | `rounded-md`. Added variants `success` and `warning`; `destructive` is tinted instead of filled. |
 | `alert` | Approval notice, load and sync errors | Added variant `warning`; `destructive` gets a `bg-destructive-subtle` fill. In both, the description is `text-foreground`, not muted. |
-| `tabs` | Chart type, settings and admin sections | 44px touch size. The active trigger is `bg-card` in light and `bg-accent` in dark. The global focus outline instead of a ring. |
+| `tabs` | Chart type, settings and admin sections | 44px touch size. The active trigger is `bg-card` in light and `bg-accent` in dark. The global focus outline instead of a ring. Less padding in a narrow card of a set height, so five labels fit beside its scrollbar. |
 | `toggle`, `toggle-group` | Transaction filter, forecast horizon, calendar entries | `rounded-md` like the other controls. The pressed item is `bg-accent`. The focus outline sits inside the edge, because a joined group clips it. Added `pairs` on the group: four joined items stand two by two in a card narrower than 36rem. |
 | `table` | Transactions | Head cells are `text-xs text-muted-foreground`. Rows are `bg-muted/60` on hover and `bg-accent/60` when selected. `data-density="compact"` tightens them for compact tables. |
 | `checkbox`, `switch`, `radio-group` | Selection, options | Unchecked borders and tracks use `muted-foreground` instead of `input`, to stay visible on a card. Checkboxes support `indeterminate`. |
@@ -93,7 +103,7 @@ With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs,
 | `toast` | Confirmation after an action, with Undo where it can be undone, the result of a sorting run or a forecast run, and a failed change that showed at once | Built on Radix Toast instead of sonner, because sonner injects a `<style>` element without a nonce, which the page CSP refuses. |
 | `avatar` | The user | Initials on `bg-secondary`, and an `xl` size for the profile form. Banks have a square `rounded-md` mark with initials instead; use bank logos only if they are licensed. |
 | `pagination` | Transactions table, goal bookings dialog | Previous and Next are small outline buttons that always show their text. |
-| `chart` | Every chart drawn with Recharts | Series colours reach the chart through the container's `style` attribute instead of a `<style>` element, which the page CSP refuses. |
+| `chart` | Every chart drawn with Recharts | Series colours reach the chart through the container's `style` attribute instead of a `<style>` element, which the page CSP refuses. Added `fill`: the chart takes the height that is left in a card of a set height. |
 
 Before you add a component or a library, check that it does not inject a `<style>` element: the page's `style-src` allows only the app's own files and elements with the page's nonce.
 
@@ -102,14 +112,14 @@ Before you add a component or a library, check that it does not inject a `<style
 | Component | Notes |
 | --- | --- |
 | `PagePanel`, `PagePanelSection`, `PagePanelTrigger` | A docked `aside` from 1280px, a sheet below that. The pages that have one fill it (`DashboardPanel`, `CategoriesPanel`, `ForecastPanel`), and the first section starts the layout's edit mode. |
-| `CardGrid` and the parts in `components/layout/` | The cards of the Dashboard, Categories and Forecast pages, which the user can move, resize, hide and add. [Architecture](architecture.md#web-app) describes how it works. |
+| `CardGrid` and the parts in `components/layout/` | The cards of the Dashboard, Categories and Forecast pages, which the user can move, resize, delete and add. While the layout is edited, a dashed frame holds each card and its bar. The bar has the grip, the name and the menu. On the ten columns it stands in the gap above the card. The pill on the right edge changes the width, the one on the bottom edge the height. Delete is the last entry of the menu, in the destructive colour, and asks for no confirmation, because Cancel brings the card back. [Architecture](architecture.md#card-grid) describes how it works. |
 | `AccountCard`, `DepotCard`, `CategoryCard`, `MonthSpendingCard`, `ToSortCard`, `NetWorthForecastCard` | The dashboard's cards that only Add card offers. A figure that another page or card shows too comes from the same code there and here, so the two never disagree. The first three show one item each, which the user picks when adding the card and changes from its menu. |
 | `SyncStatusMenu`, `SyncSummary`, `SyncStateBadge`, `SyncDot` | The same sync state in the header, the sidebar, the dashboard and Settings. |
 | `BalanceTrendChart`, `DayRuler` | A stepped line (`stepAfter`), because an account balance changes in steps. Solid up to today, dashed for the projection, dotted for the month before. The y axis starts at zero, or at the lowest balance below it. Do not truncate it: the chart shows how empty the account is getting. The day ruler is the x axis, with one cell under each day's column. |
 | `NetWorthHistoryChart`, `AllocationBar` | A month end that leaves out items without a balance draws as a dashed outline, so a partial sum never reads as a drop. The allocation bar covers assets only; credit cards are a separate row. |
 | `SpendingCharts` | One set of figures in five views: Share, Ranking, Over time, Map and Flow. A category has the same colour in all of them. |
 | `CategoryCell` | What a booked row of the transactions table shows of its category: the picker, the Automatic badge with Confirm for a category that Fylgja set, and the chip of a suggestion. Confirm is an outline button with a check, as high as the picker. Its toast says "Confirmed" and has no Undo. Choosing the category that the row already has does the same. The selection bar has a Confirm for the automatic rows among the ticked ones. |
-| `SuggestionChip` | A suggested category: a dashed chip with the category's dot, its name and a question mark, which stays when the name is cut off. A click accepts it, with the same toast and Undo as a pick. In the table the picker stands beside it as a plus. The To sort card shows the chip alone, at its large size. |
+| `SuggestionChip` | A suggested category: a dashed chip with the category's dot, its name and a question mark, which stays when the name is cut off. A click accepts it, with the same toast and Undo as a pick. In the table the picker stands beside it as a plus. The To sort card shows the chip alone, at its large size or where its list fits. |
 | `CategoryPicker`, `CategoryCombobox` | A row's category as a dot and a name, or a dashed "Add category", which is only a plus beside a suggestion. Without a match, the list offers to create the category. "Remove category" is a button under the list, not an option in it. |
 | `GoalPicker`, `GoalCombobox`, `SelectionGoalActions` | The savings goal of a row in the transactions table: its name with the goal icon, or a dashed icon button. It shows only while the user has an active goal that takes bookings, and only on rows that such a goal takes or that have a goal. A row on an archived goal offers the active goals that take it, if any, and "Remove from goal". A pick shows at once and goes back with a toast when the write fails. The selection bar offers the goals that take every ticked row. |
 | `CategoryManager`, `HuePicker` | One row is edited at a time. The built-in Uncategorized and Transfer are listed apart, with a lock instead of a menu. |

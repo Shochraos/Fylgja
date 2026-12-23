@@ -1,15 +1,17 @@
 import type { CardLayout, LayoutCard } from '../../../../backend/src/preferences/card-layout';
 import type { ViewPage } from '../view-options';
 import { type CardItem, hasItem, pageFull, roomForType } from './card-items';
-import { cardName, cardTypeInfo, gridColumns, isBoundType, pageCardType, stepName } from './card-types';
+import { cardName, cardTypeInfo, gridColumns, isBoundType, pageCardType } from './card-types';
+import { clampRows } from './clamp';
 import { compactSlots } from './slots';
 
 // The edits of edit mode's card menu and keyboard on a draft layout. Each one
 // answers the new layout and the polite live-region sentence that names it, or
 // the unchanged layout and `null` when the edit cannot apply (the menu
 // disables that entry). Wide-grid edits work on row slots with every card one
-// row high; a moved card passes the next card in its columns, because
-// vertical compaction would pull it back into any gap it left. The layout
+// slot high; a moved card passes the next card in its columns, because
+// vertical compaction would pull it back into any gap it left. A move or a new
+// width leaves every card's height alone, and a new height every width. The layout
 // functions take the backend's generic layout (a card's type is a string), to
 // which every page's own layout is assignable.
 
@@ -87,19 +89,33 @@ export function resizeCard(layout: CardLayout, id: string, delta: number, nameOf
   return { layout: { cards, narrow: layout.narrow }, announcement: `${nameOf(card)} is ${w} of ${gridColumns} columns wide.` };
 }
 
-/** Moves card `id` `delta` size steps within its type's steps. */
-export function stepCard(layout: CardLayout, id: string, delta: number, nameOf: NameOf = defaultName): LayoutEdit {
+/** Makes card `id` `rows` rows high, or as near to it as its type allows; the cards below it follow. */
+export function setHeight(layout: CardLayout, id: string, rows: number, nameOf: NameOf = defaultName): LayoutEdit {
   const card = layout.cards.find((item) => item.id === id);
   if (card === undefined) return unchanged(layout);
-  const steps = cardTypeInfo(card.type)?.steps ?? 3;
-  const step = Math.min(Math.max(card.step + delta, 0), steps - 1);
-  if (step === card.step) return unchanged(layout);
-  const cards = layout.cards.map((other) => (other.id === id ? { ...other, step } : other));
-  return { layout: { cards, narrow: layout.narrow }, announcement: `${nameOf(card)} set to size ${stepName(card.type, step)}.` };
+  const h = clampRows(cardTypeInfo(card.type), rows);
+  if (h === card.h) return unchanged(layout);
+  const cards = layout.cards.map((other) => (other.id === id ? { ...other, h } : other));
+  return { layout: { cards, narrow: layout.narrow }, announcement: `${nameOf(card)} is ${h} rows high.` };
 }
 
-/** Takes card `id` off the page: out of the wide grid and the one-column order alike. */
-export function hideCard(layout: CardLayout, id: string, nameOf: NameOf = defaultName): LayoutEdit {
+/** Makes card `id` `delta` rows higher or lower; nothing for a card without a height. */
+export function changeHeight(layout: CardLayout, id: string, delta: number, nameOf: NameOf = defaultName): LayoutEdit {
+  const h = layout.cards.find((item) => item.id === id)?.h;
+  return h === undefined ? unchanged(layout) : setHeight(layout, id, h + delta, nameOf);
+}
+
+/** `layout` with the heights of `rows` on the cards that have none yet, within their types' limits. */
+export function withHeights(layout: CardLayout, rows: ReadonlyMap<string, number>): CardLayout {
+  const cards = layout.cards.map((card) => {
+    const measured = rows.get(card.id);
+    return card.h !== undefined || measured === undefined ? card : { ...card, h: clampRows(cardTypeInfo(card.type), measured) };
+  });
+  return { cards, narrow: layout.narrow };
+}
+
+/** Takes card `id` off the page: out of the wide grid and the one-column order alike. What it shows stays as it is. */
+export function deleteCard(layout: CardLayout, id: string, nameOf: NameOf = defaultName): LayoutEdit {
   const card = layout.cards.find((item) => item.id === id);
   if (card === undefined) return unchanged(layout);
   return {
@@ -107,7 +123,8 @@ export function hideCard(layout: CardLayout, id: string, nameOf: NameOf = defaul
       cards: compactSlots(layout.cards.filter((item) => item.id !== id)),
       narrow: layout.narrow.filter((item) => item !== id),
     },
-    announcement: `${nameOf(card)} hidden.`,
+    // A bound card has the name of its item, so the word "card" says that only the card is gone.
+    announcement: `${nameOf(card)} card deleted.`,
   };
 }
 
@@ -128,13 +145,13 @@ function addable(page: ViewPage, layout: CardLayout, type: string, item: CardIte
 
 /**
  * Puts a card of `type`, on `item` when the type is bound, at the top of the wide grid and of the one-column order, at
- * its type's default width and step.
+ * its type's default width, height and step.
  */
 export function addCard(page: ViewPage, layout: CardLayout, type: string, item?: CardItem): LayoutEdit {
   const info = pageCardType(page, type);
   if (info === undefined || !addable(page, layout, type, item)) return unchanged(layout);
   const id = freeId(type, new Set(layout.cards.map((card) => card.id)));
-  const added: LayoutCard = { id, type, x: 0, y: 0, w: info.widths.default, step: info.defaultStep };
+  const added: LayoutCard = { id, type, x: 0, y: 0, w: info.widths.default, step: info.defaultStep, h: info.rows.default };
   if (isBoundType(type) && item !== undefined) added[type] = item.id;
   const cards = compactSlots([added, ...layout.cards.map((card) => ({ ...card, y: card.y + 1 }))]);
   return { layout: { cards, narrow: [id, ...layout.narrow] }, announcement: `${cardName(added, item?.label)} added.` };

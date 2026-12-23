@@ -8,7 +8,8 @@ import type { Announcement } from '@/lib/card-layout/use-layout-editor';
 
 interface LayoutToolbarProps {
   readonly announcement: Announcement | null;
-  readonly onAdd: () => void;
+  /** Opens Add card; `null` while the page has no card left to add, which leaves the button out. */
+  readonly onAdd: (() => void) | null;
   readonly onReset: () => void;
   readonly onCancel: () => void;
   readonly onDone: () => void;
@@ -26,10 +27,12 @@ export function LayoutToolbar({ announcement, onAdd, onReset, onCancel, onDone }
       </h2>
       {/* On a narrow page Cancel and Done stay beside the title and the layout actions take the second row. */}
       <div className="order-last flex w-full flex-wrap items-center gap-2 @2xl/main:order-none @2xl/main:w-auto">
-        <Button type="button" variant="outline" size="sm" data-layout-control="add" onClick={onAdd}>
-          <PlusIcon aria-hidden="true" strokeWidth={1.75} />
-          Add card
-        </Button>
+        {onAdd === null ? null : (
+          <Button type="button" variant="outline" size="sm" data-layout-control="add" onClick={onAdd}>
+            <PlusIcon aria-hidden="true" strokeWidth={1.75} />
+            Add card
+          </Button>
+        )}
         <Button type="button" variant="ghost" size="sm" onClick={onReset}>
           Reset layout
         </Button>
@@ -38,7 +41,7 @@ export function LayoutToolbar({ announcement, onAdd, onReset, onCancel, onDone }
         <Button type="button" variant="outline" size="sm" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="button" size="sm" onClick={onDone}>
+        <Button type="button" size="sm" data-layout-control="done" onClick={onDone}>
           Done
         </Button>
       </div>
