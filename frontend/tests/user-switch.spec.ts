@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { fixtureMe, fixtureUser, type MeResponse } from './support/fixtures';
 import { fixtureGoal, goalApi } from './support/goal-api';
-import { defaultMockApi, type MockApi, type MockHandler, type MockReply, mockApi } from './support/mock-api';
+import { categoryApi, defaultMockApi, type MockApi, type MockHandler, type MockReply, mockApi } from './support/mock-api';
 
 // Two people take turns in one browser: nothing that a tab holds of the first one shows or acts for the second.
 
@@ -118,6 +118,41 @@ test('a late answer to a save of the first user does not become the layout of th
   await answered.opened;
   await page.waitForTimeout(500);
   expect(await cards(page).count()).toBe(5);
+});
+
+test('a sorting run that the first user asked for tells the second one nothing', async ({ page }) => {
+  const session: Session = { user: first };
+  let asked = false;
+  const sorting = defaultMockApi['GET /api/categories/sorting'];
+  await mockApi(
+    page,
+    apiOf(session, {
+      ...categoryApi().handlers,
+      'GET /api/categories/sorting': async (request) => {
+        const reply = (await sorting?.(request)) ?? serverError;
+        return ok({ ...(reply.json as object), running: asked && session.user === first, set: 3 });
+      },
+      'POST /api/categories/sorting/run': () => {
+        asked = true;
+        return { status: 202 };
+      },
+    }),
+  );
+  await page.goto('/categories');
+  const section = page.getByRole('complementary', { name: 'Page settings' }).getByRole('region', { name: 'Automatic categories' });
+  await section.getByRole('button', { name: 'Sort older bookings' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sort', exact: true }).click();
+  await expect(section.getByRole('button', { name: 'Sorting older bookings' })).toBeVisible();
+  await switchUser(page);
+  await views(page).getByRole('link', { name: 'Categories' }).click();
+  await expect(section.getByRole('button', { name: 'Sort older bookings' })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(
+    await page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByRole('listitem')
+      .count(),
+  ).toBe(0);
 });
 
 test('a tab that stayed open shows no goal of the first user while those of the second load', async ({ context, page: old }) => {

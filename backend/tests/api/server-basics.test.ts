@@ -405,14 +405,16 @@ describe('server settings', () => {
     expect(settings.trustedProxies).toEqual([]);
     expect(settings.configPath).toBe('/config/config.yaml');
     expect(Object.keys(settings).sort()).toEqual(['configPath', 'database', 'publicUrl', 'sessionKey', 'trustedProxies']);
-    const configured = await readServerSettings({ ...storeEnv, CONFIG_FILE: '/srv/fylgja/config.yaml' });
+    const configured = await readServerSettings({ ...storeEnv, CONFIG_FILE: '/srv/fylgja/config.yaml', ML_PYTHON: '/app/ml/bin/python' });
     if (typeof configured === 'string') throw new Error(configured);
     expect(configured.configPath).toBe('/srv/fylgja/config.yaml');
+    expect(configured.mlPython).toBe('/app/ml/bin/python');
     const empty = await readServerSettings({
       ...storeEnv,
       PUBLIC_URL: '',
       TRUSTED_PROXY: '',
       CONFIG_FILE: '',
+      ML_PYTHON: '',
     });
     if (typeof empty === 'string') throw new Error(empty);
     expect({ ...empty, sessionKey: null }).toEqual({ ...settings, sessionKey: null });

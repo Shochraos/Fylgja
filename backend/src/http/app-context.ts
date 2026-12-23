@@ -7,6 +7,8 @@ import { SignInThrottle } from '../auth/sign-in-throttle';
 import { createIngTransport } from '../banking/fints/ing-transport';
 import { ConfigSettingsStore } from '../config/config-settings-store';
 import type { ConfigStore } from '../config/config-store';
+import { type CategoryModel, pythonCategoryModel } from '../ml/category-model';
+import { RunQueue } from '../ml/run-queue';
 import type { Database } from '../storage/database';
 import { PostgresAccessStore } from '../storage/postgres-access';
 import { PostgresAccountReads } from '../storage/postgres-account-reads';
@@ -34,6 +36,8 @@ import { PostgresReadableAccounts } from '../storage/postgres-readable-accounts'
 import { PostgresSessionStore } from '../storage/postgres-sessions';
 import { PostgresSetupStore } from '../storage/postgres-setup';
 import { PostgresShares } from '../storage/postgres-shares';
+import { PostgresSortingReads } from '../storage/postgres-sorting-reads';
+import { PostgresSortingWrites } from '../storage/postgres-sorting-writes';
 import { PostgresSpendingReads } from '../storage/postgres-spending-reads';
 import { PostgresTransactionReads } from '../storage/postgres-transaction-reads';
 import { PostgresUserAdminStore } from '../storage/postgres-user-admin';
@@ -42,7 +46,8 @@ import { PostgresUserPhotos } from '../storage/postgres-user-photos';
 import { PostgresUserPreferences } from '../storage/postgres-user-preferences';
 import { PostgresUserStore } from '../storage/postgres-users';
 import { PostgresViewOptions } from '../storage/postgres-view-options';
-import { tagGoalPayments } from '../sync-jobs/goal-tagging';
+import { tagAndSort } from '../sync-jobs/after-sync';
+import { CategorySorter } from '../sync-jobs/category-sorter';
 import { runLoginJob } from '../sync-jobs/login-job';
 import { LoginRunner } from '../sync-jobs/login-runner';
 import { maxConcurrentRuns } from '../sync-jobs/run-capacity';
@@ -70,6 +75,9 @@ export interface AppContext {
   readonly manualAccounts: PostgresManualAccounts;
   readonly manualEntries: PostgresManualEntries;
   readonly categories: PostgresCategories;
+  readonly sortingReads: PostgresSortingReads;
+  readonly sortingWrites: PostgresSortingWrites;
+  readonly sorter: CategorySorter;
   readonly forecastSettings: PostgresForecastSettings;
   readonly forecastReads: PostgresForecastReads;
   readonly goals: PostgresGoals;
@@ -98,6 +106,16 @@ export interface AppContext {
 
 export interface AppContextOptions {
   readonly debug?: (block: string) => void;
+  /** Writes one line to standard error. */
+  readonly log?: (line: string) => void;
+  /** Answers instead of the Python interpreter of the settings. */
+  readonly categoryModel?: CategoryModel;
+  /** How long a sync waits for its sorting. */
+  readonly sortingWaitMs?: number;
+}
+
+function standardError(line: string): void {
+  process.stderr.write(`${line}\n`);
 }
 
 function productionTransport(): FinTSTransport {
@@ -116,6 +134,18 @@ export function createAppContext(
   const bankCredentials = new PostgresBankCredentials(db, settings.sessionKey);
   const loginRuns = new PostgresLoginRuns(db);
   const goalRule = new PostgresGoalRule(db);
+  const sortingReads = new PostgresSortingReads(db);
+  const sortingWrites = new PostgresSortingWrites(db);
+  const log = options.log ?? standardError;
+  const sorter = new CategorySorter({
+    reads: sortingReads,
+    writes: sortingWrites,
+    model: options.categoryModel ?? pythonCategoryModel(settings.mlPython, { log }),
+    queue: new RunQueue(),
+    clock,
+    log,
+    ...(options.sortingWaitMs === undefined ? {} : { waitMs: options.sortingWaitMs }),
+  });
   const jobDeps = {
     db,
     sessionKey: settings.sessionKey,
@@ -123,7 +153,8 @@ export function createAppContext(
     runs: loginRuns,
     productId: () => config.current().productId,
     transport: bankTransport,
-    afterSync: (loginId: string) => tagGoalPayments(goalRule, loginId),
+    newestRun: () => sortingReads.newestRun(),
+    afterSync: (loginId: string, afterRun: number | null) => tagAndSort({ goalRule, sorter }, loginId, afterRun),
     clock,
     ...(options.debug === undefined ? {} : { debug: options.debug }),
   };
@@ -149,6 +180,9 @@ export function createAppContext(
     manualAccounts: new PostgresManualAccounts(db),
     manualEntries: new PostgresManualEntries(db),
     categories: new PostgresCategories(db),
+    sortingReads,
+    sortingWrites,
+    sorter,
     forecastSettings: new PostgresForecastSettings(db),
     forecastReads: new PostgresForecastReads(db),
     goals: new PostgresGoals(db),

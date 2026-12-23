@@ -1,12 +1,13 @@
-import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import { type BuiltInCategory, maxCategoriesPerUser, transferCategory } from '../categories/category-rules';
+import type { AssignmentSource, AutomaticSource } from '../categories/sorting-kinds';
 import type { Database, Transaction } from './database';
 import { lockCategoryAssignments } from './postgres-assignment-locks';
 import { lockBookingOwnership, lockOwnedBookings } from './postgres-booking-locks';
 import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';
-import { bookingCategories, categories, users } from './schema';
+import { bookingCategories, categories, categoryRefusals, users } from './schema';
 import { isUuid } from './uuid-text';
 
 export interface CategoryRecord {
@@ -84,13 +85,34 @@ async function ownCategoryCount(tx: Transaction, userId: string): Promise<number
   return row?.n ?? 0;
 }
 
+function assignmentsOn(userId: string, bookingIds: readonly string[]) {
+  return and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, [...bookingIds]));
+}
+
 async function lockAssignments(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
   await tx
     .select({ id: bookingCategories.bookingId })
     .from(bookingCategories)
-    .where(and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, [...bookingIds])))
+    .where(assignmentsOn(userId, bookingIds))
     .orderBy(asc(bookingCategories.bookingId))
     .for('update');
+}
+
+/** Remembers the bookings that lose an automatic category, so that they get none again; choosing the same one keeps it. */
+async function refuseChanged(tx: Transaction, userId: string, bookingIds: readonly string[], categoryId: string | null): Promise<void> {
+  const changed = and(
+    assignmentsOn(userId, bookingIds),
+    ne(bookingCategories.source, 'user'),
+    categoryId === null ? undefined : ne(bookingCategories.categoryId, categoryId),
+  );
+  await tx
+    .insert(categoryRefusals)
+    .select(tx.select({ userId: bookingCategories.userId, bookingId: bookingCategories.bookingId }).from(bookingCategories).where(changed))
+    .onConflictDoNothing();
+}
+
+async function allowAgain(tx: Transaction, userId: string, bookingIds: readonly string[]): Promise<void> {
+  await tx.delete(categoryRefusals).where(and(eq(categoryRefusals.userId, userId), inArray(categoryRefusals.bookingId, [...bookingIds])));
 }
 
 async function lockCategory(tx: Transaction, userId: string, id: string): Promise<boolean> {
@@ -171,28 +193,44 @@ export class PostgresCategories {
     }, readCommitted);
   }
 
-  async assign(userId: string, bookingIds: readonly string[], categoryId: string | null): Promise<AssignResult> {
-    if (!isUuid(userId) || (categoryId !== null && !isUuid(categoryId))) return 'notFound';
+  /**
+   * Puts the bookings into the category, or into none when it is null; all or none. Without a source this is the user's
+   * choice, and an automatic category that it changes is refused for that booking. With a source it puts an automatic
+   * category back and takes its refusal away.
+   */
+  async assign(
+    rawUserId: string,
+    bookingIds: readonly string[],
+    rawCategoryId: string | null,
+    source?: AutomaticSource,
+  ): Promise<AssignResult> {
+    if (!isUuid(rawUserId) || (rawCategoryId !== null && !isUuid(rawCategoryId))) return 'notFound';
+    const userId = rawUserId.toLowerCase();
+    const categoryId = rawCategoryId === null ? null : rawCategoryId.toLowerCase();
     const ids = [...new Set(bookingIds)].sort();
     if (ids.length === 0) return 'notFound';
     try {
       return await this.#db.transaction(async (tx) => {
+        await requireReadCommitted(tx);
         // Runs the user's assignments one after another, so that a share change or a removal waits for one of them at most.
         if (!(await openUser(tx, userId, 'no key update'))) return 'notFound';
         if (categoryId !== null && !(await lockCategory(tx, userId, categoryId))) return 'notFound';
         await lockBookingOwnership(tx, userId, ids);
         if ((await lockOwnedBookings(tx, userId, ids)).length !== ids.length) return 'notFound';
         await lockAssignments(tx, userId, ids);
+        if (source === undefined) await refuseChanged(tx, userId, ids, categoryId);
+        else await allowAgain(tx, userId, ids);
         if (categoryId === null) {
-          await tx.delete(bookingCategories).where(and(eq(bookingCategories.userId, userId), inArray(bookingCategories.bookingId, ids)));
+          await tx.delete(bookingCategories).where(assignmentsOn(userId, ids));
           return 'done';
         }
+        const chosenBy: AssignmentSource = source ?? 'user';
         await tx
           .insert(bookingCategories)
-          .values(ids.map((bookingId) => ({ userId, bookingId, categoryId })))
+          .values(ids.map((bookingId) => ({ userId, bookingId, categoryId, source: chosenBy })))
           .onConflictDoUpdate({
             target: [bookingCategories.userId, bookingCategories.bookingId],
-            set: { categoryId: sql`excluded.category_id` },
+            set: { categoryId: sql`excluded.category_id`, source: sql`excluded.source` },
           });
         return 'done';
       }, readCommitted);

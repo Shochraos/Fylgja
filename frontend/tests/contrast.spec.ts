@@ -51,7 +51,9 @@ function textPairs(): Pair[] {
     ['muted-foreground on muted', solid('muted-foreground'), over(card, 'muted')],
     ['muted-foreground on secondary', solid('muted-foreground'), over(card, 'secondary')],
     ['muted-foreground on hover row', solid('muted-foreground'), hoverRow],
+    // At rest a suggested category is muted; under the pointer it takes the text colour, as the Automatic badge has it.
     ['muted-foreground on selected row', solid('muted-foreground'), selectedRow],
+    ['foreground on selected row', solid('foreground'), selectedRow],
     ['positive on hover row', solid('positive'), hoverRow],
     ['positive on selected row', solid('positive'), selectedRow],
     ['foreground on muted', solid('foreground'), over(card, 'muted')],

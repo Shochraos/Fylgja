@@ -1,16 +1,27 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { union } from 'drizzle-orm/pg-core';
 import type { Transaction } from './database';
-import { accounts, bookingCategories, bookings, goalBookings, goalRejections, savingsGoals } from './schema';
+import {
+  accounts,
+  bookingCategories,
+  bookings,
+  categoryRefusals,
+  categorySuggestions,
+  goalBookings,
+  goalRejections,
+  savingsGoals,
+} from './schema';
 
 /** What a user keeps on single bookings of the accounts they own. */
-const bookingData = [bookingCategories, goalBookings, goalRejections] as const;
+const bookingData = [bookingCategories, goalBookings, goalRejections, categorySuggestions, categoryRefusals] as const;
 
 function bookingIdsOf(tx: Transaction, userId: string) {
   return union(
     tx.select({ id: bookingCategories.bookingId }).from(bookingCategories).where(eq(bookingCategories.userId, userId)),
     tx.select({ id: goalBookings.bookingId }).from(goalBookings).where(eq(goalBookings.userId, userId)),
     tx.select({ id: goalRejections.bookingId }).from(goalRejections).where(eq(goalRejections.userId, userId)),
+    tx.select({ id: categorySuggestions.bookingId }).from(categorySuggestions).where(eq(categorySuggestions.userId, userId)),
+    tx.select({ id: categoryRefusals.bookingId }).from(categoryRefusals).where(eq(categoryRefusals.userId, userId)),
   );
 }
 
@@ -32,9 +43,9 @@ async function removeBookingData(tx: Transaction, userId: string, accountId: str
 }
 
 /**
- * Removes what the user keeps on an account only as its owner: their category assignments, goal tags and goal rejections
- * on its bookings, and the account of their goals on it. Every path that ends an ownership and keeps the account calls it
- * with the account and the user's access row locked.
+ * Removes what the user keeps on an account only as its owner: their category assignments, category suggestions and
+ * refusals, goal tags and goal rejections on its bookings, and the account of their goals on it. Every path that ends an
+ * ownership and keeps the account calls it with the account and the user's access row locked.
  */
 export async function removeOwnerDataOnAccount(tx: Transaction, userId: string, accountId: string): Promise<void> {
   await tx
@@ -44,7 +55,7 @@ export async function removeOwnerDataOnAccount(tx: Transaction, userId: string, 
   await removeBookingData(tx, userId, accountId);
 }
 
-/** Removes a deleted user's category assignments, goal tags and goal rejections on every account. */
+/** Removes what a deleted user keeps on single bookings of every account. */
 export async function removeAllBookingDataOf(tx: Transaction, userId: string): Promise<void> {
   const bookingAccounts = tx
     .select({ id: bookings.accountId })

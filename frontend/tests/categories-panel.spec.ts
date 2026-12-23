@@ -41,7 +41,7 @@ function totalOf(id: string | null): SpendingTotal {
 const figuresOf = (total: SpendingTotal) => `${total.count} this month · ${euros(total.spentMinor)}`;
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Page settings' });
-const manager = (page: Page) => panel(page).getByRole('region', { name: 'Categories' });
+const manager = (page: Page) => panel(page).getByRole('region', { name: 'Categories', exact: true });
 const ownList = (page: Page) => manager(page).getByRole('list', { name: 'Your categories' });
 const builtInList = (page: Page) => manager(page).getByRole('list', { name: 'Built in' });
 const rowOf = (list: Locator, name: string) => list.getByRole('listitem').filter({ has: list.page().getByText(name, { exact: true }) });

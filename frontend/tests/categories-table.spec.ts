@@ -370,7 +370,11 @@ test.describe('transactions table', () => {
   });
 
   test('each filter has its own empty text', async ({ page }) => {
-    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    const empty = {
+      transactions: [],
+      uncategorized: 0,
+      counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+    } satisfies TransactionsResponse;
     await openPage(page, { 'GET /api/transactions': () => ok(empty) });
     const transactions = card(page);
     const filters = transactions.getByRole('radiogroup', { name: 'Show' });
@@ -404,7 +408,11 @@ test.describe('transactions table', () => {
   });
 
   test('an empty table in a period past the last sync is not yet known', async ({ page }) => {
-    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    const empty = {
+      transactions: [],
+      uncategorized: 0,
+      counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+    } satisfies TransactionsResponse;
     await openPage(page, {
       'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-16')),
       'GET /api/transactions': () => ok(empty),
@@ -427,7 +435,11 @@ test.describe('transactions table', () => {
   });
 
   test('an empty table in a period read to yesterday but not from its first day names the synced days', async ({ page }) => {
-    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    const empty = {
+      transactions: [],
+      uncategorized: 0,
+      counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+    } satisfies TransactionsResponse;
     await openPage(page, {
       'GET /api/overview': () => ok(overviewCovering('2026-11-04', '2026-11-17')),
       'GET /api/transactions': () => ok(empty),
@@ -445,7 +457,11 @@ test.describe('transactions table', () => {
   });
 
   test('an empty table in a period before the first sync names the synced days once', async ({ page }) => {
-    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    const empty = {
+      transactions: [],
+      uncategorized: 0,
+      counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+    } satisfies TransactionsResponse;
     await openPage(page, {
       'GET /api/overview': () => ok(overviewCovering('2026-09-16', '2026-11-16')),
       'GET /api/transactions': () => ok(empty),
@@ -463,7 +479,11 @@ test.describe('transactions table', () => {
   });
 
   test('an empty table before any sync says not synced yet once', async ({ page }) => {
-    const empty = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse;
+    const empty = {
+      transactions: [],
+      uncategorized: 0,
+      counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+    } satisfies TransactionsResponse;
     const neverRead: OverviewResponse = {
       ...fixtureOverview,
       banks: fixtureOverview.banks.map((group) => ({

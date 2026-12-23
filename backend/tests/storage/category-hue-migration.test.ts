@@ -1,18 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { SQL } from 'bun';
-import { migrate } from 'drizzle-orm/bun-sql/migrator';
-import { closeDatabase, type Database, openDatabase } from '../../src/storage/database';
-import type { DatabaseSettings } from '../../src/storage/database-settings';
 import { migrateDatabase } from '../../src/storage/migrate';
 import { sqlOptions } from '../../src/storage/sql-options';
-import { databaseAvailable, testDatabaseServer } from '../fixtures/test-database';
+import { migrateBefore, withDatabase, withEmptyDatabase } from '../fixtures/earlier-migrations';
+import { databaseAvailable } from '../fixtures/test-database';
 
-const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 const firstHueMigration = 19;
 
 const slotHues = [
@@ -28,47 +20,6 @@ const slotHues = [
   { slot: 10, hue: 110 },
 ];
 
-interface Journal {
-  readonly entries: readonly { readonly idx: number }[];
-}
-
-async function withEmptyDatabase(run: (database: DatabaseSettings) => Promise<void>): Promise<void> {
-  const server = testDatabaseServer();
-  const name = `fylgja_test_${randomBytes(8).toString('hex')}`;
-  const admin = new SQL(sqlOptions(server));
-  try {
-    await admin.unsafe(`create database ${name}`);
-    await run({ ...server, name });
-  } finally {
-    await admin.unsafe(`drop database if exists ${name} with (force)`);
-    await admin.close();
-  }
-}
-
-async function withDatabase(database: DatabaseSettings, run: (db: Database) => Promise<void>): Promise<void> {
-  const db = openDatabase(database);
-  try {
-    await run(db);
-  } finally {
-    await closeDatabase(db);
-  }
-}
-
-async function migrateBeforeHue(db: Database): Promise<void> {
-  const folder = mkdtempSync(join(tmpdir(), 'fylgja-migrations-'));
-  try {
-    cpSync(migrationsFolder, folder, { recursive: true });
-    const journalFile = join(folder, 'meta', '_journal.json');
-    const journal = JSON.parse(readFileSync(journalFile, 'utf8')) as Journal;
-    const entries = journal.entries.filter((entry) => entry.idx < firstHueMigration);
-    expect(entries.length).toBe(firstHueMigration);
-    writeFileSync(journalFile, JSON.stringify({ ...journal, entries }));
-    await migrate(db, { migrationsFolder: folder });
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
-}
-
 async function seedSlotCategories(sql: SQL): Promise<string> {
   const [user]: { id: string }[] = await sql`
     insert into users (username, display_name, created_at, updated_at) values ('slots', 'Slots', now(), now()) returning id`;
@@ -82,7 +33,7 @@ async function seedSlotCategories(sql: SQL): Promise<string> {
 describe.skipIf(!databaseAvailable)('category hue migration', () => {
   test('a category stored under 1.0 keeps its look: each colour slot becomes its hue, Transfer gets 110, and the hue check replaces the slot check', async () => {
     await withEmptyDatabase(async (database) => {
-      await withDatabase(database, migrateBeforeHue);
+      await withDatabase(database, (db) => migrateBefore(db, firstHueMigration));
       const sql = new SQL(sqlOptions(database));
       try {
         const userId = await seedSlotCategories(sql);

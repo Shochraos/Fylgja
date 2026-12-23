@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { formatAmount } from '../src/lib/format';
+import { formatAmount, formatDay } from '../src/lib/format';
 import type { DashboardViewOptions, ViewPage } from '../src/lib/view-options';
 import {
   type DepotHolding,
@@ -542,6 +542,50 @@ test.describe('To sort', () => {
     await expect(card.getByRole('listitem').getByText('No category')).toHaveCount(0);
   });
 
+  test('the large size offers a suggested category, with Undo, and the focus stays in the card', async ({ page }) => {
+    const [groceries, housing] = ['Groceries', 'Housing'].map(
+      (name) => fixtureCategories.categories.find((item) => item.name === name)?.id,
+    );
+    if (groceries === undefined || housing === undefined) throw new Error('The fixtures have both categories.');
+    const api = categoryApi({ today });
+    const december = api.entries({ from: '2026-12-01', to: today });
+    const idOf = (text: string) => {
+      const entry = december.find((item) => item.kind === 'booked' && item.description === text);
+      if (entry?.kind !== 'booked') throw new Error(`No booked entry "${text}".`);
+      return entry.id;
+    };
+    api.sort({ suggested: { [idOf('Testkleidung Shop')]: groceries, [idOf('Rent December')]: housing } });
+    const { writes } = await openDashboard(page, layoutWith(toSortCard(1)), api.handlers);
+    const card = region(page, 'To sort');
+    const chips = card.getByRole('button', { name: /^Move / });
+    const toast = page.getByRole('region', { name: /^Notifications/ }).getByRole('listitem');
+    await expect(card.getByRole('listitem')).toHaveCount(5);
+    await expect(chips).toHaveText(['Groceries?', 'Housing?']);
+    await expect(card.getByRole('listitem', { name: 'Rent December' }).getByRole('button')).toHaveAccessibleName(
+      `Move Rent December, ${formatDay('2026-12-10', fixtureMe.preferences.locale, today)} to Housing`,
+    );
+
+    await chips.first().focus();
+    await page.keyboard.press('Enter');
+    await expect(toast.getByText('Moved to Groceries', { exact: true })).toBeVisible();
+    await expect(card.getByText('8 bookings without a category', { exact: true })).toBeVisible();
+    await expect(chips).toHaveText(['Housing?']);
+    await expect(chips).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(toast.getByText('Moved to Housing', { exact: true })).toBeVisible();
+    await expect(chips).toHaveCount(0);
+    await expect(card.getByRole('heading', { name: 'To sort' })).toBeFocused();
+
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await expect(chips).toHaveText(['Housing?']);
+    const bodies = writes.filter(({ path }) => path === '/api/categories/assignments').map(({ body }) => body);
+    expect(bodies).toEqual([
+      { bookings: [idOf('Testkleidung Shop')], categoryId: groceries },
+      { bookings: [idOf('Rent December')], categoryId: housing },
+      { bookings: [idOf('Rent December')], categoryId: null },
+    ]);
+  });
+
   test('one booking, none in a synced month, and none in a month not fully synced', async ({ page }) => {
     let uncategorized = 1;
     let overview = overviewCovering('2026-06-01', '2026-12-13');
@@ -549,7 +593,11 @@ test.describe('To sort', () => {
       'GET /api/overview': () => ok(overview),
       'GET /api/transactions': (request) =>
         uncategorized === 0
-          ? ok({ transactions: [], uncategorized, counts: { all: 0, uncategorized: 0, pending: 0 } } satisfies TransactionsResponse)
+          ? ok({
+              transactions: [],
+              uncategorized,
+              counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+            } satisfies TransactionsResponse)
           : counting(uncategorized)(request),
     });
     const card = region(page, 'To sort');

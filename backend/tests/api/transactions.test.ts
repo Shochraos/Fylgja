@@ -5,6 +5,7 @@ import type { ApiServer } from '../fixtures/api-server';
 import { created as createdGoal, fund, tag } from '../fixtures/goal-data';
 import { body, expectFailure, grantViewer, type Reader, seedAccount, seedBookings, seedReader, seedRun } from '../fixtures/read-api-data';
 import { sharedServer } from '../fixtures/shared-server';
+import { seedAssigned, seedSuggestion } from '../fixtures/sorting-data';
 import { databaseAvailable } from '../fixtures/test-database';
 
 interface PendingEntry {
@@ -22,6 +23,7 @@ interface Account {
 interface Counts {
   readonly all: number;
   readonly uncategorized: number;
+  readonly automatic: number;
   readonly pending: number;
 }
 
@@ -97,6 +99,8 @@ function booked(
     currency: 'EUR',
     description: `text ${index}`,
     categoryId,
+    categorySource: categoryId === null ? null : 'user',
+    suggestedCategoryId: null,
     goal,
   };
 }
@@ -137,7 +141,7 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
         booked(main, ids[0], '2026-12-10', '-100', 0),
       ],
       uncategorized: 2,
-      counts: { all: 3, uncategorized: 2, pending: 1 },
+      counts: { all: 3, uncategorized: 2, automatic: 0, pending: 1 },
     });
   });
 
@@ -166,20 +170,30 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
         booked(main, ids[0], '2026-12-10', '-100', 0),
       ],
       uncategorized: 3,
-      counts: { all: 6, uncategorized: 3, pending: 3 },
+      counts: { all: 6, uncategorized: 3, automatic: 0, pending: 3 },
     };
     expect(await answer(server, alice)).toEqual(december);
     expect(await answer(server, alice, '?from=2026-12-01&to=2026-12-31')).toEqual(december);
     expect(await answer(server, alice, '?from=2026-12-15&to=2026-12-15')).toEqual({
       transactions: december.transactions.slice(0, 4),
       uncategorized: 3,
-      counts: { all: 4, uncategorized: 1, pending: 3 },
+      counts: { all: 4, uncategorized: 1, automatic: 0, pending: 3 },
     });
     expect((await answer(server, alice, '?sort=oldest')).transactions).toEqual([...december.transactions].reverse());
     for (const period of ['?from=2026-11-01&to=2026-11-30', '?from=2027-01-01&to=2027-01-31', '?from=2026-12-01&to=2026-12-14'])
       expect((await answer(server, alice, `${period}&filter=pending`)).transactions).toEqual([]);
-    expect((await answer(server, alice, '?from=2026-11-01&to=2026-11-30')).counts).toEqual({ all: 0, uncategorized: 0, pending: 0 });
-    expect((await answer(server, alice, '?from=2027-01-01&to=2027-01-31')).counts).toEqual({ all: 0, uncategorized: 0, pending: 0 });
+    expect((await answer(server, alice, '?from=2026-11-01&to=2026-11-30')).counts).toEqual({
+      all: 0,
+      uncategorized: 0,
+      automatic: 0,
+      pending: 0,
+    });
+    expect((await answer(server, alice, '?from=2027-01-01&to=2027-01-31')).counts).toEqual({
+      all: 0,
+      uncategorized: 0,
+      automatic: 0,
+      pending: 0,
+    });
   });
 
   test('ties keep the bookings route order', async () => {
@@ -223,7 +237,7 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     expect(await answer(server, bob)).toEqual({
       transactions: [booked(joint, jointId, '2026-12-03', '-300', 0)],
       uncategorized: 1,
-      counts: { all: 1, uncategorized: 1, pending: 0 },
+      counts: { all: 1, uncategorized: 1, automatic: 0, pending: 0 },
     });
   });
 
@@ -241,12 +255,12 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     expect(await answer(server, alice)).toEqual({
       transactions: [booked(joint, id, '2026-12-03', '-300', 0, food, { id: goal, source: 'rule' })],
       uncategorized: 0,
-      counts: { all: 1, uncategorized: 0, pending: 0 },
+      counts: { all: 1, uncategorized: 0, automatic: 0, pending: 0 },
     });
     expect(await answer(server, bob)).toEqual({
       transactions: [booked(joint, id, '2026-12-03', '-300', 0)],
       uncategorized: 1,
-      counts: { all: 1, uncategorized: 1, pending: 0 },
+      counts: { all: 1, uncategorized: 1, automatic: 0, pending: 0 },
     });
   });
 
@@ -268,7 +282,7 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
     expect(await answer(server, alice, '?limit=50')).toEqual({
       transactions: expect.any(Array),
       uncategorized: 12,
-      counts: { all: 12, uncategorized: 12, pending: 0 },
+      counts: { all: 12, uncategorized: 12, automatic: 0, pending: 0 },
     });
     expect(newest(await answer(server, alice, '?limit=50'))).toEqual(descending);
     for (const query of ['limit=0', 'limit=51', 'limit=x', 'limit=', 'limit=-1', 'limit=1.5'])
@@ -334,7 +348,7 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
         booked(main, ids[1], '2026-12-01', '-2', 1),
       ],
       uncategorized: 2,
-      counts: { all: 4, uncategorized: 2, pending: 2 },
+      counts: { all: 4, uncategorized: 2, automatic: 0, pending: 2 },
     });
   });
 
@@ -388,7 +402,7 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
     expect(await found('a_b')).toEqual(['a_b']);
     expect(await found('k\\s')).toEqual(['back\\slash']);
     expect(await found('  OFF ')).toEqual(['500 off', '50% off']);
-    expect((await answer(server, alice, '?search=off')).counts).toEqual({ all: 2, uncategorized: 2, pending: 0 });
+    expect((await answer(server, alice, '?search=off')).counts).toEqual({ all: 2, uncategorized: 2, automatic: 0, pending: 0 });
     for (const search of ['', '%20%20', 'x'.repeat(101)])
       await expectFailure(server, `/api/transactions?search=${search}`, alice, 400, 'invalidRequest');
   });
@@ -409,7 +423,7 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
     ]);
     await assigned(server, alice.userId, [ids[1]], await transferOf(server, alice.userId));
     const december = '?from=2026-12-01&to=2026-12-31';
-    const counts = { all: 5, uncategorized: 2, pending: 2 };
+    const counts = { all: 5, uncategorized: 2, automatic: 0, pending: 2 };
     expect(await answer(server, alice, `${december}&filter=uncategorized`)).toEqual({
       transactions: [booked(main, ids[2], '2026-12-03', '3', 2), booked(main, ids[0], '2026-12-01', '-1', 0)],
       uncategorized: 2,
@@ -424,11 +438,60 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
     expect((await answer(server, alice, `${december}&filter=pending&search=text`)).counts).toEqual({
       all: 3,
       uncategorized: 2,
+      automatic: 0,
       pending: 0,
     });
-    expect((await answer(server, alice, '?filter=uncategorized')).counts).toEqual({ all: 6, uncategorized: 3, pending: 2 });
+    expect((await answer(server, alice, '?filter=uncategorized')).counts).toEqual({ all: 6, uncategorized: 3, automatic: 0, pending: 2 });
     for (const query of ['filter=booked', 'filter=', 'sort=newer', 'sort='])
       await expectFailure(server, `/api/transactions?${query}`, alice, 400, 'invalidRequest');
+  });
+
+  test('filters and counts automatic categories beside the other parameters, and shows a suggestion only without a category', async () => {
+    const server = shared();
+    const { sql } = server;
+    const alice = await seedOwner(server, 'alice-automatic');
+    const bob = await seedOwner(server, 'bob-automatic');
+    const joint = await ownedAccount(sql, alice, 'alice-automatic-joint');
+    const other = await ownedAccount(sql, alice, 'alice-automatic-other');
+    await coOwn(sql, joint.id, bob);
+    const [payee = '', model = '', byHand = '', open = '', november = ''] = await seedBookings(sql, joint.id, [
+      { bookingDate: '2026-12-05', amountMinor: -1n },
+      { bookingDate: '2026-12-04', amountMinor: -2n },
+      { bookingDate: '2026-12-03', amountMinor: -3n },
+      { bookingDate: '2026-12-02', amountMinor: -4n },
+      { bookingDate: '2026-11-20', amountMinor: -5n },
+    ]);
+    const [elsewhere = ''] = await seedBookings(sql, other.id, [{ bookingDate: '2026-12-06', amountMinor: -6n }]);
+    await seedPending(sql, joint.id, [{ position: 1, bookingDate: '2026-12-04', valueDate: null, amountMinor: -7n }]);
+    const food = await created(server, alice.userId, 'Food');
+    for (const id of [payee, november, elsewhere]) await seedAssigned(sql, alice.userId, id, food, 'payee');
+    await seedAssigned(sql, alice.userId, model, food, 'model');
+    await seedAssigned(sql, alice.userId, byHand, food, 'user');
+    for (const id of [open, byHand]) await seedSuggestion(sql, alice.userId, id, food);
+
+    const december = `?from=2026-12-01&to=2026-12-31&accounts=${joint.id}`;
+    const counts = { all: 5, uncategorized: 1, automatic: 2, pending: 1 };
+    expect(await answer(server, alice, `${december}&filter=automatic`)).toEqual({
+      transactions: [
+        { ...booked(joint, payee, '2026-12-05', '-1', 0, food), categorySource: 'payee' },
+        { ...booked(joint, model, '2026-12-04', '-2', 1, food), categorySource: 'model' },
+      ],
+      uncategorized: 1,
+      counts,
+    });
+    expect((await answer(server, alice, `${december}&filter=automatic&limit=1&page=2`)).transactions.map(({ id }) => id)).toEqual([model]);
+    expect((await answer(server, alice, `${december}&search=${encodeURIComponent('text 1')}`)).counts.automatic).toBe(1);
+    expect((await answer(server, alice, '?filter=automatic')).counts).toEqual({ all: 7, uncategorized: 1, automatic: 4, pending: 1 });
+    const { transactions } = await answer(server, alice, december);
+    expect(transactions.filter(({ id }) => id === open || id === byHand)).toEqual([
+      booked(joint, byHand, '2026-12-03', '-3', 2, food),
+      { ...booked(joint, open, '2026-12-02', '-4', 3), suggestedCategoryId: food },
+    ]);
+
+    const bobs = await answer(server, bob);
+    expect(bobs.counts).toEqual({ all: 6, uncategorized: 5, automatic: 0, pending: 1 });
+    for (const entry of bobs.transactions.filter(({ kind }) => kind === 'booked'))
+      expect(entry).toMatchObject({ categoryId: null, categorySource: null, suggestedCategoryId: null });
   });
 
   test('sorts oldest first as the reverse of newest', async () => {
@@ -471,7 +534,7 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
       { bookingDate: '2026-12-02', amountMinor: -2n },
       { bookingDate: '2026-12-03', amountMinor: -3n },
     ]);
-    const counts = { all: 3, uncategorized: 3, pending: 0 };
+    const counts = { all: 3, uncategorized: 3, automatic: 0, pending: 0 };
     expect((await answer(server, alice, '?limit=2&page=1')).transactions).toEqual([
       booked(main, ids[2], '2026-12-03', '-3', 2),
       booked(main, ids[1], '2026-12-02', '-2', 1),
@@ -512,6 +575,6 @@ describe.skipIf(!databaseAvailable)('filtered transactions', () => {
     ]);
     await seedBookings(server.sql, other.id, [{ bookingDate: '2026-12-11', amountMinor: -3n }]);
     const november = await answer(server, alice, `?from=2026-11-01&to=2026-11-30&accounts=${main.id}&search=nothing&filter=pending`);
-    expect(november).toEqual({ transactions: [], uncategorized: 2, counts: { all: 0, uncategorized: 0, pending: 0 } });
+    expect(november).toEqual({ transactions: [], uncategorized: 2, counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 } });
   });
 });

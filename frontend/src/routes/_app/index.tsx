@@ -22,6 +22,7 @@ import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccounts
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { type ChooseAccounts, useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
+import { useSortingRun } from '@/hooks/use-sorting-run';
 import { type AccountCardAccount, accountCardAccounts } from '@/lib/account-card-accounts';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
@@ -86,6 +87,7 @@ interface DashboardContentProps {
 function DashboardContent({ options, layout }: DashboardContentProps) {
   const queryClient = useQueryClient();
   const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
+  useSortingRun(overview.data !== undefined && ownsBankAccount(overview.data));
   // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
   const choice = useChooseAccounts();
   const [adding, setAdding] = useState(false);

@@ -4,7 +4,7 @@
 
 - **Before your first request:** [conventions](#conventions), [users and sign-in](#users-and-sign-in), [the typed client](#openapi-and-the-typed-client).
 - **Routes:** [sign-in](#setup-and-sign-in-routes), [your user](#your-user), [preferences and page options](#preferences-and-page-options), [bank logins](#bank-logins), [accounts and depots](#accounts-and-depots), [net worth and balances](#net-worth-and-balances), [transactions and export](#transactions-and-export), [categories and spending](#categories-and-spending), [manual banks and accounts](#manual-banks-and-accounts), [forecast](#forecast), [savings goals](#savings-goals), [shares](#shares), [admin only](#admin-only).
-- **Rules behind several routes:** [sharing](#sharing), [automatic goal tags](#automatic-goal-tags).
+- **Rules behind several routes:** [sharing](#sharing), [automatic goal tags](#automatic-goal-tags), [automatic categories](#automatic-categories).
 - **Lookup:** [reasons](#reasons), [headers and access log](#security-headers-and-access-log).
 
 ## Conventions
@@ -14,6 +14,7 @@
 - All routes are under `/api/`. They answer with JSON, or with `204` and no body. The exceptions are:
   - `GET /api/profile/photo`, which answers the image itself;
   - `GET /api/export/bookings`, which answers a CSV file;
+  - `POST /api/categories/sorting/run`, which answers `202` and no body;
   - `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, which redirect the browser.
 - Every `POST`, `PUT`, `PATCH` and `DELETE` request must send `Content-Type: application/json` and an `Origin` header equal to `PUBLIC_URL`. This also holds for writes without a body.
 - Without a public URL, the `Host` header of such a request must be `localhost:<port>` or `127.0.0.1:<port>`, and the `Origin` must be `http://` followed by that same `Host`, for example `http://localhost:8080`.
@@ -416,7 +417,7 @@ Lists the accounts and depots you can see.
 #### `GET /api/accounts/:id/bookings`
 
 - **Request:** `from` and `to` (each optional, both included), `limit` (1 to 500, default 100) and `cursor`, the `nextCursor` of the page before. A `from` after `to` answers `invalidRequest`.
-- **Answer:** `{ "bookings", "nextCursor" }`, the booked bookings, newest first. `nextCursor` is `null` on the last page. Each shows your `categoryId`, which is `null` when you gave it none or only view the account.
+- **Answer:** `{ "bookings", "nextCursor" }`, the booked bookings, newest first. `nextCursor` is `null` on the last page. Each shows your `categoryId`, which is `null` when the booking has none or you only view the account.
 - **Refusals:** `notFound`.
 
 #### `GET /api/accounts/:id/pending`
@@ -452,7 +453,7 @@ Removes an account for you.
 - **Request:** no body.
 - **Answer:** `204`.
 - **Rules:**
-  - While another user co-owns the account, only your access and your categories and goal tags on its bookings go. Your goals on it lose their account. If your bank login syncs the account, it is also [detached from that login](#joint-accounts-and-their-bank-login).
+  - While another user co-owns the account, only your access and your categories, category suggestions and goal tags on its bookings go. Your goals on it lose their account. If your bank login syncs the account, it is also [detached from that login](#joint-accounts-and-their-bank-login).
   - The last owner's call deletes the account with all of its bookings, balances and runs, for its viewers too.
 - **Refusals:** `notFound` for viewers and everyone else, admins included; `runInProgress`, `syncRunning`.
 
@@ -571,16 +572,20 @@ Lists the booked and pending entries of the accounts you own or co-own, one page
   | `from`, `to` | Both or neither, both included, at most 366 days. Without them every day counts. |
   | `accounts` | Accounts you own or co-own. Without it every such account counts. |
   | `search` | 1 to 100 characters after trimming. Keeps the entries whose description contains it, ignoring case and taking `%`, `_` and `\` literally. An entry without a description never matches. |
-  | `filter` | `all` (default), `uncategorized` (booked entries you have not put into a category; Transfer counts as a category) or `pending`. |
+  | `filter` | `all` (default), `uncategorized` (booked entries without a category; Transfer counts as a category), `automatic` (booked entries whose category the app set) or `pending`. |
   | `sort` | `newest` (default) or `oldest`. |
   | `limit` | 1 to 50, default 10. |
   | `page` | 1 to 10000, default 1. A page past the end answers an empty `transactions`. |
 
-- **Answer:** `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "pending" } }`.
-  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "goal" }`. `categoryId` is your own category or `null`, and `goal` the savings goal you have it tagged to as `{ "id", "source" }` or `null`.
+- **Answer:** `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "automatic", "pending" } }`.
+  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "categorySource", "suggestedCategoryId", "goal" }`.
+    - `categoryId` is your own category or `null`.
+    - `categorySource` says who set it: `user`, or `payee` or `model` for an [automatic category](#automatic-categories). It is `null` without a category.
+    - `suggestedCategoryId` is the category the app suggests, or `null`. It is always `null` while the booking has a category.
+    - `goal` is the savings goal you have it tagged to as `{ "id", "source" }`, or `null`.
   - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. One of its two dates can be `null`, but not both.
   - `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are. `all` includes pending entries.
-  - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that you have not put into a category, whatever the other parameters are.
+  - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that have no category, whatever the other parameters are.
 - **Rules:**
   - A booked entry's day is its booking date. A pending entry counts on today in Europe/Berlin, whatever its booking or value date, and the answer keeps both dates as the bank gave them. A period that does not hold today therefore lists no pending entry.
   - The pending entries of a [detached account](#joint-accounts-and-their-bank-login) are left out.
@@ -597,7 +602,7 @@ Downloads the booked bookings of every account you own or co-own. Accounts you o
   - Its columns are `account,iban,booking_date,value_date,amount,currency,description,bank_reference,category`.
   - `iban` is the full IBAN.
   - `amount` is a decimal with a point and as many places as the currency has: `-12.34` EUR, `1234` JPY, `1.234` KWD.
-  - `category` is the name of your own category, or empty when you assigned none. Another owner's categories never appear.
+  - `category` is the name of your own category, or empty when the booking has none. Another owner's categories never appear.
   - A text field that starts with a tab, a carriage return or a line feed, or whose first non-whitespace character is `=`, `+`, `-`, `@` or their fullwidth forms `＝`, `＋`, `－`, `＠`, gets a leading `'`, so a spreadsheet does not run it as a formula.
 
 ### Categories and spending
@@ -625,7 +630,7 @@ Categories belong to you alone: co-owners of an account sort its bookings separa
 
 #### `DELETE /api/categories/:id`
 
-Deletes the category and returns its bookings to Uncategorized.
+Deletes the category with its suggestions and returns its bookings to Uncategorized.
 
 - **Request:** no body.
 - **Answer:** `204`.
@@ -635,10 +640,54 @@ Deletes the category and returns its bookings to Uncategorized.
 
 Puts bookings into one of your categories.
 
-- **Request:** `{ "bookings": ["<booking ID>", …], "categoryId" }` with 1 to 500 booking IDs, each counted even when repeated. `"categoryId": null` returns the bookings to Uncategorized.
+- **Request:** `{ "bookings": ["<booking ID>", …], "categoryId", "source"? }` with 1 to 500 booking IDs, each counted even when repeated.
+  - `"categoryId": null` returns the bookings to Uncategorized.
+  - `source` puts an automatic category back, as an undo does: `payee` or `model`, the `categorySource` it had. It needs a `categoryId` (`invalidRequest` otherwise). Without `source` the category counts as your own choice.
 - **Answer:** `204`.
-- **Rules:** the bookings must be on accounts you own. Pending entries cannot be categorised. Assignments survive every sync.
+- **Rules:**
+  - The bookings must be on accounts you own. Pending entries cannot be categorised. Assignments survive every sync.
+  - [What your own choice does](#what-your-own-choice-does) lists what happens to automatic categories and suggestions.
 - **Refusals:** `notFound` when one booking or the category is not yours; nothing changes then.
+
+#### `GET /api/categories/sorting`
+
+Shows the switch for [automatic categories](#automatic-categories) and how your last run ended.
+
+- **Answer:** `{ "enabled", "running", "failed", "ranAt", "model", "payees", "neededPayees", "set", "suggested" }`.
+  - `enabled` is the switch, `true` until you change it.
+  - `running` is `true` while one of your runs is in progress or waits.
+  - `failed` is `true` after a run that ended with an error and stored nothing, until your next run ends.
+  - `ranAt` is when your last run was stored, or `null` before the first. `set` and `suggested` are the numbers of bookings for which that run set or suggested a category.
+  - `payees` counts the payees you have sorted yourself, up to `neededPayees`, the 20 that the model needs.
+  - `model` says what the model could do. A run without a booking left to ask about keeps the last value, which is `null` at first:
+
+    | `model` | Meaning |
+    | --- | --- |
+    | `notEnough` | The model did not run, because the payees it learns from are fewer than 20 or all in one category. |
+    | `learning` | The model ran but was not sure enough to set or suggest anything. |
+    | `suggests` | It was sure enough to suggest categories, but not to set them. |
+    | `sets` | It was sure enough to set categories itself. |
+    | `unavailable` | It did not answer, so only bookings of known payees were sorted. |
+
+- **Rules:** the server keeps `running` and `failed` in memory, so a restart clears them.
+
+#### `PATCH /api/categories/sorting`
+
+Switches the sorting after a sync on or off.
+
+- **Request:** `{ "enabled" }`, `true` or `false`.
+- **Answer:** `204`.
+- **Rules:** switching it off deletes your suggestions and keeps the automatic categories.
+
+#### `POST /api/categories/sorting/run`
+
+Sorts all your bookings without a category, also those of past months.
+
+- **Request:** no body.
+- **Answer:** `202` without a body. Poll `GET /api/categories/sorting` until `running` is `false`.
+- **Rules:**
+  - A request during another run queues one run behind it. Further requests add none until that one starts.
+  - While sorting is switched off, the run still sets categories but stores no suggestions.
 
 #### `GET /api/spending`
 
@@ -1157,7 +1206,7 @@ Categories stay per user: each co-owner sorts the bookings separately.
 - You cannot make a user a co-owner while they own another account with the same IBAN, for example one their own bank login tracks (`ibanTracked`). You can still give them a viewer share; they then see that IBAN twice, and only their own account counts.
 - Making a disabled user a co-owner answers `userNotFound`, as sharing with one does.
 
-When a co-owner is demoted to viewer or revoked, their categories and goal tags on that account's bookings are deleted, and their goals on it lose their account. Every change applies from the user's next request on.
+When a co-owner is demoted to viewer or revoked, their categories, category suggestions and goal tags on that account's bookings are deleted, and their goals on it lose their account. Every change applies from the user's next request on.
 
 ### What a recipient sees
 
@@ -1171,7 +1220,7 @@ When a co-owner is demoted to viewer or revoked, their categories and goal tags 
 | What happens | What becomes of the joint account |
 | --- | --- |
 | The holder removes it with `DELETE /api/accounts/:id`, deletes the bank login that syncs it, or is deleted by an admin | It stays with the other co-owners and is detached. |
-| A co-owner who is not the holder removes it | They lose their own access and their categories and goal tags on its bookings, and their goals on it lose their account. The account stays as it is. |
+| A co-owner who is not the holder removes it | They lose their own access and their categories, category suggestions and goal tags on its bookings, and their goals on it lose their account. The account stays as it is. |
 | Its last owner removes it, deletes its bank login or is deleted | It is deleted with its history; viewers do not keep it. |
 
 - **A detached account** keeps its bookings, balances, checkpoint and its co-owners' categories, goals and goal tags. No bank login syncs it, no run reads it and its `synced` is `false`. An unfinished run of it is closed as interrupted.
@@ -1215,6 +1264,76 @@ What it leaves alone:
 - An import of a bank export file tags nothing itself; the next sync does.
 
 A sync does this for every owner of the login's accounts, each by their own tags and for their own goals, before the run shows as finished. If the tagging fails, the result of the sync stays the same, and the next sync tags what was left.
+
+## Automatic categories
+
+The app sorts booked bookings by the categories you chose yourself. It looks at your bookings without a category on the accounts you own or co-own, and sets a category or only suggests one. Each co-owner of an account gets their own categories, by their own choices.
+
+### How a booking is sorted
+
+1. **By a known payee:** if every booking of the payee that you sorted yourself has the same category, the booking gets that category.
+2. **By the model:** for the other bookings, a small model answers with the likeliest of your categories and how sure it is.
+3. **Not at all:** a booking stays as it is when its amount is zero, or when its counterparty, or its description where the bank names none, holds no letters.
+
+Bookings have the same payee when they go in the same direction and have the same counterparty, or the same description where the bank names none, on whatever account. The comparison ignores case, digits and punctuation and looks at the first 60 characters that remain.
+
+### When a category is set and when it is suggested
+
+| Bookings | Known payee | Model, at the set limit or above | Model, only at the suggest limit or above | Model, below both limits |
+| --- | --- | --- | --- | --- |
+| New: first stored by the sync that has just ended | Set | Set, but Transfer is only suggested | Suggested | Nothing |
+| Older, during the run after a sync | Suggested | Suggested | Suggested | Nothing |
+| All, with `POST /api/categories/sorting/run` | Set | Set, but Transfer is only suggested | Suggested | Nothing |
+
+- **After a sync** that ends `complete` or `partial`, the app sorts for every owner of the login's accounts who has not switched sorting off. The sync waits at most 15 seconds for this, and a longer run finishes in the background.
+- **Bookings from an imported bank export** count as older.
+- **If the sorting fails,** the result of the sync stays the same. Its bookings count as older in the next run.
+- **Spending, the forecast and the export** treat an automatic category like one you chose.
+
+### What the model learns
+
+The model learns only from categories you chose or confirmed yourself, never from its own. It learns anew in every run, so a correction counts from the next run on.
+
+- **What it sees of a booking:** the words of the counterparty and the description without digits and punctuation, the direction, and the size of the amount in steps of a factor of two. It sees neither the date nor the account.
+- **How it is tested:** each run splits your payees into five groups by name, so the purchases and refunds of a shop are in the same one. It holds back one group after the other from the learning and asks the model about it.
+- **The set limit** is the lowest certainty from which on at least 99 % of these answers were right, for at least 20 payees and in at least 2 categories. When there is none, the model sets nothing. There is never one while all your payees but one are in the same category.
+- **The suggest limit** is the same with 70 %. When there is none, the model suggests nothing.
+- **A payee you sorted into several categories** counts for each of them by its share of the payee's bookings.
+
+| Bound | Value |
+| --- | --- |
+| Payees you must have sorted before the model runs | 20, in at least 2 categories |
+| Examples it learns from | At most 500, one for each category of a payee, from the newest payees |
+| Bookings it is asked about in one run | The newest 5,000 that have a payee without a known category |
+| Time to answer | 60 seconds. After that the run goes on with known payees alone. |
+| Memory of the program | 1.5 GiB. If it needs more, the run goes on with known payees alone. |
+
+The server works on one run at a time, for all users together.
+
+### What your own choice does
+
+| Your choice | The category | Automatic categories and suggestions for this booking |
+| --- | --- | --- |
+| You choose a category or accept a suggestion | Becomes yours | A suggestion does not show while the booking has a category, and the next run deletes it. |
+| You choose the category that the app has set, which confirms it | Becomes yours | The model learns from it in the next run. |
+| You choose another category than the one the app has set | The new one, as yours | The booking gets none again. |
+| You remove a category that the app has set | None | The booking gets none again. |
+| You remove a category of your own | None | A suggestion that no run has deleted yet shows again. |
+| You put an automatic category back with `source` | Automatic again | They are allowed again. |
+
+### Where your bookings go
+
+- Your bookings and the model stay on your server. The model is a Python program that the server starts for a run and that ends with it.
+- The server stores neither the model nor what it learned. Of a run it keeps the categories, the suggestions and the figures that `GET /api/categories/sorting` shows.
+- The program gets the words of your bookings on its standard input. The server hands it neither the database password nor `SESSION_KEY`, but it runs as the same user as the server.
+- The server's log holds no booking text. When the model does not answer or a run cannot be saved, it gets a [fixed line](deployment.md#start-and-stop).
+
+### Known limits of automatic categories
+
+- A sync that ends in any other way than `complete` or `partial` sorts nothing. The bookings it stored before that count as older ones.
+- Only a run brings new suggestions. After you sort a payee, its other bookings can show an old suggestion until the next one.
+- Nothing undoes a whole run of `POST /api/categories/sorting/run`. You can only change or remove its categories, up to 500 bookings per request.
+- If you confirm an automatic category and then remove it, a later run can set it again.
 
 ## Reasons
 

@@ -5,7 +5,7 @@ import { calendarDate, firstValue, limit, pageNumber } from './read-query';
 
 const search = firstValue.pipe(z.string().trim().min(1).max(100)).optional();
 
-const filter = firstValue.pipe(z.enum(['all', 'uncategorized', 'pending'])).default('all');
+const filter = firstValue.pipe(z.enum(['all', 'uncategorized', 'automatic', 'pending'])).default('all');
 
 const sort = firstValue.pipe(z.enum(['newest', 'oldest'])).default('newest');
 

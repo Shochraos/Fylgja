@@ -21,6 +21,13 @@ export type TransactionsPage = InferResponseType<Api['api']['transactions']['$ge
 export type TransactionEntry = TransactionsPage['transactions'][number];
 export type BookedEntry = Extract<TransactionEntry, { kind: 'booked' }>;
 export type PendingEntry = Extract<TransactionEntry, { kind: 'pending' }>;
+/** Who chose a category that is not the user's own choice yet: a payee the user had sorted before, or the model. */
+export type AutomaticSource = Exclude<BookedEntry['categorySource'], 'user' | null>;
+
+/** The source of an automatic category; `undefined` for the user's own choice and for no category. */
+export function automaticSource(source: BookedEntry['categorySource']): AutomaticSource | undefined {
+  return source === null || source === 'user' ? undefined : source;
+}
 
 export interface SpendingOptions {
   /** Adds outgoing pending entries as Pending totals (`pending=true`). */
@@ -55,7 +62,7 @@ export function useMonthlySpending(months: MonthRange, { pending, enabled = true
   });
 }
 
-export type TransactionFilter = 'all' | 'uncategorized' | 'pending';
+export type TransactionFilter = 'all' | 'uncategorized' | 'automatic' | 'pending';
 export type TransactionSort = 'newest' | 'oldest';
 
 export interface TransactionsPageParams extends DayRange {

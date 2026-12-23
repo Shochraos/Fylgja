@@ -13,12 +13,14 @@ import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { SectionSkeleton } from '@/components/states/SectionSkeleton';
 import { useChooseAccounts } from '@/hooks/use-choose-accounts';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
+import { useSortingRun } from '@/hooks/use-sorting-run';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
 import { type LayoutEditor, useLayoutEditor } from '@/lib/card-layout/use-layout-editor';
 import { type Overview, overviewQueryKey, useOverview } from '@/lib/dashboard-reads';
 import { isFirstRun } from '@/lib/first-run';
+import { ownsBankAccount } from '@/lib/owned-bank-accounts';
 import type { PeriodChoice } from '@/lib/spending-periods';
 import { type CardLayout, type CategoriesViewOptions, useViewOptions } from '@/lib/view-options';
 
@@ -75,6 +77,7 @@ function Categories() {
   const editor = useLayoutEditor('categories');
   // The overview's accounts and their coverage do not depend on the counted buckets; these are the dashboard's defaults.
   const overview = useOverview({ investments: true, liabilities: true });
+  useSortingRun(overview.data !== undefined && ownsBankAccount(overview.data));
   // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
   const choice = useChooseAccounts();
   const [adding, setAdding] = useState(false);

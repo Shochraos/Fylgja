@@ -1,4 +1,5 @@
 import { and, eq, gte, inArray, isNull, lte, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import type { AssignmentSource } from '../categories/sorting-kinds';
 import { daysOfMonth, monthOf } from '../dates/calendar-month';
 import type { TagSource } from '../goals/goal-kinds';
 import type { Database, Transaction } from './database';
@@ -6,7 +7,7 @@ import { accountDisplayName } from './item-display-name';
 import { syncedPendingAccount } from './pending-entry-account';
 import { pendingEntryDay } from './pending-entry-day';
 import { chosenAccounts, ownedAccounts } from './postgres-spending-reads';
-import { accountAccess, accounts, bookingCategories, bookings, goalBookings, pendingBookings } from './schema';
+import { accountAccess, accounts, bookingCategories, bookings, categorySuggestions, goalBookings, pendingBookings } from './schema';
 
 export interface BookedRow {
   readonly accountId: string;
@@ -18,6 +19,8 @@ export interface BookedRow {
   readonly currency: string;
   readonly description: string | null;
   readonly categoryId: string | null;
+  readonly categorySource: AssignmentSource | null;
+  readonly suggestedCategoryId: string | null;
   readonly goal: { readonly id: string; readonly source: TagSource } | null;
 }
 
@@ -34,7 +37,7 @@ export interface PendingRow {
 
 export type TransactionEntry = ({ readonly kind: 'booked' } & BookedRow) | ({ readonly kind: 'pending' } & PendingRow);
 
-export type TransactionFilter = 'all' | 'uncategorized' | 'pending';
+export type TransactionFilter = 'all' | 'uncategorized' | 'automatic' | 'pending';
 
 export type TransactionSort = 'newest' | 'oldest';
 
@@ -52,6 +55,7 @@ export interface PageQuery {
 export interface TransactionCounts {
   readonly all: number;
   readonly uncategorized: number;
+  readonly automatic: number;
   readonly pending: number;
 }
 
@@ -74,6 +78,8 @@ interface EntryRow {
   readonly currency: string;
   readonly description: string | null;
   readonly categoryId: string | null;
+  readonly categorySource: AssignmentSource | null;
+  readonly suggestedCategoryId: string | null;
   readonly goalId: string | null;
   readonly goalSource: TagSource | null;
 }
@@ -81,6 +87,7 @@ interface EntryRow {
 interface CountRow {
   readonly total: number;
   readonly uncategorized: number;
+  readonly automatic: number;
   readonly pending: number;
 }
 
@@ -94,6 +101,10 @@ function categoryOf(userId: string) {
   return and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId));
 }
 
+function suggestionOf(userId: string) {
+  return and(eq(categorySuggestions.bookingId, bookings.id), eq(categorySuggestions.userId, userId));
+}
+
 function tagOf(userId: string) {
   return and(eq(goalBookings.bookingId, bookings.id), eq(goalBookings.userId, userId));
 }
@@ -103,17 +114,20 @@ function entriesOf(userId: string, ids: readonly string[], today: string): SQL {
     select 0 as kind, ${bookings.accountId} as account_id, ${accountDisplayName()} as account_name, ${bookings.id} as id,
       null::integer as position, ${bookings.bookingDate} as booking_date, ${bookings.valueDate} as value_date,
       ${bookings.amountMinor} as amount_minor, ${bookings.currency} as currency, ${bookings.description} as description,
-      ${bookingCategories.categoryId} as category_id, ${goalBookings.goalId} as goal_id, ${goalBookings.source} as goal_source,
+      ${bookingCategories.categoryId} as category_id, ${bookingCategories.source} as category_source,
+      case when ${bookingCategories.categoryId} is null then ${categorySuggestions.categoryId} end as suggested_category_id,
+      ${goalBookings.goalId} as goal_id, ${goalBookings.source} as goal_source,
       ${bookings.bookingDate} as day
     from ${bookings}
     inner join ${accounts} on ${eq(accounts.id, bookings.accountId)}
     left join ${bookingCategories} on ${categoryOf(userId)}
+    left join ${categorySuggestions} on ${suggestionOf(userId)}
     left join ${goalBookings} on ${tagOf(userId)}
     where ${inArray(bookings.accountId, [...ids])}
     union all
     select 1, ${pendingBookings.accountId}, ${accountDisplayName()}, null::text, ${pendingBookings.position},
       ${pendingBookings.bookingDate}, ${pendingBookings.valueDate}, ${pendingBookings.amountMinor}, ${pendingBookings.currency},
-      ${pendingBookings.description}, null::uuid, null::uuid, null::text, ${pendingEntryDay(today)}
+      ${pendingBookings.description}, null::uuid, null::text, null::uuid, null::uuid, null::text, ${pendingEntryDay(today)}
     from ${pendingBookings}
     inner join ${accounts} on ${syncedPendingAccount()}
     where ${inArray(pendingBookings.accountId, [...ids])}`;
@@ -131,9 +145,16 @@ function matching(query: PageQuery): SQL {
 
 const uncategorizedEntry = sql`entries.kind = 0 and entries.category_id is null`;
 
+const automaticEntry = sql`entries.category_source <> 'user'`;
+
 const pendingEntry = sql`entries.kind = 1`;
 
-const filters: Record<TransactionFilter, SQL> = { all: sql`true`, uncategorized: uncategorizedEntry, pending: pendingEntry };
+const filters: Record<TransactionFilter, SQL> = {
+  all: sql`true`,
+  uncategorized: uncategorizedEntry,
+  automatic: automaticEntry,
+  pending: pendingEntry,
+};
 
 const orders: Record<TransactionSort, SQL> = {
   newest: sql`entries.day desc nulls last, entries.kind desc, entries.id collate "C" desc, entries.account_id asc, entries.position asc`,
@@ -166,6 +187,8 @@ function entryOf(row: EntryRow): TransactionEntry {
     currency,
     description,
     categoryId: row.categoryId,
+    categorySource: row.categorySource,
+    suggestedCategoryId: row.suggestedCategoryId,
     goal: row.goalId === null || row.goalSource === null ? null : { id: row.goalId, source: row.goalSource },
   };
 }
@@ -175,7 +198,8 @@ async function pageOf(tx: Transaction, userId: string, ids: readonly string[], q
     select entries.kind, entries.account_id::text as "accountId", entries.account_name as "accountName", entries.id,
       entries.position, entries.booking_date::text as "bookingDate", entries.value_date::text as "valueDate",
       entries.amount_minor::text as "amountMinor", entries.currency::text as currency, entries.description,
-      entries.category_id::text as "categoryId", entries.goal_id::text as "goalId", entries.goal_source as "goalSource"
+      entries.category_id::text as "categoryId", entries.category_source as "categorySource",
+      entries.suggested_category_id::text as "suggestedCategoryId", entries.goal_id::text as "goalId", entries.goal_source as "goalSource"
     from (${entriesOf(userId, ids, query.today)}) as entries
     where ${matching(query)} and ${filters[query.filter]}
     order by ${orders[query.sort]}
@@ -186,10 +210,15 @@ async function pageOf(tx: Transaction, userId: string, ids: readonly string[], q
 async function countsOf(tx: Transaction, userId: string, ids: readonly string[], query: PageQuery): Promise<TransactionCounts> {
   const [row] = (await tx.execute(sql`
     select count(*)::int as total, (count(*) filter (where ${uncategorizedEntry}))::int as uncategorized,
-      (count(*) filter (where ${pendingEntry}))::int as pending
+      (count(*) filter (where ${automaticEntry}))::int as automatic, (count(*) filter (where ${pendingEntry}))::int as pending
     from (${entriesOf(userId, ids, query.today)}) as entries
     where ${matching(query)}`)) as unknown as readonly CountRow[];
-  return { all: row?.total ?? 0, uncategorized: row?.uncategorized ?? 0, pending: row?.pending ?? 0 };
+  return {
+    all: row?.total ?? 0,
+    uncategorized: row?.uncategorized ?? 0,
+    automatic: row?.automatic ?? 0,
+    pending: row?.pending ?? 0,
+  };
 }
 
 async function uncategorizedIn(tx: Transaction, userId: string, month: string): Promise<number> {
@@ -219,7 +248,7 @@ export class PostgresTransactionReads {
     const ids = chosenAccounts(await ownedAccounts(tx, userId), query.accounts);
     if (ids === 'notFound') return 'notFound';
     const uncategorized = await uncategorizedIn(tx, userId, monthOf(query.today));
-    if (ids.length === 0) return { entries: [], uncategorized, counts: { all: 0, uncategorized: 0, pending: 0 } };
+    if (ids.length === 0) return { entries: [], uncategorized, counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 } };
     return { entries: await pageOf(tx, userId, ids, query), uncategorized, counts: await countsOf(tx, userId, ids, query) };
   }
 }

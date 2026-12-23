@@ -153,6 +153,7 @@ test('every JSON request body is required with its schema and every body-less wr
       'PATCH /api/depots/:id',
       'POST /api/categories',
       'PATCH /api/categories/:id',
+      'PATCH /api/categories/sorting',
       'PUT /api/categories/assignments',
       'POST /api/manual-banks',
       'PATCH /api/manual-banks/:id',
@@ -201,6 +202,13 @@ function pageKeys(page: ViewPage): string {
 
 test('the preference change body lists the seven preferences and no other key', () => {
   expect(closedKeys(requestSchema('PATCH /api/preferences'))).toBe(`object false ${Object.keys(defaultPreferences).sort().join(',')}`);
+});
+
+test('an assignment takes the source of an automatic category, never that of the user', () => {
+  const body = requestSchema('PUT /api/categories/assignments');
+  expect(closedKeys(body)).toBe('object false bookings,categoryId,source');
+  expect(body?.required).toEqual(['bookings', 'categoryId']);
+  expect(body?.properties?.source?.enum).toEqual(['payee', 'model']);
 });
 
 test('the view options body is the closed dashboard, categories or forecast object, not a free-form object', () => {
@@ -295,6 +303,10 @@ test('every route has a summary, its path and query parameters, and a success an
       }
       if (route === 'GET /api/export/bookings' && status === '200') {
         expect(response.content).toEqual({ 'text/csv': { schema: { type: 'string' } } });
+        continue;
+      }
+      if (route === 'POST /api/categories/sorting/run' && status === '202') {
+        expect(response.content).toBeUndefined();
         continue;
       }
       if (status !== '204')

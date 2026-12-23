@@ -142,8 +142,9 @@ test.describe('assigning categories', () => {
       .click();
     await picker(page, 'Rent November').click();
     await combobox(page).getByRole('option', { name: 'Groceries' }).click();
-    // Rent November has a category now: it leaves the No category list.
+    // Rent November has a category now: it leaves the No category list, and the row below takes its place and the focus.
     await expect(rowOf(page, 'Rent November')).toHaveCount(0);
+    await expect(picker(page, 'Refund Testshop Online')).toBeFocused();
 
     await toast(page).getByRole('button', { name: 'Undo' }).click();
     await expect.poll(() => puts(writes).length).toBe(2);

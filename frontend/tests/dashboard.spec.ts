@@ -1198,7 +1198,11 @@ test.describe('banks and accounts', () => {
 test.describe('recent transactions', () => {
   const recentCard = (page: Page) => main(page).getByRole('region', { name: 'Recent transactions' });
   const netWorthHeading = (page: Page) => main(page).getByRole('heading', { name: 'Net worth', level: 2 });
-  const noTransactions: TransactionsResponse = { transactions: [], uncategorized: 0, counts: { all: 0, uncategorized: 0, pending: 0 } };
+  const noTransactions: TransactionsResponse = {
+    transactions: [],
+    uncategorized: 0,
+    counts: { all: 0, uncategorized: 0, automatic: 0, pending: 0 },
+  };
 
   /** Serves `answer` and counts how often the page reads it. */
   function countedTransactions(answer: TransactionsResponse = fixtureTransactions) {

@@ -1,0 +1,21 @@
+[project]
+name = "fylgja-ml"
+version = "0.0.0"
+description = "Fylgja's category model, started by the backend for one run at a time"
+requires-python = "==3.13.*"
+dependencies = ["numpy==2.5.5", "scikit-learn==1.10.0"]
+
+[dependency-groups]
+dev = ["ruff==0.17.4"]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+# The backend starts Python with -B, so an environment without bytecode would compile scikit-learn again in every run.
+compile-bytecode = true
+
+[tool.ruff]
+required-version = "==0.17.4"
+line-length = 140

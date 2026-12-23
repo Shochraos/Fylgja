@@ -1,15 +1,17 @@
-import { CircleCheckIcon, ClockIcon, ReceiptTextIcon, SearchXIcon } from 'lucide-react';
+import { CircleCheckIcon, ClockIcon, ReceiptTextIcon, SearchXIcon, TagsIcon } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { SelectionGoalActions } from '@/components/goals/SelectionGoalActions';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useArrival } from '@/hooks/use-arrival';
+import { useRowFocus } from '@/hooks/use-row-focus';
 import { reasonOf } from '@/lib/api-errors';
-import { type AssignedRow, useCategoryAssignment } from '@/lib/assignment-undo';
+import { assignedRow, useCategoryAssignment } from '@/lib/assignment-undo';
 import { messageFor } from '@/lib/auth-messages';
 import { atStep, transactionPageSizes } from '@/lib/card-layout/card-steps';
 import {
+  automaticSource,
   type BookedEntry,
   type Category,
   type TransactionFilter,
@@ -162,16 +164,6 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
   useEffect(() => {
     if (sorting) onSortingStarted();
   }, [sorting, onSortingStarted]);
-  // After Undo: the first restored row's picker (the one shown at this width), or the heading when that row is not listed.
-  const focusRestored = ([first]: readonly string[]) => {
-    const pickers =
-      first === undefined
-        ? []
-        : heading.current?.closest('section')?.querySelectorAll<HTMLElement>(`[data-booking="${CSS.escape(first)}"]`);
-    const picker = [...(pickers ?? [])].find((element) => element.checkVisibility());
-    (picker ?? heading.current)?.focus();
-  };
-  const assignment = useCategoryAssignment(categories.data?.categories ?? [], focusRestored);
   const answer = transactions.data;
   const total = answer?.counts[filter];
   const fresh = answer !== undefined && !transactions.isPlaceholderData;
@@ -186,23 +178,36 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
   const listed = answer !== undefined && categories.data !== undefined && tagging !== undefined;
   // An empty list waiting for its page (a page past the end) shows the skeleton.
   const awaiting = total !== undefined && total > 0;
+  const booked = (answer?.transactions ?? []).filter((entry) => entry.kind === 'booked');
+  // A page past the end shows no rows until the last page is read, so the focus waits.
+  const rowless = !listed || (answer.transactions.length === 0 && awaiting);
+  const rowFocus = useRowFocus(heading, rowless ? undefined : booked.map(({ id }) => id));
+  const assignment = useCategoryAssignment(categories.data?.categories ?? [], rowFocus.focusFirst);
   // The not synced empty state names the synced days itself; the warning line sits only above rows or a filter's own empty text.
   const notSyncedEmpty = filter === 'all' && search.trim() === '' && covered.state === 'partial';
   const warns = listed && (answer.transactions.length > 0 || (!awaiting && !notSyncedEmpty));
 
   // The ticked booked rows of this page, as they were before any assignment.
-  const ticked: AssignedRow[] = (answer?.transactions ?? []).flatMap((entry) =>
-    entry.kind === 'booked' && selected.has(entry.id) ? [{ id: entry.id, categoryId: entry.categoryId }] : [],
-  );
+  const ticked = booked.filter(({ id }) => selected.has(id));
+  const tickedRows = ticked.map(assignedRow);
+  const automatic = tickedRows.filter(({ source }) => automaticSource(source) !== undefined);
   const clearSelection = () => {
     setSelected(new Set());
     heading.current?.focus();
   };
-  const pickOne = (entry: BookedEntry, category: Category | null) => {
-    if ((category?.id ?? null) === entry.categoryId) return;
-    void assignment.move([{ id: entry.id, categoryId: entry.categoryId }], category);
+  // A write on one row can take its control away, and with a filter the row too.
+  const confirmOne = (entry: BookedEntry) => {
+    rowFocus.follow(entry.id, assignment.confirm([assignedRow(entry)]));
   };
-  const createOne = (entry: BookedEntry, name: string) => void assignment.create([{ id: entry.id, categoryId: entry.categoryId }], name);
+  const pickOne = (entry: BookedEntry, category: Category | null) => {
+    if ((category?.id ?? null) === entry.categoryId) {
+      // Choosing the category that an automatic row already has confirms it (ruling 19).
+      if (automaticSource(entry.categorySource) !== undefined) confirmOne(entry);
+      return;
+    }
+    rowFocus.follow(entry.id, assignment.move([assignedRow(entry)], category));
+  };
+  const createOne = (entry: BookedEntry, name: string) => rowFocus.follow(entry.id, assignment.create([assignedRow(entry)], name));
   // A bulk assignment that went through clears the selection; the bar goes, so the focus moves to the heading.
   const afterBulk = (outcome: { readonly failed: number } | null) => {
     if (outcome !== null && outcome.failed === 0) clearSelection();
@@ -232,19 +237,12 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
             count={ticked.length}
             categories={categories.data.categories}
             busy={assignment.busy}
-            onPick={(category) => void assignment.move(ticked, category).then(afterBulk)}
-            onCreate={(name) => void assignment.create(ticked, name).then(afterBulk)}
+            onPick={(category) => void assignment.move(tickedRows, category).then(afterBulk)}
+            onCreate={(name) => void assignment.create(tickedRows, name).then(afterBulk)}
+            onConfirm={automatic.length === 0 ? null : () => void assignment.confirm(automatic).then(afterBulk)}
             onClear={clearSelection}
           >
-            {tagging ? (
-              <SelectionGoalActions
-                tagging={tagging}
-                bookings={(answer?.transactions ?? []).flatMap((entry) =>
-                  entry.kind === 'booked' && selected.has(entry.id) ? [entry] : [],
-                )}
-                onDone={clearSelection}
-              />
-            ) : null}
+            {tagging ? <SelectionGoalActions tagging={tagging} bookings={ticked} onDone={clearSelection} /> : null}
           </BulkActionBar>
         )}
       </div>
@@ -270,8 +268,10 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
               onSelect={setSelected}
               onPick={pickOne}
               onCreate={createOne}
+              onConfirm={confirmOne}
+              saving={assignment.saving}
               tagging={tagging}
-              onFocusRow={(booking) => focusRestored([booking])}
+              onFocusRow={(booking) => rowFocus.focusFirst([booking])}
               compact={compact}
               today={today}
               stale={transactions.isPlaceholderData}
@@ -333,6 +333,8 @@ function NoEntries({ filter, search, period, coverage: covered, range, today }: 
   switch (filter) {
     case 'uncategorized':
       return <EmptyBlock icon={<CircleCheckIcon aria-hidden="true" strokeWidth={1.75} />} title="Every booking has a category" />;
+    case 'automatic':
+      return <EmptyBlock icon={<TagsIcon aria-hidden="true" strokeWidth={1.75} />} title="No automatic categories" />;
     case 'pending':
       return <EmptyBlock icon={<ClockIcon aria-hidden="true" strokeWidth={1.75} />} title="No pending entries" />;
     case 'all':

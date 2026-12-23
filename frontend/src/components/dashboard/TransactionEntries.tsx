@@ -30,6 +30,8 @@ interface TransactionEntriesProps {
   readonly titles?: ReadonlyMap<string, string>;
   /** Whether long text wraps in full; otherwise a title takes one line and the line below it two. */
   readonly wrapText?: boolean;
+  /** What stands below a row's text, such as a suggested category; `null` for nothing. */
+  readonly below?: (entry: Entry) => ReactNode;
   /** Classes of the list, for a place whose padding differs from a card's. */
   readonly className?: string;
 }
@@ -42,6 +44,7 @@ export function TransactionEntries({
   showDay = true,
   titles,
   wrapText = false,
+  below,
   className,
 }: TransactionEntriesProps) {
   if (entries.length === 0) {
@@ -63,6 +66,7 @@ export function TransactionEntries({
           showAccount={showAccount}
           showDay={showDay}
           wrapText={wrapText}
+          below={below?.(entry) ?? null}
         />
       ))}
     </ul>
@@ -100,9 +104,10 @@ interface EntryRowProps {
   readonly showAccount: boolean;
   readonly showDay: boolean;
   readonly wrapText: boolean;
+  readonly below: ReactNode;
 }
 
-function EntryRow({ entry, title, names, showAccount, showDay, wrapText }: EntryRowProps) {
+function EntryRow({ entry, title, names, showAccount, showDay, wrapText, below }: EntryRowProps) {
   const titleId = useId();
   const locale = useLocale();
   const signed = useShownChange();
@@ -148,6 +153,7 @@ function EntryRow({ entry, title, names, showAccount, showDay, wrapText }: Entry
               )}
             </ItemDescription>
           )}
+          {below === null ? null : <div className="mt-1 flex">{below}</div>}
         </ItemContent>
         <ItemActions>
           {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}

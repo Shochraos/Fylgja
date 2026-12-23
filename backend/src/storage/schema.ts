@@ -23,6 +23,7 @@ import { bankKinds, entryKinds } from '../banking/listed-entry';
 import { readKinds } from '../banking/read-kind';
 import { runKinds } from '../banking/run-kind';
 import { builtInCategories, maxHue } from '../categories/category-rules';
+import { assignmentSources, sortingModels } from '../categories/sorting-kinds';
 import { eventRepeats, spendingBases } from '../forecast/forecast-types';
 import { goalKinds, maxGoalAmount, tagSources } from '../goals/goal-kinds';
 import { manualAccountKinds } from '../manual-accounts/manual-account-kind';
@@ -445,9 +446,11 @@ export const bookingCategories = pgTable(
       .notNull()
       .references(() => bookings.id, { onDelete: 'cascade' }),
     categoryId: uuid('category_id').notNull(),
+    source: text('source', { enum: assignmentSources }).notNull().default('user'),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.bookingId] }),
+    check('booking_categories_source_check', sql`${table.source} in (${quotedList(assignmentSources)})`),
     foreignKey({
       name: 'booking_categories_category_fk',
       columns: [table.categoryId, table.userId],
@@ -456,6 +459,59 @@ export const bookingCategories = pgTable(
     index('booking_categories_category_id_idx').on(table.categoryId),
     index('booking_categories_booking_id_idx').on(table.bookingId),
   ],
+);
+
+export const categorySuggestions = pgTable(
+  'category_suggestions',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bookingId: text('booking_id')
+      .notNull()
+      .references(() => bookings.id, { onDelete: 'cascade' }),
+    categoryId: uuid('category_id').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.bookingId] }),
+    foreignKey({
+      name: 'category_suggestions_category_fk',
+      columns: [table.categoryId, table.userId],
+      foreignColumns: [categories.id, categories.userId],
+    }).onDelete('cascade'),
+    index('category_suggestions_category_id_idx').on(table.categoryId),
+    index('category_suggestions_booking_id_idx').on(table.bookingId),
+  ],
+);
+
+/** The bookings whose automatic category the user changed or removed, which get none again. */
+export const categoryRefusals = pgTable(
+  'category_refusals',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bookingId: text('booking_id')
+      .notNull()
+      .references(() => bookings.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.bookingId] }), index('category_refusals_booking_id_idx').on(table.bookingId)],
+);
+
+/** The user's switch for automatic categories and the outcome of their last run. No row means switched on and never run. */
+export const categorySorting = pgTable(
+  'category_sorting',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    enabled: boolean('enabled').notNull().default(true),
+    ranAt: timestamptz('ran_at'),
+    model: text('model', { enum: sortingModels }),
+    setCount: integer('set_count').notNull().default(0),
+    suggestedCount: integer('suggested_count').notNull().default(0),
+  },
+  (table) => [check('category_sorting_model_check', sql`${table.model} in (${quotedList(sortingModels)})`)],
 );
 
 const maxAmount = sql.raw(String(maxAmountMagnitude));

@@ -10,7 +10,15 @@ type Job = {
   'runs-on'?: string;
   permissions?: unknown;
   services?: { postgres?: { image?: string } };
-  steps?: { name?: string; run?: string; if?: string; env?: Record<string, string> }[];
+  steps?: {
+    name?: string;
+    uses?: string;
+    with?: Record<string, unknown>;
+    run?: string;
+    if?: string;
+    env?: Record<string, string>;
+    'working-directory'?: string;
+  }[];
 };
 
 const workflows = fileURLToPath(new URL('../../../.github/workflows/', import.meta.url));
@@ -26,6 +34,9 @@ const composeImage = (
   }
 ).services.postgres.image;
 const containerJobs = ['docker', 'podman'];
+const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
+const askCategoryModel = `-c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.categories' < ml/tests/category-request.json)"`;
+const seeThreeAnswers = `jq -e '.answers | length == 3' <<<"$answer"`;
 const stepsOf = (name: string) => workflow.jobs[name]?.steps ?? [];
 const runOf = (name: string, step: string) => stepsOf(name).find((item) => item.name === step)?.run ?? '';
 const linesOf = (name: string, step: string) => runOf(name, step).split('\n');
@@ -112,6 +123,22 @@ test('the backend job runs the tests and the synthetic verifier against the Post
   const url = new URL(testStep?.env?.FYLGJA_TEST_DATABASE_URL ?? 'invalid:');
   expect(url.protocol).toBe('postgres:');
   expect(`${url.hostname}:${url.port}`).toBe('127.0.0.1:5432');
+  expect(testStep?.env?.ML_PYTHON).toBe(`${expression('github.workspace')}/ml/.venv/bin/python`);
+});
+
+test('the backend job checks the Python part in its locked environment before the backend tests use it', () => {
+  const steps = stepsOf('backend');
+  const setup = steps.findIndex((step) => step.uses === 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951');
+  expect(steps[setup]?.with).toEqual({ version: '0.13.7', 'python-version': '3.13', 'enable-cache': false });
+  const python = steps.filter((step) => step['working-directory'] === 'ml');
+  expect(python.map((step) => step.run)).toEqual([
+    'uv sync --locked',
+    'uv run --locked ruff format --check .',
+    'uv run --locked ruff check .',
+    'uv run --locked python -m unittest discover -s tests -t .',
+  ]);
+  expect(steps.slice(setup + 1, setup + 1 + python.length)).toEqual(python);
+  expect(steps.findIndex((step) => step.name === 'Run backend tests')).toBeGreaterThan(setup + python.length);
 });
 
 describe.each(containerJobs)('the %s job', (name) => {
@@ -182,6 +209,16 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(run).not.toMatch(/\bcat\b|--verbose|--trace|\bset -[a-z]*x|\bcurl\b[^\n]* -[a-zA-Z]*v\b/);
   });
 
+  test('asks the category model right after the image is built and gets every answer', () => {
+    const names = stepsOf(name).map((step) => step.name);
+    expect(names.indexOf('Ask the category model in the image')).toBe(names.indexOf('Build the image') + 1);
+    expect(linesOf(name, 'Ask the category model in the image').filter((line) => line !== '')).toEqual([
+      'set -euo pipefail',
+      `answer="$(${name} compose run --rm -T --no-deps --entrypoint sh app ${askCategoryModel}`,
+      seeThreeAnswers,
+    ]);
+  });
+
   test('starts the API server on the empty database right after the image checks and sees no account after setup', () => {
     const names = stepsOf(name).map((step) => step.name);
     const before = name === 'docker' ? 'Verify synthetic FinTS in the image' : 'Start the PostgreSQL container';
@@ -237,6 +274,7 @@ describe.each(containerJobs)('the %s job', (name) => {
     expect(runOf(name, steps[2] ?? '')).toContain(
       `test "$(${name} compose exec -T app stat -c '%u:%g' /config/config.yaml)" = 99:100\ntest -d user-postgres/18`,
     );
+    expect(runOf(name, steps[2] ?? '')).toContain(`answer="$(${name} compose exec -T app sh ${askCategoryModel}\n${seeThreeAnswers}`);
   });
 
   test('starts its own PostgreSQL server from the pinned image with the password passed through the environment', () => {
@@ -249,7 +287,6 @@ describe.each(containerJobs)('the %s job', (name) => {
   });
 });
 
-const expression = (inner: string) => ['$', '{{ ', inner, ' }}'].join('');
 const job = (step: string) => `jobs:\n  backend:\n    steps:\n      ${step}`;
 
 describe('workflow guard matchers', () => {

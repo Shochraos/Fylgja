@@ -16,7 +16,7 @@ On a phone:
 
 ## Categories
 
-![The Categories page: spending by category as a donut chart, the transactions table and the category manager](categories.png)
+![The Categories page: spending by category as a donut chart, the transactions table with an automatic and a suggested category, the category manager and the switch for automatic categories](categories.png)
 
 ## Forecast
 

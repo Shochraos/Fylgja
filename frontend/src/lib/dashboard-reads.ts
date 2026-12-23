@@ -27,6 +27,8 @@ export const spendingQueryKey = ['spending'] as const;
 export const forecastQueryKey = ['forecast'] as const;
 /** The savings goals (`goal-reads.ts`): their figures follow bookings, balances and manual entries. */
 export const goalsQueryKey = ['goals'] as const;
+/** Automatic categories (`category-sorting.ts`): a sync can end while its sorting still runs. */
+export const categorySortingQueryKey = ['category-sorting'] as const;
 
 /**
  * Every read that depends on the tracked items and their bookings; a finished bank run,
@@ -42,6 +44,7 @@ export const dashboardQueryRoots = [
   spendingQueryKey,
   forecastQueryKey,
   goalsQueryKey,
+  categorySortingQueryKey,
 ] as const;
 
 /** What the net-worth figures count: depots, and credit cards subtracted. */

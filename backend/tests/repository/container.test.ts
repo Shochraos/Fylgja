@@ -6,7 +6,9 @@ import { deriveSessionKey } from '../../src/crypto/session-key';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (name: string) => readFileSync(`${root}${name}`, 'utf8');
 const pinnedPostgres = 'postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71';
-const pinnedBun = 'oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a';
+const pinnedBun = 'oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4';
+const pinnedUv = 'ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490';
+const installPython = 'apt-get update && apt-get install --yes --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*';
 
 interface Service {
   image?: string;
@@ -99,12 +101,14 @@ describe('docker-compose.yml', () => {
 describe('Dockerfile', () => {
   const instructions = dockerInstructions();
   const of = (keyword: string) => instructions.filter((item) => item.keyword === keyword).map((item) => item.args);
-  const finalStage = instructions.map((item) => item.keyword).lastIndexOf('FROM');
-  const buildStage = instructions.slice(0, finalStage);
-  const imageStage = instructions.slice(finalStage);
+  const stageStarts = instructions.flatMap((item, index) => (item.keyword === 'FROM' ? [index] : []));
+  const [frontendStage = [], mlStage = [], imageStage = []] = stageStarts.map((start, stage) =>
+    instructions.slice(start, stageStarts[stage + 1]),
+  );
+  const argsIn = (stage: typeof instructions, keyword: string) => stage.filter((item) => item.keyword === keyword).map((item) => item.args);
 
-  test('builds the frontend and the image on the pinned Bun image', () => {
-    expect(of('FROM')).toEqual([`${pinnedBun} AS frontend-build`, pinnedBun]);
+  test('builds the frontend, the Python environment and the image on the pinned Bun image', () => {
+    expect(of('FROM')).toEqual([`${pinnedBun} AS frontend-build`, `${pinnedBun} AS ml-build`, pinnedBun]);
   });
 
   test('installs locked production dependencies after copying the patch', () => {
@@ -117,15 +121,48 @@ describe('Dockerfile', () => {
     expect(patches).toBeLessThan(install);
   });
 
-  test('builds the frontend from its lockfile in its own stage and ships only the built dist, named by FRONTEND_DIR', () => {
-    const runs = buildStage.filter((item) => item.keyword === 'RUN').map((item) => item.args);
-    expect(runs).toEqual(['bun install --no-env-file --frozen-lockfile --ignore-scripts', 'bun run --no-env-file build']);
-    expect(buildStage.filter((item) => item.keyword === 'COPY').every((item) => item.args.startsWith('frontend'))).toBe(true);
-    const fromBuild = imageStage.filter((item) => item.keyword === 'COPY' && item.args.startsWith('--from='));
-    expect(fromBuild.map((item) => item.args)).toEqual(['--from=frontend-build /build/frontend/dist ./frontend']);
-    expect(imageStage.some((item) => item.keyword === 'COPY' && /^frontend/.test(item.args))).toBe(false);
-    expect(of('WORKDIR').at(-1)).toBe('/app');
-    expect(of('ENV')).toEqual(['FRONTEND_DIR=/app/frontend']);
+  test('builds the frontend from its lockfile in its own stage', () => {
+    expect(argsIn(frontendStage, 'RUN')).toEqual([
+      'bun install --no-env-file --frozen-lockfile --ignore-scripts',
+      'bun run --no-env-file build',
+    ]);
+    expect(argsIn(frontendStage, 'COPY')).toEqual(['frontend/package.json frontend/bun.lock ./', 'frontend ./']);
+  });
+
+  test('builds the locked Python environment in its own stage with the pinned uv and makes it readable there', () => {
+    expect(argsIn(mlStage, 'COPY')).toEqual([
+      `--from=${pinnedUv} /uv /usr/local/bin/uv`,
+      'ml/pyproject.toml ml/uv.lock ./',
+      'ml/src ./src',
+    ]);
+    expect(argsIn(mlStage, 'RUN')).toEqual([
+      installPython,
+      'UV_PROJECT_ENVIRONMENT=/app/ml UV_PYTHON=/usr/bin/python3 UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --no-editable --compile-bytecode',
+      'find /app/ml -type d -name tests -prune -exec rm -rf {} +',
+      'chmod -R a+rX /app/ml',
+    ]);
+    expect(mlStage.at(-1)).toEqual({ keyword: 'RUN', args: 'chmod -R a+rX /app/ml' });
+  });
+
+  test('ships only the built frontend and the built Python environment, each named by its variable', () => {
+    expect(argsIn(imageStage, 'COPY')).toEqual([
+      'backend/package.json backend/bun.lock ./',
+      'backend/patches ./patches',
+      'backend/src ./src',
+      'backend/scripts ./scripts',
+      'backend/drizzle ./drizzle',
+      '--from=frontend-build /build/frontend/dist ./frontend',
+      '--from=ml-build /app/ml ./ml',
+    ]);
+    expect(argsIn(imageStage, 'WORKDIR')).toEqual(['/app']);
+    expect(of('ENV')).toEqual(['FRONTEND_DIR=/app/frontend', 'ML_PYTHON=/app/ml/bin/python']);
+  });
+
+  test("installs the distribution's Python before it copies the app", () => {
+    const python = imageStage.findIndex((item) => item.keyword === 'RUN' && item.args === installPython);
+    expect(imageStage.filter((item) => item.args.includes('apt-get'))).toHaveLength(1);
+    expect(python).toBeGreaterThan(-1);
+    expect(python).toBeLessThan(imageStage.findIndex((item) => item.keyword === 'COPY'));
   });
 
   test('runs the API server as the bun user on port 8080', () => {
@@ -144,13 +181,15 @@ describe('Dockerfile', () => {
     expect(config).toBe(user - 1);
   });
 
-  test('makes the copied app files readable for any user while root keeps them', () => {
-    const lastCopy = instructions.map((item) => item.keyword).lastIndexOf('COPY');
-    const user = instructions.findIndex((item) => item.keyword === 'USER');
-    const chmod = instructions.findIndex((item) => item.keyword === 'RUN' && item.args === 'chmod -R a+rX /app');
-    expect(chmod).toBeGreaterThan(lastCopy);
-    expect(chmod).toBeLessThan(user);
-    expect(of('COPY').some((args) => args.includes('--chown'))).toBe(false);
+  test('makes the copied app files readable for any user while root keeps them, without storing the Python environment again', () => {
+    const chmod = imageStage.findIndex((item) => item.keyword === 'RUN' && item.args === 'chmod -R a+rX /app');
+    const copies = imageStage.flatMap((item, index) => (item.keyword === 'COPY' ? [index] : []));
+    const afterChmod = copies.filter((index) => index > chmod).map((index) => imageStage[index]?.args);
+    expect(chmod).toBeGreaterThan(-1);
+    expect(chmod).toBeLessThan(imageStage.findIndex((item) => item.keyword === 'USER'));
+    expect(imageStage.filter((item) => item.args.includes('chmod'))).toHaveLength(1);
+    expect(afterChmod).toEqual(['--from=ml-build /app/ml ./ml']);
+    expect(of('COPY').some((args) => /--ch(?:own|mod)/.test(args))).toBe(false);
   });
 });
 
@@ -168,14 +207,30 @@ test('.dockerignore adds back only what the image needs and keeps secrets, agent
     '!backend/scripts/',
     '!backend/src/',
     '!frontend/',
+    '!ml/pyproject.toml',
+    '!ml/src/',
+    '!ml/uv.lock',
   ]);
   for (const entry of ['frontend/dist', 'frontend/tests', 'frontend/test-results', 'frontend/playwright-report', 'frontend/.tanstack']) {
     expect(lines.indexOf(entry)).toBeGreaterThan(lines.indexOf('!frontend/'));
   }
-  for (const entry of ['.git', '.hermes', '.superpowers', '.env', 'node_modules', 'result', '**/.env', '**/.env.*', '**/node_modules']) {
+  for (const entry of [
+    '.git',
+    '.hermes',
+    '.superpowers',
+    '.env',
+    'node_modules',
+    'result',
+    '**/.env',
+    '**/.env.*',
+    '**/node_modules',
+    '**/__pycache__',
+  ]) {
     expect(lines).toContain(entry);
   }
-  expect(lines.lastIndexOf('**/.env')).toBeGreaterThan(lines.map((line) => line.startsWith('!')).lastIndexOf(true));
+  for (const entry of ['**/.env', '**/__pycache__']) {
+    expect(lines.lastIndexOf(entry)).toBeGreaterThan(lines.map((line) => line.startsWith('!')).lastIndexOf(true));
+  }
 });
 
 describe('.env files', () => {

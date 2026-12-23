@@ -1,9 +1,10 @@
 # Architecture
 
-This guide describes the modules of the backend and the web app, the stores and their locks, the container image and CI. The [README](../README.md#architecture) gives the short overview. Read the section for the area you change, and update it in the same change when the description stops being accurate.
+This guide describes the modules of the backend, the Python part and the web app, the stores and their locks, the container image and CI. The [README](../README.md#architecture) gives the short overview. Read the section for the area you change, and update it in the same change when the description stops being accurate.
 
 - **Bank access:** [bank sync rules](#bank-sync-rules), [FinTS connector](#fints-connector), [bank login runs and the scheduled sync](#bank-login-runs-and-the-scheduled-sync), [bank export imports](#bank-export-imports).
 - **Data:** [PostgreSQL storage](#postgresql-storage) with the [lock order](#lock-order), [rule modules without I/O](#rule-modules-without-io), [app settings](#app-settings).
+- **Automatic categories:** [sorting runs and the Python part](#automatic-categories).
 - **Interfaces:** [API server](#api-server), [web app](#web-app).
 - **Delivery:** [verifier and tests](#verifier-and-tests), [container image and Compose](#container-image-and-compose), [CI, publishing and the flake](#ci-publishing-and-the-flake).
 
@@ -65,27 +66,29 @@ Rules for API bank logins:
 
 ### Lock order
 
-Writes that lock rows of several tables take their blocking locks in one order, so that two of them do not deadlock. The category store, the share store, account removal, re-attach, `postgres-user-admin.ts`, `postgres-user-deletion.ts` and `postgres-login-deletion.ts` follow it, with the exceptions below:
+Writes that lock rows of several tables take their blocking locks in one order, so that two of them do not deadlock. The category store, the sorting store, the share store, account removal, re-attach, `postgres-user-admin.ts`, `postgres-user-deletion.ts` and `postgres-login-deletion.ts` follow it, with the exceptions below:
 
 1. The per-user tracking lock (`trackingLockQuery`)
 2. `users` by id
 3. `bank_logins` by id
-4. The category
+4. Categories by id
 5. Item rows by id
 6. Access rows
 7. Savings goals by id
 8. Bookings
 9. Category assignments
 10. Goal tags, then goal rejections
+11. Category suggestions, then category refusals
 
 Rules within that order:
 
 - Category assignment and goal tagging lock the caller's owner rows `for share`. Before that they lock the accounts through a join on those rows, as goal creation and goal changes do, so a request on an account the caller does not own locks nothing of it.
-- Category assignments and all goal writes take the caller's `users` row `for no key update` first, so those of one user run one after another, and a share change or a removal waits for one of them at most.
+- The store of a sorting run and the switch for automatic categories take the locks of `postgres-sorting-locks.ts`: the `users` row, all the user's categories, every bank account they own, and then their owner rows on these. A run stores only bookings on accounts whose owner row it holds.
+- Category assignments, sorting writes and all goal writes take the caller's `users` row `for no key update` first, so those of one user run one after another, and a share change or a removal waits for one of them at most.
 - A share change or a revoke locks the access row of the user it concerns `for update`, and the removal of an account locks all access rows of that account `for update`.
-- `postgres-user-admin.ts` locks the admins and the user it changes. A change of admin rights or of the disabled state takes `for no key update`. It does not wait for writes that hold a user's row `for key share`, such as a category change or a share, and takes its turn with the goal writes and assignments of these users.
+- `postgres-user-admin.ts` locks the admins and the user it changes. A change of admin rights or of the disabled state takes `for no key update`. It does not wait for writes that hold a user's row `for key share`, such as a category change or a share, and takes its turn with the goal writes, assignments and sorting writes of these users.
 - A user deletion first disables the user in a transaction of its own, which ends their sessions. It then takes the same rows `for update`, and that lock serializes the deletions. This module is the only caller of `postgres-user-deletion.ts`.
-- `postgres-booking-locks.ts` holds the locks an assignment and a goal tag take on the bookings, their accounts and the user's owner rows on them. `postgres-assignment-locks.ts` locks a category's assignments with their accounts and bookings.
+- `postgres-booking-locks.ts` holds the locks an assignment and a goal tag take on the bookings, their accounts and the user's owner rows on them. `postgres-assignment-locks.ts` locks a category's assignments and suggestions with their accounts and bookings.
 - `postgres-account-owner-locks.ts` locks accounts and then their access rows once, in id order, for removal and deletion.
 
 Exceptions:
@@ -95,7 +98,7 @@ Exceptions:
 - **The deletion of an account** reaches the savings goals last, when it clears their account column.
 - **The end of an ownership** that keeps the account changes all goals of the user on that account in one statement, not by id.
 - **The deletion of a login or a user** locks the depot rows after the account access rows and detaches joint accounts one after the other.
-- **The deletion of a user** also locks accounts again after the bookings, then deletes the user's manual accounts, and last the `users` row. That cascade removes their categories, goals and remaining access rows and clears `granted_by` on the rows they granted.
+- **The deletion of a user** also locks accounts again after the bookings, then deletes the user's manual accounts, and last the `users` row. That cascade removes their categories, goals, sorting state and remaining access rows and clears `granted_by` on the rows they granted.
 
 **Savings goals** (`postgres-goal-locks.ts`) take their locks in this order:
 
@@ -115,9 +118,9 @@ A deletion of a goal locks the accounts of the goal and of its tagged and reject
 
 ### Transaction rules
 
-- **Read-only repeatable-read transactions:** the spending, transaction, booking export, manual account, goal, forecast and import-baseline reads each use one. The net worth reads use one for the accounts and one for the depots.
-- **Writes that need read committed** check it through `read-committed.ts`: first-run setup, session creation, the holder's ownership grant, credential save, Done, the bank-login change, category creation, the manual writes, share writes, tracking, item removal, user administration, login and user deletion, profile rename, the forecast settings writes, the savings goal writes and the settings writes.
-- **UUIDs:** the sharing, tracking, removal, manual-entry, user-admin, settings, export, profile-rename, forecast-settings and savings goal stores and the import reads lowercase incoming UUIDs before any comparison in JavaScript and any lock key. The bank-login stores require lowercase login IDs instead (`isStoredUuid` in `uuid-text.ts`).
+- **Read-only repeatable-read transactions:** the spending, transaction, booking export, manual account, goal, forecast and import-baseline reads, the input of a sorting run and the sorting state each use one. The net worth reads use one for the accounts and one for the depots.
+- **Writes that need read committed** check it through `read-committed.ts`: first-run setup, session creation, the holder's ownership grant, credential save, Done, the bank-login change, category creation and assignment, the sorting writes, the manual writes, share writes, tracking, item removal, user administration, login and user deletion, profile rename, the forecast settings writes, the savings goal writes and the settings writes.
+- **UUIDs:** the sharing, tracking, removal, manual-entry, user-admin, settings, export, profile-rename, forecast-settings, sorting and savings goal stores, the category assignment and the import reads lowercase incoming UUIDs before any comparison in JavaScript and any lock key. The bank-login stores require lowercase login IDs instead (`isStoredUuid` in `uuid-text.ts`).
 - **PostgreSQL errors** are matched by SQLSTATE and constraint in `postgres-errors.ts`.
 
 ### Database connection
@@ -178,7 +181,7 @@ The access tables `account_access`, `depot_access` and `manual_account_access` r
 | `postgres-shares.ts` | Lists, grants, changes and revokes access rows of an account, depot or manual account. `access/share-rules.ts` holds the roles per kind and the 20-row limit, `postgres-share-items.ts` the tables per kind. |
 | `postgres-shared-by.ts` | The granter of an access row as `sharedBy` in item reads and share listings. |
 | `postgres-ownership-rows.ts` | The holder's owner row on an account or depot that a read or tracking adds, granted in read committed only while the item still belongs to that login. |
-| `postgres-owner-data.ts` | Deletes what a user keeps on an account only as its owner: their category assignments, goal tags and goal rejections on its bookings, and the account of their goals on it. |
+| `postgres-owner-data.ts` | Deletes what a user keeps on an account only as its owner: their category assignments, category suggestions and refusals, goal tags and goal rejections on its bookings, and the account of their goals on it. |
 
 The share change, the revoke and `postgres-account-detach.ts` call `postgres-owner-data.ts` for every ownership that ends while the account stays. User deletion uses it for all of a user's booking rows.
 
@@ -186,9 +189,12 @@ The share change, the revoke and `postgres-account-detach.ts` call `postgres-own
 
 | Module | What it does |
 | --- | --- |
-| `postgres-categories.ts` | Each user's categories and booking assignments (`categories`, `booking_categories`). |
+| `postgres-categories.ts` | Each user's categories and booking assignments (`categories`, and `booking_categories` with the `source` of each). A choice by hand that changes or removes an automatic category records a refusal in `category_refusals`. An assignment with a source deletes it. |
+| `postgres-sorting-reads.ts` | What a sorting run decides on: the categories chosen by hand and the bookings without a category or a refusal, on accounts the user owns. Also the sorting state for the API, and the newest bank read or import. |
+| `postgres-sorting-writes.ts` | Stores a run, at most 1,000 rows per statement: it adds automatic categories, replaces the user's `category_suggestions` and records the outcome in `category_sorting`. It fails after 10 seconds of waiting for a lock, because the runs of all users go one after another. Also the switch, which deletes the suggestions when it goes off. |
+| `postgres-sorting-locks.ts` | The locks of both writes, see [Lock order](#lock-order). |
 | `postgres-spending-reads.ts` | Spending rows per month for the accounts a user owns. |
-| `postgres-transaction-reads.ts` | One page of the booked and pending entries of the accounts a user owns, chosen as `postgres-spending-reads.ts` chooses them. One SQL `union all` filters, orders and pages them, with the count per filter and the month's uncategorised count. |
+| `postgres-transaction-reads.ts` | One page of the booked and pending entries of the accounts a user owns, chosen as `postgres-spending-reads.ts` chooses them. One SQL `union all` filters, orders and pages them, with the source of each category, the suggestion, the count per filter and the month's uncategorised count. |
 | `pending-entry-day.ts` | Places every pending entry on today for both reads, whatever date the bank gave it. |
 | `pending-entry-account.ts` | Leaves the pending entries of an account that no bank login syncs out of both reads and of the net worth reads, because no sync replaces them any more. |
 | `postgres-booking-export.ts` | The booked bookings of the accounts a user owns or co-owns, with that user's own category names. |
@@ -272,6 +278,9 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `manual-accounts/reported-paid-in.ts` | Paid-in is reported only for securities. |
 | `categories/category-rules.ts` | Names, the hue range, the built-in Transfer category and the limits. |
 | `categories/spending.ts` | The net for a category, outgoing only for Uncategorized, Transfer left out, and the uncategorised inflow. |
+| `categories/sorting-kinds.ts` | Who set a category, what the model could do in a run, and the number of payees it needs. |
+| `categories/sorted-payees.ts` | What the categories chosen by hand say about payees: the known ones, and the model's examples. Also what the model sees of a booking. |
+| `categories/sorting-decisions.ts` | What a run sets and what it suggests, from the known payees and the model's answers. |
 
 ### Forecast (`forecast/`)
 
@@ -306,7 +315,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `payment-group.ts` | The payments of which the user's own tags hold two or more. |
 | `goal-rule.ts` | Which untagged booking goes to which goal, by the known groups and the forecast's typical amount. |
 
-`payments/payment-key.ts` says which bookings are payments of one kind: account, direction and normalised counterparty, else description. The forecast uses it, with its hash as entry ids, and so do the savings goals.
+`payments/payment-key.ts` says which bookings are payments of one kind: account, direction and normalised counterparty, else description. The forecast uses it, with its hash as entry ids, and so do the savings goals. Without the account it is the payee, by which automatic categories sort.
 
 ### Preferences and card layouts (`preferences/`)
 
@@ -358,7 +367,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 
 ## Bank login runs and the scheduled sync
 
-`backend/src/sync-jobs/` runs listing and sync jobs for API bank logins inside the server.
+`backend/src/sync-jobs/` runs listing and sync jobs for API bank logins inside the server. It also holds the [sorting runs](#automatic-categories).
 
 ### Runs
 
@@ -369,16 +378,17 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `login-job.ts` | Runs one job, see below. |
 | `login-stores.ts` | Loads the stores of one login for a run, recovery and the bank export import. |
 | `login-recovery.ts` | Closes an interrupted run. |
-| `goal-tagging.ts` | The `afterSync` of the app context: runs the goal rule for each owner of the login's accounts, one after the other, on one connection at a time. |
+| `after-sync.ts` | The `afterSync` of the app context: tags payments to goals, then sorts bookings. Neither stops when the other fails. |
+| `goal-tagging.ts` | Runs the goal rule for each owner of the login's accounts, one after the other, on one connection at a time. |
 | `run-trace-recorder.ts`, `run-trace.ts` | The debug trace of a run, see below. |
 
 **Waiting and stopping:** the runner lets further runs wait in start order while they count as running. On shutdown it waits for running runs, drops the waiting ones and starts none afterwards. It also lets the scheduled sync wait for one run.
 
 **One job** (`login-job.ts`):
 
-1. It records the start, opens the stored credentials, reads the FinTS product ID from the config store and loads the login's stores. When one of them is missing, the run ends without contacting the bank.
+1. Before a sync it asks for the newest stored bank read or import of any account; the sync goes on when that fails. It records the start, opens the stored credentials, reads the FinTS product ID from the config store and loads the login's stores. When one of them is missing, the run ends without contacting the bank.
 2. It runs the ING connection.
-3. After a sync that ends `complete` or `partial`, once the store has released the run's locks and connections, it calls the optional `afterSync` and swallows every failure in it.
+3. After a sync that ends `complete` or `partial`, once the store has released the run's locks and connections, it calls the optional `afterSync` with the newest read from step 1, and swallows every failure in it.
 4. It records the run as finished.
 5. When the app context has a debug sink, it hands the sink one block from `run-trace.ts` with the FinTS events that `run-trace-recorder.ts` collected: a header with the run's result, then the trace lines filtered by the run's reasons, each line prefixed `debug: `.
 
@@ -398,7 +408,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 
 ### Server entry
 
-`backend/scripts/serve.ts` always builds and starts the scheduler, without reading the config, and stops it before the server. With `--debug`, its only argument, it gives `createAppContext` a sink that writes each block to stdout in one write. Creating an app context never starts the scheduler.
+`backend/scripts/serve.ts` always builds and starts the scheduler, without reading the config, and stops it before the server. After the server it stops the category sorter, for which it waits at most 5 seconds, and then the login runner. With `--debug`, its only argument, it gives `createAppContext` a sink that writes each block to stdout in one write. Creating an app context never starts the scheduler.
 
 ## Bank export imports
 
@@ -432,6 +442,40 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 
 A run that holds the login answers `runInProgress`, a store `busy` answers `syncRunning`, and every other store failure answers `importFailed`.
 
+## Automatic categories
+
+The server sorts bookings in runs of one user each and starts the Python program in `ml/` when a run needs the model. The [API guide](api.md#automatic-categories) gives the rules.
+
+| Module under `backend/src/` | What it does |
+| --- | --- |
+| `sync-jobs/category-sorter.ts` | Queues the runs, after a sync or for older bookings, and remembers in memory which users have a run and whose last one failed. A sync waits at most 15 seconds for its runs. |
+| `sync-jobs/sorting-outcome.ts` | Decides one run: the questions for the model, and what to set and suggest. `scripts/check-categories.ts` uses it too. |
+| `ml/run-queue.ts` | Runs work one after the other for the whole process, because each piece may start Python. |
+| `ml/category-model.ts` | Writes the request and checks the answer against a strict schema. An answer that fails the check counts as none. |
+| `ml/python-call.ts` | Runs one Python module as a child process, see below. |
+| `ml/bounded-wait.ts` | Waits for work, but at most for a given time. |
+
+**One run:**
+
+1. It reads its input in one transaction. After a sync it ends here when the user has switched sorting off.
+2. It sorts by known payees. It asks the model about the rest only when the user has sorted enough payees and a booking is left to ask about. It holds no database connection meanwhile.
+3. It stores the result in one transaction, unless the server is stopping. It skips a booking or a category that has gone since the read, and a booking that the user has sorted or refused meanwhile.
+
+**The Python call** runs `$ML_PYTHON -I -B -m fylgja_ml.categories`:
+
+- The request goes to standard input and the answer comes from standard output, both as JSON. The arguments hold no booking text.
+- The environment holds only `PATH`, `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS`. Without that list, Bun would pass on the server's own environment with its secrets.
+- Standard error is discarded.
+- The server kills the program after 60 seconds, after 8 MiB of output, or when it stops itself. The same time limit and stop end the wait for output that a process of an ended program keeps open.
+- The program limits its own address space to 1.5 GiB, or keeps a lower limit from outside. When it needs more, it ends with an error and without an answer.
+- When the model does not answer, the server writes one fixed line to its own standard error, unless it is stopping or `ML_PYTHON` is unset.
+
+| Module under `ml/src/fylgja_ml/` | What it does |
+| --- | --- |
+| `categories.py` | Limits the memory, checks the request and writes the answer. |
+| `category_learner.py` | What counts of a booking (words, parts of words, direction, size of the amount), and the model: TF-IDF weights and a logistic regression from scikit-learn. |
+| `confidence_limits.py` | The set limit and the suggest limit, from the answers for payees held back in five groups by name. |
+
 ## API server
 
 `backend/src/http/` runs the API server that `backend/scripts/serve.ts` starts on Hono. Every route outside the public list pinned in `backend/tests/fixtures/api-routes.ts` and checked by `backend/tests/api/route-table.test.ts` needs a session, and an item the user cannot see answers the same 404 as a missing one.
@@ -443,7 +487,7 @@ A run that holds the login answers `runInProgress`, a store `busy` answers `sync
 | `server-settings.ts` | Reads the server's settings from the environment. |
 | `server-messages.ts` | The fixed start messages that the server and the verifier print. |
 | `server-app.ts` | The global middleware (request ID, no-store, secure headers, the access log, client address) and the 404/405/500 answers. |
-| `app-context.ts` | Builds the stores, the read-only `SettingsStore` over the config store, the process-local `LoginRunner` and the bank transport, which tests replace with the simulated bank. |
+| `app-context.ts` | Builds the stores, the read-only `SettingsStore` over the config store, the process-local `LoginRunner` and `CategorySorter`, the category model, and the bank transport, which tests replace with the simulated bank. |
 | `api.ts` | Mounts one chained sub-app per area (`*-routes.ts`, with zod schemas in `*-schemas.ts`) and exports `AppType` for `hc`. |
 | `frontend-pages.ts` | Loads the built frontend's `server/server.js` from `FRONTEND_DIR` and, after the API routes, hands only non-API `GET` and `HEAD` requests to it. |
 | `trusted-proxy.ts` | Takes the client address from `X-Forwarded-For` only on connections from a trusted proxy, and reads entries with brackets or a port. |
@@ -482,6 +526,7 @@ Setup, sign-in and registration pass `hashing-guard.ts` after their body checks:
 | `user-lookup-routes.ts` | `GET /api/users/lookup`, with `user-lookup-schemas.ts` and `username-input.ts`. |
 | `net-worth-routes.ts` | `GET /api/overview`, `GET /api/net-worth/history` and `GET /api/cash-balance`. |
 | `category-routes.ts` | `/api/categories`, including `PUT /api/categories/assignments`, for the user's own data. |
+| `category-sorting-routes.ts` | `/api/categories/sorting` and its `/run`, for the user's own data, with `category-sorting-schemas.ts`. `api.ts` mounts it before `category-routes.ts`, whose `/:id` would match `sorting`. |
 | `spending-routes.ts` | `GET /api/spending` and `GET /api/spending/monthly`, for the user's own data. `read-api/spending-reads.ts` and `spending-json.ts` build the responses. |
 | `transaction-routes.ts` | `GET /api/transactions` for the user's own accounts, with `transaction-schemas.ts`. `period-query.ts` holds the 366-day period rule it shares with `GET /api/spending`. |
 | `profile-routes.ts` | `PATCH /api/profile` and `/api/profile/photo`, with `profile-schemas.ts`. The upload is JSON base64. |
@@ -524,7 +569,9 @@ Setup, sign-in and registration pass `hashing-guard.ts` after their body checks:
 ## Verifier and tests
 
 - `backend/scripts/verify-fints.ts` runs the real reader against the simulated bank. Its last check (`scripts/support/api-check.ts`) uses a bank login through the API server on a scratch database: it adds, lists, tracks and syncs it, switches its automatic sync on for the next minute, ticks the scheduler at that minute, waits for its worker, and presses Done.
-- `backend/tests/` holds the offline suite.
+- `backend/scripts/check-categories.ts` sorts a user's own choices again, month by month, and prints how much of that was right. It writes nothing. `scripts/support/category-check.ts` walks through the months, and `category-history.ts` reads them, also from a database that has no `source` column yet.
+- `backend/tests/` holds the offline suite. Its tests of the real category model need `ML_PYTHON`.
+- `ml/tests/` holds the tests of the Python part and a synthetic request that CI also sends through the image.
 - `backend/patches/` holds the local `lib-fints` patch and its license.
 
 ## Web app
@@ -561,7 +608,7 @@ The frontend takes backend types only by `import type`: `AppType` from `backend/
 | Page | Components | Reads, writes and rules in `lib/` |
 | --- | --- | --- |
 | Dashboard | `components/dashboard/` | `dashboard-reads.ts`, `view-options.ts` |
-| Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (the assignment toasts and their Undo), `goal-tagging.ts`, `spending-flow.ts` |
+| Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (assigning, confirming and Undo with their toasts), `category-sorting.ts` (the switch and the runs of automatic categories), `goal-tagging.ts`, `spending-flow.ts` |
 | Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `day-transactions.ts`, and `dashboard-reads.ts` for the calendar's days; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `forecast-tile-line.ts`, `forecast-entry-keys.ts`, `forecast-currency.ts`, `forecast-amount-input.ts`, `return-input.ts`, `event-form.ts` and `event-occurrence.ts` |
 | Goals | `components/goals/` | `goal-reads.ts`, `goal-writes.ts`; without I/O `goal-accounts.ts`, `goal-form.ts` and `goal-figures.ts` |
 | Settings | `components/settings/` | See [Settings and administration](#settings-and-administration) |
@@ -624,7 +671,7 @@ These cards of `components/dashboard/` show data that another page or card shows
 | Account (`AccountCard.tsx`) | One owned bank account with the overview's balance (and its balance after pending while something is pending), and this month's balance line and newest entries from the dashboard's cash-balance and transactions reads for that account. |
 | Depot (`DepotCard.tsx`) | One depot of the overview, shared ones included (`lib/depot-card-depots.ts`), with the overview's value and the holdings of its newest statement. `lib/decimal-text.ts` formats their quantities from the decimal strings. |
 | Category (`CategoryCard.tsx`) | One of the user's own categories: this month's figure and the last six months, both from one `GET /api/spending/monthly`, with the Categories page's rules (`lib/spending-shape.ts`, `lib/spending-coverage.ts`) and its Over time chart for that category alone. |
-| To sort (`ToSortCard.tsx`) | Counts this month's bookings without a category from the transactions read, lists the newest five at its large size, and links to `/categories?filter=uncategorized`. |
+| To sort (`ToSortCard.tsx`) | Counts this month's bookings without a category from the transactions read, lists the newest five at its large size, each with its suggested category to accept, and links to `/categories?filter=uncategorized`. |
 | Spending this month (`MonthSpendingCard.tsx`) | Share and Ranking for the current month with the Categories page's stored options. It shares `hooks/use-period-spending.ts` (the period's figures), the donut, `SpendingRanking.tsx` (the ranking with its comparison read) and `NoSpending.tsx` with that page's `SpendingCharts.tsx`. |
 | Net worth forecast (`NetWorthForecastCard.tsx`) | The forecast at the Forecast page's stored horizon for the dashboard's trend accounts and counted buckets. It shares `ForecastChange.tsx`, `ForecastWithHistory.tsx` (the chart with its history read) and `NoForecast.tsx` with that page, and sends no forecast read for accounts the forecast refuses. |
 
@@ -633,8 +680,10 @@ The last two read the other page's options themselves, so the dashboard does not
 ### Categories page
 
 - **Spending charts:** Share, Ranking, Over time, Map and Flow, and the transactions table, read one period held by the route. The income, Total, spending and Saved or From savings nodes of Flow come from `lib/spending-flow.ts`.
-- **Transactions table:** it has the category picker and the bulk bar. It waits for the savings goals of its rows (`lib/goal-tagging.ts`), whose controls come from `components/goals/`.
-- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change hue and delete, with this month's figures per category) and the two chart options saved through `lib/view-options.ts`.
+- **Transactions table:** `CategoryCell` shows a row's category, its suggestion and Confirm for an automatic one, and the bulk bar acts on the ticked rows. Undo sends the `source` of each automatic category, so it comes back as automatic. The table waits for the savings goals of its rows (`lib/goal-tagging.ts`), whose controls come from `components/goals/`.
+- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change hue and delete, with this month's figures per category), the automatic categories and the two chart options saved through `lib/view-options.ts`.
+- **Sorting runs:** `hooks/use-sorting-run.ts` follows them on this page and on the dashboard, for a user with a bank account of their own. It lives on the page, because the panel can close while a run goes. While one goes, `lib/category-sorting.ts` reads the state again every second. When a run has ended or `ranAt` has changed since the last read, the page reads the transactions, the spending and the forecast again.
+- **Result of a run:** a toast follows only a run that was asked for on this visit of the Categories page. It shows the figures of the last run that ended, which can be another one. If `ranAt` is still the one from before the request, no run was stored, and the toast says that the bookings could not be sorted.
 - **`/categories?filter=uncategorized`:** the route takes the parameter off the URL and starts the transactions table over with that filter in the current month. `hooks/use-arrival.ts` focuses its heading and keeps it in view while the cards above load, until the user acts.
 
 ### Forecast page
@@ -682,7 +731,7 @@ The board shows the active and the archived goals with their cards. Dialogs add,
 
 ### Focus
 
-`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board.
+`hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended.
 
 ### Colours
 
@@ -701,18 +750,20 @@ Category colours follow a hue model: three tokens that every scheme shares (`--c
 
 **`Dockerfile`** builds the frontend in a `frontend-build` stage on the same pinned image and copies only its `dist/` to `/app/frontend`, which `FRONTEND_DIR` names in the image. The API server is its entrypoint, and Compose's `command` passes it arguments such as `--debug`. It creates `/config` owned by `bun`, mode 0700.
 
+**The `ml-build` stage** installs the locked Python packages into `/app/ml` with a pinned `uv`, without the development packages. It deletes the `tests` folders of the packages and makes the rest readable for every user. The final stage installs Debian's `python3` and copies `/app/ml`, whose interpreter `ML_PYTHON` names in the image.
+
 **`docker-compose.yml`** starts two services:
 
 - **`app`** names the published image `ghcr.io/shochraos/fylgja:latest` beside `build: .`. On `up` without a local image, Compose pulls it and builds only when the pull fails. The service runs with `.env`, publishes the API and the web app on `127.0.0.1:8080` and mounts the `config` volume at `/config`.
 - **`postgres`** starts by default with the password from `DATABASE_PASSWORD`. For an own server, a git-ignored `compose.override.yaml` sets `postgres: profiles: [disabled]`.
 
-The `app` service runs read-only, without capabilities, with `no-new-privileges` and an init process. It gets `stop_grace_period: 40s` so the server's 30-second wait for running bank login runs fits before Docker kills it; keep it that way. `.env.example` is the template for `.env`, with the two required settings and `PUBLIC_URL`.
+The `app` service runs read-only, without capabilities, with `no-new-privileges` and an init process. It gets `stop_grace_period: 40s` so the server's waits, up to 5 seconds for a sorting run and then up to 30 for running bank login runs, fit before Docker kills it; keep it that way. `.env.example` is the template for `.env`, with the two required settings and `PUBLIC_URL`.
 
 ## CI, publishing and the flake
 
 ### Backend workflow
 
-`.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Its verifier step uses `DATABASE_*` settings. Two more jobs, which do not wait for these checks, build and run the image.
+`.github/workflows/backend.yml` runs the backend checks against a PostgreSQL service. Before the backend tests it installs the locked Python environment with `uv` and checks the format, the lint rules and the tests of `ml/`. The backend tests use that environment through `ML_PYTHON`. Its verifier step uses `DATABASE_*` settings. Two more jobs, which do not wait for these checks, build and run the image.
 
 **The `docker` job:**
 
@@ -723,7 +774,7 @@ The `app` service runs read-only, without capabilities, with `no-new-privileges`
 
 **The `podman` job** runs the same image under rootless Podman without the verifier. It starts the PostgreSQL container without waiting for it and the API server right after, checks the API server the same way and repeats the steps for another user and for the own server. The app's own database wait stays covered this way, without Compose healthchecks.
 
-Both jobs also check that `GET /` answers HTML with a nonce CSP while `/api/health` still answers JSON. Cleanup steps always run and keep going after a failed command.
+Both jobs also send `ml/tests/category-request.json` through the category model in the image, right after the build and again as user `99:100`. They check that `GET /` answers HTML with a nonce CSP while `/api/health` still answers JSON. Cleanup steps always run and keep going after a failed command.
 
 ### Frontend workflow
 
@@ -742,4 +793,4 @@ Both workflows run on pull requests and as reusable workflows called by `.github
 `flake.nix` defines two things:
 
 - **The documentation package:** `README.md` with its two pictures from `docs/logo/`, the guides in `docs/`, the page pictures in `docs/screenshots/` and `LICENSE`.
-- **The development shell.** It sets `PLAYWRIGHT_BROWSERS_PATH` (Chromium only), `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` and `FYLGJA_PLAYWRIGHT_FONTCONFIG` only while nixpkgs' Playwright equals the `@playwright/test` pin in `frontend/package.json`. Otherwise it sets `FYLGJA_PLAYWRIGHT_MISMATCH`, which makes `playwright.config.ts` refuse to run.
+- **The development shell.** It brings Python 3.13, `uv` and `ruff`. `ML_PYTHON` names a wrapper that runs the `ml/.venv` of the checkout you are in, with the C++ library that the packages need on Nix. The shell sets `PLAYWRIGHT_BROWSERS_PATH` (Chromium only), `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` and `FYLGJA_PLAYWRIGHT_FONTCONFIG` only while nixpkgs' Playwright equals the `@playwright/test` pin in `frontend/package.json`. Otherwise it sets `FYLGJA_PLAYWRIGHT_MISMATCH`, which makes `playwright.config.ts` refuse to run.

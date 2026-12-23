@@ -12,7 +12,7 @@
 Fylgja is a personal finance app for ING Deutschland accounts. It reads your accounts and securities depots, on request or once a day, and shows your cash balance, net worth, spending, a forecast and your savings goals in one place. It differs from other finance apps in two ways: you host it yourself, and it reads ING directly over FinTS with read-only access instead of going through an account aggregation service.
 
 - **Dashboard:** your cash balance with a projection to the month end, net worth, accounts, the payments coming up and recent transactions, on cards you can move, resize, hide and add.
-- **Categories:** sort your bookings and see where the money goes, in five charts.
+- **Categories:** sort your bookings and see where the money goes, in five charts. Fylgja sorts new bookings by what you taught it.
 - **Forecast:** net worth and cash for up to 36 months ahead, from your average spending, the monthly payments it recognises, planned events and your assumptions.
 - **Savings goals:** follow the balance of an account or the bookings you tag, and see what to save each month.
 - **Sync:** press Sync now, or switch on automatic sync for a bank login, and the server reads it once a day at the time you choose. Both have completed against a real ING account.
@@ -90,6 +90,7 @@ When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains 
 - **Bank reader:** the Bun backend reads account data through `lib-fints`. The ING transport and an offline simulator feed the same sync code, which reconciles overlapping reads and tracks the last complete checkpoint.
 - **Database:** bookings, balances and sync state live in PostgreSQL, accessed through Drizzle ORM. The SQL migrations in `backend/drizzle` run on every start.
 - **Server:** one container serves the JSON API and the web app on the same port. The web app is a mobile-first TanStack Start frontend, built from `frontend/`.
+- **Automatic categories:** the server starts a small Python program from `ml/` that learns from the categories you chose. Your bookings stay on the server.
 - **Deployment:** Docker Compose runs the server in one container and PostgreSQL in another, unless you use your own database server.
 - **Settings:** what an admin changes lives in `config.yaml` on a volume of the app container.
 
@@ -105,7 +106,7 @@ When a sync fails, [Run results](docs/banking-and-sync.md#run-results) explains 
 | Frontend | TanStack Start, React, Tailwind CSS v4, shadcn/ui, typed API client (`hono/client`) | |
 | Tooling | Biome (format and lint), Oxlint with the `@shadcn/lint` rules, `bun test`, Playwright, Nix flake with direnv | |
 | Packaging and CI | Docker and rootless Podman with Compose, GitHub Actions, images on the GitHub Container Registry | |
-| Machine learning | | Separate Python service, not decided |
+| Machine learning | Python with scikit-learn, started by the server when it sorts bookings | A cash forecast with the ready-trained Chronos model |
 
 ## License
 

@@ -5,8 +5,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import type { TransactionFilter, TransactionsPage } from '@/lib/category-reads';
 
 // The transactions table's search and filter. The search sends its text once
-// typing pauses for 300 ms; the filter is one of All, No category and Pending,
-// each with the number of entries it would list (ruling 3).
+// typing pauses for 300 ms; the filter is one of All, No category, Automatic
+// and Pending, each with the number of entries it would list (ruling 3).
 
 /** How long typing must pause before the search text is sent. */
 export const searchPause = 300;
@@ -14,6 +14,7 @@ export const searchPause = 300;
 const filters: readonly { readonly value: TransactionFilter; readonly label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'uncategorized', label: 'No category' },
+  { value: 'automatic', label: 'Automatic' },
   { value: 'pending', label: 'Pending' },
 ];
 
@@ -58,11 +59,13 @@ export function TransactionFilters({ search, onSearch, filter, onFilter, counts 
         type="single"
         variant="outline"
         spacing={0}
+        pairs
         aria-label="Show"
         value={filter}
         onValueChange={(next) => {
           // A single toggle group answers "" when the pressed item is pressed again; the filter stays.
-          if (next === 'all' || next === 'uncategorized' || next === 'pending') onFilter(next);
+          const chosen = filters.find(({ value }) => value === next);
+          if (chosen !== undefined) onFilter(chosen.value);
         }}
         className="w-full *:flex-1 @xl/card:w-fit @xl/card:*:flex-none"
       >
