@@ -2,6 +2,7 @@ import { asc, inArray, type SQL } from 'drizzle-orm';
 import type { Transaction } from './database';
 import { detachAccount } from './postgres-account-detach';
 import { type LockedOwnership, lockAccountOwnership } from './postgres-account-owner-locks';
+import { removeForecastsOfOwners } from './postgres-owner-data';
 import { requireReadCommitted } from './read-committed';
 import {
   accountAccess,
@@ -59,6 +60,7 @@ export async function deleteAccounts(tx: Transaction, accountIds: readonly strin
   await tx.delete(syncState).where(inArray(syncState.accountId, accountIds));
   await tx.delete(closingBalances).where(inArray(closingBalances.accountId, accountIds));
   await tx.delete(syncRuns).where(inArray(syncRuns.accountId, accountIds));
+  await removeForecastsOfOwners(tx, accountIds);
   await tx.delete(accountAccess).where(inArray(accountAccess.accountId, accountIds));
   await tx.delete(accounts).where(inArray(accounts.id, accountIds));
 }

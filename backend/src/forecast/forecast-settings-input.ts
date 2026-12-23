@@ -3,14 +3,14 @@ import { parseDisplayLabel } from '../banking/display-label';
 import { isCanonicalDecimal } from '../banking/fints/swift-decimal';
 import { isCalendarDate } from '../dates/calendar-date';
 import { scaledDecimal } from '../decimals/scaled-decimal';
-import { type Assumptions, eventRepeats, spendingBases } from './forecast-types';
+import { type Assumptions, eventRepeats, spendingBasisChoices } from './forecast-types';
 
 export const maxEventsPerUser = 200;
 
 export const maxForecastAmount = 10n ** 12n;
 
 export const defaultAssumptions: Assumptions = {
-  spendingBasis: '3m',
+  spendingBasis: 'automatic',
   monthlyIncomeMinor: null,
   investmentReturn: '0',
   cashWarningMinor: null,
@@ -79,7 +79,7 @@ export const plannedEventChangeSchema = z
   .refine((change) => Object.keys(change).length > 0);
 
 export const assumptionsSchema = z.strictObject({
-  spendingBasis: z.enum(spendingBases),
+  spendingBasis: z.enum(spendingBasisChoices),
   monthlyIncomeMinor: boundedAmount(0n).nullable(),
   investmentReturn: z.string().refine(isReturnRate),
   cashWarningMinor: boundedAmount(0n).nullable(),

@@ -64,6 +64,8 @@ const queryParameters: Record<string, readonly string[]> = {
   'GET /api/goals/:id/bookings': ['limit', 'page'],
 };
 
+const runRoutes = ['POST /api/categories/sorting/run', 'POST /api/forecast/model/run'];
+
 const redirectRoutes = ['GET /api/auth/oidc/start', 'GET /api/auth/oidc/callback'];
 
 const committed = readFileSync(openApiFileUrl, 'utf8');
@@ -175,6 +177,7 @@ test('every JSON request body is required with its schema and every body-less wr
       'POST /api/forecast/events',
       'PATCH /api/forecast/events/:id',
       'PUT /api/forecast/assumptions',
+      'PUT /api/forecast/recurring/:id',
       'POST /api/goals',
       'PATCH /api/goals/:id',
       'PUT /api/goals/tags',
@@ -305,7 +308,7 @@ test('every route has a summary, its path and query parameters, and a success an
         expect(response.content).toEqual({ 'text/csv': { schema: { type: 'string' } } });
         continue;
       }
-      if (route === 'POST /api/categories/sorting/run' && status === '202') {
+      if (runRoutes.includes(route) && status === '202') {
         expect(response.content).toBeUndefined();
         continue;
       }

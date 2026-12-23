@@ -13,7 +13,7 @@ import { sessionGuard, signedInFailures } from './session-guard';
 const readFailures = [...signedInFailures, 'invalidRequest', 'notFound'] as const;
 
 export function createForecastReadRoutes(context: AppContext) {
-  const reads = new ForecastReads(context.forecastReads, context.clock);
+  const reads = new ForecastReads(context.forecastReads, context.clock, context.forecastModelEnabled);
   const signedIn = sessionGuard(context);
   return new Hono<ApiEnv>()
     .get(

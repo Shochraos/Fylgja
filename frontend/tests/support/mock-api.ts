@@ -1,6 +1,7 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import { todayInBerlin } from '../../src/lib/berlin-day';
 import type { CategorySorting } from '../../src/lib/category-sorting';
+import type { ForecastModel } from '../../src/lib/forecast-model';
 import type { HistoryImport } from '../../src/lib/history-import';
 import type { CategoriesViewOptions, DashboardViewOptions, ForecastViewOptions } from '../../src/lib/view-options';
 import {
@@ -186,6 +187,7 @@ export const defaultMockApi: MockApi = {
   'GET /api/net-worth/history': () => ok(fixtureNetWorthHistory satisfies NetWorthHistoryResponse),
   'GET /api/forecast/days': ({ query }) => ok(fixtureForecastDays(query.month ?? todayInBerlin().slice(0, 7))),
   'GET /api/forecast/upcoming': () => ok(fixtureForecastUpcoming()),
+  'GET /api/forecast/model': () => ok({ enabled: true, running: false, failed: false } satisfies ForecastModel),
   'GET /api/categories/sorting': () =>
     ok({
       enabled: true,
@@ -601,7 +603,7 @@ function eventReason(body: Record<string, unknown>): string | undefined {
 function assumptionsReason(body: Record<string, unknown>): string | undefined {
   const keys = Object.keys(body);
   if (keys.some((key) => !assumptionFields.includes(key)) || assumptionFields.some((key) => !(key in body))) return 'invalidRequest';
-  if (!['lastMonth', '3m', '12m'].includes(String(body.spendingBasis))) return 'invalidRequest';
+  if (!['automatic', 'lastMonth', '3m', '12m'].includes(String(body.spendingBasis))) return 'invalidRequest';
   if (body.monthlyIncomeMinor !== null && !isForecastAmount(body.monthlyIncomeMinor, 0n)) return 'amountInvalid';
   if (!isReturn(body.investmentReturn)) return 'invalidRequest';
   if (body.cashWarningMinor !== null && !isForecastAmount(body.cashWarningMinor, 0n)) return 'amountInvalid';
@@ -710,6 +712,7 @@ export function adminSettingsApi(
       const change = body as {
         registrationOpen?: boolean;
         productId?: string;
+        forecastModel?: boolean;
         oidc?: { issuer: string; clientId: string; label: string; clientSecret?: string } | null;
       };
       const oidc =
@@ -722,6 +725,7 @@ export function adminSettingsApi(
         ...settings,
         ...(change.registrationOpen === undefined ? {} : { registrationOpen: change.registrationOpen }),
         ...(change.productId === undefined ? {} : { productId: change.productId }),
+        ...(change.forecastModel === undefined ? {} : { forecastModel: change.forecastModel }),
         oidc,
       };
       return reply;
@@ -781,7 +785,17 @@ function requestBody(route: Route): unknown {
   }
 }
 
-/** Installs the API mock on `page`; `overrides` replace or add handlers by key. */
+const isWrite = (method: string) => method !== 'GET' && method !== 'HEAD';
+
+/** Whether the API's write guard takes a request with these headers: every write needs a JSON content type, also one without a body. */
+function hasJsonContentType(headers: MockRequest['headers']): boolean {
+  return headers['content-type']?.split(';')[0]?.trim().toLowerCase() === 'application/json';
+}
+
+/**
+ * Installs the API mock on `page`; `overrides` replace or add handlers by key. A write without a JSON content type is
+ * refused before its handler, as the API refuses it.
+ */
 export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Promise<MockedApi> {
   const merged: MockApi = { ...defaultMockApi, ...categoryApi().handlers, ...forecastApi().handlers, ...goalApi({ goals: [] }).handlers };
   for (const [key, handler] of Object.entries(overrides)) if (handler !== undefined) merged[key] = handler;
@@ -803,8 +817,9 @@ export async function mockApi(page: Page, overrides: Partial<MockApi> = {}): Pro
         headers: route.request().headers(),
         body: requestBody(route),
       };
-      if (method !== 'GET' && method !== 'HEAD') writes.push(request);
-      const reply = await candidate.handler(request);
+      if (isWrite(method)) writes.push(request);
+      const refused = isWrite(method) && !hasJsonContentType(request.headers);
+      const reply = refused ? { status: 400, json: { error: 'invalidRequest' } } : await candidate.handler(request);
       await route.fulfill(fulfilment(reply));
       return;
     }

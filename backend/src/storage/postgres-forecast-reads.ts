@@ -1,10 +1,14 @@
 import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
+import type { StoredBalanceForecast } from '../forecast/balance-path';
 import type { Assumptions, HistoryBooking, MonthCategorySum, PlannedEvent } from '../forecast/forecast-types';
 import { sumsSince } from '../forecast/history-months';
+import type { RecurringChoice } from '../forecast/recurring-choices';
 import type { Database, Transaction } from './database';
+import { balanceForecastOf } from './postgres-balance-forecasts';
 import { assumptionsOf, eventsOf } from './postgres-forecast-settings';
 import { type ManualFigures, manualFiguresIn } from './postgres-manual-reads';
 import { type AccountFigures, accountFiguresIn, type DepotFigures, depotFiguresIn } from './postgres-net-worth-reads';
+import { recurringChoicesOf } from './postgres-recurring-choices';
 import { bookingCategories, bookings, categories } from './schema';
 
 /** Everything one forecast response reads, from one database snapshot. */
@@ -16,6 +20,9 @@ export interface ForecastSnapshot {
   readonly bookings: readonly HistoryBooking[];
   readonly events: readonly PlannedEvent[];
   readonly assumptions: Assumptions;
+  readonly balanceForecast: StoredBalanceForecast | null;
+  /** The user's choices on monthly payments, by payment ID. */
+  readonly choices: ReadonlyMap<string, RecurringChoice>;
 }
 
 const snapshotRead = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -36,7 +43,13 @@ function userCategories(userId: string) {
   };
 }
 
-async function monthCategorySums(tx: Transaction, userId: string, ids: readonly string[], since: string): Promise<MonthCategorySum[]> {
+/** The booked sums of the accounts from `since`, inside the caller's transaction, with the user's own Transfer category marked. */
+export async function monthCategorySums(
+  tx: Transaction,
+  userId: string,
+  ids: readonly string[],
+  since: string,
+): Promise<MonthCategorySum[]> {
   const joins = userCategories(userId);
   const rows = await tx
     .select({
@@ -57,7 +70,8 @@ async function monthCategorySums(tx: Transaction, userId: string, ids: readonly 
   return rows.map((row) => ({ ...row, inMinor: BigInt(row.inMinor), outMinor: BigInt(row.outMinor) }));
 }
 
-function historyBookings(tx: Transaction, userId: string, ids: readonly string[], since: string): Promise<HistoryBooking[]> {
+/** The booked bookings of the accounts from `since`, inside the caller's transaction, with the user's own Transfer category marked. */
+export function historyBookings(tx: Transaction, userId: string, ids: readonly string[], since: string): Promise<HistoryBooking[]> {
   const joins = userCategories(userId);
   return tx
     .select({
@@ -95,6 +109,8 @@ async function snapshotIn(tx: Transaction, userId: string, since: string): Promi
     bookings: ids.length === 0 ? [] : await historyBookings(tx, userId, ids, since),
     events: await eventsOf(tx, userId),
     assumptions: await assumptionsOf(tx, userId),
+    balanceForecast: await balanceForecastOf(tx, userId),
+    choices: await recurringChoicesOf(tx, userId),
   };
 }
 
@@ -107,8 +123,8 @@ export class PostgresForecastReads {
 
   /**
    * The figures, booked bookings from `since`, monthly sums from `since` or 12 months before the earliest `through` of the
-   * owned, synced accounts when that is earlier, planned events and assumptions of one user in one read-only
-   * repeatable-read transaction.
+   * owned, synced accounts when that is earlier, planned events, assumptions, the model's stored forecast and the choices
+   * on monthly payments of one user in one read-only repeatable-read transaction.
    */
   snapshot(userId: string, since: string): Promise<ForecastSnapshot> {
     const user = userId.toLowerCase();

@@ -4,7 +4,8 @@ import { compareDayEntries } from './day-entry-order';
 import type { DayEntry, DayEntryKind, HistoryBooking, PlannedEvent } from './forecast-types';
 import { monthEnd } from './history-months';
 import { expandEvents } from './planned-events';
-import { detectionSince, recurringRuns } from './recurring-payments';
+import type { RecurringChoice } from './recurring-choices';
+import { detectionSince, isMonthly, recurringRuns } from './recurring-payments';
 
 /** How many months after its own a run may still gain the bookings that make a booking recurring. */
 const laterMonths = 2;
@@ -16,12 +17,21 @@ export interface BookedMonth {
   /** The cash accounts' bookings in the forecast currency, from `detectionSince` of the month or earlier. */
   readonly bookings: readonly HistoryBooking[];
   readonly events: readonly PlannedEvent[];
+  /** The user's choices by payment ID. */
+  readonly choices: ReadonlyMap<string, RecurringChoice>;
 }
 
 /** The month's entries up to today, by day: every booking with its kind, and the planned events of those days. */
-export function bookedEntries({ month, today, currency, bookings, events }: BookedMonth): ReadonlyMap<string, readonly DayEntry[]> {
+export function bookedEntries({
+  month,
+  today,
+  currency,
+  bookings,
+  events,
+  choices,
+}: BookedMonth): ReadonlyMap<string, readonly DayEntry[]> {
   const lastDay = earlier(monthEnd(month), today);
-  const kinds = recurringKinds(bookings, month, today);
+  const kinds = recurringKinds({ month, today, bookings, choices });
   const booked = bookings
     .filter((booking) => monthOf(booking.bookingDate) === month && booking.bookingDate <= lastDay)
     .map(
@@ -45,12 +55,18 @@ export function bookedEntries({ month, today, currency, bookings, events }: Book
  * months or today, by booking ID: a transfer when any such run is one, because a payee can be put into Transfer after
  * the month, else the kind of the first. Each detection reads the bookings the forecast of its day would read.
  */
-function recurringKinds(bookings: readonly HistoryBooking[], month: string, today: string): ReadonlyMap<string, DayEntryKind> {
+function recurringKinds({
+  month,
+  today,
+  bookings,
+  choices,
+}: Pick<BookedMonth, 'month' | 'today' | 'bookings' | 'choices'>): ReadonlyMap<string, DayEntryKind> {
   const kinds = new Map<string, DayEntryKind>();
   for (const day of detectionDays(month, today)) {
     const since = detectionSince(day);
     const read = bookings.filter((booking) => booking.bookingDate >= since);
-    for (const { entry, bookings: members } of recurringRuns(read, day)) {
+    for (const { entry, bookings: members } of recurringRuns(read, day, choices)) {
+      if (!isMonthly(entry)) continue;
       for (const { id } of members) if (!kinds.has(id) || entry.kind === 'transfer') kinds.set(id, entry.kind);
     }
   }

@@ -13,6 +13,7 @@ import {
   fixtureUser,
   type OverviewResponse,
 } from '../support/fixtures';
+import { forecastModelApi } from '../support/forecast-model-api';
 import { fixtureGoals } from '../support/goal-api';
 import { type GoalTagFixture, taggingApi } from '../support/goal-tagging-api';
 import { forecastApi, type MockApi, type MockReply, mockApi } from '../support/mock-api';
@@ -127,7 +128,8 @@ const pages: readonly PageShot[] = [
   },
   { file: 'dashboard', path: '/', title: 'Dashboard' },
   { file: 'categories', path: '/categories', title: 'Categories', api: sortedCategories },
-  { file: 'forecast', path: '/forecast', title: 'Forecast' },
+  // With several monthly payments; the default fixture lists only the salary.
+  { file: 'forecast', path: '/forecast', title: 'Forecast', api: forecastModelApi({ today }).handlers },
   { file: 'goals', path: '/goals', title: 'Goals' },
   { file: 'settings-profile', path: '/settings/profile', title: 'Settings' },
   { file: 'settings-site', path: '/settings/site', title: 'Settings' },

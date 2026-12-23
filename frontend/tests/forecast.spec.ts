@@ -144,7 +144,7 @@ test.describe('summary', () => {
     await page.clock.setFixedTime(now);
   });
 
-  test('the summary shows the forecast at the horizon, its change, the four stats and the chart', async ({ page }) => {
+  test('the summary shows the forecast at the horizon, its change, the stats and the chart', async ({ page }) => {
     const forecast = fixtureForecast(12, today);
     const { summary: figures, start } = forecast;
     const horizonMonth = forecast.months.at(-1)?.month ?? '';
@@ -167,6 +167,8 @@ test.describe('summary', () => {
       'Saved per month',
       'Investment growth',
       `Lowest cash, ${monthYear(figures.lowestCash.day, 'short')}`,
+      'Cash history',
+      'Average miss after 30 days',
     ]);
     await expect(card.locator('dd')).toHaveText([
       `${compactEuros(figures.lowMinor)} to ${compactEuros(figures.highMinor)}`,
@@ -174,6 +176,8 @@ test.describe('summary', () => {
       signedEuros(figures.investmentGrowthMinor),
       // The horizon's lowest cash falls below the warning, which screen readers hear too.
       `${euros(figures.lowestCash.amountMinor)}, below your warning`,
+      '3 months',
+      euros('18000'),
     ]);
 
     await expect(horizon(page).getByRole('radio', { name: '12 months' })).toHaveAttribute('aria-checked', 'true');
@@ -286,7 +290,7 @@ test.describe('summary', () => {
       card.getByText('Estimate if you keep spending like in the last 3 months with a \u22122.5 % return a year', { exact: true }),
     ).toBeVisible();
     await expect(card.getByText('••••', { exact: true }).first()).toBeVisible();
-    await expect(card.locator('dt')).toHaveCount(4);
+    await expect(card.locator('dt')).toHaveCount(6);
     await expect(chart(card)).toHaveAccessibleName(new RegExp(monthYear(horizonMonth, 'long')));
     await expect(card).not.toContainText('€');
     await expect(chart(card)).not.toHaveAccessibleName(/€/);

@@ -3,13 +3,16 @@ import { addDays, daysOfMonth, monthOf, monthRange, previousMonth } from '../dat
 import { paymentKey } from '../payments/payment-key';
 import { appendToGroup } from './append-to-group';
 import type { HistoryBooking, RecurringEntry, ScheduledEntry } from './forecast-types';
+import type { RecurringChoice } from './recurring-choices';
 
 const minimumRunMonths = 3;
 const maxDayDistance = 7;
 const lateGraceDays = 3;
 const historyMonthsBack = 13;
 
-/** A detected monthly entry with the bookings of its run, newest first. */
+type Choices = ReadonlyMap<string, RecurringChoice>;
+
+/** A monthly entry with the bookings that make it one, newest first. */
 export interface RecurringRun {
   readonly entry: RecurringEntry;
   readonly bookings: readonly HistoryBooking[];
@@ -28,15 +31,23 @@ function groupId(booking: HistoryBooking): string | undefined {
   return key === undefined ? undefined : createHash('sha256').update(key).digest('hex').slice(0, 16);
 }
 
-/** The monthly entries detected on `today` (R5). */
-export function detectRecurring(bookings: readonly HistoryBooking[], today: string): readonly RecurringEntry[] {
-  return recurringRuns(bookings, today)
+/** The monthly entries on `today` (R5), with the dismissed ones, which `isMonthly` tells apart. */
+export function detectRecurring(bookings: readonly HistoryBooking[], today: string, choices: Choices): readonly RecurringEntry[] {
+  return recurringRuns(bookings, today, choices)
     .map((run) => run.entry)
     .sort(compareRecurring);
 }
 
-/** The groups whose newest run of single monthly occurrences is long, similar and still going on `today` (R5). */
-export function recurringRuns(bookings: readonly HistoryBooking[], today: string): readonly RecurringRun[] {
+/** Whether the forecast expects the entry every month: it does unless the user dismissed it. */
+export function isMonthly({ choice }: Pick<RecurringEntry, 'choice'>): boolean {
+  return choice !== 'dismissed';
+}
+
+/**
+ * The groups that are detected on `today`, and those of the user's choices that are still going then (R5). A chosen one
+ * keeps its place in the list whatever becomes of its amounts, days and single occurrences.
+ */
+export function recurringRuns(bookings: readonly HistoryBooking[], today: string, choices: Choices): readonly RecurringRun[] {
   const groups = new Map<string, HistoryBooking[]>();
   for (const booking of bookings) {
     const id = groupId(booking);
@@ -46,11 +57,10 @@ export function recurringRuns(bookings: readonly HistoryBooking[], today: string
   const current = monthOf(today);
   const runs: RecurringRun[] = [];
   for (const [id, group] of groups) {
-    const run = newestRun(group);
-    const latest = run[0];
-    if (!latest || run.length < minimumRunMonths || !similar(run)) continue;
-    const newestMonth = monthOf(latest.bookingDate);
-    if (newestMonth !== current && newestMonth !== previousMonth(current)) continue;
+    const choice = choices.get(id) ?? null;
+    const run = detectedRun(group, current) ?? (choice === null ? undefined : chosenRun(group, current));
+    const latest = run?.[0];
+    if (!run || !latest) continue;
     const entry: RecurringEntry = {
       id,
       accountId: latest.accountId,
@@ -58,11 +68,29 @@ export function recurringRuns(bookings: readonly HistoryBooking[], today: string
       name: latest.counterparty ?? latest.description ?? '',
       amountMinor: latest.amountMinor,
       dayOfMonth: lowerMedian(run.slice(0, minimumRunMonths).map(dayOfMonth), (left, right) => left - right),
-      newestMonth,
+      newestMonth: monthOf(latest.bookingDate),
+      choice,
     };
     runs.push({ entry, bookings: run });
   }
   return runs;
+}
+
+/** The group's newest run of single monthly occurrences when it is long, similar and has one in the current or last month. */
+function detectedRun(group: readonly HistoryBooking[], current: string): readonly HistoryBooking[] | undefined {
+  const run = newestRun(group);
+  if (run.length < minimumRunMonths || !similar(run)) return undefined;
+  return hasBookingSince(run, previousMonth(current)) ? run : undefined;
+}
+
+/** All of the group's bookings, newest first, unless the current month and the last two complete ones hold none. */
+function chosenRun(group: readonly HistoryBooking[], current: string): readonly HistoryBooking[] | undefined {
+  const newestFirst = [...group].sort((left, right) => compareText(right.bookingDate, left.bookingDate) || compareText(right.id, left.id));
+  return hasBookingSince(newestFirst, previousMonth(previousMonth(current))) ? newestFirst : undefined;
+}
+
+function hasBookingSince([newest]: readonly HistoryBooking[], month: string): boolean {
+  return newest !== undefined && monthOf(newest.bookingDate) >= month;
 }
 
 /** The group's occurrences in its newest run of consecutive months with exactly one occurrence each, newest first. */

@@ -13,13 +13,15 @@ import { useForecast } from '@/lib/forecast-reads';
 import { forecastAccounts } from '@/lib/month-trend';
 import { type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 import { AssumptionFields } from './AssumptionFields';
+import { MonthlyPayments } from './MonthlyPayments';
 import { PlannedEvents } from './PlannedEventList';
 import { SpendingBasisField } from './SpendingBasisField';
 
 // The forecast page's right panel: the layout's edit mode, the horizon, the
-// spending basis, the assumptions and the planned events. It reads what the page reads (the
-// options, the overview, the forecast), so both share one answer; the
-// spending basis shows only when the page asks for a forecast.
+// spending basis, the assumptions, the monthly payments and the planned
+// events. It reads what the page reads (the options, the overview, the
+// forecast), so both share one answer; the spending basis shows only when the
+// page asks for a forecast, the monthly payments only once it is ready.
 
 /** The longest horizon the forecast reads (`forecastMonths.max` in backend/src/forecast/forecast-types.ts). */
 const maxHorizon = 36;
@@ -128,6 +130,7 @@ function ForecastSettings({ horizon, dashboard }: ForecastSettingsProps) {
       <PagePanelSection title="Assumptions">
         <AssumptionFields currency={currency} forecast={ready} />
       </PagePanelSection>
+      {ready === null ? null : <MonthlyPayments forecast={ready} />}
       <PlannedEvents currency={currency} />
     </>
   );

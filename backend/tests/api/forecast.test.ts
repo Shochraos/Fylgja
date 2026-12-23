@@ -1,11 +1,24 @@
 import { describe, expect, test } from 'bun:test';
-import type { SQL } from 'bun';
-import type { ZodType } from 'zod';
-import { newSessionToken } from '../../src/auth/session-token';
 import { stateDigest } from '../../src/banking/state-values';
 import { daysOfMonth, monthRange } from '../../src/dates/calendar-month';
 import { daysResponse, forecastResponse, upcomingResponse } from '../../src/http/forecast-schemas';
 import type { ApiServer } from '../fixtures/api-server';
+import {
+  answer,
+  type DayJson,
+  type DaysJson,
+  daysOf,
+  forecastNow,
+  forecastOf,
+  type MonthJson,
+  monthly,
+  person,
+  seedBooked,
+  seedCovered,
+  through,
+  upcomingOf,
+} from '../fixtures/forecast-data';
+import { heldBalanceModel } from '../fixtures/held-balance-model';
 import {
   expectRefusal,
   type Member,
@@ -19,133 +32,14 @@ import { grantViewer } from '../fixtures/read-api-data';
 import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
 
-const now = new Date('2026-12-17T10:00:00.000Z');
-const through = '2026-12-16';
 const unknownId = '00000000-0000-4000-8000-000000000000';
 const notEnough = (completeMonths: number) => ({ status: 'notEnoughHistory', completeMonths, requiredMonths: 2 });
-
-interface Booked {
-  readonly day: string;
-  readonly amountMinor: bigint;
-  readonly name: string | null;
-  readonly transfer?: boolean;
-  /** EUR when left out. */
-  readonly currency?: string;
-}
 
 interface Household {
   readonly member: Member;
   readonly loginId: string;
   readonly checking: string;
   readonly savings: string;
-}
-
-interface EntryJson {
-  readonly day: string;
-  readonly kind: string;
-  readonly name: string;
-  readonly amountMinor: string;
-  readonly accountId: string | null;
-  readonly sourceId: string;
-}
-
-interface MonthJson {
-  readonly month: string;
-  readonly current: boolean;
-  readonly changeMinor: string;
-  readonly investmentGrowthMinor: string;
-  readonly cashStartMinor: string;
-  readonly cashEndMinor: string;
-  readonly cashByDayMinor: readonly string[];
-  readonly cashLow: { readonly day: string; readonly amountMinor: string };
-}
-
-interface ForecastJson {
-  readonly status: string;
-  readonly start: { readonly netWorthMinor: string; readonly cashMinor: string; readonly investmentsMinor: string };
-  readonly firstMonth: string;
-  readonly months: readonly MonthJson[];
-  readonly recurring: readonly {
-    readonly id: string;
-    readonly accountId: string;
-    readonly kind: string;
-    readonly name: string;
-    readonly amountMinor: string;
-    readonly dayOfMonth: number;
-    readonly cash: boolean;
-  }[];
-  readonly [key: string]: unknown;
-}
-
-interface DayJson {
-  readonly day: string;
-  readonly booked: boolean;
-  readonly cashMinor: string | null;
-  readonly entries: readonly EntryJson[];
-}
-
-interface DaysJson {
-  readonly status: string;
-  readonly startMinor: string | null;
-  readonly days: readonly DayJson[];
-  readonly lowest: { readonly day: string; readonly amountMinor: string } | null;
-  readonly [key: string]: unknown;
-}
-
-interface UpcomingJson {
-  readonly status: string;
-  readonly entries: readonly EntryJson[];
-  readonly nextIncome: EntryJson | null;
-  readonly [key: string]: unknown;
-}
-
-async function person(server: ApiServer, username: string, at = now): Promise<Member> {
-  const user = await server.app.users.create({ username, displayName: username, passwordHash: null, isAdmin: false }, at);
-  if (user === 'usernameTaken') throw new Error('taken');
-  const { token, hash } = newSessionToken();
-  await server.app.sessions.create(user.id, hash, at);
-  return { userId: user.id, cookie: `fylgja_session=${token}` };
-}
-
-/** A complete bank read from `from` through `upTo` (by default yesterday), with the current balance and the sync state's `through`. */
-async function seedCovered(sql: SQL, accountId: string, from: string, currentMinor: bigint, upTo = through): Promise<void> {
-  const [run]: { id: string }[] = await sql`
-    insert into sync_runs (account_id, started_at, finished_at, window_from, window_to, result, reason, added)
-    values (${accountId}, '2026-12-16T18:00:00Z', '2026-12-16T18:00:00Z', ${from}, ${upTo}, 'complete', null, 0) returning id`;
-  await sql`
-    insert into closing_balances (account_id, sync_run_id, day, amount_minor, currency)
-    values (${accountId}, ${run?.id}, ${upTo}, ${currentMinor.toString()}, 'EUR')`;
-  await sql`
-    insert into balance_snapshots (account_id, kind, amount_minor, currency, observed_at, sync_run_id)
-    values (${accountId}, 'booked', ${currentMinor.toString()}, 'EUR', '2026-12-16T18:00:00Z', ${run?.id})`;
-  await sql`
-    insert into sync_state (account_id, window_from, window_to, through, updated_at)
-    values (${accountId}, ${from}, ${upTo}, ${upTo}, now())`;
-}
-
-function monthly(months: readonly string[], day: number, amountMinor: bigint, name: string, transfer = false): Booked[] {
-  return months.map((month) => ({ day: `${month}-${String(day).padStart(2, '0')}`, amountMinor, name, transfer }));
-}
-
-async function seedBooked(server: ApiServer, userId: string, accountId: string, rows: readonly Booked[]): Promise<void> {
-  const { sql } = server;
-  const [run]: { id: string }[] = await sql`
-    insert into sync_runs (account_id, started_at, finished_at, window_from, window_to, result, reason, added)
-    values (${accountId}, '2026-12-16T18:00:00Z', '2026-12-16T18:00:00Z', ${through}, ${through}, 'complete', null, 0) returning id`;
-  const transfers: string[] = [];
-  for (const [index, row] of rows.entries()) {
-    const id = stateDigest(['forecast-booking', accountId, index]);
-    if (row.transfer) transfers.push(id);
-    await sql`
-      insert into bookings (id, account_id, booking_date, value_date, amount_minor, currency, entry_status, description, counterparty,
-        match_key, occurrence, text_digest, reference_digest, first_seen_run, last_seen_run, first_seen_at)
-      values (${id}, ${accountId}, ${row.day}, ${row.day}, ${row.amountMinor.toString()}, ${row.currency ?? 'EUR'}, 'booked', ${`Booking ${index}`},
-        ${row.name}, ${stateDigest(['match', accountId, index])}, 1, ${stateDigest(['text', index])}, null, ${run?.id}, ${run?.id}, now())`;
-  }
-  if (transfers.length === 0) return;
-  const transfer = (await server.app.categories.list(userId)).find((category) => category.builtIn === 'transfer');
-  if (transfer === undefined) throw new Error('no Transfer');
-  expect(await server.app.categories.assign(userId, transfers, transfer.id)).toBe('done');
 }
 
 const fourMonths = ['2026-09', '2026-10', '2026-11', '2026-12'];
@@ -193,29 +87,11 @@ async function seedDepotSaver(server: ApiServer, name: string): Promise<Househol
   return { member, loginId, checking, savings: '', depot };
 }
 
-async function answer<T>(server: ApiServer, path: string, cookie: string, schema: ZodType): Promise<T> {
-  const json = await okJson<T>(server, path, cookie);
-  expect(schema.safeParse(json).success).toBe(true);
-  return json;
-}
-
 /** A month's daily cash list: its length, its last value and its lowest value. */
 function dailyCash({ month, cashByDayMinor }: MonthJson) {
   const values = cashByDayMinor.map(BigInt);
   const lowest = values.reduce<bigint | undefined>((low, value) => (low === undefined || value < low ? value : low), undefined);
   return { month, days: values.length, last: cashByDayMinor.at(-1), lowest: lowest?.toString() };
-}
-
-function forecastOf(server: ApiServer, cookie: string, query = ''): Promise<ForecastJson> {
-  return answer(server, `/api/forecast${query}`, cookie, forecastResponse);
-}
-
-function daysOf(server: ApiServer, cookie: string, query = ''): Promise<DaysJson> {
-  return answer(server, `/api/forecast/days${query}`, cookie, daysResponse);
-}
-
-function upcomingOf(server: ApiServer, cookie: string, query = ''): Promise<UpcomingJson> {
-  return answer(server, `/api/forecast/upcoming${query}`, cookie, upcomingResponse);
 }
 
 /** What `GET /api/cash-balance` answers for the accounts on each day of the month. */
@@ -246,7 +122,7 @@ function lowestKnown(days: readonly DayJson[]): DaysJson['lowest'] {
 }
 
 describe.skipIf(!databaseAvailable)('forecast reads', () => {
-  const shared = sharedServer({ clock: () => now });
+  const shared = sharedServer({ clock: () => forecastNow, balanceModel: heldBalanceModel().model });
 
   test('one complete month answers notEnoughHistory on all three routes', async () => {
     const server = shared();
@@ -278,7 +154,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
         { basis: '12m', available: false, incomeMinor: null, spendingMinor: null },
       ],
       basis: '3m',
-      assumptions: { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null },
+      assumptions: { spendingBasis: 'automatic', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null },
       incomeMinor: '300500',
       spendingMinor: '145000',
       savedMinor: '155500',
@@ -314,6 +190,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
       amountMinor: '-50000',
       dayOfMonth: 20,
       cash: true,
+      choice: null,
     });
     const again = await server.get('/api/forecast?months=3', member.cookie);
     expect(await again.text()).toBe(JSON.stringify(json));
@@ -336,7 +213,7 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     });
   });
 
-  test('an account synced last in September keeps the sums of its twelve history months before the 13 months', async () => {
+  test('an account synced last in September keeps the sums of its twelve history months before the 13 months, and automatic averages them all', async () => {
     const server = shared();
     const sam = await person(server, 's-sam');
     const loginId = await seedLogin(server.sql, sam.userId, 's-sam-login');
@@ -355,7 +232,11 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
         { basis: '3m', available: true, incomeMinor: '300000', spendingMinor: '100000' },
         { basis: '12m', available: true, incomeMinor: '300000', spendingMinor: '100000' },
       ],
+      basis: '12m',
     });
+    const assumptions = { spendingBasis: '3m', monthlyIncomeMinor: null, investmentReturn: '0', cashWarningMinor: null };
+    expect((await server.send('PUT', '/api/forecast/assumptions', assumptions, sam.cookie)).status).toBe(200);
+    expect(await forecastOf(server, sam.cookie, '?months=1')).toMatchObject({ basis: '3m', assumptions });
   });
 
   test('a recurring transfer with an uncategorised newest occurrence stays a transfer and does not lower net worth', async () => {
@@ -363,7 +244,16 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
     const { member, checking } = await seedDepotSaver(server, 't-dora');
     const json = await forecastOf(server, member.cookie, '?months=1');
     expect(json.recurring).toEqual([
-      { id: expect.any(String), accountId: checking, kind: 'transfer', name: 'Depot', amountMinor: '-31000', dayOfMonth: 20, cash: true },
+      {
+        id: expect.any(String),
+        accountId: checking,
+        kind: 'transfer',
+        name: 'Depot',
+        amountMinor: '-31000',
+        dayOfMonth: 20,
+        cash: true,
+        choice: null,
+      },
     ]);
     expect(json).toMatchObject({ savedMinor: '-31000', start: { netWorthMinor: '1500000', cashMinor: '500000' } });
     expect(json.months.map(({ changeMinor }) => changeMinor)).toEqual(['-14000', '-31000']);
@@ -385,11 +275,13 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
       status: 'ready',
       currency: 'EUR',
       month: '2026-12',
+      cash: { method: 'rules', reason: 'none' },
       startMinor: '500000',
       days: daysOfMonth('2026-12').map((day) => ({
         day,
         booked: day <= '2026-12-17',
         cashMinor: day < '2026-12-20' ? '500000' : '469000',
+        range: null,
         entries: day === '2026-12-20' ? [transfer] : [],
       })),
       lowest: { day: '2026-12-20', amountMinor: '469000' },

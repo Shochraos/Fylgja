@@ -1,7 +1,7 @@
 import { and, asc, count, eq } from 'drizzle-orm';
 import { requireValid } from '../banking/fints/checks';
 import { defaultAssumptions, maxEventsPerUser, type NewPlannedEvent, type PlannedEventChange } from '../forecast/forecast-settings-input';
-import { type Assumptions, type PlannedEvent, spendingBases } from '../forecast/forecast-types';
+import { type Assumptions, type PlannedEvent, spendingBasisChoices } from '../forecast/forecast-types';
 import type { Database, Transaction } from './database';
 import { hasPostgresError } from './postgres-errors';
 import { requireReadCommitted } from './read-committed';
@@ -35,7 +35,7 @@ const assumptionColumns = {
 type AssumptionRow = { readonly [K in keyof Assumptions]: K extends 'spendingBasis' ? string : Assumptions[K] };
 
 function assumptionsOfRow(row: AssumptionRow): Assumptions {
-  const spendingBasis = spendingBases.find((basis) => basis === row.spendingBasis);
+  const spendingBasis = spendingBasisChoices.find((basis) => basis === row.spendingBasis);
   requireValid(spendingBasis !== undefined, 'stateUnreadable');
   return { ...row, spendingBasis };
 }

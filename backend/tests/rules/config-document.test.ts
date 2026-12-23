@@ -8,13 +8,24 @@ import {
 } from '../../src/config/config-document';
 import { configProblemMessage } from '../../src/config/config-messages';
 
-const canonicalDefault = ['version: 1', 'fints:', '  productId: null', 'registration:', '  open: false', 'oidc: null', ''].join('\n');
+const canonicalDefault = [
+  'version: 1',
+  'fints:',
+  '  productId: null',
+  'registration:',
+  '  open: false',
+  'forecast:',
+  '  model: true',
+  'oidc: null',
+  '',
+].join('\n');
 
 const sealedSecret = Uint8Array.from({ length: 40 }, (_, index) => (index === 0 ? 1 : index * 7));
 
 const fullConfig: AppConfig = {
   productId: 'ABC_123-x',
   registrationOpen: true,
+  forecastModel: false,
   oidc: {
     issuer: 'https://id.example.com/realms/home',
     clientId: 'fylgja',
@@ -35,6 +46,7 @@ function documentWith(overrides: Record<string, unknown>): Record<string, unknow
     version: 1,
     fints: { productId: null },
     registration: { open: false },
+    forecast: { model: false },
     oidc: validOidc,
     ...overrides,
   };
@@ -73,6 +85,16 @@ describe('canonical form', () => {
   });
 });
 
+describe('files of release 1.1', () => {
+  test('a file without the forecast section loads with the model on and is saved with the section', () => {
+    const before = canonicalDefault.replace('forecast:\n  model: true\n', '');
+    expect(before).not.toBe(canonicalDefault);
+    const loaded = parseConfigDocument(before);
+    expect(loaded).toEqual(defaultAppConfig);
+    expect(serializeConfigDocument(loaded as AppConfig)).toBe(canonicalDefault);
+  });
+});
+
 describe('syntax', () => {
   test('refuses text that is not YAML or whose top level is not one mapping', () => {
     expect(parseConfigDocument('fints: [')).toEqual({ kind: 'configSyntaxInvalid' });
@@ -88,6 +110,7 @@ describe('unknown keys', () => {
       documentWith({ leakedsecretkey: 1 }),
       documentWith({ fints: { productId: null, leakedsecretkey: 1 } }),
       documentWith({ registration: { open: false, leakedsecretkey: 1 } }),
+      documentWith({ forecast: { model: true, leakedsecretkey: 1 } }),
       documentWith({ oidc: { ...validOidc, leakedsecretkey: 1 } }),
     ];
     for (const document of documents) {
@@ -118,6 +141,9 @@ describe('invalid values', () => {
     [{ fints: null }, 'fints'],
     [{ registration: { open: 1 } }, 'registration.open'],
     [{ registration: [] }, 'registration'],
+    [{ forecast: {} }, 'forecast.model'],
+    [{ forecast: { model: 'yes' } }, 'forecast.model'],
+    [{ forecast: null }, 'forecast'],
     [{ oidc: { ...validOidc, issuer: 'ftp://x' } }, 'oidc.issuer'],
     [{ oidc: { ...validOidc, issuer: 'https://user:pass@id.example.com/' } }, 'oidc.issuer'],
     [{ oidc: { ...validOidc, issuer: 'https://id.example.com/?a=b' } }, 'oidc.issuer'],

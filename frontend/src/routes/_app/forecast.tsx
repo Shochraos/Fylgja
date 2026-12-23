@@ -8,6 +8,8 @@ import { ForecastUnavailable } from '@/components/forecast/ForecastUnavailable';
 import { CardGrid } from '@/components/layout/CardGrid';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { SectionSkeleton } from '@/components/states/SectionSkeleton';
+import { useForecastRun } from '@/hooks/use-forecast-run';
+import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import type { CalendarEntriesMode } from '@/lib/calendar-entries';
@@ -17,10 +19,11 @@ import { type ReadyForecast, useForecast } from '@/lib/forecast-reads';
 import { forecastAccounts } from '@/lib/month-trend';
 import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 
-// Where net worth and cash are heading under the rule-based forecast. The page
-// reads its own options (the horizon and the calendar's entries) and the
-// dashboard's (the trend accounts and the counted buckets), then the overview,
-// and asks for a forecast only for cash accounts the forecast can read.
+// Where net worth and cash are heading. The page reads its own options (the
+// horizon and the calendar's entries) and the dashboard's (the trend accounts
+// and the counted buckets), then the overview, and asks for a forecast only for
+// cash accounts the forecast can read. It follows the bank runs and the runs of
+// the forecast model.
 export const Route = createFileRoute('/_app/forecast')({
   ssr: false,
   head: () => ({ meta: [{ title: 'Forecast · Fylgja' }] }),
@@ -31,6 +34,7 @@ export const Route = createFileRoute('/_app/forecast')({
 const failureTitle = 'Forecast could not be loaded';
 
 function Forecast() {
+  useRefreshAfterRuns();
   return (
     <div className="flex flex-col gap-6 @xl/main:gap-8">
       <ForecastOptions />
@@ -87,11 +91,12 @@ interface ForecastAccountsProps {
 function ForecastAccounts({ horizon, onHorizon, entriesMode, onEntriesMode, layout, editor, dashboard }: ForecastAccountsProps) {
   const buckets: CountedBuckets = { investments: dashboard.countInvestments, liabilities: dashboard.subtractCreditCards };
   const overview = useOverview(buckets);
+  const accounts = overview.data === undefined ? null : forecastAccounts(overview.data, dashboard.trendAccounts);
+  useForecastRun(accounts !== null, dashboard.trendAccounts);
   if (overview.isPending) return <SectionSkeleton label="Forecast" />;
   if (overview.isError) {
     return <ErrorAlert title={failureTitle} message={messageFor(reasonOf(overview.error))} onRetry={() => void overview.refetch()} />;
   }
-  const accounts = forecastAccounts(overview.data, dashboard.trendAccounts);
   if (accounts === null) return <ForecastUnavailable reason="unavailable" chosenAccounts={dashboard.trendAccounts !== null} />;
   return (
     <ForecastBody

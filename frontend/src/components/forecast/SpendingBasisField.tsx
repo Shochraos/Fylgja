@@ -5,34 +5,47 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { useAssumptionChange } from '@/lib/forecast-assumption-change';
-import { type Assumptions, type ReadyForecast, useForecastAssumptions } from '@/lib/forecast-reads';
+import { monthsText } from '@/lib/forecast-figures';
+import { type ReadyForecast, useForecastAssumptions } from '@/lib/forecast-reads';
 import { useShownAmount } from '@/lib/shown-amount';
+import { UpdateForecast } from './UpdateForecast';
 
-// The panel's spending basis: one choice card per basis with its spending a
-// month, or the months it still needs. The checked card is the basis the
-// figures use, which falls back to a shorter one while the stored basis lacks
-// history; a choice saves the stored basis.
+// The panel's spending basis: Automatic with what makes its cash forecast,
+// then one choice card per average with its spending a month, or the months it
+// still needs. The checked card is Automatic or the average the figures use,
+// which falls back to a shorter one while the stored basis lacks history; a
+// choice saves the stored basis. Under Automatic, the user can have the model
+// forecast again.
 
-type Basis = Assumptions['spendingBasis'];
+type Average = ReadyForecast['basis'];
+type Choice = ReadyForecast['assumptions']['spendingBasis'];
 
-const basisLabels: Readonly<Record<Basis, string>> = {
+const averageLabels: Readonly<Record<Average, string>> = {
   lastMonth: 'Last month',
   '3m': 'Average of the last 3 months',
   '12m': 'Average of the last 12 months',
 };
 
-/** The complete months each basis averages. */
-const basisMonths: Readonly<Record<Basis, number>> = { lastMonth: 1, '3m': 3, '12m': 12 };
+/** The complete months each average needs. */
+const averageMonths: Readonly<Record<Average, number>> = { lastMonth: 1, '3m': 3, '12m': 12 };
 
-const isBasis = (value: string): value is Basis => Object.hasOwn(basisLabels, value);
+const isChoice = (value: string): value is Choice => value === 'automatic' || Object.hasOwn(averageLabels, value);
+
+/** What makes the cash forecast under Automatic: the model, or else the longest average the history fills. */
+function automaticLine({ cash, bases, basis }: ReadyForecast): string {
+  if (cash.method === 'model') return `Model from ${monthsText(cash.historyMonths)} of balances`;
+  const available = bases.filter((entry) => entry.available).map((entry) => entry.basis);
+  const [longest = basis] = available.sort((a, b) => averageMonths[b] - averageMonths[a]);
+  return averageLabels[longest];
+}
 
 export function SpendingBasisField({ forecast }: { readonly forecast: ReadyForecast }) {
-  const stored = useForecastAssumptions().data?.spendingBasis;
+  const inForecast = forecast.assumptions.spendingBasis;
+  const stored = useForecastAssumptions().data?.spendingBasis ?? inForecast;
   const { change, error } = useAssumptionChange();
   const shown = useShownAmount();
-  const id = useId();
-  // A choice not yet in the forecast's answer shows at once; otherwise the basis the figures use.
-  const checked = stored !== undefined && stored !== forecast.assumptions.spendingBasis ? stored : forecast.basis;
+  // A choice not yet in the forecast's answer shows at once; otherwise Automatic or the average the figures use.
+  const checked = stored === 'automatic' || stored !== inForecast ? stored : forecast.basis;
 
   return (
     <>
@@ -41,37 +54,49 @@ export function SpendingBasisField({ forecast }: { readonly forecast: ReadyForec
         aria-label="Spending basis"
         value={checked}
         onValueChange={(value) => {
-          if (isBasis(value)) change({ spendingBasis: value }, { base: forecast.assumptions });
+          if (isChoice(value)) change({ spendingBasis: value }, { base: forecast.assumptions });
         }}
       >
-        {forecast.bases.map(({ basis, available, spendingMinor }) => {
-          const itemId = `${id}-${basis}`;
-          const months = basisMonths[basis];
-          const figure =
-            available && spendingMinor !== null
-              ? `${shown(spendingMinor, forecast.currency)} per month`
-              : `Needs ${months} complete ${months === 1 ? 'month' : 'months'}`;
-          return (
-            <FieldLabel key={basis} htmlFor={itemId}>
-              <Field orientation="horizontal" data-disabled={!available || undefined}>
-                <RadioGroupItem
-                  value={basis}
-                  id={itemId}
-                  disabled={!available}
-                  aria-labelledby={`${itemId}-title`}
-                  aria-describedby={`${itemId}-figure`}
-                />
-                <FieldContent>
-                  <FieldTitle id={`${itemId}-title`}>{basisLabels[basis]}</FieldTitle>
-                  <FieldDescription id={`${itemId}-figure`}>
-                    <span className="tabular-nums">{figure}</span>
-                  </FieldDescription>
-                </FieldContent>
-              </Field>
-            </FieldLabel>
-          );
-        })}
+        <BasisCard value="automatic" title="Automatic" line={automaticLine(forecast)} />
+        {forecast.bases.map(({ basis, available, spendingMinor }) => (
+          <BasisCard
+            key={basis}
+            value={basis}
+            title={averageLabels[basis]}
+            line={
+              available && spendingMinor !== null
+                ? `${shown(spendingMinor, forecast.currency)} per month`
+                : `Needs ${averageMonths[basis]} complete ${averageMonths[basis] === 1 ? 'month' : 'months'}`
+            }
+            disabled={!available}
+          />
+        ))}
       </RadioGroup>
+      {checked === 'automatic' ? <UpdateForecast /> : null}
     </>
+  );
+}
+
+interface BasisCardProps {
+  readonly value: Choice;
+  readonly title: string;
+  readonly line: string;
+  readonly disabled?: boolean;
+}
+
+function BasisCard({ value, title, line, disabled = false }: BasisCardProps) {
+  const id = useId();
+  return (
+    <FieldLabel htmlFor={id}>
+      <Field orientation="horizontal" data-disabled={disabled || undefined}>
+        <RadioGroupItem value={value} id={id} disabled={disabled} aria-labelledby={`${id}-title`} aria-describedby={`${id}-line`} />
+        <FieldContent>
+          <FieldTitle id={`${id}-title`}>{title}</FieldTitle>
+          <FieldDescription id={`${id}-line`}>
+            <span className="tabular-nums">{line}</span>
+          </FieldDescription>
+        </FieldContent>
+      </Field>
+    </FieldLabel>
   );
 }

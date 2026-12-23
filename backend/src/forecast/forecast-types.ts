@@ -1,5 +1,11 @@
+import type { StoredBalanceForecast } from './balance-path';
+import type { RecurringChoice } from './recurring-choices';
+
 export const spendingBases = ['lastMonth', '3m', '12m'] as const;
 export type SpendingBasis = (typeof spendingBases)[number];
+/** What a user can store: `automatic` takes the longest available average, and the model for the cash. */
+export const spendingBasisChoices = ['automatic', ...spendingBases] as const;
+export type SpendingBasisChoice = (typeof spendingBasisChoices)[number];
 export const eventRepeats = ['once', 'yearly'] as const;
 export type EventRepeat = (typeof eventRepeats)[number];
 export type EntryKind = 'income' | 'payment' | 'transfer' | 'planned';
@@ -10,7 +16,7 @@ export type DayEntryKind = EntryKind | 'other';
 export const forecastMonths = { min: 1, max: 36, fallback: 12 } as const;
 
 export interface Assumptions {
-  readonly spendingBasis: SpendingBasis;
+  readonly spendingBasis: SpendingBasisChoice;
   readonly monthlyIncomeMinor: bigint | null;
   readonly investmentReturn: string;
   readonly cashWarningMinor: bigint | null;
@@ -58,6 +64,19 @@ export interface HistoryBooking {
   readonly transfer: boolean;
 }
 
+/** What makes the cash forecast: the model's stored path, or the averages and why. */
+export type CashForecast =
+  | { readonly method: 'model'; readonly forecast: StoredBalanceForecast }
+  | { readonly method: 'rules'; readonly reason: 'off' | 'basisChosen' | 'none' };
+
+/** What the model brings to a forecast. */
+export interface ModelInput {
+  readonly enabled: boolean;
+  readonly stored: StoredBalanceForecast | null;
+  /** The cash at the end of the last day through which every cash account was read; null when unknown. */
+  readonly balanceAtAnchor: bigint | null;
+}
+
 export interface ForecastInput {
   readonly today: string;
   readonly months: number;
@@ -67,6 +86,9 @@ export interface ForecastInput {
   readonly bookings: readonly HistoryBooking[];
   readonly events: readonly PlannedEvent[];
   readonly assumptions: Assumptions;
+  readonly model: ModelInput;
+  /** The user's choices by payment ID. */
+  readonly choices: ReadonlyMap<string, RecurringChoice>;
   readonly netWorthMinor: bigint;
   readonly investmentsMinor: bigint;
   readonly missing: readonly string[];
@@ -80,6 +102,7 @@ export interface RecurringEntry {
   readonly amountMinor: bigint;
   readonly dayOfMonth: number;
   readonly newestMonth: string;
+  readonly choice: RecurringChoice | null;
 }
 
 export interface ScheduledEntry {
@@ -103,9 +126,16 @@ export interface BasisFigures {
   readonly spendingMinor: bigint | null;
 }
 
+export interface CashRange {
+  readonly lowMinor: bigint;
+  readonly highMinor: bigint;
+}
+
 export interface ForecastDay {
   readonly day: string;
   readonly cashMinor: bigint;
+  /** The model's likely range of the cash; null on the days that the rules project. */
+  readonly range: CashRange | null;
   readonly netWorthMinor: bigint;
   readonly entries: readonly ScheduledEntry[];
 }
@@ -136,6 +166,7 @@ export type ForecastResult =
       /** The month of the earliest day a cash account is covered from, `YYYY-MM`. */
       readonly firstMonth: string;
       readonly anchor: string;
+      readonly cash: CashForecast;
       readonly start: { readonly netWorthMinor: bigint; readonly cashMinor: bigint; readonly investmentsMinor: bigint };
       readonly missing: readonly string[];
       readonly bases: readonly BasisFigures[];

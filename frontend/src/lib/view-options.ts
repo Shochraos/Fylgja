@@ -161,6 +161,11 @@ function rememberConfirmed(queryClient: QueryClient, page: ViewPage, current: An
   if (pendingSaves(queryClient, page) === 0) confirmedOf(queryClient).set(page, current);
 }
 
+/** Whether a save of the options of `page` is waiting or under way. */
+export function useViewOptionsSaving(page: ViewPage): boolean {
+  return useIsMutating({ mutationKey: mutationKeyOf(page) }) > 0;
+}
+
 /** The stored view options of `page`. */
 export function useStoredViewOptions(page: ViewPage): ViewOptionsControl<AnyViewOptions> {
   const queryClient = useQueryClient();

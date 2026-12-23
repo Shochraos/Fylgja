@@ -13,6 +13,7 @@ export class RunQueue {
     return run;
   }
 
+  /** Drops the waiting work and ends the one in progress, for which it waits at most this long. */
   stop(timeoutMs: number): Promise<void> {
     this.#stop.abort();
     return waitAtMost(this.#last, timeoutMs);

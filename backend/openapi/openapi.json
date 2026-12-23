@@ -2517,6 +2517,9 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "forecastModel": {
+                      "type": "boolean"
+                    },
                     "oidc": {
                       "anyOf": [
                         {
@@ -2568,6 +2571,7 @@
                     "registrationOpen",
                     "oidc",
                     "productId",
+                    "forecastModel",
                     "publicUrl"
                   ],
                   "type": "object"
@@ -2632,6 +2636,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "forecastModel": {
+                    "type": "boolean"
+                  },
                   "oidc": {
                     "anyOf": [
                       {
@@ -2796,7 +2803,7 @@
             "description": "oidcDiscoveryFailed"
           }
         },
-        "summary": "Change registration, the OIDC provider and the FinTS product ID"
+        "summary": "Change registration, the OIDC provider, the FinTS product ID and the switch for the forecast model"
       }
     },
     "/api/admin/users": {
@@ -12019,6 +12026,7 @@
                             },
                             "spendingBasis": {
                               "enum": [
+                                "automatic",
                                 "lastMonth",
                                 "3m",
                                 "12m"
@@ -12089,6 +12097,100 @@
                             "12m"
                           ],
                           "type": "string"
+                        },
+                        "cash": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "accuracy": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "averageMissMinor": {
+                                          "pattern": "^(0|-?[1-9][0-9]*)$",
+                                          "type": "string"
+                                        },
+                                        "forecasts": {
+                                          "maximum": 6,
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "forecasts",
+                                        "averageMissMinor"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "historyMonths": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "madeAt": {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "const": "model",
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "through": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                },
+                                "until": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "model",
+                                "madeAt",
+                                "through",
+                                "until",
+                                "historyMonths",
+                                "accuracy"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "method": {
+                                  "const": "rules",
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "off",
+                                    "basisChosen",
+                                    "none"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ]
                         },
                         "currency": {
                           "type": "string"
@@ -12254,6 +12356,20 @@
                               "cash": {
                                 "type": "boolean"
                               },
+                              "choice": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "confirmed",
+                                      "dismissed"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "dayOfMonth": {
                                 "maximum": 9007199254740991,
                                 "minimum": -9007199254740991,
@@ -12281,7 +12397,8 @@
                               "name",
                               "amountMinor",
                               "dayOfMonth",
-                              "cash"
+                              "cash",
+                              "choice"
                             ],
                             "type": "object"
                           },
@@ -12392,6 +12509,7 @@
                         "today",
                         "firstMonth",
                         "start",
+                        "cash",
                         "missing",
                         "bases",
                         "basis",
@@ -12544,6 +12662,7 @@
                         },
                         "spendingBasis": {
                           "enum": [
+                            "automatic",
                             "lastMonth",
                             "3m",
                             "12m"
@@ -12651,6 +12770,7 @@
                   },
                   "spendingBasis": {
                     "enum": [
+                      "automatic",
                       "lastMonth",
                       "3m",
                       "12m"
@@ -12707,6 +12827,7 @@
                         },
                         "spendingBasis": {
                           "enum": [
+                            "automatic",
                             "lastMonth",
                             "3m",
                             "12m"
@@ -12889,6 +13010,100 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "cash": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "accuracy": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "averageMissMinor": {
+                                          "pattern": "^(0|-?[1-9][0-9]*)$",
+                                          "type": "string"
+                                        },
+                                        "forecasts": {
+                                          "maximum": 6,
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "forecasts",
+                                        "averageMissMinor"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "historyMonths": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "madeAt": {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "const": "model",
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "through": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                },
+                                "until": {
+                                  "format": "date",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "model",
+                                "madeAt",
+                                "through",
+                                "until",
+                                "historyMonths",
+                                "accuracy"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "method": {
+                                  "const": "rules",
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "off",
+                                    "basisChosen",
+                                    "none"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
                         "currency": {
                           "type": "string"
                         },
@@ -12962,12 +13177,38 @@
                                   "type": "object"
                                 },
                                 "type": "array"
+                              },
+                              "range": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "highMinor": {
+                                        "pattern": "^(0|-?[1-9][0-9]*)$",
+                                        "type": "string"
+                                      },
+                                      "lowMinor": {
+                                        "pattern": "^(0|-?[1-9][0-9]*)$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "lowMinor",
+                                      "highMinor"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
                               "day",
                               "booked",
                               "cashMinor",
+                              "range",
                               "entries"
                             ],
                             "type": "object"
@@ -13023,6 +13264,7 @@
                         "status",
                         "currency",
                         "month",
+                        "cash",
                         "startMinor",
                         "days",
                         "lowest"
@@ -13747,6 +13989,408 @@
           }
         },
         "summary": "Change some fields of one of your planned events"
+      }
+    },
+    "/api/forecast/model": {
+      "get": {
+        "operationId": "getApiForecastModel",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "failed": {
+                      "type": "boolean"
+                    },
+                    "running": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "running",
+                    "failed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forecast model"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "passwordChangeRequired"
+          }
+        },
+        "summary": "Show whether the model forecasts the cash, whether your run goes on and whether your last one failed"
+      }
+    },
+    "/api/forecast/model/run": {
+      "post": {
+        "description": "This request has no body, but like every request other than GET it must send Content-Type: application/json and an allowed Origin header.",
+        "operationId": "postApiForecastModelRun",
+        "responses": {
+          "202": {
+            "description": "Run started, queued or not needed"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          }
+        },
+        "summary": "Start a run that forecasts your cash with the model, or queue it; nothing runs while the model is not enabled"
+      }
+    },
+    "/api/forecast/recurring/{id}": {
+      "delete": {
+        "description": "This request has no body, but like every request other than GET it must send Content-Type: application/json and an allowed Origin header.",
+        "operationId": "deleteApiForecastRecurringById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Choice taken back"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Take back your choice on a monthly payment"
+      },
+      "put": {
+        "operationId": "putApiForecastRecurringById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "choice": {
+                    "enum": [
+                      "confirmed",
+                      "dismissed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "choice"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Choice saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "invalidRequest"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "invalidRequest"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "signInRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "signInRequired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "originRejected",
+                        "passwordChangeRequired"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "originRejected, passwordChangeRequired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "notFound"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notFound"
+          }
+        },
+        "summary": "Confirm or dismiss one of the monthly payments that the forecast lists"
       }
     },
     "/api/forecast/upcoming": {

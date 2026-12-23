@@ -21,6 +21,7 @@ import { AddBankDialog } from '@/components/settings/banks/AddBankDialog';
 import { ChooseAccountsDialog } from '@/components/settings/banks/ChooseAccountsDialog';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { type ChooseAccounts, useChooseAccounts } from '@/hooks/use-choose-accounts';
+import { useForecastRun } from '@/hooks/use-forecast-run';
 import { useRefreshAfterRuns } from '@/hooks/use-refresh-after-runs';
 import { useSortingRun } from '@/hooks/use-sorting-run';
 import { type AccountCardAccount, accountCardAccounts } from '@/lib/account-card-accounts';
@@ -33,6 +34,7 @@ import { dashboardCardItems } from '@/lib/dashboard-card-items';
 import { type Overview, overviewQueryKey, useCategories, useOverview } from '@/lib/dashboard-reads';
 import { type DepotCardDepot, depotCardDepots } from '@/lib/depot-card-depots';
 import { isFirstRun } from '@/lib/first-run';
+import { forecastAccounts } from '@/lib/month-trend';
 import { ownsBankAccount } from '@/lib/owned-bank-accounts';
 import { type CardLayout, type DashboardViewOptions, useViewOptions } from '@/lib/view-options';
 import type { LayoutCard } from '../../../../backend/src/preferences/card-layout';
@@ -88,6 +90,8 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
   const queryClient = useQueryClient();
   const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
   useSortingRun(overview.data !== undefined && ownsBankAccount(overview.data));
+  const { trendAccounts } = options;
+  useForecastRun(overview.data !== undefined && forecastAccounts(overview.data, trendAccounts) !== null, trendAccounts);
   // The dialogs live above the first-run switch, so Choose accounts stays open when the new login ends the first run.
   const choice = useChooseAccounts();
   const [adding, setAdding] = useState(false);

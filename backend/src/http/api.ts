@@ -11,6 +11,7 @@ import { createCategoryRoutes } from './category-routes';
 import { createCategorySortingRoutes } from './category-sorting-routes';
 import { createDepotReadRoutes } from './depot-read-routes';
 import { createExportRoutes } from './export-routes';
+import { createForecastModelRoutes } from './forecast-model-routes';
 import { createForecastReadRoutes } from './forecast-routes';
 import { createForecastSettingsRoutes } from './forecast-settings-routes';
 import { createGoalRoutes } from './goal-routes';
@@ -22,6 +23,7 @@ import { createCashBalanceRoutes, createNetWorthRoutes, createOverviewRoutes } f
 import { createOidcRoutes } from './oidc-routes';
 import { createPreferenceRoutes } from './preference-routes';
 import { createProfileRoutes } from './profile-routes';
+import { createRecurringChoiceRoutes } from './recurring-choice-routes';
 import { createSetupRoutes } from './setup-routes';
 import { createShareRoutes } from './share-routes';
 import { createSpendingRoutes } from './spending-routes';
@@ -63,6 +65,8 @@ export function createApi(context: AppContext) {
     .route('/export', createExportRoutes(context))
     .route('/forecast', createForecastReadRoutes(context))
     .route('/forecast', createForecastSettingsRoutes(context))
+    .route('/forecast/model', createForecastModelRoutes(context))
+    .route('/forecast/recurring', createRecurringChoiceRoutes(context))
     .route('/goals', createGoalRoutes(context));
 }
 

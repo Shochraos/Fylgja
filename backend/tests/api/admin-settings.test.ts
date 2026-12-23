@@ -18,7 +18,7 @@ import { sharedServer } from '../fixtures/shared-server';
 import { databaseAvailable } from '../fixtures/test-database';
 
 const password = 'a long enough passphrase';
-const defaults = { registrationOpen: false, oidc: null, productId: null, publicUrl: null };
+const defaults = { registrationOpen: false, oidc: null, productId: null, forecastModel: true, publicUrl: null };
 const publicUrl = new URL('https://finance.example.test');
 
 async function signedInAdmin(server: ApiServer): Promise<string> {
@@ -124,6 +124,8 @@ describe.skipIf(!databaseAvailable)('admin settings', () => {
         { oidc: 'on' },
         { oidc: { issuer: 'https://id.example.test' } },
         { registrationOpen: true, oidc: { issuer: 'https://id.example.test', clientId: 'a', label: 'L', extra: 1 } },
+        { forecastModel: 'yes' },
+        { forecastModel: null },
         { productId: 'bad!' },
         { productId: '' },
         { productId: 'x'.repeat(26) },
@@ -147,14 +149,15 @@ describe.skipIf(!databaseAvailable)('admin settings', () => {
         [{ productId: 'ABC_123-x' }, { productId: 'ABC_123-x' }],
         [{ registrationOpen: true }, { productId: 'ABC_123-x', registrationOpen: true }],
         [{ productId: null }, { registrationOpen: true }],
-        [{}, { registrationOpen: true }],
+        [{ forecastModel: false }, { registrationOpen: true, forecastModel: false }],
+        [{}, { registrationOpen: true, forecastModel: false }],
       ];
       for (const [body, expected] of steps) {
         expect((await put(body)).status).toBe(204);
         expect(await read()).toEqual({ ...defaults, ...expected });
         expect(parseConfigDocument(await readFile(server().configPath, 'utf8'))).toEqual(server().app.config.current());
       }
-      expect(server().app.config.current()).toEqual({ productId: null, registrationOpen: true, oidc: null });
+      expect(server().app.config.current()).toEqual({ productId: null, registrationOpen: true, forecastModel: false, oidc: null });
     });
 
     test('a failed write answers settingsWriteFailed and changes nothing', async () => {
