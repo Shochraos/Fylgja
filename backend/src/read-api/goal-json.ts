@@ -5,7 +5,7 @@ function amountJson(amount: bigint | null): string | null {
   return amount === null ? null : amount.toString();
 }
 
-export function goalJson({ goal, account, progress, tags, rule }: GoalView) {
+export function goalJson({ goal, account, progress, tags, automatic }: GoalView) {
   return {
     id: goal.id,
     name: goal.name,
@@ -27,7 +27,7 @@ export function goalJson({ goal, account, progress, tags, rule }: GoalView) {
     reachMonth: progress.reachMonth,
     planMinor: amountJson(progress.planMinor),
     tags,
-    rule,
+    automatic,
   };
 }
 

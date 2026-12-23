@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, or, sql } from 'drizzle-orm';
+import { takesBookings } from '../goals/goal-fit';
 import type { GoalKind, TagSource } from '../goals/goal-kinds';
 import { figuresSince } from '../goals/goal-progress';
 import type { KeyedBooking } from '../payments/payment-key';
@@ -170,6 +171,16 @@ export class PostgresGoalReads {
   snapshot(userId: string, today: string): Promise<GoalSnapshot> {
     const user = userId.toLowerCase();
     return this.#db.transaction((tx) => snapshotIn(tx, user, today), snapshotRead);
+  }
+
+  /** Whether the user's goal can take bookings now. */
+  async taking(rawUserId: string, rawGoalId: string): Promise<'yes' | 'goalMismatch' | 'notFound'> {
+    const [goal] = await this.#db
+      .select({ kind: savingsGoals.kind, currency: savingsGoals.currency, accountId: savingsGoals.accountId, archived })
+      .from(savingsGoals)
+      .where(ownGoal(rawUserId.toLowerCase(), rawGoalId.toLowerCase()));
+    if (goal === undefined) return 'notFound';
+    return takesBookings(goal) ? 'yes' : 'goalMismatch';
   }
 
   /** One page of the bookings tagged to the user's goal, newest first. */

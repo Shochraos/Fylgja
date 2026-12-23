@@ -50,7 +50,7 @@ describe.skipIf(!databaseAvailable)('goal tags', () => {
     await tagged(server, alice, [b1, b0, b1], holiday.toUpperCase());
     expect(await now()).toEqual(['holiday b0 user', 'holiday b1 user', 'holiday b2 rule']);
     const goals = await listed(server, alice);
-    expect(goals.find(({ id }) => id === holiday)).toMatchObject({ savedMinor: '35000', tags: { user: 2, rule: 1 } });
+    expect(goals.find(({ id }) => id === holiday)).toMatchObject({ savedMinor: '35000', tags: { user: 2, rule: 1, model: 0 } });
     await tagged(server, alice, [b2], holiday);
     expect(await now()).toEqual(['holiday b0 user', 'holiday b1 user', 'holiday b2 user']);
     await tagged(server, alice, [b0, b3], other);

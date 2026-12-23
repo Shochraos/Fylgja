@@ -5,8 +5,11 @@ import { syncWindow } from '../../src/banking/sync-window';
 import { RunQueue } from '../../src/ml/run-queue';
 import { PostgresSortingWrites } from '../../src/storage/postgres-sorting-writes';
 import { CategorySorter, runNotSaved } from '../../src/sync-jobs/category-sorter';
+import { goalRunNotSaved } from '../../src/sync-jobs/goal-tagger';
 import type { ApiServerOptions } from '../fixtures/api-server';
 import { type BankHarness, createdLogin, type Member, member, settled, trackedAccount, withBankHarness } from '../fixtures/bank-login-api';
+import { fund } from '../fixtures/goal-data';
+import { heldGoalModel } from '../fixtures/held-goal-model';
 import { heldModel } from '../fixtures/held-model';
 import { seedBankAccount } from '../fixtures/net-worth-data';
 import { seedBookings } from '../fixtures/read-api-data';
@@ -72,7 +75,7 @@ async function ended(running: () => boolean): Promise<void> {
   expect(running()).toBe(false);
 }
 
-describe.skipIf(!databaseAvailable)('sorting after a sync', () => {
+describe.skipIf(!databaseAvailable)('goal tags and sorting after a sync', () => {
   test("a known payee's new bookings have each owner's own category before the run is recorded as finished, an older one a suggestion", async () => {
     await withJointAccount(async (fixture) => {
       const { harness, alice, bob, carol, older, sync } = fixture;
@@ -132,7 +135,39 @@ describe.skipIf(!databaseAvailable)('sorting after a sync', () => {
         expect(suggested).toHaveLength(2);
         expect(await app.sortingReads.status(alice.id)).toMatchObject({ model: 'sets', set: 2, suggested: 2 });
       },
-      { categoryModel: held.model, sortingWaitMs: 50 },
+      { categoryModel: held.model, modelWaitMs: 50 },
+    );
+  });
+
+  test('a goal run that takes longer than the sync waits lets the sync finish, and tags and lets the sorting follow afterwards', async () => {
+    const held = heldGoalModel();
+    await withJointAccount(
+      async ({ harness, alice, bob, older, sync }) => {
+        const { app, sql } = harness.server;
+        const food = await seedCategory(sql, alice.id, 'Food');
+        await seedAssigned(sql, alice.id, older[0], food, 'user');
+        const shops = await seedBankAccount(sql, alice.id, { loginId: null, key: 'shops' });
+        await seedSortedPayees(sql, alice.id, shops, food, food);
+        const created = await harness.call('POST', '/api/goals', alice.cookie, fund);
+        const { id: goalId } = (await created.json()) as { id: string };
+        expect((await harness.call('PUT', '/api/goals/tags', alice.cookie, { bookings: older, goalId })).status).toBe(204);
+
+        expect(await sync()).toMatchObject(complete);
+        expect(await app.sortingReads.status(alice.id)).toMatchObject({ ranAt: null });
+        const asked = await held.nextCall();
+        expect(asked.bookingIds).toHaveLength(2);
+        asked.answer(() => ({ label: goalId, confidence: 1 }));
+        await ended(() => app.sorter.running(alice.id) || app.sorter.running(bob.id));
+        expect(
+          await sql`select source, count(*)::int as n from goal_bookings where user_id = ${alice.id} group by source order by source`,
+        ).toEqual([
+          { source: 'model', n: 2 },
+          { source: 'user', n: 2 },
+        ]);
+        expect(await app.sortingReads.status(alice.id)).toMatchObject({ ranAt: fakeNow(), set: 2 });
+        expect(held.asked).toHaveLength(1);
+      },
+      { goalModel: held.model, modelWaitMs: 50 },
     );
   });
 
@@ -144,28 +179,23 @@ describe.skipIf(!databaseAvailable)('sorting after a sync', () => {
         const { app, sql } = harness.server;
         const food = await seedCategory(sql, alice.id, 'Food');
         await seedAssigned(sql, alice.id, older[0], food, 'user');
-        const matching = spyOn(app.goalRule, 'match');
+        const tagging = spyOn(app.goalTaggingReads, 'input').mockRejectedValue(new Error('booking text'));
         const store = app.sortingWrites.store.bind(app.sortingWrites);
         const storing = spyOn(app.sortingWrites, 'store').mockImplementation((userId, ...run) =>
           userId === alice.id ? Promise.reject(new Error('booking text')) : store(userId, ...run),
         );
         try {
           expect(await sync()).toMatchObject(complete);
-          expect(matching.mock.calls.map(([userId]) => userId).sort()).toEqual([alice.id, bob.id, fixture.carol.id].sort());
+          expect(tagging.mock.calls.map(([userId]) => userId).sort()).toEqual([alice.id, bob.id, fixture.carol.id].sort());
         } finally {
           storing.mockRestore();
-          matching.mockRestore();
+          tagging.mockRestore();
         }
         expect([app.sorter.failed(alice.id), app.sorter.failed(bob.id)]).toEqual([true, false]);
-        expect(lines).toEqual([runNotSaved]);
+        expect(lines).toEqual([goalRunNotSaved, goalRunNotSaved, goalRunNotSaved, runNotSaved]);
         expect((await app.sortingReads.status(bob.id)).ranAt).toEqual(fakeNow());
 
-        const owners = spyOn(app.goalRule, 'ownersOn').mockRejectedValueOnce(new Error('tagging failed'));
-        try {
-          expect(await sync()).toMatchObject(complete);
-        } finally {
-          owners.mockRestore();
-        }
+        expect(await sync()).toMatchObject(complete);
         expect(app.sorter.failed(alice.id)).toBe(false);
         expect((await rowsOf(fixture, alice)).suggested).toHaveLength(3);
       },

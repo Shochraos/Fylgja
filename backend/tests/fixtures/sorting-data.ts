@@ -34,17 +34,18 @@ export function refusalsOf(sql: SQL, userId: string): Promise<{ booking_id: stri
 export interface NamedBooking {
   readonly id: string;
   readonly counterparty: string | null;
+  readonly description?: string;
   readonly day?: string;
   readonly amountMinor?: bigint;
 }
 
 /** Stores the bookings as first seen by the run. */
 export async function seedNamed(sql: SQL, accountId: string, runId: string, rows: readonly NamedBooking[]): Promise<void> {
-  for (const { id, counterparty, day = '2026-01-05', amountMinor = -100n } of rows)
+  for (const { id, counterparty, description = `text of ${id}`, day = '2026-01-05', amountMinor = -100n } of rows)
     await sql`
       insert into bookings (id, account_id, booking_date, value_date, amount_minor, currency, entry_status, description, counterparty,
         match_key, occurrence, text_digest, first_seen_run, last_seen_run, first_seen_at)
-      values (${id}, ${accountId}, ${day}, ${day}, ${amountMinor.toString()}, 'EUR', 'booked', ${`text of ${id}`}, ${counterparty}, ${id}, 1,
+      values (${id}, ${accountId}, ${day}, ${day}, ${amountMinor.toString()}, 'EUR', 'booked', ${description}, ${counterparty}, ${id}, 1,
         'text', ${runId}, ${runId}, now())`;
 }
 

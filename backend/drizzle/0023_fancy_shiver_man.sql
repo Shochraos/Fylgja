@@ -1,0 +1,2 @@
+ALTER TABLE "goal_bookings" DROP CONSTRAINT "goal_bookings_source_check";--> statement-breakpoint
+ALTER TABLE "goal_bookings" ADD CONSTRAINT "goal_bookings_source_check" CHECK ("goal_bookings"."source" in ('user', 'rule', 'model'));
