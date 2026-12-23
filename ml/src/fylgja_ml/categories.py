@@ -14,7 +14,8 @@ from fylgja_ml.category_learner import Booking, CategoryLearner, Example
 from fylgja_ml.confidence_limits import find_limits
 
 VERSION = 1
-# A run for 500 examples in 100 categories fits. Extreme texts would take several gigabytes.
+# A run for 500 examples in 100 categories fits when their texts share words.
+# Texts of all different words would take several gigabytes.
 ADDRESS_SPACE = 3 * 2**29
 
 
