@@ -8,7 +8,9 @@ const read = (name: string) => readFileSync(`${root}${name}`, 'utf8');
 const pinnedPostgres = 'postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71';
 const pinnedBun = 'oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4';
 const pinnedUv = 'ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490';
-const installPython = 'apt-get update && apt-get install --yes --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*';
+const installPackages = (names: string) =>
+  `apt-get update && apt-get install --yes --no-install-recommends ${names} && rm -rf /var/lib/apt/lists/*`;
+const installPython = installPackages('python3');
 
 interface Service {
   image?: string;
@@ -129,16 +131,18 @@ describe('Dockerfile', () => {
     expect(argsIn(frontendStage, 'COPY')).toEqual(['frontend/package.json frontend/bun.lock ./', 'frontend ./']);
   });
 
-  test('builds the locked Python environment in its own stage with the pinned uv and makes it readable there', () => {
+  test('builds the locked Python environment with its model in its own stage with the pinned uv and makes it readable there', () => {
     expect(argsIn(mlStage, 'COPY')).toEqual([
       `--from=${pinnedUv} /uv /usr/local/bin/uv`,
       'ml/pyproject.toml ml/uv.lock ./',
       'ml/src ./src',
+      'ml/fetch-model.sh ./',
     ]);
     expect(argsIn(mlStage, 'RUN')).toEqual([
-      installPython,
+      installPackages('ca-certificates curl python3'),
       'UV_PROJECT_ENVIRONMENT=/app/ml UV_PYTHON=/usr/bin/python3 UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --no-editable --compile-bytecode',
-      'find /app/ml -type d -name tests -prune -exec rm -rf {} +',
+      "find /app/ml -type d '(' -name tests -o -path '*/torch/include' -o -path '*/torch/test' ')' -prune -exec rm -rf {} +",
+      './fetch-model.sh /app/ml/share/chronos-3-mini',
       'chmod -R a+rX /app/ml',
     ]);
     expect(mlStage.at(-1)).toEqual({ keyword: 'RUN', args: 'chmod -R a+rX /app/ml' });
@@ -207,6 +211,7 @@ test('.dockerignore adds back only what the image needs and keeps secrets, agent
     '!backend/scripts/',
     '!backend/src/',
     '!frontend/',
+    '!ml/fetch-model.sh',
     '!ml/pyproject.toml',
     '!ml/src/',
     '!ml/uv.lock',

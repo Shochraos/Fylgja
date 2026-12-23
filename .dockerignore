@@ -6,6 +6,7 @@
 !backend/scripts/
 !backend/drizzle/
 !frontend/
+!ml/fetch-model.sh
 !ml/pyproject.toml
 !ml/uv.lock
 !ml/src/
