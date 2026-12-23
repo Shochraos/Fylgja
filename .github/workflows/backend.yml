@@ -54,6 +54,9 @@ jobs:
       - name: Install the locked Python environment
         working-directory: ml
         run: uv sync --locked
+      - name: Fetch the balance model
+        working-directory: ml
+        run: ./fetch-model.sh .venv/share/chronos-3-mini
       - name: Check the Python format
         working-directory: ml
         run: uv run --locked ruff format --check .
@@ -107,6 +110,11 @@ jobs:
           set -euo pipefail
           answer="$(docker compose run --rm -T --no-deps --entrypoint sh app -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.categories' < ml/tests/category-request.json)"
           jq -e '.answers | length == 3' <<<"$answer"
+      - name: Ask the balance model in the image
+        run: |
+          set -euo pipefail
+          answer="$(docker compose run --rm -T --no-deps --entrypoint sh app -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.balances' < ml/tests/balance-request.json)"
+          jq -e '.paths | length == 2 and all(.middle | length == 180)' <<<"$answer"
       - name: Start the PostgreSQL container
         run: docker compose up --detach --wait postgres
       - name: Verify synthetic FinTS in the image
@@ -195,6 +203,8 @@ jobs:
           test -d user-postgres/18
           answer="$(docker compose exec -T app sh -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.categories' < ml/tests/category-request.json)"
           jq -e '.answers | length == 3' <<<"$answer"
+          answer="$(docker compose exec -T app sh -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.balances' < ml/tests/balance-request.json)"
+          jq -e '.paths | length == 2 and all(.middle | length == 180)' <<<"$answer"
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail
@@ -297,6 +307,11 @@ jobs:
           set -euo pipefail
           answer="$(podman compose run --rm -T --no-deps --entrypoint sh app -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.categories' < ml/tests/category-request.json)"
           jq -e '.answers | length == 3' <<<"$answer"
+      - name: Ask the balance model in the image
+        run: |
+          set -euo pipefail
+          answer="$(podman compose run --rm -T --no-deps --entrypoint sh app -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.balances' < ml/tests/balance-request.json)"
+          jq -e '.paths | length == 2 and all(.middle | length == 180)' <<<"$answer"
       - name: Start the PostgreSQL container
         run: podman compose up --detach postgres
       - name: Start the API server
@@ -383,6 +398,8 @@ jobs:
           test -d user-postgres/18
           answer="$(podman compose exec -T app sh -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.categories' < ml/tests/category-request.json)"
           jq -e '.answers | length == 3' <<<"$answer"
+          answer="$(podman compose exec -T app sh -c 'exec "$ML_PYTHON" -I -B -m fylgja_ml.balances' < ml/tests/balance-request.json)"
+          jq -e '.paths | length == 2 and all(.middle | length == 180)' <<<"$answer"
       - name: Start an own PostgreSQL server
         run: |
           set -euo pipefail
