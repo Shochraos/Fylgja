@@ -44,7 +44,12 @@ export async function balanceForecastOf(tx: Transaction, userId: string): Promis
   };
 }
 
-async function trendAccountsOf(tx: Transaction, userId: string, accounts: readonly AccountFigures[]): Promise<readonly string[] | null> {
+/** The accounts of the dashboard's trend that are among these readable ones, inside the caller's transaction; null for the default ones. */
+export async function trendAccountsOf(
+  tx: Transaction,
+  userId: string,
+  accounts: readonly AccountFigures[],
+): Promise<readonly string[] | null> {
   const [row] = await tx
     .select({ options: userViewOptions.options })
     .from(userViewOptions)

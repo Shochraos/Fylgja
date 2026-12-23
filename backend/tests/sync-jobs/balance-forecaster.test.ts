@@ -236,7 +236,7 @@ describe.skipIf(!databaseAvailable)('forecasting the cash after a sync', () => {
         await switched(false);
         expect(await sync()).toMatchObject(complete);
         app.forecaster.request(first.id);
-        await ended(fixture);
+        expect(app.forecaster.running(first.id)).toBe(false);
         await switched(true);
         for (const { id } of owners) app.forecaster.request(id);
         const call = await held.nextCall(1);

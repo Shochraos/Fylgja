@@ -43,7 +43,13 @@ function userCategories(userId: string) {
   };
 }
 
-async function monthCategorySums(tx: Transaction, userId: string, ids: readonly string[], since: string): Promise<MonthCategorySum[]> {
+/** The booked sums of the accounts from `since`, inside the caller's transaction, with the user's own Transfer category marked. */
+export async function monthCategorySums(
+  tx: Transaction,
+  userId: string,
+  ids: readonly string[],
+  since: string,
+): Promise<MonthCategorySum[]> {
   const joins = userCategories(userId);
   const rows = await tx
     .select({
@@ -64,7 +70,8 @@ async function monthCategorySums(tx: Transaction, userId: string, ids: readonly 
   return rows.map((row) => ({ ...row, inMinor: BigInt(row.inMinor), outMinor: BigInt(row.outMinor) }));
 }
 
-function historyBookings(tx: Transaction, userId: string, ids: readonly string[], since: string): Promise<HistoryBooking[]> {
+/** The booked bookings of the accounts from `since`, inside the caller's transaction, with the user's own Transfer category marked. */
+export function historyBookings(tx: Transaction, userId: string, ids: readonly string[], since: string): Promise<HistoryBooking[]> {
   const joins = userCategories(userId);
   return tx
     .select({
