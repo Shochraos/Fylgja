@@ -1,4 +1,4 @@
-import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError } from './api-errors';
@@ -34,6 +34,16 @@ export function useForecastModel(enabled = true) {
   });
 }
 
+/**
+ * Tells the state that the server has just been given a reason for a run. The run counts as going until a read that
+ * started after this says otherwise. A state that was never read stays unknown until that read.
+ */
+export function expectForecastRun(queryClient: QueryClient): void {
+  void queryClient.cancelQueries({ queryKey: forecastModelQueryKey });
+  queryClient.setQueryData<ForecastModel>(forecastModelQueryKey, (state) => state && { ...state, running: true });
+  void queryClient.invalidateQueries({ queryKey: forecastModelQueryKey });
+}
+
 const updateRequestKey = ['forecast-model', 'run'] as const;
 
 /** Asks for a run. `asking` until the API has taken the request. */
@@ -46,12 +56,7 @@ export function useUpdateForecast() {
       const status: number = response.status;
       if (status !== 202) throw await apiError(response);
     },
-    onSuccess: () => {
-      // The run counts as going until a read that started after the request says otherwise.
-      void queryClient.cancelQueries({ queryKey: forecastModelQueryKey });
-      queryClient.setQueryData<ForecastModel>(forecastModelQueryKey, (state) => state && { ...state, running: true });
-      void queryClient.invalidateQueries({ queryKey: forecastModelQueryKey });
-    },
+    onSuccess: () => expectForecastRun(queryClient),
   });
   return { ask: () => request.mutate(), asking: useIsMutating({ mutationKey: updateRequestKey }) > 0 };
 }

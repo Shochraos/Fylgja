@@ -1,8 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 import { reasonOf } from '@/lib/api-errors';
 import { forecastQueryKey } from '@/lib/dashboard-reads';
-import { forecastModelQueryKey, useForecastModel, useNewestUpdateRequest } from '@/lib/forecast-model';
+import { expectForecastRun, useForecastModel, useNewestUpdateRequest } from '@/lib/forecast-model';
 import { isSessionReason } from '@/lib/session';
 import { showToast, type ToastContent } from '@/lib/toast';
 import { useViewOptionsSaving } from '@/lib/view-options';
@@ -52,12 +52,27 @@ export function useForecastRun(enabled: boolean, trendAccounts: readonly string[
     void queryClient.invalidateQueries({ queryKey: forecastQueryKey });
   }, [request, data, isFetchedAfterMount, queryClient]);
 
+  useRunAfterTrendChange(trendAccounts, running);
+}
+
+/**
+ * Expects a run once a change of the dashboard's trend accounts is saved. A change that is taken back while its save waits
+ * counts too, because the server saw it. `running` is what the page last knew of the runs: the answer that ends a short run
+ * can come before the page has shown that one goes.
+ */
+function useRunAfterTrendChange(trendAccounts: readonly string[] | null, running: RefObject<boolean>): void {
+  const queryClient = useQueryClient();
   const saving = useViewOptionsSaving('dashboard');
   const accounts = trendAccounts?.join(',') ?? null;
   const saved = useRef(accounts);
+  const changed = useRef(false);
+
   useEffect(() => {
-    if (saving || saved.current === accounts) return;
+    if (accounts !== saved.current) changed.current = true;
+    if (saving || !changed.current) return;
     saved.current = accounts;
-    void queryClient.invalidateQueries({ queryKey: forecastModelQueryKey });
-  }, [saving, accounts, queryClient]);
+    changed.current = false;
+    running.current = true;
+    expectForecastRun(queryClient);
+  }, [saving, accounts, queryClient, running]);
 }

@@ -163,6 +163,7 @@ test.describe('the runs', () => {
   const expectToast = (page: Page, text: string) => expect(toast(page).getByText(text, { exact: true })).toBeVisible();
   const runs = (writes: readonly MockRequest[]) => writes.filter((write) => write.path === '/api/forecast/model/run').length;
   const longer = { ...path, historyMonths: 14 };
+  const comingUp = (page: Page) => main(page).getByRole('region', { name: 'Coming up' }).getByRole('listitem').first();
   /** Every read of `pathname` that the page sends from now on. */
   const readsOf = (page: Page, pathname: string) => {
     const reads: string[] = [];
@@ -272,7 +273,7 @@ test.describe('the runs', () => {
     await askForRun(page, writes);
     await expect(busyButton(page)).toBeVisible();
     await views.getByRole('link', { name: 'Dashboard' }).click();
-    await expect(main(page).getByRole('region', { name: 'Coming up' }).getByRole('listitem').first()).toBeVisible();
+    await expect(comingUp(page)).toBeVisible();
     const before = upcoming.length;
     api.endRun(path);
     await expect.poll(() => upcoming.length).toBe(before + 1);
@@ -303,23 +304,14 @@ test.describe('the runs', () => {
     expect(await toast(page).count()).toBe(0);
   });
 
-  test('the dashboard follows the run after a sync, and one after a change of the trend accounts, without a toast', async ({ page }) => {
+  test('the dashboard follows the run after a sync without a toast', async ({ page }) => {
     const sync = syncOf();
     const api = forecastModelApi({ today });
     const states = readsOf(page, '/api/forecast/model');
     const upcoming = readsOf(page, '/api/forecast/upcoming');
-    const saveView = defaultMockApi['PUT /api/preferences/views/:page'];
-    await page.setViewportSize({ width: 1440, height: 1200 });
-    await mockApi(page, {
-      ...api.handlers,
-      ...sync.handlers,
-      'PUT /api/preferences/views/:page': (request) => {
-        api.startSyncRun();
-        return saveView?.(request) ?? { status: 500 };
-      },
-    });
+    await mockApi(page, { ...api.handlers, ...sync.handlers });
     await page.goto('/');
-    await expect(main(page).getByRole('region', { name: 'Coming up' }).getByRole('listitem').first()).toBeVisible();
+    await expect(comingUp(page)).toBeVisible();
     await expect.poll(() => states.length).toBe(1);
     api.startSyncRun();
     sync.end();
@@ -329,14 +321,97 @@ test.describe('the runs', () => {
     api.endRun(longer);
     await expect.poll(() => upcoming.length).toBe(afterSync + 1);
     await expectQuiet(page, states, upcoming);
-
-    const before = states.length;
-    await page.getByRole('group', { name: 'Accounts in the trend' }).getByRole('checkbox', { name: 'Alpha Savings Account' }).click();
-    await expect.poll(() => states.length).toBeGreaterThanOrEqual(before + 2);
-    const afterChange = upcoming.length;
-    api.endRun(longer);
-    await expect.poll(() => upcoming.length).toBe(afterChange + 1);
-    await expectQuiet(page, states, upcoming);
     expect(await toast(page).count()).toBe(0);
+  });
+
+  test.describe('after a change of the trend accounts', () => {
+    /** The dashboard, whose saves wait for `release` while `holding`. A saved change has its run ended before the page can read the state. */
+    const openDashboard = async (page: Page, model: (api: ForecastModelApi) => MockApi = () => ({})) => {
+      const api = forecastModelApi({ today });
+      const saveView = defaultMockApi['PUT /api/preferences/views/:page'];
+      const saves = { holding: false, waiting: [] as (() => void)[], answered: 0 };
+      const states = readsOf(page, '/api/forecast/model');
+      const upcoming = readsOf(page, '/api/forecast/upcoming');
+      await page.setViewportSize({ width: 1440, height: 1200 });
+      await mockApi(page, {
+        ...api.handlers,
+        ...model(api),
+        'PUT /api/preferences/views/:page': async (request) => {
+          if (saves.holding) await new Promise<void>((resolve) => saves.waiting.push(resolve));
+          saves.answered += 1;
+          return saveView?.(request) ?? { status: 500 };
+        },
+      });
+      await page.goto('/');
+      await expect(comingUp(page)).toBeVisible();
+      await expect.poll(() => states.length).toBe(1);
+      const release = () => {
+        saves.holding = false;
+        for (const answer of saves.waiting.splice(0)) answer();
+      };
+      return { api, saves, release, states, upcoming };
+    };
+    const savings = (page: Page) =>
+      page.getByRole('group', { name: 'Accounts in the trend' }).getByRole('checkbox', { name: 'Alpha Savings Account' });
+
+    test('the page reads the state only once the change is saved, and follows its run without a toast', async ({ page }) => {
+      const { api, saves, release, states, upcoming } = await openDashboard(page);
+      saves.holding = true;
+      await savings(page).click();
+      await expect.poll(() => saves.waiting.length).toBe(1);
+      await expectQuiet(page, states);
+      api.startSyncRun();
+      const before = states.length;
+      release();
+      await expect.poll(() => states.length).toBeGreaterThanOrEqual(before + 2);
+      const duringRun = upcoming.length;
+      api.endRun(longer);
+      await expect.poll(() => upcoming.length).toBe(duringRun + 1);
+      await expectQuiet(page, states, upcoming);
+      expect(await toast(page).count()).toBe(0);
+    });
+
+    test('a run that ends before the page has ever read the state still brings the forecast', async ({ page }) => {
+      let first = true;
+      const { saves, release, states, upcoming } = await openDashboard(page, ({ handlers }) => ({
+        'GET /api/forecast/model': (request) => {
+          if (!first) return handlers['GET /api/forecast/model']?.(request) ?? { status: 500 };
+          first = false;
+          return new Promise<MockReply>(() => {});
+        },
+      }));
+      saves.holding = true;
+      await savings(page).click();
+      await expect.poll(() => saves.waiting.length).toBe(1);
+      await expectQuiet(page, states, upcoming);
+      const before = upcoming.length;
+      release();
+      await expect.poll(() => upcoming.length).toBe(before + 1);
+    });
+
+    test('a change that is taken back while its save waits counts too, and another option does not', async ({ page }) => {
+      const { saves, release, states, upcoming } = await openDashboard(page);
+      await page.getByRole('switch', { name: 'Shade weekends' }).click();
+      await expect.poll(() => saves.answered).toBe(1);
+      await expectQuiet(page, states, upcoming);
+      expect(states.length).toBe(1);
+
+      // The first change stores the accounts by name, so that the later two end where they began.
+      await savings(page).click();
+      await expect.poll(() => saves.answered).toBe(2);
+      await expectQuiet(page, states, upcoming);
+
+      saves.holding = true;
+      const wasChecked = await savings(page).isChecked();
+      await savings(page).click();
+      await expect(savings(page)).toBeChecked({ checked: !wasChecked });
+      await savings(page).click();
+      await expect(savings(page)).toBeChecked({ checked: wasChecked });
+      await expectQuiet(page, states, upcoming);
+      const before = upcoming.length;
+      release();
+      await expect.poll(() => saves.answered).toBe(4);
+      await expect.poll(() => upcoming.length).toBe(before + 1);
+    });
   });
 });
