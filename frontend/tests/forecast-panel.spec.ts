@@ -255,7 +255,7 @@ test('the return saves in canonical form on Enter and on blur, and nothing when 
 });
 
 test('an emptied income saves no income, and a signed amount is refused under its field', async ({ page }) => {
-  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const stored = { ...threeMonthBasis, monthlyIncomeMinor: '250000' };
   const api = await mockApi(page, forecastApi({ today, assumptions: stored }).handlers);
   await page.goto('/forecast');
 
@@ -338,7 +338,7 @@ test('a failed save whose reread fails too puts the stored assumptions back, so 
 test('a save that fails while a later one waits keeps its typed value and error, and the later one sends the stored value', async ({
   page,
 }) => {
-  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const stored = { ...threeMonthBasis, monthlyIncomeMinor: '250000' };
   const handlers = forecastApi({ today, assumptions: stored }).handlers;
   const write = handlers['PUT /api/forecast/assumptions'];
   let release: () => void = () => {};
@@ -383,7 +383,7 @@ test('a save that fails while a later one waits keeps its typed value and error,
 });
 
 test('a change made while the forecast reads again after a save is saved too, with the first change', async ({ page }) => {
-  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const stored = { ...threeMonthBasis, monthlyIncomeMinor: '250000' };
   const handlers = forecastApi({ today, assumptions: stored }).handlers;
   const read = handlers['GET /api/forecast'];
   const write = handlers['PUT /api/forecast/assumptions'];
@@ -430,7 +430,7 @@ test('a change made while the forecast reads again after a save is saved too, wi
 });
 
 test('a failed save does not overwrite a later save of the same field that succeeded', async ({ page }) => {
-  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const stored = { ...threeMonthBasis, monthlyIncomeMinor: '250000' };
   const handlers = forecastApi({ today, assumptions: stored }).handlers;
   const write = handlers['PUT /api/forecast/assumptions'];
   let release: () => void = () => {};
@@ -485,7 +485,7 @@ test('a failed save does not overwrite a later save of the same field that succe
 });
 
 test('leaving the field while its save runs still shows that save failing', async ({ page }) => {
-  const stored = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+  const stored = { ...threeMonthBasis, monthlyIncomeMinor: '250000' };
   const handlers = forecastApi({ today, assumptions: stored }).handlers;
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
@@ -771,7 +771,7 @@ test('trend accounts the forecast cannot read leave out the spending basis, and 
 
 test('hidden amounts mask the basis figures, the income hint and the event amounts while the sections show', async ({ page }) => {
   await mockApi(page, {
-    ...forecastApi({ today }).handlers,
+    ...forecastApi({ today, assumptions: threeMonthBasis }).handlers,
     'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }),
   });
   await page.goto('/forecast');

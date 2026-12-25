@@ -21,7 +21,8 @@ import { SpendingBasisField } from './SpendingBasisField';
 // spending basis, the assumptions, the monthly payments and the planned
 // events. It reads what the page reads (the options, the overview, the
 // forecast), so both share one answer; the spending basis shows only when the
-// page asks for a forecast, the monthly payments only once it is ready.
+// page asks for a forecast, the monthly payments only once it is ready, and the
+// monthly income not while the model makes the cash.
 
 /** The longest horizon the forecast reads (`forecastMonths.max` in backend/src/forecast/forecast-types.ts). */
 const maxHorizon = 36;
@@ -120,6 +121,8 @@ function ForecastSettings({ horizon, dashboard }: ForecastSettingsProps) {
   // A failed overview leaves the page's own error; the panel keeps the return and the event list.
   const currency = overview.data === undefined ? null : forecastDisplayCurrency(overview.data, accounts);
   const ready = forecast.data?.status === 'ready' ? forecast.data : null;
+  // An asked forecast has to answer first, so that the field does not show and go again.
+  const incomeCounts = accounts === null || (!forecast.isPending && ready?.cash.method !== 'model');
   return (
     <>
       {accounts === null ? null : (
@@ -128,7 +131,7 @@ function ForecastSettings({ horizon, dashboard }: ForecastSettingsProps) {
         </PagePanelSection>
       )}
       <PagePanelSection title="Assumptions">
-        <AssumptionFields currency={currency} forecast={ready} />
+        <AssumptionFields currency={currency} forecast={ready} incomeCounts={incomeCounts} />
       </PagePanelSection>
       {ready === null ? null : <MonthlyPayments forecast={ready} />}
       <PlannedEvents currency={currency} />

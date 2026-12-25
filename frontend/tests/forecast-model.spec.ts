@@ -158,6 +158,84 @@ test.describe('the automatic basis', () => {
   });
 });
 
+/** A sync of the fixture login that ends when the test says so. */
+const syncOf = () => {
+  let syncing = true;
+  const handlers: MockApi = {
+    'GET /api/bank-logins': () => ({ status: 200, json: { logins: [fixtureLogin(syncing ? 'syncing' : 'synced')] } }),
+  };
+  return {
+    handlers,
+    end: () => {
+      syncing = false;
+    },
+  };
+};
+
+test.describe('the monthly income', () => {
+  const assumption = (page: Page, name: string) => page.getByRole('region', { name: 'Assumptions' }).getByRole('textbox', { name });
+  const income = (page: Page) => assumption(page, 'Monthly income');
+  const investmentReturn = (page: Page) => assumption(page, 'Investment return per year');
+  const assumptions = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
+
+  test('the model takes the field and the income in the summary away, and an average brings both back', async ({ page }) => {
+    const says = (text: string) => expect(summary(page).getByText(text, { exact: true })).toBeVisible();
+    await openForecast(page, { assumptions });
+    await expect(investmentReturn(page)).toBeVisible();
+    await expect(income(page)).toHaveCount(0);
+    await says('Estimate if you keep spending like in the last 3 months with a 5 % return a year');
+    await choice(page, 'Last month').click();
+    await expect(income(page)).toHaveValue('2,500.00');
+    await says(`Estimate if you keep spending like last month, with ${euros('250000')} income a month and a 5 % return a year`);
+    await choice(page, 'Automatic').click();
+    await expect(income(page)).toHaveCount(0);
+    await says('Estimate if you keep spending like in the last 3 months with a 5 % return a year');
+  });
+
+  test('the field shows while the model is off', async ({ page }) => {
+    await openForecast(page, { assumptions, state: { enabled: false } });
+    await expect(income(page)).toHaveValue('2,500.00');
+  });
+
+  test('the field waits for the forecast instead of showing and going again', async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { handlers } = forecastModelApi({ today, assumptions });
+    await mockApi(page, {
+      ...handlers,
+      'GET /api/forecast': async (request) => {
+        await held;
+        return handlers['GET /api/forecast']?.(request) ?? { status: 500 };
+      },
+    });
+    await page.goto('/forecast');
+    await expect(investmentReturn(page)).toBeVisible();
+    expect(await income(page).count()).toBe(0);
+    release();
+    await expect(choice(page, 'Automatic')).toBeChecked();
+    expect(await income(page).count()).toBe(0);
+  });
+
+  test('a forecast of the model that arrives while the user types leaves the field until the focus leaves it', async ({ page }) => {
+    const sync = syncOf();
+    const { api } = await openForecast(page, { assumptions, path: null }, sync.handlers);
+    await income(page).fill('3000');
+    api.startSyncRun();
+    sync.end();
+    await expect(busyButton(page)).toBeVisible({ timeout: 10_000 });
+    api.endRun({ ...path, historyMonths: 14 });
+    await expect(stat(page, 'Cash history')).toHaveText('14 months');
+    await expect(income(page)).toBeFocused();
+    await expect(income(page)).toHaveValue('3000');
+    await page.keyboard.press('Tab');
+    await expect(investmentReturn(page)).toBeFocused();
+    await expect(income(page)).toHaveCount(0);
+    await expect.poll(() => api.forecast.assumptions().monthlyIncomeMinor).toBe('300000');
+  });
+});
+
 test.describe('the runs', () => {
   const toast = (page: Page) => page.getByRole('region', { name: /^Notifications/ }).getByRole('listitem');
   const expectToast = (page: Page, text: string) => expect(toast(page).getByText(text, { exact: true })).toBeVisible();
@@ -184,20 +262,6 @@ test.describe('the runs', () => {
     await updateButton(page).click();
     await expect.poll(() => runs(writes)).toBe(count);
   };
-  /** A sync of the fixture login that ends when the test says so. */
-  const syncOf = () => {
-    let syncing = true;
-    const handlers: MockApi = {
-      'GET /api/bank-logins': () => ({ status: 200, json: { logins: [fixtureLogin(syncing ? 'syncing' : 'synced')] } }),
-    };
-    return {
-      handlers,
-      end: () => {
-        syncing = false;
-      },
-    };
-  };
-
   test('Update forecast stays busy until the run ends, then the page reads the forecast once and says so', async ({ page }) => {
     const states = readsOf(page, '/api/forecast/model');
     const forecasts = readsOf(page, '/api/forecast');

@@ -18,7 +18,8 @@ import { hiddenAmount, useAmountsHidden, useShownAmount } from '@/lib/shown-amou
 // value changed; a value that does not read shows its problem under the field
 // and saves nothing, and a save that fails shows why there and keeps the text, which Enter sends
 // again. The two amounts take the forecast's currency and show only when
-// there is one; the return always shows.
+// there is one; the return always shows. The income shows only while it counts,
+// and one that the user is typing stays until the focus leaves it.
 
 const returnMessage = 'Enter a percentage from −50 to 50 with at most 2 decimals.';
 
@@ -34,9 +35,11 @@ interface AssumptionFieldsProps {
   readonly currency: string | null;
   /** The ready forecast, for the income the basis averages; `null` without one. */
   readonly forecast: ReadyForecast | null;
+  /** Whether the monthly income changes the forecast: not while the model makes the cash. */
+  readonly incomeCounts: boolean;
 }
 
-export function AssumptionFields({ currency, forecast }: AssumptionFieldsProps) {
+export function AssumptionFields({ currency, forecast, incomeCounts }: AssumptionFieldsProps) {
   const assumptions = useForecastAssumptions();
   if (assumptions.data === undefined) {
     return assumptions.isError ? (
@@ -53,20 +56,21 @@ export function AssumptionFields({ currency, forecast }: AssumptionFieldsProps) 
       </div>
     );
   }
-  return <Fields assumptions={assumptions.data} currency={currency} forecast={forecast} />;
+  return <Fields assumptions={assumptions.data} currency={currency} forecast={forecast} incomeCounts={incomeCounts} />;
 }
 
-interface FieldsProps {
+interface FieldsProps extends AssumptionFieldsProps {
   readonly assumptions: Assumptions;
-  readonly currency: string | null;
-  readonly forecast: ReadyForecast | null;
 }
 
-function Fields({ assumptions, currency, forecast }: FieldsProps) {
+function Fields({ assumptions, currency, forecast, incomeCounts }: FieldsProps) {
   const locale = useLocale();
   const hidden = useAmountsHidden();
   const shown = useShownAmount();
   const { change } = useAssumptionChange();
+  const [incomeFocused, setIncomeFocused] = useState(false);
+  // Adjusting state while rendering: a field that goes with the currency reports no blur.
+  if (currency === null && incomeFocused) setIncomeFocused(false);
   const decimal = currency === null ? '.' : separatorsOf(locale, currency).decimal;
   const basisIncome = forecast?.bases.find(({ basis }) => basis === forecast.basis)?.incomeMinor ?? null;
 
@@ -82,7 +86,7 @@ function Fields({ assumptions, currency, forecast }: FieldsProps) {
 
   return (
     <>
-      {currency === null ? null : (
+      {currency === null || !(incomeCounts || incomeFocused) ? null : (
         <AssumptionField
           label="Monthly income"
           addon={currencySymbol(currency, locale)}
@@ -95,6 +99,7 @@ function Fields({ assumptions, currency, forecast }: FieldsProps) {
               })}
           read={readAmount(currency, 'monthlyIncomeMinor')}
           onChange={change}
+          onFocusChange={setIncomeFocused}
         />
       )}
       <AssumptionField
@@ -132,10 +137,11 @@ interface AssumptionFieldProps {
   /** The change the typed text makes (`null`: none), or what to tell the user. */
   readonly read: (text: string) => FieldReading;
   readonly onChange: (change: Partial<Assumptions>, options: AssumptionChangeOptions) => void;
+  readonly onFocusChange?: (focused: boolean) => void;
 }
 
 /** One assumption typed as text: saved on blur and Enter when it changed. */
-function AssumptionField({ label, addon, shown, placeholder, description, read, onChange }: AssumptionFieldProps) {
+function AssumptionField({ label, addon, shown, placeholder, description, read, onChange, onFocusChange }: AssumptionFieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
   const descriptionId = `${id}-description`;
@@ -191,6 +197,7 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
     });
   };
   const onBlur = () => {
+    onFocusChange?.(false);
     if (failedText !== null && text === failedText) return;
     commit();
   };
@@ -217,6 +224,7 @@ function AssumptionField({ label, addon, shown, placeholder, description, read, 
             setFailedText(null);
             attempt.current += 1;
           }}
+          onFocus={() => onFocusChange?.(true)}
           onBlur={onBlur}
           onKeyDown={onKeyDown}
           aria-invalid={problem === null ? undefined : true}

@@ -97,16 +97,18 @@ export function forecastChartPoints(history: readonly HistoryBar[], forecast: Re
 /**
  * The summary's description: the basis the figures use, the income when one is set and the return when it is not 0,
  * as in "Estimate if you keep spending like in the last 3 months, with €3,000.00 income a month and a 5 % return a year".
+ * A saved income is left out while the model makes the cash, because it does not count then.
  * `format` shows an amount in the forecast's currency (masked while amounts are hidden).
  */
 export function summaryDescription(forecast: ReadyForecast, format: (minor: string) => string, locale: string): string {
-  const { monthlyIncomeMinor, investmentReturn } = forecast.assumptions;
+  const { investmentReturn } = forecast.assumptions;
+  const incomeMinor = forecast.cash.method === 'model' ? null : forecast.assumptions.monthlyIncomeMinor;
   let text = `Estimate if you keep spending like ${basisPhrase(forecast.basis)}`;
-  if (monthlyIncomeMinor !== null) text += `, with ${format(monthlyIncomeMinor)} income a month`;
+  if (incomeMinor !== null) text += `, with ${format(incomeMinor)} income a month`;
   if (investmentReturn !== '0') {
     // The input keeps an ASCII minus (`showReturn`); text reads with a true one.
     const rate = showReturn(investmentReturn, separatorsOf(locale, forecast.currency).decimal).replace('-', '\u2212');
-    text += `${monthlyIncomeMinor === null ? ' with' : ' and'} a ${rate} % return a year`;
+    text += `${incomeMinor === null ? ' with' : ' and'} a ${rate} % return a year`;
   }
   return text;
 }

@@ -1,7 +1,7 @@
 import { addDays, daysOfMonth, monthOf } from '../dates/calendar-month';
 import { compoundedValue } from '../net-worth/decimal-product';
 import { appendToGroup } from './append-to-group';
-import { forecastCash } from './cash-forecast';
+import { cashSource } from './cash-forecast';
 import { compareDayEntries } from './day-entry-order';
 import { spreadOverDays } from './day-spread';
 import { rangeHalfWidth } from './forecast-range';
@@ -19,6 +19,7 @@ import type {
 import { historyMonths, monthEnd, requiredHistoryMonths } from './history-months';
 import { lastReadDay } from './last-read-day';
 import { earliestLowest } from './lowest-cash';
+import { withModelledCash } from './modelled-cash';
 import { cashMonthlyNet, monthlyFlows } from './monthly-flows';
 import { expandEvents } from './planned-events';
 import { detectRecurring, isMonthly, scheduleRecurring } from './recurring-payments';
@@ -31,8 +32,6 @@ interface FlowFigures {
   readonly spendingMinor: bigint;
   readonly savedMinor: bigint;
   readonly cashFlowMinor: bigint;
-  /** What the income assumption adds to the basis income. */
-  readonly incomeChangeMinor: bigint;
   readonly netFlows: readonly bigint[];
 }
 
@@ -73,18 +72,24 @@ export function forecast(input: ForecastInput): ForecastResult {
     cashMinor: input.cashAccounts.reduce((sum, account) => sum + (account.currentMinor ?? 0n), 0n),
     investmentsMinor: input.investmentsMinor,
   };
-  const figures = flowFigures(input, history, currency);
+  const cash = cashSource(input, anchor);
+  // The model continues the user's real income, so the assumed one counts only for the rules.
+  const figures = flowFigures(input, history, currency, cash.method === 'model' ? null : input.assumptions.monthlyIncomeMinor);
   const entries = [
     ...scheduleRecurring(monthly, bookings, anchor, input.today, lastDay),
     ...expandEvents(input.events, input.today, lastDay, currency),
   ];
   const projection: Projection = { today: input.today, months, start, cashIds, monthly, entries, figures };
-  const { cash, days } = forecastCash(input, {
-    anchor,
-    days: projectedDays(projection),
-    events: expandEvents(input.events, anchor, lastDay, currency),
-    incomeChangeMinor: figures.incomeChangeMinor,
-  });
+  const byRules = projectedDays(projection);
+  const days =
+    cash.method === 'rules'
+      ? byRules
+      : withModelledCash(byRules, {
+          path: cash.forecast.path,
+          anchor,
+          balanceMinor: cash.balanceMinor,
+          events: expandEvents(input.events, anchor, lastDay, currency),
+        });
   const monthList = monthFigures(input, projection, days);
   const horizon = monthList.at(-1);
   if (!horizon) throw new RangeError('a forecast lists at least the current month');
@@ -130,16 +135,15 @@ function listedMonths(today: string, count: number): readonly string[] {
   return months;
 }
 
-/** Basis income, spending and saving, and the cash accounts' monthly flow with the income assumption (R3, R4, R7). */
-function flowFigures(input: ForecastInput, history: readonly string[], currency: string): FlowFigures {
+/** Basis income, spending and saving, and the cash accounts' monthly flow, with the assumed income where there is one (R3, R4, R7). */
+function flowFigures(input: ForecastInput, history: readonly string[], currency: string, assumedIncomeMinor: bigint | null): FlowFigures {
   const flows = monthlyFlows(input.sums, input.historyAccounts, history, currency);
   const bases = spendingBases(flows);
   const basis = chosenBasis(bases, input.assumptions.spendingBasis);
   const chosen = bases.find((figures) => figures.basis === basis);
   const basisIncome = chosen?.incomeMinor ?? 0n;
   const spendingMinor = chosen?.spendingMinor ?? 0n;
-  const incomeMinor = input.assumptions.monthlyIncomeMinor ?? basisIncome;
-  const incomeChangeMinor = incomeMinor - basisIncome;
+  const incomeMinor = assumedIncomeMinor ?? basisIncome;
   const cashNet = averageMinor(cashMonthlyNet(input.sums, input.cashAccounts, basisItems(basis, history), currency));
   return {
     bases,
@@ -147,8 +151,7 @@ function flowFigures(input: ForecastInput, history: readonly string[], currency:
     incomeMinor,
     spendingMinor,
     savedMinor: incomeMinor - spendingMinor,
-    cashFlowMinor: cashNet + incomeChangeMinor,
-    incomeChangeMinor,
+    cashFlowMinor: cashNet + incomeMinor - basisIncome,
     netFlows: flows.map((flow) => flow.incomeMinor - flow.spendingMinor),
   };
 }

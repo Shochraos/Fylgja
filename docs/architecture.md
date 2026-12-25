@@ -784,7 +784,7 @@ The last two read the other page's options themselves, so the dashboard does not
 ### Forecast page
 
 - **Cards:** the summary with the net worth chart, the month tiles and the calendar of the chosen month read the dashboard's trend accounts. The summary and the tiles also use its counted buckets.
-- **Calendar:** it goes back to the forecast's `firstMonth`. A day opens `ForecastDayDialog`, which reads every transaction of a day up to today through `lib/day-transactions.ts` while it is open.
+- **Calendar:** it goes back to the forecast's `firstMonth`. `lib/calendar-entries.ts` decides which entries the switch between Recurring and All lets through on the days, in the list and in a day's dialog. A day opens `ForecastDayDialog`. For a day up to today it reads every transaction through `lib/day-transactions.ts` while it is open, and under Recurring it lists only those among the day's recurring entries.
 - **Right panel:** `ForecastPanel` holds the horizon, the spending basis with Update forecast, the assumptions, the monthly payments and the planned events. The horizon, the calendar's choice of entries and the panel state are saved through `lib/view-options.ts`.
 - **Monthly payments:** a choice shows at once. When its write ends, the page reads the forecast, the calendar and Coming up again.
 - **Runs of the forecast model:** `hooks/use-forecast-run.ts` follows them on this page and on the dashboard. It lives on the page, because the panel can close while a run goes. While one goes, `lib/forecast-model.ts` reads the state again every second. When a run has ended, the page reads the forecast again.

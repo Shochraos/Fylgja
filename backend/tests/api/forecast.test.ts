@@ -335,6 +335,11 @@ describe.skipIf(!databaseAvailable)('forecast reads', () => {
       { ...entry, kind: 'other', name: 'Bakery', amountMinor: '-700', accountId: second, sourceId: booking(second, 0) },
       { ...entry, kind: 'other', name: 'Shop', amountMinor: '-4500', sourceId: booking(checking, 9) },
     ]);
+    // The calendar's list of a day finds its transactions by the entries' source IDs.
+    const listed = await server.get(`/api/transactions?from=2026-12-03&to=2026-12-03&accounts=${checking},${second}`, paula.cookie);
+    const { transactions } = (await listed.json()) as { readonly transactions: readonly { readonly id: string }[] };
+    const bookings = december.days[2]?.entries.filter(({ kind }) => kind !== 'planned') ?? [];
+    expect(transactions.map(({ id }) => id).sort()).toEqual(bookings.map(({ sourceId }) => sourceId).sort());
     expect(december.days.filter(({ booked }) => booked).map(({ day }) => day)).toEqual(daysOfMonth('2026-12').slice(0, 17));
     expect(december.days.slice(3, 17).flatMap(({ entries }) => entries.map(({ day, kind, name }) => `${day} ${kind} ${name}`))).toEqual([
       '2026-12-09 other Booking 10',

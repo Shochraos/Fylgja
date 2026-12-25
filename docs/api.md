@@ -842,7 +842,7 @@ Forecasts your net worth and cash month by month.
 | `missing` | The IDs of items in the forecast currency without an amount, which `start` leaves out. |
 | `bases` | `lastMonth`, `3m` and `12m` as `{ "basis", "available", "incomeMinor", "spendingMinor" }`: the averages over the newest 1, 3 or 12 history months, `null` with fewer months. |
 | `basis` | The one used: the average that your `spendingBasis` names, or the longest available one when that is `automatic` or not available. |
-| `incomeMinor` | Your `monthlyIncomeMinor`, or else the basis income. |
+| `incomeMinor` | The basis income. While the rules make the cash, your `monthlyIncomeMinor` replaces it. |
 | `spendingMinor`, `savedMinor` | The basis spending, and income minus spending. |
 | `months` | The current month (`"current": true`, from today to its end) and the next `months` months, see below. |
 | `summary` | `{ "netWorthMinor", "changeMinor", "lowMinor", "highMinor", "savedPerMonthMinor", "investmentGrowthMinor", "lowestCash" }` at the last month's end, with the lowest cash day of the whole forecast. |
@@ -1015,6 +1015,7 @@ Replaces your assumptions.
 - **Rules:**
   - `automatic` takes the [model](#cash-forecast) for the cash and the longest available average for everything else.
   - With `lastMonth`, `3m` or `12m`, the rules make the cash too.
+  - `monthlyIncomeMinor` counts only while the rules make the cash. While the model makes it, the amount stays saved but changes no figure, because the model already continues your real income.
   - A `3m` saved with release 1.1 became `automatic` in the update, because 1.1 saved its default `3m` with every change of an assumption. Choose `3m` again if you want it.
 - **Refusals:** `amountInvalid` for a wrong or missing amount. Any other wrong, missing or unknown field answers `invalidRequest`.
 
@@ -1486,8 +1487,7 @@ The model gives three changes of the balance for each of the 180 days: a low, a 
 
 1. the balance of the cash accounts at the end of the last day through which all of them were read;
 2. the model's middle change from that day to the forecast day;
-3. your planned events after that day, up to the forecast day;
-4. with a `monthlyIncomeMinor`, its difference from the average income, spread over the days after today.
+3. your planned events after that day, up to the forecast day.
 
 What follows from this:
 
