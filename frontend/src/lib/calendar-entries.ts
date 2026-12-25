@@ -1,7 +1,8 @@
+import type { TransactionEntry } from './category-reads';
 import type { ForecastViewOptions } from './view-options';
 
-// Which entries the forecast calendar shows, and how many of a day's entries
-// fit its cell.
+// Which entries and transactions of a day the forecast calendar shows, and how
+// many of a day's entries fit its cell.
 
 /** The calendar's switch: the monthly entries and planned events, or every booking too. */
 export type CalendarEntriesMode = ForecastViewOptions['calendarEntries'];
@@ -9,6 +10,20 @@ export type CalendarEntriesMode = ForecastViewOptions['calendarEntries'];
 /** The entries `mode` shows: `recurring` leaves out the other bookings. */
 export function entriesInMode<T extends { readonly kind: string }>(entries: readonly T[], mode: CalendarEntriesMode): readonly T[] {
   return mode === 'all' ? entries : entries.filter(({ kind }) => kind !== 'other');
+}
+
+/**
+ * The transactions of a day that `mode` shows: `recurring` keeps the bookings among `entries`, the entries `mode` shows of
+ * the day, and no pending transaction, because the calendar's entries are booked.
+ */
+export function transactionsInMode(
+  transactions: readonly TransactionEntry[],
+  entries: readonly { readonly sourceId: string }[],
+  mode: CalendarEntriesMode,
+): readonly TransactionEntry[] {
+  if (mode === 'all') return transactions;
+  const recurring = new Set(entries.map(({ sourceId }) => sourceId));
+  return transactions.filter((transaction) => transaction.kind === 'booked' && recurring.has(transaction.id));
 }
 
 interface CellRoom {

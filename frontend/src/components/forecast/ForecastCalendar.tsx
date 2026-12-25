@@ -28,10 +28,16 @@ import { MonthDescription } from './MonthDescription';
 // entries of each day up to today and the projected cash and the expected
 // entries after it, the lowest day marked, and below `@5xl` a list of the
 // entries. Previous and next move from the first covered month to the last one
-// the forecast lists. A day opens a dialog with all of it. The small size step,
-// and a set height without room for the grid, show only the list.
+// the forecast lists. A day opens a dialog with its entries in full. The switch
+// between Recurring and All decides for the days, the list and the dialog. The
+// small size step, and a set height without room for the grid, show only the list.
 
 type ReadyDays = Extract<ForecastDays, { status: 'ready' }>;
+
+/** The month with the entries the switch lets through on each day. */
+function daysInMode(month: ReadyDays, mode: CalendarEntriesMode): ReadyDays {
+  return { ...month, days: month.days.map((day) => ({ ...day, entries: [...entriesInMode(day.entries, mode)] })) };
+}
 
 interface ForecastCalendarProps {
   readonly forecast: ReadyForecast;
@@ -40,7 +46,7 @@ interface ForecastCalendarProps {
   readonly onMonth: (month: string) => void;
   /** The cash accounts the forecast reads. */
   readonly accounts: readonly string[];
-  /** Which entries the days and the list show. */
+  /** Which entries the days, the list and a day's dialog show. */
   readonly entriesMode: CalendarEntriesMode;
   readonly onEntriesMode: (mode: CalendarEntriesMode) => void;
   /** The card's size step: 0 lists the entries instead of the day grid. */
@@ -58,7 +64,7 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
   const previous = month > forecast.firstMonth ? monthsFrom(month, -1) : undefined;
   const next = month < last ? monthsFrom(month, 1) : undefined;
   const title = formatMonth(month, locale, 'long');
-  const ready = days.data?.status === 'ready' ? days.data : undefined;
+  const ready = days.data?.status === 'ready' ? daysInMode(days.data, entriesMode) : undefined;
   const dialogDay = ready?.days.find(({ day }) => day === chosenDay);
 
   return (
@@ -133,6 +139,7 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
           today={forecast.today}
           currency={forecast.currency}
           accounts={accounts}
+          mode={entriesMode}
           open={dayOpen}
           onOpenChange={setDayOpen}
         />
@@ -142,6 +149,7 @@ export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMo
 }
 
 interface MonthEntriesProps {
+  /** The month with the entries the switch lets through. */
   readonly days: ReadyDays;
   /** `YYYY-MM-DD`. */
   readonly today: string;
@@ -163,10 +171,9 @@ function fitsDayGrid({ height, width }: CardRoom): boolean {
   return height >= 32 + 16 + 22 + 4 * (cell + 1);
 }
 
-/** The legend with the switch, the day grid and the list, all of the entries the switch lets through. */
+/** The legend with the switch, the day grid and the list. */
 function MonthEntries({ days, today, headingId, mode, onMode, onOpenDay, step }: MonthEntriesProps) {
   const { month, currency, lowest } = days;
-  const shownDays = days.days.map((day) => ({ ...day, entries: [...entriesInMode(day.entries, mode)] }));
   const room = useCardRoom();
   const grid = step > 0 && (room === null || fitsDayGrid(room));
 
@@ -179,7 +186,7 @@ function MonthEntries({ days, today, headingId, mode, onMode, onOpenDay, step }:
       {grid ? (
         <DayGrid
           month={month}
-          days={shownDays}
+          days={days.days}
           today={today}
           lowestDay={lowest?.day ?? null}
           noEntries={mode === 'all' ? 'no entries' : 'no recurring entries'}
@@ -189,7 +196,7 @@ function MonthEntries({ days, today, headingId, mode, onMode, onOpenDay, step }:
         />
       ) : null}
       {/* A month or a mode of its own starts with its first rows again. */}
-      <ForecastAgenda key={`${month} ${mode}`} month={month} days={shownDays} currency={currency} alone={!grid} />
+      <ForecastAgenda key={`${month} ${mode}`} month={month} days={days.days} currency={currency} alone={!grid} />
     </div>
   );
 }
