@@ -69,6 +69,8 @@ function Fields({ assumptions, currency, forecast, incomeCounts }: FieldsProps) 
   const shown = useShownAmount();
   const { change } = useAssumptionChange();
   const [incomeFocused, setIncomeFocused] = useState(false);
+  // Adjusting state while rendering: a field that goes with the currency reports no blur.
+  if (currency === null && incomeFocused) setIncomeFocused(false);
   const decimal = currency === null ? '.' : separatorsOf(locale, currency).decimal;
   const basisIncome = forecast?.bases.find(({ basis }) => basis === forecast.basis)?.incomeMinor ?? null;
 

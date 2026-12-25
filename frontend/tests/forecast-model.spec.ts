@@ -178,14 +178,18 @@ test.describe('the monthly income', () => {
   const investmentReturn = (page: Page) => assumption(page, 'Investment return per year');
   const assumptions = { ...fixtureAssumptions(today), monthlyIncomeMinor: '250000' };
 
-  test('the model hides the field, and an average shows it again with the saved amount', async ({ page }) => {
+  test('the model takes the field and the income in the summary away, and an average brings both back', async ({ page }) => {
+    const says = (text: string) => expect(summary(page).getByText(text, { exact: true })).toBeVisible();
     await openForecast(page, { assumptions });
     await expect(investmentReturn(page)).toBeVisible();
     await expect(income(page)).toHaveCount(0);
+    await says('Estimate if you keep spending like in the last 3 months with a 5 % return a year');
     await choice(page, 'Last month').click();
     await expect(income(page)).toHaveValue('2,500.00');
+    await says(`Estimate if you keep spending like last month, with ${euros('250000')} income a month and a 5 % return a year`);
     await choice(page, 'Automatic').click();
     await expect(income(page)).toHaveCount(0);
+    await says('Estimate if you keep spending like in the last 3 months with a 5 % return a year');
   });
 
   test('the field shows while the model is off', async ({ page }) => {

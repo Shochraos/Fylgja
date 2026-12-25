@@ -13,16 +13,16 @@ export function entriesInMode<T extends { readonly kind: string }>(entries: read
 }
 
 /**
- * The transactions of a day that `mode` shows: `recurring` keeps the bookings among `entries`, the entries `mode` shows of
- * the day, and no pending transaction, because the calendar's entries are booked.
+ * The transactions of a day that `mode` shows: `recurring` keeps the bookings that the day's calendar entries count as
+ * monthly, and no pending transaction, because those entries are booked.
  */
 export function transactionsInMode(
   transactions: readonly TransactionEntry[],
-  entries: readonly { readonly sourceId: string }[],
+  entries: readonly { readonly kind: string; readonly sourceId: string }[],
   mode: CalendarEntriesMode,
 ): readonly TransactionEntry[] {
   if (mode === 'all') return transactions;
-  const recurring = new Set(entries.map(({ sourceId }) => sourceId));
+  const recurring = new Set(entriesInMode(entries, mode).map(({ sourceId }) => sourceId));
   return transactions.filter((transaction) => transaction.kind === 'booked' && recurring.has(transaction.id));
 }
 
