@@ -922,7 +922,9 @@ export function fixtureForecast(
   const projected = projectedMonths(months, today, settings);
   const basis = effectiveBasis(assumptions.spendingBasis);
   const figures = fixtureBases.find((entry) => entry.basis === basis);
-  const incomeMinor = assumptions.monthlyIncomeMinor ?? figures?.incomeMinor ?? '0';
+  const cash = cashMethodOf(assumptions.spendingBasis, today);
+  // As in the API, an assumed income counts only while the averages make the cash.
+  const incomeMinor = (cash.method === 'rules' ? assumptions.monthlyIncomeMinor : null) ?? figures?.incomeMinor ?? '0';
   const spendingMinor = figures?.spendingMinor ?? '0';
   const savedMinor = (BigInt(incomeMinor) - BigInt(spendingMinor)).toString();
   const horizon = projected.months.at(-1);
@@ -937,7 +939,7 @@ export function fixtureForecast(
       cashMinor: trendAccountsTotal.toString(),
       investmentsMinor: startInvestments.toString(),
     },
-    cash: cashMethodOf(assumptions.spendingBasis, today),
+    cash,
     missing: [],
     bases: fixtureBases,
     basis,
