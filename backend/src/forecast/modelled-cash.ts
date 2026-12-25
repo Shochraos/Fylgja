@@ -1,6 +1,5 @@
-import { daysBetween, monthOf } from '../dates/calendar-month';
+import { daysBetween } from '../dates/calendar-month';
 import { type BalancePath, pathEnd } from './balance-path';
-import { spreadOverDays } from './day-spread';
 import type { ForecastDay, ScheduledEntry } from './forecast-types';
 
 export interface ModelledCash {
@@ -11,8 +10,6 @@ export interface ModelledCash {
   readonly balanceMinor: bigint;
   /** The planned events after the anchor day, by day. The path knows none of them. */
   readonly events: readonly ScheduledEntry[];
-  /** What the income assumption adds to the average income of a month. */
-  readonly incomeChangeMinor: bigint;
 }
 
 interface PathDay {
@@ -35,14 +32,11 @@ function pathDay(path: BalancePath, day: string): PathDay {
  * there, because the path already continues them.
  */
 export function withModelledCash(days: readonly ForecastDay[], cash: ModelledCash): readonly ForecastDay[] {
-  const { path, anchor, balanceMinor, events, incomeChangeMinor } = cash;
+  const { path, anchor, balanceMinor, events } = cash;
   const lastDay = pathEnd(path);
   const base = balanceMinor - pathDay(path, anchor).middle;
   let plannedMinor = 0n;
   let nextEvent = 0;
-  let incomeMinor = 0n;
-  let month = '';
-  let incomeShares: readonly bigint[] = [];
   let aboveRulesMinor = 0n;
   return days.map((day) => {
     if (day.day > lastDay) return { ...day, cashMinor: day.cashMinor + aboveRulesMinor };
@@ -50,13 +44,8 @@ export function withModelledCash(days: readonly ForecastDay[], cash: ModelledCas
       plannedMinor += event.amountMinor;
       nextEvent += 1;
     }
-    if (monthOf(day.day) !== month) {
-      month = monthOf(day.day);
-      incomeShares = spreadOverDays(incomeChangeMinor, month);
-    }
-    incomeMinor += incomeShares[Number(day.day.slice(8)) - 1] ?? 0n;
     const { low, middle, high } = pathDay(path, day.day);
-    const cashMinor = base + middle + plannedMinor + incomeMinor;
+    const cashMinor = base + middle + plannedMinor;
     aboveRulesMinor = cashMinor - day.cashMinor;
     return { ...day, cashMinor, range: { lowMinor: cashMinor - (middle - low), highMinor: cashMinor + (high - middle) } };
   });

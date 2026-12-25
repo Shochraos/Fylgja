@@ -166,18 +166,29 @@ describe.skipIf(!databaseAvailable)('forecast with a stored balance path', () =>
     expect(await cashOn(server, member, '2027-01-05')).toBe('486000 487000 487400');
   });
 
-  test('an income assumption above the average adds exactly its difference to the cash of a full month', async () => {
+  test('an income assumption changes no figure while the model makes the cash, and counts with a chosen average', async () => {
     const server = shared();
     const { member, checking } = await seedSaver(server, 'p-cara');
     await storePath(server, member.userId, [checking]);
-    const january = async () => (await forecastOf(server, member.cookie, '?months=1')).months[1];
-    const plain = await january();
+    /** Every figure of the months up to after the path's last day, and the days around it. */
+    const figures = async () => {
+      const { assumptions: _, ...forecast } = await forecastOf(server, member.cookie, '?months=8');
+      return { forecast, june: await daysOf(server, member.cookie, '?month=2027-06') };
+    };
+    const plain = await figures();
+    expect(plain.forecast.cash).toMatchObject({ method: 'model', until: '2027-06-14' });
     await assume(server, member, { monthlyIncomeMinor: '330000' });
-    const raised = await january();
-    const added = (field: 'cashStartMinor' | 'cashEndMinor') => BigInt(raised?.[field] ?? 0) - BigInt(plain?.[field] ?? 0);
+    expect(await figures()).toEqual(plain);
+
+    const january = async (monthlyIncomeMinor: string | null) => {
+      await assume(server, member, { spendingBasis: '3m', monthlyIncomeMinor });
+      return (await forecastOf(server, member.cookie, '?months=1')).months[1];
+    };
+    const [average, raised] = [await january(null), await january('330000')];
+    const added = (field: 'cashStartMinor' | 'cashEndMinor' | 'changeMinor') =>
+      BigInt(raised?.[field] ?? 0) - BigInt(average?.[field] ?? 0);
     expect(added('cashEndMinor') - added('cashStartMinor')).toBe(30_000n);
-    expect(added('cashStartMinor')).toBe(13_544n);
-    expect(await cashOn(server, member, '2026-12-18')).toBe('500668 500768 500808');
+    expect(added('changeMinor')).toBe(30_000n);
   });
 
   test('a path up to 7 days older than the last read day is shifted to it, and an older or a newer one is not used', async () => {
