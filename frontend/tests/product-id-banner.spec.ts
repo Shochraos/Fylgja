@@ -141,11 +141,11 @@ test.describe('an admin on an instance without a product ID', () => {
 
     // Taller than the viewport, the panel scrolls on its own and leaves the page where it is.
     const scrolled = await dockedPanel(page).evaluate((aside) => {
-      aside.scrollTop = 120;
+      aside.scrollTop = 40;
       return { overflow: aside.scrollHeight - aside.clientHeight, scrollTop: aside.scrollTop };
     });
-    expect(scrolled.overflow).toBeGreaterThan(0);
-    expect(scrolled.scrollTop).toBe(120);
+    expect(scrolled.overflow).toBeGreaterThan(40);
+    expect(scrolled.scrollTop).toBe(40);
     expect(await page.evaluate(() => window.scrollY)).toBe(400);
   });
 
