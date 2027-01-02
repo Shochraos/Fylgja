@@ -257,6 +257,26 @@ test.describe('transaction details', () => {
     ]);
     await expect(dialog.getByRole('button')).toHaveCount(1);
   });
+
+  test('an open pending entry stays as it was when a sync puts another one in its place', async ({ page }) => {
+    const list = categoryApi({ today }).handlers['GET /api/transactions'];
+    let synced = false;
+    await openPage(page, {
+      'GET /api/transactions': async (request) => {
+        const reply = (await list?.(request)) ?? { status: 500 };
+        if (!synced) return reply;
+        return JSON.parse(JSON.stringify(reply).replaceAll('"Testshop Online"', '"Other Shop"').replaceAll('"-2499"', '"-99999"'));
+      },
+    });
+    const text = 'Testshop Online';
+    await opener(page, text).click();
+    const before = await fields(page, text);
+    synced = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect(rowOf(page, 'Other Shop')).toHaveCount(1);
+    await expect(details(page, text)).toBeVisible();
+    expect(await fields(page, text)).toEqual(before);
+  });
 });
 
 test('on a phone the dialog fits the screen, only its content scrolls and Close stays in view', async ({ page }) => {
