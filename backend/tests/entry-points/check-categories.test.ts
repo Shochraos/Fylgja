@@ -48,16 +48,23 @@ const kinds = [
 /**
  * Alice sorted 24 payees by hand in January. In February she sorted 59 bookings: 36 of these payees, 3 of them differently,
  * 20 of one new shop, 1 of another that she put into an unlikely category, a new savings account and a booking without a name.
+ * `look` is the column that holds a category's colour in the database's version.
  */
 async function seedTwoMonths(
   sql: SQL,
+  look: { hue: number } | { colour: string },
 ): Promise<{ accountId: string; userId: string; runId: string; sort: (id: string, category: string) => Promise<void> }> {
   const userId = await seedBareUser(sql, 'alice');
   const accountId = await seedBankAccount(sql, userId, { loginId: null, key: 'main' });
   const runId = await seedRun(sql, accountId);
   for (const [index, name] of ['Food', 'Energy', 'Transfer'].entries())
-    await sql`insert into categories (id, user_id, name, hue, built_in)
-      values (${`00000000-0000-4000-8000-00000000000${index}`}, ${userId}, ${name}, 110, ${name === 'Transfer' ? 'transfer' : null})`;
+    await sql`insert into categories ${sql({
+      id: `00000000-0000-4000-8000-00000000000${index}`,
+      user_id: userId,
+      name,
+      built_in: name === 'Transfer' ? 'transfer' : null,
+      ...look,
+    })}`;
   const sort = async (id: string, category: string) => {
     await sql`insert into booking_categories (user_id, booking_id, category_id)
       select ${userId}, ${id}, id from categories where user_id = ${userId} and name = ${category}`;
@@ -153,7 +160,7 @@ describe.skipIf(!databaseAvailable)('the check of the categories on real data', 
     await withEmptyDatabase(async (database) => {
       await withDatabase(database, (db) => migrateBefore(db, firstSourceMigration));
       await withClient(database, async (sql) => {
-        await seedTwoMonths(sql);
+        await seedTwoMonths(sql, { hue: 110 });
         await readOnly(sql, database);
         expect(await checked(database, ['ALICE'])).toEqual({ code: 0, stdout: figures, stderr: '' });
       });
@@ -167,7 +174,7 @@ describe.skipIf(!databaseAvailable)('the check of the categories on real data', 
         await seedBareUser(sql, 'bob');
         await seedOnePayee(sql);
         await seedOneSided(sql);
-        const { accountId, runId, sort } = await seedTwoMonths(sql);
+        const { accountId, runId, sort } = await seedTwoMonths(sql, { colour: '#b0b257' });
         await seedNamed(sql, accountId, runId, [{ id: 'automatic', counterparty: 'Bakery Oldtown', day: '2026-02-10' }]);
         await sort('automatic', 'Energy');
         await sql`update booking_categories set source = 'payee' where booking_id = 'automatic'`;

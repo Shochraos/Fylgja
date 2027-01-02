@@ -22,7 +22,7 @@ import { accountKinds } from '../banking/account-kind';
 import { bankKinds, entryKinds } from '../banking/listed-entry';
 import { readKinds } from '../banking/read-kind';
 import { runKinds } from '../banking/run-kind';
-import { builtInCategories, maxHue } from '../categories/category-rules';
+import { builtInCategories, colourPattern } from '../categories/category-rules';
 import { assignmentSources, sortingModels } from '../categories/sorting-kinds';
 import { maxPathReplays, pathDays } from '../forecast/balance-path';
 import { eventRepeats, spendingBasisChoices } from '../forecast/forecast-types';
@@ -426,11 +426,11 @@ export const categories = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
-    hue: integer('hue').notNull(),
+    colour: text('colour').notNull(),
     builtIn: text('built_in', { enum: builtInCategories }),
   },
   (table) => [
-    check('categories_hue_check', sql`${table.hue} between 0 and ${sql.raw(String(maxHue))}`),
+    check('categories_colour_check', sql`${table.colour} ~ ${sql.raw(`'${colourPattern.source}'`)}`),
     check('categories_built_in_check', sql`${table.builtIn} in (${quotedList(builtInCategories)})`),
     uniqueIndex('categories_user_name_unique').on(table.userId, sql`lower(${table.name})`),
     unique('categories_user_built_in_unique').on(table.userId, table.builtIn),

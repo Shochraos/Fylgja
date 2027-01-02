@@ -290,7 +290,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `manual-accounts/manual-input.ts` | Names, currency, bounded amounts and paid-in, and entry days from 1900-01-01 to today. |
 | `manual-accounts/manual-limits.ts` | The limits of manual banks, accounts and entries. |
 | `manual-accounts/reported-paid-in.ts` | Paid-in is reported only for securities. |
-| `categories/category-rules.ts` | Names, the hue range, the built-in Transfer category and the limits. |
+| `categories/category-rules.ts` | Names, the form of a colour, the built-in Transfer category and the limits. |
 | `categories/spending.ts` | The net for a category, outgoing only for Uncategorized, Transfer left out, and the uncategorised inflow. |
 | `categories/sorting-kinds.ts` | Who set a category, what the model could do in a run, and the number of payees it needs. |
 | `categories/sorted-payees.ts` | What the categories chosen by hand say about payees: the known ones, and the model's examples. Also what the model sees of a booking. |

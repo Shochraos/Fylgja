@@ -55,7 +55,7 @@ async function seedPending(sql: SQL, accountId: string, entries: readonly Pendin
 }
 
 async function created(server: ApiServer, userId: string, name: string): Promise<string> {
-  const result = await server.app.categories.create(userId, { name, hue: 225 });
+  const result = await server.app.categories.create(userId, { name, colour: '#1a99bf' });
   if (typeof result === 'string') throw new Error(result);
   return result.id;
 }

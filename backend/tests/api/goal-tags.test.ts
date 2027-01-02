@@ -119,7 +119,7 @@ describe.skipIf(!databaseAvailable)('goal tags', () => {
     await tagged(server, alice, [b1, b2, b3], goal);
     await tag(sql, alice, goal, b0, 'rule');
     await tagged(server, bob, [b0], bobs);
-    const food = await server.app.categories.create(alice.userId, { name: 'Food', hue: 1 });
+    const food = await server.app.categories.create(alice.userId, { name: 'Food', colour: '#d67c98' });
     if (typeof food === 'string') throw new Error(food);
     await server.app.categories.assign(alice.userId, [b0], food.id);
 

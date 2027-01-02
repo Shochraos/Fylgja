@@ -572,8 +572,8 @@ describe.skipIf(!databaseAvailable)('item reads', () => {
     ]);
     await insertAccess(sql, 'account', account, ben.userId, 'owner');
     await grantViewer(sql, cleo.userId, { accountId: account });
-    const annaFood = await app.categories.create(anna.userId, { name: 'Food', hue: 225 });
-    const benRent = await app.categories.create(ben.userId, { name: 'Rent', hue: 140 });
+    const annaFood = await app.categories.create(anna.userId, { name: 'Food', colour: '#1a99bf' });
+    const benRent = await app.categories.create(ben.userId, { name: 'Rent', colour: '#7eb771' });
     if (typeof annaFood === 'string' || typeof benRent === 'string') throw new Error('not created');
     expect(await app.categories.assign(anna.userId, [bookingId(food)], annaFood.id)).toBe('done');
     expect(await app.categories.assign(ben.userId, [bookingId(rent)], benRent.id)).toBe('done');

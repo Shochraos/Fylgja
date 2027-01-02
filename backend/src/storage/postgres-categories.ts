@@ -13,18 +13,18 @@ import { isUuid } from './uuid-text';
 export interface CategoryRecord {
   readonly id: string;
   readonly name: string;
-  readonly hue: number;
+  readonly colour: string;
   readonly builtIn: BuiltInCategory | null;
 }
 
 export interface NewCategory {
   readonly name: string;
-  readonly hue: number;
+  readonly colour: string;
 }
 
 export interface CategoryChange {
   readonly name?: string;
-  readonly hue?: number;
+  readonly colour?: string;
 }
 
 export type CreateResult = { readonly id: string } | 'categoryNameTaken' | 'categoryLimitReached';
@@ -48,7 +48,7 @@ async function openUser(tx: Transaction, userId: string, strength: UserLock): Pr
   if (user === undefined) return false;
   await tx
     .insert(categories)
-    .values({ userId, name: transferCategory.name, hue: transferCategory.hue, builtIn: transferCategory.builtIn })
+    .values({ userId, name: transferCategory.name, colour: transferCategory.colour, builtIn: transferCategory.builtIn })
     .onConflictDoNothing();
   return true;
 }
@@ -136,7 +136,7 @@ export class PostgresCategories {
     return this.#db.transaction(async (tx) => {
       if (!(await openUser(tx, userId, 'key share'))) return [];
       return tx
-        .select({ id: categories.id, name: categories.name, hue: categories.hue, builtIn: categories.builtIn })
+        .select({ id: categories.id, name: categories.name, colour: categories.colour, builtIn: categories.builtIn })
         .from(categories)
         .where(eq(categories.userId, userId))
         .orderBy(sql`${categories.builtIn} is null`, sql`lower(${categories.name})`, asc(categories.id));
@@ -152,7 +152,7 @@ export class PostgresCategories {
       return namedWrite(tx, async (savepoint) => {
         const [row] = await savepoint
           .insert(categories)
-          .values({ userId, name: input.name, hue: input.hue, builtIn: null })
+          .values({ userId, name: input.name, colour: input.colour, builtIn: null })
           .returning({ id: categories.id });
         requireValid(row !== undefined, 'stateWriteFailed');
         return { id: row.id };
@@ -168,7 +168,7 @@ export class PostgresCategories {
       if (category.kind !== 'owned') return category.kind;
       const values = {
         ...(change.name === undefined ? {} : { name: change.name }),
-        ...(change.hue === undefined ? {} : { hue: change.hue }),
+        ...(change.colour === undefined ? {} : { colour: change.colour }),
       };
       if (Object.keys(values).length === 0) return 'done';
       return namedWrite(tx, async (savepoint) => {

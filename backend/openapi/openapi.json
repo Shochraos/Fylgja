@@ -9120,10 +9120,9 @@
                               }
                             ]
                           },
-                          "hue": {
-                            "maximum": 359,
-                            "minimum": 0,
-                            "type": "integer"
+                          "colour": {
+                            "pattern": "^#[0-9a-f]{6}$",
+                            "type": "string"
                           },
                           "id": {
                             "type": "string"
@@ -9135,7 +9134,7 @@
                         "required": [
                           "id",
                           "name",
-                          "hue",
+                          "colour",
                           "builtIn"
                         ],
                         "type": "object"
@@ -9207,7 +9206,7 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "hue": {},
+                  "colour": {},
                   "name": {}
                 },
                 "type": "object"
@@ -9938,7 +9937,7 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "hue": {},
+                  "colour": {},
                   "name": {}
                 },
                 "type": "object"
@@ -10066,7 +10065,7 @@
             "description": "categoryNameTaken, categoryBuiltIn"
           }
         },
-        "summary": "Rename one of your categories or change its hue"
+        "summary": "Rename one of your categories or change its colour"
       }
     },
     "/api/depots/{id}": {

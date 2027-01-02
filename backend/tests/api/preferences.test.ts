@@ -207,7 +207,7 @@ async function accountIn(server: ApiServer, reader: Reader, key: string, currenc
 }
 
 async function categoryOf(server: ApiServer, reader: Reader, name: string): Promise<string> {
-  const response = await call(server, 'POST', '/api/categories', reader.cookie, { name, hue: 10 });
+  const response = await call(server, 'POST', '/api/categories', reader.cookie, { name, colour: '#dc7f8f' });
   expect(response.status).toBe(201);
   return ((await response.json()) as { id: string }).id;
 }

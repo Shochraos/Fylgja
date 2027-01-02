@@ -614,20 +614,20 @@ Categories belong to you alone: co-owners of an account sort its bookings separa
 
 #### `GET /api/categories`
 
-- **Answer:** `{ "categories": [{ "id", "name", "hue", "builtIn" }] }`: the built-in Transfer (`"builtIn": "transfer"`) first, then your own by name.
+- **Answer:** `{ "categories": [{ "id", "name", "colour", "builtIn" }] }`: the built-in Transfer (`"builtIn": "transfer"`) first, then your own by name.
 
 #### `POST /api/categories`
 
-- **Request:** `{ "name", "hue" }`.
+- **Request:** `{ "name", "colour" }`.
   - `name` follows the rules of a display name and must differ from your other category names regardless of case. It cannot be `Transfer` or `Uncategorized`.
-  - `hue` is a whole number from 0 to 359, the hue of the category's colour. The theme picks its lightness and chroma.
+  - `colour` is the category's sRGB colour as `#rrggbb`, in upper or lower case. It is stored and answered in lower case.
 - **Answer:** `201` with `{ "id" }`.
 - **Rules:** you hold at most 100 categories of your own.
 - **Refusals:** `categoryNameInvalid`, `categoryNameTaken`, `colourInvalid`, `categoryLimitReached`.
 
 #### `PATCH /api/categories/:id`
 
-- **Request:** `{ "name"?, "hue"? }`, at least one of the two.
+- **Request:** `{ "name"?, "colour"? }`, at least one of the two.
 - **Answer:** `204`.
 - **Refusals:** `notFound`, `categoryNameInvalid`, `categoryNameTaken`, `colourInvalid`; `categoryBuiltIn` for Transfer, which cannot be changed.
 
@@ -1592,8 +1592,8 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons. The
 | `kindInvalid` | For a bank account the kind is not `checking`, `savings` or `creditCard`; for a manual account not `checking`, `savings`, `securities`, `creditCard` or `cash`. |
 | `categoryNameInvalid` | The category name is empty, longer than 100 characters or holds control characters. |
 | `categoryNameTaken` | You already have a category with this name, regardless of case, or the name is `Transfer` or `Uncategorized`. |
-| `colourInvalid` | The hue is not a whole number from 0 to 359. |
-| `categoryBuiltIn` | The built-in Transfer category cannot be renamed, given another hue or deleted. |
+| `colourInvalid` | The colour is not written as `#rrggbb`. |
+| `categoryBuiltIn` | The built-in Transfer category cannot be renamed, given another colour or deleted. |
 | `categoryLimitReached` | You already have 100 categories of your own. |
 | `nameInvalid` | The manual bank name, the planned event name or the goal name is empty, longer than 100 characters or holds control characters. |
 | `currencyInvalid` | The currency is not a code of three capital letters, or the new account of a goal has another currency than the goal. |
