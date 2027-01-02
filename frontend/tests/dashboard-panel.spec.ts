@@ -196,6 +196,10 @@ test('two quick changes reach the server in click order', async ({ page }) => {
 test('a failed save rolls back to the last confirmed options', async ({ page }) => {
   let calls = 0;
   let reads = 0;
+  let refuseFirst = () => {};
+  const refused = new Promise<void>((resolve) => {
+    refuseFirst = resolve;
+  });
   await mockApi(page, {
     // The server is gone after the first read: a reread of the options never answers.
     'GET /api/preferences/views/:page': async () => {
@@ -205,7 +209,7 @@ test('a failed save rolls back to the last confirmed options', async ({ page }) 
     },
     'PUT /api/preferences/views/:page': async () => {
       calls += 1;
-      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 300));
+      if (calls === 1) await refused;
       return { status: 500, json: { error: 'internalError' } };
     },
   });
@@ -214,6 +218,7 @@ test('a failed save rolls back to the last confirmed options', async ({ page }) 
   await toggle(page, 'Compare with last month').click();
   await toggle(page, 'Show projection').click();
   await expect(toggle(page, 'Show projection')).not.toBeChecked();
+  refuseFirst();
   await expect.poll(() => calls, { timeout: 5000 }).toBe(2);
 
   await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
