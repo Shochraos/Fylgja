@@ -10,12 +10,13 @@ const firstColourMigration = 24;
 
 /**
  * oklch(0.685 + 0.065 * cos(hue - 85deg) 0.115 hue) as sRGB, each channel clamped. Worked out through CIE XYZ with the
- * matrices of CSS Color 4, while the migration goes straight from LMS to sRGB. Hue 225 lies outside sRGB.
+ * matrices of CSS Color 4, while the migration goes straight from LMS to sRGB. Hue 200 lies outside sRGB.
  */
 const hueColours = [
   { hue: 0, colour: '#d57c99' },
   { hue: 85, colour: '#cfa851' },
   { hue: 110, colour: '#b0b257' },
+  { hue: 200, colour: '#00a6ad' },
   { hue: 225, colour: '#1a99bf' },
   { hue: 359, colour: '#d47c9a' },
 ];
