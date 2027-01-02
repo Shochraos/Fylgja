@@ -14,7 +14,7 @@ import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, type 
 // The Categories page's right panel against the stateful category mock on a
 // pinned 18 Nov 2026: the category list with this month's figures, the
 // built-ins, create, rename, a new hue and delete with their reasons, and the
-// two chart options. The hue picker's own cases are in category-hue.spec.ts.
+// chart option. The hue picker's own cases are in category-hue.spec.ts.
 
 const today = '2026-11-18';
 const now = new Date('2026-11-18T10:00:00+01:00');
