@@ -207,6 +207,25 @@ test.describe('spending flow', () => {
     await expect(node(card, 'Left on Girokonto')).toContainText(formatAmount('100', 'CHF', locale));
   });
 
+  test('a currency with only uncategorised income can be chosen beside the spending in another', async ({ page }) => {
+    await page.clock.setFixedTime(now);
+    await mockApi(page, {
+      ...categoryApi({ today }).handlers,
+      'GET /api/overview': () => ok(overviewOf(giro)),
+      'GET /api/spending': () =>
+        ok({
+          totals: [{ currency: 'EUR', categoryId: null, spentMinor: '100', count: 1 }],
+          uncategorizedIncome: [{ currency: 'CHF', incomeMinor: '2500', count: 1 }],
+          transfers: [],
+        } satisfies SpendingResponse),
+    });
+    await page.goto('/categories');
+    const card = chartsCard(page);
+    await card.getByRole('combobox', { name: 'Currency: EUR' }).click();
+    await page.getByRole('option', { name: 'CHF' }).click();
+    await expect(node(card, 'Left on Girokonto')).toContainText(formatAmount('2500', 'CHF', locale));
+  });
+
   test('one savings account gives and another takes in the same month', async ({ page }) => {
     const card = await openFlow(page, {
       'GET /api/overview': () => ok(overviewOf(giro, rainy, holiday)),

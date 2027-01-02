@@ -60,7 +60,7 @@ export function usePeriodSpending({ accounts, range, today, options, currency: c
 
   const totals = spending.data?.totals ?? [];
   const uncategorized = spending.data?.uncategorizedIncome ?? [];
-  const currencies = spendingCurrencies(totals.length > 0 ? totals : uncategorized);
+  const currencies = spendingCurrencies([...totals, ...uncategorized]);
   const currency =
     chosen !== null && currencies.includes(chosen) ? chosen : (chooseCurrency(totals) ?? chooseIncomeCurrency(uncategorized));
   const income = uncategorized.filter((item) => item.currency === currency);
