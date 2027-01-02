@@ -6,15 +6,18 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Spinner } from '@/components/ui/spinner';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { freeHue, hueText } from '@/lib/category-colours';
 import type { Category } from '@/lib/category-reads';
 import { useCreateCategory } from '@/lib/category-writes';
-import { HuePicker } from './HuePicker';
+import { type ColourDraft, draftColour, draftOf, draftRefused } from '@/lib/colour-draft';
+import { colourText } from '@/lib/colour-names';
+import { newCategoryColour } from '@/lib/new-category-colour';
+import { ColourPicker } from './ColourPicker';
 
 // The manager's create row: a colour button that
-// opens the hue picker, the name and Add. Until the user picks a hue, the new
-// category takes the one furthest from the hues of the own categories
-// (`freeHue`); the built-in Transfer is drawn with its icon and does not count.
+// opens the colour picker, the name and Add. Until the user picks a colour, the
+// new category takes one far from those of the own categories
+// (`newCategoryColour`). A hex text that is no colour stays in the closed picker,
+// and Add then opens it at that field instead of saving.
 
 /** The reasons that concern the name the user typed. */
 export const nameReasons: ReadonlySet<string> = new Set(['categoryNameInvalid', 'categoryNameTaken']);
@@ -25,11 +28,13 @@ export function CategoryCreateForm({ categories }: { readonly categories: readon
   const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
-  const [chosen, setChosen] = useState<number | null>(null);
+  const hexField = useRef<HTMLInputElement>(null);
+  const [chosen, setChosen] = useState<ColourDraft | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
-  const ownHues = categories.filter(({ builtIn }) => builtIn === null).map(({ hue }) => hue);
-  const hue = chosen ?? freeHue(ownHues);
+  const startColour = newCategoryColour(categories);
+  const draft = chosen ?? draftOf(startColour);
+  const colour = draftColour(draft);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -40,8 +45,12 @@ export function CategoryCreateForm({ categories }: { readonly categories: readon
       return;
     }
     setRefusal(null);
+    if (draftRefused(draft)) {
+      setPicking(true);
+      return;
+    }
     create.mutate(
-      { name: trimmed, hue },
+      { name: trimmed, colour },
       {
         onSuccess: () => {
           setName('');
@@ -58,16 +67,30 @@ export function CategoryCreateForm({ categories }: { readonly categories: readon
       <div className="flex items-center gap-2">
         <Popover open={picking} onOpenChange={setPicking}>
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" aria-label={`Colour for the new category: ${hueText(hue)}`}>
-              <span aria-hidden="true" className="size-3.5 rounded-full bg-category" style={{ '--category-hue': hue } as CSSProperties} />
+            <Button type="button" variant="outline" size="icon" aria-label={`Colour for the new category: ${colourText(colour)}`}>
+              <span
+                aria-hidden="true"
+                className="size-3.5 rounded-full bg-category"
+                style={{ '--category-colour': colour } as CSSProperties}
+              />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-72">
-            <HuePicker
+          <PopoverContent
+            align="start"
+            className="max-h-(--radix-popover-content-available-height) w-72 overflow-x-hidden overflow-y-auto"
+            onOpenAutoFocus={(event) => {
+              if (!draftRefused(draft)) return;
+              event.preventDefault();
+              hexField.current?.focus();
+            }}
+          >
+            <ColourPicker
               aria-label="Colour"
-              value={hue}
+              value={draft}
               onValueChange={setChosen}
-              used={new Set(ownHues)}
+              resetColour={startColour}
+              used={new Set(categories.filter(({ builtIn }) => builtIn === null).map((category) => category.colour))}
+              hexFieldRef={hexField}
               onPointerPick={() => setPicking(false)}
             />
           </PopoverContent>

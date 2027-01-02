@@ -991,15 +991,15 @@ const eatingOutCategoryId = '1ac0d1e2-3f4a-4b5c-9d6e-8f9a0b1c2d34';
 const transportCategoryId = '2bd1e2f3-4a5b-4c6d-8e7f-9a0b1c2d3e45';
 const subscriptionsCategoryId = '3ce2f3a4-5b6c-4d7e-9f8a-0b1c2d3e4f56';
 
-/** Transfer first (hue 110, as the server gives it), then the user's own categories by name. */
+/** Transfer first, in the colour the server gives it, then the user's own categories by name. */
 export const fixtureCategories: CategoriesResponse = {
   categories: [
-    { id: transferCategoryId, name: 'Transfer', hue: 110, builtIn: 'transfer' },
-    { id: eatingOutCategoryId, name: 'Eating out', hue: 42, builtIn: null },
-    { id: groceriesCategoryId, name: 'Groceries', hue: 140, builtIn: null },
-    { id: housingCategoryId, name: 'Housing', hue: 82, builtIn: null },
-    { id: subscriptionsCategoryId, name: 'Subscriptions', hue: 185, builtIn: null },
-    { id: transportCategoryId, name: 'Transport', hue: 330, builtIn: null },
+    { id: transferCategoryId, name: 'Transfer', colour: '#b0b257', builtIn: 'transfer' },
+    { id: eatingOutCategoryId, name: 'Eating out', colour: '#e58f6e', builtIn: null },
+    { id: groceriesCategoryId, name: 'Groceries', colour: '#7eb771', builtIn: null },
+    { id: housingCategoryId, name: 'Housing', colour: '#d2a651', builtIn: null },
+    { id: subscriptionsCategoryId, name: 'Subscriptions', colour: '#18ada0', builtIn: null },
+    { id: transportCategoryId, name: 'Transport', colour: '#b977b3', builtIn: null },
   ],
 };
 

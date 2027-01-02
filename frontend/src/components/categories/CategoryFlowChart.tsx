@@ -1,17 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Sankey, type SankeyLinkProps, type SankeyNodeProps, useChartWidth } from 'recharts';
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart';
-import { categoryColour } from '@/lib/category-colours';
 import { useShownAmount } from '@/lib/shown-amount';
 import type { Flow, FlowNode } from '@/lib/spending-flow';
 import { cn } from '@/lib/utils';
-import { seriesKey, slicePaint } from './slice-style';
+import { outlineFits, seriesKey, slicePaint, tintOpacity } from './slice-style';
 
 // Flow: the period as a Sankey. Income, transfers and money from the balance run
 // from the left into one Total and out to the spending slices, transfers and what
 // was left over on the right. Nodes keep the flow's order (`sort={false}`). A node
-// takes the colour its slice has in every chart (a category's hue, Uncategorized
-// and Other muted); Total and the transfers are muted, what was left over is
+// takes the colour its slice has in every chart (a category's own with its outline,
+// Uncategorized and Other muted); Total and the transfers are muted, what was left over is
 // `--positive`, money from the balance `--negative`. Widths are whole minor units; amounts shown are formatted from
 // the minor units, or masked. A narrow card names the nodes without amounts.
 
@@ -69,10 +68,10 @@ interface LinkDatum {
   readonly tip: Tip;
 }
 
-function colourOf({ kind, hue }: FlowNode): string {
+function colourOf({ kind, colour }: FlowNode): string {
   if (kind === 'leftOver') return 'var(--positive)';
   if (kind === 'balance') return 'var(--negative)';
-  return hue === null ? 'var(--muted-foreground)' : categoryColour(hue);
+  return colour ?? 'var(--muted-foreground)';
 }
 
 /** The `--color-s<index>` of each node, in drawing order, for `ChartContainer`'s `style`. */
@@ -86,7 +85,7 @@ function nodePaint(node: FlowNode, index: number) {
     case 'category':
     case 'uncategorized':
     case 'other':
-      return slicePaint({ kind: node.kind, hue: node.hue }, index);
+      return slicePaint({ kind: node.kind, colour: node.colour }, index);
     case 'total':
       return { fill: `var(--color-${seriesKey(index)})`, fillOpacity: 0.6 };
     case 'transfer':
@@ -201,6 +200,9 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
   const chartWidth = useChartWidth() ?? 0;
   const middleX = (chartWidth - nodeWidth) / 2;
   const paint = nodePaint(node, index);
+  const outlined = node.kind === 'category' && outlineFits(height);
+  // The outline stays inside the node, because the chart's edge would cut off half of it.
+  const inset = outlined ? 0.5 : 0;
   const centre = y + height / 2;
   const label = (
     <>
@@ -211,7 +213,15 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
   const labelWidth = Math.max(0, middleX - nodeWidth - 2 * gap);
   return (
     <g data-flow-node={node.side} data-label={node.label}>
-      <rect x={x} y={y} width={width} height={Math.max(height, 2)} rx={2} {...paint} />
+      <rect
+        x={x + inset}
+        y={y + inset}
+        width={width - 2 * inset}
+        height={Math.max(height, 2) - 2 * inset}
+        rx={2}
+        {...paint}
+        {...(node.kind === 'category' && !outlined ? { stroke: 'none' } : {})}
+      />
       {node.side === 'middle' ? (
         <foreignObject
           x={Math.max(0, x + width / 2 - 96)}
@@ -242,7 +252,7 @@ interface FlowLinkShapeProps extends SankeyLinkProps {
 }
 
 /**
- * A link as a band in the colour of its outer node, at 15 % so a label's muted amount over it keeps 4.5:1
+ * A link as a band in the colour of its outer node, so faint that a label's muted amount over it keeps 4.5:1
  * (contrast.spec.ts), with no hover raise: the tooltip names a hovered link.
  */
 function FlowLinkShape({ sourceX, sourceY, sourceControlX, targetX, targetY, targetControlX, linkWidth, colour }: FlowLinkShapeProps) {
@@ -252,7 +262,7 @@ function FlowLinkShape({ sourceX, sourceY, sourceControlX, targetX, targetY, tar
       fill="none"
       stroke={colour}
       strokeWidth={Math.max(linkWidth, 1)}
-      strokeOpacity={0.15}
+      strokeOpacity={tintOpacity}
     />
   );
 }

@@ -1,12 +1,12 @@
 import type { CSSProperties } from 'react';
-import { Cell, Pie, PieChart } from 'recharts';
+import { Pie, PieChart, type PieSectorShapeProps, Sector } from 'recharts';
 import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import { useLocale } from '@/lib/locale';
 import { useShownAmount } from '@/lib/shown-amount';
 import { shareText } from '@/lib/spending-labels';
-import { largestSlice, type SpendingShape } from '@/lib/spending-shape';
+import { largestSlice, type Slice, type SpendingShape } from '@/lib/spending-shape';
 import { cn } from '@/lib/utils';
-import { sliceConfig, slicePaint, sliceSwatch } from './slice-style';
+import { outlineFits, paintRank, sliceConfig, slicePaint, sliceSwatch } from './slice-style';
 
 // Share: the period's spending as a donut with the total in the centre, and a
 // legend with each slice's share and amount. Sector sizes are whole minor units
@@ -72,15 +72,9 @@ export function CategoryDonutChart({ shape, period, step }: CategoryDonutChartPr
               outerRadius="100%"
               startAngle={90}
               endAngle={-270}
-              stroke="var(--card)"
-              strokeWidth={2}
               isAnimationActive={false}
-            >
-              {slices.map((slice, index) => {
-                const { stroke, ...paint } = slicePaint(slice, index);
-                return <Cell key={slice.key} {...paint} stroke={stroke ?? 'var(--card)'} />;
-              })}
-            </Pie>
+              shape={(props) => <PieSlice {...props} slices={slices} />}
+            />
             <ChartTooltip
               isAnimationActive={false}
               content={({ active, payload }) => {
@@ -111,7 +105,7 @@ export function CategoryDonutChart({ shape, period, step }: CategoryDonutChartPr
             <span
               aria-hidden="true"
               className={cn('size-2.5 shrink-0 rounded-full', sliceSwatch(slice))}
-              style={{ '--category-hue': slice.hue ?? undefined } as CSSProperties}
+              style={{ '--category-colour': slice.colour ?? undefined } as CSSProperties}
             />
             <span className="min-w-0 flex-1 wrap-anywhere">{slice.label}</span>
             <span className="text-muted-foreground tabular-nums">{shareText(slice.share, locale)}</span>
@@ -120,5 +114,75 @@ export function CategoryDonutChart({ shape, period, step }: CategoryDonutChartPr
         ))}
       </ul>
     </div>
+  );
+}
+
+interface PieSliceProps extends PieSectorShapeProps {
+  readonly slices: readonly Slice[];
+}
+
+/**
+ * One slice of the pie. The last one also paints again, in the order of `paintRank`, every slice that a neighbour may have
+ * covered in part. Recharts' own layers would do that too, but they lose their content when the slices change.
+ */
+function PieSlice({ slices, index, cx, cy, innerRadius, outerRadius, startAngle, endAngle }: PieSliceProps) {
+  const ring = { cx, cy, innerRadius, outerRadius };
+  const slice = slices[index];
+  if (slice === undefined) return null;
+  return (
+    <>
+      <SliceSector {...ring} slice={slice} index={index} startAngle={startAngle} endAngle={endAngle} />
+      {index > 0 && index === slices.length - 1 ? (
+        <g pointerEvents="none">
+          {placed(slices)
+            .map((place) => ({ ...place, rank: paintRank(place.slice.kind, arcLength(place, innerRadius)) }))
+            .filter(({ rank }) => rank > 0)
+            .sort((a, b) => a.rank - b.rank)
+            .map(({ rank: _, ...place }) => (
+              <SliceSector key={place.slice.key} {...ring} {...place} />
+            ))}
+        </g>
+      ) : null}
+    </>
+  );
+}
+
+interface Place {
+  readonly slice: Slice;
+  readonly index: number;
+  readonly startAngle: number;
+  readonly endAngle: number;
+}
+
+/** Each slice's angles in the pie: clockwise from the top. */
+function placed(slices: readonly Slice[]): Place[] {
+  const total = slices.reduce((sum, { minor }) => sum + Number(minor), 0);
+  let startAngle = 90;
+  return slices.map((slice, index) => {
+    const endAngle = startAngle - (Number(slice.minor) / total) * 360;
+    const place = { slice, index, startAngle, endAngle };
+    startAngle = endAngle;
+    return place;
+  });
+}
+
+/** A slice's width in pixels at the ring's inner edge, where it is narrowest. */
+function arcLength({ startAngle, endAngle }: Pick<Place, 'startAngle' | 'endAngle'>, innerRadius: number): number {
+  return (Math.abs(endAngle - startAngle) * Math.PI * innerRadius) / 180;
+}
+
+interface SliceSectorProps extends Place {
+  readonly cx: number;
+  readonly cy: number;
+  readonly innerRadius: number;
+  readonly outerRadius: number;
+}
+
+/** A slice's sector. Uncategorized has the card's colour around it, which sets it apart from Other. */
+function SliceSector({ slice, index, ...sector }: SliceSectorProps) {
+  const paint = slicePaint(slice, index);
+  const outlined = outlineFits(arcLength(sector, sector.innerRadius));
+  return (
+    <Sector {...sector} {...paint} stroke={outlined ? (paint.stroke ?? 'var(--card)') : 'none'} strokeWidth={paint.strokeWidth ?? 2} />
   );
 }

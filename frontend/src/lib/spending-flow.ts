@@ -25,8 +25,8 @@ export interface FlowNode {
   readonly label: string;
   /** `transfer` is a savings account or the other accounts; `leftOver` and `balance` are the change of the counted accounts' balance. */
   readonly kind: 'category' | 'uncategorized' | 'other' | 'total' | 'transfer' | 'leftOver' | 'balance';
-  /** The category's hue, 0 to 359; `null` for every other kind. */
-  readonly hue: number | null;
+  /** The category's colour, `#rrggbb`; `null` for every other kind. */
+  readonly colour: string | null;
   /** The amount in minor units, above 0 on every side node. */
   readonly minor: bigint;
   readonly side: 'left' | 'middle' | 'right';
@@ -64,9 +64,9 @@ function node(
   label: string,
   kind: FlowNode['kind'],
   minor: bigint,
-  hue: number | null = null,
+  colour: string | null = null,
 ): FlowNode {
-  return { key: `${side}:${key}`, label, kind, hue, minor, side };
+  return { key: `${side}:${key}`, label, kind, colour, minor, side };
 }
 
 /** The left nodes that are income, largest category first, and what they add up to. */
@@ -76,7 +76,7 @@ function incomeNodes({ shape, income, groupSmallShares }: FlowInput): { readonly
     .reduce((total, { incomeMinor }) => total + BigInt(incomeMinor), 0n);
   // `shape.income` holds categories with a negative net outflow: their income is its absolute value.
   const categories = shape.income
-    .map((slice) => node('left', slice.key, slice.label, 'category', -slice.minor, slice.hue))
+    .map((slice) => node('left', slice.key, slice.label, 'category', -slice.minor, slice.colour))
     .sort(byMinorDescending);
   const minor = sum(categories) + uncategorized;
   const small = (category: FlowNode) => groupSmallShares && category.minor * 100n < minor * smallSharePercent;
@@ -124,7 +124,7 @@ export function shapeFlow(input: FlowInput): Flow {
     node('left', 'balance', only === undefined ? 'From balance' : `From ${only} balance`, 'balance', -balance),
   ].filter(({ minor }) => minor > 0n);
   const right = [
-    ...shape.slices.map((slice) => node('right', slice.key, slice.label, slice.kind, slice.minor, slice.hue)),
+    ...shape.slices.map((slice) => node('right', slice.key, slice.label, slice.kind, slice.minor, slice.colour)),
     ...transfers.right,
     node('right', 'leftOver', only === undefined ? 'Left over' : `Left on ${only}`, 'leftOver', balance),
   ].filter(({ minor }) => minor > 0n);

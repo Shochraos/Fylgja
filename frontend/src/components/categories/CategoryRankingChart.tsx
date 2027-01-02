@@ -11,7 +11,8 @@ import { sliceSwatch } from './slice-style';
 // with an arrow, or "not synced" when the comparison period is not covered.
 // Spending more reads as negative, spending less as positive. Categories with
 // a negative total follow as income, with a plus sign (ruling 17). Bars are
-// HTML: each is as wide as its part of the largest slice.
+// HTML: each is as wide as its part of the largest slice, and at least wide
+// enough to show its colour inside the outline.
 
 /** The comparison period's spending per slice key; `'unsynced'` when that period is not covered. */
 export type Comparison = ReadonlyMap<string, bigint> | 'unsynced';
@@ -67,8 +68,10 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
           </span>
           <span className="col-span-2 h-2 overflow-hidden rounded-full bg-muted @2xl/card:order-2 @2xl/card:col-span-5">
             <span
-              className={cn('block h-full w-(--bar) rounded-full', sliceSwatch(slice))}
-              style={{ '--bar': barWidth(slice.minor, largest?.minor ?? 0n), '--category-hue': slice.hue ?? undefined } as CSSProperties}
+              className={cn('block h-full w-(--bar) min-w-1 rounded-full', sliceSwatch(slice))}
+              style={
+                { '--bar': barWidth(slice.minor, largest?.minor ?? 0n), '--category-colour': slice.colour ?? undefined } as CSSProperties
+              }
             />
           </span>
           <span className="col-span-2 text-xs tabular-nums @2xl/card:order-4 @2xl/card:col-span-2 @2xl/card:text-right">

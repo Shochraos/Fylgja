@@ -18,8 +18,8 @@ export interface Slice {
   readonly label: string;
   /** The category of a `category` slice; `null` for the others. */
   readonly categoryId: string | null;
-  /** The category's hue, 0 to 359; `null` for Uncategorized and Other (`muted-foreground`). */
-  readonly hue: number | null;
+  /** The category's colour, `#rrggbb`; `null` for Uncategorized and Other (`muted-foreground`). */
+  readonly colour: string | null;
   readonly kind: 'category' | 'uncategorized' | 'other';
   /** The net outflow in minor units; negative only in `income`. */
   readonly minor: bigint;
@@ -64,7 +64,7 @@ interface Part {
   readonly key: string;
   readonly label: string;
   readonly categoryId: string | null;
-  readonly hue: number | null;
+  readonly colour: string | null;
   readonly kind: Slice['kind'];
   minor: bigint;
   count: number;
@@ -74,7 +74,7 @@ const uncategorizedPart = (): Part => ({
   key: 'uncategorized',
   label: 'Uncategorized',
   categoryId: null,
-  hue: null,
+  colour: null,
   kind: 'uncategorized',
   minor: 0n,
   count: 0,
@@ -95,7 +95,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
       parts.get(key) ??
       (category === undefined
         ? uncategorizedPart()
-        : { key, label: category.name, categoryId: category.id, hue: category.hue, kind: 'category' as const, minor: 0n, count: 0 });
+        : { key, label: category.name, categoryId: category.id, colour: category.colour, kind: 'category' as const, minor: 0n, count: 0 });
     part.minor += minor;
     part.count += total.count;
     parts.set(key, part);
@@ -116,7 +116,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
             key: 'other',
             label: 'Other',
             categoryId: null,
-            hue: null,
+            colour: null,
             kind: 'other',
             minor: grouped.reduce((sum, { minor }) => sum + minor, 0n),
             count: grouped.reduce((sum, { count }) => sum + count, 0),
@@ -128,7 +128,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
     key: part.key,
     label: part.label,
     categoryId: part.categoryId,
-    hue: part.hue,
+    colour: part.colour,
     kind: part.kind,
     minor: part.minor,
     share,

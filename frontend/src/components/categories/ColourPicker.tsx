@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
+import { useAfterPress } from '@/hooks/use-after-press';
+import { messageFor } from '@/lib/auth-messages';
 import { type ColourDraft, draftColour, draftOf, draftRefused, pickedDraft, typedDraft } from '@/lib/colour-draft';
 import { colourText } from '@/lib/colour-names';
 import { hexOf } from '@/lib/colour-space';
@@ -75,8 +77,8 @@ function BrightnessSlider({ value, onValueChange }: DraftProps) {
         aria-hidden="true"
         className="size-8 shrink-0 rounded-full border border-category-outline bg-(--picked-colour)"
       />
-      {/* Room for the thumb's dot, which stands over the scale's ends at 0 and 100. */}
-      <div className="min-w-0 flex-1 px-2.5">
+      {/* Room for the thumb's dot and most of its touch area, which stand over the scale's ends at 0 and 100. */}
+      <div className="min-w-0 flex-1 px-2.5 pointer-coarse:px-4">
         <Slider
           min={0}
           max={100}
@@ -115,6 +117,7 @@ function HexField({ value, onValueChange, resetColour, inputRef }: HexFieldProps
   const errorId = useId();
   // A half-typed colour is not refused yet: the message waits until the user leaves the field or presses Enter.
   const [typing, setTyping] = useState(false);
+  const afterPress = useAfterPress();
   const refused = !typing && draftRefused(value);
   return (
     <div className="flex flex-col gap-2">
@@ -138,7 +141,7 @@ function HexField({ value, onValueChange, resetColour, inputRef }: HexFieldProps
             if (event.key === 'Enter') setTyping(false);
           }}
           onBlur={() => {
-            setTyping(false);
+            afterPress(() => setTyping(false));
             const hexText = draftColour(value);
             if (!draftRefused(value) && hexText !== value.hexText) onValueChange({ ...value, hexText });
           }}
@@ -147,7 +150,7 @@ function HexField({ value, onValueChange, resetColour, inputRef }: HexFieldProps
           Reset
         </Button>
       </div>
-      {refused ? <FieldError id={errorId}>Enter a hex colour, for example #3b82f6.</FieldError> : null}
+      {refused ? <FieldError id={errorId}>{messageFor('colourInvalid')}</FieldError> : null}
     </div>
   );
 }

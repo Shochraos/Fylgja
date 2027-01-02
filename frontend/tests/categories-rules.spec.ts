@@ -11,7 +11,7 @@ import { type CategoriesResponse, fixtureCodeGroup } from './support/fixtures';
 
 // The Categories page's rules without a page: periods, sync coverage, the
 // shaping of spending totals into chart slices and into Flow, the table's query
-// and the category reasons. The hue rules are in category-hue.spec.ts.
+// and the category reasons. The colour rules are in category-colour.spec.ts.
 
 test.describe('periods', () => {
   const month = (value: string): PeriodChoice => ({ kind: 'month', month: value });
@@ -191,11 +191,11 @@ test.describe('coverage', () => {
 
 test.describe('shaping', () => {
   const categories: CategoriesResponse['categories'] = [
-    { id: 'transfer', name: 'Transfer', hue: 110, builtIn: 'transfer' },
-    { id: 'groceries', name: 'Groceries', hue: 140, builtIn: null },
-    { id: 'housing', name: 'Housing', hue: 82, builtIn: null },
-    { id: 'books', name: 'Books', hue: 42, builtIn: null },
-    { id: 'income', name: 'Side income', hue: 330, builtIn: null },
+    { id: 'transfer', name: 'Transfer', colour: '#b0b257', builtIn: 'transfer' },
+    { id: 'groceries', name: 'Groceries', colour: '#7eb771', builtIn: null },
+    { id: 'housing', name: 'Housing', colour: '#d2a651', builtIn: null },
+    { id: 'books', name: 'Books', colour: '#e58f6e', builtIn: null },
+    { id: 'income', name: 'Side income', colour: '#b977b3', builtIn: null },
   ];
   const total = (categoryId: string | null, spentMinor: string, change: Partial<SpendingTotal> = {}): SpendingTotal => ({
     currency: 'EUR',
@@ -222,7 +222,16 @@ test.describe('shaping', () => {
       ['housing', 4000n, 4000],
     ]);
     expect(shaped.income).toEqual([
-      { key: 'income', label: 'Side income', categoryId: 'income', hue: 330, kind: 'category', minor: -50000n, share: 0, count: 2 },
+      {
+        key: 'income',
+        label: 'Side income',
+        categoryId: 'income',
+        colour: '#b977b3',
+        kind: 'category',
+        minor: -50000n,
+        share: 0,
+        count: 2,
+      },
     ]);
   });
 
@@ -232,18 +241,27 @@ test.describe('shaping', () => {
     const grouped = shapeSpending(totals, options({ groupSmallShares: true }));
     expect(grouped.totalMinor).toBe(10000n);
     expect(grouped.slices).toEqual([
-      { key: 'groceries', label: 'Groceries', categoryId: 'groceries', hue: 140, kind: 'category', minor: 6000n, share: 6000, count: 3 },
+      {
+        key: 'groceries',
+        label: 'Groceries',
+        categoryId: 'groceries',
+        colour: '#7eb771',
+        kind: 'category',
+        minor: 6000n,
+        share: 6000,
+        count: 3,
+      },
       {
         key: 'uncategorized',
         label: 'Uncategorized',
         categoryId: null,
-        hue: null,
+        colour: null,
         kind: 'uncategorized',
         minor: 3710n,
         share: 3710,
         count: 4,
       },
-      { key: 'other', label: 'Other', categoryId: null, hue: null, kind: 'other', minor: 290n, share: 290, count: 5 },
+      { key: 'other', label: 'Other', categoryId: null, colour: null, kind: 'other', minor: 290n, share: 290, count: 5 },
     ]);
     expect(grouped.grouped).toEqual(['books']);
     // Exactly 3 % stays its own slice.
@@ -283,7 +301,7 @@ test.describe('flow', () => {
   const unknown = account('unknown', 'Old account', null);
   const rainy = account('rainy', 'Rainy day', 'savings');
   const holiday = account('holiday', 'Holiday', 'savings');
-  const categories: CategoriesResponse['categories'] = [{ id: 'food', name: 'Food', hue: 140, builtIn: null }];
+  const categories: CategoriesResponse['categories'] = [{ id: 'food', name: 'Food', colour: '#7eb771', builtIn: null }];
 
   interface Month {
     readonly owned: readonly OverviewAccount[];
@@ -475,7 +493,7 @@ test.describe('the rest', () => {
   test('category reasons have their own messages', () => {
     expect(messageFor('categoryNameInvalid')).toBe('Use a name of 1 to 100 characters, without tabs or line breaks.');
     expect(messageFor('categoryNameTaken')).toBe('You already have a category with this name.');
-    expect(messageFor('colourInvalid')).toBe('Choose a hue from 0 to 359.');
+    expect(messageFor('colourInvalid')).toBe('Enter a hex colour, for example #3b82f6.');
     expect(messageFor('categoryBuiltIn')).toBe('Transfer cannot be changed.');
     expect(messageFor('categoryLimitReached')).toBe('You already have 100 categories. Delete one to add another.');
   });

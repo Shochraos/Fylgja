@@ -169,7 +169,7 @@ test.describe('assigning categories', () => {
     await expect(combobox(page).getByRole('button', { name: 'Remove category' })).toHaveCount(0);
   });
 
-  test('a name nothing matches creates the category in the free hue, then assigns it', async ({ page }) => {
+  test('a name nothing matches creates the category in the colour a new one starts with, then assigns it', async ({ page }) => {
     const { writes } = await openPage(page);
     await picker(page, 'Rent November').click();
     await page.getByRole('combobox', { name: 'Find or create a category' }).fill('Pets');
@@ -180,8 +180,8 @@ test.describe('assigning categories', () => {
     await expect(toast(page).getByText('Moved to Pets', { exact: true })).toBeVisible();
     await expectCategory(page, 'Rent November', 'Pets');
     const [create, assign] = categoryWrites(writes);
-    // The own categories hold 42, 82, 140, 185 and 330 (Transfer's 110 does not count): 257 is the middle of the widest gap.
-    expect(create).toMatchObject({ method: 'POST', path: '/api/categories', body: { name: 'Pets', hue: 257 } });
+    // The rule is in category-colour.spec.ts.
+    expect(create).toMatchObject({ method: 'POST', path: '/api/categories', body: { name: 'Pets', colour: '#5252cc' } });
     expect(assign).toMatchObject({ method: 'PUT', body: { bookings: [rent.id] } });
     expect((assign?.body as { categoryId?: string } | undefined)?.categoryId).toMatch(/^0c000000-/);
     expect(categoryWrites(writes)).toHaveLength(2);

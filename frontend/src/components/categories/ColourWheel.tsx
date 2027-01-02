@@ -65,8 +65,8 @@ export function ColourWheel({ hue, saturation, colour, onPick, used, focusOnMoun
   return (
     <div
       data-slot="colour-wheel"
-      // The margin keeps the touch areas of a handle at the bottom and of the slider's thumb apart.
-      className="relative mx-auto mb-1 size-44 touch-none rounded-full outline-1 outline-category-outline colour-wheel select-none pointer-coarse:mb-7"
+      // The margin holds the touch area of a handle at the edge, apart from the slider's thumb.
+      className="relative mx-auto my-1 size-44 touch-none rounded-full outline-1 outline-category-outline colour-wheel select-none pointer-coarse:mt-3 pointer-coarse:mb-7"
       onPointerDown={(event) => {
         if (event.button !== 0 || !event.isPrimary) return;
         // The press would otherwise take the focus away from the handle again.

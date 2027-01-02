@@ -9,7 +9,7 @@ export function CategoryMark({ category }: { readonly category: Category }) {
       {category.builtIn === 'transfer' ? (
         <RepeatIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
       ) : (
-        <span className="size-2 rounded-full bg-category" style={{ '--category-hue': category.hue } as CSSProperties} />
+        <span className="size-2 rounded-full bg-category" style={{ '--category-colour': category.colour } as CSSProperties} />
       )}
     </span>
   );

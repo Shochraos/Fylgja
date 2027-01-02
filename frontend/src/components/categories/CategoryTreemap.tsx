@@ -5,10 +5,10 @@ import { useShownAmount } from '@/lib/shown-amount';
 import { shareText } from '@/lib/spending-labels';
 import { largestSlice, type Slice, type SpendingShape } from '@/lib/spending-shape';
 import { cn } from '@/lib/utils';
-import { seriesKey, sliceConfig } from './slice-style';
+import { outlineFits, seriesKey, sliceConfig, tintOpacity } from './slice-style';
 
 // Map: the period's slices as tiles whose area follows the amount. A tile is
-// a tint of its colour (a category's hue, or `muted-foreground`) with an outline in it (Other dashed),
+// a tint of its colour with an outline (a category's black, the others' `muted-foreground`, Other dashed),
 // its name and, where it fits, its share and amount. Tile sizes are
 // whole minor units; amounts shown are formatted from the minor units, or masked.
 
@@ -77,7 +77,10 @@ export function CategoryTreemap({ shape, period, heightClassName }: CategoryTree
     // The root node spans the whole map; only the leaves are drawn.
     if (depth !== 1) return <g />;
     const colour = `var(--color-${seriesKey(index)})`;
-    const inset = 1.5;
+    const quiet = kind !== 'category';
+    // A tile too small for the gap and an outline shows its colour alone, in full: it has no text either.
+    const thin = !outlineFits(Math.min(width, height) - 3);
+    const inset = thin ? 0 : 1.5;
     // What fits: the name, then the share, then the amount, each on its own line.
     const named = width >= 44 && height >= 24;
     const shared = width >= 44 && height >= 48;
@@ -89,11 +92,11 @@ export function CategoryTreemap({ shape, period, heightClassName }: CategoryTree
           y={y + inset}
           width={Math.max(0, width - 2 * inset)}
           height={Math.max(0, height - 2 * inset)}
-          rx={6}
+          rx={thin ? 0 : 6}
           fill={colour}
-          fillOpacity={kind === 'uncategorized' || kind === 'other' ? 0.12 : 0.16}
-          stroke={colour}
-          strokeOpacity={kind === 'other' ? 1 : 0.55}
+          fillOpacity={thin ? 1 : tintOpacity}
+          stroke={thin ? 'none' : quiet ? colour : 'var(--category-outline)'}
+          strokeOpacity={kind === 'uncategorized' ? 0.55 : 1}
           strokeDasharray={kind === 'other' ? '4 3' : undefined}
         />
         {named ? (

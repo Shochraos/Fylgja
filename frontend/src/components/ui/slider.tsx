@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 // filled with a raw white); the thumb's touch area grows to 16 px around it. Added `thumbProps`, passed to every
 // thumb, because the thumb carries the slider role and so its name and `aria-valuetext`; a `className` in it
 // replaces the thumb's classes. Added `trackClassName` and `rangeClassName`, merged into the track's and the
-// range's classes, for a scale whose track is its own picture (the category hue picker).
+// range's classes, for a scale whose track is its own picture (the colour picker's brightness).
 
 type SliderProps = ComponentProps<typeof SliderPrimitive.Root> & {
   readonly thumbProps?: ComponentProps<typeof SliderPrimitive.Thumb>;
