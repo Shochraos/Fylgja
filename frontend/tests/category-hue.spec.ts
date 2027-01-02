@@ -279,6 +279,7 @@ test.describe('hue picker', () => {
     // The fixture user follows the system theme, so the emulated colour scheme switches the page.
     await openPage(page);
     const charts = page.getByRole('main').getByRole('region', { name: 'Where the money went' });
+    await charts.getByRole('tab', { name: 'Share' }).click();
     const share = charts.getByRole('tabpanel', { name: 'Share' });
     await expect(share.getByRole('listitem').filter({ hasText: 'Groceries' })).toBeVisible();
     await createTrigger(page).click();

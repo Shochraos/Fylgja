@@ -5,7 +5,7 @@ import { askedAccounts, type SpendingAccounts } from '@/lib/spending-accounts';
 import { coverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import type { PeriodRange } from '@/lib/spending-periods';
-import { chooseCurrency, type SpendingShape, shapeSpending, spendingCurrencies } from '@/lib/spending-shape';
+import { chooseCurrency, chooseIncomeCurrency, type SpendingShape, shapeSpending, spendingCurrencies } from '@/lib/spending-shape';
 import type { CategoriesViewOptions } from '@/lib/view-options';
 
 interface PeriodSpendingOptions {
@@ -15,7 +15,10 @@ interface PeriodSpendingOptions {
   readonly today: string;
   /** The Categories page's stored options, for the grouping. */
   readonly options: CategoriesViewOptions;
-  /** The currency the user chose; the one with the largest spending while it is `null` or has no totals. */
+  /**
+   * The currency the user chose. While it is `null` or has no figures: the one with the largest spending, or with the
+   * largest uncategorised income in a period without totals.
+   */
   readonly currency: string | null;
 }
 
@@ -25,14 +28,14 @@ export interface PeriodSpending {
     | {
         /** The period's figures in one currency; `null` when there is no currency to show. */
         readonly shape: SpendingShape | null;
-        /** The period's uncategorised inflow. */
+        /** The period's uncategorised inflow in that currency. */
         readonly income: readonly UncategorizedIncome[];
         /** The period's transfers on every owned account. */
         readonly transfers: readonly AccountTransfers[];
         readonly categories: readonly Category[];
       }
     | undefined;
-  /** The currency shown, and every currency the period has totals in. */
+  /** The currency shown, and every currency the period has totals in, or uncategorised income while it has no totals. */
   readonly currency: string | null;
   readonly currencies: readonly string[];
   /** “from 1–18 November”. */
@@ -56,8 +59,11 @@ export function usePeriodSpending({ accounts, range, today, options, currency: c
   const categories = useCategories();
 
   const totals = spending.data?.totals ?? [];
-  const currencies = spendingCurrencies(totals);
-  const currency = chosen !== null && currencies.includes(chosen) ? chosen : chooseCurrency(totals);
+  const uncategorized = spending.data?.uncategorizedIncome ?? [];
+  const currencies = spendingCurrencies(totals.length > 0 ? totals : uncategorized);
+  const currency =
+    chosen !== null && currencies.includes(chosen) ? chosen : (chooseCurrency(totals) ?? chooseIncomeCurrency(uncategorized));
+  const income = uncategorized.filter((item) => item.currency === currency);
   const shape =
     currency === null || categories.data === undefined
       ? null
@@ -72,7 +78,7 @@ export function usePeriodSpending({ accounts, range, today, options, currency: c
       ? null
       : shape.slices.length > 0
         ? `${shown(shape.totalMinor.toString(), shape.currency)} spent ${period}`
-        : shape.income.length > 0 && coverage(accounts.counted, range, today).state !== 'partial'
+        : (shape.income.length > 0 || income.length > 0) && coverage(accounts.counted, range, today).state !== 'partial'
           ? `Nothing spent ${period}`
           : null;
 
@@ -80,7 +86,7 @@ export function usePeriodSpending({ accounts, range, today, options, currency: c
     figures:
       spending.data === undefined || categories.data === undefined
         ? undefined
-        : { shape, income: spending.data.uncategorizedIncome, transfers: spending.data.transfers, categories: categories.data.categories },
+        : { shape, income, transfers: spending.data.transfers, categories: categories.data.categories },
     currency,
     currencies,
     period,

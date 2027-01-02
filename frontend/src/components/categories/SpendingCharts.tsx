@@ -138,7 +138,7 @@ function Loading() {
 interface SpendingProps {
   /** The period's figures in one currency; `null` when there is no currency to show. */
   readonly shape: SpendingShape | null;
-  /** The period's uncategorised inflow, which Flow adds to the income. */
+  /** The period's uncategorised inflow in the shape's currency, which Flow adds to the income. */
   readonly income: readonly UncategorizedIncome[];
   /** The period's transfers on every owned account, which Flow names. */
   readonly transfers: readonly AccountTransfers[];
@@ -155,13 +155,13 @@ interface SpendingProps {
 
 /**
  * The period's figures in one currency, or why there are none. A period with income but no spending keeps
- * the views: Ranking lists the income, Flow draws what was left over, the others say nothing was spent.
+ * the views: Flow draws it, Ranking lists the income categories, and the others say nothing was spent.
  */
 function Spending({ shape, income, transfers, period, categories, options, range, accounts, today, step }: SpendingProps) {
-  const [view, setView] = useState<View>('share');
+  const [view, setView] = useState<View>('flow');
   const covered = coverage(accounts.counted, range, today);
 
-  if (shape === null || (shape.slices.length === 0 && shape.income.length === 0))
+  if (shape === null || (shape.slices.length === 0 && shape.income.length === 0 && income.length === 0))
     return <NoSpending coverage={covered} range={range} today={today} />;
   const spends = shape.slices.length > 0;
   // The coverage note above the views already names the synced days.
@@ -187,15 +187,19 @@ function Spending({ shape, income, transfers, period, categories, options, range
           {spends ? <CategoryDonutChart shape={shape} period={period} step={step} /> : nothing}
         </TabsContent>
         <TabsContent value="ranking">
-          <SpendingRanking
-            title={cardTitle}
-            shape={shape}
-            categories={categories}
-            range={range}
-            accounts={accounts}
-            today={today}
-            period={period}
-          />
+          {spends || shape.income.length > 0 ? (
+            <SpendingRanking
+              title={cardTitle}
+              shape={shape}
+              categories={categories}
+              range={range}
+              accounts={accounts}
+              today={today}
+              period={period}
+            />
+          ) : (
+            nothing
+          )}
         </TabsContent>
         <TabsContent value="time" className="set-height:flex set-height:flex-col">
           {spends ? (

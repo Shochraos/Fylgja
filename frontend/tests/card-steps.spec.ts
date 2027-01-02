@@ -286,15 +286,19 @@ test.describe('categories', () => {
 
   test('Where the money went draws its share chart smaller at step 0 and larger at step 2', async ({ page }) => {
     const donut = (scope: Page) => spending(scope).getByRole('img', { name: /^Share of spending/ });
+    const showShare = (scope: Page) => spending(scope).getByRole('tab', { name: 'Share' }).click();
     await openCategories(page, layoutWith('categories', { type: 'spendingCharts', step: 0 }));
+    await showShare(page);
     await expect(donut(page)).toBeVisible();
     const small = await heightOf(donut(page));
 
     await openCategories(page, layoutWith('categories', { type: 'spendingCharts', step: 1 }));
+    await showShare(page);
     await expect(donut(page)).toBeVisible();
     const medium = await heightOf(donut(page));
 
     await openCategories(page, layoutWith('categories', { type: 'spendingCharts', step: 2 }));
+    await showShare(page);
     await expect(donut(page)).toBeVisible();
     const large = await heightOf(donut(page));
     expect([small < medium - 30, large > medium + 30]).toEqual([true, true]);

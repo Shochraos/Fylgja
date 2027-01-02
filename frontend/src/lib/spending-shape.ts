@@ -1,4 +1,4 @@
-import type { Category, SpendingTotal } from './category-reads';
+import type { Category, SpendingTotal, UncategorizedIncome } from './category-reads';
 
 export type { SpendingTotal } from './category-reads';
 
@@ -151,17 +151,17 @@ export function largestSlice<T extends { readonly minor: bigint }>(items: readon
   return items.reduce<T | undefined>((top, item) => (top === undefined || item.minor > top.minor ? item : top), undefined);
 }
 
-/** The currencies of `totals`, alphabetical. */
-export function spendingCurrencies(totals: readonly SpendingTotal[]): string[] {
-  return [...new Set(totals.map(({ currency }) => currency))].sort();
+/** The currencies of `items`, alphabetical. */
+export function spendingCurrencies(items: readonly { readonly currency: string }[]): string[] {
+  return [...new Set(items.map(({ currency }) => currency))].sort();
 }
 
-/** The currency in which the `amount` of `totals` adds up to the most; ties alphabetical; `null` without totals. */
-function largestCurrency(totals: readonly SpendingTotal[], amount: (minor: bigint) => bigint): string | null {
+/** The currency in which `amounts` add up to the most; ties alphabetical; `null` without amounts. */
+function largestCurrency(amounts: readonly { readonly currency: string; readonly minor: bigint }[]): string | null {
   const sums = new Map<string, bigint>();
-  for (const { currency, spentMinor } of totals) sums.set(currency, (sums.get(currency) ?? 0n) + amount(BigInt(spentMinor)));
+  for (const { currency, minor } of amounts) sums.set(currency, (sums.get(currency) ?? 0n) + minor);
   let chosen: string | null = null;
-  for (const currency of spendingCurrencies(totals)) {
+  for (const currency of spendingCurrencies(amounts)) {
     if (chosen === null || (sums.get(currency) ?? 0n) > (sums.get(chosen) ?? 0n)) chosen = currency;
   }
   return chosen;
@@ -169,7 +169,17 @@ function largestCurrency(totals: readonly SpendingTotal[], amount: (minor: bigin
 
 /** The currency with the largest spending (positive totals summed); ties alphabetical; `null` without totals. */
 export function chooseCurrency(totals: readonly SpendingTotal[]): string | null {
-  return largestCurrency(totals, (minor) => (minor > 0n ? minor : 0n));
+  return largestCurrency(
+    totals.map(({ currency, spentMinor }) => {
+      const minor = BigInt(spentMinor);
+      return { currency, minor: minor > 0n ? minor : 0n };
+    }),
+  );
+}
+
+/** The currency with the largest uncategorised income; ties alphabetical; `null` without any. */
+export function chooseIncomeCurrency(income: readonly UncategorizedIncome[]): string | null {
+  return largestCurrency(income.map(({ currency, incomeMinor }) => ({ currency, minor: BigInt(incomeMinor) })));
 }
 
 /**
@@ -178,5 +188,11 @@ export function chooseCurrency(totals: readonly SpendingTotal[]): string | null 
  */
 export function chooseMonthCurrency(month: readonly SpendingTotal[], totals: readonly SpendingTotal[]): string | null {
   const spentIn = [month, totals].find((some) => some.some(({ spentMinor }) => BigInt(spentMinor) > 0n));
-  return spentIn === undefined ? largestCurrency(totals, (minor) => (minor < 0n ? -minor : minor)) : chooseCurrency(spentIn);
+  if (spentIn !== undefined) return chooseCurrency(spentIn);
+  return largestCurrency(
+    totals.map(({ currency, spentMinor }) => {
+      const minor = BigInt(spentMinor);
+      return { currency, minor: minor < 0n ? -minor : minor };
+    }),
+  );
 }

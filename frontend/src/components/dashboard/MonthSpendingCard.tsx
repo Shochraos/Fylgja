@@ -62,7 +62,7 @@ function MonthSpending({ overview, options, step }: MonthSpendingProps) {
   const covered = coverage(accounts.counted, range, today);
   if (shape === null || (shape.slices.length === 0 && shape.income.length === 0)) {
     return (
-      <CardFrame description={description}>
+      <CardFrame description={null}>
         <NoSpending coverage={covered} range={range} today={today} />
       </CardFrame>
     );

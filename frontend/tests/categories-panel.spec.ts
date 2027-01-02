@@ -267,6 +267,7 @@ test.describe('chart options', () => {
     });
     const viewWrites = () => writes.filter((write) => write.path === '/api/preferences/views/categories').map(({ body }) => body);
 
+    await page.getByRole('main').getByRole('tab', { name: 'Share' }).click();
     await expect(chartsLegend(page).filter({ hasText: 'Other' })).toHaveCount(1);
     await expect(toggle(page, 'Group small shares')).toBeChecked();
     await toggle(page, 'Group small shares').click();

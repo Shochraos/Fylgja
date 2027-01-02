@@ -346,6 +346,7 @@ test.describe('Category', () => {
 
     await card.getByRole('link', { name: 'Categories' }).click();
     await expect(page).toHaveURL('/categories');
+    await region(page, 'Where the money went').getByRole('tab', { name: 'Share' }).click();
     await expect(region(page, 'Where the money went').getByRole('listitem').filter({ hasText: 'Groceries' })).toContainText(amount);
   });
 
@@ -750,6 +751,7 @@ test.describe('Spending this month', () => {
     await card.getByRole('link', { name: 'Categories' }).click();
     await expect(page).toHaveURL('/categories');
     await expect(chartsPage(page).getByText(shown.spent ?? '', { exact: true })).toBeVisible();
+    await chartsPage(page).getByRole('tab', { name: 'Share' }).click();
     expect(await legend(chartsPage(page))).toEqual(shown.share);
     expect(await ranking(chartsPage(page))).toEqual(shown.ranking);
   });
@@ -765,6 +767,7 @@ test.describe('Spending this month', () => {
     await expect(rows.filter({ hasText: 'Other' })).toHaveCount(0);
     const shown = await legend(card);
     await card.getByRole('link', { name: 'Categories' }).click();
+    await chartsPage(page).getByRole('tab', { name: 'Share' }).click();
     await expect(chartsPage(page).getByRole('listitem').filter({ hasText: 'Subscriptions' })).toHaveCount(1);
     expect(await legend(chartsPage(page))).toEqual(shown);
   });
@@ -788,6 +791,21 @@ test.describe('Spending this month', () => {
     const [everyday, , joint] = fixtureBookingAccounts;
     expect(asked.length).toBeGreaterThanOrEqual(2);
     expect(new Set(asked)).toEqual(new Set([`${everyday?.id},${joint?.id}`]));
+  });
+
+  test('a month with only uncategorised income says that nothing was spent', async ({ page }) => {
+    await openDashboard(page, layoutWith(spendingCard()), {
+      'GET /api/overview': () => ok(overviewCovering('2026-06-01', '2026-12-13')),
+      'GET /api/spending': () =>
+        ok({
+          totals: [],
+          uncategorizedIncome: [{ currency: 'EUR', incomeMinor: '2500', count: 1 }],
+          transfers: [],
+        } satisfies SpendingResponse),
+    });
+    const card = region(page, title);
+    await expect(card.getByText('Nothing spent from 1–14 December', { exact: true })).toHaveCount(1);
+    await expect(card.getByRole('tab')).toHaveCount(0);
   });
 
   test('each size step draws a larger donut, as on the Categories page', async ({ page }) => {
@@ -827,6 +845,7 @@ test.describe('Spending this month', () => {
       ] as const) {
         for (size of sizes) {
           await page.goto(path);
+          await region(page, name).getByRole('tab', { name: 'Share' }).click();
           const donut = region(page, name).getByRole('img', { name: /^Share of spending/ });
           await expect(donut.getByText('€123,456.78', { exact: true })).toBeVisible();
           await expect(donut.locator('.recharts-sector')).toHaveCount(1);
