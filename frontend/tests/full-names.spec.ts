@@ -72,6 +72,24 @@ function cutWithoutTooltip(page: Page) {
   );
 }
 
+/** The names that reach past an element around them that cuts off or scrolls: nothing shows that a part is missing. */
+function outgrownNames(page: Page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-slot="full-text"]')]
+      .filter((name) => {
+        if (!name.checkVisibility()) return false;
+        const { left, right } = name.getBoundingClientRect();
+        for (let around = name.parentElement; around !== null; around = around.parentElement) {
+          if (getComputedStyle(around).overflowX === 'visible') continue;
+          const box = around.getBoundingClientRect();
+          if (left < box.left - 1 || right > box.right + 1) return true;
+        }
+        return false;
+      })
+      .map((name) => name.textContent),
+  );
+}
+
 test.describe('full names', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -167,6 +185,29 @@ test.describe('full names', () => {
     expect(await cutWithoutTooltip(page)).toEqual([]);
   });
 
+  for (const { place, width } of [
+    { place: 'docked panel', width: 1440 },
+    { place: 'phone sheet', width: 390 },
+  ])
+    test(`a long account name is cut off in the ${place}, which does not scroll sideways`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openPage(page, '/', withLongNames(pageApi()));
+      if (width < 1280) await page.getByRole('button', { name: 'Toggle page settings' }).click();
+      const settings = width < 1280 ? page.getByRole('dialog') : page.getByRole('complementary', { name: 'Page settings' });
+      const accounts = settings.getByRole('group', { name: 'Accounts in the trend' });
+      const name = accounts.locator('[data-slot="full-text"]').filter({ hasText: 'Alpha Everyday Account' });
+      await expect(accounts.getByText('€').first()).toBeInViewport({ ratio: 1 });
+      await restUntilShown(page, name, `Alpha Everyday Account${tail}`);
+      expect(await outgrownNames(page)).toEqual([]);
+      const sideways = await settings.evaluate(
+        (element) =>
+          [element, ...element.querySelectorAll('*')].filter(
+            (part) => getComputedStyle(part).overflowX === 'auto' && part.scrollWidth > part.clientWidth,
+          ).length,
+      );
+      expect(sideways).toBe(0);
+    });
+
   for (const path of ['/', '/categories', '/forecast', '/goals', '/settings/banks', '/admin/users'])
     test(`every name that ${path} cuts off has the tooltip`, async ({ page }) => {
       for (const width of [1440, 390]) {
@@ -175,6 +216,7 @@ test.describe('full names', () => {
         await expect(page.getByRole('main').getByText(tail.trim()).first()).toBeAttached();
         await expect(page.getByRole('main').getByRole('status', { name: /loading$/ })).toHaveCount(0);
         expect(await cutWithoutTooltip(page)).toEqual([]);
+        expect(await outgrownNames(page)).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       }
     });

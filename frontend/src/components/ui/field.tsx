@@ -6,13 +6,14 @@ import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 
 // Inventory changes: descriptions and errors in `text-xs`; an invalid field marks
-// its control and error only, not the label; separator text sits on `bg-card`.
+// its control and error only, not the label; separator text sits on `bg-card`; a set
+// shrinks below its content, which a `fieldset` does not do by itself.
 
 function FieldSet({ className, ...props }: React.ComponentProps<'fieldset'>) {
   return (
     <fieldset
       data-slot="field-set"
-      className={cn('flex flex-col gap-3 has-[>[data-slot=checkbox-group]]:gap-3 has-[>[data-slot=radio-group]]:gap-3', className)}
+      className={cn('flex min-w-0 flex-col gap-3 has-[>[data-slot=checkbox-group]]:gap-3 has-[>[data-slot=radio-group]]:gap-3', className)}
       {...props}
     />
   );
