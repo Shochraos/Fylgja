@@ -579,7 +579,7 @@ test.describe('on the wide grid', () => {
     await expect(toolbar(page)).toHaveCount(0);
 
     // The next save is the panel switch's alone, and it still sends `layout: null`.
-    await panel(page).getByRole('switch', { name: 'Shade weekends', exact: true }).click();
+    await panel(page).getByRole('switch', { name: 'Compare with last month', exact: true }).click();
     await expect.poll(() => viewWrites(api.writes).length).toBe(1);
     expect(sentLayout(viewWrites(api.writes)[0])).toBeNull();
     await expect.poll(() => besideBanks(page)).toBe(true);

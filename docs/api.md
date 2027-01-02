@@ -252,7 +252,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 
 | Page | Field | Values | Default |
 | --- | --- | --- | --- |
-| `dashboard` | `showProjection`, `shadeWeekends`, `countInvestments`, `subtractCreditCards` | `true`, `false` | `true` |
+| `dashboard` | `showProjection`, `countInvestments`, `subtractCreditCards` | `true`, `false` | `true` |
 | `dashboard` | `showPreviousMonth` | `true`, `false` | `false` |
 | `dashboard` | `history` | `6m`, `12m`, `24m` or `all`, which means 36 months | `12m` |
 | `dashboard` | `trendAccounts` | `null` for the owned checking accounts, as in `GET /api/cash-balance`, or 1 to 20 IDs of accounts you can see, all in one currency | `null` |
@@ -261,7 +261,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 | `forecast` | `calendarEntries` | The booked entries the calendar shows: `recurring` or `all` | `recurring` |
 
 - `trendAccounts` are saved lowercased and once each. A read leaves out accounts you can no longer see, and answers `null` when none is left. A write that changes them starts a run of the [cash forecast](#when-the-model-runs) while the model is enabled.
-- A `compareLastMonth` that Fylgja 1.0 saved and an `includePending` that versions up to 1.2.1 saved are ignored.
+- A `compareLastMonth` that Fylgja 1.0 saved is ignored, and so are an `includePending` and a `shadeWeekends` that a version up to 1.2.1 saved.
 
 #### Card layout
 

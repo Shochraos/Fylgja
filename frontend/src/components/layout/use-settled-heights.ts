@@ -23,10 +23,13 @@ function widthOf(w: number, { width, gap }: GridGeometry): number {
   return (w * (width - (gridColumns - 1) * gap)) / gridColumns + (w - 1) * gap;
 }
 
-/** The rows of the card in `item`; one that still loads takes at least the height of a new card, not its placeholder's. */
+/**
+ * The rows of the card in `item`; one that still loads takes at least the height of a new card, not its skeleton's. A
+ * card that is busy without a skeleton shows its previous figures, so it counts as it stands.
+ */
 function rowsOf(item: HTMLElement, type: string, row: number): number {
   const rows = contentRows(item, row);
-  const loading = item.querySelector('[aria-busy="true"]') !== null;
+  const loading = item.querySelector('[role="status"][aria-busy="true"]') !== null;
   return loading ? Math.max(rows, cardTypeInfo(type)?.rows.default ?? rows) : rows;
 }
 

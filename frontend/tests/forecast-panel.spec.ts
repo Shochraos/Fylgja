@@ -68,7 +68,6 @@ const dashboardOptions = (changes: Partial<DashboardViewOptions> = {}): Dashboar
   trendAccounts: null,
   showProjection: true,
   showPreviousMonth: false,
-  shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',

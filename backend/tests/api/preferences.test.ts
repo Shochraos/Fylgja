@@ -36,7 +36,6 @@ const dashboardDefaults = {
   trendAccounts: null,
   showProjection: true,
   showPreviousMonth: false,
-  shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
@@ -50,7 +49,6 @@ const dashboard = {
   trendAccounts: null,
   showProjection: false,
   showPreviousMonth: true,
-  shadeWeekends: false,
   countInvestments: true,
   subtractCreditCards: false,
   history: '24m',
@@ -413,7 +411,8 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       ['categories', dashboard],
       ...Object.keys(categories).map((key): [string, unknown] => ['categories', without(categories, key)]),
       ['dashboard', { ...dashboard, layout: 'wide' }],
-      ['dashboard', { ...dashboard, shadeWeekends: 'yes' }],
+      ['dashboard', { ...dashboard, showProjection: 'yes' }],
+      ['dashboard', { ...dashboard, shadeWeekends: true }],
       ['dashboard', { ...dashboard, compareLastMonth: true }],
       ['dashboard', { ...dashboard, sections: { recentTransactions: true, comingUp: true } }],
       ['dashboard', { ...dashboard, layout: dashboardLayout, sections: { recentTransactions: true, comingUp: true } }],
@@ -594,6 +593,9 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     await read('dashboard', { trendAccounts: [own.toUpperCase(), own] }, { ...dashboardDefaults, trendAccounts: [own] });
     // Fylgja 1.0 saved the comparison as `compareLastMonth`, on by default; the renamed option ignores it.
     await read('dashboard', { ...without(dashboardDefaults, 'showPreviousMonth'), compareLastMonth: true }, dashboardDefaults);
+    // Versions up to 1.2.1 saved whether the chart shades weekends. What is read saves again without it.
+    await read('dashboard', { ...dashboard, shadeWeekends: false }, dashboard);
+    await putOptions(server, 'dashboard', alice, dashboard);
     await read(
       'categories',
       { panelOpen: true, groupSmallShares: false, showPending: true },

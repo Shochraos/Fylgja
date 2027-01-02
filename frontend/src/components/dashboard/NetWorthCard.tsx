@@ -31,22 +31,28 @@ const historyMonths = { '6m': 6, '12m': 12, '24m': 24, all: 36 } as const satisf
 
 interface NetWorthCardProps {
   readonly options: DashboardViewOptions;
-  /** The overview the page already read with the same counted buckets. */
+  /** The page's overview, read for the same counted buckets. */
   readonly overview: Overview;
+  /** `overview` is still the answer from before the last option change. */
+  readonly stale: boolean;
   /** The card's size step: no history at 0, a taller history at 2. */
   readonly step: number;
 }
 
-export function NetWorthCard({ options, overview, step }: NetWorthCardProps) {
+export function NetWorthCard({ options, overview, stale, step }: NetWorthCardProps) {
   const headingId = useId();
   const locale = useLocale();
   const today = todayInBerlin();
   const { totals, missing } = overview.netWorth;
   const [first] = totals;
+  const counted = { investments: options.countInvestments, liabilities: options.subtractCreditCards };
+  const withHistory = first !== undefined && step > 0;
+  const history = useNetWorthHistory(historyMonths[options.history], counted, withHistory);
 
   return (
     <GridCard
       labelledBy={headingId}
+      busy={stale || (withHistory && history.isPlaceholderData)}
       header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
@@ -70,7 +76,7 @@ export function NetWorthCard({ options, overview, step }: NetWorthCardProps) {
             </ul>
           )}
           <NotCountedNote overview={overview} missing={missing} />
-          {first === undefined || step <= 0 ? null : <History options={options} currency={first.currency} today={today} tall={step > 1} />}
+          {withHistory ? <History history={history} currency={first.currency} today={today} tall={step > 1} /> : null}
           {totals.map((total) => (
             <Breakdown key={total.currency} total={total} overview={overview} named={totals.length > 1} />
           ))}
@@ -111,7 +117,8 @@ function Headline({ total, since }: { readonly total: NetWorthTotal; readonly si
 }
 
 interface HistoryProps {
-  readonly options: DashboardViewOptions;
+  /** The card's read of the history. */
+  readonly history: ReturnType<typeof useNetWorthHistory>;
   readonly currency: string;
   readonly today: string;
   /** The taller history of the largest size step. */
@@ -122,11 +129,7 @@ interface HistoryProps {
 const historyRoom = 96 + 20;
 
 /** The month-end history of `currency` while the card has room for it, with its own loading and error states. */
-function History({ options, currency, today, tall }: HistoryProps) {
-  const history = useNetWorthHistory(historyMonths[options.history], {
-    investments: options.countInvestments,
-    liabilities: options.subtractCreditCards,
-  });
+function History({ history, currency, today, tall }: HistoryProps) {
   const fits = useFullForm(historyRoom);
   if (!fits) return null;
   if (history.isPending) {

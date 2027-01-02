@@ -33,12 +33,12 @@ interface UpcomingCardProps {
 
 export function UpcomingCard({ overview, trendAccounts, limit }: UpcomingCardProps) {
   const headingId = useId();
-  const accounts = forecastAccounts(overview, trendAccounts);
-  const upcoming = useForecastUpcoming(accounts ?? [], accounts !== null, limit);
+  const upcoming = useForecastUpcoming(forecastAccounts(overview, trendAccounts), limit);
 
   return (
     <GridCard
       labelledBy={headingId}
+      busy={upcoming.isPlaceholderData}
       header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">
@@ -56,7 +56,7 @@ export function UpcomingCard({ overview, trendAccounts, limit }: UpcomingCardPro
         </CardHeader>
       }
     >
-      {accounts === null || upcoming.data?.status === 'notEnoughHistory' ? (
+      {upcoming.data === null || upcoming.data?.status === 'notEnoughHistory' ? (
         <OneLine text="Not enough history yet" />
       ) : upcoming.data !== undefined ? (
         upcoming.data.entries.length === 0 ? (
