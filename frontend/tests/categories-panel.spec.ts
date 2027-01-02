@@ -14,7 +14,7 @@ import { categoryApi, fixtureDefaultLayouts, type MockApi, type MockReply, type 
 // The Categories page's right panel against the stateful category mock on a
 // pinned 18 Nov 2026: the category list with this month's figures, the
 // built-ins, create, rename, a new colour and delete with their reasons, and the
-// two chart options. The colour picker's own cases are in category-colour.spec.ts.
+// chart option. The colour picker's own cases are in category-colour.spec.ts.
 
 const today = '2026-11-18';
 const now = new Date('2026-11-18T10:00:00+01:00');
@@ -269,6 +269,7 @@ test.describe('chart options', () => {
     });
     const viewWrites = () => writes.filter((write) => write.path === '/api/preferences/views/categories').map(({ body }) => body);
 
+    await page.getByRole('main').getByRole('tab', { name: 'Share' }).click();
     await expect(chartsLegend(page).filter({ hasText: 'Other' })).toHaveCount(1);
     await expect(toggle(page, 'Group small shares')).toBeChecked();
     await toggle(page, 'Group small shares').click();

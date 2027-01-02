@@ -1,5 +1,6 @@
 import { CircleDashedIcon, EllipsisIcon, LockIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { type CSSProperties, type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { RowMenuAction } from '@/components/settings/banks/RowMenuAction';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -62,7 +63,9 @@ export function CategoryRow(props: CategoryRowProps) {
           />
         </ItemMedia>
         <ItemContent>
-          <ItemTitle>{category.name}</ItemTitle>
+          <ItemTitle>
+            <FullText>{category.name}</FullText>
+          </ItemTitle>
           {figures === undefined ? null : (
             <ItemDescription>
               <span className="block leading-4 tabular-nums">{figures}</span>
@@ -215,7 +218,9 @@ export function BuiltInRow({ name, mark, figures }: BuiltInRowProps) {
       <li>
         <ItemMedia>{mark}</ItemMedia>
         <ItemContent>
-          <ItemTitle>{name}</ItemTitle>
+          <ItemTitle>
+            <FullText>{name}</FullText>
+          </ItemTitle>
           {figures === undefined ? null : (
             <ItemDescription>
               <span className="block leading-4 tabular-nums">{figures}</span>

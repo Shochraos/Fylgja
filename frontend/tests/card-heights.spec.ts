@@ -104,7 +104,7 @@ const smallest: { readonly [P in ViewPage]: readonly Smallest[] } = {
     { type: 'netWorthForecast', figure: headline },
   ],
   categories: [
-    { type: 'spendingCharts', figure: '.donut-total' },
+    { type: 'spendingCharts', figure: '[data-flow-node="middle"]' },
     { type: 'transactions', figure: 'tbody tr' },
   ],
   forecast: [
@@ -200,7 +200,7 @@ test.describe('charts take the height that is left', () => {
     { page: 'dashboard', card: { type: 'category', w: 5, category: category?.id ?? '' }, name: / spending by month/ },
     { page: 'dashboard', card: { type: 'monthSpending', w: 5 }, name: /^Share of spending/ },
     { page: 'dashboard', card: { type: 'netWorthForecast', w: 5 }, name: /The forecast reaches/ },
-    { page: 'categories', card: { type: 'spendingCharts', w: 10 }, name: /^Share of spending/ },
+    { page: 'categories', card: { type: 'spendingCharts', w: 10 }, name: /^Share of spending/, tab: 'Share' },
     { page: 'categories', card: { type: 'spendingCharts', w: 5 }, name: /^Spending by month/, tab: 'Over time' },
     { page: 'categories', card: { type: 'spendingCharts', w: 10 }, name: /as tiles/, tab: 'Map' },
     { page: 'categories', card: { type: 'spendingCharts', w: 10 }, name: /^Income /, tab: 'Flow' },

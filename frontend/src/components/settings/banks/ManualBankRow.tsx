@@ -1,5 +1,6 @@
 import { ChevronDownIcon, EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, WalletIcon } from 'lucide-react';
 import { Fragment, useId, useRef, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -56,7 +57,9 @@ export function ManualBankRow({ group }: { readonly group: ManualGroup }) {
         </ItemMedia>
         <ItemContent>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <ItemTitle id={titleId}>{name}</ItemTitle>
+            <ItemTitle id={titleId}>
+              <FullText>{name}</FullText>
+            </ItemTitle>
             <Badge variant="outline">Manual</Badge>
           </div>
           <ItemDescription>

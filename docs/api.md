@@ -252,7 +252,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 
 | Page | Field | Values | Default |
 | --- | --- | --- | --- |
-| `dashboard` | `showProjection`, `shadeWeekends`, `countInvestments`, `subtractCreditCards` | `true`, `false` | `true` |
+| `dashboard` | `showProjection`, `countInvestments`, `subtractCreditCards` | `true`, `false` | `true` |
 | `dashboard` | `showPreviousMonth` | `true`, `false` | `false` |
 | `dashboard` | `history` | `6m`, `12m`, `24m` or `all`, which means 36 months | `12m` |
 | `dashboard` | `trendAccounts` | `null` for the owned checking accounts, as in `GET /api/cash-balance`, or 1 to 20 IDs of accounts you can see, all in one currency | `null` |
@@ -261,7 +261,7 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 | `forecast` | `calendarEntries` | The booked entries the calendar shows: `recurring` or `all` | `recurring` |
 
 - `trendAccounts` are saved lowercased and once each. A read leaves out accounts you can no longer see, and answers `null` when none is left. A write that changes them starts a run of the [cash forecast](#when-the-model-runs) while the model is enabled.
-- A `compareLastMonth` that Fylgja 1.0 saved and an `includePending` that versions up to 1.2.1 saved are ignored.
+- A `compareLastMonth` that Fylgja 1.0 saved is ignored, and so are an `includePending` and a `shadeWeekends` that a version up to 1.2.1 saved.
 
 #### Card layout
 
@@ -580,12 +580,14 @@ Lists the booked and pending entries of the accounts you own or co-own, one page
   | `page` | 1 to 10000, default 1. A page past the end answers an empty `transactions`. |
 
 - **Answer:** `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "automatic", "pending" } }`.
-  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "categorySource", "suggestedCategoryId", "goal" }`.
+  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "counterparty", "bankReference", "categoryId", "categorySource", "suggestedCategoryId", "goal" }`.
+    - `counterparty` is the name of the other party, or `null` when it is unknown. Bookings read before the app stored names have none.
+    - `bankReference` is the reference the bank gave the booking, or `null`.
     - `categoryId` is your own category or `null`.
     - `categorySource` says who set it: `user`, or `payee` or `model` for an [automatic category](#automatic-categories). It is `null` without a category.
     - `suggestedCategoryId` is the category the app suggests, or `null`. It is always `null` while the booking has a category.
     - `goal` is the savings goal it is tagged to as `{ "id", "source" }`, or `null`. `source` is `user`, or `model` or `rule` for an [automatic tag](#automatic-goal-tags).
-  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. One of its two dates can be `null`, but not both.
+  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description", "counterparty", "bankReference" }`. One of its two dates can be `null`, but not both. `counterparty` is always `null`, because the app stores none for a pending entry.
   - `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are. `all` includes pending entries.
   - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that have no category, whatever the other parameters are.
 - **Rules:**

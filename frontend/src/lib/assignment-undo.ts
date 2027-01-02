@@ -86,10 +86,15 @@ const idsOf = (rows: readonly AssignedRow[]) => rows.map(({ id }) => id);
 
 /**
  * Assigns, confirms, creates and undoes with toasts; `busy` while any of them runs. `returnFocus` gets the rows an
- * Undo restores, in the order they were assigned, once its toast has closed.
+ * Undo restores, in the order they were assigned, once its toast has closed. `onSaved` gets every saved choice, those of
+ * an Undo included, before the page reads its lists again.
  */
-export function useCategoryAssignment(categories: readonly Category[], returnFocus: (bookings: readonly string[]) => void) {
-  const assignment = useAssignCategory();
+export function useCategoryAssignment(
+  categories: readonly Category[],
+  returnFocus: (bookings: readonly string[]) => void,
+  onSaved?: (saved: readonly Assignment[]) => void,
+) {
+  const assignment = useAssignCategory(onSaved);
   const creation = useCreateCategory();
   const latest = useRef(0);
   // The bookings of each write that runs.

@@ -21979,9 +21979,6 @@
                             "panelOpen": {
                               "type": "boolean"
                             },
-                            "shadeWeekends": {
-                              "type": "boolean"
-                            },
                             "showPreviousMonth": {
                               "type": "boolean"
                             },
@@ -22014,7 +22011,6 @@
                             "trendAccounts",
                             "showProjection",
                             "showPreviousMonth",
-                            "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",
                             "history",
@@ -22456,9 +22452,6 @@
                       "panelOpen": {
                         "type": "boolean"
                       },
-                      "shadeWeekends": {
-                        "type": "boolean"
-                      },
                       "showPreviousMonth": {
                         "type": "boolean"
                       },
@@ -22490,7 +22483,6 @@
                       "trendAccounts",
                       "showProjection",
                       "showPreviousMonth",
-                      "shadeWeekends",
                       "countInvestments",
                       "subtractCreditCards",
                       "history",
@@ -22855,9 +22847,6 @@
                             "panelOpen": {
                               "type": "boolean"
                             },
-                            "shadeWeekends": {
-                              "type": "boolean"
-                            },
                             "showPreviousMonth": {
                               "type": "boolean"
                             },
@@ -22890,7 +22879,6 @@
                             "trendAccounts",
                             "showProjection",
                             "showPreviousMonth",
-                            "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",
                             "history",
@@ -24585,6 +24573,12 @@
                                 "pattern": "^-?(0|[1-9][0-9]*)$",
                                 "type": "string"
                               },
+                              "bankReference": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "bookingDate": {
                                 "format": "date",
                                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
@@ -24609,6 +24603,12 @@
                                   {
                                     "type": "null"
                                   }
+                                ]
+                              },
+                              "counterparty": {
+                                "type": [
+                                  "string",
+                                  "null"
                                 ]
                               },
                               "currency": {
@@ -24676,6 +24676,8 @@
                               "amountMinor",
                               "currency",
                               "description",
+                              "counterparty",
+                              "bankReference",
                               "categoryId",
                               "categorySource",
                               "suggestedCategoryId",
@@ -24706,6 +24708,12 @@
                                 "pattern": "^-?(0|[1-9][0-9]*)$",
                                 "type": "string"
                               },
+                              "bankReference": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "bookingDate": {
                                 "anyOf": [
                                   {
@@ -24717,6 +24725,9 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "counterparty": {
+                                "type": "null"
                               },
                               "currency": {
                                 "type": "string"
@@ -24757,7 +24768,9 @@
                               "valueDate",
                               "amountMinor",
                               "currency",
-                              "description"
+                              "description",
+                              "counterparty",
+                              "bankReference"
                             ],
                             "type": "object"
                           }

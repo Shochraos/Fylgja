@@ -118,9 +118,9 @@ export interface AssignmentOutcome {
  * bookings were saved and which failure came first; a session-ending reason is
  * thrown at once instead, so the session handling takes over. Spending and the
  * transactions are read again either way, because some requests may have gone
- * through.
+ * through. `onSaved` gets each group with its saved bookings before those reads.
  */
-export function useAssignCategory() {
+export function useAssignCategory(onSaved?: (saved: readonly Assignment[]) => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (groups: readonly Assignment[]): Promise<AssignmentOutcome> => {
@@ -142,6 +142,10 @@ export function useAssignCategory() {
       }
       return { saved: savedBookings.length, failed, savedBookings, error };
     },
-    onSettled: () => readAgain(queryClient, [...movedQueryRoots, categorySortingQueryKey]),
+    onSettled: (outcome, _error, groups) => {
+      const saved = new Set(outcome?.savedBookings);
+      onSaved?.(groups.map((group) => ({ ...group, bookings: group.bookings.filter((id) => saved.has(id)) })));
+      return readAgain(queryClient, [...movedQueryRoots, categorySortingQueryKey]);
+    },
   });
 }

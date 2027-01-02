@@ -54,6 +54,11 @@ export function isFixedChoice({ checked }: TrendChoice, id: string): boolean {
   return checked.has(id) ? checked.size === 1 : checked.size >= maxTrendAccounts;
 }
 
+/** Whether the list offers nothing to choose: it is empty, or its single account is in the trend, so its box is locked. */
+export function offersNoChoice({ listed, checked }: TrendChoice): boolean {
+  return listed.length === 0 || (listed.length === 1 && checked.size === 1);
+}
+
 /** The trend accounts once `id` is checked (`on`) or unchecked: the listed accounts checked then, in the list's order. */
 export function toggledTrendAccounts({ listed, checked }: TrendChoice, id: string, on: boolean): string[] {
   return listed.filter((account) => (account.id === id ? on : checked.has(account.id))).map((account) => account.id);

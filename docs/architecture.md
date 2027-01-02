@@ -774,9 +774,11 @@ The last two read the other page's options themselves, so the dashboard does not
 
 ### Categories page
 
-- **Spending charts:** Share, Ranking, Over time, Map and Flow, and the transactions table, read one period held by the route. Every read of spending here, in the category manager and on the dashboard asks for the accounts that `lib/spending-accounts.ts` gives: the owned ones without the savings accounts, or all of them when there is no other kind. The category manager waits for the overview, which decides that. The nodes of Flow come from `lib/spending-flow.ts`, which also takes the transfers per account from `GET /api/spending`, so that both sides add up to Total.
+- **Spending charts:** Share, Ranking, Over time, Map and Flow, and the transactions table, read one period held by the route.
+- **Counted accounts:** every read of spending here, in the category manager and on the dashboard asks for the accounts that `lib/spending-accounts.ts` gives: the owned ones without the savings accounts, or all of them when there is no other kind. The category manager waits for the overview, which decides that.
+- **Flow:** its nodes come from `lib/spending-flow.ts`, which also takes the transfers per account from `GET /api/spending`, so that both sides add up to Total.
 - **Transactions table:** `CategoryCell` shows a row's category, its suggestion and Confirm for an automatic one, and the bulk bar acts on the ticked rows. Undo sends the `source` of each automatic category, so it comes back as automatic. The table waits for the savings goals of its rows (`lib/goal-tagging.ts`), whose controls come from `components/goals/`.
-- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change colour and delete, with this month's figures per category), the automatic categories and the two chart options saved through `lib/view-options.ts`.
+- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change colour and delete, with this month's figures per category), the automatic categories and the chart option saved through `lib/view-options.ts`.
 - **Sorting runs:** `hooks/use-sorting-run.ts` follows them on this page and on the dashboard, for a user with a bank account of their own. It lives on the page, because the panel can close while a run goes. While one goes, `lib/category-sorting.ts` reads the state again every second. When a run has ended or `ranAt` has changed since the last read, the page reads the transactions, the spending and the forecast again.
 - **Result of a run:** a toast follows only a run that was asked for on this visit of the Categories page. It shows the figures of the last run that ended, which can be another one. If `ranAt` is still the one from before the request, no run was stored, and the toast says that the bookings could not be sorted.
 - **`/categories?filter=uncategorized`:** the route takes the parameter off the URL and starts the transactions table over with that filter in the current month. `hooks/use-arrival.ts` focuses its heading and keeps it in view while the cards above load, until the user acts.
@@ -834,7 +836,7 @@ The state of the last run on a goal lies in the query cache (`lib/goal-match.ts`
 
 `hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board.
 
-The forecast panel's `MonthlyPayments` moves the focus itself when a choice takes a row away. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended.
+The forecast panel's `MonthlyPayments` moves the focus itself when a choice takes a row away. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended. `TransactionDialog` has a `useRowFocus` of its own. `hooks/use-open-transaction.ts` holds the transaction it shows: the list's entry while the list has it, and after that the last one with the choices saved since.
 
 ### Colours
 

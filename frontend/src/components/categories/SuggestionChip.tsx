@@ -1,3 +1,4 @@
+import { FullText } from '@/components/FullText';
 import type { Category } from '@/lib/category-reads';
 import { cn } from '@/lib/utils';
 import { CategoryMark } from './CategoryMark';
@@ -31,10 +32,7 @@ export function SuggestionChip({ booking, row, category, busy, onAccept }: Sugge
       <CategoryMark category={category} />
       {/* The question mark stays when the name is cut off. */}
       <span className="flex min-w-0">
-        <span title={category.name} className="truncate">
-          {category.name}
-        </span>
-        ?
+        <FullText>{category.name}</FullText>?
       </span>
     </button>
   );

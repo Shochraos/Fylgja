@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
 import { useId } from 'react';
 import { ForecastChange } from '@/components/forecast/ForecastChange';
-import { ForecastWithHistory } from '@/components/forecast/ForecastWithHistory';
+import { ForecastWithHistory, pastMonths } from '@/components/forecast/ForecastWithHistory';
 import { NoForecast } from '@/components/forecast/NoForecast';
 import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -11,7 +11,7 @@ import { CardAction, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import type { CountedBuckets, Overview } from '@/lib/dashboard-reads';
+import { type CountedBuckets, type Overview, useNetWorthHistory } from '@/lib/dashboard-reads';
 import { horizonTitle } from '@/lib/forecast-figures';
 import { type ReadyForecast, useForecast } from '@/lib/forecast-reads';
 import { forecastAccounts } from '@/lib/month-trend';
@@ -42,6 +42,8 @@ export function NetWorthForecastCard({ options, overview, step }: NetWorthForeca
   const forecast = useForecast(horizon ?? 0, horizon === undefined ? null : accounts, buckets);
   const answer = horizon === undefined || accounts === null ? undefined : forecast.data;
   const ready = answer?.status === 'ready' ? answer : null;
+  // The chart's own read, shared here to tell whether its past months are still the previous ones.
+  const history = useNetWorthHistory(pastMonths, buckets, ready !== null);
   const months = ready === null ? horizon : ready.months.length - 1;
   const title = months === undefined ? 'Net worth forecast' : horizonTitle(months);
 
@@ -62,10 +64,10 @@ export function NetWorthForecastCard({ options, overview, step }: NetWorthForeca
   };
 
   return (
-    // Another horizon or other accounts keep the previous answer on screen until theirs arrives.
+    // Another horizon, other accounts or other counted items keep the previous answers on screen until theirs arrive.
     <GridCard
       labelledBy={headingId}
-      busy={ready !== null && forecast.isPlaceholderData}
+      busy={ready !== null && (forecast.isPlaceholderData || history.isPlaceholderData)}
       header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">

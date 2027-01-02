@@ -56,7 +56,7 @@ interface ForecastCalendarProps {
 export function ForecastCalendar({ forecast, month, onMonth, accounts, entriesMode, onEntriesMode, step }: ForecastCalendarProps) {
   const headingId = useId();
   const locale = useLocale();
-  const days = useForecastDays(month, accounts, true);
+  const days = useForecastDays(month, accounts);
   // The day stays chosen when its dialog closes, so the closing dialog keeps its content.
   const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [dayOpen, setDayOpen] = useState(false);

@@ -141,6 +141,7 @@ test.describe('spending flow', () => {
     await page.goto('/categories');
     const card = chartsCard(page);
     await expect(card.getByRole('tab')).toHaveText(['Share', 'Ranking', 'Over time', 'Map', 'Flow']);
+    await card.getByRole('tab', { name: 'Share' }).click();
     const share = await legendNames(card);
 
     await card.getByRole('tab', { name: 'Flow' }).click();
@@ -163,6 +164,47 @@ test.describe('spending flow', () => {
     await expect(tooltip).toContainText('Left over');
     await expect(tooltip).toContainText(euros(left));
     expect(violations).toEqual([]);
+  });
+
+  for (const width of [1440, 390])
+    test(`the card opens on Flow at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openPageWith(page, fixtureOverview);
+      const card = chartsCard(page);
+      await expect(flowImage(card)).toBeVisible();
+      await expect(card.getByRole('tab', { name: 'Flow' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+  test('a period with only uncategorised income draws it in the currency with the most of it', async ({ page }) => {
+    await page.clock.setFixedTime(now);
+    await mockApi(page, {
+      ...categoryApi({ today }).handlers,
+      'GET /api/overview': () => ok(overviewOf(giro)),
+      'GET /api/spending': () =>
+        ok({
+          totals: [],
+          uncategorizedIncome: [
+            { currency: 'CHF', incomeMinor: '100', count: 1 },
+            { currency: 'EUR', incomeMinor: '2500', count: 1 },
+          ],
+          transfers: [],
+        } satisfies SpendingResponse),
+    });
+    await page.goto('/categories');
+    const card = chartsCard(page);
+    await expect(flowImage(card)).toHaveAttribute(
+      'aria-label',
+      `Income ${euros(2500n)}, spending ${euros(0n)}, left on Girokonto ${euros(2500n)}`,
+    );
+    await expect(card.getByText(/^Nothing spent from/)).toHaveCount(1);
+    for (const name of ['Share', 'Ranking', 'Over time', 'Map']) {
+      await card.getByRole('tab', { name }).click();
+      await expect(tabPanel(card, name).getByRole('heading', { name: /^Nothing spent from/ })).toBeVisible();
+    }
+    await card.getByRole('combobox', { name: 'Currency: EUR' }).click();
+    await page.getByRole('option', { name: 'CHF' }).click();
+    await card.getByRole('tab', { name: 'Flow' }).click();
+    await expect(node(card, 'Left on Girokonto')).toContainText(formatAmount('100', 'CHF', locale));
   });
 
   test('one savings account gives and another takes in the same month', async ({ page }) => {
@@ -247,6 +289,7 @@ test.describe('spending flow', () => {
     answerOverview();
 
     const card = chartsCard(page);
+    await card.getByRole('tab', { name: 'Share' }).click();
     await expect(tabPanel(card, 'Share').getByRole('listitem').first()).toBeVisible();
     const share = await tabPanel(card, 'Share')
       .getByRole('listitem')
@@ -275,6 +318,7 @@ test.describe('spending flow', () => {
   test('a savings account that is not synced warns while Flow is open', async ({ page }) => {
     await openPageWith(page, overviewOf(giro, { ...rainy, through: '2026-11-05' }));
     const card = chartsCard(page);
+    await card.getByRole('tab', { name: 'Share' }).click();
     await expect(tabPanel(card, 'Share').getByRole('listitem').first()).toBeVisible();
     const note = card.getByText(/^Synced from .* to 5 November\. Totals cover only those days\.$/);
     await expect(note).toHaveCount(0);

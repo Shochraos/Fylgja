@@ -61,18 +61,20 @@ export function MonthTrendCard({ options, overview, step, upcomingLimit }: Month
   const cash = useCashBalance(month, options.trendAccounts);
   const trend = cash.data === undefined ? null : monthTrend(cash.data, today);
   const charted = trend !== null && trend.state !== 'notSynced' && trend.state !== 'noAccounts';
-  const projection = useTrendProjection({
+  const { projection, stale } = useTrendProjection({
     month,
     current: newest,
     shown: options.showProjection,
     overview,
     trendAccounts: options.trendAccounts,
     upcomingLimit,
+    currency: cash.data?.currency ?? null,
   });
 
   return (
     <GridCard
       labelledBy={headingId}
+      busy={cash.isPlaceholderData || stale}
       header={
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5">
           <h2 id={headingId} className="sr-only">
@@ -203,7 +205,7 @@ function TrendBody({ cash, trend, today, options, overview, projection, step }: 
         cash={drawn}
         today={isCurrent ? today : null}
         compare={options.showPreviousMonth}
-        shadeWeekends={options.shadeWeekends}
+        shadeWeekends
         previousLabel={monthName(shiftMonth(cash.month, -1), locale)}
         label={label}
         projection={isCurrent && projection?.state === 'ready' ? chartProjection(drawn, projection, today) : null}

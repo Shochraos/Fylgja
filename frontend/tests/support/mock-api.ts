@@ -137,7 +137,6 @@ const dashboardOptions: ViewOptionsResponse = {
     trendAccounts: null,
     showProjection: true,
     showPreviousMonth: false,
-    shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',

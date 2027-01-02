@@ -102,7 +102,7 @@ export function AccountItem({ item }: { readonly item: OverviewItem }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <ItemTitle id={titleId}>
               {/* The name wraps rather than truncating: on a phone the balance column leaves it little room. */}
-              <span className="whitespace-normal">{item.displayName}</span>
+              <span className="wrap-break-word whitespace-normal">{item.displayName}</span>
             </ItemTitle>
             {item.counted ? null : <Badge variant="outline">Not counted</Badge>}
           </div>

@@ -1,5 +1,6 @@
 import { TargetIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { Button } from '@/components/ui/button';
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import type { Goal } from '@/lib/goal-reads';
@@ -51,7 +52,7 @@ function GoalList({ goals, current, onPick }: GoalComboboxProps) {
             {matches.map((goal) => (
               <CommandItem key={goal.id} value={goal.id} data-checked={goal.id === current?.id} onSelect={() => onPick(goal)}>
                 <TargetIcon aria-hidden="true" strokeWidth={1.75} />
-                <span className="truncate">{goal.name}</span>
+                <FullText>{goal.name}</FullText>
               </CommandItem>
             ))}
           </CommandGroup>

@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { FullText } from '@/components/FullText';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -76,7 +77,9 @@ export function DisplaySettings() {
                 }}
               >
                 <SelectTrigger id={startTriggerId} aria-labelledby={`${startLabelId} ${startTriggerId}`} className="w-full @xl/main:w-64">
-                  <SelectValue />
+                  <FullText>
+                    <SelectValue />
+                  </FullText>
                 </SelectTrigger>
                 <SelectContent>
                   {startPages.map((page) => (

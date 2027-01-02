@@ -1,4 +1,5 @@
 import { Treemap } from 'recharts';
+import { FullText } from '@/components/FullText';
 import { ChartContainer } from '@/components/ui/chart';
 import { useLocale } from '@/lib/locale';
 import { useShownAmount } from '@/lib/shown-amount';
@@ -102,7 +103,7 @@ export function CategoryTreemap({ shape, period, heightClassName }: CategoryTree
         {named ? (
           <foreignObject x={x + inset} y={y + inset} width={Math.max(0, width - 2 * inset)} height={Math.max(0, height - 2 * inset)}>
             <div className="flex size-full min-w-0 flex-col justify-between gap-1 p-2 text-xs text-foreground">
-              <span className="truncate font-semibold">{name}</span>
+              <FullText className="font-semibold">{name}</FullText>
               {shared ? (
                 <span className="flex min-w-0 flex-col tabular-nums">
                   <span className="truncate">{shareText(share, locale)}</span>
