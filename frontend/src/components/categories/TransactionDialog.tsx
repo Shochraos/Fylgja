@@ -1,7 +1,8 @@
-import type { ReactNode, RefObject } from 'react';
+import { type ReactNode, type RefObject, useRef } from 'react';
 import { GoalPicker } from '@/components/goals/GoalPicker';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { useEscapeByFocus } from '@/hooks/use-escape-by-focus';
 import type { BookedEntry, Category, TransactionEntry } from '@/lib/category-reads';
 import { formatDay, formatFullDay } from '@/lib/format';
 import { type GoalTagging, goalsFor } from '@/lib/goal-tagging';
@@ -55,6 +56,8 @@ export function TransactionDialog({
   title,
   onClosed,
 }: TransactionDialogProps) {
+  const content = useRef<HTMLDivElement>(null);
+  useEscapeByFocus(open, content, () => onOpenChange(false));
   const locale = useLocale();
   const signed = useShownChange();
   const day = dayOf(entry);
@@ -67,6 +70,7 @@ export function TransactionDialog({
     <Dialog modal={false} open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop open={open} />
       <DialogContent
+        ref={content}
         aria-describedby={undefined}
         className="flex flex-col overflow-hidden sm:max-w-md"
         // Only a press outside or Escape closes it, not a focus that the page moves.

@@ -45,6 +45,13 @@ export function closeToast(id: number): void {
   if (current?.id === id) publish(null);
 }
 
+/** Closes the toast that is showing; `false` when there is none. */
+export function closeShownToast(): boolean {
+  if (current === null) return false;
+  publish(null);
+  return true;
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

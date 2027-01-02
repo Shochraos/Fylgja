@@ -114,6 +114,8 @@ test.describe('transaction details', () => {
     await page.getByRole('combobox', { name: 'Find or create a category' }).click();
     await option(page, 'Housing').click();
     await expect(toast(page)).toBeVisible();
+    // The list gives the focus back once it has faded out, which would close a list opened before that.
+    await expect(page.getByRole('combobox', { name: 'Find or create a category' })).toHaveCount(0);
     await row.getByRole('button', { name: /to a goal$/ }).click();
     await option(page, 'Holiday').click();
     await expect(row.getByRole('button', { name: /^Goal of / })).toBeVisible();
@@ -135,9 +137,14 @@ test.describe('transaction details', () => {
     // Tab goes round in the dialog.
     for (let press = 0; press < 8; press += 1) await page.keyboard.press('Tab');
     expect(await dialogs.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
-    await page.keyboard.press('Escape');
+    // Escape closes the dialog alone, although the toast opened last.
+    await picker(page, 'Rent November').click();
+    await option(page, 'Groceries').click();
+    await expect(toast(page).getByText('Moved to Groceries', { exact: true })).toBeVisible();
+    await expect(picker(page, 'Rent November')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialogs).toHaveCount(0);
+    await expect(toast(page).getByRole('button', { name: 'Undo' })).toBeVisible();
     await expect(opener(page, 'Rent November')).toBeFocused();
   });
 
@@ -203,6 +210,40 @@ test.describe('transaction details', () => {
     await expect(rowOf(page, text)).toHaveCount(0);
     await details(page, text).getByRole('button', { name: 'Close' }).click();
     await expect(rowPicker(page, 'Refund Testshop Online')).toBeFocused();
+  });
+
+  test('Escape closes an open picker first, and the toast while the focus is in it', async ({ page }) => {
+    const text = 'Rent November';
+    await openPage(page);
+    const undo = toast(page).getByRole('button', { name: 'Undo' });
+    const search = page.getByRole('combobox', { name: 'Find or create a category' });
+    await opener(page, text).click();
+    await picker(page, text).click();
+    await option(page, 'Groceries').click();
+    await expect(undo).toBeVisible();
+    await picker(page, text).click();
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveCount(0);
+    await expect(details(page, text)).toBeVisible();
+    await expect(undo).toBeVisible();
+
+    await undo.focus();
+    await page.keyboard.press('Escape');
+    await expect(toast(page)).toHaveCount(0);
+    await expect(details(page, text)).toBeVisible();
+
+    // The same for a toast that was there before the dialog.
+    await details(page, text).getByRole('button', { name: 'Close' }).click();
+    await rowPicker(page, text).click();
+    await option(page, 'Housing').click();
+    await expect(undo).toBeVisible();
+    await opener(page, text).click();
+    await expect(details(page, text)).toBeVisible();
+    await undo.focus();
+    await page.keyboard.press('Escape');
+    await expect(toast(page)).toHaveCount(0);
+    await expect(details(page, text)).toBeVisible();
   });
 
   test('the wheel beside the dialog leaves the page where it is', async ({ page }) => {
