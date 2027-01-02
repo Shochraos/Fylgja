@@ -120,8 +120,10 @@ test.describe('full names', () => {
 
     await row.getByRole('checkbox').focus();
     await page.keyboard.press('Tab');
-    await picker.focus();
-    await expect(tooltip(page)).toHaveText(eatingOut);
+    await expect(tooltip(page)).toHaveText(`Pizzeria Beispiel${tail}`);
+    await page.keyboard.press('Tab');
+    await expect(picker).toBeFocused();
+    await expect(tooltip(page)).toHaveText([eatingOut]);
     await page.keyboard.press('Tab');
     await expect(tooltip(page)).toHaveCount(0);
 

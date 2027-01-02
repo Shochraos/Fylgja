@@ -286,6 +286,7 @@ Numbers that can change or stand in a column use `tabular-nums`. Icons come from
 - The transactions table keeps its table semantics at every width.
 - Icon-only buttons have an `aria-label` or a text for screen readers only. A control that shows its value, such as the period select, includes that value in its name.
 - Do not let the focus drop to the page. A dialog returns it to its opener, or to the section's heading when the opener is gone (`hooks/use-opener-focus.ts`).
-- When a write takes a row's control away, the focus moves to the category control of the same row. If the row has left the list, the focus goes to the next row, else to the one before, and last to the card's heading (`hooks/use-row-focus.ts`). A row that a later read drops moves no focus. A transaction's details keep the focus on their own controls, and closing them returns it to the description, or to the next row by the same order when the row has gone.
+- When a write takes a row's control away, the focus moves to the category control of the same row. If the row has left the list, the focus goes to the next row, else to the one before, and last to the card's heading (`hooks/use-row-focus.ts`). A row that a later read drops moves no focus.
+- A transaction's details keep the focus on their own controls, and closing them returns it to the description, or to the next row by the same order when the row has gone.
 - When a choice takes a row out of the monthly payments, the focus moves to the menu button of the row that took its place, else of the last row, else to the section's heading.
 - The order in the DOM is the reading order.

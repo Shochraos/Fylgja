@@ -310,7 +310,8 @@ test.describe('assigning categories', () => {
     await expect(picker(page, 'Pizzeria Beispiel')).toBeVisible();
     await expect(pending).toBeVisible();
     await expect(pending.getByRole('checkbox')).toHaveCount(0);
-    await expect(pending.getByRole('button')).toHaveCount(0);
+    // Its description alone, which opens the details.
+    await expect(pending.getByRole('button')).toHaveAccessibleName('Testshop Online');
 
     const bookedOnPage = await bodyRows(page).getByRole('checkbox').count();
     await header.check();
