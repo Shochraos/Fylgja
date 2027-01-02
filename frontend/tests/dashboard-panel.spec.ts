@@ -365,7 +365,7 @@ test('the net worth switches wait for the overview, and a failed read of the cha
   await expect(main.getByRole('region', { name: 'Net worth', exact: true })).toBeVisible();
 });
 
-test('the list of trend accounts goes while its single account is in the trend', async ({ page }) => {
+test('the list of trend accounts goes without an account and while its single account is in the trend', async ({ page }) => {
   const single: OverviewResponse = { ...fixtureOverview, banks: [{ ...loginGroup, items: [everyday] }], shared: [] };
   const stored = storedOptions({ ...defaults, trendAccounts: [everyday.id] });
   let overview = single;
@@ -391,6 +391,13 @@ test('the list of trend accounts goes while its single account is in the trend',
   await page.reload();
   await expect(account(page, savings.displayName)).toBeEnabled();
   await expect(account(page, savings.displayName)).not.toBeChecked();
+
+  // Without a bank account there is nothing to list.
+  overview = { ...single, banks: [{ ...loginGroup, items: [] }] };
+  await page.reload();
+  await expect(toggle(page, 'Show projection')).toBeVisible();
+  await expect(panel(page).getByRole('status')).toHaveCount(0);
+  await expect(trendList(page)).toHaveCount(0);
 });
 
 test('a hidden switch keeps its stored value when another option is saved', async ({ page }) => {

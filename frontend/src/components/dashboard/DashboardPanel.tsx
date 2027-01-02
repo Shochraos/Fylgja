@@ -14,7 +14,7 @@ import { todayInBerlin } from '@/lib/berlin-day';
 import { useCashBalance, useOverview } from '@/lib/dashboard-reads';
 import { type NetWorthSwitches, netWorthSwitches } from '@/lib/net-worth-switches';
 import { useShownAmount } from '@/lib/shown-amount';
-import { type BankAccount, isFixedChoice, isOnlyChoice, toggledTrendAccounts, trendChoice } from '@/lib/trend-account-choice';
+import { type BankAccount, isFixedChoice, offersNoChoice, toggledTrendAccounts, trendChoice } from '@/lib/trend-account-choice';
 import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } from '@/lib/view-options';
 
 // The dashboard's page settings: the layout's edit mode, which accounts the
@@ -212,7 +212,7 @@ function TrendAccounts({ options, change, inactive }: TrendAccountsProps) {
   }
   // A kept answer belongs to the choice before this one and says nothing about this one's currency.
   const choice = trendChoice(overview.data, options.trendAccounts, cash.isPlaceholderData ? undefined : cash.data?.currency);
-  if (isOnlyChoice(choice)) return null;
+  if (offersNoChoice(choice)) return null;
   const toggle = (id: string, on: boolean) => change({ trendAccounts: toggledTrendAccounts(choice, id, on) });
 
   return (
