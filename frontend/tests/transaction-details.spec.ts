@@ -205,6 +205,22 @@ test.describe('transaction details', () => {
     await expect(rowPicker(page, 'Refund Testshop Online')).toBeFocused();
   });
 
+  test('the wheel beside the dialog leaves the page where it is', async ({ page }) => {
+    await openPage(page);
+    await opener(page, 'Rent November').click();
+    await expect(details(page, 'Rent November')).toBeVisible();
+    const scrolled = () => page.evaluate(() => window.scrollY);
+    const before = await scrolled();
+    await page.mouse.move(700, 20);
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(before);
+    await page.keyboard.press('Escape');
+    await expect(details(page, 'Rent November')).toHaveCount(0);
+    await page.mouse.wheel(0, -400);
+    await expect.poll(scrolled).not.toBe(before);
+  });
+
   test('a category that is not saved leaves the dialog and the row as they were', async ({ page }) => {
     const text = 'Rent November';
     await openPage(page, { 'PUT /api/categories/assignments': () => ({ status: 500, json: { error: 'internalError' } }) });
@@ -306,4 +322,23 @@ test('on a phone the dialog fits the screen, only its content scrolls and Close 
     ),
   ).toEqual([0, 0]);
   expect(await dialog.evaluate((element) => element.scrollTop)).toBe(0);
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 700 } });
+
+  test('a swipe beside the dialog leaves the page where it is', async ({ page }) => {
+    await openPage(page);
+    await opener(page, 'Rent November').click();
+    await expect(details(page, 'Rent November')).toBeVisible();
+    const scrolled = () => page.evaluate(() => window.scrollY);
+    const before = await scrolled();
+    const cdp = await page.context().newCDPSession(page);
+    const at = (y: number) => [{ x: 200, y }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(90) });
+    for (let y = 80; y >= 10; y -= 10) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(y) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(before);
+  });
 });

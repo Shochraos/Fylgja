@@ -34,11 +34,29 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   return <DialogPrimitive.Overlay data-slot="dialog-overlay" className={cn(overlayClasses, className)} {...props} />;
 }
 
-/** Dims the page and takes its clicks, which close the dialog. Stands beside `DialogContent`; `open` is the dialog's. */
+/** Keeps the wheel over `backdrop` off the page, but not its zoom. Not `onWheel`, whose listener React makes passive. */
+function holdWheel(backdrop: HTMLElement | null) {
+  const hold = (event: WheelEvent) => {
+    if (!event.ctrlKey) event.preventDefault();
+  };
+  backdrop?.addEventListener('wheel', hold, { passive: false });
+  return () => backdrop?.removeEventListener('wheel', hold);
+}
+
+/**
+ * Dims the page and takes its clicks, which close the dialog, and its scrolling. Stands beside `DialogContent`; `open` is
+ * the dialog's.
+ */
 function DialogBackdrop({ open }: { readonly open: boolean }) {
   return (
     <DialogPortal>
-      <div aria-hidden="true" data-slot="dialog-backdrop" data-state={open ? 'open' : 'closed'} className={overlayClasses} />
+      <div
+        ref={holdWheel}
+        aria-hidden="true"
+        data-slot="dialog-backdrop"
+        data-state={open ? 'open' : 'closed'}
+        className={cn(overlayClasses, 'touch-pinch-zoom')}
+      />
     </DialogPortal>
   );
 }
