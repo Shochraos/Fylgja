@@ -72,7 +72,7 @@ export function TransactionDialog({
       <DialogContent
         ref={content}
         aria-describedby={undefined}
-        className="flex flex-col overflow-hidden sm:max-w-md"
+        className="flex flex-col overflow-hidden overscroll-contain sm:max-w-md"
         // Only a press outside or Escape closes it, not a focus that the page moves.
         onFocusOutside={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => {

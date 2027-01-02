@@ -256,6 +256,11 @@ test.describe('transaction details', () => {
     await page.mouse.wheel(0, -400);
     await page.waitForTimeout(300);
     expect(await scrolled()).toBe(before);
+    // Nor does it over the dialog, beside the part that scrolls.
+    await details(page, 'Rent November').getByRole('button', { name: 'Close' }).hover();
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(before);
     await page.keyboard.press('Escape');
     await expect(details(page, 'Rent November')).toHaveCount(0);
     await page.mouse.wheel(0, -400);
